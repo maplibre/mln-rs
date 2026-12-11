@@ -16,6 +16,7 @@ use super::{
     ALTITUDE, BEARING, CENTER, CameraCommandId, CommandEnd, FOV, PADDING, PITCH, ROLL, Transform, TransformEvent, ZOOM,
     camera_fields,
 };
+use crate::camera::transform_state::ElasticAxes;
 use crate::camera::{
     AnimationOptions, CameraOptions, CameraPlacement, CameraVelocity, ConstrainMode, Elevation, TransformState,
     TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
@@ -198,10 +199,10 @@ impl Transition {
     }
 
     /// The progress at `now` through the command's easing, which its camera
-    /// is at: 1 at its end. Elastic springs sample linear elapsed time.
+    /// is at: 1 at its end.
     fn eased_progress(&self, now: Option<Instant>) -> f64 {
         let t = self.progress(now);
-        if t == 1.0 || self.settle == LimitSettle::Elastic {
+        if t == 1.0 {
             return t;
         }
         let ease = self.animation.easing.unwrap_or(DEFAULT_TRANSITION_EASE);
@@ -294,21 +295,28 @@ impl ImmediateTarget {
     }
 }
 
+/// Which limit-relaxation flags apply while placing a composed frame.
+#[derive(Clone, Copy)]
+struct PlacePolicy {
+    settling_limits: bool,
+    elastic: ElasticAxes,
+    enforce_pitch: bool,
+    enforce_bearing: bool,
+}
+
+impl PlacePolicy {
+    const STRICT: Self =
+        Self { settling_limits: false, elastic: ElasticAxes::NONE, enforce_pitch: true, enforce_bearing: true };
+}
+
 /// Puts `camera`, composed over `current`, the camera of `state`, on
 /// `state` within its limits. In particular, center and zoom jointly
 /// determine the geographic bounds, which constrain `camera`.
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
-fn place(
-    state: &mut TransformState,
-    current: &CameraOptions,
-    camera: &mut CameraOptions,
-    settling_limits: bool,
-    elastic_zoom: bool,
-    enforce_pitch: bool,
-    enforce_bearing: bool,
-) {
+fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions, policy: PlacePolicy) {
+    let PlacePolicy { settling_limits, elastic, enforce_pitch, enforce_bearing } = policy;
     let padding = camera.padding.unwrap_or_default();
     let fov = camera.fov.filter(|_| camera.fov != current.fov).map(mln_style::math::deg2rad);
     let angle =
@@ -320,7 +328,7 @@ fn place(
     };
     let center_altitude = camera.center_altitude.unwrap_or_default();
     let mut zoom = camera.zoom.unwrap_or_default();
-    if !settling_limits {
+    if !settling_limits && !state.relaxes_screen_bounds(elastic) {
         state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
     }
     let center = camera.center.unwrap_or_default();
@@ -340,7 +348,7 @@ fn place(
     if settling_limits {
         state.place_camera_settling(placement);
     } else {
-        state.with_elastic_zoom(elastic_zoom, |state| state.place_camera(placement));
+        state.with_elastic(elastic, |state| state.place_camera(placement));
         state.clamp_orientation_now(enforce_pitch, enforce_bearing);
     }
 }
@@ -367,7 +375,7 @@ fn anchored_end(
     let mut state = state.clone();
     let current = state.camera_options(None);
     let altitude = current.center_altitude;
-    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, false, false, true, true);
+    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, PlacePolicy::STRICT);
     if state.view().is_globe() || !sees_plane(state.view(), anchor, height) {
         return state.view().center(WrapMode::Wrapped);
     }
@@ -408,7 +416,6 @@ pub(super) struct TransitionSpec {
     pub(super) flight: bool,
     pub(super) implicit_zoom_fields: u16,
     pub(super) settle: LimitSettle,
-    pub(super) gesture: Option<GestureSerial>,
 }
 
 impl Transform {
@@ -518,14 +525,14 @@ impl Transform {
         anchored: (ScreenCoordinate, LatLng, f64, Option<usize>),
         globe_zoom_around: Option<(LatLng, f64)>,
         before_center: LatLng,
-        elastic: bool,
+        elastic: ElasticAxes,
     ) {
         let (anchor, anchor_lat_lng, height, index) = anchored;
         match globe_zoom_around {
             Some((location, zoom_before)) if !same_zoom(self.state.view().zoom(), zoom_before) => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
                 let free_bearing = self.is_globe_trackball();
-                self.state.with_elastic_zoom(elastic, |state| {
+                self.state.with_elastic(elastic, |state| {
                     VerticalPerspectiveProjection::zoom_around_point(
                         state,
                         &anchor,
@@ -652,7 +659,21 @@ impl Transform {
         }
         let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
-        if self.state.constrain_mode() == ConstrainMode::Screen && self.state.limits().bounds.is_some() {
+        let elastic_settle = settle == LimitSettle::Elastic;
+        let interactive = self.source != CameraChangeSource::Command;
+        let elastic = ElasticAxes {
+            zoom: (elastic_settle && self.state.limits().elasticity.zoom.is_enabled() && fields & ZOOM != 0)
+                || (interactive && self.is_elastic_zoom_active()),
+            pan: (elastic_settle && self.state.limits().elasticity.pan.is_enabled() && camera.center.is_some())
+                || (interactive && self.is_elastic_pan_active()),
+        };
+        let enforce_pitch = !(elastic_settle && (fields & PITCH != 0 || self.is_elastic_pitch_active()));
+        let enforce_bearing = !elastic_settle && self.source == CameraChangeSource::Command;
+
+        if !self.state.relaxes_screen_bounds(elastic)
+            && self.state.constrain_mode() == ConstrainMode::Screen
+            && self.state.limits().bounds.is_some()
+        {
             let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
             self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
             if let Some(bounded_center) = bounded.center {
@@ -660,16 +681,11 @@ impl Transform {
             }
         }
 
-        let elastic = settle == LimitSettle::Elastic;
-        let elastic_zoom = elastic || self.is_elastic_zoom_active();
-        let enforce_pitch = !(elastic && (fields & PITCH != 0 || self.is_elastic_pitch_active()));
-        let enforce_bearing = !elastic && self.source == CameraChangeSource::Command;
-
         if let Some(raw) = split_pivot {
             // Apply zoom (and non-pivot fields) with the zoom-conditioned
             // anchor first, then bearing/pitch with the pivot-conditioned anchor.
             let before_pitch = self.state.view().pitch();
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -681,7 +697,7 @@ impl Transform {
                 });
             });
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic);
             }
             let pitch = if enforce_pitch {
                 mln_style::math::clamp_f64(raw_pitch, self.state.limits().min_pitch, self.state.max_pitch_now())
@@ -690,7 +706,7 @@ impl Transform {
             };
             let pivot_center = self.state.view().center(WrapMode::Unwrapped);
             let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic, |state| {
                 state.place_camera(CameraPlacement {
                     padding: None,
                     fov: None,
@@ -702,10 +718,10 @@ impl Transform {
                 });
             });
             if let Some((anchor, lat_lng, height)) = pivot_anchor {
-                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, elastic_zoom);
+                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, elastic);
             }
         } else {
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -719,7 +735,7 @@ impl Transform {
             });
 
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic);
             }
         }
         self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
@@ -753,7 +769,7 @@ impl Transform {
         frame: FrameFn,
         spec: TransitionSpec,
     ) {
-        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle, gesture } = spec;
+        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle } = spec;
         let mut fields = camera_fields(camera);
         if self.clamped() {
             fields &= !ALTITUDE;
@@ -762,15 +778,11 @@ impl Transform {
         fields |= coupled_fields;
 
         let target = frame(&self.state, 1.0);
-        let elastic = settle == LimitSettle::Elastic;
-        let changes_zoom =
-            (elastic && fields & ZOOM != 0) || target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
+        let changes_zoom = target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
         let changes_bearing = fields & BEARING != 0
-            && (elastic
-                || target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12));
+            && target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12);
         let changes_pitch = fields & PITCH != 0
-            && (elastic
-                || target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12));
+            && target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12);
         let (anchor, anchor_lat_lng, anchor_height) =
             match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
                 Some((anchor, lat_lng, height)) => {
@@ -802,7 +814,6 @@ impl Transform {
             anchor,
             anchor_lat_lng,
             anchor_height,
-            gesture,
             command: self.reporting(),
             parts: self.parts,
             ..Transition::new(fields, moving_fields, start, duration, animation, frame, self.source)
@@ -855,16 +866,16 @@ impl Transform {
         }
         let settling_limits =
             active.iter().any(|transition| transition.settle == LimitSettle::Limits && !transition.has_run_out(now));
-        let elastic_field = |field: u16| {
-            active.iter().any(|transition| {
-                transition.settle == LimitSettle::Elastic
-                    && (transition.duration.is_zero() || !transition.has_run_out(now))
-                    && transition.fields & field != 0
-            })
+        let elastic_step = |field: u16| {
+            active.iter().any(|transition| transition.settle == LimitSettle::Elastic && transition.fields & field != 0)
         };
-        let elastic_zoom = elastic_field(ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll());
-        let elastic_pitch = elastic_field(PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll());
-        let elastic_bearing = elastic_field(BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll());
+        let elastic = ElasticAxes {
+            zoom: elastic_step(ZOOM) || self.is_elastic_zoom_active(),
+            pan: active.iter().any(|transition| transition.settle == LimitSettle::Elastic && transition.parts.pan)
+                || self.is_elastic_pan_active(),
+        };
+        let elastic_pitch = elastic_step(PITCH) || self.is_elastic_pitch_active();
+        let elastic_bearing = elastic_step(BEARING) || self.is_elastic_bearing_active();
         // When an interactive zoom crosses below a zoom-gated bearing lock,
         // hold the current bearing through placement so `update_bearing_lock`
         // starts the smooth return ease instead of snapping on the crossing
@@ -921,9 +932,14 @@ impl Transform {
 
         // The altitude is set before the anchor holds its location, so that it
         // holds at the frame's altitude (see `place`).
-        place(&mut self.state, &current, &mut camera, settling_limits, elastic_zoom, enforce_pitch, enforce_bearing);
+        place(
+            &mut self.state,
+            &current,
+            &mut camera,
+            PlacePolicy { settling_limits, elastic, enforce_pitch, enforce_bearing },
+        );
         if let Some(anchored) = anchored {
-            self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default(), elastic_zoom);
+            self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default(), elastic);
             if !settling_limits {
                 self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
             }
@@ -952,11 +968,11 @@ impl Transform {
         height: f64,
         before_center: LatLng,
         index: Option<usize>,
-        elastic: bool,
+        elastic: ElasticAxes,
     ) {
         if !self.view().is_globe() && !sees_plane(self.view(), anchor, height) {
             let zoom = self.view().zoom();
-            self.state.with_elastic_zoom(elastic, |state| state.set_lat_lng_zoom(&before_center, zoom));
+            self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&before_center, zoom));
             if let Some(index) = index {
                 let transition = &mut self.transitions[index];
                 transition.anchor = None;
@@ -964,7 +980,7 @@ impl Transform {
             }
             return;
         }
-        let result = self.state.with_elastic_zoom(elastic, |state| state.move_lat_lng_at(location, anchor, height));
+        let result = self.state.with_elastic(elastic, |state| state.move_lat_lng_at(location, anchor, height));
         if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
         }
@@ -985,17 +1001,17 @@ impl Transform {
     fn finish_transitions_with_clamp(&mut self, finished: Vec<Transition>, clamp_elastic: bool) {
         let interrupted_settle = finished.iter().any(|t| {
             t.stopped.is_some()
-                && match t.settle {
-                    LimitSettle::None => false,
-                    LimitSettle::Limits | LimitSettle::BearingReturn => true,
-                    LimitSettle::Elastic => clamp_elastic,
-                }
+                && (matches!(t.settle, LimitSettle::Limits | LimitSettle::BearingReturn)
+                    || (clamp_elastic && t.momentum.as_ref().is_some_and(MomentumState::has_any_spring)))
         });
-        if interrupted_settle && !self.transitions.iter().any(|t| t.settle != LimitSettle::None) {
+        if interrupted_settle
+            && !self.transitions.iter().any(|t| t.settle != LimitSettle::None)
+            && !self.has_elastic_spring()
+        {
             self.state.clamp_to_limits();
             self.sync_bearing_lock();
         }
-        if clamp_elastic && !self.has_elastic_transition() && !self.gesture.is_active() {
+        if clamp_elastic && !self.has_elastic_spring() && !self.gesture.is_active() {
             self.elastic_anchor = None;
         }
         for transition in &finished {
@@ -1020,18 +1036,6 @@ impl Transform {
         self.transitions.iter().any(|t| t.settle == LimitSettle::Limits)
     }
 
-    /// Whether an elastic spring-back transition is currently running.
-    #[must_use]
-    pub(super) fn has_elastic_transition(&self) -> bool {
-        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic)
-    }
-
-    /// Whether an elastic transition currently owns `field`.
-    #[must_use]
-    pub(super) fn has_elastic_axis(&self, field: u16) -> bool {
-        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.fields & field != 0)
-    }
-
     /// Whether a bearing-return ease (`LimitSettle::BearingReturn`) is
     /// currently running.
     #[must_use]
@@ -1039,14 +1043,23 @@ impl Transform {
         self.transitions.iter().any(|t| t.settle == LimitSettle::BearingReturn)
     }
 
-    /// Cancels any running elastic spring-back transitions.
+    /// Cancels any running elastic spring-back motions inside momentum
+    /// transitions while preserving non-spring glides and snaps.
     pub(super) fn cancel_elastic_transitions(&mut self) {
         self.elastic_anchor = None;
-        let mut finished: Vec<_> = self.transitions.extract_if(.., |t| t.settle == LimitSettle::Elastic).collect();
-        if !finished.is_empty() {
-            for transition in &mut finished {
-                transition.ended_by(TransitionOutcome::Cancelled);
+        for transition in &mut self.transitions {
+            if let Some(momentum) = &mut transition.momentum
+                && momentum.has_any_spring()
+            {
+                momentum.clear_springs();
+                transition.fields = momentum.retain(transition.fields);
+                if transition.fields == 0 {
+                    transition.ended_by(TransitionOutcome::Cancelled);
+                }
             }
+        }
+        let finished: Vec<_> = self.transitions.extract_if(.., |t| t.fields == 0).collect();
+        if !finished.is_empty() {
             self.update_movement_flags();
             self.finish_transitions_with_clamp(finished, false);
         }
@@ -1153,7 +1166,6 @@ impl Transform {
         if self.transitions.iter().any(|t| t.momentum.is_some()) {
             self.keep_clear_of_ground();
         }
-        self.flush_pending_wall_bounces(now);
 
         let finished: Vec<_> = self.transitions.extract_if(.., |t| t.has_run_out(now) || t.fields == 0).collect();
         self.update_movement_flags();
@@ -1265,9 +1277,17 @@ impl Transform {
     }
 
     /// Cancels running transitions when a new interactive gesture starts,
-    /// preserving any current elastic overscroll so the gesture catches the
-    /// camera mid-bounce without snapping.
+    /// preserving any current elastic overscroll and scalar spring anchor so
+    /// the gesture catches the camera mid-bounce without snapping.
     pub(super) fn cancel_transitions_for_gesture_begin(&mut self) {
+        if let Some(anchor) = self
+            .transitions
+            .iter()
+            .rev()
+            .find_map(|t| t.momentum.as_ref().and_then(MomentumState::active_scalar_anchor))
+        {
+            self.elastic_anchor = Some(anchor);
+        }
         let mut finished = std::mem::take(&mut self.transitions);
         for transition in &mut finished {
             transition.ended_by(TransitionOutcome::Cancelled);

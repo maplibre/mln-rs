@@ -100,8 +100,23 @@ impl Transform {
             return;
         }
 
+        let elastic = settle == LimitSettle::Elastic;
+        let interactive = self.source != CameraChangeSource::Command;
+        let elastic_axes = crate::camera::transform_state::ElasticAxes {
+            zoom: (elastic && self.state.limits().elasticity.zoom.is_enabled())
+                || (interactive && self.is_elastic_zoom_active()),
+            pan: (elastic && self.state.limits().elasticity.pan.is_enabled() && camera.center.is_some())
+                || (interactive && self.is_elastic_pan_active()),
+        };
+
         let mut zoom = self.resolve_target_zoom(&camera);
-        self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
+        if !self.state.relaxes_screen_bounds(elastic_axes) {
+            self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
+        } else if !elastic_axes.zoom
+            && let Some(min_screen_zoom) = self.state.min_zoom_for_screen_bounds()
+        {
+            zoom = zoom.max(min_screen_zoom.min(self.state.limits().max_zoom));
+        }
 
         let padding = camera.padding.unwrap_or(self.state.view().padding());
         let mut start_lat_lng = self.view().center(WrapMode::Unwrapped);
@@ -109,16 +124,27 @@ impl Transform {
         // On the globe the ease heads for the center the zoom it was given
         // allows, or else the zoom it starts from; its last
         // frame is bounded by the zoom it ends on.
-        let lat_lng_end = self.state.constrained_center(
-            &if self.state.limits().bounds.is_none() {
+        let lat_lng_end = if elastic_axes.pan {
+            if self.state.limits().bounds.is_none()
+                && self.state.constrain_mode() != crate::camera::ConstrainMode::WidthAndHeight
+                && !globe
+            {
                 self.view().world().wrap(unwrapped_lat_lng)
             } else {
-                // The ease heads for the copy the bounds keep, not one a
-                // world away that every frame would clamp to an edge.
-                self.state.bounds_copy(&unwrapped_lat_lng)
-            },
-            if camera.zoom.is_some() { zoom } else { self.view().zoom() },
-        );
+                unwrapped_lat_lng
+            }
+        } else {
+            self.state.constrained_center(
+                &if self.state.limits().bounds.is_none() {
+                    self.view().world().wrap(unwrapped_lat_lng)
+                } else {
+                    // The ease heads for the copy the bounds keep, not one a
+                    // world away that every frame would clamp to an edge.
+                    self.state.bounds_copy(&unwrapped_lat_lng)
+                },
+                if camera.zoom.is_some() { zoom } else { self.view().zoom() },
+            )
+        };
 
         let mut bearing = match camera.bearing {
             Some(b) => mln_style::math::deg2rad(-b),
@@ -146,12 +172,11 @@ impl Transform {
         // Constrain camera options.
         // The target is drawn in the projection the style gives at its zoom,
         // which the animation may cross into.
-        let elastic = settle == LimitSettle::Elastic;
         let target_globe = match &self.projection_for_zoom {
             Some(projection_for_zoom) => projection_for_zoom(zoom).globe_transition() > 0.0,
             None => globe,
         };
-        zoom = if elastic {
+        zoom = if elastic_axes.zoom {
             let phys_min = if target_globe {
                 crate::camera::constants::MIN_ZOOM
                     + VerticalPerspectiveProjection::zoom_adjustment(0.0, lat_lng_end.latitude())
@@ -178,8 +203,7 @@ impl Transform {
         let raw_pitch = pitch;
         let target_max_pitch = self.state.max_pitch_at(limit_zoom, limit_lat, limit_globe);
         if elastic && (camera.pitch.is_some() || self.is_elastic_pitch_active()) {
-            let (p_min, p_max, _, _, p_d_low, p_d_high) = self.elastic_pitch_bounds(limit_zoom, limit_lat, limit_globe);
-            pitch = mln_style::math::clamp_f64(pitch, p_min - p_d_low, p_max + p_d_high);
+            pitch = self.elastic_pitch_axis(limit_zoom, limit_lat, limit_globe).clamp_elastic(pitch);
         } else {
             pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, target_max_pitch);
         }

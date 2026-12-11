@@ -1,4 +1,5 @@
-//! Momentum: the glide and settling that carry on a release's speed.
+//! Post-gesture motion: friction/curve glides, elastic spring-back and
+//! wall-cushioning, and target snaps unified inside one [`MomentumState`].
 
 use std::f64::consts::PI;
 use std::time::Duration;
@@ -9,9 +10,11 @@ use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
 use super::anchor::sees_plane;
+use super::elastic::{AxisSpringPlan, PanSpringPlan, ReleaseSprings};
 use super::gesture::GestureSerial;
 use super::transition::Transition;
 use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
+use crate::camera::transform_state::ElasticAxes;
 use crate::camera::vertical_perspective_projection::GlobeTurn;
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
@@ -135,37 +138,10 @@ fn bezier(easing: &MomentumEasing) -> UnitBezier {
     UnitBezier::new(easing.x1, easing.y1, easing.x2, easing.y2)
 }
 
-/// One part of a running momentum.
-#[derive(Clone, Copy, Default)]
-struct MomentumPart {
-    /// The fields that this part needs to keep moving or to settle.
-    fields: u16,
-    glide: GlidePlan,
-    /// The share of the distance already applied.
-    applied: f64,
-    moving: bool,
-    /// Where the part may settle once it stops moving.
-    snap: Option<MomentumSnap>,
-    snap_pending: bool,
-    /// The change that the settling makes, while it runs, when it started,
-    /// and its eased share applied.
-    snap_delta: Option<f64>,
-    snap_start: Duration,
-    snap_applied: f64,
-}
-
-impl MomentumPart {
-    fn active(&self) -> bool {
-        self.moving || self.snap_pending || self.snap_delta.is_some()
-    }
-}
-
 // The scalar parts of a momentum, in `MomentumState::scalars`.
-const MOMENTUM_ZOOM: usize = 0;
-
-const MOMENTUM_BEARING: usize = 1;
-
-const MOMENTUM_PITCH: usize = 2;
+pub(super) const MOMENTUM_ZOOM: usize = 0;
+pub(super) const MOMENTUM_BEARING: usize = 1;
+pub(super) const MOMENTUM_PITCH: usize = 2;
 
 /// The zoom, bearing or pitch part of `momentum`, by its index in
 /// `MomentumState::scalars`.
@@ -185,17 +161,86 @@ struct GlideTurn {
     radius: f64,
 }
 
-/// A momentum under way.
+/// Active motion of the 2D pan part inside [`MomentumState`].
+#[derive(Clone, Copy, Default)]
+enum PanMotion {
+    #[default]
+    Idle,
+    Glide {
+        glide: GlidePlan,
+        applied: f64,
+        total: ScreenCoordinate,
+        turn: Option<GlideTurn>,
+    },
+    Spring {
+        plan: PanSpringPlan,
+        start: Duration,
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+struct PanPart {
+    fields: u16,
+    motion: PanMotion,
+}
+
+impl PanPart {
+    fn active(&self) -> bool {
+        !matches!(self.motion, PanMotion::Idle)
+    }
+
+    fn is_spring(&self) -> bool {
+        matches!(self.motion, PanMotion::Spring { .. })
+    }
+}
+
+/// Mutually exclusive active phase of a scalar part (zoom, bearing, or pitch)
+/// inside [`MomentumState`].
+#[derive(Clone, Copy, Default)]
+enum ScalarMotion {
+    #[default]
+    Idle,
+    Glide {
+        glide: GlidePlan,
+        total: f64,
+        applied: f64,
+    },
+    Spring {
+        plan: AxisSpringPlan,
+        start: Duration,
+    },
+    Snap {
+        delta: f64,
+        start: Duration,
+        applied: f64,
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+struct ScalarPart {
+    fields: u16,
+    motion: ScalarMotion,
+    anchor: Option<ScreenCoordinate>,
+    /// Where the part may settle once its glide stops.
+    snap: Option<MomentumSnap>,
+    snap_pending: bool,
+}
+
+impl ScalarPart {
+    fn active(&self) -> bool {
+        !matches!(self.motion, ScalarMotion::Idle) || self.snap_pending
+    }
+
+    fn is_spring(&self) -> bool {
+        matches!(self.motion, ScalarMotion::Spring { .. })
+    }
+}
+
+/// Unified post-gesture physics state: glides, elastic springs (both release
+/// spring-back and mid-glide wall bounces), and target snaps.
 pub(super) struct MomentumState {
-    options: CameraMomentum,
-    /// The pan's distance, with its direction.
-    pan_total: ScreenCoordinate,
-    pan: MomentumPart,
-    /// The turn the pan glides with on the globe with the bearing free.
-    pan_turn: Option<GlideTurn>,
-    /// The zoom, bearing and pitch parts, and each one's signed distance.
-    scalars: [MomentumPart; 3],
-    scalar_totals: [f64; 3],
+    pan: PanPart,
+    scalars: [ScalarPart; 3],
     /// Whether another command took a field that a moving part needed.
     replaced: bool,
     /// When the last frame applied the momentum, from its start.
@@ -203,18 +248,38 @@ pub(super) struct MomentumState {
 }
 
 impl MomentumState {
-    fn anchor(&self, part: usize) -> Option<ScreenCoordinate> {
-        scalar_momentum(&self.options, part).anchor
+    pub(super) fn has_pan_spring(&self) -> bool {
+        self.pan.is_spring()
     }
 
-    /// The anchor of an active scalar glide/snap when no pan is running, so
-    /// concurrent non-momentum transitions (e.g. an elastic pitch spring)
-    /// pivot around the same anchor instead of drifting the ground under it.
+    pub(super) fn has_scalar_spring(&self, part: usize) -> bool {
+        self.scalars[part].is_spring()
+    }
+
+    pub(super) fn has_any_spring(&self) -> bool {
+        self.has_pan_spring() || self.scalars.iter().any(ScalarPart::is_spring)
+    }
+
+    /// Stops any elastic springs inside this momentum while leaving non-spring
+    /// glides and snaps intact.
+    pub(super) fn clear_springs(&mut self) {
+        if self.pan.is_spring() {
+            self.pan.motion = PanMotion::Idle;
+        }
+        for part in &mut self.scalars {
+            if part.is_spring() {
+                part.motion = ScalarMotion::Idle;
+            }
+        }
+    }
+
+    /// The raw screen anchor of an active scalar part when no pan is running,
+    /// preserved across a mid-bounce catch (`Begin` -> `End`).
     pub(super) fn active_scalar_anchor(&self) -> Option<ScreenCoordinate> {
         if self.pan.active() {
             return None;
         }
-        self.scalars.iter().enumerate().find_map(|(i, part)| part.active().then(|| self.anchor(i)).flatten())
+        self.scalars.iter().find_map(|part| part.active().then_some(part.anchor).flatten())
     }
 
     /// Stops the parts that lost a field they need, and returns the fields
@@ -222,15 +287,22 @@ impl MomentumState {
     pub(super) fn retain(&mut self, owned: u16) -> u16 {
         let mut needed = 0;
         let mut replaced = false;
-        for part in std::iter::once(&mut self.pan).chain(self.scalars.iter_mut()) {
+        if self.pan.active() {
+            if self.pan.fields & owned == self.pan.fields {
+                needed |= self.pan.fields;
+            } else {
+                replaced = true;
+                self.pan.motion = PanMotion::Idle;
+            }
+        }
+        for part in &mut self.scalars {
             if !part.active() {
                 continue;
             }
             if part.fields & owned != part.fields {
-                replaced |= part.moving || part.snap_delta.is_some();
-                part.moving = false;
+                replaced |= !matches!(part.motion, ScalarMotion::Idle);
+                part.motion = ScalarMotion::Idle;
                 part.snap_pending = false;
-                part.snap_delta = None;
                 continue;
             }
             needed |= part.fields;
@@ -239,18 +311,18 @@ impl MomentumState {
         needed
     }
 
-    /// The speed of the parts still moving, as of the last frame, which left
-    /// the camera where it stands, and whether another command stopped a
-    /// part early by taking a field it needed.
+    /// The speed of the gliding parts still moving, as of the last frame, and
+    /// whether another command stopped a part early by taking a field it
+    /// needed.
     pub(super) fn end(&self) -> (CameraVelocity, bool) {
         let mut velocity = CameraVelocity::default();
-        if self.pan.moving {
-            let share = self.pan.glide.speed(self.elapsed);
-            velocity.pan = ScreenCoordinate::new(self.pan_total.x * share, self.pan_total.y * share);
+        if let PanMotion::Glide { glide, total, .. } = self.pan.motion {
+            let share = glide.speed(self.elapsed);
+            velocity.pan = ScreenCoordinate::new(total.x * share, total.y * share);
         }
-        let speed = |i: usize| {
-            let part = &self.scalars[i];
-            if part.moving { self.scalar_totals[i] * part.glide.speed(self.elapsed) } else { 0.0 }
+        let speed = |i: usize| match self.scalars[i].motion {
+            ScalarMotion::Glide { glide, total, .. } => total * glide.speed(self.elapsed),
+            _ => 0.0,
         };
         velocity.zoom = speed(MOMENTUM_ZOOM);
         velocity.bearing = speed(MOMENTUM_BEARING);
@@ -287,15 +359,40 @@ fn momentum_value(state: &TransformState, part: usize) -> f64 {
     }
 }
 
-/// Outcome of a single scalar momentum glide step.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Outcome of a single pan glide step.
+enum PanStep {
+    Moved,
+    Stopped,
+    Bounced(PanSpringPlan),
+}
+
+/// Outcome of a single scalar glide step.
 enum ScalarStep {
     Moved,
     Stopped,
-    Bounced,
+    Bounced(AxisSpringPlan),
 }
 
 impl Transform {
+    /// Whether any running momentum has an active elastic pan spring.
+    #[must_use]
+    pub(super) fn has_elastic_pan_spring(&self) -> bool {
+        self.transitions.iter().any(|t| t.momentum.as_ref().is_some_and(MomentumState::has_pan_spring))
+    }
+
+    /// Whether any running momentum has an active elastic spring on scalar
+    /// `part`.
+    #[must_use]
+    pub(super) fn has_elastic_scalar_spring(&self, part: usize) -> bool {
+        self.transitions.iter().any(|t| t.momentum.as_ref().is_some_and(|m| m.has_scalar_spring(part)))
+    }
+
+    /// Whether any running momentum has an active elastic spring on any axis.
+    #[must_use]
+    pub(super) fn has_elastic_spring(&self) -> bool {
+        self.transitions.iter().any(|t| t.momentum.as_ref().is_some_and(MomentumState::has_any_spring))
+    }
+
     /// Continues a gesture with momentum. The momentum replaces the running
     /// animations of the fields that it moves, as a camera command does.
     #[cfg(test)]
@@ -306,16 +403,18 @@ impl Transform {
     ) -> super::CameraCommandId {
         self.command(|transform| {
             transform.with_source(CameraChangeSource::Momentum, |transform| {
-                transform.start_momentum_now(options, animation, None);
+                transform.start_momentum_now(options, &ReleaseSprings::default(), animation, None);
             });
         })
     }
 
-    /// Starts a momentum; `gesture` is the serial of the gesture it
-    /// continues, which ends with it.
+    /// Starts unified post-gesture motion (glides, elastic release springs,
+    /// and target snaps); `gesture` is the serial of the gesture it continues,
+    /// which ends with it.
     pub(super) fn start_momentum_now(
         &mut self,
         options: &CameraMomentum,
+        springs: &ReleaseSprings,
         animation: &AnimationOptions,
         gesture: Option<GestureSerial>,
     ) {
@@ -325,57 +424,94 @@ impl Transform {
             parts,
         };
         let mut momentum = MomentumState {
-            options: *options,
-            pan_total: ScreenCoordinate::new(0.0, 0.0),
-            pan: MomentumPart::default(),
-            pan_turn: None,
-            scalars: [MomentumPart::default(); 3],
-            scalar_totals: [0.0; 3],
+            pan: PanPart::default(),
+            scalars: [ScalarPart::default(); 3],
             replaced: false,
             elapsed: Duration::ZERO,
         };
         let mut moving = 0;
         let mut settling = 0;
-        // The camera's parts that glide, and those that snap.
         let mut moving_parts = CameraParts::default();
         let mut settling_parts = CameraParts::default();
         let mut motion = Duration::ZERO;
-        if let Some((glide, total)) = options.pan.as_ref().and_then(GlidePlan::pan) {
+
+        // 1. Pan: elastic release spring supersedes any pan glide.
+        let mut immediate_pan: Option<LatLng> = None;
+        if let Some(plan) = springs.pan {
+            let dur = plan.duration();
+            if dur.is_zero() {
+                immediate_pan = Some(plan.rest_center(&self.state));
+                settling |= CENTER;
+                settling_parts.pan = true;
+            } else {
+                momentum.pan = PanPart { fields: CENTER, motion: PanMotion::Spring { plan, start: Duration::ZERO } };
+                moving |= CENTER;
+                moving_parts.pan = true;
+                motion = dur;
+            }
+        } else if let Some((glide, total)) = options.pan.as_ref().and_then(GlidePlan::pan) {
             // A turn carries the bearing along.
-            momentum.pan_turn = self.glide_turn(options.pan_anchor, &total);
-            let fields = if momentum.pan_turn.is_some() { CENTER | BEARING } else { CENTER };
-            momentum.pan = MomentumPart { fields, glide, moving: true, ..Default::default() };
+            let turn = self.glide_turn(options.pan_anchor, &total);
+            let fields = if turn.is_some() { CENTER | BEARING } else { CENTER };
+            momentum.pan = PanPart { fields, motion: PanMotion::Glide { glide, applied: 0.0, total, turn } };
             moving |= fields;
             moving_parts.pan = true;
             motion = glide.duration;
-            momentum.pan_total = total;
         }
+
+        // 2. Scalars (zoom, bearing, pitch): each axis enters Spring, Glide,
+        // or Snap independently. When pan is active, scalars do not claim
+        // `CENTER` via an anchor.
         let mut instant = true;
+        let mut immediate_scalars: [Option<(f64, Option<ScreenCoordinate>)>; 3] = [None; 3];
         for (i, field) in [ZOOM, BEARING, PITCH].into_iter().enumerate() {
             let AnchoredMomentum { glide, anchor, snap } = *scalar_momentum(options, i);
-            let part = &mut momentum.scalars[i];
             let camera_part = CameraParts {
                 zoom: i == MOMENTUM_ZOOM,
                 bearing: i == MOMENTUM_BEARING,
                 pitch: i == MOMENTUM_PITCH,
                 ..CameraParts::default()
             };
-            part.fields = field | if anchor.is_some() { CENTER } else { 0 };
+            if let Some(plan) = springs.scalar(i) {
+                let effective_anchor = if momentum.pan.is_spring() { None } else { anchor.or(self.elastic_anchor) };
+                let fields = field | if effective_anchor.is_some() { CENTER } else { 0 };
+                if plan.duration.is_zero() {
+                    immediate_scalars[i] = Some((plan.rest, effective_anchor));
+                    settling |= fields;
+                    settling_parts = settling_parts | camera_part;
+                } else {
+                    momentum.scalars[i] = ScalarPart {
+                        fields,
+                        motion: ScalarMotion::Spring { plan, start: Duration::ZERO },
+                        anchor: effective_anchor,
+                        snap: None,
+                        snap_pending: false,
+                    };
+                    moving |= fields;
+                    moving_parts = moving_parts | camera_part;
+                    motion = motion.max(plan.duration);
+                }
+                continue;
+            }
+            let effective_anchor = if momentum.pan.is_spring() { None } else { anchor };
+            let fields = field | if effective_anchor.is_some() { CENTER } else { 0 };
+            let part = &mut momentum.scalars[i];
+            part.fields = fields;
+            part.anchor = effective_anchor;
             if let Some((glide, total)) = glide.as_ref().and_then(GlidePlan::scalar) {
-                part.glide = glide;
-                part.moving = true;
-                moving |= part.fields;
+                part.motion = ScalarMotion::Glide { glide, total, applied: 0.0 };
+                moving |= fields;
                 moving_parts = moving_parts | camera_part;
                 motion = motion.max(glide.duration);
-                momentum.scalar_totals[i] = total;
             }
             // Without motion, a part settles only if it is near a target now.
             part.snap = snap;
             part.snap_pending = snap.is_some_and(|snap| {
-                part.moving || snap_delta(momentum_value(&self.state, i), &snap, i == MOMENTUM_BEARING) != 0.0
+                !matches!(part.motion, ScalarMotion::Idle)
+                    || snap_delta(momentum_value(&self.state, i), &snap, i == MOMENTUM_BEARING) != 0.0
             });
             if part.snap_pending {
-                settling |= part.fields;
+                settling |= fields;
                 settling_parts = settling_parts | camera_part;
                 if snap.is_some_and(|snap| snap.duration != Duration::ZERO) {
                     instant = false;
@@ -383,10 +519,29 @@ impl Transform {
             }
         }
 
+        let apply_immediate_springs = |transform: &mut Self, momentum: &MomentumState| {
+            if let Some(center) = immediate_pan {
+                let prev_lat = transform.view().center(WrapMode::Unwrapped).latitude();
+                let zoom_spring = momentum.has_scalar_spring(MOMENTUM_ZOOM) || transform.is_elastic_zoom_active();
+                let zoom = if transform.view().is_globe() && !zoom_spring {
+                    transform.view().zoom()
+                        + VerticalPerspectiveProjection::zoom_adjustment(prev_lat, center.latitude())
+                } else {
+                    transform.view().zoom()
+                };
+                transform.set_momentum_lat_lng_zoom(center, zoom, ElasticAxes { zoom: zoom_spring, pan: false });
+            }
+            for (i, settled) in immediate_scalars.into_iter().enumerate() {
+                if let Some((rest, anchor)) = settled {
+                    transform.apply_scalar_spring_value(i, rest, anchor, momentum, true);
+                }
+            }
+        };
+
         let start = self.now();
 
         // A momentum that doesn't move ends at once, without a camera change,
-        // and instant snaps without motion settle at once.
+        // and instant snaps / sub-epsilon springs without motion settle at once.
         if moving == 0 && (settling == 0 || instant) {
             if settling != 0 {
                 let finished = self.release_fields(settling);
@@ -396,12 +551,13 @@ impl Transform {
                     CameraChangeMode::Immediate,
                     settling_parts,
                 )));
+                apply_immediate_springs(self, &momentum);
                 for i in 0..momentum.scalars.len() {
                     let part = &mut momentum.scalars[i];
                     let Some(snap) = part.snap.filter(|_| part.snap_pending) else { continue };
                     part.snap_pending = false;
                     let delta = snap_delta(momentum_value(&self.state, i), &snap, i == MOMENTUM_BEARING);
-                    self.step_scalar(i, delta, momentum.anchor(i));
+                    self.step_scalar_snap(i, delta, part.anchor, &momentum);
                 }
                 self.keep_clear_of_ground();
             }
@@ -427,8 +583,11 @@ impl Transform {
 
         let fields = moving | settling;
         let parts = moving_parts | settling_parts;
+        let finished = self.release_fields(fields);
+        apply_immediate_springs(self, &momentum);
+        let active_fields = momentum.retain(fields);
         let mut transition = Transition::new(
-            fields,
+            active_fields,
             moving,
             start,
             motion,
@@ -440,7 +599,6 @@ impl Transform {
         transition.momentum = Some(momentum);
         transition.gesture = gesture;
         transition.command = self.reporting();
-        let finished = self.release_fields(fields);
         self.transitions.push(transition);
         self.update_movement_flags();
         self.finish_transitions(finished);
@@ -455,33 +613,52 @@ impl Transform {
         result
     }
 
-    /// Steps the zoom, bearing or pitch part of a momentum (for snaps, where
-    /// wall-cushioning does not apply).
-    fn step_scalar(&mut self, part: usize, amount: f64, anchor: Option<ScreenCoordinate>) -> bool {
-        match self.step_scalar_glide(part, amount, 0.0, anchor, None) {
-            ScalarStep::Moved => true,
-            ScalarStep::Stopped | ScalarStep::Bounced => false,
+    /// Steps a scalar part during a snap (no wall-cushioning).
+    fn step_scalar_snap(
+        &mut self,
+        part: usize,
+        amount: f64,
+        anchor: Option<ScreenCoordinate>,
+        momentum: &MomentumState,
+    ) -> bool {
+        let elastic = self.momentum_elastic_axes(momentum);
+        match part {
+            MOMENTUM_ZOOM => matches!(self.step_zoom(amount, 0.0, anchor, elastic, momentum), ScalarStep::Moved),
+            MOMENTUM_BEARING => {
+                self.step_bearing(amount, anchor, elastic, momentum);
+                true
+            }
+            _ => matches!(self.step_pitch(amount, 0.0, anchor, elastic, momentum), ScalarStep::Moved),
         }
     }
 
-    /// Steps a gliding scalar part, queuing a velocity-preserving elastic wall
-    /// cushion if a zoom or pitch glide hits a resting limit with elasticity
-    /// enabled.
+    /// Steps a gliding scalar part, returning a velocity-preserving elastic
+    /// wall-cushion spring if a zoom or pitch glide hits a resting limit.
     fn step_scalar_glide(
         &mut self,
         part: usize,
         amount: f64,
         velocity: f64,
         anchor: Option<ScreenCoordinate>,
-        gesture: Option<GestureSerial>,
+        momentum: &MomentumState,
     ) -> ScalarStep {
+        let elastic = self.momentum_elastic_axes(momentum);
         match part {
-            MOMENTUM_ZOOM => self.step_zoom(amount, velocity, anchor, gesture),
+            MOMENTUM_ZOOM => self.step_zoom(amount, velocity, anchor, elastic, momentum),
             MOMENTUM_BEARING => {
-                self.step_bearing(amount, anchor);
+                self.step_bearing(amount, anchor, elastic, momentum);
                 ScalarStep::Moved
             }
-            _ => self.step_pitch(amount, velocity, anchor, gesture),
+            _ => self.step_pitch(amount, velocity, anchor, elastic, momentum),
+        }
+    }
+
+    /// Active elastic axes combining the advancing `momentum` (whose transition
+    /// slot is temporarily empty) with any other running transitions.
+    fn momentum_elastic_axes(&self, momentum: &MomentumState) -> ElasticAxes {
+        ElasticAxes {
+            zoom: momentum.has_scalar_spring(MOMENTUM_ZOOM) || self.is_elastic_zoom_active(),
+            pan: momentum.has_pan_spring() || self.is_elastic_pan_active(),
         }
     }
 
@@ -491,92 +668,170 @@ impl Transform {
         let transition = &mut self.transitions[index];
         let Some(mut momentum) = transition.momentum.take() else { return };
         let elapsed = transition.elapsed(now);
-        let gesture = transition.gesture;
         let (mut duration, mut moving_fields) = (transition.duration, transition.moving_fields);
         momentum.elapsed = elapsed;
 
-        let advance = |part: &mut MomentumPart| -> f64 {
-            if !part.moving {
-                return 0.0;
-            }
-            let progress = part.glide.progress(elapsed);
-            let fraction = progress - part.applied;
-            part.applied = progress;
-            if progress >= 1.0 {
-                part.moving = false;
-            }
-            fraction
-        };
-        // A part that bounds or limits hold in place stops.
-        let fraction = advance(&mut momentum.pan);
-        if fraction != 0.0 {
-            let total = momentum.pan_total;
-            let moved = match momentum.pan_turn {
-                Some(turn) if self.globe_on_screen() => {
-                    self.step_glide_turn(&turn, momentum.pan.glide.distance * fraction)
+        // 1. Advance pan (glide or elastic spring).
+        match momentum.pan.motion {
+            PanMotion::Idle => {}
+            PanMotion::Glide { glide, applied, total, turn } => {
+                let speed = glide.speed(elapsed);
+                let pan_velocity = ScreenCoordinate::new(total.x * speed, total.y * speed);
+                let progress = glide.progress(elapsed);
+                let fraction = progress - applied;
+                let done = progress >= 1.0;
+                if let PanMotion::Glide { applied: a, .. } = &mut momentum.pan.motion {
+                    *a = progress;
                 }
-                _ => self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)),
-            };
-            if moved {
-                // Panning toward the equator on the globe can lower apparent
-                // zoom when `max_zoom` caps compensation; enforce dynamic
-                // limits immediately before any bearing momentum step.
-                self.clamp_momentum_limits();
-            } else {
-                momentum.pan.moving = false;
+                if fraction != 0.0 {
+                    let elastic_zoom = momentum.has_scalar_spring(MOMENTUM_ZOOM) || self.is_elastic_zoom_active();
+                    let step = match turn {
+                        Some(turn) if self.globe_on_screen() => {
+                            self.step_glide_turn(&turn, glide.distance * fraction, pan_velocity, elastic_zoom)
+                        }
+                        _ => self.step_pan(
+                            ScreenCoordinate::new(total.x * fraction, total.y * fraction),
+                            pan_velocity,
+                            elastic_zoom,
+                        ),
+                    };
+                    match step {
+                        PanStep::Moved => {
+                            self.clamp_momentum_limits(&momentum);
+                            if done {
+                                momentum.pan.motion = PanMotion::Idle;
+                            }
+                        }
+                        PanStep::Stopped => {
+                            momentum.pan.motion = PanMotion::Idle;
+                        }
+                        PanStep::Bounced(plan) => {
+                            momentum.pan.fields = CENTER;
+                            momentum.pan.motion = PanMotion::Spring { plan, start: elapsed };
+                            duration = duration.max(elapsed.saturating_add(plan.duration()));
+                            moving_fields |= CENTER;
+                            // Pan spring now owns `CENTER`; drop scalar anchors
+                            // so concurrent scalar glides/snaps do not fight it.
+                            for s in &mut momentum.scalars {
+                                s.anchor = None;
+                                s.fields &= !CENTER;
+                            }
+                            self.clamp_momentum_limits(&momentum);
+                        }
+                    }
+                } else if done {
+                    momentum.pan.motion = PanMotion::Idle;
+                }
+            }
+            PanMotion::Spring { plan, start } => {
+                let t = elapsed.saturating_sub(start).as_secs_f64();
+                let finished = now.is_none() || t >= plan.duration().as_secs_f64();
+                let prev_lat = self.view().center(WrapMode::Unwrapped).latitude();
+                let center = plan.sample(&self.state, t, finished);
+                let zoom_spring = momentum.has_scalar_spring(MOMENTUM_ZOOM) || self.is_elastic_zoom_active();
+                let zoom = if self.view().is_globe() && !zoom_spring {
+                    self.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(prev_lat, center.latitude())
+                } else {
+                    self.view().zoom()
+                };
+                // Keep pan bounds relaxed until both pan and any simultaneous
+                // zoom spring reach their mutually legal resting pose.
+                let elastic = ElasticAxes { zoom: zoom_spring, pan: !finished || zoom_spring };
+                self.set_momentum_lat_lng_zoom(center, zoom, elastic);
+                if finished {
+                    momentum.pan.motion = PanMotion::Idle;
+                }
+                self.clamp_momentum_limits(&momentum);
             }
         }
+
+        // 2. Advance scalars (zoom, bearing, pitch): each part is in Idle,
+        // Glide, Spring, or Snap.
         for i in 0..momentum.scalars.len() {
-            let anchor = momentum.anchor(i);
-            let total = momentum.scalar_totals[i];
-            let part = &mut momentum.scalars[i];
-            let velocity = if part.moving { total * part.glide.speed(elapsed) } else { 0.0 };
-            let fraction = advance(part);
-            if fraction != 0.0 {
-                match self.step_scalar_glide(i, total * fraction, velocity, anchor, gesture) {
-                    ScalarStep::Moved => {}
-                    ScalarStep::Stopped => part.moving = false,
-                    ScalarStep::Bounced => {
-                        part.moving = false;
-                        part.snap_pending = false;
-                        part.snap_delta = None;
+            let anchor = if momentum.pan.is_spring() { None } else { momentum.scalars[i].anchor };
+            match momentum.scalars[i].motion {
+                ScalarMotion::Idle => {}
+                ScalarMotion::Glide { glide, total, applied } => {
+                    let velocity = total * glide.speed(elapsed);
+                    let progress = glide.progress(elapsed);
+                    let fraction = progress - applied;
+                    let done = progress >= 1.0;
+                    if let ScalarMotion::Glide { applied: a, .. } = &mut momentum.scalars[i].motion {
+                        *a = progress;
+                    }
+                    if fraction != 0.0 {
+                        match self.step_scalar_glide(i, total * fraction, velocity, anchor, &momentum) {
+                            ScalarStep::Moved => {
+                                if done {
+                                    momentum.scalars[i].motion = ScalarMotion::Idle;
+                                }
+                            }
+                            ScalarStep::Stopped => {
+                                momentum.scalars[i].motion = ScalarMotion::Idle;
+                            }
+                            ScalarStep::Bounced(plan) => {
+                                momentum.scalars[i].motion = ScalarMotion::Spring { plan, start: elapsed };
+                                momentum.scalars[i].snap_pending = false;
+                                duration = duration.max(elapsed.saturating_add(plan.duration));
+                                moving_fields |= momentum.scalars[i].fields;
+                            }
+                        }
+                    } else if done {
+                        momentum.scalars[i].motion = ScalarMotion::Idle;
+                    }
+                }
+                ScalarMotion::Spring { plan, start } => {
+                    let t = elapsed.saturating_sub(start).as_secs_f64();
+                    let finished = now.is_none() || t >= plan.duration.as_secs_f64();
+                    let value = plan.sample(t, finished);
+                    if finished {
+                        momentum.scalars[i].motion = ScalarMotion::Idle;
+                    }
+                    self.apply_scalar_spring_value(i, value, anchor, &momentum, finished);
+                }
+                ScalarMotion::Snap { delta, start, applied } => {
+                    if let Some(MomentumSnap { duration: snap_dur, .. }) = momentum.scalars[i].snap {
+                        // Without a clock, the snap ends with its command.
+                        let t = if snap_dur.is_zero() || now.is_none() {
+                            1.0
+                        } else {
+                            mln_style::math::clamp_f64(
+                                elapsed.saturating_sub(start).div_duration_f64(snap_dur),
+                                0.0,
+                                1.0,
+                            )
+                        };
+                        let eased = if t >= 1.0 { 1.0 } else { DEFAULT_TRANSITION_EASE.solve(t, 0.001) };
+                        let fraction = eased - applied;
+                        if let ScalarMotion::Snap { applied: a, .. } = &mut momentum.scalars[i].motion {
+                            *a = eased;
+                        }
+                        let moved = fraction == 0.0 || self.step_scalar_snap(i, delta * fraction, anchor, &momentum);
+                        if t >= 1.0 || !moved {
+                            momentum.scalars[i].motion = ScalarMotion::Idle;
+                        }
+                    } else {
+                        momentum.scalars[i].motion = ScalarMotion::Idle;
                     }
                 }
             }
-            // The part settles once it stops moving, which can be before its
+
+            // A part settles once its glide stops, which can be before its
             // planned end when bounds, limits, or commands stopped it.
-            if part.snap_pending
-                && !part.moving
-                && let Some(snap) = part.snap
+            if momentum.scalars[i].snap_pending
+                && matches!(momentum.scalars[i].motion, ScalarMotion::Idle)
+                && let Some(snap) = momentum.scalars[i].snap
             {
-                part.snap_pending = false;
+                momentum.scalars[i].snap_pending = false;
                 let delta = snap_delta(momentum_value(&self.state, i), &snap, i == MOMENTUM_BEARING);
                 if delta != 0.0 {
-                    part.snap_delta = Some(delta);
-                    part.snap_start = elapsed;
-                    duration = duration.max(elapsed.saturating_add(snap.duration));
-                    moving_fields |= part.fields;
-                }
-            }
-            if let Some(delta) = part.snap_delta
-                && let Some(MomentumSnap { duration, .. }) = part.snap
-            {
-                // Without a clock, the snap ends with its command.
-                let t = if duration.is_zero() || now.is_none() {
-                    1.0
-                } else {
-                    mln_style::math::clamp_f64(
-                        elapsed.saturating_sub(part.snap_start).div_duration_f64(duration),
-                        0.0,
-                        1.0,
-                    )
-                };
-                let eased = if t >= 1.0 { 1.0 } else { DEFAULT_TRANSITION_EASE.solve(t, 0.001) };
-                let fraction = eased - part.snap_applied;
-                part.snap_applied = eased;
-                let moved = fraction == 0.0 || self.step_scalar(i, delta * fraction, anchor);
-                if t >= 1.0 || !moved {
-                    part.snap_delta = None;
+                    if snap.duration.is_zero() || now.is_none() {
+                        self.step_scalar_snap(i, delta, anchor, &momentum);
+                    } else {
+                        momentum.scalars[i].motion = ScalarMotion::Snap { delta, start: elapsed, applied: 0.0 };
+                        duration = duration.max(elapsed.saturating_add(snap.duration));
+                        moving_fields |= momentum.scalars[i].fields;
+                    }
                 }
             }
         }
@@ -587,6 +842,69 @@ impl Transform {
         transition.moving_fields = moving_fields;
         transition.fields = momentum.retain(transition.fields);
         transition.momentum = Some(momentum);
+    }
+
+    /// Places `(center, zoom)` under `elastic`, enforcing `ConstrainMode::Screen`
+    /// bounds once neither pan nor coupled zoom elasticity is relaxing them.
+    fn set_momentum_lat_lng_zoom(&mut self, mut center: LatLng, mut zoom: f64, elastic: ElasticAxes) {
+        if !self.state.relaxes_screen_bounds(elastic) {
+            let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
+            self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
+            if let Some(bounded_center) = bounded.center {
+                center = bounded_center;
+            }
+        }
+        self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, zoom));
+    }
+
+    /// Places one sampled scalar spring value (`zoom`, `angle` rad, or `pitch`
+    /// rad) onto `self.state`, holding `anchor` if present.
+    fn apply_scalar_spring_value(
+        &mut self,
+        part: usize,
+        value: f64,
+        anchor_screen: Option<ScreenCoordinate>,
+        momentum: &MomentumState,
+        finished: bool,
+    ) {
+        let mut elastic = self.momentum_elastic_axes(momentum);
+        if part == MOMENTUM_ZOOM {
+            elastic.zoom = !finished;
+        }
+        let anchor = self.momentum_anchor(anchor_screen, part);
+        match part {
+            MOMENTUM_ZOOM => {
+                let before = self.state.view().zoom();
+                let center = self.view().center(WrapMode::Unwrapped);
+                self.set_momentum_lat_lng_zoom(center, value, elastic);
+                match anchor {
+                    Some((point, lat_lng, height)) if self.globe_on_screen() && self.state.view().zoom() != before => {
+                        let zoom_delta = self.state.view().zoom() - before;
+                        let free_bearing = self.is_globe_trackball();
+                        self.state.with_elastic(elastic, |state| {
+                            VerticalPerspectiveProjection::zoom_around_point(
+                                state,
+                                &point,
+                                &lat_lng,
+                                height,
+                                zoom_delta,
+                                free_bearing,
+                            );
+                        });
+                    }
+                    _ => self.hold_momentum_anchor(anchor, elastic),
+                }
+            }
+            MOMENTUM_BEARING => {
+                self.state.set_angle(mln_style::math::wrap(value, -PI, PI));
+                self.hold_momentum_anchor(anchor, elastic);
+            }
+            _ => {
+                self.state.set_pitch(value);
+                self.hold_momentum_anchor(anchor, elastic);
+            }
+        }
+        self.clamp_momentum_limits(momentum);
     }
 
     /// The anchor `anchor` (from the top left) as a state point, from the
@@ -612,23 +930,21 @@ impl Transform {
     /// anchor holds it on, is at `point` again; on a Mercator view, where the
     /// camera can hold it there (see `Transform::hold_anchor`), and the step
     /// moves around the view's center elsewhere.
-    fn hold_momentum_anchor(&mut self, anchor: Option<(ScreenCoordinate, LatLng, f64)>) {
+    fn hold_momentum_anchor(&mut self, anchor: Option<(ScreenCoordinate, LatLng, f64)>, elastic: ElasticAxes) {
         let Some((point, lat_lng, height)) = anchor else { return };
         if !self.view().is_globe() && !sees_plane(self.view(), &point, height) {
             return;
         }
-        let elastic_zoom = self.is_elastic_zoom_active();
-        let result =
-            self.state.with_elastic_zoom(elastic_zoom, |state| state.move_lat_lng_at(&lat_lng, &point, height));
+        let result = self.state.with_elastic(elastic, |state| state.move_lat_lng_at(&lat_lng, &point, height));
         if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
         }
     }
 
-    // Momentum steps, applied to the state as it stands. Each returns whether
-    // it moved the camera, which bounds and limits can prevent.
+    // Momentum glide steps, applied to the state as it stands. Each returns
+    // whether it moved, stopped at a wall, or cushioned into an elastic spring.
 
-    fn step_pan(&mut self, offset: ScreenCoordinate) -> bool {
+    fn step_pan(&mut self, offset: ScreenCoordinate, velocity: ScreenCoordinate, elastic_zoom: bool) -> PanStep {
         // Each step moves the content no farther than a drag moves it in one
         // event, so the travel on screen stays even at high pitch. A frame
         // that would need more steps than a frame can afford takes longer
@@ -637,7 +953,7 @@ impl Transform {
         const MAX_STEPS: f64 = 100.0;
         let distance = offset.x.hypot(offset.y);
         if distance.is_nan() || distance <= 0.0 {
-            return true;
+            return PanStep::Moved;
         }
         let before = self.view().center(WrapMode::Unwrapped);
         let steps = f64::min((distance / MAX_STEP).ceil(), MAX_STEPS);
@@ -645,7 +961,9 @@ impl Transform {
         let bounded = self.state.limits().bounds.is_some();
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
-                self.step_globe_pan(&step);
+                if let Some(plan) = self.step_globe_pan(&step, velocity, elastic_zoom) {
+                    return PanStep::Bounced(plan);
+                }
                 continue;
             }
             let size = self.state.view().size();
@@ -666,12 +984,15 @@ impl Transform {
             };
             let mut zoom = self.state.view().zoom();
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
-            let elastic_zoom = self.is_elastic_zoom_active();
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            let elastic = ElasticAxes { zoom: elastic_zoom, pan: false };
+            self.state.with_elastic(elastic, |state| {
                 state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
             });
+            if let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
+                return PanStep::Bounced(plan);
+            }
         }
-        self.view().center(WrapMode::Unwrapped) != before
+        if self.view().center(WrapMode::Unwrapped) == before { PanStep::Stopped } else { PanStep::Moved }
     }
 
     /// The turn a pan glide of `total` pixels takes on the globe with the
@@ -706,22 +1027,40 @@ impl Transform {
     /// Turns the planet by `turn` for `pixels` of a pan glide. A zoom
     /// alongside changes the planet's size on screen, and the turn's rate
     /// with it, so the surface keeps its speed on screen.
-    fn step_glide_turn(&mut self, turn: &GlideTurn, pixels: f64) -> bool {
+    fn step_glide_turn(
+        &mut self,
+        turn: &GlideTurn,
+        pixels: f64,
+        velocity: ScreenCoordinate,
+        elastic_zoom: bool,
+    ) -> PanStep {
         let angle = pixels * turn.turn.radians_per_pixel * turn.radius / self.globe_radius_pixels();
         if !angle.is_finite() {
-            return false;
+            return PanStep::Stopped;
         }
         let before = (self.view().center(WrapMode::Unwrapped), self.view().angle());
         let camera = VerticalPerspectiveProjection::turn_camera(self.state.view(), &turn.turn, angle);
-        self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing));
-        (self.view().center(WrapMode::Unwrapped), self.view().angle()) != before
+        self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing), elastic_zoom);
+        if let Some(plan) = self.pan_wall_spring(&camera.center, velocity) {
+            return PanStep::Bounced(plan);
+        }
+        if (self.view().center(WrapMode::Unwrapped), self.view().angle()) == before {
+            PanStep::Stopped
+        } else {
+            PanStep::Moved
+        }
     }
 
     /// One pan step on the globe, as a drag around the view center
     /// ([`Self::move_by_with_anchor`] without an anchor) makes it: the
     /// planet turns, on the sphere at the center's altitude, the bearing too
-    /// when it is free.
-    fn step_globe_pan(&mut self, step: &ScreenCoordinate) {
+    /// when it is free. Returns a wall-cushion plan if a bound was hit.
+    fn step_globe_pan(
+        &mut self,
+        step: &ScreenCoordinate,
+        velocity: ScreenCoordinate,
+        elastic_zoom: bool,
+    ) -> Option<PanSpringPlan> {
         let view = self.state.view();
         let size = view.size();
         let view_center = view.padding().center_in(size);
@@ -734,13 +1073,14 @@ impl Transform {
         } else {
             (VerticalPerspectiveProjection::drag_center(view, &grab, &pan_delta, height), None)
         };
-        self.set_globe_center_and_bearing(&center, bearing);
+        self.set_globe_center_and_bearing(&center, bearing, elastic_zoom);
+        self.pan_wall_spring(&center, velocity)
     }
 
     /// Moves the globe's center to `center`, as far as the limits let it, and
     /// turns the bearing to `bearing` if one is given; the zoom keeps the
     /// planet's size as the latitude changes.
-    fn set_globe_center_and_bearing(&mut self, center: &LatLng, bearing: Option<f64>) {
+    fn set_globe_center_and_bearing(&mut self, center: &LatLng, bearing: Option<f64>, elastic_zoom: bool) {
         let center = self.state.constrained_center(center, self.view().zoom());
         let zoom = self.view().zoom()
             + VerticalPerspectiveProjection::zoom_adjustment(
@@ -750,8 +1090,9 @@ impl Transform {
         if let Some(bearing) = bearing {
             self.state.set_angle(mln_style::math::deg2rad(-bearing));
         }
-        let elastic_zoom = self.is_elastic_zoom_active();
-        self.state.with_elastic_zoom(elastic_zoom, |state| state.set_lat_lng_zoom(&center, zoom));
+        self.state.with_elastic(ElasticAxes { zoom: elastic_zoom, pan: false }, |state| {
+            state.set_lat_lng_zoom(&center, zoom);
+        });
     }
 
     fn step_zoom(
@@ -759,53 +1100,54 @@ impl Transform {
         zoom: f64,
         velocity: f64,
         anchor_screen: Option<ScreenCoordinate>,
-        gesture: Option<GestureSerial>,
+        elastic: ElasticAxes,
+        momentum: &MomentumState,
     ) -> ScalarStep {
         let before = self.state.view().zoom();
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_ZOOM);
         let center = self.view().center(WrapMode::Unwrapped);
-        let rest_min = self.state.resting_min_zoom_at_latitude(center.latitude());
         let rest_max = self.state.limits().max_zoom;
         let raw = before + zoom;
-        let hit_wall = if zoom > 0.0 && raw > rest_max + 1e-12 {
-            Some(rest_max)
-        } else if zoom < 0.0 && raw < rest_min - 1e-12 {
-            Some(rest_min)
-        } else {
-            None
-        };
         let mut target = mln_style::math::clamp_f64(raw, self.state.min_zoom_at_latitude(center.latitude()), rest_max);
         let mut camera = CameraOptions { center: Some(center), ..Default::default() };
-        self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
-        self.state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
+        if !elastic.pan {
+            self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
+        } else if let Some(min_screen_zoom) = self.state.min_zoom_for_screen_bounds() {
+            target = target.max(min_screen_zoom.min(rest_max));
+        }
+        let step_elastic = ElasticAxes { zoom: false, pan: elastic.pan };
+        self.state.with_elastic(step_elastic, |state| {
+            state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
+        });
         match anchor {
             // On the globe the zoom around the anchor is the globe's, as in
             // apply_transitions.
             Some((point, lat_lng, height)) if self.globe_on_screen() && self.state.view().zoom() != before => {
                 let zoom_delta = self.state.view().zoom() - before;
                 let free_bearing = self.is_globe_trackball();
-                VerticalPerspectiveProjection::zoom_around_point(
-                    &mut self.state,
-                    &point,
-                    &lat_lng,
-                    height,
-                    zoom_delta,
-                    free_bearing,
-                );
+                self.state.with_elastic(step_elastic, |state| {
+                    VerticalPerspectiveProjection::zoom_around_point(
+                        state,
+                        &point,
+                        &lat_lng,
+                        height,
+                        zoom_delta,
+                        free_bearing,
+                    );
+                });
             }
-            _ => self.hold_momentum_anchor(anchor),
+            _ => self.hold_momentum_anchor(anchor, step_elastic),
         }
-        self.clamp_momentum_limits();
-        if let Some(wall) = hit_wall
-            && velocity != 0.0
-            && self.queue_zoom_wall_bounce(wall, velocity, anchor_screen, gesture)
-        {
-            return ScalarStep::Bounced;
+        self.clamp_momentum_limits(momentum);
+        if let Some(plan) = self.zoom_wall_spring(raw, velocity) {
+            return ScalarStep::Bounced(plan);
         }
         if self.state.view().zoom() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
     }
 
-    fn clamp_momentum_limits(&mut self) {
+    fn clamp_momentum_limits(&mut self, momentum: &MomentumState) {
+        let pitch_elastic = momentum.has_scalar_spring(MOMENTUM_PITCH) || self.is_elastic_pitch_active();
+        let bearing_elastic = momentum.has_scalar_spring(MOMENTUM_BEARING) || self.is_elastic_bearing_active();
         if let Some(projection_for_zoom) = &self.projection_for_zoom {
             let next = projection_for_zoom(self.state.view().zoom());
             if next != self.state.view().params().projection {
@@ -816,10 +1158,10 @@ impl Transform {
                 let angle = self.state.view().angle();
                 let pitch = self.state.view().pitch();
                 self.state.set_projection(next);
-                if self.is_elastic_pitch_active() {
+                if pitch_elastic {
                     self.state.set_pitch(pitch);
                 }
-                if self.is_elastic_bearing_active()
+                if bearing_elastic
                     || (matches!(self.state.limits().bearing, crate::camera::BearingLimit::LockedBelow { .. })
                         && !self.bearing_locked)
                 {
@@ -827,7 +1169,7 @@ impl Transform {
                 }
             }
         }
-        if !self.is_elastic_pitch_active() {
+        if !pitch_elastic {
             let max_pitch = self.state.max_pitch_now();
             if self.state.view().pitch() > max_pitch {
                 self.state.set_pitch(max_pitch);
@@ -839,7 +1181,13 @@ impl Transform {
         self.latch_bearing_lock();
     }
 
-    fn step_bearing(&mut self, bearing: f64, anchor: Option<ScreenCoordinate>) {
+    fn step_bearing(
+        &mut self,
+        bearing: f64,
+        anchor: Option<ScreenCoordinate>,
+        elastic: ElasticAxes,
+        momentum: &MomentumState,
+    ) {
         if self.bearing_locked {
             return;
         }
@@ -849,8 +1197,8 @@ impl Transform {
             -PI,
             PI,
         ));
-        self.hold_momentum_anchor(anchor);
-        self.clamp_momentum_limits();
+        self.hold_momentum_anchor(anchor, elastic);
+        self.clamp_momentum_limits(momentum);
     }
 
     fn step_pitch(
@@ -858,30 +1206,21 @@ impl Transform {
         pitch: f64,
         velocity_deg: f64,
         anchor_screen: Option<ScreenCoordinate>,
-        gesture: Option<GestureSerial>,
+        elastic: ElasticAxes,
+        momentum: &MomentumState,
     ) -> ScalarStep {
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_PITCH);
         let before = self.state.view().pitch();
         let min_pitch = self.state.limits().min_pitch;
         let max_pitch = self.state.max_pitch_now();
         let raw = before + mln_style::math::deg2rad(pitch);
-        let hit_wall = if pitch > 0.0 && raw > max_pitch + 1e-12 {
-            Some(max_pitch)
-        } else if pitch < 0.0 && raw < min_pitch - 1e-12 {
-            Some(min_pitch)
-        } else {
-            None
-        };
         self.state.set_pitch(mln_style::math::clamp_f64(raw, min_pitch, max_pitch));
         if self.state.view().pitch() != before {
-            self.hold_momentum_anchor(anchor);
-            self.clamp_momentum_limits();
+            self.hold_momentum_anchor(anchor, elastic);
+            self.clamp_momentum_limits(momentum);
         }
-        if let Some(wall) = hit_wall
-            && velocity_deg != 0.0
-            && self.queue_pitch_wall_bounce(wall, velocity_deg, anchor_screen, gesture)
-        {
-            return ScalarStep::Bounced;
+        if let Some(plan) = self.pitch_wall_spring(raw, velocity_deg) {
+            return ScalarStep::Bounced(plan);
         }
         if self.state.view().pitch() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
     }

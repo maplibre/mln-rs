@@ -49,6 +49,7 @@ impl CameraTab {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ElasticAxis {
     #[default]
+    Pan,
     Zoom,
     Pitch,
     Bearing,
@@ -57,6 +58,7 @@ enum ElasticAxis {
 impl ElasticAxis {
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Pan => "pan",
             Self::Zoom => "zoom",
             Self::Pitch => "pitch",
             Self::Bearing => "bearing",
@@ -65,6 +67,7 @@ impl ElasticAxis {
 
     fn parse(value: &str) -> Option<Self> {
         match value {
+            "pan" => Some(Self::Pan),
             "zoom" => Some(Self::Zoom),
             "pitch" => Some(Self::Pitch),
             "bearing" => Some(Self::Bearing),
@@ -74,6 +77,7 @@ impl ElasticAxis {
 
     const fn overscroll_range(self) -> (f64, f64, f64, &'static str) {
         match self {
+            Self::Pan => (10.0, 300.0, 10.0, " px"),
             Self::Zoom => (0.05, 2.0, 0.05, ""),
             Self::Pitch => (1.0, 25.0, 1.0, "°"),
             Self::Bearing => (1.0, 45.0, 1.0, "°"),
@@ -82,6 +86,7 @@ impl ElasticAxis {
 
     const fn default_axis(self) -> AxisElasticity {
         match self {
+            Self::Pan => AxisElasticity::DEFAULT_PAN,
             Self::Zoom => AxisElasticity::DEFAULT_ZOOM,
             Self::Pitch => AxisElasticity::DEFAULT_PITCH,
             Self::Bearing => AxisElasticity::DEFAULT_BEARING,
@@ -115,7 +120,7 @@ impl Default for CameraPanelState {
     fn default() -> Self {
         Self {
             tab: CameraTab::Pose,
-            elastic_axis: ElasticAxis::Zoom,
+            elastic_axis: ElasticAxis::Pan,
             min_zoom: 0.0,
             max_zoom: 22.0,
             pitch_preset: PitchLimitPreset::Dynamic,
@@ -172,6 +177,9 @@ impl CameraPanelState {
         }
         self.globe_trackball = bounds.globe_pan_mode == GlobePanMode::Trackball;
         self.elasticity = bounds.elasticity;
+        if bounds.elasticity.pan.is_enabled() {
+            self.remembered_elasticity.pan = bounds.elasticity.pan;
+        }
         if bounds.elasticity.zoom.is_enabled() {
             self.remembered_elasticity.zoom = bounds.elasticity.zoom;
         }
@@ -275,6 +283,7 @@ impl CameraPanelState {
                     "Axis",
                     self.elastic_axis.as_str(),
                     vec![
+                        SegmentOption::new("pan", "Pan"),
                         SegmentOption::new("zoom", "Zoom"),
                         SegmentOption::new("pitch", "Pitch"),
                         SegmentOption::new("bearing", "Bearing"),
@@ -521,6 +530,7 @@ impl CameraPanelState {
 
     const fn selected_elastic_axis(&self) -> AxisElasticity {
         match self.elastic_axis {
+            ElasticAxis::Pan => self.elasticity.pan,
             ElasticAxis::Zoom => self.elasticity.zoom,
             ElasticAxis::Pitch => self.elasticity.pitch,
             ElasticAxis::Bearing => self.elasticity.bearing,
@@ -529,6 +539,7 @@ impl CameraPanelState {
 
     const fn remembered_axis(&self) -> AxisElasticity {
         match self.elastic_axis {
+            ElasticAxis::Pan => self.remembered_elasticity.pan,
             ElasticAxis::Zoom => self.remembered_elasticity.zoom,
             ElasticAxis::Pitch => self.remembered_elasticity.pitch,
             ElasticAxis::Bearing => self.remembered_elasticity.bearing,
@@ -537,6 +548,12 @@ impl CameraPanelState {
 
     fn set_selected_elastic_axis(&mut self, axis: AxisElasticity) {
         match self.elastic_axis {
+            ElasticAxis::Pan => {
+                self.elasticity.pan = axis;
+                if axis.is_enabled() {
+                    self.remembered_elasticity.pan = axis;
+                }
+            }
             ElasticAxis::Zoom => {
                 self.elasticity.zoom = axis;
                 if axis.is_enabled() {
@@ -612,13 +629,21 @@ mod tests {
         assert_near(high_pitch, 70.0);
         assert_eq!(bounds.bearing, BearingLimit::LockedBelow { min_zoom: 7.5, bearing: 0.0 });
 
-        // Switch to Elastic tab: disable zoom independently, tune pitch spring,
-        // verify bearing stays untouched, and re-enabling zoom restores prior value.
+        // Switch to Elastic tab: disable pan independently, tune pan & pitch
+        // springs, verify bearing stays untouched, and re-enabling pan restores
+        // its prior overscroll.
         lab.set_camera_control("camera-tab", ControlValue::String("elastic".to_owned()), &mut map);
+        lab.set_camera_control("elastic-overscroll", ControlValue::Number(180.0), &mut map);
+        assert_near(map.snapshot().bounds.elasticity.pan.max_overscroll, 180.0);
         lab.set_camera_control("elastic-enabled", ControlValue::Bool(false), &mut map);
-        assert!(!map.snapshot().bounds.elasticity.zoom.is_enabled());
+        assert!(!map.snapshot().bounds.elasticity.pan.is_enabled());
+        assert!(map.snapshot().bounds.elasticity.zoom.is_enabled());
         assert!(map.snapshot().bounds.elasticity.pitch.is_enabled());
         assert!(map.snapshot().bounds.elasticity.bearing.is_enabled());
+
+        lab.set_camera_control("elastic-axis", ControlValue::String("zoom".to_owned()), &mut map);
+        lab.set_camera_control("elastic-enabled", ControlValue::Bool(false), &mut map);
+        assert!(!map.snapshot().bounds.elasticity.zoom.is_enabled());
 
         lab.set_camera_control("elastic-axis", ControlValue::String("pitch".to_owned()), &mut map);
         lab.set_camera_control("elastic-overscroll", ControlValue::Number(18.0), &mut map);
@@ -631,7 +656,10 @@ mod tests {
         // Bearing remained at default.
         assert_near(map.snapshot().bounds.elasticity.bearing.max_overscroll, 15.0);
 
-        // Re-enabling zoom restores its previous overscroll (0.75).
+        // Re-enabling pan and zoom restores their previous overscroll values.
+        lab.set_camera_control("elastic-axis", ControlValue::String("pan".to_owned()), &mut map);
+        lab.set_camera_control("elastic-enabled", ControlValue::Bool(true), &mut map);
+        assert_near(map.snapshot().bounds.elasticity.pan.max_overscroll, 180.0);
         lab.set_camera_control("elastic-axis", ControlValue::String("zoom".to_owned()), &mut map);
         lab.set_camera_control("elastic-enabled", ControlValue::Bool(true), &mut map);
         assert_near(map.snapshot().bounds.elasticity.zoom.max_overscroll, 0.75);

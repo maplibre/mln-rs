@@ -52,6 +52,43 @@ pub(crate) struct CameraPlacement {
 /// A map's camera with the limits that constrain it: the [`View`] it shows
 /// now, and the bounds, zoom, pitch and field of view it may move within.
 ///
+/// Maximum latitude (degrees) allowed during interactive elastic Mercator pan
+/// overscroll, strictly below the ±90° pole singularity so `center_offset` and
+/// `unproject_from_center` stay finite and invertible.
+pub(crate) const MAX_ELASTIC_MERCATOR_LAT: f64 = 89.5;
+
+/// Maximum latitude (degrees) allowed during interactive elastic globe pole
+/// overscroll when resting `max_latitude` is below 90°.
+pub(crate) const MAX_ELASTIC_GLOBE_LAT: f64 = 89.9;
+
+/// Resting and physical limits for a single 1D spatial coordinate axis (world
+/// pixels on flat projections, or degrees on the globe).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpatialAxisBounds {
+    pub(crate) rest_min: f64,
+    pub(crate) rest_max: f64,
+    pub(crate) phys_min: f64,
+    pub(crate) phys_max: f64,
+}
+
+impl SpatialAxisBounds {
+    fn new(rest_min: f64, rest_max: f64, phys_min: f64, phys_max: f64) -> Self {
+        Self { rest_min, rest_max, phys_min, phys_max }
+    }
+}
+
+/// Which spatial/zoom axes temporarily relax clamping from resting limits to
+/// their physical envelopes during interactive elastic gestures or springs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ElasticAxes {
+    pub(crate) zoom: bool,
+    pub(crate) pan: bool,
+}
+
+impl ElasticAxes {
+    pub(crate) const NONE: Self = Self { zoom: false, pan: false };
+}
+
 /// Setters ignore numbers that aren't finite.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransformState {
@@ -60,10 +97,8 @@ pub struct TransformState {
     /// Where a world that doesn't wrap keeps the center, in its world square:
     /// the bounds' box, or the whole square.
     center_world_box: WorldBox,
-    /// Temporarily relaxes zoom clamping in `lat_lng_zoom_params` from resting
-    /// limits to the physical zoom envelope during interactive elastic
-    /// gestures and spring-back frames.
-    elastic_zoom: bool,
+    /// Axes whose clamping is temporarily relaxed to their physical envelopes.
+    elastic: ElasticAxes,
 }
 
 impl Default for TransformState {
@@ -79,7 +114,7 @@ impl TransformState {
             view: View::new(ViewParams::new()),
             limits: CameraLimits { constrain_mode, ..CameraLimits::default() },
             center_world_box: WorldBox::FULL,
-            elastic_zoom: false,
+            elastic: ElasticAxes::NONE,
         }
     }
 
@@ -87,7 +122,7 @@ impl TransformState {
     pub(crate) fn from_parts(params: ViewParams, limits: &CameraLimits) -> Self {
         let center_world_box = center_world_box(params.projection.world(), limits.bounds.as_ref());
         let mut state =
-            TransformState { view: View::new(params), limits: *limits, center_world_box, elastic_zoom: false };
+            TransformState { view: View::new(params), limits: *limits, center_world_box, elastic: ElasticAxes::NONE };
         state.update(|_| ());
         state
     }
@@ -347,7 +382,7 @@ impl TransformState {
     /// the globe the zoom decides how close to a pole the center can be.
     #[must_use]
     pub(crate) fn constrained_center(&self, lat_lng: &LatLng, zoom: f64) -> LatLng {
-        if self.constrain_mode() == ConstrainMode::None || !self.view.is_globe() {
+        if self.constrain_mode() == ConstrainMode::None || !self.view.is_globe() || self.elastic.pan {
             return *lat_lng;
         }
         let max_latitude = VerticalPerspectiveProjection::max_latitude(
@@ -533,9 +568,13 @@ impl TransformState {
         } else {
             scale_zoom(self.constrain(zoom_scale(crate::camera::constants::MIN_ZOOM), self.view.x(), self.view.y()).0)
         };
-        match self.min_zoom_for_screen_bounds() {
-            Some(bounds_min) => base.max(bounds_min.min(self.limits.max_zoom)),
-            None => base,
+        if self.limits.elasticity.pan.is_enabled() {
+            base
+        } else {
+            match self.min_zoom_for_screen_bounds() {
+                Some(bounds_min) => base.max(bounds_min.min(self.limits.max_zoom)),
+                None => base,
+            }
         }
     }
 
@@ -550,14 +589,184 @@ impl TransformState {
         }
     }
 
-    /// Runs `f` with zoom clamping relaxed to the physical zoom envelope
-    /// (preserving spatial bounds and `constrain_mode`), then restores the
-    /// previous setting.
-    pub(crate) fn with_elastic_zoom<R>(&mut self, enabled: bool, f: impl FnOnce(&mut Self) -> R) -> R {
-        let prev = std::mem::replace(&mut self.elastic_zoom, enabled);
+    /// Runs `f` with `elastic` axes relaxed to their physical envelopes, then
+    /// restores the previous settings.
+    pub(crate) fn with_elastic<R>(&mut self, elastic: ElasticAxes, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = std::mem::replace(&mut self.elastic, elastic);
         let result = f(self);
-        self.elastic_zoom = prev;
+        self.elastic = prev;
         result
+    }
+
+    /// Whether `ConstrainMode::Screen` bounds clamping should be relaxed for
+    /// `elastic` (either pan is elastic, or zoom is elastic with pan elasticity
+    /// enabled so pinching out past screen bounds can rubber-band).
+    #[must_use]
+    pub(crate) fn relaxes_screen_bounds(&self, elastic: ElasticAxes) -> bool {
+        elastic.pan || (elastic.zoom && self.limits.elasticity.pan.is_enabled())
+    }
+
+    /// Center-offset resting ranges `((x_min, x_max), (y_min, y_max))` for
+    /// `ConstrainMode::Screen` with `bounds` at `scale`, matching
+    /// [`constrain_camera_and_zoom_to_bounds`](Self::constrain_camera_and_zoom_to_bounds).
+    fn screen_inset_ranges(&self, bounds: &LatLngBounds, scale: f64) -> ((f64, f64), (f64, f64)) {
+        let ws = world_size(scale);
+        let half_ws = 0.5 * ws;
+        let size = self.view.size();
+        let (ne, sw) = self.bounds_corners(bounds, scale);
+        let inset = |lo: f64, hi: f64, span: f64| {
+            if hi - lo >= span {
+                let a = half_ws - (hi - 0.5 * span);
+                let b = half_ws - (lo + 0.5 * span);
+                (a.min(b), a.max(b))
+            } else {
+                let mid = half_ws - f64::midpoint(lo, hi);
+                (mid, mid)
+            }
+        };
+        (inset(sw.x, ne.x, f64::from(size.width)), inset(ne.y, sw.y, f64::from(size.height)))
+    }
+
+    /// Resting and physical 2D center bounds `(x_bounds, y_bounds)` in world
+    /// pixels (`ViewParams::x`, `ViewParams::y`) at `scale` for flat Mercator
+    /// and registered projections.
+    ///
+    /// `None` means the axis is unbounded (e.g. horizontal wrapping under
+    /// `HeightOnly` without geographic `bounds`).
+    #[must_use]
+    pub(crate) fn flat_center_bounds_at_scale(
+        &self,
+        scale: f64,
+    ) -> (Option<SpatialAxisBounds>, Option<SpatialAxisBounds>) {
+        let world = self.view.world();
+        let ws = world_size(scale);
+        let size = self.view.size();
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        let mode = self.constrain_mode();
+        if !world.is_mercator() && mode == ConstrainMode::None && !(world.wraps() && self.limits.bounds.is_some()) {
+            return (None, None);
+        }
+
+        // Physical Envelope 1 domain for X and Y.
+        let (phys_x, phys_y) = if world.is_mercator() {
+            let max_y =
+                center_offset(world, &LatLng::saturating(MAX_ELASTIC_MERCATOR_LAT, 0.0, WrapMode::Unwrapped), scale)
+                    .map_or(ws * 0.5, |(_, y)| y.abs());
+            ((f64::NEG_INFINITY, f64::INFINITY), (-max_y, max_y))
+        } else {
+            let valid = world.valid_world_box();
+            let px = if world.wraps() {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            } else {
+                ((0.5 - valid.max.x) * ws, (0.5 - valid.min.x) * ws)
+            };
+            (px, ((0.5 - valid.max.y) * ws, (0.5 - valid.min.y) * ws))
+        };
+
+        // Resting center ranges `(x_range, y_range)` before clamping into `(phys_x, phys_y)`.
+        let (mut x_range, mut y_range) = if mode == ConstrainMode::Screen
+            && let Some(bounds) = self.limits.bounds
+        {
+            let (xr, yr) = self.screen_inset_ranges(&bounds, scale);
+            (Some(xr), Some(yr))
+        } else if !world.is_mercator() {
+            let valid = world.valid_world_box();
+            let WorldBox { min, max } = self.center_world_box;
+            let x = (!(world.wraps() && self.limits.bounds.is_none()))
+                .then_some(((0.5 - max.x.min(valid.max.x)) * ws, (0.5 - min.x.max(valid.min.x)) * ws));
+            let y = Some(((0.5 - max.y.min(valid.max.y)) * ws, (0.5 - min.y.max(valid.min.y)) * ws));
+            (x, y)
+        } else {
+            match self.limits.bounds {
+                Some(bounds) => match (
+                    center_offset(world, &bounds.southwest(), scale),
+                    center_offset(world, &bounds.northeast(), scale),
+                ) {
+                    (Some((sw_x, sw_y)), Some((ne_x, ne_y))) => {
+                        (Some((ne_x.min(sw_x), ne_x.max(sw_x))), Some((sw_y.min(ne_y), sw_y.max(ne_y))))
+                    }
+                    _ => (None, None),
+                },
+                None => (None, None),
+            }
+        };
+
+        if world.is_mercator() && matches!(mode, ConstrainMode::HeightOnly | ConstrainMode::WidthAndHeight) {
+            let max_y = ((ws - if self.rotated_north() { width } else { height }) / 2.0).max(0.0);
+            y_range =
+                Some(y_range.map_or((-max_y, max_y), |(lo, hi)| (lo.clamp(-max_y, max_y), hi.clamp(-max_y, max_y))));
+            if mode == ConstrainMode::WidthAndHeight {
+                let max_x = ((ws - if self.rotated_north() { height } else { width }) / 2.0).max(0.0);
+                x_range = Some(
+                    x_range.map_or((-max_x, max_x), |(lo, hi)| (lo.clamp(-max_x, max_x), hi.clamp(-max_x, max_x))),
+                );
+            }
+        }
+
+        let build = |range: Option<(f64, f64)>, (pmin, pmax): (f64, f64)| {
+            range.map(|(a, b)| {
+                let lo = a.min(b).clamp(pmin, pmax);
+                let hi = lo.max(a.max(b).clamp(pmin, pmax));
+                SpatialAxisBounds::new(lo, hi, pmin, pmax)
+            })
+        };
+        (build(x_range, phys_x), build(y_range, phys_y))
+    }
+
+    /// Resting and physical 2D center bounds `(lon_bounds, lat_bounds)` in
+    /// degrees on the globe at `(zoom, latitude)`.
+    #[must_use]
+    pub(crate) fn globe_center_bounds_at(
+        &self,
+        zoom: f64,
+        latitude: f64,
+    ) -> (Option<SpatialAxisBounds>, Option<SpatialAxisBounds>) {
+        let mode = self.constrain_mode();
+        let pole_max = if mode == ConstrainMode::None {
+            None
+        } else {
+            Some(VerticalPerspectiveProjection::max_latitude(
+                &self.view,
+                mln_style::math::clamp_f64(zoom, self.min_zoom_at_latitude(latitude), self.limits.max_zoom),
+            ))
+        };
+        let phys_max_lat = pole_max.unwrap_or(MAX_ELASTIC_GLOBE_LAT).max(MAX_ELASTIC_GLOBE_LAT);
+
+        let geo_bounds = self.limits.bounds.map(|b| {
+            if mode == ConstrainMode::Screen {
+                let scale = zoom_scale(zoom);
+                let ((x_min, x_max), (y_min, y_max)) = self.screen_inset_ranges(&b, scale);
+                let world = self.view.world();
+                let sw = world.unproject_from_center(&Point::new(-x_max, -y_min), scale, WrapMode::Unwrapped);
+                let ne = world.unproject_from_center(&Point::new(-x_min, -y_max), scale, WrapMode::Unwrapped);
+                (
+                    sw.longitude().min(ne.longitude()),
+                    sw.longitude().max(ne.longitude()),
+                    sw.latitude().min(ne.latitude()),
+                    sw.latitude().max(ne.latitude()),
+                )
+            } else {
+                (b.west().min(b.east()), b.west().max(b.east()), b.south().min(b.north()), b.south().max(b.north()))
+            }
+        });
+
+        let lon_bounds =
+            geo_bounds.map(|(west, east, ..)| SpatialAxisBounds::new(west, east, f64::NEG_INFINITY, f64::INFINITY));
+
+        let lat_range = match (geo_bounds, pole_max) {
+            (Some((_, _, south, north)), Some(max_lat)) => {
+                Some((south.clamp(-max_lat, max_lat), north.clamp(-max_lat, max_lat)))
+            }
+            (Some((_, _, south, north)), None) => Some((south, north)),
+            (None, Some(max_lat)) => Some((-max_lat, max_lat)),
+            (None, None) => None,
+        };
+        let lat_bounds = lat_range.map(|(lo, hi)| {
+            let lo = lo.min(hi).clamp(-phys_max_lat, phys_max_lat);
+            let hi = lo.max(hi.clamp(-phys_max_lat, phys_max_lat));
+            SpatialAxisBounds::new(lo, hi, -phys_max_lat, phys_max_lat)
+        });
+        (lon_bounds, lat_bounds)
     }
 
     // MARK: - Rotation
@@ -945,9 +1154,15 @@ impl TransformState {
             return Ok(());
         }
         let center = self.center_for_lat_lng_at(lat_lng, anchor, height)?;
-        // Wrapped, as an ease leaves it, unless bounds keep it in their
-        // range.
-        let target = if self.limits.bounds.is_none() { self.view.world().wrap(center) } else { center };
+        // Wrapped, as an ease leaves it, unless bounds (or elastic
+        // WidthAndHeight overscroll) keep it in their range.
+        let target = if self.limits.bounds.is_none()
+            && !(self.elastic.pan && self.constrain_mode() == ConstrainMode::WidthAndHeight)
+        {
+            self.view.world().wrap(center)
+        } else {
+            center
+        };
         let zoom = self.view.zoom();
         self.set_lat_lng_zoom(&target, zoom);
         Ok(())
@@ -999,7 +1214,7 @@ impl TransformState {
             // `constrain` keeps the center inside the valid world box (and any
             // user bounds there); wrapping projections keep x unwrapped when
             // unbounded.
-            let (min_scale, max_scale) = if self.elastic_zoom {
+            let (min_scale, max_scale) = if self.elastic.zoom {
                 (
                     zoom_scale(self.physical_min_zoom_at_latitude(lat_lng.latitude())),
                     zoom_scale(crate::camera::constants::MAX_ZOOM),
@@ -1009,13 +1224,37 @@ impl TransformState {
             };
             let scale = mln_style::math::clamp_f64(zoom_scale(zoom), min_scale, max_scale);
             let target = match &self.limits.bounds {
-                Some(bounds) if self.view.world().wraps() => bounds.constrain(lat_lng),
+                Some(bounds) if self.view.world().wraps() && !self.elastic.pan => bounds.constrain(lat_lng),
                 _ => *lat_lng,
             };
             let (x, y) = center_offset(self.view.world(), &target, scale)?;
+            if self.elastic.pan {
+                let ws = world_size(scale);
+                let valid = self.view.world().valid_world_box();
+                let x = if self.view.world().wraps() {
+                    x
+                } else {
+                    mln_style::math::clamp_f64(x, (0.5 - valid.max.x) * ws, (0.5 - valid.min.x) * ws)
+                };
+                let y = mln_style::math::clamp_f64(y, (0.5 - valid.max.y) * ws, (0.5 - valid.min.y) * ws);
+                return Some((scale, x, y));
+            }
             return Some(self.constrain(scale, x, y));
         }
-        let mut constrained = self.limits.bounds.map_or(*lat_lng, |bounds| bounds.constrain(lat_lng));
+        let mut constrained = if self.elastic.pan {
+            let max_lat = if globe {
+                VerticalPerspectiveProjection::max_latitude(&self.view, zoom).max(MAX_ELASTIC_GLOBE_LAT)
+            } else {
+                MAX_ELASTIC_MERCATOR_LAT
+            };
+            LatLng::saturating(
+                mln_style::math::clamp_f64(lat_lng.latitude(), -max_lat, max_lat),
+                lat_lng.longitude(),
+                WrapMode::Unwrapped,
+            )
+        } else {
+            self.limits.bounds.map_or(*lat_lng, |bounds| bounds.constrain(lat_lng))
+        };
         // The globe's tile cover picks each tile's wrap from the center, so a
         // center that jumped a whole world at the antimeridian would re-key
         // every tile; keep it on the copy nearest the current one.
@@ -1031,7 +1270,7 @@ impl TransformState {
             }
         }
 
-        let (min_scale, max_scale) = if self.elastic_zoom {
+        let (min_scale, max_scale) = if self.elastic.zoom {
             (
                 zoom_scale(self.physical_min_zoom_at_latitude(constrained.latitude())),
                 zoom_scale(crate::camera::constants::MAX_ZOOM),
@@ -1047,7 +1286,7 @@ impl TransformState {
         let new_scale = mln_style::math::clamp_f64(zoom_scale(zoom), min_scale, max_scale);
         // A far unwrapped longitude can overflow the point.
         let (x, y) = center_offset(self.view.world(), &constrained, new_scale)?;
-        Some(self.constrain(new_scale, x, y))
+        if self.elastic.pan { Some((new_scale, x, y)) } else { Some(self.constrain(new_scale, x, y)) }
     }
 
     pub fn set_lat_lng_zoom(&mut self, lat_lng: &LatLng, zoom: f64) {

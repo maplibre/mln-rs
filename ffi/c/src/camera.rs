@@ -544,6 +544,7 @@ pub(crate) fn camera_elasticity(elasticity: mln_camera_elasticity) -> Result<Cam
         zoom: axis_elasticity(elasticity.zoom, "elasticity.zoom")?,
         pitch: axis_elasticity(elasticity.pitch, "elasticity.pitch")?,
         bearing: axis_elasticity(elasticity.bearing, "elasticity.bearing")?,
+        pan: axis_elasticity(elasticity.pan, "elasticity.pan")?,
     })
 }
 
@@ -561,6 +562,7 @@ pub(crate) fn from_camera_elasticity(elasticity: CameraElasticity) -> mln_camera
         zoom: from_axis_elasticity(elasticity.zoom),
         pitch: from_axis_elasticity(elasticity.pitch),
         bearing: from_axis_elasticity(elasticity.bearing),
+        pan: from_axis_elasticity(elasticity.pan),
     }
 }
 

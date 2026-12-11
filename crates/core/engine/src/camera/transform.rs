@@ -39,7 +39,6 @@ mod momentum;
 mod terrain;
 mod transition;
 
-use elastic::PendingWallBounce;
 use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
 use transition::{FrameFn, JointEnd, LimitSettle, Transition};
@@ -251,14 +250,10 @@ pub struct Transform {
     /// Whether interactive bearing is currently locked by [`BearingLimit`],
     /// including hysteresis above [`BearingLimit::LockedBelow::min_zoom`].
     bearing_locked: bool,
-    /// Interactive rubber-band pull state for zoom, pitch, and locked bearing.
     /// Raw screen anchor (top-left, y down) remembered across an elastic pull
     /// and its spring-back so mid-bounce catch/lift and `GesturePhase::Cancel`
-    /// pivot around the user's anchor without re-conditioning.
+    /// pivot around the user's anchor.
     elastic_anchor: Option<ScreenCoordinate>,
-    /// Momentum wall-cushion springs queued during `advance_momentum` and
-    /// launched after momentum write-back in `update_transitions`.
-    pending_wall_bounces: Vec<PendingWallBounce>,
 }
 
 /// What a drag on the globe holds under the cursor, from the step that
@@ -312,7 +307,6 @@ impl Transform {
             raised_at_rest: None,
             bearing_locked,
             elastic_anchor: None,
-            pending_wall_bounces: Vec::new(),
         }
     }
 
@@ -650,32 +644,41 @@ impl Transform {
                     height,
                 )
             };
-            center = self.state.constrained_center(&center, self.view().zoom());
+            let interactive_elastic = self.source != CameraChangeSource::Command
+                && self.gesture.is_active()
+                && animation.duration.is_none_or(|d| d.is_zero());
+            let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
+            center = if elastic_pan_step {
+                self.elastic_step_pan(center)
+            } else {
+                self.state.constrained_center(&center, self.view().zoom())
+            };
             let mut zoom = self.view().zoom()
                 + VerticalPerspectiveProjection::zoom_adjustment(
                     self.view().center(WrapMode::Wrapped).latitude(),
                     center.latitude(),
                 );
-            let interactive_elastic = self.source != CameraChangeSource::Command
-                && self.gesture.is_active()
-                && animation.duration.is_none_or(|d| d.is_zero());
             if !interactive_elastic || !self.is_elastic_zoom_active() {
-                let (rest_min, rest_max, ..) = self.elastic_zoom_bounds(center.latitude());
-                zoom = mln_style::math::clamp_f64(zoom, rest_min, rest_max);
+                zoom = self.elastic_zoom_axis(center.latitude()).clamp_resting(zoom);
             }
-            let settle = if interactive_elastic
-                && (self.is_elastic_zoom_active() || self.is_elastic_pitch_active() || self.is_elastic_bearing_active())
-            {
+            let settle = if interactive_elastic && (elastic_pan_step || self.has_any_elastic_active()) {
                 LimitSettle::Elastic
             } else {
                 LimitSettle::None
             };
             let target = CameraOptions { center: Some(center), zoom: Some(zoom), ..camera };
             self.command(|transform| transform.ease_with(&target, animation, settle, None));
-            self.globe_drag_hold = hold
-                .map(|(grip, cursor, _)| (grip, cursor))
-                .or(trackball)
-                .map(|(grip, cursor)| GlobeDragHold { grip, height, cursor, camera: self.camera_options(None), size });
+            self.globe_drag_hold = if self.has_pan_overscroll() {
+                None
+            } else {
+                hold.map(|(grip, cursor, _)| (grip, cursor)).or(trackball).map(|(grip, cursor)| GlobeDragHold {
+                    grip,
+                    height,
+                    cursor,
+                    camera: self.camera_options(None),
+                    size,
+                })
+            };
             return Ok(());
         }
 
@@ -734,11 +737,15 @@ impl Transform {
             self.gesture.set_pan_hold(None);
             (point_on_screen, center, self.view().center_altitude())
         };
-        let center = self.center_panning_on_plane(&from, &to, height)?;
-        let settle = if self.gesture.is_active()
-            && animation.duration.is_none_or(|d| d.is_zero())
-            && self.state.limits().elasticity.is_enabled()
-        {
+        let interactive_elastic = self.source != CameraChangeSource::Command
+            && self.gesture.is_active()
+            && animation.duration.is_none_or(|d| d.is_zero());
+        let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
+        let mut center = self.center_panning_on_plane(&from, &to, height)?;
+        if elastic_pan_step {
+            center = self.elastic_step_pan(center);
+        }
+        let settle = if interactive_elastic && (elastic_pan_step || self.has_any_elastic_active()) {
             LimitSettle::Elastic
         } else {
             LimitSettle::None
@@ -907,7 +914,7 @@ impl Transform {
 
     /// Sets what the view draws in (see [`TransformState::set_projection`]).
     pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
-        if self.is_settling_limits() || self.has_elastic_transition() {
+        if self.is_settling_limits() || self.has_elastic_spring() {
             self.state.set_projection_raw(projection);
         } else {
             self.state.set_projection(projection);

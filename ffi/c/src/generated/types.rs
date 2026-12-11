@@ -1585,8 +1585,9 @@ pub struct mln_axis_elasticity {
  `< 1.0` = underdamped, `> 1.0` = overdamped).*/
     pub damping_ratio: f64,
 }
-/** Interactive rubber-band and spring-back configuration for zoom, pitch, and
- locked bearing limits.
+/** Interactive rubber-band and spring-back configuration for zoom, pitch,
+ locked bearing, and 2D pan/bounds limits (zoom in zoom levels; pitch and
+ bearing in degrees; pan in logical pixels).
 
  A zeroed value disables elasticity on every axis.*/
 #[repr(C)]
@@ -1595,6 +1596,7 @@ pub struct mln_camera_elasticity {
     pub zoom: mln_axis_elasticity,
     pub pitch: mln_axis_elasticity,
     pub bearing: mln_axis_elasticity,
+    pub pan: mln_axis_elasticity,
 }
 /** All the limits on a map's camera.
 
