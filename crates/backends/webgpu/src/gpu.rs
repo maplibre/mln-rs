@@ -1288,6 +1288,13 @@ impl Gpu for WebGpu {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, GpuError> {
+        // Checked here because in the browser the device reports a texture
+        // it can't make only later, through its error events, and hands back
+        // one that fails every submit that uses it.
+        let max = self.caps.max_texture_size;
+        if desc.size.width == 0 || desc.size.height == 0 || desc.size.width > max || desc.size.height > max {
+            return Err(GpuError::Invalid(format!("{}: a texture of {:?}", desc.label, desc.size)));
+        }
         let mip_level_count = validation::check_mips(desc)?;
         let mut usage = wgpu::TextureUsages::empty();
         if desc.usage.sampled {

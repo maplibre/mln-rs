@@ -973,8 +973,7 @@ impl WebMap {
                 }
                 MapEvent::RenderFrameFinished(status) => {
                     let stats = &status.rendering_stats;
-                    self.stats =
-                        [f64::from(stats.num_draw_calls), f64::from(stats.mem_textures), f64::from(stats.mem_buffers)];
+                    self.stats = [f64::from(stats.num_draw_calls), stats.mem_textures as f64, stats.mem_buffers as f64];
                     self.rendering[0] += stats.encoding_time * 1000.0;
                     self.rendering[1] += stats.rendering_time * 1000.0;
                 }

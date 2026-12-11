@@ -131,14 +131,14 @@ fn features() -> String {
 }
 
 /// The GPU resources that the stats count.
-fn resources(stats: &RenderingStats) -> [i32; 5] {
-    [
+fn resources(stats: &RenderingStats) -> (i32, usize, i32, usize, i32) {
+    (
         stats.num_vertex_buffers,
         stats.mem_vertex_buffers,
         stats.num_index_buffers,
         stats.mem_index_buffers,
         stats.num_active_textures,
-    ]
+    )
 }
 
 const NO_FEATURES: &str = r#"{"type":"circle","filter":["==",["get","missing"],1]}"#;

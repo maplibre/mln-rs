@@ -76,16 +76,17 @@ pub(crate) fn allocated_size(usage: BufferUsage, size: usize) -> usize {
 /// Adds `sign` buffers of `usage` taking `allocated` bytes each to the live
 /// buffers of `stats`.
 pub(crate) fn count(stats: &mut RenderingStats, usage: BufferUsage, allocated: usize, sign: i32) {
-    let bytes = sign * allocated as i32;
+    let bytes = sign.unsigned_abs() as usize * allocated;
+    let add = |mem: &mut usize| *mem = if sign < 0 { mem.saturating_sub(bytes) } else { mem.saturating_add(bytes) };
     stats.num_buffers += sign;
-    stats.mem_buffers += bytes;
+    add(&mut stats.mem_buffers);
     let (num, mem) = match usage {
         BufferUsage::Vertex => (&mut stats.num_vertex_buffers, &mut stats.mem_vertex_buffers),
         BufferUsage::Index => (&mut stats.num_index_buffers, &mut stats.mem_index_buffers),
         BufferUsage::Uniform | BufferUsage::Storage => (&mut stats.num_uniform_buffers, &mut stats.mem_uniform_buffers),
     };
     *num += sign;
-    *mem += bytes;
+    add(mem);
 }
 
 /// Counts a write of `bytes` to a buffer of `usage` in `stats`. Every

@@ -454,3 +454,22 @@ fn a_lost_device_fails_flush() {
     let _ = device.device().poll(wgpu::PollType::Poll);
     assert!(gpu.flush(false).is_err(), "lost device should fail flush");
 }
+
+#[test]
+fn a_texture_past_the_device_limit_is_invalid() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    let mut gpu = WebGpu::new(&device);
+    let max = gpu.caps().max_texture_size;
+    let desc = |size| TextureDesc {
+        label: "image",
+        size,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { sampled: true, ..TextureUsage::default() },
+        mipmapped: false,
+    };
+    assert!(matches!(gpu.create_texture(&desc(Size::new(max + 1, 1))), Err(mln_gfx::gpu::GpuError::Invalid(_))));
+    assert!(matches!(gpu.create_texture(&desc(Size::new(1, max + 1))), Err(mln_gfx::gpu::GpuError::Invalid(_))));
+    gpu.flush(false).expect("a flush after the refused textures");
+}

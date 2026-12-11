@@ -196,14 +196,17 @@ impl RendererBackend {
     }
 
     /// A backend on the host's wrapped WebGL2 context.
+    ///
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the context
+    /// is lost.
     #[cfg(target_arch = "wasm32")]
-    #[must_use]
-    pub fn from_web_gl(device: &crate::web_borrowed::WebGlDevice) -> Self {
+    pub fn from_web_gl(device: &crate::web_borrowed::WebGlDevice) -> Result<Self, mln_gfx::Error> {
         let webgl2 = device.context().clone();
+        crate::canvas_target::check_not_lost(&webgl2)?;
         // WebGL2 renders into float textures once this is asked for (the
         // heatmap's half-float one).
         let _ = webgl2.get_extension("EXT_color_buffer_float");
-        Self::from_parts(webgl2.clone(), Box::new(crate::web_borrowed::HostWebGlContext::new(webgl2)))
+        Ok(Self::from_parts(webgl2.clone(), Box::new(crate::web_borrowed::HostWebGlContext::new(webgl2))))
     }
 
     /// `GL_RENDERER`: the name of the GL implementation.

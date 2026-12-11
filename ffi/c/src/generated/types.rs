@@ -3483,7 +3483,13 @@ pub struct mln_ohos_window_target {
  MLN_STATUS_TARGET_LOST, and once you release it, you can attach a new session
  to the canvas. After Chromium's GPU process restarts, though, an
  `OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no
- more animation frames: the page has to load again.*/
+ more animation frames: the page has to load again.
+
+ A WebGL2 context stays with its canvas after you release the session, so
+ that a new session can attach to the same canvas. Browsers keep only about
+ 16 WebGL contexts at once and lose the oldest past that, which blanks its
+ map. When you're done with a canvas, call `loseContext()` on the
+ `WEBGL_lose_context` extension of its "webgl2" context.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_canvas_target {
