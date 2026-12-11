@@ -42,6 +42,7 @@ pub(super) fn controls(host: &HostState) -> Vec<Control> {
             if host.globe_trackball { "trackball" } else { "turntable" },
             vec![SegmentOption::new("turntable", "Turntable"), SegmentOption::new("trackball", "Trackball")],
         ),
+        Control::switch("elastic-limits", "Elastic limits", host.elastic_limits),
     ]
 }
 
@@ -63,6 +64,7 @@ pub(super) fn on_control(id: &str, value: ControlValue) -> Option<LabEffect> {
             "trackball" => return Some(LabEffect::SetGlobeTrackball(true)),
             _ => return None,
         },
+        ("elastic-limits", ControlValue::Bool(on)) => return Some(LabEffect::SetElasticLimits(on)),
         _ => return None,
     };
     Some(LabEffect::Camera(Box::new(CameraUpdate {

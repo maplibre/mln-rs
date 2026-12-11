@@ -116,6 +116,7 @@ fn snapshot_reports_every_member() {
             max_pitch: crate::camera::PitchLimit::Fixed(50.0),
             bearing: crate::camera::BearingLimit::DEFAULT,
             globe_pan_mode: crate::camera::GlobePanMode::Turntable,
+            elasticity: crate::camera::CameraElasticity::DEFAULT,
         }
     );
 

@@ -395,6 +395,7 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
             max_pitch: camera::from_pitch_limit(bounds.max_pitch),
             bearing: camera::from_bearing_limit(bounds.bearing),
             globe_pan_mode: camera::from_globe_pan_mode(bounds.globe_pan_mode),
+            elasticity: camera::from_camera_elasticity(bounds.elasticity),
         },
         free_camera: mln_free_camera {
             position: mln_vec3 { x, y, z },

@@ -1,6 +1,8 @@
 //! Where a map's camera may go: its bounds, constrain mode, zoom, pitch,
 //! bearing, and globe pan mode.
 
+use std::time::Duration;
+
 use mln_style::constants::DEFAULT_MAX_ZOOM;
 use mln_style::error::Error;
 use mln_style::expression::CubicBezierInterpolator;
@@ -8,6 +10,7 @@ use mln_style::geo::LatLngBounds;
 
 use crate::camera::constants::{DEFAULT_PITCH_MAX, MAX_ZOOM, MIN_ZOOM, PITCH_MAX, PITCH_MIN};
 use crate::camera::mode::{ConstrainMode, GlobePanMode};
+use crate::camera::spring::Spring;
 
 /// The narrowest field of view a camera may take, in radians.
 pub const MIN_FIELD_OF_VIEW: f64 = 0.1 * std::f64::consts::PI / 180.0;
@@ -260,6 +263,143 @@ impl Default for BearingLimit {
     }
 }
 
+/// Elastic rubber-band and spring-back parameters for a single camera axis.
+///
+/// Setting `max_overscroll` to `0.0` disables elasticity on that axis so
+/// interactive gestures stop hard at the resting limit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisElasticity {
+    /// Asymptotic maximum overscroll past a resting limit: zoom levels for
+    /// zoom, degrees for pitch and bearing.
+    pub max_overscroll: f64,
+    /// Initial rubber-band slope at the resting limit, in `(0.0, 1.0]`.
+    /// Lower values feel stiffer.
+    pub resistance: f64,
+    /// Natural period of the return spring.
+    pub response: Duration,
+    /// Damping ratio of the return spring (`1.0` = critically damped,
+    /// `< 1.0` = underdamped/bouncy, `> 1.0` = overdamped).
+    pub damping_ratio: f64,
+}
+
+impl AxisElasticity {
+    /// Disabled elasticity: gestures stop hard at the resting limit.
+    pub const NONE: Self = Self {
+        max_overscroll: 0.0,
+        resistance: 0.55,
+        response: Spring::DEFAULT.response,
+        damping_ratio: Spring::DEFAULT.damping_ratio,
+    };
+
+    /// Default zoom elasticity (`±0.75` zoom levels, `0.55` resistance,
+    /// critically damped 320 ms spring).
+    pub const DEFAULT_ZOOM: Self = Self {
+        max_overscroll: 0.75,
+        resistance: 0.55,
+        response: Spring::DEFAULT.response,
+        damping_ratio: Spring::DEFAULT.damping_ratio,
+    };
+
+    /// Default pitch elasticity in degrees (`12°`, `0.50` resistance,
+    /// critically damped 320 ms spring).
+    pub const DEFAULT_PITCH: Self = Self {
+        max_overscroll: 12.0,
+        resistance: 0.50,
+        response: Spring::DEFAULT.response,
+        damping_ratio: Spring::DEFAULT.damping_ratio,
+    };
+
+    /// Default locked-bearing elasticity in degrees (`15°`, `0.45` resistance,
+    /// critically damped 320 ms spring).
+    pub const DEFAULT_BEARING: Self = Self {
+        max_overscroll: 15.0,
+        resistance: 0.45,
+        response: Spring::DEFAULT.response,
+        damping_ratio: Spring::DEFAULT.damping_ratio,
+    };
+
+    /// Whether rubber-band overscroll is active on this axis.
+    #[must_use]
+    pub fn is_enabled(self) -> bool {
+        self.max_overscroll > 0.0 && self.resistance > 0.0
+    }
+
+    /// Return spring parameters for this axis.
+    #[must_use]
+    pub const fn spring(self) -> Spring {
+        Spring { response: self.response, damping_ratio: self.damping_ratio }
+    }
+
+    /// `max_overscroll` converted from degrees to radians (for pitch and
+    /// bearing).
+    #[must_use]
+    pub(crate) fn max_overscroll_rad(self) -> f64 {
+        mln_style::math::deg2rad(self.max_overscroll)
+    }
+
+    pub(crate) fn validate(self) -> Result<(), Error> {
+        if !self.max_overscroll.is_finite() || self.max_overscroll < 0.0 {
+            return Err(Error::invalid_argument("elasticity max_overscroll must be finite and non-negative"));
+        }
+        if !self.resistance.is_finite() || self.resistance < 0.0 || self.resistance > 1.0 {
+            return Err(Error::invalid_argument("elasticity resistance must be finite and in [0, 1]"));
+        }
+        if !self.damping_ratio.is_finite() || self.damping_ratio < 0.0 {
+            return Err(Error::invalid_argument("elasticity damping_ratio must be finite and non-negative"));
+        }
+        if self.max_overscroll > 0.0 {
+            if self.resistance == 0.0 {
+                return Err(Error::invalid_argument(
+                    "elasticity resistance must be positive when max_overscroll is positive",
+                ));
+            }
+            self.spring().validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Interactive rubber-band and spring-back configuration for zoom, pitch, and
+/// locked bearing limits (zoom in zoom levels; pitch and bearing in degrees).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraElasticity {
+    pub zoom: AxisElasticity,
+    pub pitch: AxisElasticity,
+    pub bearing: AxisElasticity,
+}
+
+impl CameraElasticity {
+    /// Elasticity disabled on all axes.
+    pub const NONE: Self =
+        Self { zoom: AxisElasticity::NONE, pitch: AxisElasticity::NONE, bearing: AxisElasticity::NONE };
+
+    /// Default elasticity.
+    pub const DEFAULT: Self = Self {
+        zoom: AxisElasticity::DEFAULT_ZOOM,
+        pitch: AxisElasticity::DEFAULT_PITCH,
+        bearing: AxisElasticity::DEFAULT_BEARING,
+    };
+
+    /// Whether any axis has elasticity enabled.
+    #[must_use]
+    pub fn is_enabled(self) -> bool {
+        self.zoom.is_enabled() || self.pitch.is_enabled() || self.bearing.is_enabled()
+    }
+
+    pub(crate) fn validate(self) -> Result<(), Error> {
+        self.zoom.validate()?;
+        self.pitch.validate()?;
+        self.bearing.validate()?;
+        Ok(())
+    }
+}
+
+impl Default for CameraElasticity {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// The limits a map's camera rests within.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraLimits {
@@ -277,6 +417,8 @@ pub struct CameraLimits {
     pub bearing: BearingLimit,
     /// How pan, fling, and anchored zoom move the camera on a globe.
     pub globe_pan_mode: GlobePanMode,
+    /// Interactive rubber-band and spring-back parameters (zoom levels, degrees).
+    pub elasticity: CameraElasticity,
 }
 
 impl Default for CameraLimits {
@@ -290,13 +432,14 @@ impl Default for CameraLimits {
             max_pitch: PitchLimit::DEFAULT_RAD,
             bearing: BearingLimit::DEFAULT,
             globe_pan_mode: GlobePanMode::default(),
+            elasticity: CameraElasticity::DEFAULT,
         }
     }
 }
 
 impl CameraLimits {
     /// The widest limits that any map allows (no spatial bounds, no constrain
-    /// mode, full zoom and pitch range, free bearing).
+    /// mode, full zoom and pitch range, free bearing, no elasticity).
     #[must_use]
     pub(crate) fn widest() -> Self {
         CameraLimits {
@@ -308,14 +451,21 @@ impl CameraLimits {
             max_pitch: PitchLimit::Fixed(PITCH_MAX),
             bearing: BearingLimit::Free,
             globe_pan_mode: GlobePanMode::Turntable,
+            elasticity: CameraElasticity::NONE,
         }
     }
 
-    /// Fixed-limit defaults (`max_pitch: Fixed(60°)`, `bearing: Free`), for
-    /// callers or tests that want unconstrained pitch/bearing behavior.
+    /// Fixed-limit defaults (`max_pitch: Fixed(60°)`, `bearing: Free`,
+    /// `elasticity: NONE`), for callers or tests that want unconstrained
+    /// pitch/bearing and hard-wall behavior.
     #[must_use]
     pub fn fixed() -> Self {
-        CameraLimits { max_pitch: PitchLimit::Fixed(DEFAULT_PITCH_MAX), bearing: BearingLimit::Free, ..Self::default() }
+        CameraLimits {
+            max_pitch: PitchLimit::Fixed(DEFAULT_PITCH_MAX),
+            bearing: BearingLimit::Free,
+            elasticity: CameraElasticity::NONE,
+            ..Self::default()
+        }
     }
 
     /// The resting maximum pitch at `apparent_zoom`, in radians (never below
@@ -328,14 +478,15 @@ impl CameraLimits {
     /// These limits with each zoom and pitch clamped to the range that any
     /// map allows, or `Err` for limits that leave the camera nowhere to go:
     /// a number that isn't finite, a minimum above its maximum, an invalid
-    /// pitch curve or bearing limit, or invalid bounds. Infinite bounds become
-    /// `None`.
+    /// pitch curve, bearing limit, elasticity config, or invalid bounds.
+    /// Infinite bounds become `None`.
     pub(crate) fn validated(self) -> Result<Self, Error> {
         if ![self.min_zoom, self.max_zoom, self.min_pitch].iter().all(|value| value.is_finite()) {
             return Err(Error::invalid_argument("camera limits must be finite"));
         }
         self.max_pitch.validate()?;
         let bearing = self.bearing.validated()?;
+        self.elasticity.validate()?;
         if self.bounds.is_some_and(|bounds| !bounds.valid()) {
             return Err(Error::invalid_argument("camera bounds are invalid"));
         }
@@ -354,6 +505,7 @@ impl CameraLimits {
             max_pitch: self.max_pitch.map(|pitch| pitch.clamp(PITCH_MIN, PITCH_MAX)),
             bearing,
             globe_pan_mode: self.globe_pan_mode,
+            elasticity: self.elasticity,
         })
     }
 }
@@ -475,5 +627,35 @@ mod tests {
 
         let inverted = CameraLimits { min_pitch: 1.0, max_pitch: PitchLimit::Fixed(0.5), ..CameraLimits::default() };
         assert!(inverted.validated().is_err());
+    }
+
+    #[test]
+    fn camera_elasticity_validation_and_unit_conversion() {
+        assert!(CameraElasticity::DEFAULT.validate().is_ok());
+        assert!(CameraElasticity::NONE.validate().is_ok());
+        assert!(CameraElasticity::DEFAULT.is_enabled());
+        assert!(!CameraElasticity::NONE.is_enabled());
+        assert!(CameraLimits::default().elasticity.is_enabled());
+        assert!(!CameraLimits::fixed().elasticity.is_enabled());
+
+        // Zero-initialized axis disables elasticity without requiring positive spring params.
+        let zeroed =
+            AxisElasticity { max_overscroll: 0.0, resistance: 0.0, response: Duration::ZERO, damping_ratio: 0.0 };
+        assert!(zeroed.validate().is_ok());
+        assert!(!zeroed.is_enabled());
+
+        // Enabled axis requires finite positive spring and resistance in (0, 1].
+        assert!(AxisElasticity { max_overscroll: -0.1, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
+        assert!(AxisElasticity { resistance: 0.0, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
+        assert!(AxisElasticity { resistance: 1.5, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
+        assert!(AxisElasticity { response: Duration::ZERO, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
+        assert!(AxisElasticity { damping_ratio: 0.0, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
+
+        assert_abs_diff_eq!(AxisElasticity::DEFAULT_PITCH.max_overscroll_rad(), 12.0_f64.to_radians(), epsilon = 1e-12);
+        assert_abs_diff_eq!(
+            AxisElasticity::DEFAULT_BEARING.max_overscroll_rad(),
+            15.0_f64.to_radians(),
+            epsilon = 1e-12
+        );
     }
 }

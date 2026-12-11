@@ -380,6 +380,11 @@ impl WebMap {
         self.apply_bearing_limit(preset, animated);
     }
 
+    /// Enables or disables interactive elastic rubber-band camera limits.
+    pub fn set_elastic_limits(&mut self, enabled: bool) {
+        self.apply_elastic_limits(enabled);
+    }
+
     /// Lets drags and zooms on the globe turn the bearing with the planet,
     /// so that a drag carries on over a pole (`GlobePanMode::Trackball` with
     /// unconstrained bearing). Off, as the map starts, they use turntable mode
@@ -1062,6 +1067,9 @@ impl WebMap {
                     self.apply_globe_trackball(trackball);
                     self.lab_effects.push(WebLabHostEffect::FreeBearing { on: trackball });
                 }
+                LabEffect::SetElasticLimits(on) => {
+                    self.apply_elastic_limits(on);
+                }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
                     let _ = self.gestures.set_options(gesture_options_for_follow(on));
@@ -1114,6 +1122,18 @@ impl WebMap {
             ..Default::default()
         }));
         self.lab.set_bearing_limit(preset);
+    }
+
+    fn apply_elastic_limits(&mut self, enabled: bool) {
+        let elasticity = if enabled {
+            mln_engine::camera::CameraElasticity::DEFAULT
+        } else {
+            mln_engine::camera::CameraElasticity::NONE
+        };
+        sent(
+            self.gestures.camera_mut().set_bounds(&BoundOptions { elasticity: Some(elasticity), ..Default::default() }),
+        );
+        self.lab.set_elastic_limits(enabled);
     }
 
     fn apply_globe_trackball(&mut self, trackball: bool) {

@@ -33,14 +33,16 @@ use crate::log_target;
 
 pub(crate) mod anchor;
 mod animation;
+mod elastic;
 mod gesture;
 mod momentum;
 mod terrain;
 mod transition;
 
+use elastic::{ElasticState, PendingWallBounce};
 use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
-use transition::{FrameFn, JointEnd, Transition};
+use transition::{FrameFn, JointEnd, LimitSettle, Transition};
 
 use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 
@@ -249,6 +251,11 @@ pub struct Transform {
     /// Whether interactive bearing is currently locked by [`BearingLimit`],
     /// including hysteresis above [`BearingLimit::LockedBelow::min_zoom`].
     bearing_locked: bool,
+    /// Interactive rubber-band pull state for zoom, pitch, and locked bearing.
+    elastic: ElasticState,
+    /// Momentum wall-cushion springs queued during `advance_momentum` and
+    /// launched after momentum write-back in `update_transitions`.
+    pending_wall_bounces: Vec<PendingWallBounce>,
 }
 
 /// What a drag on the globe holds under the cursor, from the step that
@@ -301,6 +308,8 @@ impl Transform {
             last_frame: None,
             raised_at_rest: None,
             bearing_locked,
+            elastic: ElasticState::default(),
+            pending_wall_bounces: Vec::new(),
         }
     }
 
@@ -644,7 +653,16 @@ impl Transform {
                     self.view().center(WrapMode::Wrapped).latitude(),
                     center.latitude(),
                 );
-            self.ease_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..camera }, animation);
+            let settle = if self.gesture.is_active()
+                && animation.duration.is_none_or(|d| d.is_zero())
+                && self.state.limits().elasticity.is_enabled()
+            {
+                LimitSettle::Elastic
+            } else {
+                LimitSettle::None
+            };
+            let target = CameraOptions { center: Some(center), zoom: Some(zoom), ..camera };
+            self.command(|transform| transform.ease_with(&target, animation, settle, None));
             self.globe_drag_hold = hold
                 .map(|(grip, cursor, _)| (grip, cursor))
                 .or(trackball)
@@ -708,7 +726,16 @@ impl Transform {
             (point_on_screen, center, self.view().center_altitude())
         };
         let center = self.center_panning_on_plane(&from, &to, height)?;
-        self.ease_to(&CameraOptions { center: Some(center), ..Default::default() }, animation);
+        let settle = if self.gesture.is_active()
+            && animation.duration.is_none_or(|d| d.is_zero())
+            && self.state.limits().elasticity.is_enabled()
+        {
+            LimitSettle::Elastic
+        } else {
+            LimitSettle::None
+        };
+        let target = CameraOptions { center: Some(center), ..Default::default() };
+        self.command(|transform| transform.ease_with(&target, animation, settle, None));
         Ok(())
     }
 
@@ -717,16 +744,24 @@ impl Transform {
     /// Sets the limits the camera moves within (see
     /// [`TransformState::set_limits`]).
     #[cfg(test)]
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "CameraLimits is Copy and mirrors TransformState::set_limits"
+    )]
     pub(crate) fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         self.state.set_limits(limits)?;
+        self.elastic.clear();
+        self.cancel_elastic_transitions();
         self.sync_bearing_lock();
         Ok(())
     }
 
     /// Validates and stores `limits` without jumping the camera immediately
     /// (see [`TransformState::set_limits_deferred`]).
-    pub(crate) fn set_limits_deferred(&mut self, limits: CameraLimits) -> Result<(bool, bool), Error> {
+    pub(crate) fn set_limits_deferred(&mut self, limits: &CameraLimits) -> Result<(bool, bool), Error> {
         let changed = self.state.set_limits_deferred(limits)?;
+        self.elastic.clear();
+        self.cancel_elastic_transitions();
         self.sync_bearing_lock();
         Ok(changed)
     }
@@ -822,6 +857,9 @@ impl Transform {
     /// ease at `start` when provided (e.g. the frame timestamp in
     /// `update_transitions`).
     pub(super) fn update_bearing_lock_at(&mut self, start: Option<Instant>) {
+        if self.gesture.is_active() && self.elastic.has_bearing_pull() {
+            return;
+        }
         let Some(target_bearing) = self.latch_bearing_lock() else {
             self.cancel_bearing_return();
             return;
@@ -856,7 +894,7 @@ impl Transform {
 
     /// Sets what the view draws in (see [`TransformState::set_projection`]).
     pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
-        if self.is_settling_limits() {
+        if self.is_settling_limits() || self.has_elastic_transition() {
             self.state.set_projection_raw(projection);
         } else {
             self.state.set_projection(projection);
@@ -874,7 +912,7 @@ impl Transform {
     }
 
     pub(crate) fn clamp_orientation_now(&mut self, enforce_bearing: bool) {
-        self.state.clamp_orientation_now(enforce_bearing);
+        self.state.clamp_orientation_now(true, enforce_bearing);
     }
 
     /// The projection the style gives at a zoom, which constrains an

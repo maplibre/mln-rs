@@ -203,6 +203,10 @@ pub(super) struct MomentumState {
 }
 
 impl MomentumState {
+    pub(super) fn pan_active(&self) -> bool {
+        self.pan.active()
+    }
+
     fn anchor(&self, part: usize) -> Option<ScreenCoordinate> {
         scalar_momentum(&self.options, part).anchor
     }
@@ -275,6 +279,14 @@ fn momentum_value(state: &TransformState, part: usize) -> f64 {
         MOMENTUM_BEARING => -mln_style::math::rad2deg(state.view().angle()),
         _ => mln_style::math::rad2deg(state.view().pitch()),
     }
+}
+
+/// Outcome of a single scalar momentum glide step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarStep {
+    Moved,
+    Stopped,
+    Bounced,
 }
 
 impl Transform {
@@ -437,15 +449,33 @@ impl Transform {
         result
     }
 
-    /// Steps the zoom, bearing or pitch part of a momentum.
+    /// Steps the zoom, bearing or pitch part of a momentum (for snaps, where
+    /// wall-cushioning does not apply).
     fn step_scalar(&mut self, part: usize, amount: f64, anchor: Option<ScreenCoordinate>) -> bool {
+        match self.step_scalar_glide(part, amount, 0.0, anchor, None) {
+            ScalarStep::Moved => true,
+            ScalarStep::Stopped | ScalarStep::Bounced => false,
+        }
+    }
+
+    /// Steps a gliding scalar part, queuing a velocity-preserving elastic wall
+    /// cushion if a zoom or pitch glide hits a resting limit with elasticity
+    /// enabled.
+    fn step_scalar_glide(
+        &mut self,
+        part: usize,
+        amount: f64,
+        velocity: f64,
+        anchor: Option<ScreenCoordinate>,
+        gesture: Option<GestureSerial>,
+    ) -> ScalarStep {
         match part {
-            MOMENTUM_ZOOM => self.step_zoom(amount, anchor),
+            MOMENTUM_ZOOM => self.step_zoom(amount, velocity, anchor, gesture),
             MOMENTUM_BEARING => {
                 self.step_bearing(amount, anchor);
-                true
+                ScalarStep::Moved
             }
-            _ => self.step_pitch(amount, anchor),
+            _ => self.step_pitch(amount, velocity, anchor, gesture),
         }
     }
 
@@ -455,6 +485,7 @@ impl Transform {
         let transition = &mut self.transitions[index];
         let Some(mut momentum) = transition.momentum.take() else { return };
         let elapsed = transition.elapsed(now);
+        let gesture = transition.gesture;
         let (mut duration, mut moving_fields) = (transition.duration, transition.moving_fields);
         momentum.elapsed = elapsed;
 
@@ -493,9 +524,18 @@ impl Transform {
             let anchor = momentum.anchor(i);
             let total = momentum.scalar_totals[i];
             let part = &mut momentum.scalars[i];
+            let velocity = if part.moving { total * part.glide.speed(elapsed) } else { 0.0 };
             let fraction = advance(part);
-            if fraction != 0.0 && !self.step_scalar(i, total * fraction, anchor) {
-                part.moving = false;
+            if fraction != 0.0 {
+                match self.step_scalar_glide(i, total * fraction, velocity, anchor, gesture) {
+                    ScalarStep::Moved => {}
+                    ScalarStep::Stopped => part.moving = false,
+                    ScalarStep::Bounced => {
+                        part.moving = false;
+                        part.snap_pending = false;
+                        part.snap_delta = None;
+                    }
+                }
             }
             // The part settles once it stops moving, which can be before its
             // planned end when bounds, limits, or commands stopped it.
@@ -701,15 +741,27 @@ impl Transform {
         self.state.set_lat_lng_zoom(&center, zoom);
     }
 
-    fn step_zoom(&mut self, zoom: f64, anchor: Option<ScreenCoordinate>) -> bool {
+    fn step_zoom(
+        &mut self,
+        zoom: f64,
+        velocity: f64,
+        anchor_screen: Option<ScreenCoordinate>,
+        gesture: Option<GestureSerial>,
+    ) -> ScalarStep {
         let before = self.state.view().zoom();
-        let anchor = self.momentum_anchor(anchor, MOMENTUM_ZOOM);
+        let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_ZOOM);
         let center = self.view().center(WrapMode::Unwrapped);
-        let mut target = mln_style::math::clamp_f64(
-            before + zoom,
-            self.state.min_zoom_at_latitude(center.latitude()),
-            self.state.limits().max_zoom,
-        );
+        let rest_min = self.state.resting_min_zoom_at_latitude(center.latitude());
+        let rest_max = self.state.limits().max_zoom;
+        let raw = before + zoom;
+        let hit_wall = if zoom > 0.0 && raw > rest_max + 1e-12 {
+            Some(rest_max)
+        } else if zoom < 0.0 && raw < rest_min - 1e-12 {
+            Some(rest_min)
+        } else {
+            None
+        };
+        let mut target = mln_style::math::clamp_f64(raw, self.state.min_zoom_at_latitude(center.latitude()), rest_max);
         let mut camera = CameraOptions { center: Some(center), ..Default::default() };
         self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
         self.state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
@@ -731,7 +783,13 @@ impl Transform {
             _ => self.hold_momentum_anchor(anchor),
         }
         self.clamp_momentum_limits();
-        self.state.view().zoom() != before
+        if let Some(wall) = hit_wall
+            && velocity != 0.0
+            && self.queue_zoom_wall_bounce(wall, velocity, anchor_screen, gesture)
+        {
+            return ScalarStep::Bounced;
+        }
+        if self.state.view().zoom() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
     }
 
     fn clamp_momentum_limits(&mut self) {
@@ -774,19 +832,36 @@ impl Transform {
         self.clamp_momentum_limits();
     }
 
-    fn step_pitch(&mut self, pitch: f64, anchor: Option<ScreenCoordinate>) -> bool {
-        let anchor = self.momentum_anchor(anchor, MOMENTUM_PITCH);
+    fn step_pitch(
+        &mut self,
+        pitch: f64,
+        velocity_deg: f64,
+        anchor_screen: Option<ScreenCoordinate>,
+        gesture: Option<GestureSerial>,
+    ) -> ScalarStep {
+        let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_PITCH);
         let before = self.state.view().pitch();
-        self.state.set_pitch(mln_style::math::clamp_f64(
-            before + mln_style::math::deg2rad(pitch),
-            self.state.limits().min_pitch,
-            self.state.max_pitch_now(),
-        ));
-        if self.state.view().pitch() == before {
-            return false;
+        let min_pitch = self.state.limits().min_pitch;
+        let max_pitch = self.state.max_pitch_now();
+        let raw = before + mln_style::math::deg2rad(pitch);
+        let hit_wall = if pitch > 0.0 && raw > max_pitch + 1e-12 {
+            Some(max_pitch)
+        } else if pitch < 0.0 && raw < min_pitch - 1e-12 {
+            Some(min_pitch)
+        } else {
+            None
+        };
+        self.state.set_pitch(mln_style::math::clamp_f64(raw, min_pitch, max_pitch));
+        if self.state.view().pitch() != before {
+            self.hold_momentum_anchor(anchor);
+            self.clamp_momentum_limits();
         }
-        self.hold_momentum_anchor(anchor);
-        self.clamp_momentum_limits();
-        self.state.view().pitch() != before
+        if let Some(wall) = hit_wall
+            && velocity_deg != 0.0
+            && self.queue_pitch_wall_bounce(wall, velocity_deg, anchor_screen, gesture)
+        {
+            return ScalarStep::Bounced;
+        }
+        if self.state.view().pitch() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
     }
 }

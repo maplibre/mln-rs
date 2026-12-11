@@ -627,6 +627,17 @@ impl View {
                     log_failure(self.map_mut().set_bounds(&bounds));
                     self.lab.set_globe_trackball(trackball);
                 }
+                LabEffect::SetElasticLimits(on) => {
+                    let elasticity = if on {
+                        mln_engine::camera::CameraElasticity::DEFAULT
+                    } else {
+                        mln_engine::camera::CameraElasticity::NONE
+                    };
+                    log_failure(
+                        self.map_mut().set_bounds(&BoundOptions { elasticity: Some(elasticity), ..Default::default() }),
+                    );
+                    self.lab.set_elastic_limits(on);
+                }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
                     let _ = self.gestures.set_options(gesture_options_for_follow(on));

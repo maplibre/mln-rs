@@ -581,8 +581,9 @@ fn bearing_limit_locks_eases_back_and_applies_hysteresis() {
     run_to(&mut transform, start, 0.7);
     assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
 
-    // Hysteresis: zooming interactively to 5.6 (above 5.5, below 5.5 + 0.25)
-    // keeps rotation locked.
+    // Hysteresis (with elasticity disabled for hard bearing lock): zooming
+    // interactively to 5.6 (above 5.5, below 5.5 + 0.25) keeps rotation locked.
+    limit(&mut transform, |limits| limits.elasticity = crate::camera::CameraElasticity::NONE).unwrap();
     transform
         .apply_camera_delta(&CameraDelta {
             scale: Some(2.0f64.powf(0.6)), // z 5.0 -> 5.6
@@ -966,6 +967,7 @@ fn delta_zoom_below_min_zoom_preserves_rotation_when_clamped_zoom_is_free() {
     let mut transform = sized(512, 512);
     limit(&mut transform, |limits| {
         limits.min_zoom = 6.0;
+        limits.elasticity = crate::camera::CameraElasticity::NONE;
     })
     .unwrap();
     transform.jump_to(&CameraOptions {
@@ -1094,6 +1096,7 @@ fn anchored_pivot_momentum_enforces_dynamic_pitch_limit() {
             curve: mln_style::expression::CubicBezierInterpolator::LINEAR,
         }
         .to_radians();
+        limits.elasticity = crate::camera::CameraElasticity::NONE;
     })
     .unwrap();
     // At lat=60°, z=5.0 has apparent zoom 6.0 (ceiling 60°). Pivoting around a

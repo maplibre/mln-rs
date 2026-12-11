@@ -71,13 +71,17 @@ impl Transform {
         self.ease_with(input_camera, animation, LimitSettle::None, None);
     }
 
-    fn ease_with(
+    pub(super) fn ease_with(
         &mut self,
         input_camera: &CameraOptions,
         animation: &AnimationOptions,
         settle: LimitSettle,
         start: Option<mln_style::time::Instant>,
     ) {
+        if self.source == CameraChangeSource::Command && settle == LimitSettle::None {
+            self.elastic.clear();
+            self.cancel_elastic_transitions();
+        }
         let mut camera = *input_camera;
         let globe = self.state.view().is_globe();
 
@@ -143,15 +147,26 @@ impl Transform {
         // Constrain camera options.
         // The target is drawn in the projection the style gives at its zoom,
         // which the animation may cross into.
+        let elastic = settle == LimitSettle::Elastic;
         let target_globe = match &self.projection_for_zoom {
             Some(projection_for_zoom) => projection_for_zoom(zoom).globe_transition() > 0.0,
             None => globe,
         };
-        zoom = mln_style::math::clamp_f64(
-            zoom,
-            self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
-            self.state.limits().max_zoom,
-        );
+        zoom = if elastic {
+            let phys_min = if target_globe {
+                crate::camera::constants::MIN_ZOOM
+                    + VerticalPerspectiveProjection::zoom_adjustment(0.0, lat_lng_end.latitude())
+            } else {
+                self.state.physical_min_zoom_at_latitude(lat_lng_end.latitude())
+            };
+            mln_style::math::clamp_f64(zoom, phys_min, crate::camera::constants::MAX_ZOOM)
+        } else {
+            mln_style::math::clamp_f64(
+                zoom,
+                self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
+                self.state.limits().max_zoom,
+            )
+        };
         let is_immediate = duration == Duration::ZERO;
         let owns_zoom = camera.zoom.is_some() || is_immediate || (globe && camera.center.is_some());
         let limit_zoom = if owns_zoom { zoom } else { self.end_zoom() };
@@ -163,13 +178,23 @@ impl Transform {
         };
         let raw_pitch = pitch;
         let target_max_pitch = self.state.max_pitch_at(limit_zoom, limit_lat, limit_globe);
-        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, target_max_pitch);
-        let pitch_clamped = (pitch - raw_pitch).abs() > 1e-12
+        if elastic && (camera.pitch.is_some() || self.elastic.has_pitch_pull()) {
+            pitch = mln_style::math::clamp_f64(
+                pitch,
+                crate::camera::constants::PITCH_MIN,
+                super::elastic::MAX_ELASTIC_PITCH.max(target_max_pitch),
+            );
+        } else {
+            pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, target_max_pitch);
+        }
+        let pitch_clamped = !elastic
+            && (pitch - raw_pitch).abs() > 1e-12
             && (camera.pitch.is_some() || owns_zoom || camera.center.is_some() || !self.is_settling_limits());
 
         let locked_bearing = self.state.locked_bearing_at(limit_zoom, limit_lat, limit_globe);
         let mut bearing_clamped = false;
-        if let Some(locked_deg) = locked_bearing
+        if !elastic
+            && let Some(locked_deg) = locked_bearing
             && (self.source == CameraChangeSource::Command || camera.bearing.is_some())
             && (camera.bearing.is_some() || owns_zoom || camera.center.is_some() || !self.is_settling_limits())
         {
@@ -240,7 +265,7 @@ impl Transform {
                 center_altitude: center_alt,
                 padding: target_padding,
             };
-            self.apply_immediate(&fields, animation, &target);
+            self.apply_immediate(&fields, animation, &target, settle);
             return;
         }
 
@@ -394,6 +419,10 @@ impl Transform {
         animation: &AnimationOptions,
         linear_zoom_interpolation: bool,
     ) {
+        if self.source == CameraChangeSource::Command {
+            self.elastic.clear();
+            self.cancel_elastic_transitions();
+        }
         let mut camera = *input_camera;
         let globe = self.state.view().is_globe();
 

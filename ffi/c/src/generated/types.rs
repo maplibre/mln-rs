@@ -1565,6 +1565,37 @@ pub struct mln_bearing_limit {
     pub kind: mln_bearing_limit_kind,
     pub data: mln_bearing_limit_data,
 }
+/** Interactive rubber-band and spring-back parameters for a single camera axis.
+
+ Setting `max_overscroll` to `0` (including zero-initializing the struct)
+ disables elasticity on that axis so interactive gestures stop hard at the
+ resting limit.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_axis_elasticity {
+    /** Asymptotic maximum overscroll past a resting limit: zoom levels for zoom,
+ degrees for pitch and bearing. `0` disables elasticity on this axis.*/
+    pub max_overscroll: f64,
+    /** Initial rubber-band slope at the resting limit, in `(0, 1]`. Lower values
+ feel stiffer.*/
+    pub resistance: f64,
+    /// Natural period of the return spring, in milliseconds.
+    pub response_ms: u64,
+    /** Damping ratio of the return spring (`1.0` = critically damped,
+ `< 1.0` = underdamped, `> 1.0` = overdamped).*/
+    pub damping_ratio: f64,
+}
+/** Interactive rubber-band and spring-back configuration for zoom, pitch, and
+ locked bearing limits.
+
+ A zeroed value disables elasticity on every axis.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_camera_elasticity {
+    pub zoom: mln_axis_elasticity,
+    pub pitch: mln_axis_elasticity,
+    pub bearing: mln_axis_elasticity,
+}
 /** All the limits on a map's camera.
 
  Its members mean the same as those of mln_map_options.*/
@@ -1587,6 +1618,8 @@ pub struct mln_camera_bounds {
     pub bearing: mln_bearing_limit,
     /// How pan, fling, and anchored zoom move the camera on a globe.
     pub globe_pan_mode: mln_globe_pan_mode,
+    /// Interactive rubber-band and spring-back parameters.
+    pub elasticity: mln_camera_elasticity,
 }
 /// The area that an offline region covers.
 #[repr(C)]
@@ -1885,6 +1918,9 @@ pub const MLN_MAP_OPTION_BEARING_LIMIT: mln_map_option_field = 262144;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
 pub const MLN_MAP_OPTION_BOUNDS_ANIMATION: mln_map_option_field = 524288;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_ELASTICITY: mln_map_option_field = 1048576;
 /// The fields that mln_map_options sets.
 pub type mln_map_option_field = u32;
 /// A set of mln_map_option_field bits.
@@ -1956,6 +1992,8 @@ pub struct mln_map_options {
     /** Optional animation used when moving the camera inside newly tightened
  limits.*/
     pub bounds_animation: mln_animation_options,
+    /// Interactive rubber-band and spring-back parameters.
+    pub elasticity: mln_camera_elasticity,
 }
 /** How a map runs its style's transitions.
 

@@ -31,6 +31,7 @@ mod commands;
 mod constraints;
 mod conversions;
 mod deltas;
+mod elastic;
 mod free_camera;
 mod globe;
 mod globe_gestures;

@@ -201,6 +201,7 @@ impl EngineMap {
         let bounds = BoundOptions {
             max_pitch: Some(PitchLimit::Fixed(config.max_pitch.unwrap_or(60.0))),
             bearing: Some(BearingLimit::Free),
+            elasticity: Some(mln_engine::camera::CameraElasticity::NONE),
             max_zoom: config.max_zoom,
             ..Default::default()
         };

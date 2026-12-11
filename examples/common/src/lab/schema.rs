@@ -97,12 +97,25 @@ impl BearingLimitPreset {
 
 /// Host-owned state mirrored into [`super::Lab`] so controls stay in sync with
 /// user gestures and host toggles.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HostState {
     pub pitch_limit: PitchLimitPreset,
     pub bearing_limit: BearingLimitPreset,
     pub globe_trackball: bool,
+    pub elastic_limits: bool,
     pub camera: LiveCamera,
+}
+
+impl Default for HostState {
+    fn default() -> Self {
+        Self {
+            pitch_limit: PitchLimitPreset::default(),
+            bearing_limit: BearingLimitPreset::default(),
+            globe_trackball: false,
+            elastic_limits: true,
+            camera: LiveCamera::default(),
+        }
+    }
 }
 
 /// Static metadata describing one showcase.

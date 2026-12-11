@@ -208,6 +208,7 @@ impl HeadlessMap {
         map.set_bounds(&BoundOptions {
             max_pitch: Some(PitchLimit::Fixed(60.0)),
             bearing: Some(BearingLimit::Free),
+            elasticity: Some(mln_rs::CameraElasticity::NONE),
             ..BoundOptions::default()
         })
         .expect("fixed bench bounds");

@@ -47,6 +47,8 @@ pub enum LabEffect {
     SetBearingLimit(BearingLimitPreset),
     /// Toggle globe trackball panning (`false` = turntable, `true` = trackball).
     SetGlobeTrackball(bool),
+    /// Toggle interactive elastic rubber-band and spring-back limits.
+    SetElasticLimits(bool),
     /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
     SetCenterAnchoredZoom(bool),
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
@@ -270,6 +272,14 @@ impl Lab {
     pub fn set_globe_trackball(&mut self, globe_trackball: bool) {
         if self.host.globe_trackball != globe_trackball {
             self.host.globe_trackball = globe_trackball;
+            self.revision += 1;
+        }
+    }
+
+    /// Updates host-mirrored camera-limit state (`elastic_limits`).
+    pub fn set_elastic_limits(&mut self, elastic_limits: bool) {
+        if self.host.elastic_limits != elastic_limits {
+            self.host.elastic_limits = elastic_limits;
             self.revision += 1;
         }
     }

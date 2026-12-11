@@ -6,7 +6,9 @@ use mln_style::HostTransitionSettings;
 use mln_style::crs::NorthDirection;
 use mln_style::geo::LatLngBounds;
 
-use crate::camera::{BearingLimit, BoundOptions, ConstrainMode, FreeCameraOptions, GlobePanMode, MapView, PitchLimit};
+use crate::camera::{
+    BearingLimit, BoundOptions, CameraElasticity, ConstrainMode, FreeCameraOptions, GlobePanMode, MapView, PitchLimit,
+};
 
 /// A map's state at one moment.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +78,9 @@ pub struct CameraBounds {
     pub bearing: BearingLimit,
     /// How pan, fling, and anchored zoom move the camera on a globe.
     pub globe_pan_mode: GlobePanMode,
+    /// Interactive rubber-band and spring-back parameters (pitch and bearing
+    /// overscroll in degrees).
+    pub elasticity: CameraElasticity,
 }
 
 impl From<CameraBounds> for BoundOptions {
@@ -90,6 +95,7 @@ impl From<CameraBounds> for BoundOptions {
             max_pitch: Some(bounds.max_pitch),
             bearing: Some(bounds.bearing),
             globe_pan_mode: Some(bounds.globe_pan_mode),
+            elasticity: Some(bounds.elasticity),
             animation: None,
         }
     }

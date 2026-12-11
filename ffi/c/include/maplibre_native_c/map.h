@@ -794,6 +794,45 @@ typedef struct mln_bearing_limit {
 } mln_bearing_limit;
 
 /**
+ * Interactive rubber-band and spring-back parameters for a single camera axis.
+ *
+ * Setting `max_overscroll` to `0` (including zero-initializing the struct)
+ * disables elasticity on that axis so interactive gestures stop hard at the
+ * resting limit.
+ */
+typedef struct mln_axis_elasticity {
+  /**
+   * Asymptotic maximum overscroll past a resting limit: zoom levels for zoom,
+   * degrees for pitch and bearing. `0` disables elasticity on this axis.
+   */
+  double max_overscroll;
+  /**
+   * Initial rubber-band slope at the resting limit, in `(0, 1]`. Lower values
+   * feel stiffer.
+   */
+  double resistance;
+  /** Natural period of the return spring, in milliseconds. */
+  uint64_t response_ms;
+  /**
+   * Damping ratio of the return spring (`1.0` = critically damped,
+   * `< 1.0` = underdamped, `> 1.0` = overdamped).
+   */
+  double damping_ratio;
+} mln_axis_elasticity;
+
+/**
+ * Interactive rubber-band and spring-back configuration for zoom, pitch, and
+ * locked bearing limits.
+ *
+ * A zeroed value disables elasticity on every axis.
+ */
+typedef struct mln_camera_elasticity {
+  mln_axis_elasticity zoom;
+  mln_axis_elasticity pitch;
+  mln_axis_elasticity bearing;
+} mln_camera_elasticity;
+
+/**
  * All the limits on a map's camera.
  *
  * Its members mean the same as those of mln_map_options.
@@ -817,6 +856,8 @@ typedef struct mln_camera_bounds {
   mln_bearing_limit bearing;
   /** How pan, fling, and anchored zoom move the camera on a globe. */
   mln_globe_pan_mode globe_pan_mode;
+  /** Interactive rubber-band and spring-back parameters. */
+  mln_camera_elasticity elasticity;
 } mln_camera_bounds;
 
 /** The area that an offline region covers. */
@@ -1289,6 +1330,7 @@ typedef enum MLN_BINDING("kind=bitmask") mln_map_option_field : uint32_t {
   MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 17U,
   MLN_MAP_OPTION_BEARING_LIMIT = 1U << 18U,
   MLN_MAP_OPTION_BOUNDS_ANIMATION = 1U << 19U,
+  MLN_MAP_OPTION_ELASTICITY = 1U << 20U,
 } mln_map_option_field;
 
 /** A set of mln_map_option_field bits. */
@@ -1389,6 +1431,9 @@ typedef struct mln_map_options {
    */
   mln_animation_options bounds_animation
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_BOUNDS_ANIMATION");
+  /** Interactive rubber-band and spring-back parameters. */
+  mln_camera_elasticity elasticity
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_ELASTICITY");
 } mln_map_options;
 
 /**
