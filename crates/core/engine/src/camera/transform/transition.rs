@@ -408,6 +408,8 @@ pub(super) struct TransitionSpec {
     pub(super) flight: bool,
     pub(super) implicit_zoom_fields: u16,
     pub(super) settle: LimitSettle,
+    pub(super) gesture: Option<GestureSerial>,
+    pub(super) resolved_anchor: Option<(ScreenCoordinate, LatLng, f64)>,
 }
 
 impl Transform {
@@ -755,7 +757,8 @@ impl Transform {
         frame: FrameFn,
         spec: TransitionSpec,
     ) {
-        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle } = spec;
+        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle, gesture, resolved_anchor } =
+            spec;
         let mut fields = camera_fields(camera);
         if self.clamped() {
             fields &= !ALTITUDE;
@@ -769,15 +772,16 @@ impl Transform {
             && target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12);
         let changes_pitch = fields & PITCH != 0
             && target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12);
-        let (anchor, anchor_lat_lng, anchor_height) =
-            match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
-                Some((anchor, lat_lng, height)) => {
-                    fields |= CENTER;
-                    coupled_fields = fields;
-                    (Some(anchor), lat_lng, height)
-                }
-                None => (None, LatLng::default(), 0.0),
-            };
+        let (anchor, anchor_lat_lng, anchor_height) = match resolved_anchor
+            .or_else(|| self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch))
+        {
+            Some((anchor, lat_lng, height)) => {
+                fields |= CENTER;
+                coupled_fields = fields;
+                (Some(anchor), lat_lng, height)
+            }
+            None => (None, LatLng::default(), 0.0),
+        };
 
         let panning = flight || anchor.is_some() || camera.center != Some(self.view().center(WrapMode::Unwrapped));
         let scaling = flight || target.zoom != Some(self.view().zoom());
@@ -800,6 +804,7 @@ impl Transform {
             anchor,
             anchor_lat_lng,
             anchor_height,
+            gesture,
             command: self.reporting(),
             parts: self.parts,
             ..Transition::new(fields, moving_fields, start, duration, animation, frame, self.source)
@@ -897,11 +902,30 @@ impl Transform {
         }
 
         // An active anchor also applies to immediate changes of other
-        // properties.
-        let anchored = self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
-            let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
-            Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
-        });
+        // properties, including anchored scalar momentum when no pan owns
+        // CENTER.
+        let anchored = self
+            .transitions
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, transition)| {
+                let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
+                Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
+            })
+            .or_else(|| {
+                let raw_anchor = self.transitions.iter().rev().find_map(|transition| {
+                    (transition.fields & CENTER != 0)
+                        .then(|| transition.momentum.as_ref().and_then(MomentumState::active_scalar_anchor))
+                        .flatten()
+                })?;
+                let changes_zoom = camera.zoom != current.zoom;
+                let changes_bearing = camera.bearing != current.bearing;
+                let changes_pitch = camera.pitch != current.pitch;
+                let (point, lat_lng, height) =
+                    self.resolve_conditioned_anchor(raw_anchor, changes_zoom, changes_bearing, changes_pitch)?;
+                Some((point, lat_lng, height, None))
+            });
 
         let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
@@ -1247,12 +1271,22 @@ impl Transform {
     /// camera mid-bounce without snapping.
     pub(super) fn cancel_transitions_for_gesture_begin(&mut self) {
         let mut finished = std::mem::take(&mut self.transitions);
+        let elastic_anchor = finished.iter().rev().find_map(|transition| {
+            (transition.settle == LimitSettle::Elastic && transition.fields & CENTER != 0)
+                .then_some(transition.anchor)
+                .flatten()
+                .map(|point| super::elastic::ElasticAnchor::Resolved {
+                    point,
+                    lat_lng: transition.anchor_lat_lng,
+                    height: transition.anchor_height,
+                })
+        });
         for transition in &mut finished {
             transition.ended_by(TransitionOutcome::Cancelled);
         }
         self.update_movement_flags();
         self.finish_transitions_with_clamp(finished, false);
-        self.seed_elastic_from_current_pose();
+        self.seed_elastic_from_current_pose(elastic_anchor);
     }
 
     /// Cancels the commands whose [`AnimationOptions::transition_id`] equals

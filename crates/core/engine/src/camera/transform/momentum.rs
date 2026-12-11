@@ -207,6 +207,16 @@ impl MomentumState {
         scalar_momentum(&self.options, part).anchor
     }
 
+    /// The anchor of an active scalar glide/snap when no pan is running, so
+    /// concurrent non-momentum transitions (e.g. an elastic pitch spring)
+    /// pivot around the same anchor instead of drifting the ground under it.
+    pub(super) fn active_scalar_anchor(&self) -> Option<ScreenCoordinate> {
+        if self.pan.active() {
+            return None;
+        }
+        self.scalars.iter().enumerate().find_map(|(i, part)| part.active().then(|| self.anchor(i)).flatten())
+    }
+
     /// Stops the parts that lost a field they need, and returns the fields
     /// that the rest still need.
     pub(super) fn retain(&mut self, owned: u16) -> u16 {

@@ -169,6 +169,7 @@ impl Transform {
         self.join_ends(u32::from(pans) + u32::from(eases));
         self.gesture_phase_before(delta.phase);
         self.gesture.change(ease);
+        let before_delta = self.state.view().params().clone();
         self.with_source(source, |transform| {
             if let Some(offset) = delta.offset {
                 // Validation keeps the offset finite, so it has a LatLng. The
@@ -225,6 +226,9 @@ impl Transform {
                 });
             }
         });
+        if *self.state.view().params() != before_delta || self.moving != 0 {
+            self.elastic.clear_resolved_anchors();
+        }
         self.silent = false;
         self.latch_bearing_lock();
 

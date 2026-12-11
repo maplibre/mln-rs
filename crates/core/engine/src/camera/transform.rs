@@ -648,14 +648,20 @@ impl Transform {
                 )
             };
             center = self.state.constrained_center(&center, self.view().zoom());
-            let zoom = self.view().zoom()
+            let mut zoom = self.view().zoom()
                 + VerticalPerspectiveProjection::zoom_adjustment(
                     self.view().center(WrapMode::Wrapped).latitude(),
                     center.latitude(),
                 );
-            let settle = if self.gesture.is_active()
-                && animation.duration.is_none_or(|d| d.is_zero())
-                && self.state.limits().elasticity.is_enabled()
+            let interactive_elastic = self.source != CameraChangeSource::Command
+                && self.gesture.is_active()
+                && animation.duration.is_none_or(|d| d.is_zero());
+            if !interactive_elastic || !self.is_elastic_zoom_active() {
+                let (rest_min, rest_max, ..) = self.elastic_zoom_bounds(center.latitude());
+                zoom = mln_style::math::clamp_f64(zoom, rest_min, rest_max);
+            }
+            let settle = if interactive_elastic
+                && (self.is_elastic_zoom_active() || self.is_elastic_pitch_active() || self.is_elastic_bearing_active())
             {
                 LimitSettle::Elastic
             } else {

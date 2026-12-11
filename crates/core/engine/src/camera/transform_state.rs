@@ -534,7 +534,7 @@ impl TransformState {
             scale_zoom(self.constrain(zoom_scale(crate::camera::constants::MIN_ZOOM), self.view.x(), self.view.y()).0)
         };
         match self.min_zoom_for_screen_bounds() {
-            Some(bounds_min) => base.max(bounds_min),
+            Some(bounds_min) => base.max(bounds_min.min(self.limits.max_zoom)),
             None => base,
         }
     }
@@ -545,7 +545,7 @@ impl TransformState {
     pub(crate) fn resting_min_zoom_at_latitude(&self, latitude: f64) -> f64 {
         let base = if self.view.is_globe() { self.min_zoom_at_latitude(latitude) } else { self.min_zoom() };
         match self.min_zoom_for_screen_bounds() {
-            Some(bounds_min) => base.max(bounds_min),
+            Some(bounds_min) => base.max(bounds_min.min(self.limits.max_zoom)),
             None => base,
         }
     }
@@ -813,7 +813,8 @@ impl TransformState {
         // instabilities we add small amount to the check to make sure we
         // don't try to scale when we don't actually need it.
         if max_scale > 1.000_001 {
-            *requested_zoom += scale_zoom(max_scale);
+            let raised = *requested_zoom + scale_zoom(max_scale);
+            *requested_zoom = raised.min(self.limits.max_zoom.max(*requested_zoom));
 
             if scale_y > scale_x {
                 // If we scaled the y direction we want the resulting x

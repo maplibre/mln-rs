@@ -89,41 +89,71 @@ fn zoom_rubber_band_is_invertible_preserves_anchor_and_springs_back() {
 fn mid_bounce_catch_resumes_with_zero_jump() {
     let mut transform = sized(512, 512);
     limit(&mut transform, |limits| limits.max_zoom = 10.0).unwrap();
-    transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
+    transform.jump_to(&CameraOptions { center: Some(ll(37.77, -122.42)), zoom: Some(10.0), ..Default::default() });
     let start = start_clock(&mut transform);
+    let anchor = sc(384.0, 160.0);
+    let anchored_ground = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Unwrapped).unwrap();
 
     transform
-        .apply_camera_delta(&CameraDelta { scale: Some(4.0), phase: GesturePhase::Begin, ..Default::default() })
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(4.0),
+            anchor: Some(anchor),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
         .unwrap();
     transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
 
-    // Advance partway through the spring-back, then grab with a new Begin.
+    // Advance partway through the spring-back, then catch with an empty Begin
+    // and lift without moving: the carried anchor must hold the ground steady.
     run_to(&mut transform, start, 0.06);
     let caught = transform.view().zoom();
     assert!(caught > 10.05 && caught < 10.75, "expected mid-bounce zoom, got {caught}");
 
     transform.frame_clock().hold(Some(start + Duration::from_millis(60)));
-    transform
-        .apply_camera_delta(&CameraDelta { scale: Some(1.0), phase: GesturePhase::Begin, ..Default::default() })
-        .unwrap();
-    // Catching the camera mid-bounce must not snap back to 10.0 or jump.
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::Begin, ..Default::default() }).unwrap();
     assert_abs_diff_eq!(transform.view().zoom(), caught, epsilon = 1e-6);
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to(&mut transform, start + Duration::from_millis(60), 0.04);
+    let after_re_release = transform.lat_lng_to_screen_coordinate(&anchored_ground);
+    assert!(
+        (after_re_release.x - anchor.x).hypot(after_re_release.y - anchor.y) < 1.0,
+        "caught spring lost anchor on lift: expected {anchor:?}, got {after_re_release:?}"
+    );
 
-    // Pulling further from the caught pose resists smoothly above `caught`.
+    // Catch again mid-bounce, pull further smoothly, and release to settle at 10.0.
+    let caught_again = transform.view().zoom();
+    let t_second = start + Duration::from_millis(100);
+    transform.frame_clock().hold(Some(t_second));
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(1.0),
+            anchor: Some(anchor),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(transform.view().zoom(), caught_again, epsilon = 1e-6);
+
     transform
         .apply_camera_delta(&CameraDelta {
             scale: Some(2.0f64.powf(0.5)),
+            anchor: Some(anchor),
             phase: GesturePhase::Update,
             ..Default::default()
         })
         .unwrap();
     let pulled = transform.view().zoom();
-    assert!(pulled > caught && pulled < 10.75, "expected smooth continuation above {caught}, got {pulled}");
+    assert!(pulled > caught_again && pulled < 10.75, "expected smooth continuation above {caught_again}, got {pulled}");
 
-    // Releasing settles cleanly back to 10.0.
     transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
-    run_to_end(&mut transform, start + Duration::from_millis(60));
+    run_to_end(&mut transform, t_second);
     assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-6);
+    let landed = transform.lat_lng_to_screen_coordinate(&anchored_ground);
+    assert!(
+        (landed.x - anchor.x).hypot(landed.y - anchor.y) < 1.0,
+        "resumed spring drifted from anchor: expected {anchor:?}, got {landed:?}"
+    );
 }
 
 #[test]
@@ -202,6 +232,7 @@ fn momentum_wall_hit_cushions_zoom_and_pitch_and_settles_at_limit() {
     transform.jump_to(&CameraOptions { zoom: Some(9.8), pitch: Some(58.0), ..Default::default() });
     let start = start_clock(&mut transform);
 
+    let anchor = sc(380.0, 320.0);
     let momentum = CameraMomentum {
         zoom: AnchoredMomentum {
             glide: Some(MomentumGlide {
@@ -212,6 +243,7 @@ fn momentum_wall_hit_cushions_zoom_and_pitch_and_settles_at_limit() {
                     ..MomentumDecay::DEFAULT
                 },
             }),
+            anchor: Some(anchor),
             ..Default::default()
         },
         pitch: AnchoredMomentum {
@@ -223,6 +255,7 @@ fn momentum_wall_hit_cushions_zoom_and_pitch_and_settles_at_limit() {
                     ..MomentumDecay::DEFAULT
                 },
             }),
+            anchor: Some(anchor),
             ..Default::default()
         },
         ..Default::default()
@@ -456,4 +489,153 @@ fn mid_bounce_pitch_catch_survives_bearing_only_drag() {
     transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
     run_to_end(&mut transform, start + Duration::from_millis(40));
     assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-5);
+}
+
+#[test]
+fn screen_bounds_tighter_than_max_zoom_do_not_panic_on_zoom_delta() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| {
+        limits.constrain_mode = ConstrainMode::Screen;
+        limits.max_zoom = 4.0;
+        limits.bounds = Some(mln_style::geo::LatLngBounds::hull(ll(37.7, -122.5), ll(37.8, -122.4)));
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(37.75, -122.45)), zoom: Some(4.0), ..Default::default() });
+    let _start = start_clock(&mut transform);
+
+    transform
+        .apply_camera_delta(&CameraDelta { scale: Some(0.5), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(transform.view().zoom() <= 4.0 + 1e-6);
+}
+
+#[test]
+fn sub_epsilon_elastic_release_ends_gesture_synchronously() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.max_zoom = 10.0).unwrap();
+    transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
+    let _start = start_clock(&mut transform);
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(0.001)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+
+    assert!(!transform.in_transition());
+    assert!(!transform.is_gesture_in_progress());
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-6);
+}
+
+#[test]
+fn globe_pan_toward_equator_respects_max_zoom() {
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    limit(&mut transform, |limits| {
+        limits.max_zoom = 4.0;
+        limits.elasticity.zoom = crate::camera::AxisElasticity::NONE;
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(60.0, 0.0)), zoom: Some(3.8), ..Default::default() });
+    let _start = start_clock(&mut transform);
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, -120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        transform.view().zoom() <= 4.0 + 1e-6,
+        "ordinary globe pan pushed zoom past max_zoom: {}",
+        transform.view().zoom()
+    );
+}
+
+#[test]
+fn cancel_after_off_center_pull_springs_back_around_pull_anchor() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.max_zoom = 10.0).unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(37.77, -122.42)), zoom: Some(10.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+    let anchor = sc(384.0, 160.0);
+    let anchored_ground = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Unwrapped).unwrap();
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(4.0),
+            anchor: Some(anchor),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::Cancel, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, start);
+
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-6);
+    let landed = transform.lat_lng_to_screen_coordinate(&anchored_ground);
+    assert!(
+        (landed.x - anchor.x).hypot(landed.y - anchor.y) < 1.0,
+        "cancel lost pull anchor: expected {anchor:?}, got {landed:?}"
+    );
+}
+
+#[test]
+fn pitched_near_horizon_catch_and_lift_preserves_conditioned_pivot() {
+    let near_horizon = sc(256.0, 140.0);
+    let setup = || {
+        let mut transform = sized(512, 512);
+        limit(&mut transform, |limits| {
+            limits.max_zoom = 10.0;
+            limits.max_pitch = PitchLimit::Fixed(75.0_f64.to_radians());
+            limits.bearing = BearingLimit::NORTH_UP;
+            limits.elasticity.bearing = crate::camera::AxisElasticity::NONE;
+        })
+        .unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(37.77, -122.42)),
+            zoom: Some(10.0),
+            pitch: Some(75.0),
+            ..Default::default()
+        });
+        let start = start_clock(&mut transform);
+        transform
+            .apply_camera_delta(&CameraDelta {
+                scale: Some(4.0),
+                anchor: Some(near_horizon),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+        let pulled_center = center(&transform);
+        transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+        (transform, start, pulled_center)
+    };
+
+    let (mut uninterrupted, u_start, _) = setup();
+    run_to_end(&mut uninterrupted, u_start);
+    let expected_center = center(&uninterrupted);
+
+    for catch_delta in [
+        CameraDelta { phase: GesturePhase::Begin, ..Default::default() },
+        CameraDelta { scale: Some(1.0), anchor: Some(near_horizon), phase: GesturePhase::Begin, ..Default::default() },
+        CameraDelta { scale: Some(1.0), phase: GesturePhase::Begin, ..Default::default() },
+        CameraDelta { bearing: Some(15.0), phase: GesturePhase::Begin, ..Default::default() },
+    ] {
+        let (mut transform, start, pulled_center) = setup();
+        run_to(&mut transform, start, 0.06);
+        transform.frame_clock().hold(Some(start + Duration::from_millis(60)));
+        transform.apply_camera_delta(&catch_delta).unwrap();
+        transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+        run_to_end(&mut transform, start + Duration::from_millis(60));
+
+        assert_ne!(pulled_center, expected_center);
+        assert_abs_diff_eq!(center(&transform).latitude(), expected_center.latitude(), epsilon = 1e-4);
+        assert_abs_diff_eq!(center(&transform).longitude(), expected_center.longitude(), epsilon = 1e-4);
+    }
 }
