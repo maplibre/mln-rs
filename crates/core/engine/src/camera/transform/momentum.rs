@@ -521,8 +521,14 @@ impl Transform {
 
         let apply_immediate_springs = |transform: &mut Self, momentum: &MomentumState| {
             if let Some(center) = immediate_pan {
-                let zoom = transform.view().zoom();
+                let prev_lat = transform.view().center(WrapMode::Unwrapped).latitude();
                 let zoom_spring = momentum.has_scalar_spring(MOMENTUM_ZOOM) || transform.is_elastic_zoom_active();
+                let zoom = if transform.view().is_globe() && !zoom_spring {
+                    transform.view().zoom()
+                        + VerticalPerspectiveProjection::zoom_adjustment(prev_lat, center.latitude())
+                } else {
+                    transform.view().zoom()
+                };
                 transform.set_momentum_lat_lng_zoom(center, zoom, ElasticAxes { zoom: zoom_spring, pan: false });
             }
             for (i, settled) in immediate_scalars.into_iter().enumerate() {
@@ -720,9 +726,14 @@ impl Transform {
             PanMotion::Spring { plan, start } => {
                 let t = elapsed.saturating_sub(start).as_secs_f64();
                 let finished = now.is_none() || t >= plan.duration().as_secs_f64();
+                let prev_lat = self.view().center(WrapMode::Unwrapped).latitude();
                 let center = plan.sample(&self.state, t, finished);
-                let zoom = self.view().zoom();
                 let zoom_spring = momentum.has_scalar_spring(MOMENTUM_ZOOM) || self.is_elastic_zoom_active();
+                let zoom = if self.view().is_globe() && !zoom_spring {
+                    self.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(prev_lat, center.latitude())
+                } else {
+                    self.view().zoom()
+                };
                 // Keep pan bounds relaxed until both pan and any simultaneous
                 // zoom spring reach their mutually legal resting pose.
                 let elastic = ElasticAxes { zoom: zoom_spring, pan: !finished || zoom_spring };

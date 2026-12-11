@@ -382,7 +382,7 @@ impl TransformState {
     /// the globe the zoom decides how close to a pole the center can be.
     #[must_use]
     pub(crate) fn constrained_center(&self, lat_lng: &LatLng, zoom: f64) -> LatLng {
-        if self.constrain_mode() == ConstrainMode::None || !self.view.is_globe() {
+        if self.constrain_mode() == ConstrainMode::None || !self.view.is_globe() || self.elastic.pan {
             return *lat_lng;
         }
         let max_latitude = VerticalPerspectiveProjection::max_latitude(
@@ -1143,7 +1143,7 @@ impl TransformState {
             if let Some(center) =
                 VerticalPerspectiveProjection::center_for_location_at_point(view, lat_lng, anchor, height)
             {
-                let target = if self.elastic.pan { center } else { self.constrained_center(&center, view.zoom()) };
+                let target = self.constrained_center(&center, view.zoom());
                 let zoom = view.zoom()
                     + VerticalPerspectiveProjection::zoom_adjustment(
                         view.center(WrapMode::Unwrapped).latitude(),
