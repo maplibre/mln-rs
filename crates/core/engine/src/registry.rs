@@ -295,6 +295,14 @@ impl mln_plugin::PluginRegistrar for RegistryBuilder {
         RegistryBuilder::add_layer_plugin(self, plugin)
     }
 
+    fn add_expression_plugin<P: mln_plugin::ExpressionPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_expression_plugin(self, plugin)
+    }
+
+    fn add_projection_plugin<P: mln_plugin::ProjectionPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_projection_plugin(self, plugin)
+    }
+
     fn add_member_plugin<M: mln_plugin::StyleMember>(&mut self, member: M) -> mln_plugin::Result<()> {
         RegistryBuilder::add_member_plugin(self, member)
     }

@@ -32,9 +32,7 @@ use crate::plugin_host::{
 };
 use crate::process_exit;
 
-// ---------------------------------------------------------------------------
 // Compiled expressions
-// ---------------------------------------------------------------------------
 
 pub(crate) enum HostCompiledExpr {
     F32(PropertyValue<f32>),
@@ -152,9 +150,7 @@ pub(crate) fn evaluate_cx_eval_expr(owner: HandleOwner, handle: u64, req: &[u8])
     HostReply::wire(&result)
 }
 
-// ---------------------------------------------------------------------------
 // Style extension members
-// ---------------------------------------------------------------------------
 
 pub(crate) struct HostMemberValue {
     pub(crate) registration_id: u64,
@@ -284,9 +280,7 @@ pub(crate) fn evaluated_layer_member(handle: u64, req: &[u8]) -> Result<HostRepl
     HostReply::wire(&OptionalMemberValueReply { value })
 }
 
-// ---------------------------------------------------------------------------
 // Shared-target routers
-// ---------------------------------------------------------------------------
 
 struct PluginTargetRouter {
     registration_id: u64,

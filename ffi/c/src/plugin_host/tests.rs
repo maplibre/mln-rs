@@ -71,9 +71,7 @@ fn render_pass_flags_read_back_as_passes_and_unknown_flags_are_rejected() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Test harness helpers for talking the raw Plugin ABI directly
-// ---------------------------------------------------------------------------
 
 struct ReplyBuffer {
     reply: Vec<u8>,
@@ -234,9 +232,7 @@ unsafe extern "C" fn send_count(user_data: *mut c_void, result: *const mln_compl
     let _ = sender.send((res.status, res.value_count));
 }
 
-// ---------------------------------------------------------------------------
 // 1. Loader validation & entry modes
-// ---------------------------------------------------------------------------
 
 unsafe extern "C" fn failing_entry(
     _host: *const mln_plugin_host,
@@ -361,9 +357,7 @@ fn load_plugin_validates_inputs_and_error_paths() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 2. Expression function plugin + invalidation + duplicate rejection
-// ---------------------------------------------------------------------------
 
 struct ExprPluginState {
     multiplier: AtomicU32,
@@ -533,9 +527,7 @@ fn expression_plugin_evaluates_errors_invalidates_and_releases() {
     assert!(released.load(Ordering::SeqCst), "expression plugin user_data must release when registry drops");
 }
 
-// ---------------------------------------------------------------------------
 // 3. Projection plugin round-trip
-// ---------------------------------------------------------------------------
 
 struct ProjectionState {
     forward_calls: Arc<AtomicU32>,
@@ -659,9 +651,7 @@ fn projection_plugin_registers_projects_and_releases() {
     assert!(released.load(Ordering::SeqCst), "projection user_data must release when registry drops");
 }
 
-// ---------------------------------------------------------------------------
 // 4. Frame layer + shader program + resources + hit_frame + member + router
-// ---------------------------------------------------------------------------
 
 const QUAD_WGSL_VERTEX: &str = r"
 struct VertexOutput {
@@ -1345,9 +1335,7 @@ fn frame_layer_renders_with_program_member_router_and_hit_frame() {
     crate::base::tests::dispose(registry);
 }
 
-// ---------------------------------------------------------------------------
 // 5. Lend + AfterGpu (Completed on teardown & ContextLost on abandon)
-// ---------------------------------------------------------------------------
 
 struct LendPluginState {
     host: PluginHost,
@@ -1520,9 +1508,7 @@ fn lend_and_after_gpu_report_completed_and_context_lost() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 6. Failed create_instance degrades gracefully without panicking
-// ---------------------------------------------------------------------------
 
 unsafe extern "C" fn failing_create_instance_invoke(
     _plugin_data: *mut c_void,
@@ -1596,10 +1582,8 @@ fn failed_create_instance_falls_back_cleanly() {
     crate::base::tests::dispose(registry);
 }
 
-// ---------------------------------------------------------------------------
 // 7. Call-frame isolation, transactional rollback, reply-writer failure, and
 //    cross-thread AfterGpu handles
-// ---------------------------------------------------------------------------
 
 #[test]
 fn nested_call_scope_cannot_access_outer_borrowed_handles_or_registration() {
@@ -2058,9 +2042,7 @@ fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
     assert_eq!(*gpu_ends.lock(), vec![GpuEndPod::Completed]);
 }
 
-// ---------------------------------------------------------------------------
 // 7. Handle isolation, input validation, lock drop, owner drain
-// ---------------------------------------------------------------------------
 
 struct HandleOwnerCtx {
     shared_program: Arc<std::sync::atomic::AtomicU64>,

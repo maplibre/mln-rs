@@ -897,9 +897,7 @@ pub enum RasterEncoding {
     Terrarium,
 }
 
-// ---------------------------------------------------------------------------
 // Raw backend GPU lending types (`Draws::lend` / `LayerInstance::lend`)
-// ---------------------------------------------------------------------------
 
 /// Frame camera, projection, and attachment dimensions during a lent GPU callback.
 #[derive(Clone, Copy, Debug, PartialEq)]

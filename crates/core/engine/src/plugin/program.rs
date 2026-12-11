@@ -61,7 +61,7 @@ impl ProgramHandle for EngineProgram {
     }
 }
 
-pub(crate) fn resolve_attribute_name(program: &'static Program, name: &str) -> Result<&'static str> {
+pub fn resolve_attribute_name(program: &'static Program, name: &str) -> Result<&'static str> {
     for attr in program.attributes.iter().chain(program.instance_attributes.iter()) {
         if attr.name == name {
             return Ok(attr.name);
@@ -70,7 +70,7 @@ pub(crate) fn resolve_attribute_name(program: &'static Program, name: &str) -> R
     Err(Error::invalid_argument(format!("program '{}' has no attribute named '{name}'", program.name)))
 }
 
-pub(crate) fn resolve_uniform_block(program: &'static Program, buffer_name: &str) -> Result<&'static Block> {
+pub fn resolve_uniform_block(program: &'static Program, buffer_name: &str) -> Result<&'static Block> {
     for buffer in program.buffers {
         if buffer.name == buffer_name {
             return match buffer.kind {
@@ -85,7 +85,8 @@ pub(crate) fn resolve_uniform_block(program: &'static Program, buffer_name: &str
     Err(Error::invalid_argument(format!("program '{}' has no uniform buffer named '{buffer_name}'", program.name)))
 }
 
-pub(crate) fn to_attribute_format(format: AttributeFormat) -> AttributeDataType {
+#[must_use]
+pub fn to_attribute_format(format: AttributeFormat) -> AttributeDataType {
     match format {
         AttributeFormat::Byte => AttributeDataType::Byte,
         AttributeFormat::Byte2 => AttributeDataType::Byte2,
@@ -338,7 +339,9 @@ fn leak_block(b: ValidatedBlock) -> &'static Block {
     Box::leak(Box::new(Block { name: leak_str(b.name), size: b.size, members: leak_slice(members) }))
 }
 
-pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
+/// Validates a [`ProgramDesc`] and leaks a static [`Program`] usable by the GPU
+/// backends.
+pub fn create_program_static(desc: &ProgramDesc<'_>) -> Result<&'static Program> {
     if desc.name.is_empty() {
         return Err(Error::invalid_argument("program.name must not be empty"));
     }
@@ -519,6 +522,73 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
             desc.name
         )));
     }
+    if let Some(w) = desc.wgsl
+        && w.vertex.is_empty()
+        && w.fragment.is_empty()
+    {
+        return Err(Error::invalid_argument(format!(
+            "program '{}' wgsl source must provide vertex or fragment text",
+            desc.name
+        )));
+    }
+    if let Some(m) = desc.msl
+        && (m.vertex_main_function.is_empty() || m.fragment_main_function.is_empty() || m.source.is_empty())
+    {
+        return Err(Error::invalid_argument(format!(
+            "program '{}' msl source must provide non-empty vertex_main_function, fragment_main_function, and source",
+            desc.name
+        )));
+    }
+    if let Some(g) = desc.glsl
+        && (g.vertex.is_empty() || g.fragment.is_empty())
+    {
+        return Err(Error::invalid_argument(format!(
+            "program '{}' glsl source must provide non-empty vertex and fragment text",
+            desc.name
+        )));
+    }
+    if let Some(es) = desc.glsl_es {
+        if es.vertex.is_empty() || es.fragment.is_empty() {
+            return Err(Error::invalid_argument(format!(
+                "program '{}' glsl_es source must provide non-empty vertex and fragment text",
+                desc.name
+            )));
+        }
+        for mp in es.member_precisions {
+            let Some(block) = blocks_by_name.get(mp.block_name) else {
+                return Err(Error::invalid_argument(format!(
+                    "program '{}' glsl_es references unknown block '{}'",
+                    desc.name, mp.block_name
+                )));
+            };
+            for &m_name in mp.member_names {
+                if !block.members.iter().any(|m| m.name == m_name) {
+                    return Err(Error::invalid_argument(format!(
+                        "program '{}' glsl_es references unknown member '{m_name}' on block '{}'",
+                        desc.name, mp.block_name
+                    )));
+                }
+            }
+        }
+        for ap in es.attribute_precisions {
+            for &a_name in ap.attribute_names {
+                if !seen_attrs.contains(a_name) {
+                    return Err(Error::invalid_argument(format!(
+                        "program '{}' glsl_es references unknown attribute '{a_name}'",
+                        desc.name
+                    )));
+                }
+            }
+        }
+        for &t_name in es.highp_samplers {
+            if !seen_textures.contains(t_name) {
+                return Err(Error::invalid_argument(format!(
+                    "program '{}' glsl_es references unknown texture '{t_name}'",
+                    desc.name
+                )));
+            }
+        }
+    }
 
     // Leak the validated static `Program`.
     let mut block_cache: HashMap<String, &'static Block> = HashMap::default();
@@ -638,7 +708,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         sources = sources.glsl_es(leaked);
     }
 
-    let leaked_program: &'static Program = Box::leak(Box::new(Program {
+    Ok(Box::leak(Box::new(Program {
         name: leak_str(desc.name.to_owned()),
         buffers: leak_slice(leaked_buffers),
         paint_params,
@@ -649,7 +719,134 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         textures: leak_slice(leaked_textures),
         properties: leak_slice(leaked_props),
         sources,
-    }));
+    })))
+}
 
-    Ok(PluginProgram::from_handle(Arc::new(EngineProgram { program: leaked_program })))
+pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
+    let program = create_program_static(desc)?;
+    Ok(PluginProgram::from_handle(Arc::new(EngineProgram { program })))
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_plugin::{
+        BlockMember, BufferDesc, GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource as PluginGlslEsSource,
+        GlslSource as PluginGlslSource, MslSource as PluginMslSource, WgslSource as PluginWgslSource,
+    };
+
+    use super::*;
+
+    fn empty_program<'a>() -> ProgramDesc<'a> {
+        ProgramDesc {
+            name: "test-program",
+            buffers: &[],
+            paint_params: None,
+            projection: ProjectionUniforms::None,
+            attributes: &[],
+            instance_attributes: &[],
+            textures: &[],
+            properties: &[],
+            wgsl: None,
+            msl: None,
+            glsl: None,
+            glsl_es: None,
+        }
+    }
+
+    #[test]
+    fn create_program_static_rejects_empty_shader_sources() {
+        let mut desc = empty_program();
+        desc.wgsl = Some(PluginWgslSource { vertex: "", fragment: "", prelude: "" });
+        assert!(create_program_static(&desc).is_err());
+
+        let mut desc = empty_program();
+        desc.msl = Some(PluginMslSource {
+            vertex_main_function: "",
+            fragment_main_function: "frag",
+            source: "kernel",
+            fast_math: true,
+        });
+        assert!(create_program_static(&desc).is_err());
+
+        let mut desc = empty_program();
+        desc.glsl = Some(PluginGlslSource { vertex: "void main() {}", fragment: "" });
+        assert!(create_program_static(&desc).is_err());
+
+        let mut desc = empty_program();
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "",
+            fragment: "void main() {}",
+            member_precisions: &[],
+            attribute_precisions: &[],
+            highp_samplers: &[],
+        });
+        assert!(create_program_static(&desc).is_err());
+    }
+
+    #[test]
+    fn create_program_static_rejects_unknown_glsl_es_precision_references() {
+        let block = BlockDesc {
+            name: "Params",
+            byte_size: 16,
+            members: &[BlockMember { name: "u_alpha", ty: BlockMemberType::Float, offset: 0 }],
+        };
+        let buffers = [BufferDesc {
+            name: "params",
+            kind: PluginBufferKind::Uniform,
+            slot: 0,
+            stages: ShaderStages::Both,
+            variants: PluginVariants::All,
+            block: Some(block),
+            storage_stride: 0,
+        }];
+
+        let mut desc = empty_program();
+        desc.buffers = &buffers;
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "void main() {}",
+            fragment: "void main() {}",
+            member_precisions: &[GlslEsMemberPrecision {
+                block_name: "MissingBlock",
+                precision: GlslPrecision::High,
+                member_names: &["u_alpha"],
+            }],
+            attribute_precisions: &[],
+            highp_samplers: &[],
+        });
+        assert!(create_program_static(&desc).is_err());
+
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "void main() {}",
+            fragment: "void main() {}",
+            member_precisions: &[GlslEsMemberPrecision {
+                block_name: "Params",
+                precision: GlslPrecision::High,
+                member_names: &["u_missing"],
+            }],
+            attribute_precisions: &[],
+            highp_samplers: &[],
+        });
+        assert!(create_program_static(&desc).is_err());
+
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "void main() {}",
+            fragment: "void main() {}",
+            member_precisions: &[],
+            attribute_precisions: &[GlslEsAttributePrecision {
+                precision: GlslPrecision::High,
+                attribute_names: &["a_missing"],
+            }],
+            highp_samplers: &[],
+        });
+        assert!(create_program_static(&desc).is_err());
+
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "void main() {}",
+            fragment: "void main() {}",
+            member_precisions: &[],
+            attribute_precisions: &[],
+            highp_samplers: &["u_missing_tex"],
+        });
+        assert!(create_program_static(&desc).is_err());
+    }
 }

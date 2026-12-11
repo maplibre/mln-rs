@@ -40,6 +40,7 @@ mln_gfx.workspace = true
 # The MapLibre Style Spec built-ins.
 mln_builtins.workspace = true
 # The memory-isolated Plugin ABI protocol shared with plugin crates.
+mln_plugin.workspace = true
 mln_plugin_abi.workspace = true
 mln_wire.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.

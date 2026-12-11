@@ -41,3 +41,38 @@ fn tile_ids_that_are_tiles_are_accepted() {
     let unwrapped = TileId { overscaled_z: 2, wrap: -1, canonical_z: 2, canonical_x: 3, canonical_y: 0 };
     assert_eq!(unwrapped_tile_id(unwrapped).unwrap(), UnwrappedTileID::with_wrap(-1, CanonicalTileID::new(2, 3, 0)));
 }
+
+#[test]
+fn validate_layer_desc_rejects_invalid_resource_properties() {
+    use mln_plugin::{LayerDesc, PropertyDesc, ResourceUse};
+
+    let resource_default =
+        |usage| PropertyDefault::Resource { default_url: "https://example.invalid/a", usage, kind: 0 };
+
+    let mut paint_layout_use = PropertyDesc::paint("res", resource_default(ResourceUse::LAYOUT));
+    paint_layout_use.transitions = false;
+    let desc = LayerDesc { properties: &[paint_layout_use], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
+    assert!(validate_layer_desc(&desc).is_err());
+
+    let mut paint_data_driven = PropertyDesc::paint("res", resource_default(ResourceUse::DRAW));
+    paint_data_driven.data_driven = true;
+    paint_data_driven.transitions = false;
+    let desc = LayerDesc { properties: &[paint_data_driven], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
+    assert!(validate_layer_desc(&desc).is_err());
+
+    let mut layout_non_geometry = PropertyDesc::layout("res", resource_default(ResourceUse::LAYOUT));
+    layout_non_geometry.transitions = false;
+    let desc = LayerDesc { properties: &[layout_non_geometry], ..LayerDesc::new("test", LayerInput::Frame) };
+    assert!(validate_layer_desc(&desc).is_err());
+
+    let mut paint_lays_out = PropertyDesc::paint("res", resource_default(ResourceUse::DRAW));
+    paint_lays_out.paint_lays_out = true;
+    paint_lays_out.transitions = false;
+    let desc = LayerDesc { properties: &[paint_lays_out], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
+    assert!(validate_layer_desc(&desc).is_err());
+
+    let mut paint_transitions = PropertyDesc::paint("res", resource_default(ResourceUse::DRAW));
+    paint_transitions.transitions = true;
+    let desc = LayerDesc { properties: &[paint_transitions], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
+    assert!(validate_layer_desc(&desc).is_err());
+}

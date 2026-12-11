@@ -697,4 +697,66 @@ mod tests {
         partial[4..8].copy_from_slice(&1.0f32.to_le_bytes());
         assert!(matches!(decode_ground_frames(&partial), Err(AbiError::InvalidValue(_))));
     }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos", target_family = "wasm")))]
+    #[test]
+    fn c_header_opcodes_and_constants_match_rust_definitions() {
+        let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        let header_path = std::path::Path::new(&manifest_dir).join("../c/include/maplibre_plugin_abi.h");
+        let header = std::fs::read_to_string(&header_path).expect("read maplibre_plugin_abi.h");
+
+        let parse_define_u32 = |name: &str| -> u32 {
+            let prefix = format!("#define {name} ");
+            let line = header
+                .lines()
+                .find(|line| line.trim_start().starts_with(&prefix))
+                .unwrap_or_else(|| panic!("missing #define {name} in maplibre_plugin_abi.h"));
+            let token = line
+                .trim_start()
+                .strip_prefix(&prefix)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .trim_end_matches('u');
+            token.parse().unwrap_or_else(|e| panic!("failed to parse {name}={token:?}: {e}"))
+        };
+
+        assert_eq!(parse_define_u32("MLN_PLUGIN_ABI_VERSION"), ABI_VERSION);
+        assert_eq!(parse_define_u32("MLN_PLUGIN_TILE_EXTENT"), TILE_EXTENT as u32);
+        assert_eq!(parse_define_u32("MLN_PLUGIN_WASM_BUFFER_ALIGN"), WASM_BUFFER_ALIGN as u32);
+
+        let parse_hex = |val: &str| -> u32 {
+            let trimmed = val.trim().trim_end_matches(',').trim_end_matches('u');
+            let hex = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+            u32::from_str_radix(hex, 16).unwrap_or_else(|e| panic!("failed to parse hex {val:?}: {e}"))
+        };
+
+        let mut host_count = 0usize;
+        let mut guest_count = 0usize;
+        for line in header.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("MLN_PLUGIN_HOST_OP_")
+                && let Some((name, val)) = rest.split_once('=')
+            {
+                let code = parse_hex(val);
+                let op = HostOp::from_u32(code).unwrap_or_else(|| {
+                    panic!("header MLN_PLUGIN_HOST_OP_{} = {code:#x} missing in Rust HostOp", name.trim())
+                });
+                assert_eq!(op.as_u32(), code);
+                host_count += 1;
+            } else if let Some(rest) = trimmed.strip_prefix("MLN_PLUGIN_GUEST_OP_")
+                && let Some((name, val)) = rest.split_once('=')
+            {
+                let code = parse_hex(val);
+                let op = GuestOp::from_u32(code).unwrap_or_else(|| {
+                    panic!("header MLN_PLUGIN_GUEST_OP_{} = {code:#x} missing in Rust GuestOp", name.trim())
+                });
+                assert_eq!(op.as_u32(), code);
+                guest_count += 1;
+            }
+        }
+        assert_eq!(host_count, 131, "HostOp count drifted from maplibre_plugin_abi.h");
+        assert_eq!(guest_count, 22, "GuestOp count drifted from maplibre_plugin_abi.h");
+    }
 }

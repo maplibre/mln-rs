@@ -2729,6 +2729,7 @@ dependencies = [
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
+ "mln-rs-plugin",
  "mln-rs-plugin-abi",
  "mln-rs-runtime",
  "mln-rs-style",

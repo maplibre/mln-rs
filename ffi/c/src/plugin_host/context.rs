@@ -9,9 +9,7 @@ use std::time::Duration;
 use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::camera::{TileProjector, View};
-use mln_engine::draw::projection::{
-    TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
-};
+use mln_engine::draw::projection::{TileTransform, camera_relative_projection, globe_extrude_scale};
 use mln_engine::draw::{DrawRange, LayerFrame, Pass, RenderTile};
 use mln_engine::image::ImageStore;
 use mln_engine::layer::binders::PaintBinders as _;
@@ -63,9 +61,7 @@ use crate::plugin_host::{
     push_borrowed, to_color, to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
 };
 
-// ---------------------------------------------------------------------------
 // Host wrapper types stored as borrowed entries during synchronous callbacks
-// ---------------------------------------------------------------------------
 
 pub(crate) struct HostEvaluateCx<'a> {
     pub(crate) parameters: &'a PropertyEvaluationParameters,
@@ -256,9 +252,7 @@ fn reply_loaded_resource(
     HostReply::wire(&Some(LoadedResourceMeta { handle, id, buffer_count, image_count }))
 }
 
-// ---------------------------------------------------------------------------
 // Borrowed handle lookup helpers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn borrow_evaluated_layer<'a>(handle: u64) -> Result<&'a DynamicEvaluatedLayer, Error> {
     match lookup_borrowed(handle) {
@@ -384,9 +378,7 @@ fn from_lat_lng(ll: LatLng) -> WireLatLng {
     WireLatLng { latitude: ll.latitude(), longitude: ll.longitude() }
 }
 
-// ---------------------------------------------------------------------------
 // 0x0200: EvaluatedLayer
-// ---------------------------------------------------------------------------
 
 pub(crate) fn evaluated_layer_id(handle: u64) -> Result<HostReply, Error> {
     let layer = borrow_evaluated_layer(handle)?;
@@ -495,9 +487,7 @@ pub(crate) fn evaluated_layer_paint(handle: u64, req: &[u8]) -> Result<HostReply
     HostReply::wire(&reply)
 }
 
-// ---------------------------------------------------------------------------
 // 0x0300: View & Frame
-// ---------------------------------------------------------------------------
 
 pub(crate) fn view_info(handle: u64) -> Result<HostReply, Error> {
     let v = borrow_view(handle)?;
@@ -657,9 +647,14 @@ pub(crate) fn frame_tile_projection(handle: u64, req: &[u8]) -> Result<HostReply
         near_clipped: t.near_clipped,
         pixel_aligned: t.pixel_aligned,
     };
-    let mut proj = tile_projection(&tile, frame.inner, tile_transform);
-    apply_volume_depth(&mut proj, frame.inner, t.volume_depth, t.depth_setback);
-    HostReply::wire(&projection_ubo_to_wire(proj.ubo()))
+    let ubo = mln_engine::plugin::tile_projection_for_plugin(
+        &tile,
+        frame.inner,
+        tile_transform,
+        t.volume_depth,
+        t.depth_setback,
+    );
+    HostReply::wire(&projection_ubo_to_wire(ubo))
 }
 
 pub(crate) fn frame_camera_relative_projection(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
@@ -717,9 +712,7 @@ pub(crate) fn frame_collision_shapes(handle: u64) -> Result<HostReply, Error> {
     HostReply::wire(&shapes)
 }
 
-// ---------------------------------------------------------------------------
 // 0x0400: Tile & TileGeometry
-// ---------------------------------------------------------------------------
 
 pub(crate) fn tile_info(handle: u64) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
@@ -891,9 +884,7 @@ pub(crate) fn tile_geometry_binder_statistics_max_f32(handle: u64, req: &[u8]) -
     HostReply::wire(&max)
 }
 
-// ---------------------------------------------------------------------------
 // 0x0500: UpdateCx, PrepareCx & PaintResources
-// ---------------------------------------------------------------------------
 
 pub(crate) fn update_cx_info(handle: u64) -> Result<HostReply, Error> {
     let cx = borrow_update_cx(handle)?;
@@ -1044,9 +1035,7 @@ pub(crate) fn paint_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Res
     reply_loaded_resource(owner, id, inner, resource)
 }
 
-// ---------------------------------------------------------------------------
 // 0x0600: TileBuildCx & TileGeometryBuilder
-// ---------------------------------------------------------------------------
 
 fn eval_layout_value<T>(
     cx: &HostBuildCx<'_>,
@@ -1443,9 +1432,7 @@ pub(crate) fn tile_geom_builder_add_collision_item(handle: u64, req: &[u8]) -> R
     HostReply::wire(&U32Reply { value: idx as u32 })
 }
 
-// ---------------------------------------------------------------------------
 // 0x0900: Decoded resources (ResourceBuilder, LoadedResource, WeakResource)
-// ---------------------------------------------------------------------------
 
 pub(crate) fn resource_builder_set_layout(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
     let builder = borrow_resource_builder(handle)?;

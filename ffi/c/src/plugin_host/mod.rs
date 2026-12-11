@@ -46,7 +46,6 @@ use mln_style::crs::Crs;
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::DynamicOverload;
 use mln_style::hash::{HashMap, HashSet};
-use mln_style::layer::SourceKind;
 use mln_style::member::{ErasedMember, Place};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
@@ -68,9 +67,7 @@ use crate::plugin_host::query::{HostFrameQueryCx, HostHitCx};
 use crate::plugin_host::resources::{HostDraws, HostResources};
 use crate::process_exit;
 
-// ---------------------------------------------------------------------------
 // Monotonic handle generator
-// ---------------------------------------------------------------------------
 
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 static NEXT_NATIVE_OWNER: AtomicUsize = AtomicUsize::new(1);
@@ -83,9 +80,7 @@ pub(crate) fn next_native_owner() -> usize {
     NEXT_NATIVE_OWNER.fetch_add(1, Ordering::Relaxed)
 }
 
-// ---------------------------------------------------------------------------
 // Thread-local scratch buffer pool & zero-alloc RPC reply buffers
-// ---------------------------------------------------------------------------
 
 const MAX_RETAINED_SCRATCH: usize = 64 * 1024;
 
@@ -299,9 +294,7 @@ pub(crate) fn status_to_error(status: raw::Status, message: String) -> Error {
     Error::new(kind, message)
 }
 
-// ---------------------------------------------------------------------------
 // Guest invocation target (Native function pointer vs Wasm bridge instance)
-// ---------------------------------------------------------------------------
 
 type NativeInvokeFn = unsafe extern "C" fn(
     *mut c_void,
@@ -611,9 +604,7 @@ pub(crate) fn parse_registration_target(
     }
 }
 
-// ---------------------------------------------------------------------------
 // Per-load transactional staging (committed only after mln_plugin_entry returns OK)
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(crate) struct StagedLoad {
@@ -706,9 +697,7 @@ impl StagedLoad {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Scoped thread-local call context (registration + borrowed handles)
-// ---------------------------------------------------------------------------
 
 pub(crate) struct RegistrationScope {
     pub(crate) builder: *const mln_engine::RegistryBuilder,
@@ -885,9 +874,7 @@ pub(crate) fn with_registration<R>(
     f(builder, staged)
 }
 
-// ---------------------------------------------------------------------------
 // Global (Send + Sync) and render-thread (!Send) owned handle tables
-// ---------------------------------------------------------------------------
 
 /// Handle map associating each persistent host handle with the [`HandleOwner`]
 /// that created or received it, enforcing ownership on lookup, mutation, and
@@ -1027,9 +1014,7 @@ pub(crate) fn with_render_handles<R>(f: impl FnOnce(&mut RenderHandleTables) -> 
     RENDER_HANDLES.with(|cell| f(&mut cell.lock()))
 }
 
-// ---------------------------------------------------------------------------
 // Shared conversion helpers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn instant_to_ns(instant: Instant) -> i64 {
     mln_style::time::instant_to_ns(instant)
@@ -1159,18 +1144,6 @@ pub(crate) fn passes_from_flags(flags: u32) -> Option<Passes> {
         passes |= Passes::only(Pass::Translucent);
     }
     Some(passes)
-}
-
-pub(crate) fn to_layer_input(input: mln_plugin_abi::json::LayerInputJson) -> (SourceKind, bool) {
-    use mln_plugin_abi::json::LayerInputJson;
-    match input {
-        LayerInputJson::Frame => (SourceKind::None, false),
-        LayerInputJson::ViewportTiles => (SourceKind::None, true),
-        LayerInputJson::GeometryTiles => (SourceKind::Geometry, false),
-        LayerInputJson::RasterTiles => (SourceKind::Raster, false),
-        LayerInputJson::RasterDemTiles => (SourceKind::RasterDem, false),
-        LayerInputJson::SourceTiles => (SourceKind::Any, false),
-    }
 }
 
 #[cfg(test)]
