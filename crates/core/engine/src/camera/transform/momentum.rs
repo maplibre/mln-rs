@@ -523,9 +523,7 @@ impl Transform {
             if let Some(center) = immediate_pan {
                 let zoom = transform.view().zoom();
                 let zoom_spring = momentum.has_scalar_spring(MOMENTUM_ZOOM) || transform.is_elastic_zoom_active();
-                transform.state.with_elastic(ElasticAxes { zoom: zoom_spring, pan: false }, |state| {
-                    state.set_lat_lng_zoom(&center, zoom);
-                });
+                transform.set_momentum_lat_lng_zoom(center, zoom, ElasticAxes { zoom: zoom_spring, pan: false });
             }
             for (i, settled) in immediate_scalars.into_iter().enumerate() {
                 if let Some((rest, anchor)) = settled {
@@ -728,7 +726,7 @@ impl Transform {
                 // Keep pan bounds relaxed until both pan and any simultaneous
                 // zoom spring reach their mutually legal resting pose.
                 let elastic = ElasticAxes { zoom: zoom_spring, pan: !finished || zoom_spring };
-                self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, zoom));
+                self.set_momentum_lat_lng_zoom(center, zoom, elastic);
                 if finished {
                     momentum.pan.motion = PanMotion::Idle;
                 }
@@ -835,6 +833,19 @@ impl Transform {
         transition.momentum = Some(momentum);
     }
 
+    /// Places `(center, zoom)` under `elastic`, enforcing `ConstrainMode::Screen`
+    /// bounds once neither pan nor coupled zoom elasticity is relaxing them.
+    fn set_momentum_lat_lng_zoom(&mut self, mut center: LatLng, mut zoom: f64, elastic: ElasticAxes) {
+        if !self.state.relaxes_screen_bounds(elastic) {
+            let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
+            self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
+            if let Some(bounded_center) = bounded.center {
+                center = bounded_center;
+            }
+        }
+        self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, zoom));
+    }
+
     /// Places one sampled scalar spring value (`zoom`, `angle` rad, or `pitch`
     /// rad) onto `self.state`, holding `anchor` if present.
     fn apply_scalar_spring_value(
@@ -854,7 +865,7 @@ impl Transform {
             MOMENTUM_ZOOM => {
                 let before = self.state.view().zoom();
                 let center = self.view().center(WrapMode::Unwrapped);
-                self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, value));
+                self.set_momentum_lat_lng_zoom(center, value, elastic);
                 match anchor {
                     Some((point, lat_lng, height)) if self.globe_on_screen() && self.state.view().zoom() != before => {
                         let zoom_delta = self.state.view().zoom() - before;
