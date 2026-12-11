@@ -408,7 +408,7 @@ impl Device {
         if let Some(bytes) = counted {
             self.stats.num_created_textures += 1;
             self.stats.num_active_textures += 1;
-            self.stats.mem_textures += bytes as i32;
+            self.stats.mem_textures = self.stats.mem_textures.saturating_add(bytes);
         }
         Ok(GpuTexture { id, counted, queue: Rc::clone(&self.queue) })
     }

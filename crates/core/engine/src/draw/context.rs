@@ -215,7 +215,7 @@ impl Context {
                     }
                     Release::Texture(id, bytes) => {
                         device.stats.num_active_textures -= 1;
-                        device.stats.mem_textures -= bytes as i32;
+                        device.stats.mem_textures = device.stats.mem_textures.saturating_sub(bytes);
                         doomed.push(id.into());
                     }
                 }

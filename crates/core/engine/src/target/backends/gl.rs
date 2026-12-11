@@ -198,7 +198,7 @@ pub(in super::super) fn new_gfx_webgl(
     init: FramesInit<'_>,
 ) -> Result<Box<dyn Gfx>, Error> {
     if let Some(device) = device {
-        gfx(mln_gl::RendererBackend::from_web_gl(device), init)
+        gfx(mln_gl::RendererBackend::from_web_gl(device).map_err(gfx_error)?, init)
     } else if matches!(init, FramesInit::Offscreen(_)) {
         gfx(mln_gl::RendererBackend::offscreen_web_gl(power_preference).map_err(gfx_error)?, init)
     } else {

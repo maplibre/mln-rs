@@ -500,7 +500,7 @@ impl HeadlessMap {
     /// The vertex and index buffers the GPU held after the last frame.
     pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
         let stats = self.rendering_stats();
-        (i64::from(stats.mem_vertex_buffers) + i64::from(stats.mem_index_buffers)) as u64
+        (stats.mem_vertex_buffers + stats.mem_index_buffers) as u64
     }
 
     /// The draw calls the renderer has made so far, those into terrain's

@@ -52,15 +52,15 @@ pub struct RenderingStats {
     /// Bytes written in uniform and storage buffer updates.
     pub uniform_update_bytes: usize,
     /// Bytes of the live textures.
-    pub mem_textures: i32,
+    pub mem_textures: usize,
     /// Bytes of the live buffers of every kind.
-    pub mem_buffers: i32,
+    pub mem_buffers: usize,
     /// Bytes of the live index buffers.
-    pub mem_index_buffers: i32,
+    pub mem_index_buffers: usize,
     /// Bytes of the live vertex buffers.
-    pub mem_vertex_buffers: i32,
+    pub mem_vertex_buffers: usize,
     /// Bytes of the live uniform and storage buffers.
-    pub mem_uniform_buffers: i32,
+    pub mem_uniform_buffers: usize,
     /// Stencil buffer clears.
     pub stencil_clears: i32,
     /// Stencil buffer updates.

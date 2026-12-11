@@ -107,10 +107,21 @@ pub(crate) fn open_webgl2_context(
         .map_err(|error| Error::failed(format!("{error:?}")))?
         .and_then(|context| context.dyn_into::<WebGl2RenderingContext>().ok())
         .ok_or_else(|| Error::unsupported("the canvas has no WebGL2 context"))?;
+    check_not_lost(&webgl2)?;
     // WebGL2 renders into float textures once this is asked for (the
     // heatmap's half-float one).
     let _ = webgl2.get_extension("EXT_color_buffer_float");
     Ok(webgl2)
+}
+
+/// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when `webgl2` is
+/// lost, such as a context that a canvas hands back after its GPU process
+/// crashed, whose parameters a backend can't read.
+pub(crate) fn check_not_lost(webgl2: &WebGl2RenderingContext) -> Result<(), Error> {
+    if webgl2.is_context_lost() {
+        return Err(Error::failed("the WebGL2 context is lost"));
+    }
+    Ok(())
 }
 
 /// Creates a headless WebGL2 backend backed by a 1x1 `OffscreenCanvas`, for
@@ -201,9 +212,16 @@ impl CanvasTarget {
     /// them. A context that the canvas makes asks the browser for the GPU
     /// that `power_preference` prefers.
     ///
+    /// The context stays with the canvas after the backend and the target
+    /// drop, so that a later backend can draw into the same canvas. Browsers
+    /// keep only about 16 WebGL contexts at once and lose the oldest past
+    /// that; a host done with a canvas frees its context with
+    /// `WEBGL_lose_context`'s `loseContext()`.
+    ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser makes no WebGL2 context, and with
-    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it throws.
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it throws or hands
+    /// back a lost context.
     pub fn with_backend(
         canvas: impl Into<WebCanvas>,
         size: Size,
@@ -222,7 +240,8 @@ impl CanvasTarget {
     /// that draws into `canvas`, which must be the context's own canvas.
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) when
-    /// `canvas` isn't the wrapped context's canvas.
+    /// `canvas` isn't the wrapped context's canvas, and with
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the context is lost.
     pub fn with_wrapped(
         device: &crate::web_borrowed::WebGlDevice,
         canvas: impl Into<WebCanvas>,
@@ -236,7 +255,7 @@ impl CanvasTarget {
         }
         canvas.set_size(size);
         let keeps_depth = preserves_drawing_buffer(device.context());
-        let backend = RendererBackend::from_web_gl(device);
+        let backend = RendererBackend::from_web_gl(device)?;
         Ok((backend, CanvasTarget { canvas, size, canvas_size: size, keeps_depth, image: FrameImports::default() }))
     }
 }
