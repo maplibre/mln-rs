@@ -16,7 +16,7 @@ use mln_style::geometry::Point;
 
 use super::Transform;
 use super::momentum::{MOMENTUM_BEARING, MOMENTUM_PITCH, MOMENTUM_ZOOM};
-use crate::camera::constants::{MAX_ZOOM, PITCH_MIN};
+use crate::camera::constants::MAX_ZOOM;
 use crate::camera::transform_state::SpatialAxisBounds;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::center_offset;
@@ -24,7 +24,9 @@ use crate::camera::{CameraMomentum, Spring, TransformState, View, rubber_band, r
 use crate::geo::{ScreenCoordinate, world_size};
 
 /// Maximum pitch allowed during interactive elastic overscroll, strictly below
-/// `view.rs`'s `89.25°` horizon cap.
+/// `view.rs`'s `89.25°` horizon cap. Its negation is the floor: past a flat
+/// map, the camera leans the other way, so the stretch mirrors the one past
+/// the maximum.
 const MAX_ELASTIC_PITCH: f64 = 88.0 * PI / 180.0;
 
 const ZOOM_EPS: AxisTolerances = AxisTolerances { pos: 1e-3, vel: 1e-2, over: 1e-9, wall: 1e-3 };
@@ -439,7 +441,7 @@ impl Transform {
         let cfg = self.state.limits().elasticity.pitch;
         let rest_max = self.state.max_pitch_at(zoom, latitude, globe);
         let rest_min = self.state.limits().min_pitch.min(rest_max);
-        let phys_min = PITCH_MIN.min(rest_min);
+        let phys_min = (-MAX_ELASTIC_PITCH).min(rest_min);
         let phys_max = MAX_ELASTIC_PITCH.max(rest_max);
         let max_over = if cfg.is_enabled() { cfg.max_overscroll_rad() } else { 0.0 };
         ElasticAxis::new(rest_min, rest_max, phys_min, phys_max, max_over, cfg.resistance, ANGLE_EPS)

@@ -179,7 +179,7 @@ fn pitch_rubber_band_respects_physical_cap_and_springs_back() {
     run_to_end(&mut transform, start);
     assert_abs_diff_eq!(pitch_degrees(&transform), 82.0, epsilon = 1e-5);
 
-    // Lower pitch limit: tilt below min_pitch = 10° stays >= 0° and springs back.
+    // Lower pitch limit: tilt below min_pitch = 10° rubber-bands and springs back.
     transform.jump_to(&CameraOptions { zoom: Some(16.0), pitch: Some(10.0), ..Default::default() });
     let low_start = start_clock(&mut transform);
     transform
@@ -190,6 +190,60 @@ fn pitch_rubber_band_respects_physical_cap_and_springs_back() {
     transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
     run_to_end(&mut transform, low_start);
     assert_abs_diff_eq!(pitch_degrees(&transform), 10.0, epsilon = 1e-5);
+}
+
+/// A flat map is no hard wall: tilting past 0° stretches into a negative
+/// pitch, as far as the same pull stretches past the maximum, and springs back.
+#[test]
+fn pitch_stretches_past_a_flat_map_as_far_as_past_its_maximum() {
+    let stretch = |from: f64, pull: f64| {
+        let mut transform = sized(512, 512);
+        limit(&mut transform, |limits| limits.max_pitch = PitchLimit::Fixed(60.0_f64.to_radians())).unwrap();
+        transform.jump_to(&CameraOptions { zoom: Some(16.0), pitch: Some(from), ..Default::default() });
+        let start = start_clock(&mut transform);
+        transform
+            .apply_camera_delta(&CameraDelta { pitch: Some(pull), phase: GesturePhase::Begin, ..Default::default() })
+            .unwrap();
+        let stretched = pitch_degrees(&transform);
+        assert!(transform.view().map_view(1.0).to_state().is_ok());
+        transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+        run_to_end(&mut transform, start);
+        (stretched - from, pitch_degrees(&transform))
+    };
+
+    let (past_max, max_rest) = stretch(60.0, 20.0);
+    let (past_flat, flat_rest) = stretch(0.0, -20.0);
+    assert!(past_flat < -1.0, "expected a negative pitch, got {past_flat}");
+    assert_abs_diff_eq!(past_flat, -past_max, epsilon = 1e-9);
+    assert_abs_diff_eq!(max_rest, 60.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(flat_rest, 0.0, epsilon = 1e-5);
+}
+
+/// While a drag stretches the pitch past a flat map, a pinch holds the
+/// ground under the pointer, on either side of the center.
+#[rstest::rstest]
+fn pinch_holds_its_anchor_while_pitch_stretches_past_a_flat_map(#[values(100.0, 412.0)] row: f64) {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(10.0), ..Default::default() });
+    transform
+        .apply_camera_delta(&CameraDelta { pitch: Some(-20.0), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    assert!(pitch_degrees(&transform) < -1.0);
+    let anchor = sc(300.0, row);
+    let anchor_y_up = sc(anchor.x, 512.0 - anchor.y);
+    let grabbed = transform.view().screen_coordinate_to_lat_lng(&anchor_y_up, WrapMode::Unwrapped).unwrap();
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(1.5),
+            anchor: Some(anchor),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    let held = transform.view().screen_coordinate_to_lat_lng(&anchor_y_up, WrapMode::Unwrapped).unwrap();
+    assert_abs_diff_eq!(held.latitude(), grabbed.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(held.longitude(), grabbed.longitude(), epsilon = 1e-6);
 }
 
 #[test]

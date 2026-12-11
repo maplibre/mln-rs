@@ -286,7 +286,11 @@ typedef struct mln_camera {
    * point north.
    */
   double bearing;
-  /** The tilt toward the horizon, in degrees. 0 looks straight down. */
+  /**
+   * The tilt toward the horizon, in degrees. 0 looks straight down. A negative
+   * pitch, which a gesture stretching past a flat map reaches, leans the
+   * camera the other way, toward the bottom of the view.
+   */
   double pitch;
   /** The roll, in degrees. */
   double roll;

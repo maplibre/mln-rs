@@ -104,6 +104,46 @@ fn the_map_fills_the_view_at_lower_pitch() {
     assert!(ground.iter().any(|(row, _)| *row < 0.0));
 }
 
+/// A negative pitch leans the camera toward the bottom of the view, as the
+/// positive pitch does with the map turned and the view rolled half a turn:
+/// the two show each point in the same place, end the map at the same
+/// horizon and far plane, and the leaning view's upright form draws them.
+#[rstest::rstest]
+fn a_negative_pitch_draws_as_the_same_camera_upright(#[values(3.0, 12.0, 85.0)] pitch: f64) {
+    use mln_style::geo::WrapMode;
+
+    let leaning = pitched(-pitch);
+    let mut turned = leaning.view().map_view(1.0);
+    turned.camera.pitch = pitch;
+    turned.camera.bearing = 180.0;
+    turned.camera.roll = 180.0;
+    let turned = turned.to_state().unwrap();
+    let (leaning, turned) = (leaning.view(), turned.view());
+    let drawn = leaning.upright();
+
+    assert_relative_eq!(leaning.far_z(), turned.far_z(), max_relative = 1e-12);
+    assert_relative_eq!(leaning.mercator_horizon(), turned.mercator_horizon(), max_relative = 1e-12);
+    assert_eq!(leaning.shows_horizon(), turned.shows_horizon());
+    assert_relative_eq!(drawn.far_z(), turned.far_z(), max_relative = 1e-12);
+    for row in 0..=8 {
+        for column in 0..=8 {
+            let pixel = crate::geo::ScreenCoordinate::new(64.0 * f64::from(column), 64.0 * f64::from(row));
+            // The sky shows no ground.
+            let Ok(lat_lng) = turned.screen_coordinate_to_lat_lng(&pixel, WrapMode::Unwrapped) else {
+                continue;
+            };
+            let on_ground = turned.lat_lng_to_screen_coordinate(&lat_lng);
+            if (on_ground.x - pixel.x).hypot(on_ground.y - pixel.y) > 1e-6 {
+                continue;
+            }
+            for view in [leaning, &drawn] {
+                let at = view.lat_lng_to_screen_coordinate(&lat_lng);
+                assert!((at.x - pixel.x).hypot(at.y - pixel.y) < 1e-6, "{pixel:?} drawn at {at:?}");
+            }
+        }
+    }
+}
+
 /// The globe's `asinh(tan(φ))` and the Mercator branch's
 /// `0.5 * ln((1 + sin φ) / (1 - sin φ))` give the same y inside the
 /// Mercator range, so the center doesn't jump when the projection

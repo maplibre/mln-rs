@@ -17,7 +17,7 @@ pub(crate) fn terrain_fog(sky: Option<&EvaluatedSky>, view: &View) -> TerrainFog
     let Some(sky) = sky else {
         return TerrainFog::NONE;
     };
-    let pitch = view.pitch().to_degrees();
+    let pitch = view.upright_pitch_and_roll().0.to_degrees();
     let opacity = ((pitch - 60.0) / 10.0).clamp(0.0, 1.0) * (1.0 - view.projection_transition()).clamp(0.0, 1.0);
     if opacity <= 0.0 {
         return TerrainFog::NONE;

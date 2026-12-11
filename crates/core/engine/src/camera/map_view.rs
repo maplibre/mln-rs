@@ -32,7 +32,9 @@ pub struct Camera {
     /// projection, the rotation is from the projection's y axis, which
     /// needn't point north.
     pub bearing: f64,
-    /// The tilt toward the horizon, in degrees. 0 looks straight down.
+    /// The tilt toward the horizon, in degrees. 0 looks straight down. A
+    /// negative pitch, which a gesture stretching past a flat map reaches,
+    /// leans the camera the other way, toward the bottom of the view.
     pub pitch: f64,
     /// The roll, in degrees.
     pub roll: f64,
@@ -357,7 +359,7 @@ impl MapView {
         // The globe lets the zoom fall below the minimum toward the poles.
         let min_zoom = limits.min_zoom_at_latitude_with(camera.center.latitude(), globe);
         if !(min_zoom..=constants::MAX_ZOOM).contains(&camera.zoom)
-            || !(mln_style::math::rad2deg(constants::PITCH_MIN)..=mln_style::math::rad2deg(constants::PITCH_MAX))
+            || !(-mln_style::math::rad2deg(constants::PITCH_MAX)..=mln_style::math::rad2deg(constants::PITCH_MAX))
                 .contains(&camera.pitch)
             || !(mln_style::math::rad2deg(MIN_FIELD_OF_VIEW)..=mln_style::math::rad2deg(MAX_FIELD_OF_VIEW))
                 .contains(&camera.fov)

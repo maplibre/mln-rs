@@ -1167,7 +1167,9 @@ pub struct mln_camera {
  projection, the rotation is from the projection's y axis, which needn't
  point north.*/
     pub bearing: f64,
-    /// The tilt toward the horizon, in degrees. 0 looks straight down.
+    /** The tilt toward the horizon, in degrees. 0 looks straight down. A negative
+ pitch, which a gesture stretching past a flat map reaches, leans the
+ camera the other way, toward the bottom of the view.*/
     pub pitch: f64,
     /// The roll, in degrees.
     pub roll: f64,

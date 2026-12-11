@@ -477,6 +477,9 @@ pub(crate) fn camera_for_box(
         return camera_for_box_globe(view, ground, [x0, x1, y0, y1], (vw, vh));
     }
 
+    // The flat-map math below takes the far side of the map to be up the view.
+    let upright = view.upright();
+    let view = &*upright;
     let (sin_p, cos_p) = view.pitch().sin_cos();
     if view.params().camera_projection.is_oblique() || sin_p.abs() < 1e-9 {
         let mid = ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1));

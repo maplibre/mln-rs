@@ -95,7 +95,8 @@ pub(crate) fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
 }
 
 /// Unrolled camera screen frame about the padded view center for flat-map
-/// horizon math (`u` right along the horizon, `v` up toward the horizon).
+/// horizon math (`u` right along the horizon, `v` up toward the horizon), of
+/// an upright view ([`View::upright`]).
 struct FlatCameraFrame {
     center: ScreenCoordinate,
     d: f64,
@@ -212,7 +213,8 @@ impl Transform {
         to: &ScreenCoordinate,
         height: f64,
     ) -> Result<LatLng, Error> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         if !from.x.is_finite()
             || !from.y.is_finite()
@@ -317,7 +319,8 @@ impl Transform {
         anchor: &ScreenCoordinate,
         height: f64,
     ) -> Option<(ScreenCoordinate, f64)> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         let anchor_yup = flip_y(view, anchor);
         if !anchor.x.is_finite()
@@ -435,7 +438,8 @@ impl Transform {
         changes_bearing: bool,
         changes_pitch: bool,
     ) -> Option<ScreenCoordinate> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         let anchor_yup = flip_y(view, anchor);
         if !anchor.x.is_finite()
