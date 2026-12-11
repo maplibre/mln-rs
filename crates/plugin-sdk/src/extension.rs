@@ -208,6 +208,12 @@ pub trait PluginRegistrar {
     /// Registers a custom [`LayerPlugin`].
     fn add_layer_plugin<P: LayerPlugin>(&mut self, plugin: P) -> Result<()>;
 
+    /// Registers a custom [`ExpressionPlugin`](crate::ExpressionPlugin).
+    fn add_expression_plugin<P: crate::ExpressionPlugin>(&mut self, plugin: P) -> Result<()>;
+
+    /// Registers a custom [`ProjectionPlugin`](crate::ProjectionPlugin).
+    fn add_projection_plugin<P: crate::ProjectionPlugin>(&mut self, plugin: P) -> Result<()>;
+
     /// Registers a style extension [`StyleMember`].
     fn add_member_plugin<M: StyleMember>(&mut self, member: M) -> Result<()>;
 

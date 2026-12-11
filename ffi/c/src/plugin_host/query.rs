@@ -26,9 +26,7 @@ use crate::plugin_host::{
     to_translate_anchor_wire, unwrapped_tile_id,
 };
 
-// ---------------------------------------------------------------------------
 // Wrapper types
-// ---------------------------------------------------------------------------
 
 pub(crate) struct HostHitCx<'a> {
     evaluated: &'a DynamicEvaluatedLayer,
@@ -146,9 +144,7 @@ fn to_pitch_scale_type(a: WireAlignment) -> CirclePitchScaleType {
     }
 }
 
-// ---------------------------------------------------------------------------
 // HitCx host calls
-// ---------------------------------------------------------------------------
 
 pub(crate) fn hit_cx_info(handle: u64) -> Result<HostReply, Error> {
     let cx = borrow_hit_cx(handle)?;
@@ -366,9 +362,7 @@ pub(crate) fn hit_cx_shows(handle: u64, req: &[u8]) -> Result<HostReply, Error> 
     HostReply::wire(&BoolReply { value: cx.region.shows(Point::new(x, y), elevation_m) })
 }
 
-// ---------------------------------------------------------------------------
 // FrameQueryCx host calls
-// ---------------------------------------------------------------------------
 
 pub(crate) fn frame_query_cx_info(handle: u64) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;

@@ -20,9 +20,7 @@ use crate::convert::{image_alpha_from_wire, image_alpha_to_wire};
 use crate::program::{AbiProgram, create_program};
 use crate::transport::HostClient;
 
-// ---------------------------------------------------------------------------
 // HostBackend
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiHost {
     pub(crate) host: HostClient,
@@ -43,9 +41,7 @@ pub(crate) fn create_ground_heights(host: HostClient) -> Result<GroundHeights> {
     Ok(GroundHeights::from_handle(Box::new(AbiGroundHeights { host, handle })))
 }
 
-// ---------------------------------------------------------------------------
 // Owned GPU resource handles
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) struct AbiVertexBuffer {
@@ -196,9 +192,7 @@ impl GroundHeightsHandle for AbiGroundHeights {
     }
 }
 
-// ---------------------------------------------------------------------------
 // AfterGpu handles
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) struct AbiAfterGpu {
@@ -238,9 +232,7 @@ impl AfterGpuRefBackend for AbiAfterGpuRef {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Decoded resource handles & worker decode contexts
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct CachedDecodedImage {
@@ -399,9 +391,7 @@ impl ResourceBuilderBackend for AbiResourceBuilder {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Handle downcasting helpers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn downcast_program(p: &Program) -> Result<u64> {
     p.handle()

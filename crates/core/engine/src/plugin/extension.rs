@@ -20,9 +20,7 @@ use mln_style::{PropertyEvaluationParameters, Style};
 
 use crate::render::shared_targets::{Router, Routes};
 
-// ---------------------------------------------------------------------------
 // Compiled expressions
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) enum EngineCompiledExpr {
@@ -176,9 +174,7 @@ impl ExprCompileCxBackend for EngineExprCompileCx<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Style extension member adapter
-// ---------------------------------------------------------------------------
 
 struct EngineStyleMember<M: StyleMember> {
     name: Box<str>,
@@ -232,9 +228,7 @@ pub(crate) fn build_member_plugin<M: StyleMember>(member: M) -> PluginResult<Arc
     Ok(Arc::new(EngineStyleMember { name: Box::from(name), place, member }))
 }
 
-// ---------------------------------------------------------------------------
 // Shared-target router adapter
-// ---------------------------------------------------------------------------
 
 struct EngineStyleView<'a> {
     style: &'a Style,

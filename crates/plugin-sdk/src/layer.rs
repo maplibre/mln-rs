@@ -27,9 +27,7 @@ use crate::types::{
     VertexStreamId, ViewInfo,
 };
 
-// ---------------------------------------------------------------------------
 // Host handle for one-time plugin initialization
-// ---------------------------------------------------------------------------
 
 /// Borrowed host handle passed to [`LayerPlugin::init`] when a plugin is
 /// registered, allowing one-time creation of shared resources such as shader
@@ -56,9 +54,7 @@ impl<'a> Host<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Schema descriptors
-// ---------------------------------------------------------------------------
 
 /// Whether a custom property belongs to paint or layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,9 +382,7 @@ pub enum Hit {
     AtDistance(f64),
 }
 
-// ---------------------------------------------------------------------------
 // Layer blend & compositing
-// ---------------------------------------------------------------------------
 
 /// Compositing blend mode for a draw group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -421,9 +415,7 @@ pub struct Composite {
     pub frame_depth: bool,
 }
 
-// ---------------------------------------------------------------------------
 // RAII GPU handles
-// ---------------------------------------------------------------------------
 
 /// Owned GPU vertex buffer handle.
 #[derive(Debug)]
@@ -640,9 +632,7 @@ impl GroundHeights {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Mesh descriptors
-// ---------------------------------------------------------------------------
 
 /// Attribute entry inside a [`VertexBinding`].
 #[derive(Clone, Copy, Debug)]
@@ -686,9 +676,7 @@ pub struct MeshDesc<'a> {
     pub textures: &'a [(TextureSlot, &'a Texture)],
 }
 
-// ---------------------------------------------------------------------------
 // Borrowed host contexts
-// ---------------------------------------------------------------------------
 
 /// Borrowed view of an evaluated custom style layer.
 #[derive(Clone, Copy)]
@@ -1909,9 +1897,7 @@ impl<'a> DrawGroup<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // AfterGpu & raw GPU lending
-// ---------------------------------------------------------------------------
 
 /// Owned handle to a render session's post-GPU cleanup queue.
 ///
@@ -2008,9 +1994,7 @@ impl<'a> LendParameters<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Query contexts (`HitCx`, `FrameQueryCx`)
-// ---------------------------------------------------------------------------
 
 /// Metadata snapshot for a tile-feature hit test ([`LayerInstance::hit`]).
 #[derive(Clone, Debug)]
@@ -2205,9 +2189,7 @@ impl<'a> FrameQueryCx<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // LayerPlugin & LayerInstance traits
-// ---------------------------------------------------------------------------
 
 /// Custom style layer type implemented against the MapLibre Plugin SDK.
 ///

@@ -41,9 +41,7 @@ use mln_plugin_abi::wire::{
     WireTextureWrap, WireTileId, WireTileTransform, WireVec2, WireViewInfo,
 };
 
-// ---------------------------------------------------------------------------
 // Status & Error conversions
-// ---------------------------------------------------------------------------
 
 #[must_use]
 pub(crate) const fn status_from_raw(code: raw::Status) -> Status {
@@ -84,9 +82,7 @@ pub(crate) fn abi_err(err: mln_plugin_abi::AbiError) -> Error {
     Error::native(err.to_string())
 }
 
-// ---------------------------------------------------------------------------
 // Shared scalar & geometry wire conversions
-// ---------------------------------------------------------------------------
 
 #[must_use]
 pub(crate) const fn color_to_wire(c: Color) -> WireColor {
@@ -563,9 +559,7 @@ pub(crate) const fn attribute_format_to_wire(f: AttributeFormat) -> WireAttribut
     }
 }
 
-// ---------------------------------------------------------------------------
 // POD conversions (Evaluation, Lend, GpuEnd)
-// ---------------------------------------------------------------------------
 
 #[must_use]
 pub(crate) const fn lend_at_to_pod(at: LendAt) -> LendAtPod {
@@ -754,9 +748,7 @@ pub(crate) fn lend_stage_from_pod(pod: &LendParametersPod) -> LendStage<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Cold-path JSON descriptor conversions
-// ---------------------------------------------------------------------------
 
 #[must_use]
 pub(crate) fn layer_desc_to_json(desc: &LayerDesc<'_>) -> LayerDescJson {

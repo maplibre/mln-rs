@@ -26,3 +26,8 @@ mod wgsl;
 mod wire;
 
 pub use layer::{GltfInstance, GltfPlugin, GltfTileResources, LAYER_TYPE};
+
+/// Registers [`GltfPlugin`] on `registrar`.
+pub fn register<R: mln_plugin::PluginRegistrar>(registrar: &mut R) -> mln_plugin::Result<()> {
+    registrar.add_layer_plugin(GltfPlugin::new())
+}

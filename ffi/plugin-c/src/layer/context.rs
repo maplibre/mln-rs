@@ -58,9 +58,7 @@ use crate::layer::handles::{
 use crate::program::create_program;
 use crate::transport::{HostClient, ScratchBuf};
 
-// ---------------------------------------------------------------------------
 // Append-only single-threaded borrow caches (shared-provenance `Arc` backing)
-// ---------------------------------------------------------------------------
 
 struct StrBorrowCache {
     entries: UnsafeCell<Vec<(u32, Arc<str>)>>,
@@ -112,9 +110,7 @@ impl BytesBorrowCache {
     }
 }
 
-// ---------------------------------------------------------------------------
 // EvaluatedLayer & EvaluateCx
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiEvaluatedLayer {
     host: HostClient,
@@ -306,9 +302,7 @@ impl EvaluateCxBackend for AbiEvaluateCx {
     }
 }
 
-// ---------------------------------------------------------------------------
 // View & Frame
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiView {
     host: HostClient,
@@ -530,9 +524,7 @@ impl FrameBackend for AbiFrame {
     }
 }
 
-// ---------------------------------------------------------------------------
 // TileGeometry & Tile
-// ---------------------------------------------------------------------------
 
 struct CachedTileGeometryInfo {
     info: TileGeometryInfoReply,
@@ -739,9 +731,7 @@ impl TileBackend for AbiTile {
     }
 }
 
-// ---------------------------------------------------------------------------
 // UpdateCx, PaintResources & PrepareCx
-// ---------------------------------------------------------------------------
 
 struct UpdateCxCached {
     source_max_zoom: Option<u8>,
@@ -988,9 +978,7 @@ impl<T: 'static> PrepareCxMutBackend for AbiPrepareCxMut<'_, T> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // TileBuildCx & TileGeometryBuilder
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiTileBuildCx {
     host: HostClient,
@@ -1307,9 +1295,7 @@ impl TileGeometryBuilderBackend for AbiTileGeometryBuilder {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Resources
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiResources {
     pub(crate) host: HostClient,
@@ -1543,9 +1529,7 @@ impl ResourcesBackend for AbiResources {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Draws & DrawGroup
-// ---------------------------------------------------------------------------
 
 pub(crate) struct AbiDrawGroup {
     host: HostClient,
@@ -1664,9 +1648,7 @@ impl DrawsBackend for AbiDraws {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Context downcasting helpers
-// ---------------------------------------------------------------------------
 
 fn downcast_resources(res: &mut Resources<'_>) -> Result<u64> {
     res.backend_mut()

@@ -111,6 +111,16 @@ impl SdkPluginRegistrar for PluginRegistrar<'_> {
         Ok(())
     }
 
+    fn add_expression_plugin<P: ExpressionPlugin>(&mut self, plugin: P) -> Result<()> {
+        self.register_expression(plugin)?;
+        Ok(())
+    }
+
+    fn add_projection_plugin<P: ProjectionPlugin>(&mut self, plugin: P) -> Result<()> {
+        self.register_projection(plugin)?;
+        Ok(())
+    }
+
     fn add_member_plugin<M: StyleMember>(&mut self, member: M) -> Result<()> {
         self.register_member(member)?;
         Ok(())

@@ -143,3 +143,8 @@ impl ExpressionPlugin for IsOpenNowPlugin {
         Ok(ExprValue::Bool(parsed.is_open(now)))
     }
 }
+
+/// Registers [`IsOpenNowPlugin`] with `clock` on `registrar`.
+pub fn register<R: mln_plugin::PluginRegistrar>(registrar: &mut R, clock: OpeningHoursClock) -> mln_plugin::Result<()> {
+    registrar.add_expression_plugin(IsOpenNowPlugin::new(clock))
+}

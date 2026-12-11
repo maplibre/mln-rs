@@ -7,9 +7,7 @@
 
 use crate::AbiError;
 
-// ---------------------------------------------------------------------------
 // Primitive & slice POD helpers
-// ---------------------------------------------------------------------------
 
 #[must_use]
 pub const fn encode_u32(value: u32) -> [u8; 4] {
@@ -166,9 +164,7 @@ pub fn decode_ground_frames(bytes: &[u8]) -> Result<Vec<Option<[f32; 4]>>, AbiEr
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
 // Internal fixed-offset little-endian read/write helpers
-// ---------------------------------------------------------------------------
 
 #[inline]
 fn read_u32(buf: &[u8], offset: usize) -> u32 {
@@ -266,9 +262,7 @@ fn read_fixed_cstr(buf: &[u8], offset: usize, cap: usize) -> Result<String, AbiE
         .map_err(|_| AbiError::InvalidValue("invalid UTF-8 in fixed C string"))
 }
 
-// ---------------------------------------------------------------------------
 // Scalar enums matching `maplibre_plugin_abi.h`
-// ---------------------------------------------------------------------------
 
 pub const RENDER_PASS_NONE: u32 = 0;
 pub const RENDER_PASS_OPAQUE: u32 = 1 << 0;
@@ -423,9 +417,7 @@ impl RenderBackendPod {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Evaluation result POD (`mln_plugin_evaluation_result`, 80 bytes)
-// ---------------------------------------------------------------------------
 
 /// `mln_plugin_placement_params` (32 bytes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -571,9 +563,7 @@ impl EvaluationResultPod {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Raw GPU lending POD (`mln_plugin_lend_parameters`, 328 bytes)
-// ---------------------------------------------------------------------------
 
 /// `mln_plugin_lend_frame` (208 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -998,9 +988,7 @@ impl LendParametersPod {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Flat POD request structs for C-authorable guest callbacks
-// ---------------------------------------------------------------------------
 
 /// `mln_plugin_layer_create_instance_req` (8 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

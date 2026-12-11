@@ -92,9 +92,7 @@ impl MemberBorrowCache {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Compiled expressions
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) struct AbiCompiledExpr {
@@ -148,9 +146,7 @@ impl ExprCompileCxBackend for AbiExprCompileCx {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Style extension members
-// ---------------------------------------------------------------------------
 
 struct MemberReg<M: StyleMember> {
     member: M,
@@ -185,9 +181,7 @@ pub(crate) fn register_member<M: StyleMember>(host: HostClient, member: M) -> Re
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // Shared-target routers
-// ---------------------------------------------------------------------------
 
 struct AbiStyleView {
     host: HostClient,

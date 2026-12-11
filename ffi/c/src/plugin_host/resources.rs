@@ -46,9 +46,7 @@ use crate::plugin_host::{
     parse_registration_target, to_projection_variant_wire, unwrapped_tile_id, with_render_handles,
 };
 
-// ---------------------------------------------------------------------------
 // Scoped Resources & Draws wrappers
-// ---------------------------------------------------------------------------
 
 type ResourcesAccess = unsafe fn(*mut c_void, &mut dyn FnMut(&mut Resources<'_>));
 
@@ -117,9 +115,7 @@ fn borrow_draws<'a>(handle: u64) -> Result<&'a mut Draws, Error> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Conversion helpers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn to_channel_type(ty: WireTextureChannelType) -> TextureChannelDataType {
     match ty {
@@ -264,9 +260,7 @@ fn convert_vertex_binding(
     Ok(VertexBinding::new(&buf, binding.stride, attrs).starting_at(binding.first_vertex))
 }
 
-// ---------------------------------------------------------------------------
 // 0x0700: GPU Resources
-// ---------------------------------------------------------------------------
 
 pub(crate) fn create_vertices(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
@@ -655,9 +649,7 @@ pub(crate) fn mesh_release(owner: HandleOwner, handle: u64) -> HostReply {
     HostReply::empty()
 }
 
-// ---------------------------------------------------------------------------
 // 0x0105..0x0107: GroundHeights
-// ---------------------------------------------------------------------------
 
 pub(crate) fn ground_heights_create(owner: HandleOwner) -> HostReply {
     let id = next_handle();
@@ -742,9 +734,7 @@ pub(crate) fn ground_heights_apply(
     Ok(HostReply::empty())
 }
 
-// ---------------------------------------------------------------------------
 // 0x0800: Draws & AfterGpu
-// ---------------------------------------------------------------------------
 
 pub(crate) fn draws_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;

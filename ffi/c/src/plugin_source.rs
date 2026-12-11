@@ -64,9 +64,7 @@ use crate::generated::types::{
 use crate::handles::{HandleKind, HandleTable};
 use crate::{geo, log_target, map, registry, style};
 
-// ---------------------------------------------------------------------------
 // GeoJSON tile cutting options & helper
-// ---------------------------------------------------------------------------
 
 /// How GeoJSON delivered to a geometry plugin source is cut into tile
 /// coordinates.
@@ -131,9 +129,7 @@ fn parse_tile_geojson(json: &str) -> Result<GeoJson, Error> {
     })
 }
 
-// ---------------------------------------------------------------------------
 // Source type configuration & style JSON override parsing
-// ---------------------------------------------------------------------------
 
 const DEFAULT_MAX_ZOOM: u8 = 22;
 
@@ -322,9 +318,7 @@ fn resolve_instance_config(defaults: &SourceTypeConfig, options_json: &str) -> R
     })
 }
 
-// ---------------------------------------------------------------------------
 // Callbacks (zero-leak ownership via Builder -> Registry -> Runtime -> Map/Origin/Request)
-// ---------------------------------------------------------------------------
 
 type FetchTileCallback = unsafe extern "C" fn(*mut c_void, *const mln_plugin_tile_fetch_info, mln_tile_request);
 type CancelTileCallback = unsafe extern "C" fn(*mut c_void, *const mln_plugin_tile_cancel_info);
@@ -357,9 +351,7 @@ fn necessity_to_c(necessity: TileNecessity) -> mln_plugin_tile_necessity {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Async tile request handles (`mln_tile_request`)
-// ---------------------------------------------------------------------------
 
 struct PendingTileRequest {
     provider: Weak<PluginProvider>,
@@ -452,9 +444,7 @@ fn read_tile_times(times: mln_plugin_tile_times) -> Result<TileTimes, Error> {
     })
 }
 
-// ---------------------------------------------------------------------------
 // Tile subscription, dedup, caching & invalidation provider
-// ---------------------------------------------------------------------------
 
 type SubscriberKey = u64;
 
@@ -955,9 +945,7 @@ impl PluginProvider {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Per-SourceInstance controller map for invalidation commands
-// ---------------------------------------------------------------------------
 
 struct SourceController {
     provider: Mutex<Option<Weak<PluginProvider>>>,
@@ -1062,9 +1050,7 @@ fn is_plugin_source(source: &Source) -> bool {
     DynamicSourceData::recover(source).is_some() && REGISTERED_SOURCE_TYPES.lock().contains(source.info().name)
 }
 
-// ---------------------------------------------------------------------------
 // DynamicOrigin implementation
-// ---------------------------------------------------------------------------
 
 #[derive(Clone)]
 enum Subscription {
@@ -1321,9 +1307,7 @@ impl DynamicOrigin for PluginOrigin {
     }
 }
 
-// ---------------------------------------------------------------------------
 // DynamicSourceHandler (holds ONLY Weak<SourceCallbacks> — zero leaks!)
-// ---------------------------------------------------------------------------
 
 struct PluginSourceHandler {
     defaults: Arc<SourceTypeConfig>,
@@ -1342,9 +1326,7 @@ impl DynamicSourceHandler for PluginSourceHandler {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Registration (`mln_registry_builder_register_source_type`)
-// ---------------------------------------------------------------------------
 
 /// # Safety
 ///
@@ -1544,9 +1526,7 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_source_type(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Async tile request answers (`consumes=always`)
-// ---------------------------------------------------------------------------
 
 /// `mln_tile_request_deliver()`.
 ///
@@ -1683,9 +1663,7 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
     status
 }
 
-// ---------------------------------------------------------------------------
 // Map-level invalidation commands
-// ---------------------------------------------------------------------------
 
 /// Runs `act` against the plugin source named `id` in command order on `map`.
 ///

@@ -113,9 +113,7 @@ use crate::tile::feature::Feature;
 use crate::tile::{OverscaledTileID, TileLayer, UnwrappedTileID};
 use crate::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 
-// ---------------------------------------------------------------------------
 // Time conversion
-// ---------------------------------------------------------------------------
 
 fn instant_to_ns(instant: Instant) -> i64 {
     mln_style::time::instant_to_ns(instant)
@@ -138,9 +136,7 @@ fn from_identifier(id: Identifier) -> Option<PluginFeatureId> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Value conversions
-// ---------------------------------------------------------------------------
 
 fn to_color(c: PluginColor) -> Color {
     Color::rgba(c.r, c.g, c.b, c.a.clamp(0.0, 1.0))
@@ -513,9 +509,7 @@ fn convert_vertex_binding(
     Ok(VertexBinding::new(buf, binding.stride, attrs).starting_at(binding.first_vertex))
 }
 
-// ---------------------------------------------------------------------------
 // Host & owned GPU resource handles
-// ---------------------------------------------------------------------------
 
 struct EngineHost;
 
@@ -721,9 +715,7 @@ impl ResourceBuilderBackend for EngineResourceBuilder<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Downcast helpers
-// ---------------------------------------------------------------------------
 
 fn downcast_program(p: &mln_plugin::Program) -> PluginResult<&'static GfxProgram> {
     p.handle()
@@ -792,9 +784,7 @@ fn downcast_ground_heights_mut(heights: &mut PluginGroundHeights) -> PluginResul
         .ok_or_else(|| PluginError::invalid_argument("ground heights were not created by the mln_engine host"))
 }
 
-// ---------------------------------------------------------------------------
 // EvaluatedLayer backends
-// ---------------------------------------------------------------------------
 
 fn eval_paint_is_constant(layer: &DynamicEvaluatedLayer, slot: u32) -> bool {
     layer.paint.get(slot as usize).is_some_and(DynamicEvaluated::is_constant)
@@ -903,108 +893,111 @@ fn eval_paint_enum(layer: &DynamicEvaluatedLayer, slot: u32) -> PluginResult<u32
         .ok_or_else(|| PluginError::invalid_argument(format!("paint slot {slot} is not an enum property")))
 }
 
-/// `'static` evaluated layer wrapper used whenever an `Arc<DynamicEvaluatedLayer>`
-/// is available (supporting `as_any` for `Tile::paint_attributes`).
-struct EngineArcEvaluatedLayer {
-    inner: Arc<DynamicEvaluatedLayer>,
+/// Computes the projection UBO for a plugin tile draw, taking the fast
+/// [`tile_projection_ubo`] path when no depth setback or negative-one-to-one
+/// planar volume depth adjustment is needed.
+#[must_use]
+pub fn tile_projection_for_plugin(
+    tile: &UnwrappedTileID,
+    frame: &LayerFrame<'_>,
+    transform: TileTransform,
+    volume_depth: bool,
+    depth_setback: f32,
+) -> ProjectionUBO {
+    if depth_setback == 0.0
+        && !(volume_depth
+            && frame.clip_depth == crate::camera::ClipDepthRange::NegativeOneToOne
+            && !frame.view.is_globe())
+    {
+        tile_projection_ubo(tile, frame, transform)
+    } else {
+        let mut proj = tile_projection(tile, frame, transform);
+        apply_volume_depth(&mut proj, frame, volume_depth, depth_setback);
+        proj.ubo()
+    }
 }
 
-impl EvaluatedLayerBackend for EngineArcEvaluatedLayer {
+/// Wrapper backing both owned (`Arc<DynamicEvaluatedLayer>`, supporting
+/// `as_any` for `Tile::paint_attributes`) and borrowed (`&DynamicEvaluatedLayer`)
+/// evaluated layers through a single [`EvaluatedLayerBackend`] implementation.
+struct EngineEvaluatedLayer<T> {
+    inner: T,
+}
+
+type EngineArcEvaluatedLayer = EngineEvaluatedLayer<Arc<DynamicEvaluatedLayer>>;
+type EngineRefEvaluatedLayer<'a> = EngineEvaluatedLayer<&'a DynamicEvaluatedLayer>;
+
+trait EvaluatedLayerHolder {
+    fn layer(&self) -> &DynamicEvaluatedLayer;
+    fn as_any_holder(_wrapper: &EngineEvaluatedLayer<Self>) -> Option<&dyn Any>
+    where
+        Self: Sized,
+    {
+        None
+    }
+}
+
+impl EvaluatedLayerHolder for Arc<DynamicEvaluatedLayer> {
+    fn layer(&self) -> &DynamicEvaluatedLayer {
+        self
+    }
+    fn as_any_holder(wrapper: &EngineEvaluatedLayer<Self>) -> Option<&dyn Any> {
+        Some(wrapper)
+    }
+}
+
+impl EvaluatedLayerHolder for &DynamicEvaluatedLayer {
+    fn layer(&self) -> &DynamicEvaluatedLayer {
+        self
+    }
+}
+
+impl<T: EvaluatedLayerHolder> EvaluatedLayerBackend for EngineEvaluatedLayer<T> {
     fn id(&self) -> &str {
-        &self.inner.style.id
+        &self.inner.layer().style.id
     }
     fn paint_is_constant(&self, slot: u32) -> bool {
-        eval_paint_is_constant(&self.inner, slot)
+        eval_paint_is_constant(self.inner.layer(), slot)
     }
     fn paint_f32(&self, slot: u32) -> PluginResult<f32> {
-        eval_paint_f32(&self.inner, slot)
+        eval_paint_f32(self.inner.layer(), slot)
     }
     fn paint_f32_constant_or(&self, slot: u32, fallback: f32) -> PluginResult<f32> {
-        eval_paint_f32_constant_or(&self.inner, slot, fallback)
+        eval_paint_f32_constant_or(self.inner.layer(), slot, fallback)
     }
     fn paint_bool(&self, slot: u32) -> PluginResult<bool> {
-        eval_paint_bool(&self.inner, slot)
+        eval_paint_bool(self.inner.layer(), slot)
     }
     fn paint_color(&self, slot: u32) -> PluginResult<PluginColor> {
-        eval_paint_color(&self.inner, slot)
+        eval_paint_color(self.inner.layer(), slot)
     }
     fn paint_color_constant_or(&self, slot: u32, fallback: PluginColor) -> PluginResult<PluginColor> {
-        eval_paint_color_constant_or(&self.inner, slot, fallback)
+        eval_paint_color_constant_or(self.inner.layer(), slot, fallback)
     }
     fn paint_vec2(&self, slot: u32) -> PluginResult<PluginVec2> {
-        eval_paint_vec2(&self.inner, slot)
+        eval_paint_vec2(self.inner.layer(), slot)
     }
     fn paint_lat_lng(&self, slot: u32) -> PluginResult<PluginLatLng> {
-        eval_paint_lat_lng(&self.inner, slot)
+        eval_paint_lat_lng(self.inner.layer(), slot)
     }
     fn paint_rotation_degrees(&self, slot: u32) -> PluginResult<f32> {
-        eval_paint_rotation_degrees(&self.inner, slot)
+        eval_paint_rotation_degrees(self.inner.layer(), slot)
     }
     fn paint_str(&self, slot: u32) -> PluginResult<&str> {
-        eval_paint_str(&self.inner, slot)
+        eval_paint_str(self.inner.layer(), slot)
     }
     fn paint_enum(&self, slot: u32) -> PluginResult<u32> {
-        eval_paint_enum(&self.inner, slot)
+        eval_paint_enum(self.inner.layer(), slot)
     }
     fn member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {
-        self.inner.style.base().members().parsed(name)
+        self.inner.layer().style.base().members().parsed(name)
     }
     fn as_any(&self) -> Option<&dyn Any> {
-        Some(self)
+        T::as_any_holder(self)
     }
 }
 
-/// Borrowed evaluated layer wrapper used in hooks that only receive
-/// `&DynamicEvaluatedLayer` (`evaluate`, `tile_fade`, `query_radius`).
-struct EngineRefEvaluatedLayer<'a> {
-    inner: &'a DynamicEvaluatedLayer,
-}
-
-impl EvaluatedLayerBackend for EngineRefEvaluatedLayer<'_> {
-    fn id(&self) -> &str {
-        &self.inner.style.id
-    }
-    fn paint_is_constant(&self, slot: u32) -> bool {
-        eval_paint_is_constant(self.inner, slot)
-    }
-    fn paint_f32(&self, slot: u32) -> PluginResult<f32> {
-        eval_paint_f32(self.inner, slot)
-    }
-    fn paint_f32_constant_or(&self, slot: u32, fallback: f32) -> PluginResult<f32> {
-        eval_paint_f32_constant_or(self.inner, slot, fallback)
-    }
-    fn paint_bool(&self, slot: u32) -> PluginResult<bool> {
-        eval_paint_bool(self.inner, slot)
-    }
-    fn paint_color(&self, slot: u32) -> PluginResult<PluginColor> {
-        eval_paint_color(self.inner, slot)
-    }
-    fn paint_color_constant_or(&self, slot: u32, fallback: PluginColor) -> PluginResult<PluginColor> {
-        eval_paint_color_constant_or(self.inner, slot, fallback)
-    }
-    fn paint_vec2(&self, slot: u32) -> PluginResult<PluginVec2> {
-        eval_paint_vec2(self.inner, slot)
-    }
-    fn paint_lat_lng(&self, slot: u32) -> PluginResult<PluginLatLng> {
-        eval_paint_lat_lng(self.inner, slot)
-    }
-    fn paint_rotation_degrees(&self, slot: u32) -> PluginResult<f32> {
-        eval_paint_rotation_degrees(self.inner, slot)
-    }
-    fn paint_str(&self, slot: u32) -> PluginResult<&str> {
-        eval_paint_str(self.inner, slot)
-    }
-    fn paint_enum(&self, slot: u32) -> PluginResult<u32> {
-        eval_paint_enum(self.inner, slot)
-    }
-    fn member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {
-        self.inner.style.base().members().parsed(name)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Evaluate, View, Frame, Tile, and Geometry backends
-// ---------------------------------------------------------------------------
 
 struct EngineEvaluateCx<'a> {
     evaluated: EngineRefEvaluatedLayer<'a>,
@@ -1208,17 +1201,7 @@ impl FrameBackend for EngineFrame<'_, '_> {
             near_clipped: transform.near_clipped,
             pixel_aligned: transform.pixel_aligned,
         };
-        let ubo = if transform.depth_setback == 0.0
-            && !(transform.volume_depth
-                && self.inner.clip_depth == crate::camera::ClipDepthRange::NegativeOneToOne
-                && !self.inner.view.is_globe())
-        {
-            tile_projection_ubo(&tile, self.inner, tf)
-        } else {
-            let mut proj = tile_projection(&tile, self.inner, tf);
-            apply_volume_depth(&mut proj, self.inner, transform.volume_depth, transform.depth_setback);
-            proj.ubo()
-        };
+        let ubo = tile_projection_for_plugin(&tile, self.inner, tf, transform.volume_depth, transform.depth_setback);
         Ok(from_projection_ubo(ubo))
     }
 
@@ -1449,9 +1432,7 @@ impl TileBackend for EngineTile<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Update, Resources, Prepare, and Draws backends
-// ---------------------------------------------------------------------------
 
 struct EngineUpdateCxRo<'t> {
     evaluated: EngineArcEvaluatedLayer,
@@ -1998,9 +1979,7 @@ impl DrawGroupBackend for Group {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Tile-worker build backends
-// ---------------------------------------------------------------------------
 
 struct LoadedFeature<'a> {
     feature_index: usize,
@@ -2461,9 +2440,7 @@ impl TileGeometryBuilderBackend for EngineTileGeometryBuilder {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Hit & frame query backends
-// ---------------------------------------------------------------------------
 
 struct EngineHitCx<'a> {
     evaluated: EngineArcEvaluatedLayer,
@@ -2855,9 +2832,7 @@ impl FrameQueryCxMutBackend for EngineFrameQueryCxRw<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // DynamicLayerHandler / DynamicLayerInstance adapter
-// ---------------------------------------------------------------------------
 
 struct DisabledLayerInstance;
 
@@ -3057,9 +3032,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Schema validation & layer type builder
-// ---------------------------------------------------------------------------
 
 enum ValidatedDefault {
     Float(f32),
@@ -3096,14 +3069,89 @@ fn leak_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-/// Validates and initializes a [`LayerPlugin`] into a reusable
+/// A validated [`mln_plugin::LayerDesc`] ready to be committed and leaked into a
 /// `&'static DynamicLayerType`.
-///
-/// Hosts that register the same plugin into multiple [`crate::RegistryBuilder`]s
-/// can build it once (e.g. in a [`std::sync::LazyLock`]) and pass the returned
-/// type to [`crate::RegistryBuilder::add_dynamic_layer_type`].
-pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static DynamicLayerType> {
-    let desc = plugin.desc();
+pub struct ValidatedLayerDesc {
+    name: String,
+    source_kind: SourceKind,
+    picks_tiles: bool,
+    tile_order: TileOrder,
+    terrain: OnTerrain,
+    is_volume: bool,
+    reports_content_elevation: bool,
+    reads_style_images: bool,
+    participates_in_placement: bool,
+    properties: Vec<ValidatedProperty>,
+}
+
+impl ValidatedLayerDesc {
+    /// The validated layer type name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Leaks the validated descriptor into a `&'static DynamicLayerType` wired
+    /// to the handler returned by `make_handler`.
+    pub fn leak(
+        self,
+        make_handler: impl FnOnce(&'static str) -> Arc<dyn DynamicLayerHandler>,
+    ) -> PluginResult<&'static DynamicLayerType> {
+        let name = leak_str(self.name);
+        let dyn_properties: Vec<DynamicPropertyDesc> = self
+            .properties
+            .into_iter()
+            .map(|p| {
+                let default = match p.default {
+                    ValidatedDefault::Float(v) => DynamicDefault::Float(v),
+                    ValidatedDefault::Bool(v) => DynamicDefault::Bool(v),
+                    ValidatedDefault::Color(v) => DynamicDefault::Color(v),
+                    ValidatedDefault::Vec2(v) => DynamicDefault::Vec2(v),
+                    ValidatedDefault::LatLng(v) => DynamicDefault::LatLng(v),
+                    ValidatedDefault::Rotation(v) => DynamicDefault::Rotation(v),
+                    ValidatedDefault::String(v) => DynamicDefault::String(leak_str(v)),
+                    ValidatedDefault::Enum { variants, default } => {
+                        let leaked_variants: Vec<&'static str> = variants.into_iter().map(leak_str).collect();
+                        DynamicDefault::Enum { variants: Box::leak(leaked_variants.into_boxed_slice()), default }
+                    }
+                };
+                DynamicPropertyDesc {
+                    name: leak_str(p.name),
+                    scope: p.scope,
+                    data_driven: p.data_driven,
+                    default,
+                    attribute: p.attribute.map(leak_str),
+                    paint_lays_out: p.paint_lays_out,
+                    resource: p.resource,
+                    transitions: p.transitions,
+                }
+            })
+            .collect();
+
+        let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+            info: LayerTypeInfo { name, source: self.source_kind, from_json: true },
+            properties: dyn_properties,
+            reports_content_elevation: self.reports_content_elevation,
+        })
+        .map_err(|e| PluginError::invalid_argument(e.to_string()))?;
+
+        let config = DynamicLayerConfig {
+            style: style_type,
+            tile_order: self.tile_order,
+            terrain: self.terrain,
+            volume: self.is_volume,
+            picks_tiles: self.picks_tiles,
+            reads_style_images: self.reads_style_images,
+            participates_in_placement: self.participates_in_placement,
+        };
+
+        let handler = make_handler(name);
+        Ok(DynamicLayerType::leak(config, handler))
+    }
+}
+
+/// Validates a [`mln_plugin::LayerDesc`] without leaking any memory.
+pub fn validate_layer_desc(desc: &mln_plugin::LayerDesc<'_>) -> PluginResult<ValidatedLayerDesc> {
     if desc.name.is_empty() {
         return Err(PluginError::invalid_argument("layer.name must not be empty"));
     }
@@ -3194,7 +3242,21 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
                 ValidatedDefault::Float(v)
             }
             PropertyDefault::Bool(v) => ValidatedDefault::Bool(v),
-            PropertyDefault::Color(c) => ValidatedDefault::Color(to_color(c)),
+            PropertyDefault::Color(c) => {
+                if !c.r.is_finite() || !c.g.is_finite() || !c.b.is_finite() || !c.a.is_finite() {
+                    return Err(PluginError::invalid_argument(format!(
+                        "property '{}' default color components must be finite",
+                        p.name
+                    )));
+                }
+                if !(0.0..=1.0).contains(&c.a) {
+                    return Err(PluginError::invalid_argument(format!(
+                        "property '{}' default color alpha {} must be in 0.0..=1.0",
+                        p.name, c.a
+                    )));
+                }
+                ValidatedDefault::Color(to_color(c))
+            }
             PropertyDefault::Vec2(v) => {
                 if !v.x.is_finite() || !v.y.is_finite() {
                     return Err(PluginError::invalid_argument(format!(
@@ -3275,6 +3337,40 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             Some(attr.to_owned())
         };
 
+        if let Some(spec) = resource {
+            let paint = scope == StylePropertyScope::Paint;
+            if paint && spec.usage != StyleResourceUse::DRAW {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': only drawing reads a paint resource property",
+                    p.name
+                )));
+            }
+            if paint && p.data_driven {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': paint resource properties name one file for the layer",
+                    p.name
+                )));
+            }
+            if !paint && source_kind != SourceKind::Geometry {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': layout resource properties need a geometry layer",
+                    p.name
+                )));
+            }
+            if attribute.is_some() || p.paint_lays_out {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': resource properties take no attribute and don't lay out paint",
+                    p.name
+                )));
+            }
+            if p.transitions {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': resource properties do not support transitions",
+                    p.name
+                )));
+            }
+        }
+
         properties.push(ValidatedProperty {
             name: p.name.to_owned(),
             scope,
@@ -3305,64 +3401,31 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
         }
     }
 
-    let name_owned = desc.name.to_owned();
-    let is_volume = desc.is_volume;
-    let reports_content_elevation = desc.reports_content_elevation;
-    let reads_style_images = desc.reads_style_images;
-    let participates_in_placement = desc.participates_in_placement;
-
-    // Initialize plugin (e.g., create shader programs) before leaking anything.
-    plugin.init(&Host::from_backend(&EngineHost))?;
-
-    let name = leak_str(name_owned);
-    let dyn_properties: Vec<DynamicPropertyDesc> = properties
-        .into_iter()
-        .map(|p| {
-            let default = match p.default {
-                ValidatedDefault::Float(v) => DynamicDefault::Float(v),
-                ValidatedDefault::Bool(v) => DynamicDefault::Bool(v),
-                ValidatedDefault::Color(v) => DynamicDefault::Color(v),
-                ValidatedDefault::Vec2(v) => DynamicDefault::Vec2(v),
-                ValidatedDefault::LatLng(v) => DynamicDefault::LatLng(v),
-                ValidatedDefault::Rotation(v) => DynamicDefault::Rotation(v),
-                ValidatedDefault::String(v) => DynamicDefault::String(leak_str(v)),
-                ValidatedDefault::Enum { variants, default } => {
-                    let leaked_variants: Vec<&'static str> = variants.into_iter().map(leak_str).collect();
-                    DynamicDefault::Enum { variants: Box::leak(leaked_variants.into_boxed_slice()), default }
-                }
-            };
-            DynamicPropertyDesc {
-                name: leak_str(p.name),
-                scope: p.scope,
-                data_driven: p.data_driven,
-                default,
-                attribute: p.attribute.map(leak_str),
-                paint_lays_out: p.paint_lays_out,
-                resource: p.resource,
-                transitions: p.transitions,
-            }
-        })
-        .collect();
-
-    let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
-        info: LayerTypeInfo { name, source: source_kind, from_json: true },
-        properties: dyn_properties,
-        reports_content_elevation,
-    })
-    .map_err(|e| PluginError::invalid_argument(e.to_string()))?;
-
-    let config = DynamicLayerConfig {
-        style: style_type,
+    Ok(ValidatedLayerDesc {
+        name: desc.name.to_owned(),
+        source_kind,
+        picks_tiles,
         tile_order,
         terrain,
-        volume: is_volume,
-        picks_tiles,
-        reads_style_images,
-        participates_in_placement,
-    };
+        is_volume: desc.is_volume,
+        reports_content_elevation: desc.reports_content_elevation,
+        reads_style_images: desc.reads_style_images,
+        participates_in_placement: desc.participates_in_placement,
+        properties,
+    })
+}
 
-    let handler = Arc::new(PluginLayerHandler { name, plugin });
-    Ok(DynamicLayerType::leak(config, handler))
+/// Validates and initializes a [`LayerPlugin`] into a reusable
+/// `&'static DynamicLayerType`.
+///
+/// Hosts that register the same plugin into multiple [`crate::RegistryBuilder`]s
+/// can build it once (e.g. in a [`std::sync::LazyLock`]) and pass the returned
+/// type to [`crate::RegistryBuilder::add_dynamic_layer_type`].
+pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static DynamicLayerType> {
+    let validated = validate_layer_desc(&plugin.desc())?;
+    // Initialize plugin (e.g., create shader programs) before leaking anything.
+    plugin.init(&Host::from_backend(&EngineHost))?;
+    validated.leak(|name| Arc::new(PluginLayerHandler { name, plugin }))
 }
 
 #[cfg(test)]

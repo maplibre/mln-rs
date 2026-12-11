@@ -24,9 +24,7 @@ use crate::types::{
     TextureFormat, TileChanges, TileId, TileTransform, Vec2, VertexStreamId, ViewInfo,
 };
 
-// ---------------------------------------------------------------------------
 // Host & owned resource handles
-// ---------------------------------------------------------------------------
 
 pub trait HostBackend {
     fn create_program(&self, desc: &ProgramDesc<'_>) -> Result<Program>;
@@ -128,9 +126,7 @@ pub trait RoutesBackend {
     fn route(&mut self, layer_id: &str, target_name: &str) -> Result<()>;
 }
 
-// ---------------------------------------------------------------------------
 // Read-only context backends
-// ---------------------------------------------------------------------------
 
 pub trait EvaluatedLayerBackend {
     fn id(&self) -> &str;
@@ -221,9 +217,7 @@ pub trait TileBackend {
     fn placement_states(&self) -> Cow<'_, [PlacementItemState]>;
 }
 
-// ---------------------------------------------------------------------------
 // Split read/write context backends
-// ---------------------------------------------------------------------------
 
 pub trait UpdateCxReadBackend {
     fn evaluated(&self) -> EvaluatedLayer<'_>;
@@ -435,9 +429,7 @@ pub trait FrameQueryCxMutBackend {
     fn push_point_feature(&mut self, position: LatLng) -> Result<()>;
 }
 
-// ---------------------------------------------------------------------------
 // Source backend
-// ---------------------------------------------------------------------------
 
 pub trait TileRequestBackend: Send + Debug {
     fn deliver(self: Box<Self>, response: TileResponse<'_>) -> Result<()>;
