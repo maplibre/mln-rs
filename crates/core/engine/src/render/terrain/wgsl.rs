@@ -57,7 +57,7 @@ fn ground_visibility(clip: vec4<f32>, view_height: f32) -> f32 {
 pub(crate) use crate::terrain_wgsl_ground_height as ground_height;
 
 /// The height rule of `crate::tile::dem`, over the DEM tile a draw reads: its
-/// RGBA8 texels behind a one-texel border, decoded by a `TerrainSurfaceUBO`.
+/// RGBA8 texels behind a two-texel border, decoded by a `TerrainSurfaceUBO`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! terrain_wgsl_ground_height {
@@ -80,7 +80,7 @@ fn ground_height(pos: vec2<f32>, dem_coords: vec4<f32>, props: TerrainSurfaceUBO
     if (dim == 0.0) {
         return 0.0;
     }
-    let coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 0.5;
+    let coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
     let first = floor(coord);
     let f = coord - first;
     let texel = vec2<i32>(first);

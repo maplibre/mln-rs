@@ -858,11 +858,12 @@ fn dem_decodes_cross() {
         else {
             panic!("not DEMs");
         };
-        assert_eq!((through.dim, through.stride, through.encoding), (16, 18, encoding));
+        assert_eq!((through.dim, through.stride, through.encoding), (16, 20, encoding));
         assert_eq!(through.range(), direct.range());
         assert!(direct.range().0 < direct.range().1, "{encoding:?}: the pixels differ");
         assert_eq!(through.image().data, direct.image().data);
-        assert_eq!(through.get(-1, 3), through.get(0, 3), "the border repeats the edge");
+        assert_eq!(through.get(-1, 3), through.get(0, 3), "the inner border repeats the edge");
+        assert_eq!(through.get(-2, 3), through.get(0, 3), "the outer border repeats the edge");
     }
 
     let not_square = || decode_job(Job::Dem { data: Payload::Shared(png(16, 8)), encoding: RasterEncoding::Mapbox });
@@ -892,10 +893,10 @@ fn malformed_dems_fail() {
 
     let image = |size, bytes| PremultipliedImage::from_vec(Size::new(size, size), vec![0; bytes]);
     let dems = [
-        (4, 5, image(6, 6 * 6 * 4)),
-        (-1, 1, image(1, 4)),
+        (4, 6, image(8, 8 * 8 * 4)),
+        (-1, 3, image(3, 3 * 3 * 4)),
         (i32::MAX, 1, image(1, 4)),
-        (32766, 32768, image(32768, 0)),
+        (32764, 32768, image(32768, 0)),
     ];
     let decode = |dim, stride, image| {
         let mut bytes = Vec::new();
@@ -908,10 +909,10 @@ fn malformed_dems_fail() {
         };
     }
     // The members `new` makes read back.
-    let JobResult::Dem(dem) = decode(2, 4, image(4, 4 * 4 * 4)) else {
+    let JobResult::Dem(dem) = decode(2, 6, image(6, 6 * 6 * 4)) else {
         panic!("a well-formed DEM fails");
     };
-    assert_eq!((dem.dim, dem.stride), (2, 4));
+    assert_eq!((dem.dim, dem.stride), (2, 6));
 }
 
 /// A plugin resource decode job crosses the wire codec with sub-resource

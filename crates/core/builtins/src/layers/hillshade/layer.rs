@@ -421,12 +421,15 @@ impl DemTarget {
         quad: TileGeometry,
     ) -> DemTarget {
         let (dem_contents_id, generation) = (dem.id(), dem.generation());
-        let (tilesize, stride, encoding, dem_image) = {
+        let (prepared_size, stride, encoding, dem_image) = {
             let dem = dem.dem();
-            (dem.dim as u16, dem.stride, dem.encoding, dem.image().clone())
+            // Prepare slopes over a one-pixel border around the tile's interior
+            // (`dim + 2`) using the DEM's two-pixel border (`dim + 4`), so
+            // linear sampling interpolates seamlessly across tile edges.
+            ((dem.dim as u32).saturating_add(2), dem.stride, dem.encoding, dem.image().clone())
         };
         // The draw into the target covers every texel, unblended.
-        let size = Size::new(u32::from(tilesize), u32::from(tilesize));
+        let size = Size::new(prepared_size, prepared_size);
         let target = res.target(size, TextureChannelDataType::UnsignedByte, Rgba::TRANSPARENT);
 
         // Nearest, as the Sobel kernel samples exact texel values.

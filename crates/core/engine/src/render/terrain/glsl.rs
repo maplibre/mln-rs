@@ -63,7 +63,7 @@ highp float ground_visibility(highp vec4 clip, highp float view_height) {
 }
 
 /// The height rule of `crate::tile::dem`, over the DEM tile a draw reads: its
-/// RGBA8 texels behind a one-texel border, decoded by the terrain's uniform
+/// RGBA8 texels behind a two-texel border, decoded by the terrain's uniform
 /// block, `terrain`. A macro, so that `concat!` puts it in the vertex stages
 /// that read the DEM.
 #[doc(hidden)]
@@ -89,7 +89,7 @@ highp float ground_height(highp vec2 pos, highp vec4 dem_coords) {
     if (dim == 0.0) {
         return 0.0;
     }
-    highp vec2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 0.5;
+    highp vec2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
     highp vec2 first = floor(coord);
     highp vec2 f = coord - first;
     ivec2 texel = ivec2(first);

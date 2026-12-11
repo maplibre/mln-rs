@@ -97,7 +97,7 @@ mod tests {
         let mut textures = DemTextures::default();
         let mut dem = dem();
         let first = textures.texture(&mut context, &dem);
-        assert_eq!(context.texture(&first).unwrap().size(), mln_gfx::Size::new(6, 6), "with its border");
+        assert_eq!(context.texture(&first).unwrap().size(), mln_gfx::Size::new(8, 8), "with its border");
         assert_eq!(textures.texture(&mut context, &dem), first);
 
         // Identical neighbor pixels do not trigger a re-upload.

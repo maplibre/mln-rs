@@ -20,7 +20,7 @@ pub const GROUND_HEIGHT: Attribute = Attribute::new("ground_height", Float).only
 pub const GROUND_DEPTH: ProgramTexture =
     ProgramTexture::texels("ground_depth", Stages::Vertex).only_in(Variants::Standing);
 
-/// The DEM: RGBA8 texels behind a one-texel border, which the vertex stage
+/// The DEM: RGBA8 texels behind a two-texel border, which the vertex stage
 /// reads texel by texel, without a sampler. It is at slot 2, which the
 /// sources name, so that a program that reads the ground keeps slots 0 and 1
 /// for its own textures.

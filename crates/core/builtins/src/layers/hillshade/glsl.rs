@@ -11,7 +11,7 @@ const HILLSHADE_PREPARE_DECLARATIONS: GlslEsDeclarations =
 pub(crate) const HILLSHADE: GlslSource = GlslSource {
     vertex: r"
 
-MLN_LOC(0) out vec2 v_pos;
+MLN_LOC(0) out highp vec2 v_pos;
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
 MLN_LOC(1) out float v_cap;
 
@@ -32,14 +32,16 @@ void main() {
     fragment: concat!(
         r"
 
-MLN_LOC(0) in vec2 v_pos;
+MLN_LOC(0) in highp vec2 v_pos;
 MLN_LOC(1) in float v_cap;
 
 ",
         hillshade_shading!(),
         r"
 void main() {
-    vec4 pixel = texture(u_image, v_pos);
+    highp vec2 dim = vec2(textureSize(u_image, 0));
+    highp vec2 sample_pos = (v_pos * (dim - 2.0) + 1.0) / dim;
+    vec4 pixel = texture(u_image, sample_pos);
     int num_lights = MLN_ELEM(tilePropsVector).num_lights;
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
@@ -122,7 +124,7 @@ float getElevation(vec2 coord) {
 
 void main() {
     vec2 epsilon = 1.0 / tileProps.dimension;
-    float tileSize = tileProps.dimension.x - 2.0;
+    float tileSize = tileProps.dimension.x - 4.0;
 
     // queried pixels (using Sobel operator kernel):
     // +-----------+

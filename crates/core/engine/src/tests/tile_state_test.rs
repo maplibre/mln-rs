@@ -214,12 +214,14 @@ fn dem_decodes_and_backfills_cross_the_worker_codec() {
     for id in &ids {
         assert!(tiles.tile_at(id).is_renderable());
         let dem = dem(&tiles, id);
-        assert_eq!((dem.dim, dem.stride, dem.encoding), (16, 18, RasterEncoding::Mapbox));
+        assert_eq!((dem.dim, dem.stride, dem.encoding), (16, 20, RasterEncoding::Mapbox));
     }
     let (left, right) = (dem(&tiles, &ids[0]), dem(&tiles, &ids[1]));
     for y in 0..16 {
         assert_eq!(left.get(16, y), right.get(0, y));
+        assert_eq!(left.get(17, y), right.get(1, y));
         assert_eq!(right.get(-1, y), left.get(15, y));
+        assert_eq!(right.get(-2, y), left.get(14, y));
     }
 
     tiles.set_image(&ids[1], Some(crate::tests::png(16, 8)));

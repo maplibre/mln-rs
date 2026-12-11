@@ -26,7 +26,7 @@ use crate::tile_store::source_tiles::SourceTiles;
 struct DrawnDem {
     /// The DEM tile it read.
     id: OverscaledTileID,
-    /// The DEM tile's bordered image, `dim + 2` texels a side.
+    /// The DEM tile's bordered image, `dim + 4` texels a side.
     image: Arc<PremultipliedImage>,
     /// Monotonic identity of `image`'s contents.
     image_id: u64,
@@ -421,7 +421,7 @@ pub(crate) fn dem_height(
     unpack: DemUnpack,
     exaggeration: f32,
 ) -> f64 {
-    let stride = dim as usize + 2;
+    let stride = dim as usize + 2 * crate::tile::dem_data::DEMData::BORDER as usize;
     let texel = |x: u32, y: u32| {
         let start = (y as usize * stride + x as usize) * 4;
         let texel: [u8; 4] = image.data[start..start + 4].try_into().unwrap_or_default();
@@ -700,10 +700,10 @@ mod tests {
             full_globe: false,
         };
         let mut ground = TerrainElevation::new(&cover, None, DemUnpack::of(RasterEncoding::Terrarium), 1.0);
-        // Terrarium heights everywhere in a DEM of 4 pixels a side.
+        // Terrarium heights everywhere in a DEM of 4 pixels a side (with a 2-pixel border).
         let dem = |[red, green]: [u8; 2]| {
-            let texels = [red, green, 0, 255].repeat(6 * 6);
-            (Arc::new(PremultipliedImage::from_vec(mln_style::size::Size::new(6, 6), texels)), 4)
+            let texels = [red, green, 0, 255].repeat(8 * 8);
+            (Arc::new(PremultipliedImage::from_vec(mln_style::size::Size::new(8, 8), texels)), 4)
         };
         ground.clearance.insert(CanonicalTileID::new(1, 0, 0), dem([131, 232]));
         ground.clearance.insert(CanonicalTileID::new(2, 0, 0), dem([135, 208]));
