@@ -99,7 +99,7 @@ impl ShaderCompiler {
     fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, String> {
         let program = key.program();
         let mut defines = String::new();
-        for (name, value) in key.define_values() {
+        for (name, value) in &key.define_values() {
             let _ = writeln!(defines, "#define {name} {value}");
         }
         self.compile_source(program, source, &defines).map_err(|error| format!("{}: {error}", program.name))

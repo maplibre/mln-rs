@@ -15,7 +15,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::shaders::bindings::{PAINT_PARAMS_ID, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, PropertySet};
 use mln_gfx::stencil_mode::{StencilMode, Test};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, StencilOpType, TextureFilterType};
@@ -67,7 +67,7 @@ fn solid(gpu: &mut impl Gpu, format: TextureFormat, color: [f32; 4]) -> Result<S
 fn solid_at(gpu: &mut impl Gpu, format: TextureFormat, color: [f32; 4], matrix: [f32; 16]) -> Result<Solid, GpuError> {
     let target = target(gpu, format)?;
     let (quad, indices) = quad(gpu)?;
-    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND))?;
     let projection = [ProjectionUBO { matrix, ..ProjectionUBO::default() }];
     let drawable = [<BackgroundDrawableUnionUBO as bytemuck::Zeroable>::zeroed()];
     let props = BackgroundPropsUBO { color, opacity: 1.0, ..BackgroundPropsUBO::default() };
@@ -229,7 +229,7 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         TargetFormats { depth_stencil: Some(TextureFormat::Depth24PlusStencil8), ..RGBA8 },
     ))?;
     assert!(invalid(&with_draw(gpu, frame.draw(depth_pipeline))), "a pipeline for a depth attachment");
-    let mask = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK, []))?;
+    let mask = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK))?;
     let mask_layouts = [position_layout(&CLIPPING_MASK)];
     let mask_geometry = gpu.create_geometry(&GeometryDesc {
         shader: mask,
@@ -659,7 +659,7 @@ pub fn drawn_vertex_texels(gpu: &mut impl Gpu) -> Result<(), GpuError> {
 /// has the color of its texel.
 fn vertex_texels(gpu: &mut impl Gpu, texture: TextureId) -> Result<Vec<u8>, GpuError> {
     let target = target(gpu, TextureFormat::Rgba8Unorm)?;
-    let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL))?;
     let sampler = gpu.create_sampler(SamplerState::default())?;
     // GL's shaders declare the projection block, which must be bound though
     // this shader doesn't read it.
@@ -893,7 +893,7 @@ fn raster_draw(
     state: SamplerState,
     before_vertices: &mut dyn FnMut(),
 ) -> Result<Draw, GpuError> {
-    let shader = gpu.create_shader(&ShaderKey::new(&RASTER, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&RASTER))?;
     let sampler = gpu.create_sampler(state)?;
     let projection = [ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
     let drawable = [RasterDrawableUBO {
@@ -970,7 +970,7 @@ fn raster_draw(
 /// Where a check doesn't hold.
 pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let frame = solid(gpu, TextureFormat::Rgba8Unorm, [0.0, 0.0, 0.0, 0.0])?;
-    let shader = gpu.create_shader(&ShaderKey::new(&FILL, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&FILL))?;
     let projection = [ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
     // One element of the buffer of the layer's draws, as large as any of
     // its programs' blocks.
@@ -1069,11 +1069,8 @@ fn wall_frame(
     more: &[BindGroupEntry],
 ) -> Result<(Solid, ShaderId, BindingsId), GpuError> {
     let frame = solid(gpu, TextureFormat::Rgba8Unorm, [0.0, 0.0, 0.0, 0.0])?;
-    let shader = gpu.create_shader(&ShaderKey::new(
-        program,
-        ["HAS_UNIFORM_u_color", "HAS_UNIFORM_u_base", "HAS_UNIFORM_u_height", "HAS_UNIFORM_u_opacity"]
-            .map(String::from),
-    ))?;
+    let uniforms = PropertySet::of(program, |property| ["color", "base", "height", "opacity"].contains(&property.name));
+    let shader = gpu.create_shader(&ShaderKey::new(program).with_uniforms(uniforms))?;
     // At clip depth 0.5.
     let s = 2.0 / EXTENT;
     let matrix = [s, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, -1.0, -1.0, 0.5, 1.0];
@@ -1424,7 +1421,7 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
     let projection = bytemuck::cast_slice(&projection);
     let projection_buffer = buffer(gpu, BufferUsage::Storage, projection)?;
     let (vertices, indices) = quad(gpu)?;
-    let shader = gpu.create_shader(&ShaderKey::new(&HEATMAP_TEXTURE, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&HEATMAP_TEXTURE))?;
     let layouts = [position_layout(&HEATMAP_TEXTURE)];
     let pipeline = gpu.create_pipeline(&PipelineDesc {
         shader,
@@ -1580,7 +1577,7 @@ pub fn host_writes<G: Gpu + ?Sized>(
 ) -> Result<mln_gfx::gpu::ReadbackId, GpuError> {
     let target = target(gpu, TextureFormat::Rgba8Unorm)?;
     let (quad, indices) = quad(gpu)?;
-    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND))?;
     let drawable = [<BackgroundDrawableUnionUBO as bytemuck::Zeroable>::zeroed()];
     let drawable = bytemuck::cast_slice(&drawable);
     let drawable_buffer = buffer(gpu, BufferUsage::Storage, drawable)?;
@@ -1701,7 +1698,7 @@ pub fn memory_growth(gpu: &mut impl Gpu, mut arm: impl FnMut(usize)) -> Result<m
     let raster = raster_draw(gpu, texture, SamplerState::default(), &mut || arm(0))?;
 
     let (quad, indices) = quad(gpu)?;
-    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND))?;
     let props = BackgroundPropsUBO { color: GROWTH_COLOR, opacity: 1.0, ..BackgroundPropsUBO::default() };
     let props = bytemuck::bytes_of(&props);
     let props_buffer = buffer(gpu, BufferUsage::Uniform, props)?;

@@ -593,7 +593,7 @@ pub(crate) fn compile(
         if !value.is_empty() {
             return Err(GpuError::Unsupported(format!("WGSL shaders do not support valued define `{name}={value}`")));
         }
-        defines.insert(name.to_owned(), true);
+        defines.insert(name.into_owned(), true);
     }
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);

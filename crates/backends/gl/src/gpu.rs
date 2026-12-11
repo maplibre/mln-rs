@@ -737,7 +737,7 @@ impl GlGpu {
         // and it ignores their precision qualifiers.
         let version = if self.desktop { "#version 330 core\n" } else { "#version 300 es\n" };
         let defines: String =
-            key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
+            key.define_values().iter().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
         let alignment = self.caps.buffer_offset_alignment as usize;
         let packed = self.packed_storage_windows;

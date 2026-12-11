@@ -48,9 +48,6 @@ pub struct Context {
     global_uniform_buffers: UniformBufferArray,
     /// The sampler of each state a texture is sampled with.
     samplers: HashMap<SamplerState, SamplerId>,
-    /// The key of each variant a draw used, by program, the properties of
-    /// the program it reads from uniforms, and projection.
-    shader_keys: HashMap<(&'static Program, PropertySet, ProjectionVariant), ShaderKey>,
     /// The shader of each key a draw used.
     shaders: HashMap<ShaderKey, ShaderId>,
     /// The keys whose compiles [`prepare_shaders`](Self::prepare_shaders)
@@ -108,7 +105,6 @@ impl Context {
             caps,
             global_uniform_buffers: UniformBufferArray::default(),
             samplers: HashMap::default(),
-            shader_keys: HashMap::default(),
             shaders: HashMap::default(),
             prepared: HashSet::default(),
             failed_shaders: HashMap::default(),
@@ -495,21 +491,15 @@ impl Context {
 
     /// The key of the variant of `program` that reads its properties of
     /// `uniforms` from their uniforms, for `projection`.
+    #[expect(clippy::unused_self, reason = "a call on the context, as its other shader calls")]
     pub(crate) fn shader_key(
-        &mut self,
+        &self,
         program: &'static Program,
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {
-        let read = PropertySet::of(program, |property| uniforms.contains(property.name));
-        self.shader_keys
-            .entry((program, read, projection))
-            .or_insert_with(|| {
-                let properties = program.properties.iter().enumerate();
-                let uniforms = properties.filter(|&(index, _)| read.contains(index)).map(|(_, property)| property);
-                program.variant_key(uniforms, projection)
-            })
-            .clone()
+        let uniforms = PropertySet::of(program, |property| uniforms.contains(property.name));
+        ShaderKey::variant(program, projection, uniforms)
     }
 
     /// Starts compiling the shaders of `keys` that no draw made or was
@@ -552,7 +542,7 @@ impl Context {
             tracing::debug!(
                 target: log_target::RENDER,
                 program = key.program().name,
-                defines = ?key.defines(),
+                defines = ?key.define_values(),
                 "A draw compiles a shader that no layer prepared"
             );
         }

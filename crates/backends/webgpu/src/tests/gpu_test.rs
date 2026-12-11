@@ -174,7 +174,7 @@ fn steady_state_draw_runs_cache_in_bundles_and_evict_on_destroy() {
     gpu.write_texture(palette, TextureRegion::whole(Size { width: 2, height: 1 }), &[red, green].concat())
         .expect("palette write");
     let sampler = gpu.create_sampler(SamplerState::default()).expect("sampler");
-    let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL, [])).expect("shader");
+    let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL)).expect("shader");
     let layouts = [VertexBufferLayout {
         stride: 8,
         step: VertexStep::Vertex,
