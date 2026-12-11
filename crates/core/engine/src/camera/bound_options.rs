@@ -1,7 +1,7 @@
 use mln_style::geo::LatLngBounds;
 
 use crate::camera::camera::AnimationOptions;
-use crate::camera::camera_limits::{BearingLimit, PitchLimit};
+use crate::camera::camera_limits::{BearingLimit, CameraElasticity, PitchLimit};
 use crate::camera::mode::{ConstrainMode, GlobePanMode};
 
 /// Holds options to limit where a map's camera may rest and how it moves
@@ -26,6 +26,9 @@ pub struct BoundOptions {
     pub bearing: Option<BearingLimit>,
     /// Sets how pan, fling, and anchored zoom move the camera on a globe.
     pub globe_pan_mode: Option<GlobePanMode>,
+    /// Sets interactive rubber-band and spring-back elasticity (pitch and
+    /// bearing overscroll in degrees).
+    pub elasticity: Option<CameraElasticity>,
     /// Optional animation used when moving the camera inside newly tightened
     /// limits. `None` (or a zero duration) jumps immediately.
     pub animation: Option<AnimationOptions>,

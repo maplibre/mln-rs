@@ -16,6 +16,7 @@ mod map_view;
 mod mode;
 mod options;
 mod projection;
+mod spring;
 pub(crate) mod view_converter;
 
 pub use bound_options::BoundOptions;
@@ -23,7 +24,9 @@ pub use camera::{
     AnimationOptions, CameraDelta, CameraError, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
     CameraVelocity, GesturePhase, TransitionEnd, TransitionOutcome,
 };
-pub use camera_limits::{BearingLimit, CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW, PitchLimit};
+pub use camera_limits::{
+    AxisElasticity, BearingLimit, CameraElasticity, CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW, PitchLimit,
+};
 pub use camera_momentum::{
     AnchoredMomentum, CameraMomentum, InvalidMomentum, MomentumDecay, MomentumDecayModel, MomentumEasing,
     MomentumGlide, MomentumSnap,
@@ -52,6 +55,7 @@ mod view;
 pub use camera::FreeCameraOptions;
 pub use mln_style::crs::{NorthDirection, Pole};
 pub use projection::{ProjectedTilePoint, Projection, ProjectionData};
+pub use spring::{Spring, rubber_band, rubber_band_inv};
 pub use tile_coordinate::TileCoordinate;
 pub use tile_projector::TileProjector;
 pub use transform::{CameraCommandId, CommandEnd, FrameClock};

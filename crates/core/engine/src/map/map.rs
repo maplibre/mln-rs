@@ -1755,7 +1755,7 @@ impl Map {
         // Defer camera placement for both immediate and animated updates so
         // `before` captures the true pre-change pose and spatial tightening
         // always publishes camera events and a renderer update via `jump_to`.
-        self.transform.set_limits_deferred(limits)?;
+        self.transform.set_limits_deferred(&limits)?;
         let sets_any = options.bounds.is_some()
             || options.constrain_mode.is_some()
             || options.min_zoom.is_some()
@@ -1763,7 +1763,8 @@ impl Map {
             || options.min_pitch.is_some()
             || options.max_pitch.is_some()
             || options.bearing.is_some()
-            || options.globe_pan_mode.is_some();
+            || options.globe_pan_mode.is_some()
+            || options.elasticity.is_some();
         if sets_any {
             self.changed();
         }
@@ -2127,6 +2128,7 @@ impl Map {
                 max_pitch: state.limits().max_pitch.to_degrees(),
                 bearing: state.limits().bearing,
                 globe_pan_mode: state.limits().globe_pan_mode,
+                elasticity: state.limits().elasticity,
             },
             free_camera: FreeCamera {
                 position: free_camera.position.unwrap_or_default(),
@@ -2193,6 +2195,7 @@ fn merged_limits(current: &CameraLimits, options: &BoundOptions) -> CameraLimits
         max_pitch: options.max_pitch.map_or(current.max_pitch, crate::camera::PitchLimit::to_radians),
         bearing: options.bearing.unwrap_or(current.bearing),
         globe_pan_mode: options.globe_pan_mode.unwrap_or(current.globe_pan_mode),
+        elasticity: options.elasticity.unwrap_or(current.elasticity),
     }
 }
 

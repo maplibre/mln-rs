@@ -311,7 +311,11 @@ fn momentum_settles_on_targets() {
 #[test]
 fn momentum_stops_a_part_that_limits_hold() {
     let mut transform = sized(1000, 1000);
-    limit(&mut transform, |limits| limits.max_zoom = 10.0).unwrap();
+    limit(&mut transform, |limits| {
+        limits.max_zoom = 10.0;
+        limits.elasticity = crate::camera::CameraElasticity::NONE;
+    })
+    .unwrap();
     transform.jump_to(&CameraOptions { zoom: Some(10.0), pitch: Some(0.0), ..Default::default() });
     let mut momentum = CameraMomentum::default();
     momentum.zoom.glide = Some(glide(1.0, friction(Duration::from_millis(140), 0.01)));

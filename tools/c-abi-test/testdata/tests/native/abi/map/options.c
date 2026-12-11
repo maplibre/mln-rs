@@ -329,6 +329,50 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   TEST_ASSERT_EQUAL_UINT32(
     MLN_BEARING_LIMIT_KIND_FREE, snapshot.bounds.bearing.kind
   );
+  // Default elasticity is enabled on a fresh map.
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.75, snapshot.bounds.elasticity.zoom.max_overscroll
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 12.0, snapshot.bounds.elasticity.pitch.max_overscroll
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 15.0, snapshot.bounds.elasticity.bearing.max_overscroll
+  );
+  bounds.fields = MLN_MAP_OPTION_ELASTICITY;
+  bounds.elasticity = (mln_camera_elasticity){
+    .zoom =
+      {.max_overscroll = 0.5,
+       .resistance = 0.6,
+       .response_ms = 280,
+       .damping_ratio = 0.9},
+    .pitch =
+      {.max_overscroll = 8.0,
+       .resistance = 0.4,
+       .response_ms = 350,
+       .damping_ratio = 1.0},
+    .bearing = {0},
+  };
+  COMMIT(
+    "custom elasticity",
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.5, snapshot.bounds.elasticity.zoom.max_overscroll
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.6, snapshot.bounds.elasticity.zoom.resistance
+  );
+  TEST_ASSERT_EQUAL_UINT64(280, snapshot.bounds.elasticity.zoom.response_ms);
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.9, snapshot.bounds.elasticity.zoom.damping_ratio
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 8.0, snapshot.bounds.elasticity.pitch.max_overscroll
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.0, snapshot.bounds.elasticity.bearing.max_overscroll
+  );
   bounds.fields = MLN_MAP_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-45.0, -120.0}, {45.0, 120.0}};
   COMMIT(
@@ -510,6 +554,26 @@ static void options_bounds_animation_with_end_handler(void* descriptor) {
     .end_handler = {.callback = dummy_transition_end},
   };
 }
+static void options_negative_elasticity_overscroll(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_ELASTICITY;
+  options->elasticity.zoom = (mln_axis_elasticity){
+    .max_overscroll = -0.5,
+    .resistance = 0.5,
+    .response_ms = 320,
+    .damping_ratio = 1.0,
+  };
+}
+static void options_zero_elasticity_response(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_ELASTICITY;
+  options->elasticity.pitch = (mln_axis_elasticity){
+    .max_overscroll = 10.0,
+    .resistance = 0.5,
+    .response_ms = 0,
+    .damping_ratio = 1.0,
+  };
+}
 
 static const mln_test_validation_case options_cases[] = {
   {"undersized", options_undersized, MLN_STATUS_INVALID_ARGUMENT,
@@ -553,6 +617,10 @@ static const mln_test_validation_case options_cases[] = {
   {"bounds animation with end handler",
    options_bounds_animation_with_end_handler, MLN_STATUS_INVALID_ARGUMENT,
    "does not support end_handler"},
+  {"negative elasticity overscroll", options_negative_elasticity_overscroll,
+   MLN_STATUS_INVALID_ARGUMENT, "max_overscroll must be finite"},
+  {"zero elasticity response", options_zero_elasticity_response,
+   MLN_STATUS_INVALID_ARGUMENT, "response_ms and damping_ratio must be positive"},
 };
 
 static void option_descriptors_reject_what_they_cannot_express(void) {

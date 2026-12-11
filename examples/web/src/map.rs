@@ -25,7 +25,7 @@ use mln_engine::camera::{
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
-    DragAction, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
+    DragAction, GestureCamera, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
 };
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
@@ -236,6 +236,9 @@ impl WebMap {
             .await
             .map_err(|error| not_supported(&error))?;
 
+        let mut lab = Lab::new();
+        lab.sync_camera_bounds(&map.snapshot().bounds);
+
         Ok(WebMap {
             gestures: GestureRecognizer::new(map),
             _context: context,
@@ -260,7 +263,7 @@ impl WebMap {
             phases: [0.0; PHASES],
             terrain: None,
             projection: None,
-            lab: Lab::new(),
+            lab,
             lab_effects: Vec::new(),
             last_lab_tick: None,
             wake_key,
@@ -369,7 +372,17 @@ impl WebMap {
         let Some(preset) = PitchLimitPreset::parse(preset) else {
             return;
         };
-        self.apply_pitch_limit(preset, animated);
+        let max_pitch = match preset {
+            PitchLimitPreset::Dynamic => PitchLimit::default_with_max(MAX_PITCH),
+            PitchLimitPreset::Fixed => PitchLimit::Fixed(MAX_PITCH),
+            PitchLimitPreset::Flat => PitchLimit::Fixed(0.0),
+        };
+        sent(self.gestures.camera_mut().set_bounds(&BoundOptions {
+            max_pitch: Some(max_pitch),
+            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
+            ..Default::default()
+        }));
+        self.lab.sync_camera_bounds(&self.gestures.camera().snapshot().bounds);
     }
 
     /// Sets the bearing limit preset (`"auto"`, `"free"`, or `"locked"`).
@@ -377,7 +390,30 @@ impl WebMap {
         let Some(preset) = BearingLimitPreset::parse(preset) else {
             return;
         };
-        self.apply_bearing_limit(preset, animated);
+        let bearing = match preset {
+            BearingLimitPreset::Auto => BearingLimit::DEFAULT,
+            BearingLimitPreset::Free => BearingLimit::Free,
+            BearingLimitPreset::Locked => BearingLimit::Locked { bearing: 0.0 },
+        };
+        sent(self.gestures.camera_mut().set_bounds(&BoundOptions {
+            bearing: Some(bearing),
+            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
+            ..Default::default()
+        }));
+        self.lab.sync_camera_bounds(&self.gestures.camera().snapshot().bounds);
+    }
+
+    /// Enables or disables interactive elastic rubber-band camera limits.
+    pub fn set_elastic_limits(&mut self, enabled: bool) {
+        let elasticity = if enabled {
+            mln_engine::camera::CameraElasticity::DEFAULT
+        } else {
+            mln_engine::camera::CameraElasticity::NONE
+        };
+        sent(
+            self.gestures.camera_mut().set_bounds(&BoundOptions { elasticity: Some(elasticity), ..Default::default() }),
+        );
+        self.lab.sync_camera_bounds(&self.gestures.camera().snapshot().bounds);
     }
 
     /// Lets drags and zooms on the globe turn the bearing with the planet,
@@ -385,15 +421,13 @@ impl WebMap {
     /// unconstrained bearing). Off, as the map starts, they use turntable mode
     /// with the default north-up-at-low-zoom bearing limit.
     pub fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        let bearing = if free_bearing { BearingLimitPreset::Free } else { BearingLimitPreset::Auto };
-        self.lab.set_globe_trackball(free_bearing);
-        self.lab.set_bearing_limit(bearing);
         let options = BoundOptions {
             globe_pan_mode: Some(if free_bearing { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
             bearing: Some(if free_bearing { BearingLimit::Free } else { BearingLimit::DEFAULT }),
             ..Default::default()
         };
         sent(self.gestures.camera_mut().set_bounds(&options));
+        self.lab.sync_camera_bounds(&self.gestures.camera().snapshot().bounds);
     }
 
     /// Jumps to another map's camera, for a comparison that this map
@@ -664,11 +698,23 @@ impl WebMap {
     /// browsers add to a trackpad pinch, pixels zoom 1/100 level each.
     pub fn wheel(&mut self, x: f64, y: f64, kind: u32, amount: f64, modifiers: u32, time: f64) -> bool {
         debug_assert!(kind == WHEEL_NOTCHES || kind == WHEEL_PIXELS, "wheel kind {kind}");
-        let (discrete, zoom) = match kind {
+        let (discrete, mut zoom) = match kind {
             WHEEL_NOTCHES => (true, -amount / 3.0),
             _ if modifiers & CTRL != 0 => (false, -amount / 100.0),
             _ => (false, -amount / 300.0),
         };
+        // Continuous scroll (trackpad two-finger scroll) receives OS momentum
+        // without a finger-lift event; clamp it to resting zoom limits so it
+        // does not stick in elastic overscroll. Trackpad pinch (`CTRL`) and
+        // touch pinch stay elastic.
+        if kind == WHEEL_PIXELS && modifiers & CTRL == 0 {
+            let range = GestureCamera::zoom_range(self.gestures.camera());
+            let current = self.gestures.camera().camera().zoom;
+            zoom = zoom.clamp((range.min - current).min(0.0), (range.max - current).max(0.0));
+            if zoom == 0.0 {
+                return true;
+            }
+        }
         let anchor = Some(ScreenCoordinate::new(x, y));
         let pan = ScreenCoordinate::default();
         self.gesture(Input::Delta { anchor, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 }, time)
@@ -810,7 +856,8 @@ impl WebMap {
     /// Applies one change (JSON-encoded `ControlValue`) to a control of the Camera popover.
     pub fn lab_set_camera_control(&mut self, id: &str, value_json: &str) {
         if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
-            self.run_lab_effects(Lab::camera_control_effects(id, value));
+            let effects = self.lab.set_camera_control(id, value, self.gestures.camera_mut());
+            self.run_lab_effects(effects);
         }
     }
 
@@ -1051,14 +1098,7 @@ impl WebMap {
                     self.set_projection(spec.clone());
                     self.lab_effects.push(WebLabHostEffect::Projection { projection: spec });
                 }
-                LabEffect::SetPitchLimit(preset) => {
-                    self.apply_pitch_limit(preset, true);
-                }
-                LabEffect::SetBearingLimit(preset) => {
-                    self.apply_bearing_limit(preset, true);
-                }
                 LabEffect::SetGlobeTrackball(trackball) => {
-                    self.apply_globe_trackball(trackball);
                     self.lab_effects.push(WebLabHostEffect::FreeBearing { on: trackball });
                 }
                 LabEffect::SetCenterAnchoredZoom(on) => {
@@ -1085,47 +1125,6 @@ impl WebMap {
                 }
             }
         }
-    }
-
-    fn apply_pitch_limit(&mut self, preset: PitchLimitPreset, animated: bool) {
-        let max_pitch = match preset {
-            PitchLimitPreset::Dynamic => PitchLimit::default_with_max(MAX_PITCH),
-            PitchLimitPreset::Fixed => PitchLimit::Fixed(MAX_PITCH),
-            PitchLimitPreset::Flat => PitchLimit::Fixed(0.0),
-        };
-        sent(self.gestures.camera_mut().set_bounds(&BoundOptions {
-            max_pitch: Some(max_pitch),
-            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
-            ..Default::default()
-        }));
-        self.lab.set_pitch_limit(preset);
-    }
-
-    fn apply_bearing_limit(&mut self, preset: BearingLimitPreset, animated: bool) {
-        let bearing = match preset {
-            BearingLimitPreset::Auto => BearingLimit::DEFAULT,
-            BearingLimitPreset::Free => BearingLimit::Free,
-            BearingLimitPreset::Locked => BearingLimit::Locked { bearing: 0.0 },
-        };
-        sent(self.gestures.camera_mut().set_bounds(&BoundOptions {
-            bearing: Some(bearing),
-            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
-            ..Default::default()
-        }));
-        self.lab.set_bearing_limit(preset);
-    }
-
-    fn apply_globe_trackball(&mut self, trackball: bool) {
-        let mut bounds = BoundOptions {
-            globe_pan_mode: Some(if trackball { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
-            ..Default::default()
-        };
-        if trackball {
-            bounds.bearing = Some(BearingLimit::Free);
-            self.lab.set_bearing_limit(BearingLimitPreset::Free);
-        }
-        sent(self.gestures.camera_mut().set_bounds(&bounds));
-        self.lab.set_globe_trackball(trackball);
     }
 
     /// Feeds one input to the gesture recognizer, and answers its events.

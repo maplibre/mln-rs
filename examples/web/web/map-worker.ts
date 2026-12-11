@@ -536,6 +536,7 @@ async function run({
   if (fixedLimits) {
     map.set_pitch_limit("fixed", false);
     map.set_bearing_limit("free", false);
+    map.set_elastic_limits(false);
     syncLab();
   }
   applyStyle(map, style, terrain);

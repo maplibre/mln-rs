@@ -126,14 +126,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
 
   const [, , , bearing, pitch] = state.camera;
   const [, , , , , roll, fov] = state.cameraFull;
-  const freeBearingActive =
-    lab?.camera.some(
-      (c) => c.id === "free-bearing" && c.type === "switch" && c.value,
-    ) ?? false;
   const anyCameraAdjusted =
-    Math.abs(roll) >= 0.05 ||
-    Math.abs(fov - DEFAULT_FOV) >= 0.05 ||
-    freeBearingActive;
+    Math.abs(roll) >= 0.05 || Math.abs(fov - DEFAULT_FOV) >= 0.05;
   const lodState = lab ? extractLodFromControls(lab.lod) : null;
   const anyLodActive =
     tools.tile_borders ||

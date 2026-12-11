@@ -595,7 +595,10 @@ impl Controls {
                 ui.add_space(2.0);
                 let mut v = current;
                 ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
-                let slider = egui::Slider::new(&mut v, *min..=*max).step_by(*step).show_value(false);
+                let slider = egui::Slider::new(&mut v, *min..=*max)
+                    .step_by(*step)
+                    .clamping(egui::SliderClamping::Edits)
+                    .show_value(false);
                 if ui.add(slider).changed() {
                     actions.push(scope.action(&control.id, ControlValue::Number(v)));
                 }
@@ -1193,17 +1196,19 @@ mod tests {
 
     use super::*;
 
-    fn run_frames(ctx: &egui::Context, controls: &mut Controls, shown: &Shown<'_>, count: usize) {
+    fn run_frames(ctx: &egui::Context, controls: &mut Controls, shown: &Shown<'_>, count: usize) -> Vec<Action> {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
             ..Default::default()
         };
+        let mut actions = Vec::new();
         for _ in 0..count {
             let mut output = ctx.run_ui(input.clone(), |ui| {
-                let _ = controls.show(ui.ctx(), shown);
+                actions.extend(controls.show(ui.ctx(), shown));
             });
             output.textures_delta.clear();
         }
+        actions
     }
 
     #[test]
@@ -1211,7 +1216,7 @@ mod tests {
         let styles = styles();
         let lab = Lab::new().snapshot();
         let attributions = vec!["<a href=\"https://openfreemap.org\">OpenFreeMap</a>".to_owned()];
-        let shown = Shown {
+        let mut shown = Shown {
             styles: &styles,
             style: &styles[0],
             dark: false,
@@ -1264,10 +1269,15 @@ mod tests {
         assert!(tools.width() <= 300.0, "tools popover width overflow: {tools:?}");
         assert!(tools.right() <= instruments.left(), "tools popover should sit left of instruments");
 
-        // The Camera popover replaces Tools beside the instrument column.
+        // The Camera popover replaces Tools beside the instrument column, and
+        // passive repaints with fractional live values must not emit camera actions.
         controls.tools_open = false;
         controls.camera_open = true;
-        run_frames(&ctx, &mut controls, &shown, 3);
+        shown.camera.pitch = 33.4;
+        shown.camera.bearing = 17.6;
+        let camera_actions = run_frames(&ctx, &mut controls, &shown, 3);
+        assert!(camera_actions.is_empty(), "passive Camera popover repaint must not emit actions");
+        shown.camera = LiveCamera::default();
         let camera = ctx.memory(|m| m.area_rect(Id::unique("camera_popover"))).expect("camera_popover rect");
         assert!(camera.width() <= 300.0, "camera popover width overflow: {camera:?}");
         assert!(camera.right() <= instruments.left(), "camera popover should sit left of instruments");

@@ -3,11 +3,12 @@
 
 use core::ffi::c_void;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ::mln_engine::camera::{
-    AnimationOptions, BearingLimit, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode,
-    ConstrainMode, FreeCameraOptions, GesturePhase, GlobePanMode, NorthOrientation, PitchLimit, TransitionEnd,
-    TransitionOutcome,
+    AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, Camera, CameraDelta, CameraElasticity, CameraOptions,
+    CameraUpdate, CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, GlobePanMode, NorthOrientation,
+    PitchLimit, TransitionEnd, TransitionOutcome,
 };
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
@@ -41,13 +42,14 @@ use crate::generated::types::{
     MLN_FREE_CAMERA_OPTION_POSITION, MLN_GLOBE_PAN_MODE_TRACKBALL, MLN_GLOBE_PAN_MODE_TURNTABLE,
     MLN_MAP_OPTION_BEARING_LIMIT, MLN_MAP_OPTION_BOUNDS, MLN_MAP_OPTION_BOUNDS_ANIMATION,
     MLN_MAP_OPTION_CAMERA_PROJECTION, MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE,
-    MLN_MAP_OPTION_FRUSTUM_OFFSET, MLN_MAP_OPTION_GLOBE_PAN_MODE, MLN_MAP_OPTION_LOD_ZOOM_SHIFT,
-    MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE, MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH,
-    MLN_MAP_OPTION_MIN_ZOOM, MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA,
-    MLN_MAP_OPTION_UNBOUNDED, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT,
-    MLN_NORTH_ORIENTATION_UP, MLN_PITCH_LIMIT_KIND_CURVE, MLN_PITCH_LIMIT_KIND_FIXED, mln_animation_options,
-    mln_bearing_limit, mln_bearing_limit_data, mln_bearing_limit_locked_below, mln_camera, mln_camera_delta,
-    mln_camera_fit_area, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
+    MLN_MAP_OPTION_ELASTICITY, MLN_MAP_OPTION_FRUSTUM_OFFSET, MLN_MAP_OPTION_GLOBE_PAN_MODE,
+    MLN_MAP_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE, MLN_MAP_OPTION_MAX_PITCH,
+    MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH, MLN_MAP_OPTION_MIN_ZOOM, MLN_MAP_OPTION_NORTH_ORIENTATION,
+    MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_UNBOUNDED, MLN_NORTH_ORIENTATION_DOWN,
+    MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PITCH_LIMIT_KIND_CURVE,
+    MLN_PITCH_LIMIT_KIND_FIXED, mln_animation_options, mln_axis_elasticity, mln_bearing_limit, mln_bearing_limit_data,
+    mln_bearing_limit_locked_below, mln_camera, mln_camera_delta, mln_camera_elasticity, mln_camera_fit_area,
+    mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
     mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic,
     mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_pitch_limit,
     mln_pitch_limit_curve, mln_pitch_limit_data, mln_status, mln_unit_bezier,
@@ -507,6 +509,61 @@ pub(crate) fn from_globe_pan_mode(mode: GlobePanMode) -> u32 {
     }
 }
 
+fn axis_elasticity(axis: mln_axis_elasticity, name: &str) -> Result<AxisElasticity, Error> {
+    if !axis.max_overscroll.is_finite() || axis.max_overscroll < 0.0 {
+        return Err(Error::invalid_argument(format!("{name}.max_overscroll must be finite and non-negative")));
+    }
+    if !axis.resistance.is_finite() || axis.resistance < 0.0 || axis.resistance > 1.0 {
+        return Err(Error::invalid_argument(format!("{name}.resistance must be finite and in [0, 1]")));
+    }
+    if !axis.damping_ratio.is_finite() || axis.damping_ratio < 0.0 {
+        return Err(Error::invalid_argument(format!("{name}.damping_ratio must be finite and non-negative")));
+    }
+    if axis.max_overscroll > 0.0 {
+        if axis.resistance == 0.0 {
+            return Err(Error::invalid_argument(format!(
+                "{name}.resistance must be positive when max_overscroll is positive"
+            )));
+        }
+        if axis.response_ms == 0 || axis.damping_ratio == 0.0 {
+            return Err(Error::invalid_argument(format!(
+                "{name} response_ms and damping_ratio must be positive when max_overscroll is positive"
+            )));
+        }
+    }
+    Ok(AxisElasticity {
+        max_overscroll: axis.max_overscroll,
+        resistance: axis.resistance,
+        response: Duration::from_millis(axis.response_ms),
+        damping_ratio: axis.damping_ratio,
+    })
+}
+
+pub(crate) fn camera_elasticity(elasticity: mln_camera_elasticity) -> Result<CameraElasticity, Error> {
+    Ok(CameraElasticity {
+        zoom: axis_elasticity(elasticity.zoom, "elasticity.zoom")?,
+        pitch: axis_elasticity(elasticity.pitch, "elasticity.pitch")?,
+        bearing: axis_elasticity(elasticity.bearing, "elasticity.bearing")?,
+    })
+}
+
+fn from_axis_elasticity(axis: AxisElasticity) -> mln_axis_elasticity {
+    mln_axis_elasticity {
+        max_overscroll: axis.max_overscroll,
+        resistance: axis.resistance,
+        response_ms: u64::try_from(axis.response.as_millis()).unwrap_or(u64::MAX),
+        damping_ratio: axis.damping_ratio,
+    }
+}
+
+pub(crate) fn from_camera_elasticity(elasticity: CameraElasticity) -> mln_camera_elasticity {
+    mln_camera_elasticity {
+        zoom: from_axis_elasticity(elasticity.zoom),
+        pitch: from_axis_elasticity(elasticity.pitch),
+        bearing: from_axis_elasticity(elasticity.bearing),
+    }
+}
+
 /// The limits on the camera of a caller's map options.
 ///
 /// # Safety
@@ -515,7 +572,18 @@ pub(crate) fn from_globe_pan_mode(mode: GlobePanMode) -> u32 {
 pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_options) -> Result<BoundOptions, Error> {
     // SAFETY: the caller's contract; each member is read only when its bit is
     // set.
-    let (bounds, constrain_mode, min_zoom, max_zoom, min_pitch, max_pitch, bearing, globe_pan_mode, animation) = unsafe {
+    let (
+        bounds,
+        constrain_mode,
+        min_zoom,
+        max_zoom,
+        min_pitch,
+        max_pitch,
+        bearing,
+        globe_pan_mode,
+        elasticity,
+        animation,
+    ) = unsafe {
         (
             fields.read(MLN_MAP_OPTION_BOUNDS, &raw const (*options).bounds),
             fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
@@ -525,6 +593,7 @@ pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_optio
             fields.read(MLN_MAP_OPTION_MAX_PITCH, &raw const (*options).max_pitch),
             fields.read(MLN_MAP_OPTION_BEARING_LIMIT, &raw const (*options).bearing_limit),
             fields.read(MLN_MAP_OPTION_GLOBE_PAN_MODE, &raw const (*options).globe_pan_mode),
+            fields.read(MLN_MAP_OPTION_ELASTICITY, &raw const (*options).elasticity),
             fields.read(MLN_MAP_OPTION_BOUNDS_ANIMATION, &raw const (*options).bounds_animation),
         )
     };
@@ -554,6 +623,7 @@ pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_optio
     }
     let max_pitch = max_pitch.map(pitch_limit).transpose()?;
     let bearing = bearing.map(bearing_limit).transpose()?;
+    let elasticity = elasticity.map(camera_elasticity).transpose()?;
     let animation = animation
         .as_ref()
         .map(|anim| {
@@ -582,6 +652,7 @@ pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_optio
         min_pitch,
         bearing,
         globe_pan_mode,
+        elasticity,
         animation,
     })
 }

@@ -42,7 +42,9 @@ use mln_engine::camera::{
 };
 use mln_engine::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind};
+use mln_engine::gestures::{
+    DragAction, GestureCamera, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
+};
 use mln_engine::map::MapEvent;
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::resources::CacheDatabaseOperation;
@@ -53,8 +55,7 @@ use mln_engine::target::{DemandMode, Device, FrameDisposition};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, RenderMode};
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
 use mln_example_common::lab::{
-    BearingLimitPreset, Lab, LabEffect, LabSnapshot, LiveCamera, PitchLimitPreset, QueryHit, TapEvent,
-    gesture_options_for_follow,
+    Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
 };
 use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -231,10 +232,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
 
     let initial_probe = args.probe.clone();
     let mut lab = Lab::new();
-    if settings.free_bearing {
-        lab.set_bearing_limit(BearingLimitPreset::Free);
-        lab.set_globe_trackball(true);
-    }
+    lab.sync_camera_bounds(&map.snapshot().bounds);
     let mut controls = Controls::default();
     if initial_probe.is_some() {
         controls.open_lab();
@@ -259,7 +257,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         style_loaded: false,
         idle: false,
         gestures: GestureRecognizer::new(map),
-        max_pitch: settings.max_pitch,
         gestures_animating: false,
         gestures_deadline: None,
         center_anchored_zoom: false,
@@ -408,7 +405,6 @@ struct View {
     /// The map has become idle since the view opened.
     idle: bool,
     gestures: GestureRecognizer<Map>,
-    max_pitch: f64,
     /// The recognizer eases a scroll, and wants frames.
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
@@ -589,44 +585,7 @@ impl View {
                     let projection = self.projection;
                     log_edit_failure(projection.apply(self.map_mut()));
                 }
-                LabEffect::SetPitchLimit(preset) => {
-                    let max_pitch = match preset {
-                        PitchLimitPreset::Dynamic => PitchLimit::default_with_max(self.max_pitch),
-                        PitchLimitPreset::Fixed => PitchLimit::Fixed(self.max_pitch),
-                        PitchLimitPreset::Flat => PitchLimit::Fixed(0.0),
-                    };
-                    log_failure(self.map_mut().set_bounds(&BoundOptions {
-                        max_pitch: Some(max_pitch),
-                        animation: Some(AnimationOptions::new(Duration::from_millis(400))),
-                        ..Default::default()
-                    }));
-                    self.lab.set_pitch_limit(preset);
-                }
-                LabEffect::SetBearingLimit(preset) => {
-                    let bearing = match preset {
-                        BearingLimitPreset::Auto => BearingLimit::DEFAULT,
-                        BearingLimitPreset::Free => BearingLimit::Free,
-                        BearingLimitPreset::Locked => BearingLimit::Locked { bearing: 0.0 },
-                    };
-                    log_failure(self.map_mut().set_bounds(&BoundOptions {
-                        bearing: Some(bearing),
-                        animation: Some(AnimationOptions::new(Duration::from_millis(400))),
-                        ..Default::default()
-                    }));
-                    self.lab.set_bearing_limit(preset);
-                }
-                LabEffect::SetGlobeTrackball(trackball) => {
-                    let mut bounds = BoundOptions {
-                        globe_pan_mode: Some(if trackball { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
-                        ..Default::default()
-                    };
-                    if trackball {
-                        bounds.bearing = Some(BearingLimit::Free);
-                        self.lab.set_bearing_limit(BearingLimitPreset::Free);
-                    }
-                    log_failure(self.map_mut().set_bounds(&bounds));
-                    self.lab.set_globe_trackball(trackball);
-                }
+                LabEffect::SetGlobeTrackball(_) => {}
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
                     let _ = self.gestures.set_options(gesture_options_for_follow(on));
@@ -861,11 +820,34 @@ impl View {
     /// Applies one message from the window.
     fn handle(&mut self, message: Message) {
         // A benchmark's camera follows its path, and it has no controls.
-        if self.benchmark.is_some() && matches!(message, Message::Input { .. } | Message::Key { .. } | Message::Ui(_)) {
+        if self.benchmark.is_some()
+            && matches!(message, Message::Input { .. } | Message::Wheel { .. } | Message::Key { .. } | Message::Ui(_))
+        {
             return;
         }
         match message {
             Message::Input { input, at } => self.gesture(input, at),
+            Message::Wheel { anchor, discrete, mut zoom, at } => {
+                if !discrete {
+                    let range = self.gestures.camera().zoom_range();
+                    let current = self.gestures.camera().camera().zoom;
+                    zoom = zoom.clamp((range.min - current).min(0.0), (range.max - current).max(0.0));
+                    if zoom == 0.0 {
+                        return;
+                    }
+                }
+                self.gesture(
+                    Input::Delta {
+                        anchor: Some(anchor),
+                        discrete,
+                        pan: ScreenCoordinate::default(),
+                        zoom,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    },
+                    at,
+                );
+            }
             Message::Key { code, pressed, repeat, modifiers, at } => self.on_key(code, pressed, repeat, modifiers, at),
             Message::Ui(input) => match &mut self.ui_input {
                 Some(pending) => pending.append(input),
@@ -1135,7 +1117,7 @@ impl View {
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetCameraControl { id, value } => {
-                let effects = Lab::camera_control_effects(&id, value);
+                let effects = self.lab.set_camera_control(&id, value, self.gestures.camera_mut());
                 self.run_lab_effects(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }

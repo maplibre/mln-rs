@@ -14,7 +14,7 @@ use mln_engine::Map;
 use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_engine::gestures::{GestureAnchor, GestureOptions};
-use mln_engine::map::CameraChange;
+use mln_engine::map::{CameraBounds, CameraChange};
 use mln_style::error::Error;
 use mln_style::geo::LatLngBounds;
 use mln_style::image::StyleImage;
@@ -41,11 +41,8 @@ pub enum LabEffect {
     FitBounds { bounds: LatLngBounds, padding: EdgeInsets, mode: CameraUpdateMode, duration_ms: Option<u64> },
     /// Override the map projection (`None` reverts to the style's own).
     SetProjection(Option<String>),
-    /// Switch the demo's pitch limit preset.
-    SetPitchLimit(PitchLimitPreset),
-    /// Switch the demo's bearing limit preset.
-    SetBearingLimit(BearingLimitPreset),
-    /// Toggle globe trackball panning (`false` = turntable, `true` = trackball).
+    /// Emitted when globe trackball panning toggles (`false` = turntable, `true` = trackball)
+    /// so hosts that mirror free-bearing state externally can stay in sync.
     SetGlobeTrackball(bool),
     /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
     SetCenterAnchoredZoom(bool),
@@ -191,6 +188,7 @@ pub struct Lab {
     active: Option<usize>,
     tools: ToolState,
     lod: lod::LodState,
+    camera: camera::CameraPanelState,
     host: HostState,
     popup: Option<MapPopup>,
     last_tap: Option<TapEvent>,
@@ -217,6 +215,7 @@ impl Lab {
             active: None,
             tools: ToolState::default(),
             lod: lod::LodState::default(),
+            camera: camera::CameraPanelState::default(),
             host: HostState::default(),
             popup: None,
             last_tap: None,
@@ -250,26 +249,10 @@ impl Lab {
         self.active.and_then(|idx| self.probes.get(idx)).is_some_and(|p| p.needs_tick())
     }
 
-    /// Updates host-mirrored camera-limit state (`pitch_limit`).
-    pub fn set_pitch_limit(&mut self, pitch_limit: PitchLimitPreset) {
-        if self.host.pitch_limit != pitch_limit {
-            self.host.pitch_limit = pitch_limit;
-            self.revision += 1;
-        }
-    }
-
-    /// Updates host-mirrored camera-limit state (`bearing_limit`).
-    pub fn set_bearing_limit(&mut self, bearing_limit: BearingLimitPreset) {
-        if self.host.bearing_limit != bearing_limit {
-            self.host.bearing_limit = bearing_limit;
-            self.revision += 1;
-        }
-    }
-
-    /// Updates host-mirrored camera-limit state (`globe_trackball`).
-    pub fn set_globe_trackball(&mut self, globe_trackball: bool) {
-        if self.host.globe_trackball != globe_trackball {
-            self.host.globe_trackball = globe_trackball;
+    /// Synchronizes the Camera popover's limits and elasticity controls from
+    /// the map's live [`CameraBounds`].
+    pub fn sync_camera_bounds(&mut self, bounds: &CameraBounds) {
+        if self.camera.sync_bounds(bounds) {
             self.revision += 1;
         }
     }
@@ -328,7 +311,7 @@ impl Lab {
         LabSnapshot {
             showcases,
             active,
-            camera: camera::controls(&self.host),
+            camera: self.camera.controls(&self.host),
             lod: self.lod.controls(self.tools),
             tools: self.tools,
             popup: self.popup.clone(),
@@ -448,10 +431,13 @@ impl Lab {
         effects
     }
 
-    /// What the host does for a change to one of the snapshot's camera controls.
-    #[must_use]
-    pub fn camera_control_effects(id: &str, value: ControlValue) -> Vec<LabEffect> {
-        camera::on_control(id, value).into_iter().collect()
+    /// Applies a change to one of the snapshot's camera popover controls.
+    pub fn set_camera_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<LabEffect> {
+        let (changed, effects) = self.camera.on_control(id, value, map);
+        if changed {
+            self.revision += 1;
+        }
+        effects
     }
 
     /// Applies a change to one of the snapshot's level-of-detail controls.

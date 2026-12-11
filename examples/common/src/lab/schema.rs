@@ -99,9 +99,6 @@ impl BearingLimitPreset {
 /// user gestures and host toggles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HostState {
-    pub pitch_limit: PitchLimitPreset,
-    pub bearing_limit: BearingLimitPreset,
-    pub globe_trackball: bool,
     pub camera: LiveCamera,
 }
 

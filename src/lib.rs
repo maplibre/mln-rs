@@ -124,8 +124,9 @@ pub fn context(options: &ContextOptions) -> Result<Context, Error> {
 #[cfg(feature = "d3d12")]
 pub use mln_d3d12;
 pub use mln_engine::camera::{
-    BearingLimit, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraProjection, ClipDepthRange, FrameTransform,
-    GlobePanMode, LogicalExtent, NorthDirection, PitchLimit, Pole, TileOptions, ViewConverter, ViewportOptions,
+    AxisElasticity, BearingLimit, CameraElasticity, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraProjection,
+    ClipDepthRange, FrameTransform, GlobePanMode, LogicalExtent, NorthDirection, PitchLimit, Pole, Spring, TileOptions,
+    ViewConverter, ViewportOptions,
 };
 pub use mln_engine::map::MapSnapshot;
 pub use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};

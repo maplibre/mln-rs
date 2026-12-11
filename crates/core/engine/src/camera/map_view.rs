@@ -336,7 +336,7 @@ impl MapView {
             terrain_min_elevation: None,
             min_content_elevation: 0.0,
         };
-        Ok(TransformState::from_parts(params, CameraLimits::widest()))
+        Ok(TransformState::from_parts(params, &CameraLimits::widest()))
     }
 
     /// The view that this describes, to draw it or convert coordinates for
