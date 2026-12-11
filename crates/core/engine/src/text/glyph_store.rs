@@ -43,8 +43,8 @@
 // face holds its font file, and loads, waits for the engine and shapes as
 // the style's faces do.
 //
-// Text shapes in the store's language (`set_language`), with the forms each
-// font draws for it.
+// Text shapes and local glyphs rasterize in the store's language
+// (`set_language`), with the forms each font draws for it.
 //
 // Shaped text is kept across the tiles that shape it (`ShapeCache`): the
 // same label is shaped once, not once per tile, and non-system font faces are
@@ -152,6 +152,10 @@ struct Entry {
     /// Local glyphs and the glyphs of font files. PBF glyphs are in the
     /// ranges.
     glyphs: BTreeMap<GlyphID, Arc<Glyph>>,
+    /// The PBF glyph IDs in `glyphs` produced by [`LocalGlyphs::rasterizer`],
+    /// invalidated when the store's language changes without dropping
+    /// fallback-face or device-font glyphs.
+    rasterized: BTreeSet<GlyphID>,
     /// The PBF glyph IDs that no local font has, of the faces that loaded.
     no_local: BTreeSet<GlyphID>,
     /// The local glyphs in `glyphs` drawn because a source before theirs
@@ -630,14 +634,16 @@ impl GlyphStore {
 
         let mut sdf_scratch = SdfScratch::default();
         let mut fallback_missed = false;
+        let language = self.language.as_deref();
         for (font_stack, items) in by_stack {
             let ids: Vec<GlyphID> = items.iter().map(|item| item.id).collect();
-            let rasterized = rasterizer.rasterize_glyphs(font_stack, &ids);
+            let rasterized = rasterizer.rasterize_glyphs(font_stack, &ids, language);
             let entry = self.entries.entry(font_stack.clone()).or_default();
             for (item, maybe_glyph) in items.into_iter().zip(rasterized) {
                 if let Some(glyph) = maybe_glyph {
                     let sdf = to_sdf_with(glyph, &mut sdf_scratch);
                     entry.glyphs.insert(item.id, Arc::new(Glyph { id: item.id, ..sdf }));
+                    entry.rasterized.insert(item.id);
                     if item.had_failed {
                         entry.stand_ins.insert(item.id);
                     } else {
@@ -793,6 +799,7 @@ impl GlyphStore {
         let entry = self.entries.entry(font_stack.clone()).or_default();
         if let Some(glyph) = glyph {
             entry.glyphs.insert(glyph_id, Arc::new(Glyph { id: glyph_id, ..glyph }));
+            entry.rasterized.remove(&glyph_id);
             Source::Has { failed }
         } else {
             // A face that failed may have the glyph: a later wait requests
@@ -1185,6 +1192,7 @@ impl GlyphStore {
                     if let Some(entry) = self.entries.get_mut(font_stack) {
                         for glyph_id in std::mem::take(&mut entry.stand_ins) {
                             entry.glyphs.remove(&glyph_id);
+                            entry.rasterized.remove(&glyph_id);
                         }
                     }
                 }
@@ -1201,6 +1209,7 @@ impl GlyphStore {
                         self.recovered.insert((stack.clone(), range));
                         for glyph_id in std::mem::take(&mut entry.stand_ins) {
                             entry.glyphs.remove(&glyph_id);
+                            entry.rasterized.remove(&glyph_id);
                         }
                         if stack != font_stack {
                             entry.ranges.insert(range, RangeState::Loaded(None));
@@ -1235,14 +1244,24 @@ impl GlyphStore {
             .unwrap_or_else(|| Arc::new(Glyph::default()))
     }
 
-    /// Shapes text from font files in `language`, a BCP 47 tag, from now on:
-    /// `None` for the fonts' default forms.
+    /// Shapes text from font files and rasterizes local glyphs in `language`,
+    /// a BCP 47 tag, from now on: `None` for the fonts' default forms.
     pub(crate) fn set_language(&mut self, language: Option<&str>) {
         if self.language.as_deref() != language {
             self.language = language.map(Box::from);
             self.revision += 1;
             self.shaping_revision += 1;
             self.shape_cache.clear(self.shaping_revision);
+            let has_rasterizer = self.local.rasterizer.is_some();
+            for entry in self.entries.values_mut() {
+                for glyph_id in std::mem::take(&mut entry.rasterized) {
+                    entry.glyphs.remove(&glyph_id);
+                    entry.stand_ins.remove(&glyph_id);
+                }
+                if has_rasterizer {
+                    entry.no_local.clear();
+                }
+            }
         }
     }
 
