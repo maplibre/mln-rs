@@ -176,6 +176,33 @@ fn every_declared_uniform_block_has_a_buffer() {
     }
 }
 
+/// The bytes of uniform block arrays, over all of a vertex stage's blocks,
+/// past which Qualcomm's drivers for Adreno 3xx GPUs drop its draws without
+/// an error: 480 `vec4`.
+const ADRENO_3XX_VERTEX_WINDOW_BYTES: usize = 7680;
+
+#[test]
+fn every_vertex_stage_reads_windows_that_adreno_3xx_draws_with() {
+    for alignment in [1, ALIGNMENT] {
+        for (program, source) in programs() {
+            for variant in variants(program) {
+                let [vertex, _] = stages(source, &variant.key, alignment, true);
+                let windows: usize = declared_blocks(&vertex)
+                    .iter()
+                    .filter_map(|block| uniform_block(variant.key.program(), block, alignment, true))
+                    .filter(|info| info.elements.is_some_and(|(_, elements)| elements.is_window()))
+                    .map(|info| info.size)
+                    .sum();
+                assert!(
+                    windows <= ADRENO_3XX_VERTEX_WINDOW_BYTES,
+                    "{}: vertex stage's windows hold {windows} bytes (alignment={alignment})",
+                    variant.what
+                );
+            }
+        }
+    }
+}
+
 /// SwiftShader, which Chrome's WebGL falls back to without a GPU, misreads a
 /// fragment shader whose blocks shared with the vertex shader don't come
 /// first, in the vertex shader's order (maplibre/maplibre-native#4625).

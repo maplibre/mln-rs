@@ -14,10 +14,13 @@ use mln_gfx::shaders::source::GlslEsSource;
 use super::declarations::{self, Stage};
 use super::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
 
-/// The bytes of a uniform block that holds a window of a storage buffer's
-/// elements: the most that OpenGL ES 3.0 and WebGL2 let every context's
-/// blocks hold (`GL_MAX_UNIFORM_BLOCK_SIZE`).
-const WINDOW_SIZE: usize = 16384;
+/// The most bytes of a uniform block that holds a window of a storage
+/// buffer's elements. A vertex stage reads up to three windows, and
+/// Qualcomm's drivers for Adreno 3xx GPUs drop a draw, without an error,
+/// whose vertex stage places its vertices from more than 7,680 bytes of
+/// uniform block arrays that it indexes by a uniform: three windows stay
+/// under that.
+const WINDOW_SIZE: usize = 2048;
 
 /// How a uniform block holds a window of a storage buffer's elements, which
 /// the GL buffer holds `stride` bytes apart: `len` of them, from an element
@@ -75,7 +78,7 @@ impl ElementArray {
         Ok(ElementArray { stride, len: 1, step: 1 })
     }
 
-    /// Packed 16 KiB windows when `packed` is true (WebGL2), or one element
+    /// Packed windows when `packed` is true (WebGL2), or one element
     /// per uniform block when false (native OpenGL / OpenGL ES, where
     /// per-draw `glBindBufferRange` is cheap and dynamic UBO array indexing
     /// inhibits shader constant-register promotion).
