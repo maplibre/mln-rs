@@ -155,7 +155,7 @@ pub fn terrain_heights(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         Dem::new(custom, 1.5, 16, terrarium),
         Dem::flat(),
     ];
-    let shader = gpu.create_shader(&ShaderKey::new(&programs::TERRAIN_PROBE, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&programs::TERRAIN_PROBE))?;
     // A tile's own DEM, a quadrant of it, and a sub-rect of an ancestor's.
     let coords =
         [DemCoords::OWN, DemCoords { scale: 0.5, offset: [0.5, 0.0] }, DemCoords { scale: 0.25, offset: [0.25, 0.75] }];

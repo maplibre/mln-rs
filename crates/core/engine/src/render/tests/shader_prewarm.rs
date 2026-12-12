@@ -36,7 +36,7 @@ fn made_unprepared(calls: &[ShaderCall]) -> Vec<String> {
         if let ShaderCall::Create(key) = call
             && !calls[..at].contains(&ShaderCall::Prepare(key.clone()))
         {
-            unprepared.push(format!("{} {:?}", key.program().name, key.defines()));
+            unprepared.push(format!("{} {:?}", key.program().name, key.define_values()));
         }
     }
     unprepared
@@ -71,13 +71,15 @@ fn the_prepared_shaders_are_those_the_frames_draw() {
                     _ => None,
                 })
                 .collect();
-            keys.sort_by_key(|key| key.defines().to_vec());
+            keys.sort_by(|a, b| a.define_values().cmp(&b.define_values()));
             keys.dedup();
             keys
         };
-        let layers: Vec<&str> = keys(true)
+        let layers: Vec<String> = keys(true)
             .iter()
-            .filter_map(|key| key.defines().iter().find_map(|define| define.strip_prefix("LAYER_")))
+            .filter_map(|key| {
+                key.define_values().into_iter().find_map(|(name, _)| name.strip_prefix("LAYER_").map(str::to_owned))
+            })
             .collect();
         assert_eq!(layers, expected, "zoom {zoom}: the layers whose shaders were prepared");
         assert_eq!(keys(true), keys(false), "zoom {zoom}: the shaders prepared and those drawn");

@@ -549,6 +549,12 @@ impl Program {
         self.defines.iter().take(Define::CAPACITY).position(|&define| define == name)
     }
 
+    /// The index of the property `name` in [`properties`](Program::properties).
+    #[must_use]
+    pub fn property_index(&self, name: &str) -> Option<usize> {
+        self.properties.iter().take(PropertySet::CAPACITY).position(|property| property.name == name)
+    }
+
     /// The defines of the variants that read some of its buffers,
     /// attributes or textures only where a draw adds the define
     /// ([`Variants::Defined`]), and those its sources test
@@ -669,7 +675,7 @@ impl Program {
                 let uniforms: Vec<String> = self
                     .properties
                     .iter()
-                    .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
+                    .map(|property| format!("!defined({UNIFORM_DEFINE_PREFIX}{})", property.name))
                     .collect();
                 Some(format!("#if {}", uniforms.join(" || ")))
             }
@@ -682,7 +688,8 @@ impl Program {
     /// property, `!defined(HAS_UNIFORM_u_<name>)`.
     #[must_use]
     pub fn attribute_condition(&self, attribute: &Attribute) -> Option<String> {
-        let property = self.is_property(attribute).then(|| format!("#if !defined(HAS_UNIFORM_u_{})", attribute.name));
+        let property =
+            self.is_property(attribute).then(|| format!("#if !defined({UNIFORM_DEFINE_PREFIX}{})", attribute.name));
         match (self.variant_condition(attribute.variants), property) {
             (None, None) => None,
             (Some(condition), None) | (None, Some(condition)) => Some(condition),
@@ -702,10 +709,9 @@ impl Program {
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
-        let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
-        let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
-        ShaderKey::new(self, uniforms.chain(globe).chain(terrain))
+        let names: Vec<&str> = uniforms.into_iter().map(|property| property.name).collect();
+        let uniforms = PropertySet::of(self, |property| names.contains(&property.name));
+        ShaderKey::variant(self, variant, uniforms)
     }
 }
 

@@ -497,7 +497,7 @@ pub(super) fn build_pipeline(
 /// The `#define` lines of `key`'s defines.
 pub(super) fn defines(key: &ShaderKey) -> String {
     let mut defines = String::new();
-    for (name, value) in key.define_values() {
+    for (name, value) in &key.define_values() {
         let _ = writeln!(defines, "#define {name} {value}");
     }
     defines

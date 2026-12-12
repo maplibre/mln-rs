@@ -288,7 +288,7 @@ pub(super) fn compile_shader(device: &ProtocolObject<dyn MTLDevice>, key: &Shade
             &text,
             source.vertex_main_function,
             source.fragment_main_function,
-            key.define_values(),
+            key.define_values().iter().map(|(name, value)| (&**name, &**value)),
             source.fast_math,
         )
     })

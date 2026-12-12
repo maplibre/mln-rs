@@ -451,7 +451,7 @@ impl ExtrusionShaders {
     fn keys(self, res: &mut Resources<'_>, uniforms: Uniforms) -> (ShaderKey, ShaderKey) {
         let uniforms = PaintRead { has_pattern: self.has_pattern, pitched: self.pitched }.uniforms(uniforms);
         let (roofs, walls) = extrusion_programs(self.has_pattern, self.walls);
-        let mut key = |program: &'static Program, wall_occlusion: bool| {
+        let key = |program: &'static Program, wall_occlusion: bool| {
             let mut key = res.shader_key(program, uniforms, self.projection);
             if self.pitched {
                 key = key.with_define(programs::PITCHED_ROOFS);

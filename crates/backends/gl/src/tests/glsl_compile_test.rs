@@ -124,7 +124,8 @@ const ALIGNMENT: usize = 256;
 /// The vertex and fragment stages of `source` for `key`'s program, as GL ES
 /// for a context that binds uniform blocks at multiples of `alignment`.
 fn stages(source: &GlslEsSource, key: &ShaderKey, alignment: usize, packed: bool) -> [String; 2] {
-    let defines: String = key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
+    let defines: String =
+        key.define_values().iter().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
     let header = ["#version 300 es\n", &defines].concat();
     [Stage::Vertex, Stage::Fragment].map(|stage| {
         compose(source, key.program(), stage, &header, alignment, packed)

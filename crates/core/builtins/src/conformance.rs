@@ -242,11 +242,11 @@ pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
 ///
 /// Where a check doesn't hold.
 pub fn prepared_shaders(gpu: &mut impl Gpu) -> Result<(), GpuError> {
-    if let Some(job) = gpu.prepare_shader(&ShaderKey::new(&CLIPPING_MASK, [])) {
+    if let Some(job) = gpu.prepare_shader(&ShaderKey::new(&CLIPPING_MASK)) {
         assert!(gpu.prepares_shaders(), "prepare_shader returned a job while prepares_shaders is false");
         std::thread::spawn(job).join().map_err(|_| GpuError::Invalid("the mask's job panicked".to_owned()))?;
     }
-    drop(gpu.prepare_shader(&ShaderKey::new(&BACKGROUND, [])));
+    drop(gpu.prepare_shader(&ShaderKey::new(&BACKGROUND)));
     draw_clipped_with(gpu, Prepare::Pipelines).map(drop)
 }
 
@@ -416,7 +416,7 @@ fn clipped_frame_with(gpu: &mut impl Gpu, prepare: Prepare) -> Result<ClippedFra
     };
     let (quad, indices) = quad(gpu)?;
 
-    let mask_shader = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK, []))?;
+    let mask_shader = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK))?;
     let mask_layouts = [position_layout(&CLIPPING_MASK)];
     let mask_pipeline = pipeline(
         gpu,
@@ -449,7 +449,7 @@ fn clipped_frame_with(gpu: &mut impl Gpu, prepare: Prepare) -> Result<ClippedFra
         index_buffer: indices,
     })?;
 
-    let background_shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
+    let background_shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND))?;
     let background_layouts = [position_layout(&BACKGROUND)];
     let background_pipeline = pipeline(
         gpu,
