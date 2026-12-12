@@ -44,7 +44,9 @@ extern "C" {
 /**
  * A handle to a JavaScript object in this module instance's object table.
  *
- * `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
+ * `0` names no object. Create handles with `mlnWebObjectInsert(value)`, which
+ * returns `0` when the table is full. A released handle names no object, and
+ * its value is never issued again.
  *
  * Lifetimes:
  * Valid only in the instance that created it. Functions that take a handle
