@@ -108,7 +108,7 @@ fn variants(program: &'static Program) -> Vec<Variant> {
         for define in program.variant_defines() {
             variants.push(Variant {
                 what: format!("{} ({variant:?}, {define})", program.name),
-                key: program.variant_key(&[], variant).with_define(define),
+                key: program.variant_key(&[], variant).with_define(program.define(define)),
                 uniforms: false,
                 flat: !variant.stands() && stands(program),
             });

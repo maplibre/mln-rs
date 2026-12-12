@@ -31,6 +31,7 @@ pub static HEATMAP: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: HEATMAP_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE.wgsl(&wgsl::HEATMAP).msl(&msl::HEATMAP).glsl(&glsl::HEATMAP).glsl_es(&glsl::HEATMAP_ES),
 };
 
@@ -47,6 +48,7 @@ pub static HEATMAP_GRID: Program = Program {
     instance_attributes: HEATMAP_ATTRIBUTES,
     textures: &[],
     properties: HEATMAP_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_GRID)
         .msl(&msl::HEATMAP_GRID)
@@ -64,6 +66,7 @@ pub static HEATMAP_TEXTURE: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE, ProgramTexture::new("color_ramp", Stages::Fragment)],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_TEXTURE)
         .msl(&msl::HEATMAP_TEXTURE)

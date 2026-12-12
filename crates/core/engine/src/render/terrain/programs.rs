@@ -50,6 +50,7 @@ pub static TERRAIN: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, ProgramTexture::new("drape", Stages::Fragment), GROUND_DEM],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE.wgsl(&wgsl::TERRAIN).msl(&msl::TERRAIN).glsl(&glsl::TERRAIN).glsl_es(&glsl::TERRAIN_ES),
 };
 
@@ -66,6 +67,7 @@ pub static TERRAIN_DEPTH: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, ProgramTexture::UNUSED, GROUND_DEM],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::TERRAIN_DEPTH)
         .msl(&msl::TERRAIN_DEPTH)

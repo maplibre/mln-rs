@@ -129,7 +129,7 @@ fn fill_key(
     projection: ProjectionVariant,
 ) -> ShaderKey {
     let key = res.shader_key(program, uniforms, projection);
-    if shader_tile_clip(res.caps(), projection) { key.with_define("TILE_CLIP") } else { key }
+    if shader_tile_clip(res.caps(), projection) { key.with_define(programs::TILE_CLIP) } else { key }
 }
 
 /// The key of the outlines' shader of `program`, as [`fill_key`] makes the
@@ -834,7 +834,7 @@ impl Layer for RenderFillLayer {
                 let Some(draw) = draw else {
                     continue;
                 };
-                draw.mesh.set_shader_define(&mut cx.res, "TILE_CLIP", draw_tile_clip);
+                draw.mesh.set_shader_define(&mut cx.res, programs::TILE_CLIP, draw_tile_clip);
                 let Some((blocks, projection)) = uniforms.build(draw, outline, cx.frame, &cx.res) else {
                     continue;
                 };

@@ -718,6 +718,7 @@ pub fn create_program_static(desc: &ProgramDesc<'_>) -> Result<&'static Program>
         instance_attributes: leak_slice(leaked_inst_attrs),
         textures: leak_slice(leaked_textures),
         properties: leak_slice(leaked_props),
+        defines: &[],
         sources,
     })))
 }

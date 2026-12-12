@@ -36,6 +36,7 @@ pub static BACKGROUND: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::BACKGROUND)
         .msl(&msl::BACKGROUND)
@@ -53,6 +54,7 @@ pub static BACKGROUND_PATTERN: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::BACKGROUND_PATTERN)
         .msl(&msl::BACKGROUND_PATTERN)

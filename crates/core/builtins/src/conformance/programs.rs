@@ -19,6 +19,7 @@ pub static VERTEX_TEXEL: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::texels("image", Stages::Vertex)],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::VERTEX_TEXEL)
         .msl(&msl::VERTEX_TEXEL)
@@ -47,6 +48,7 @@ pub static TERRAIN_PROBE: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, ProgramTexture::UNUSED, GROUND_DEM],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::TERRAIN_PROBE)
         .msl(&msl::TERRAIN_PROBE)

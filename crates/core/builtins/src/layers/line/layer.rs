@@ -393,7 +393,7 @@ impl Layer for RenderLineLayer {
                 continue;
             };
             let res = &mut cx.res;
-            cached.mesh.set_shader_define(res, "TILE_CLIP", tile_clip);
+            cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, render_data.geometry(), buffer, binders.depends_on_feature_state());
@@ -528,7 +528,7 @@ fn line_key(
     projection: ProjectionVariant,
 ) -> ShaderKey {
     let key = res.shader_key(program, uniforms, projection);
-    if shader_tile_clip(res.caps(), projection) { key.with_define("TILE_CLIP") } else { key }
+    if shader_tile_clip(res.caps(), projection) { key.with_define(programs::TILE_CLIP) } else { key }
 }
 
 /// The tile ID, bucket data and binders used to build a line tile's uniforms.

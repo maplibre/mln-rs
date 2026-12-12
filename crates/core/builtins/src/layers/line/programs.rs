@@ -2,7 +2,9 @@
 
 use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float4, Short2, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
-use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
+use mln_gfx::shaders::program::{
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages,
+};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{
@@ -10,7 +12,11 @@ use super::ubo::{
     LinePatternTilePropsUBO, LineSDFDrawableUBO, LineSDFTilePropsUBO, LineTilePropsUnionUBO,
 };
 use super::{glsl, msl, wgsl};
+use crate::layers::TILE_CLIP_DEFINES;
 use crate::shaders::IMAGE;
+
+/// The define of the line programs' variants that clip to their tile.
+pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
 
 /// A vertex's position, doubled, with its round and up flags in the low
 /// bits.
@@ -87,6 +93,7 @@ pub static LINE: Program = Program {
         Property::new("offset"),
         Property::new("width"),
     ],
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE.wgsl(&wgsl::LINE).msl(&msl::LINE).glsl(&glsl::LINE).glsl_es(&glsl::LINE_ES),
 };
 
@@ -116,6 +123,7 @@ pub static LINE_GRADIENT: Program = Program {
         Property::new("offset"),
         Property::new("width"),
     ],
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::LINE_GRADIENT)
         .msl(&msl::LINE_GRADIENT)
@@ -152,6 +160,7 @@ pub static LINE_PATTERN: Program = Program {
         Property::new("pattern_from"),
         Property::new("pattern_to"),
     ],
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::LINE_PATTERN)
         .msl(&msl::LINE_PATTERN)
@@ -190,6 +199,7 @@ pub static LINE_SDF: Program = Program {
         Property::new("floorwidth"),
         Property::new("dasharray"),
     ],
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE.wgsl(&wgsl::LINE_SDF).msl(&msl::LINE_SDF).glsl(&glsl::LINE_SDF).glsl_es(&glsl::LINE_SDF_ES),
 };
 
@@ -223,6 +233,7 @@ pub static LINE_GRADIENT_SDF: Program = Program {
         Property::new("floorwidth"),
         Property::new("dasharray"),
     ],
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::LINE_GRADIENT_SDF)
         .msl(&msl::LINE_GRADIENT_SDF)

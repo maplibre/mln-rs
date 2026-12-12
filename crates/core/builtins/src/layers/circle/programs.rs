@@ -49,6 +49,7 @@ pub static CIRCLE: Program = Program {
     instance_attributes: &[],
     textures: CIRCLE_TEXTURES,
     properties: CIRCLE_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE.wgsl(&wgsl::CIRCLE).msl(&msl::CIRCLE).glsl(&glsl::CIRCLE).glsl_es(&glsl::CIRCLE_ES),
 };
 
@@ -65,6 +66,7 @@ pub static CIRCLE_GRID: Program = Program {
     instance_attributes: CIRCLE_ATTRIBUTES,
     textures: CIRCLE_TEXTURES,
     properties: CIRCLE_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::CIRCLE_GRID)
         .msl(&msl::CIRCLE_GRID)
