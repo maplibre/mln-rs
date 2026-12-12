@@ -1936,16 +1936,27 @@ fn dynamic_placement_continuous_fade_and_opacity_change() {
 
     let t0 = crate::tests::start_time();
     let fade_dur = Duration::from_millis(300);
-    // Load and place fader initially at t0 (blocker has ignore_placement = true).
+    // Load and place fader initially at t0 (blocker has ignore_placement = true),
+    // before the map fades, as a map that hasn't gone idle yet doesn't.
+    let mut first_placement_repaint = None;
     for step_ms in [0u64, 0, 400, 400] {
         let params = UpdateParameters {
             time_point: Some(t0 + Duration::from_millis(step_ms)),
             fade_duration: Some(fade_dur),
+            fades: false,
             ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
         };
-        renderer.frame(&Arc::new(params));
+        for event in renderer.frame(&Arc::new(params)) {
+            if let RendererEvent::RenderFrameFinished { placement_changed: true, repaint, .. } = event {
+                first_placement_repaint.get_or_insert(repaint);
+            }
+        }
         pool.run_all();
     }
+    // The first placement shows its item at once, but the item hasn't
+    // faded in, so it places again one fade later: the frame that commits
+    // it says so rather than leaving the map idle.
+    assert!(matches!(first_placement_repaint, Some(Repaint::At(_))), "{first_placement_repaint:?}");
     let version_placed = *probe.lock().versions.last().expect("placement version after initial placement");
     assert!(version_placed >= 1);
 

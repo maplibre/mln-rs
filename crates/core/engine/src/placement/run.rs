@@ -262,10 +262,15 @@ impl Placements {
             placed.changed = stale && due;
             if placed.changed {
                 let prev = self.controller.take_placement();
-                let mut placement = PlacementState::create(inputs, time, Some(prev));
+                let mut placement = PlacementState::create(inputs.clone(), time, Some(prev));
                 placement.record_tested(self.record_tested);
                 let placement = self.run(placement, buckets);
                 self.controller.set_placement(placement);
+                // A placement whose symbols haven't reached the end of their
+                // fade places again once due, so the frame says when.
+                if self.controller.is_stale(&inputs) {
+                    placed.repaint_at = self.controller.next_placement_at(&inputs, None);
+                }
             } else if stale {
                 placed.repaint_at = next_placement_at;
             }
