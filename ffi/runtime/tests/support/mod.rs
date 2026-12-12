@@ -366,24 +366,18 @@ impl Session {
         self.frame(mode, self.next_token.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Demands frames until `done` takes the result of one: the first in
-    /// `mode`, then one for each update of the map.
+    /// Demands frames until `done` takes the result of one: the first forced,
+    /// then one for each update of the map.
+    #[cfg(any(has_native_webgpu, has_vulkan, target_os = "linux", target_os = "android"))]
     #[track_caller]
-    pub(crate) fn frames_from<T>(&self, mut mode: DemandMode, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
+    pub(crate) fn frames_until<T>(&self, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
+        let mut mode = DemandMode::Force;
         loop {
             if let Some(value) = done(self.next_frame(mode)) {
                 return value;
             }
             mode = DemandMode::WaitForUpdate;
         }
-    }
-
-    /// [`frames_from`](Self::frames_from), starting with a frame drawn even
-    /// if nothing changed: for a map whose last frame may have shown
-    /// everything already.
-    #[track_caller]
-    pub(crate) fn frames_until<T>(&self, done: impl FnMut(FrameResult) -> Option<T>) -> T {
-        self.frames_from(DemandMode::Force, done)
     }
 }
 

@@ -59,7 +59,10 @@ fn render_and_acquire(session: &Session, token: u64) -> AcquiredFrame {
 /// and acquires it.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
-    assert_eq!(FrameDisposition::Rendered, session.settle().disposition);
+    let result = session.frames_until(|result| {
+        (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
+    });
+    assert_eq!(FrameDisposition::Rendered, result.disposition);
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
