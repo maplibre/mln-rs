@@ -102,7 +102,7 @@ pub fn projection_variants(program: &Program) -> &'static [ProjectionVariant] {
 mod tests {
     use std::collections::BTreeSet;
 
-    use mln_gfx::shaders::program::{BufferKind, TERRAIN_DEFINE};
+    use mln_gfx::shaders::program::{BufferKind, ENGINE_DEFINES, TERRAIN_DEFINE, UNIFORM_DEFINE_PREFIX};
 
     use super::*;
 
@@ -244,12 +244,23 @@ mod tests {
                 );
 
                 let uniform_defines: BTreeSet<String> =
-                    defines.iter().filter(|d| d.starts_with("HAS_UNIFORM_u_")).cloned().collect();
+                    defines.iter().filter(|d| d.starts_with(UNIFORM_DEFINE_PREFIX)).cloned().collect();
                 assert_eq!(
                     uniform_defines, declared_properties,
                     "{} ({backend}): HAS_UNIFORM_u_* defines do not match declared properties",
                     program.name
                 );
+
+                for define in defines {
+                    if define.starts_with(UNIFORM_DEFINE_PREFIX) || ENGINE_DEFINES.contains(&define.as_str()) {
+                        continue;
+                    }
+                    assert!(
+                        program.defines.contains(&define.as_str()),
+                        "{} ({backend}): shader tests undeclared define {define}",
+                        program.name
+                    );
+                }
 
                 for variant_define in program.variant_defines() {
                     assert!(

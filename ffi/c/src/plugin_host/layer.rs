@@ -38,6 +38,7 @@ use mln_style::error::{Error as StyleError, ErrorKind};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 
 use crate::error::Error;
+use crate::generated::types::MLN_STATUS_UNSUPPORTED;
 use crate::log_target;
 use crate::plugin_host::context::{HostBuildCx, HostEvaluateCx, HostPrepareCx, HostTileCx, HostUpdateCx};
 use crate::plugin_host::query::{HostFrameQueryCx, HostHitCx};
@@ -178,6 +179,9 @@ impl DynamicLayerHandler for PluginLayerHandler {
         bucket.draw_resources = host_cx.take_draw_resources();
         drop(host_cx);
         if let Err(err) = outcome {
+            if err.status() == MLN_STATUS_UNSUPPORTED {
+                return Ok(None);
+            }
             return Err(StyleError::failed(format!(
                 "plugin layer '{}' build_tile_geometry failed: {}",
                 self.name,

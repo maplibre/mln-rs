@@ -1185,7 +1185,19 @@ impl ErasedLayout for DynamicLayout {
             binders: new_layer_binders(&layers, zoom),
             layer_resources: resolved.map(|r| &r.layer_resources),
         };
-        let Some(mut bucket) = layer_type.handler.build_bucket(&mut cx)? else {
+        let Some(mut bucket) = (match layer_type.handler.build_bucket(&mut cx) {
+            Ok(bucket) => bucket,
+            Err(err) => {
+                tracing::error!(
+                    target: crate::log_target::PARSE_TILE,
+                    layer_type = layer_type.config.style.info().name,
+                    tile_id = %parameters.tile_id,
+                    error = %err,
+                    "plugin layer tile geometry build failed"
+                );
+                return Ok(());
+            }
+        }) else {
             return Ok(());
         };
         if let Some(leader) = layers.first() {
