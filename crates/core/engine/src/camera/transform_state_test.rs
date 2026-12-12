@@ -2,7 +2,7 @@ use approx::{assert_abs_diff_eq, assert_relative_eq};
 use glam::{DQuat, DVec2, DVec3, DVec4, Vec4Swizzles};
 use mln_style::constants::LATITUDE_MAX;
 use mln_style::crs::MERCATOR;
-use mln_style::geo::LatLng;
+use mln_style::geo::{LatLng, UnwrappedLatLng};
 use mln_style::size::Size;
 
 use super::TransformState;
@@ -167,10 +167,31 @@ fn a_center_too_far_to_place_leaves_the_camera_unchanged() {
     let center = state.view().center(WrapMode::Unwrapped);
     let zoom = state.view().zoom();
     let projection = state.view().projection_matrix();
-    state.set_lat_lng_zoom(&LatLng::with_mode(0.0, f64::MAX, WrapMode::Unwrapped).unwrap(), 22.0);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, f64::MAX).unwrap(), 22.0);
     assert_eq!(center, state.view().center(WrapMode::Unwrapped));
     assert_eq!(zoom, state.view().zoom());
     assert_eq!(projection, state.view().projection_matrix());
+}
+
+/// A center read back wrapped from inside bounds across the antimeridian
+/// goes back where it was.
+#[test]
+fn a_wrapped_center_read_back_inside_bounds_across_the_antimeridian_stays() {
+    use mln_style::geo::{LatLngBounds, WrapMode};
+
+    let _: fn(&mut TransformState, &UnwrappedLatLng, f64) = TransformState::set_lat_lng_zoom;
+    let bounds = LatLngBounds::hull(LatLng::new(-40.0, 170.0).unwrap(), LatLng::new(40.0, 210.0).unwrap());
+    let mut state = TransformState::default();
+    state.set_size(Size::new(512, 512));
+    state.set_limits(CameraLimits { bounds: Some(bounds), ..*state.limits() }).unwrap();
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 195.0).unwrap(), 4.0);
+
+    let read_back = state.view().center(WrapMode::Wrapped);
+    state.set_lat_lng_zoom(&bounds.nearest_copy(&read_back), 5.0);
+
+    assert_abs_diff_eq!(-165.0, read_back.longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(195.0, state.view().center_unwrapped().longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(5.0, state.view().zoom(), epsilon = 1e-9);
 }
 
 /// Every setter that takes a number, given NaN, infinities and extreme
@@ -211,9 +232,9 @@ fn numbers_out_of_range_do_not_panic() {
             let _ = s.set_limits(CameraLimits { max_pitch: crate::camera::PitchLimit::Fixed(v), ..*s.limits() });
         }),
         ("center altitude", |s, v| s.set_center_altitude(v)),
-        ("zoom", |s, v| s.set_lat_lng_zoom(&LatLng::new(10.0, 10.0).unwrap(), v)),
+        ("zoom", |s, v| s.set_lat_lng_zoom(&UnwrappedLatLng::new(10.0, 10.0).unwrap(), v)),
         ("longitude", |s, v| {
-            if let Ok(lat_lng) = LatLng::with_mode(0.0, v, WrapMode::Unwrapped) {
+            if let Ok(lat_lng) = UnwrappedLatLng::new(0.0, v) {
                 s.set_lat_lng_zoom(&lat_lng, 22.0);
             }
         }),
@@ -479,11 +500,11 @@ fn the_center_altitude_holds_in_meters_through_zoom_and_center_changes() {
     };
     draws_at_center(&state);
 
-    state.set_lat_lng_zoom(&LatLng::new(0.0, -60.0).unwrap(), 12.5);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, -60.0).unwrap(), 12.5);
     assert_eq!(state.view().center_altitude(), 1200.0);
     draws_at_center(&state);
 
-    state.set_lat_lng_zoom(&LatLng::new(61.0, 25.0).unwrap(), 12.5);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(61.0, 25.0).unwrap(), 12.5);
     assert_eq!(state.view().center_altitude(), 1200.0);
     draws_at_center(&state);
 
@@ -493,7 +514,7 @@ fn the_center_altitude_holds_in_meters_through_zoom_and_center_changes() {
     assert_eq!(state.view().center_altitude(), 1200.0);
     draws_at_center(&state);
 
-    state.set_lat_lng_zoom(&state.view().center(WrapMode::Unwrapped), 4.0);
+    state.set_lat_lng_zoom(&state.view().center_unwrapped(), 4.0);
     assert_eq!(state.view().center_altitude(), 1200.0);
     draws_at_center(&state);
 }
@@ -520,7 +541,7 @@ fn a_point_reads_the_location_its_line_of_sight_meets_on_a_plane() {
     use crate::geo::ScreenCoordinate;
 
     let mut state = pitched(55.0);
-    state.set_lat_lng_zoom(&LatLng::new(30.0, 20.0).unwrap(), 12.0);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(30.0, 20.0).unwrap(), 12.0);
     state.set_center_altitude(400.0);
     let view = state.view();
     let point = ScreenCoordinate::new(140.0, 120.0);
@@ -545,7 +566,7 @@ fn moving_a_location_on_a_plane_puts_it_at_the_point() {
     use crate::geo::ScreenCoordinate;
 
     let mut state = pitched(55.0);
-    state.set_lat_lng_zoom(&LatLng::new(30.0, 20.0).unwrap(), 12.0);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(30.0, 20.0).unwrap(), 12.0);
     state.set_center_altitude(400.0);
     let (from, to) = (ScreenCoordinate::new(140.0, 120.0), ScreenCoordinate::new(380.0, 200.0));
     for height in [0.0, 400.0, 1500.0] {
@@ -748,7 +769,7 @@ fn the_camera_to_sea_level_distance_follows_the_line_of_sight() {
         512.0 * 2f64.powf(zoom) / (2.0 * std::f64::consts::PI * 6_378_137.0 * mln_style::math::deg2rad(latitude).cos());
     for (pitch, altitude) in [(60.0, 1200.0), (60.0, 0.0), (60.0, -400.0), (60.0, -30_000.0), (89.9, 1200.0)] {
         let mut state = pitched(pitch);
-        state.set_lat_lng_zoom(&LatLng::new(latitude, 7.9).unwrap(), zoom);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(latitude, 7.9).unwrap(), zoom);
         state.set_center_altitude(altitude);
         let view = state.view();
         let camera_to_center = view.camera_to_center_distance();
@@ -771,7 +792,7 @@ fn the_camera_to_sea_level_distance_follows_the_line_of_sight() {
 #[test]
 fn the_far_plane_reaches_sunken_ground() {
     let mut state = pitched(60.0);
-    state.set_lat_lng_zoom(&LatLng::new(0.0, -60.0).unwrap(), 13.0);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, -60.0).unwrap(), 13.0);
     // The depths of the sunken ground north of the center that shows.
     let depths = |state: &TransformState| -> Vec<f64> {
         let proj_matrix = state.view().projection_matrix();
@@ -1052,7 +1073,7 @@ fn looking_at_a_rise() -> (TransformState, crate::camera::GroundHit) {
 
     let mut state = pitched(60.0);
     state.set_angle(0.5);
-    state.set_lat_lng_zoom(&LatLng::new(45.0, 10.0).unwrap(), 14.0);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(45.0, 10.0).unwrap(), 14.0);
     let view = state.view();
     let center = view.lat_lng_to_screen_coordinate(&view.center(WrapMode::Unwrapped));
     let (near, far) = view.line_of_sight(&center).unwrap();

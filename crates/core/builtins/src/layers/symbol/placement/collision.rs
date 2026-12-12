@@ -745,7 +745,7 @@ mod tests {
     use mln_engine::camera::{CameraLimits, TransformState};
     use mln_engine::query::IndexedSubfeature;
     use mln_engine::tile::OverscaledTileID;
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::size::Size;
     use mln_style::tile_id::CanonicalTileID;
 
@@ -764,7 +764,7 @@ mod tests {
             })
             .unwrap();
         let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
-        let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
+        let center = UnwrappedLatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
         state.set_lat_lng_zoom(&center, 17.5);
         state.set_pitch(85f64.to_radians());
         (tile, state.view().clone())
@@ -872,7 +872,7 @@ mod tests {
         let tile = OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0));
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 512));
-        state.set_lat_lng_zoom(&LatLng::new(0.0, 0.0).unwrap(), 0.0);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), 0.0);
         (tile, state.view().clone())
     }
 

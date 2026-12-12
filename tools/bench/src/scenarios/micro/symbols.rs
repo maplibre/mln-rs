@@ -18,6 +18,7 @@ use mln_engine::camera::TransformState;
 use mln_engine::map::MapMode;
 use mln_engine::{UpdateId, UpdateParameters};
 use mln_style::Style;
+use mln_style::geo::UnwrappedLatLng;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 
@@ -139,7 +140,7 @@ fn view(style: &Style, symbols: &LaidOut, tile: StreetTile, zoom: u8) -> SymbolV
     let (z, x, y) = tile.id;
     let mut state = TransformState::default();
     state.set_size(Size::new(VIEW.0, VIEW.1));
-    state.set_lat_lng_zoom(&tile_center(z, x, y), f64::from(zoom));
+    state.set_lat_lng_zoom(&UnwrappedLatLng::as_given(tile_center(z, x, y)), f64::from(zoom));
     SymbolView::new("openmaptiles", &[symbols], update(style, &state)).unwrap_or_else(|error| panic!("{error}"))
 }
 

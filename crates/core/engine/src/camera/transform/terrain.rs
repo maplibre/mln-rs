@@ -40,7 +40,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::{UnwrappedLatLng, WrapMode};
 use mln_style::time::Instant;
 
 use super::transition::Transition;
@@ -76,7 +76,7 @@ enum Heights {
 /// The center, zoom and pitch of the camera that was asked for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Asked {
-    center: LatLng,
+    center: UnwrappedLatLng,
     zoom: f64,
     pitch: f64,
     angle: f64,
@@ -84,7 +84,7 @@ struct Asked {
 
 impl Asked {
     fn of(view: &View) -> Asked {
-        Asked { center: view.center(WrapMode::Unwrapped), zoom: view.zoom(), pitch: view.pitch(), angle: view.angle() }
+        Asked { center: view.center_unwrapped(), zoom: view.zoom(), pitch: view.pitch(), angle: view.angle() }
     }
 
     /// Puts `state`'s center, zoom, pitch, and bearing back to these, clamped

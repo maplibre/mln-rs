@@ -3,7 +3,7 @@ use glam::{DQuat, DVec3};
 use mln_style::constants;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::Error;
-use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geo::{LatLng, LatLngBounds, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
 
@@ -46,7 +46,7 @@ pub(crate) struct CameraPlacement {
     pub(crate) roll: Option<f64>,
     pub(crate) pitch: Option<f64>,
     pub(crate) center_altitude: Option<f64>,
-    pub(crate) lat_lng_zoom: Option<(LatLng, f64)>,
+    pub(crate) lat_lng_zoom: Option<(UnwrappedLatLng, f64)>,
 }
 
 /// A map's camera with the limits that constrain it: the [`View`] it shows
@@ -161,7 +161,7 @@ impl TransformState {
         let previous_transition = self.view.projection_transition();
         let world_changed = projection.world() != self.view.world();
         // The center to keep through a change of world, found in the old one.
-        let center = self.view.center(WrapMode::Unwrapped);
+        let center = self.view.center_unwrapped();
         let zoom = self.view.zoom();
         self.update(|p| p.projection = projection);
         if world_changed {
@@ -177,8 +177,12 @@ impl TransformState {
         if world_changed {
             self.set_lat_lng_zoom(&center, zoom);
         } else if leaves_globe {
-            let wrap_mode = if self.limits.bounds.is_none() { WrapMode::Wrapped } else { WrapMode::Unwrapped };
-            let center = self.view.center(wrap_mode);
+            let center = self.view.center_unwrapped();
+            let center = if self.limits.bounds.is_none() {
+                UnwrappedLatLng::as_given(self.view.world().wrap(center.unwrapped()))
+            } else {
+                center
+            };
             self.set_lat_lng_zoom(&center, zoom);
         }
         if world_changed || leaves_globe {
@@ -238,7 +242,7 @@ impl TransformState {
             return;
         };
         let zoom = f64::min(zoom, self.limits.max_zoom);
-        self.set_lat_lng_zoom(&center, zoom);
+        self.set_lat_lng_zoom(&UnwrappedLatLng::as_given(center), zoom);
 
         let landed_center = self.view.center(WrapMode::Unwrapped);
         let landed_zoom = self.view.zoom();
@@ -506,12 +510,12 @@ impl TransformState {
     /// Returns whether the view changed.
     pub(crate) fn clamp_to_limits(&mut self) -> bool {
         let before = self.view.params().clone();
-        let mut center = self.view.center(WrapMode::Unwrapped);
+        let mut center = self.view.center_unwrapped();
         let mut zoom = self.view.zoom();
-        let mut camera = CameraOptions { center: Some(center), ..CameraOptions::default() };
+        let mut camera = CameraOptions { center: Some(center.unwrapped()), ..CameraOptions::default() };
         self.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
         if let Some(bounded) = camera.center {
-            center = bounded;
+            center = UnwrappedLatLng::as_given(bounded);
         }
         self.set_lat_lng_zoom(&center, zoom);
         self.clamp_orientation_now(true, true);
@@ -529,7 +533,7 @@ impl TransformState {
     pub fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         let (bounds_changed, constrain_changed) = self.set_limits_deferred(&limits)?;
         if bounds_changed {
-            let lat_lng = self.view.center(WrapMode::Unwrapped);
+            let lat_lng = self.view.center_unwrapped();
             let zoom = self.view.zoom();
             self.set_lat_lng_zoom(&lat_lng, zoom);
             self.update(|_| ());
@@ -827,14 +831,14 @@ impl TransformState {
     /// lat/lng bounds on the screen at `scale`: the center only if it had to
     /// move. Other modes return `scale` unchanged and no center.
     #[must_use]
-    pub(crate) fn constrain_screen(&self, scale: f64) -> (f64, Option<LatLng>) {
+    pub(crate) fn constrain_screen(&self, scale: f64) -> (f64, Option<UnwrappedLatLng>) {
         if self.constrain_mode() != ConstrainMode::Screen {
             return (scale, None);
         }
         let mut zoom = scale_zoom(scale);
         let mut options = CameraOptions::default();
         self.constrain_camera_and_zoom_to_bounds(&mut options, &mut zoom);
-        (zoom_scale(zoom), options.center)
+        (zoom_scale(zoom), options.center.map(UnwrappedLatLng::as_given))
     }
 
     /// The `(scale, x, y)` nearest the given ones that the constrain mode
@@ -940,11 +944,11 @@ impl TransformState {
         }
 
         if let Some(center) = &mut requested_camera.center {
-            *center = self.bounds_copy(center);
+            *center = self.bounds_copy(center).unwrapped();
         }
         let view = &self.view;
-        let current_center = view.center(WrapMode::Unwrapped);
-        let center_lat_lng = requested_camera.center.unwrap_or(current_center);
+        let current_center = view.center_unwrapped();
+        let center_lat_lng = requested_camera.center.unwrap_or(current_center.unwrapped());
 
         let mut anchor_offset = Point::new(0.0, 0.0);
         let requested_scale = zoom_scale(*requested_zoom);
@@ -971,7 +975,7 @@ impl TransformState {
 
         let (ne_bounds, sw_bounds) = self.bounds_corners(&bounds, requested_scale);
         let center = view.world().project(&center_lat_lng, requested_scale);
-        let current_center = view.world().project(&current_center, requested_scale);
+        let current_center = view.world().project(&current_center.unwrapped(), requested_scale);
 
         let min_y = ne_bounds.y;
         let max_y = sw_bounds.y;
@@ -1071,10 +1075,10 @@ impl TransformState {
     /// past 180 degrees. In a world that doesn't wrap, a longitude a turn
     /// away is another place, and `lat_lng` stays as it is.
     #[must_use]
-    pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> LatLng {
+    pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> UnwrappedLatLng {
         match &self.limits.bounds {
             Some(bounds) if self.view.world().wraps() => bounds.nearest_copy(lat_lng),
-            _ => *lat_lng,
+            _ => UnwrappedLatLng::as_given(*lat_lng),
         }
     }
 
@@ -1143,7 +1147,7 @@ impl TransformState {
             if let Some(center) =
                 VerticalPerspectiveProjection::center_for_location_at_point(view, lat_lng, anchor, height)
             {
-                let target = self.constrained_center(&center, view.zoom());
+                let target = UnwrappedLatLng::as_given(self.constrained_center(&center, view.zoom()));
                 let zoom = view.zoom()
                     + VerticalPerspectiveProjection::zoom_adjustment(
                         view.center(WrapMode::Unwrapped).latitude(),
@@ -1156,13 +1160,15 @@ impl TransformState {
         let center = self.center_for_lat_lng_at(lat_lng, anchor, height)?;
         // Wrapped, as an ease leaves it, unless bounds (or elastic
         // WidthAndHeight overscroll) keep it in their range.
-        let target = if self.limits.bounds.is_none()
-            && !(self.elastic.pan && self.constrain_mode() == ConstrainMode::WidthAndHeight)
-        {
-            self.view.world().wrap(center)
-        } else {
-            center
-        };
+        let target = UnwrappedLatLng::as_given(
+            if self.limits.bounds.is_none()
+                && !(self.elastic.pan && self.constrain_mode() == ConstrainMode::WidthAndHeight)
+            {
+                self.view.world().wrap(center)
+            } else {
+                center
+            },
+        );
         let zoom = self.view.zoom();
         self.set_lat_lng_zoom(&target, zoom);
         Ok(())
@@ -1205,7 +1211,8 @@ impl TransformState {
         )
     }
 
-    fn lat_lng_zoom_params(&self, lat_lng: &LatLng, zoom: f64) -> Option<(f64, f64, f64)> {
+    fn lat_lng_zoom_params(&self, lat_lng: &UnwrappedLatLng, zoom: f64) -> Option<(f64, f64, f64)> {
+        let lat_lng = &lat_lng.unwrapped();
         if !zoom.is_finite() {
             return None;
         }
@@ -1289,7 +1296,7 @@ impl TransformState {
         if self.elastic.pan { Some((new_scale, x, y)) } else { Some(self.constrain(new_scale, x, y)) }
     }
 
-    pub fn set_lat_lng_zoom(&mut self, lat_lng: &LatLng, zoom: f64) {
+    pub fn set_lat_lng_zoom(&mut self, lat_lng: &UnwrappedLatLng, zoom: f64) {
         if let Some((scale, x, y)) = self.lat_lng_zoom_params(lat_lng, zoom) {
             self.update(|p| {
                 p.scale = scale;
@@ -1321,7 +1328,7 @@ impl TransformState {
                 crate::camera::constants::MIN_ZOOM
             };
             let scale = zoom_scale(mln_style::math::clamp_f64(zoom, min_zoom, crate::camera::constants::MAX_ZOOM));
-            let (x, y) = center_offset(self.view.world(), &lat_lng, scale)?;
+            let (x, y) = center_offset(self.view.world(), &lat_lng.unwrapped(), scale)?;
             Some((scale, x, y))
         });
         self.apply_camera_placement(placement, position);
@@ -1398,7 +1405,7 @@ impl TransformState {
             return false;
         }
         let zoom = view.zoom() + (distance / raised).log2();
-        let center = view.center(WrapMode::Unwrapped);
+        let center = view.center_unwrapped();
         let raw_pitch = across.atan2(up);
         let before = view.params().clone();
         self.set_lat_lng_zoom(&center, zoom);
@@ -1482,7 +1489,7 @@ impl TransformState {
 
     /// The center, its altitude and the zoom of [`Self::recenter_on`] on a
     /// flat view, Mercator or a registered projection, before the limits.
-    fn recentered_on_plane(&self, hit: &GroundHit) -> Option<(LatLng, f64, f64)> {
+    fn recentered_on_plane(&self, hit: &GroundHit) -> Option<(UnwrappedLatLng, f64, f64)> {
         let view = &self.view;
         let mapping = view.world();
         let eye = view.eye_position();
@@ -1498,7 +1505,8 @@ impl TransformState {
         let center = mapping.unproject(&world, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped).ok()?;
         // Wrapped, as move_lat_lng leaves it, unless bounds keep it in their
         // range.
-        let center = if self.limits.bounds.is_none() { mapping.wrap(center) } else { center };
+        let center =
+            UnwrappedLatLng::as_given(if self.limits.bounds.is_none() { mapping.wrap(center) } else { center });
         let zoom = scale_zoom(view.camera_to_center_distance() * meters / distance / TILE_SIZE_D);
         Some((center, eye.z + forward.z * distance, zoom))
     }
@@ -1506,7 +1514,7 @@ impl TransformState {
     /// The center, its altitude and the zoom of [`Self::recenter_on`] on the
     /// globe, before the limits, in unit-sphere space. The center keeps the
     /// world copy nearest the current one, as the globe's moves do.
-    fn recentered_on_sphere(view: &View, hit: &GroundHit) -> Option<(LatLng, f64, f64)> {
+    fn recentered_on_sphere(view: &View, hit: &GroundHit) -> Option<(UnwrappedLatLng, f64, f64)> {
         let radius = |height: f64| 1.0 + height / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS;
         let eye = view.globe_camera_position();
         let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
@@ -1521,7 +1529,7 @@ impl TransformState {
         let point = eye + forward * distance;
         let length = point.length();
         let location = VerticalPerspectiveProjection::surface_vector_to_lat_lng(point / length)?;
-        let location = view.lat_lng_near_center(&location);
+        let location = UnwrappedLatLng::as_given(view.lat_lng_near_center(&location));
         let radius_at_zoom_0 = VerticalPerspectiveProjection::globe_radius_pixels(world_size(1.0), location.latitude());
         let zoom = scale_zoom(view.camera_to_center_distance() / distance / radius_at_zoom_0);
         Some((location, (length - 1.0) * VerticalPerspectiveProjection::GLOBE_RADIUS_METERS, zoom))

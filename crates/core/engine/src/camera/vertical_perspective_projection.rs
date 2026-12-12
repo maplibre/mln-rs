@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
@@ -716,7 +716,7 @@ impl VerticalPerspectiveProjection {
         let anchored = Self::blend_lat_lng(&exact_center, &heuristic_center, heuristic_factor);
         let target =
             if anchor_weight < 1.0 { Self::blend_lat_lng(&center, &anchored, anchor_weight) } else { anchored };
-        let constrained = state.constrained_center(&target, state.view().zoom());
+        let constrained = UnwrappedLatLng::as_given(state.constrained_center(&target, state.view().zoom()));
         let zoom = state.view().zoom() + Self::zoom_adjustment(center.latitude(), constrained.latitude());
         state.set_lat_lng_zoom(&constrained, zoom);
     }
@@ -1292,7 +1292,7 @@ fn zoom_turning_the_planet(
     let anchored = exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT));
     let weighed = if anchor_weight < 1.0 { orientation.slerp(anchored, anchor_weight) } else { anchored };
     let camera = center_and_bearing(weighed, &center);
-    let constrained = state.constrained_center(&camera.center, state.view().zoom());
+    let constrained = UnwrappedLatLng::as_given(state.constrained_center(&camera.center, state.view().zoom()));
     let zoom =
         state.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(center.latitude(), constrained.latitude());
     state.set_lat_lng_zoom(&constrained, zoom);

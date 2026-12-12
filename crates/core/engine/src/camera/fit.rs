@@ -2,7 +2,7 @@
 
 use glam::{DMat4, DVec3};
 use mln_style::error::Error;
-use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geo::{LatLng, LatLngBounds, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 
 use crate::camera::map_view::ViewProjection;
@@ -248,7 +248,7 @@ fn camera_for_lat_lngs_on_globe(
     state.place_camera(crate::camera::CameraPlacement {
         padding: Some(*padding),
         roll: Some(0.0),
-        lat_lng_zoom: Some((fit_center, fit_zoom)),
+        lat_lng_zoom: Some((UnwrappedLatLng::as_given(fit_center), fit_zoom)),
         ..crate::camera::CameraPlacement::default()
     });
     let matrix = state.view().globe_view_projection_matrix();

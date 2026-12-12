@@ -140,7 +140,7 @@ mod tests {
     use mln_style::Style;
     use mln_style::bitmap::PremultipliedImage;
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::size::Size;
 
     use super::*;
@@ -189,7 +189,7 @@ mod tests {
     fn update(style: &Style, zoom: f64, (width, height): (u32, u32)) -> UpdateParameters {
         let mut state = TransformState::default();
         state.set_size(Size::new(width, height));
-        state.set_lat_lng_zoom(&LatLng::new(0.0, 0.0).unwrap(), zoom);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), zoom);
         UpdateParameters {
             style_loaded: true,
             mode: MapMode::Continuous,

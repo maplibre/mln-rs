@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use glam::DVec3;
 use mln_style::constants::{DEFAULT_TRANSITION_EASE, TILE_SIZE_D};
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::time::Instant;
 
 use super::anchor::sees_plane;
@@ -269,7 +269,7 @@ fn compose(camera: &mut CameraOptions, value: &CameraOptions, fields: u16) {
 /// clamped and in radians where applicable so the transition machinery and
 /// degree round-trips are skipped.
 pub(super) struct ImmediateTarget {
-    pub(super) center: LatLng,
+    pub(super) center: UnwrappedLatLng,
     pub(super) zoom: f64,
     pub(super) angle: f64,
     pub(super) pitch: f64,
@@ -282,7 +282,7 @@ pub(super) struct ImmediateTarget {
 impl ImmediateTarget {
     fn to_camera_options(&self) -> CameraOptions {
         CameraOptions {
-            center: Some(self.center),
+            center: Some(self.center.unwrapped()),
             zoom: Some(self.zoom),
             center_altitude: Some(self.center_altitude),
             bearing: Some(-mln_style::math::rad2deg(self.angle)),
@@ -331,7 +331,7 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
     if !settling_limits && !state.relaxes_screen_bounds(elastic) {
         state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
     }
-    let center = camera.center.unwrap_or_default();
+    let center = UnwrappedLatLng::as_given(camera.center.unwrap_or_default());
     let placement = CameraPlacement {
         padding: Some(padding),
         fov,
@@ -524,7 +524,7 @@ impl Transform {
         &mut self,
         anchored: (ScreenCoordinate, LatLng, f64, Option<usize>),
         globe_zoom_around: Option<(LatLng, f64)>,
-        before_center: LatLng,
+        before_center: UnwrappedLatLng,
         elastic: ElasticAxes,
     ) {
         let (anchor, anchor_lat_lng, height, index) = anchored;
@@ -612,7 +612,7 @@ impl Transform {
             })
         });
 
-        let before_center = self.state.view().center(WrapMode::Unwrapped);
+        let before_center = self.state.view().center_unwrapped();
         let mut center = if fields & CENTER != 0 { target.center } else { before_center };
         let mut zoom = if fields & ZOOM != 0 { target.zoom } else { self.state.view().zoom() };
         let padding = (fields & PADDING != 0).then_some(target.padding).flatten();
@@ -674,10 +674,10 @@ impl Transform {
             && self.state.constrain_mode() == ConstrainMode::Screen
             && self.state.limits().bounds.is_some()
         {
-            let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
+            let mut bounded = CameraOptions { center: Some(center.unwrapped()), ..Default::default() };
             self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
             if let Some(bounded_center) = bounded.center {
-                center = bounded_center;
+                center = UnwrappedLatLng::as_given(bounded_center);
             }
         }
 
@@ -704,7 +704,7 @@ impl Transform {
             } else {
                 raw_pitch
             };
-            let pivot_center = self.state.view().center(WrapMode::Unwrapped);
+            let pivot_center = self.state.view().center_unwrapped();
             let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
             self.state.with_elastic(elastic, |state| {
                 state.place_camera(CameraPlacement {
@@ -939,7 +939,12 @@ impl Transform {
             PlacePolicy { settling_limits, elastic, enforce_pitch, enforce_bearing },
         );
         if let Some(anchored) = anchored {
-            self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default(), elastic);
+            self.apply_anchor(
+                anchored,
+                globe_zoom_around,
+                UnwrappedLatLng::as_given(current.center.unwrap_or_default()),
+                elastic,
+            );
             if !settling_limits {
                 self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
             }
@@ -966,7 +971,7 @@ impl Transform {
         location: &LatLng,
         anchor: &ScreenCoordinate,
         height: f64,
-        before_center: LatLng,
+        before_center: UnwrappedLatLng,
         index: Option<usize>,
         elastic: ElasticAxes,
     ) {
