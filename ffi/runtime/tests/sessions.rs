@@ -16,8 +16,8 @@ use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
     AttachOptions, DemandMode, DemandOrigin, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition, FrameResult,
-    LogicalExtent, Map, MapOptions, RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
-    ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
+    LogicalExtent, Map, MapOptions, RenderSessionState, RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest,
+    Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
@@ -27,7 +27,7 @@ use parking_lot::Mutex;
 
 use crate::support::lends::{self, LendingHost};
 use crate::support::{
-    Count, EventLog, Session, eventually, result_of, runtime, solid_map, solid_style, still, wait, wait_err,
+    Count, EventLog, Session, eventually, offscreen, result_of, runtime, solid_map, solid_style, wait, wait_err,
 };
 
 const SIZE: Size = Size { width: 64, height: 64 };
@@ -45,10 +45,6 @@ fn map_in_mode(runtime: &Runtime, mode: MapMode) -> Map {
 /// A continuous map with a red style.
 fn red_map(runtime: &Runtime) -> Map {
     solid_map(runtime, MapMode::Continuous, "#ff0000")
-}
-
-fn offscreen(size: Size) -> RenderTarget {
-    RenderTarget::Offscreen { size, device: None }
 }
 
 /// An offscreen session of `SIZE` that has attached.
@@ -142,7 +138,7 @@ fn clock(map: &Map) -> Instant {
 fn center_pixel(map: &Map, size: Size) -> [u8; 4] {
     let image = wait(map.read_texture());
     assert_eq!(size, image.size);
-    still::center_pixel(&image)
+    crate::support::center_pixel(&image)
 }
 
 // MARK: - Frames

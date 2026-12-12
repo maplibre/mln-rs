@@ -894,7 +894,7 @@ mod tests {
     use mln_engine::layer::EvaluatedLayer;
     use mln_gfx::AttributeDataType::{Float, Float2, Float4};
     use mln_gfx::projection_variant::ProjectionVariant;
-    use mln_gfx::{ColorMode, DepthMaskType, DrawMode};
+    use mln_gfx::{DepthMaskType, DrawMode};
     use mln_style::StyleValue as _;
     use mln_style::conversion::{Convertible, Error as ConversionError};
     use mln_style::layer::{LayerStyle, convert_layer};
@@ -995,13 +995,8 @@ mod tests {
                 let values = evaluate(paint, zoom);
                 tile.update_opaque(res, &values.paint);
                 let fill = tile.fill.as_ref().expect("the fill");
-                let (color_mode, depth) = if expected {
-                    (ColorMode::unblended(), DepthMaskType::ReadWrite)
-                } else {
-                    (ColorMode::alpha_blended(), DepthMaskType::ReadOnly)
-                };
-                let drawn = (tile.opaque, res.test_color_mode(&fill.mesh), fill.depth);
-                assert_eq!(drawn, (expected, Some(color_mode), depth), "{paint} at {zoom}");
+                let depth = if expected { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
+                assert_eq!((tile.opaque, fill.depth), (expected, depth), "{paint} at {zoom}");
             }
 
             // A tile with per-vertex paint attributes stays translucent even
@@ -1011,7 +1006,6 @@ mod tests {
             data_driven.update_opaque(res, &values.paint);
             let fill = data_driven.fill.as_ref().expect("the fill");
             assert!(!data_driven.opaque);
-            assert_eq!(res.test_color_mode(&fill.mesh), Some(ColorMode::alpha_blended()));
             assert_eq!(fill.depth, DepthMaskType::ReadOnly);
         });
     }

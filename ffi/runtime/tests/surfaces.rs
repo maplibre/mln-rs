@@ -10,7 +10,7 @@ use mln_runtime::{
 };
 use mln_style::size::Size;
 
-use crate::support::{runtime, wait};
+use crate::support::{offscreen, runtime, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
@@ -90,8 +90,7 @@ fn a_caller_driven_surface_session_fails_in_its_first_service() {
 fn an_offscreen_session_keeps_its_target() {
     let runtime = runtime();
     let map = map(&runtime);
-    let attached =
-        map.attach_target(RenderTarget::Offscreen { size: SIZE, device: None }, AttachOptions::default()).unwrap();
+    let attached = map.attach_target(offscreen(SIZE), AttachOptions::default()).unwrap();
     attached.wait().unwrap();
     assert!(!map.render_capabilities().unwrap().presentation);
     assert_eq!(ErrorKind::Unsupported, map.release_target().unwrap_err().kind);

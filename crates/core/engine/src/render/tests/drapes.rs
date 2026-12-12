@@ -18,7 +18,8 @@ use crate::map::MapMode;
 use crate::render::terrain::Drapes;
 use crate::render::tile::{FoundTile, RenderTile};
 use crate::render::update_parameters::UpdateParameters;
-use crate::storage::{FileSource, Resource, Responder, Response};
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+use crate::storage::{FileSource, Response};
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::{RenderMode, RendererEvent};
 
@@ -67,22 +68,15 @@ fn a_drape_draws_the_tiles_that_overlap_its_tile() {
 /// Answers every request at once with a PNG of sea level in the Mapbox
 /// encoding, (1 · 65536 + 134 · 256 + 160) · 0.1 − 10000 = 0 m, which a
 /// raster source draws as an opaque color.
-struct SeaLevel;
-
-impl FileSource for SeaLevel {
-    fn load(&self, _resource: &Resource, responder: Responder) {
-        let mut image = PremultipliedImage::new(Size::new(256, 256));
-        for texel in image.data.as_chunks_mut::<4>().0 {
-            *texel = [1, 134, 160, 255];
-        }
-        let mut response = Response::new();
-        response.data = Some(Arc::new(crate::image::encode_png(&image)));
-        responder.send(response);
+fn sea_level() -> Arc<dyn FileSource> {
+    let mut image = PremultipliedImage::new(Size::new(256, 256));
+    for texel in image.data.as_chunks_mut::<4>().0 {
+        *texel = [1, 134, 160, 255];
     }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
+    let bytes = Arc::new(crate::image::encode_png(&image));
+    let source = StubFileSource::new(ResponseType::Synchronous);
+    source.set_global_response(move |_| Some(Response { data: Some(Arc::clone(&bytes)), ..Response::new() }));
+    Arc::new(source)
 }
 
 /// A continuous map of `style` at zoom 2 over 10° E, 10° S, seen from above
@@ -101,7 +95,7 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
         zoom: Some(2.0),
         ..Default::default()
     });
-    let file_source: Arc<dyn FileSource> = Arc::new(SeaLevel);
+    let file_source = sea_level();
     let mut elevation: Option<Arc<dyn Elevation>> = None;
     loop {
         let parameters = UpdateParameters {

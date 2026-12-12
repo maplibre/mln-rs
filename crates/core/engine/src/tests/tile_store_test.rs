@@ -13,7 +13,6 @@ use mln_style::layer::SourceKind;
 use mln_style::source::SourceData;
 use mln_style::sources::tileset::{TilesetSourceOptions, VectorSourceType};
 use mln_style::tileset::{PartialTileset, Tileset};
-use parking_lot::Mutex;
 use serde_json::json;
 
 use super::layer;
@@ -23,9 +22,10 @@ use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
 use crate::query::SourceQueryOptions;
+use crate::storage::Response;
 use crate::storage::chrono::Timestamp;
 use crate::storage::response::{Reason, ResourceError};
-use crate::storage::{FileSource, Resource, Responder, Response};
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tests::{OneTile, dem_png, map_settings, origin_of, png, style, tile_store, tileset_tile};
 use crate::tile::dem_data::DEMData;
 use crate::tile::{OverscaledTileID, TileData};
@@ -35,32 +35,6 @@ use crate::tile_store::pipeline::LayoutWork;
 use crate::tile_store::tile::{TileNecessity, TileOperation};
 use crate::worker::job::{DataInput, Job, Run, TileKey};
 use crate::worker::tile_workers::{InlineWorkers, TileWorkers};
-
-/// A file source whose requests wait until the test answers them.
-#[derive(Default)]
-struct Held(Mutex<Vec<Responder>>);
-
-impl Held {
-    /// Answers the oldest request with `response`.
-    fn respond(&self, response: Response) {
-        let responder = self.0.lock().remove(0);
-        responder.send(response);
-    }
-
-    fn pending(&self) -> usize {
-        self.0.lock().len()
-    }
-}
-
-impl FileSource for Held {
-    fn load(&self, _resource: &Resource, responder: Responder) {
-        self.0.lock().push(responder);
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
-}
 
 /// A response with the bytes of a vector tile with a "water" layer.
 fn water() -> Response {
@@ -123,8 +97,8 @@ impl Test {
 
     /// Tile 0/0/0 of a vector tileset whose tiles `file_source` answers,
     /// whose jobs run on `workers`.
-    fn tileset_tile(&self, file_source: &Arc<Held>, workers: Box<dyn TileWorkers>) -> OneTile {
-        let file_source: Arc<dyn FileSource> = Arc::<Held>::clone(file_source);
+    fn tileset_tile(&self, file_source: &Arc<StubFileSource>, workers: Box<dyn TileWorkers>) -> OneTile {
+        let file_source = Arc::<StubFileSource>::clone(file_source);
         let store = tile_store(&self.pool, workers);
         let source = vector_source(Tileset { tiles: vec!["tiles".to_owned()], ..Default::default() });
         let id = OverscaledTileID::from_zxy(0, 0, 0);
@@ -187,22 +161,28 @@ fn job_style(run: &Run) -> &Arc<crate::worker::job::SourceStyle> {
     }
 }
 
+/// Answers the oldest request that `file_source` holds with `response`.
+fn respond_to_oldest(file_source: &StubFileSource, response: Response) {
+    let (_, responder) = file_source.take_first(|_| true).expect("a held request");
+    responder.send(response);
+}
+
 /// A style edit while a tile's data loads changes the layout's generation,
 /// not the load: the data still applies, and lays out with the newest style.
 #[test]
 fn a_style_edit_while_the_data_loads_lays_the_data_out_in_the_new_style() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let manual = Manual::default();
     let mut tile = test.tileset_tile(&file_source, Box::new(manual.clone()));
     let id = tile.id;
     tile.set_style(&style(&[water_layer("water", "red")]));
     tile.set_necessity(&id, TileNecessity::Required);
-    assert_eq!(file_source.pending(), 1);
+    assert_eq!(file_source.held().len(), 1);
 
     let edited = style(&[water_layer("water", "blue")]);
     tile.set_style(&edited);
-    file_source.respond(water());
+    respond_to_oldest(&file_source, water());
     tile.update();
     assert_eq!(manual.submitted(), 1, "the data applied");
     let run = manual.take();
@@ -217,13 +197,13 @@ fn a_style_edit_while_the_data_loads_lays_the_data_out_in_the_new_style() {
 #[test]
 fn a_not_modified_reload_keeps_the_data() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let manual = Manual::default();
     let mut tile = test.tileset_tile(&file_source, Box::new(manual.clone()));
     let id = tile.id;
     tile.set_style(&style(&[water_layer("water", "red")]));
     tile.set_necessity(&id, TileNecessity::Required);
-    file_source.respond(expired(water()));
+    respond_to_oldest(&file_source, expired(water()));
     tile.update();
     manual.run();
     tile.update();
@@ -238,10 +218,10 @@ fn a_not_modified_reload_keeps_the_data() {
     // Required again, the tile revalidates its expired data.
     tile.set_necessity(&id, TileNecessity::Optional);
     tile.set_necessity(&id, TileNecessity::Required);
-    assert_eq!(file_source.pending(), 1);
+    assert_eq!(file_source.held().len(), 1);
     assert!(requesting_network(&tile, true));
     assert!(tile.tile().is_complete(), "a reload keeps the tile complete");
-    file_source.respond(not_modified());
+    respond_to_oldest(&file_source, not_modified());
     tile.update();
     assert!(requesting_network(&tile, true), "the request stays open for the next revalidation");
     assert_eq!(tile.layout().data.as_ref().expect("data").key, key, "the same data");
@@ -255,11 +235,11 @@ fn a_not_modified_reload_keeps_the_data() {
     tile.set_necessity(&id, TileNecessity::Required);
     let mut failed = Response::new();
     failed.error = Some(Box::new(ResourceError::new(Reason::Connection, "offline")));
-    file_source.respond(failed);
+    respond_to_oldest(&file_source, failed);
     tile.update();
     tile.store.retry_failed();
     assert!(!tile.tile().is_complete(), "the tile waits for the retry");
-    file_source.respond(not_modified());
+    respond_to_oldest(&file_source, not_modified());
     tile.update();
     assert_eq!(manual.submitted(), 1, "nothing to lay out again");
     assert!(tile.tile().is_complete());
@@ -270,7 +250,7 @@ fn a_not_modified_reload_keeps_the_data() {
 #[test]
 fn failed_data_is_requested_again() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let manual = Manual::default();
     let mut tile = test.tileset_tile(&file_source, Box::new(manual.clone()));
     let id = tile.id;
@@ -278,7 +258,7 @@ fn failed_data_is_requested_again() {
     tile.set_necessity(&id, TileNecessity::Required);
     let mut response = Response::new();
     response.data = Some(Arc::new(b"not a tile".to_vec()));
-    file_source.respond(response);
+    respond_to_oldest(&file_source, response);
     tile.update();
     manual.run();
     tile.update();
@@ -286,7 +266,7 @@ fn failed_data_is_requested_again() {
 
     tile.set_necessity(&id, TileNecessity::Optional);
     tile.set_necessity(&id, TileNecessity::Required);
-    assert_eq!(file_source.pending(), 1);
+    assert_eq!(file_source.held().len(), 1);
 }
 
 /// A tile let go of while its job runs, and made again before the job
@@ -466,20 +446,20 @@ fn source_data_for_an_evicted_tile_reaches_no_tile_in_its_place() {
 #[test]
 fn a_replaced_source_takes_nothing_meant_for_the_old_one() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let manual = Manual::default();
     let mut tile = test.tileset_tile(&file_source, Box::new(manual.clone()));
     let id = tile.id;
     let layers = [water_layer("water", "red")];
     tile.set_style(&style(&layers));
     tile.set_necessity(&id, TileNecessity::Required);
-    file_source.respond(expired(water()));
+    respond_to_oldest(&file_source, expired(water()));
     tile.update();
     let old_job = manual.take();
     // A reload under way.
     tile.set_necessity(&id, TileNecessity::Optional);
     tile.set_necessity(&id, TileNecessity::Required);
-    let reload = file_source.0.lock().remove(0);
+    let reload = file_source.take_first(|_| true).expect("a held request").1;
 
     // The new style's source of the same id.
     let params = tile.tile_params();
@@ -491,7 +471,7 @@ fn a_replaced_source_takes_nothing_meant_for_the_old_one() {
     let new_key = tile.store.add_source("source".to_owned(), origin_of(&new_source));
     assert_ne!(new_key, old_key, "keys aren't reused");
     let (source, ctx) = tile.store.source_mut(new_key).expect("the source");
-    let file_source_dyn: Arc<dyn FileSource> = Arc::<Held>::clone(&file_source);
+    let file_source_dyn = Arc::<StubFileSource>::clone(&file_source);
     source.update_origin(&new_source, ctx, &map_settings(MapMode::Static, Some(file_source_dyn)), false);
     source.add_tile(id, params, false, ctx).expect("a tile");
     tile.key = new_key;
@@ -509,7 +489,7 @@ fn a_replaced_source_takes_nothing_meant_for_the_old_one() {
     assert_eq!(manual.submitted(), 1, "nothing for the new tile yet");
 
     tile.set_necessity(&id, TileNecessity::Required);
-    file_source.respond(water());
+    respond_to_oldest(&file_source, water());
     tile.update();
     manual.run();
     tile.update();
@@ -684,7 +664,7 @@ fn a_tile_takes_every_answer_to_its_open_request() {
     use TileOperation::{EndParse, Error, LoadFromNetwork, RequestedFromNetwork, StartParse};
 
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let mut tile = test.tileset_tile(&file_source, Box::new(InlineWorkers));
     let id = tile.id;
     tile.set_style(&style(&[water_layer("water", "red")]));
@@ -694,7 +674,7 @@ fn a_tile_takes_every_answer_to_its_open_request() {
         failed.error = Some(Box::new(ResourceError::new(Reason::Connection, "offline")));
         failed
     };
-    let responder = file_source.0.lock().remove(0);
+    let responder = file_source.take_first(|_| true).expect("a held request").1;
     responder.send(failed());
     responder.send(failed());
     tile.update();
@@ -723,7 +703,7 @@ fn a_tile_takes_every_answer_to_its_open_request() {
     assert!(tile.shows_layout() && tile.tile().is_complete());
 
     assert!(!responder.is_cancelled(), "the request stays open");
-    assert_eq!(file_source.pending(), 0, "no new request");
+    assert_eq!(file_source.held().len(), 0, "no new request");
     tile.set_necessity(&id, TileNecessity::Optional);
     assert!(responder.is_cancelled(), "an optional tile drops it");
 }
@@ -733,12 +713,12 @@ fn a_tile_takes_every_answer_to_its_open_request() {
 #[test]
 fn an_optional_tile_stops_retrying() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let mut tile = test.tileset_tile(&file_source, Box::new(InlineWorkers));
     let id = tile.id;
     tile.set_style(&style(&[water_layer("water", "red")]));
     tile.set_necessity(&id, TileNecessity::Required);
-    let responder = file_source.0.lock().remove(0);
+    let responder = file_source.take_first(|_| true).expect("a held request").1;
     let mut failed = Response::new();
     failed.error = Some(Box::new(ResourceError::new(Reason::Connection, "offline")));
     responder.send(failed);
@@ -747,7 +727,7 @@ fn an_optional_tile_stops_retrying() {
     tile.set_necessity(&id, TileNecessity::Optional);
     assert!(responder.is_cancelled());
     tile.set_necessity(&id, TileNecessity::Required);
-    assert_eq!(file_source.pending(), 1, "a new request");
+    assert_eq!(file_source.held().len(), 1, "a new request");
 }
 
 /// A required tile whose load failed starts parsing again when it is
@@ -758,21 +738,21 @@ fn a_retried_load_starts_parsing_again() {
     use TileOperation::{EndParse, Error, LoadFromNetwork, RequestedFromNetwork, StartParse};
 
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let mut tile = test.tileset_tile(&file_source, Box::new(InlineWorkers));
     let id = tile.id;
     tile.set_style(&style(&[water_layer("water", "red")]));
     tile.set_necessity(&id, TileNecessity::Required);
     let mut failed = Response::new();
     failed.error = Some(Box::new(ResourceError::new(Reason::Connection, "offline")));
-    file_source.respond(failed);
+    respond_to_oldest(&file_source, failed);
     tile.update();
     assert_eq!(tile.actions(), [StartParse, RequestedFromNetwork, Error]);
     assert!(tile.tile().is_complete() && !tile.tile().is_pending());
 
     tile.store.retry_failed();
     assert_eq!(tile.actions(), [RequestedFromNetwork, StartParse]);
-    file_source.respond(water());
+    respond_to_oldest(&file_source, water());
     tile.update();
     tile.update();
     assert_eq!(tile.actions(), [LoadFromNetwork, EndParse]);
@@ -784,13 +764,13 @@ fn a_retried_load_starts_parsing_again() {
 #[test]
 fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
     let test = Test::new();
-    let file_source = Arc::new(Held::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let store = tile_store(&test.pool, Box::new(InlineWorkers));
     let first = OverscaledTileID::from_zxy(1, 0, 0);
     let second = OverscaledTileID::from_zxy(1, 1, 0);
     let mut tiles = OneTile::new(store, SourceKind::Geometry, first, MapMode::Continuous);
     tiles.add(second);
-    let glyph_source: Arc<dyn FileSource> = Arc::<Held>::clone(&file_source);
+    let glyph_source = Arc::<StubFileSource>::clone(&file_source);
     tiles.store.set_file_source(Some(glyph_source));
     tiles.store.glyphs().set_url("test://{fontstack}/{range}.pbf");
     let labels = style(&[layer(json!({"id": "labels", "type": "symbol", "layout": {"text-field": "a"}}))]);
@@ -807,10 +787,10 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
     tiles.set_data(Some(points()));
     tiles.update();
     tiles.update();
-    assert_eq!(file_source.pending(), 1, "the glyph range's request");
+    assert_eq!(file_source.held().len(), 1, "the glyph range's request");
     let mut failed = Response::new();
     failed.error = Some(Box::new(ResourceError::new(Reason::Other, "offline")));
-    file_source.respond(failed);
+    respond_to_oldest(&file_source, failed);
     tiles.settle(&[first]);
     assert!(!has_glyph(&tiles, &first), "laid out without the glyph");
 
@@ -820,10 +800,10 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
     });
     tiles.update();
     tiles.update();
-    assert_eq!(file_source.pending(), 1, "the range's request again");
+    assert_eq!(file_source.held().len(), 1, "the range's request again");
     let mut glyphs = Response::new();
     glyphs.data = Some(Arc::new(crate::tests::testdata("test/fixtures/resources/glyphs.pbf")));
-    file_source.respond(glyphs);
+    respond_to_oldest(&file_source, glyphs);
     tiles.settle(&[first, second]);
     assert!(has_glyph(&tiles, &second));
     assert!(has_glyph(&tiles, &first), "laid out again with the glyph");

@@ -79,16 +79,11 @@ fn line_draws_build_from_the_counts_of_freed_indexes() {
         let mut geometry = BucketGeometry::default();
         bucket.upload(&mut Upload::geometry(&mut geometry, &[], res));
 
-        // An earlier draw put the indexes in a buffer, which frees their CPU
-        // copy.
+        // Moving the indexes frees the bucket's CPU vector while keeping its
+        // count so a layer rebuilding its draws shares the stored handle.
+        assert!(bucket.triangles.is_moved() && bucket.triangles.data().is_empty());
+        assert_eq!(bucket.triangles.len(), index_count);
         let triangles = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
-        let (_, kept, len) = res.test_upload_indexes(&triangles);
-        assert!(!kept);
-        assert_eq!(len, index_count);
-
-        // A layer that rebuilds its draws of the tile builds the segments
-        // from the counts.
-        let indexes = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
-        assert_eq!(res.test_upload_indexes(&indexes).2, index_count);
+        assert_eq!(bucket_indexes(&geometry, &bucket.triangles), Some(triangles));
     });
 }

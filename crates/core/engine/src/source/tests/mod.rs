@@ -23,7 +23,6 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
 use mln_style::{Edit, Source, Style};
-use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, TransformState};
@@ -33,7 +32,7 @@ use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
 use crate::map::MapMode;
 use crate::source::render_source::RenderSource;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::storage::{FileSource, Kind, RequestOrder, Resource, Responder, Response};
+use crate::storage::{FileSource, Kind, Resource, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::store::TileStore;
@@ -190,30 +189,15 @@ fn circle_layers() -> Vec<Arc<dyn ErasedEvaluatedLayer>> {
     vec![Arc::new(EvaluatedLayer::<Circle>::registered(LayerStyle::recover(layer.style()).unwrap()))]
 }
 
-/// A file source whose tile requests never answer, as tiles in flight: it
-/// records each request's tile and order, and each cancellation.
-#[derive(Default)]
-struct PendingTileSource {
-    requested: Arc<Mutex<Vec<(i8, i32, i32)>>>,
-    orders: Arc<Mutex<Vec<RequestOrder>>>,
-    cancelled: Arc<Mutex<Vec<(i8, i32, i32)>>>,
-}
-
-impl FileSource for PendingTileSource {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        let data = resource.tile_data.as_ref().expect("only tiles are requested");
-        let tile = (data.z, data.x, data.y);
-        self.requested.lock().push(tile);
-        self.orders.lock().push(resource.order.clone());
-        let cancelled = Arc::clone(&self.cancelled);
-        responder.on_cancel(move || cancelled.lock().push(tile));
-        // The request stays open until it's cancelled.
-        std::mem::forget(responder);
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
+/// The tile coordinates `(z, x, y)` of each tile request in `resources`.
+fn requested_tiles(resources: &[Resource]) -> Vec<(i8, i32, i32)> {
+    resources
+        .iter()
+        .map(|resource| {
+            let data = resource.tile_data.as_ref().expect("only tiles are requested");
+            (data.z, data.x, data.y)
+        })
+        .collect()
 }
 
 /// A tiled source of tiles up to zoom 14, drawn with the camera of a map,

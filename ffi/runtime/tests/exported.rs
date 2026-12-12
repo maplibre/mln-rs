@@ -59,7 +59,10 @@ fn render_and_acquire(session: &Session, token: u64) -> AcquiredFrame {
 /// and acquires it.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
-    assert_eq!(FrameDisposition::Rendered, session.settle().disposition);
+    let result = session.frames_until(|result| {
+        (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
+    });
+    assert_eq!(FrameDisposition::Rendered, result.disposition);
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
@@ -134,7 +137,7 @@ fn a_ring_without_a_device_renders_on_one_that_exports_its_kind() {
         assert_eq!(Some(kind), session.render_capabilities().unwrap().export_kind);
         let frame = render_and_acquire(&session, 1);
         assert_eq!(SIZE, exported_image(&frame).0);
-    } else {
+    } else if crate::support::selected_backend().is_none() {
         let error = attach(&map, ring(&EVERY_KIND), None, SyncKinds::NONE).unwrap_err();
         assert_eq!(ErrorKind::Unsupported, error.kind);
     }
@@ -1187,6 +1190,9 @@ mod apple {
             }
         }
 
+        if !crate::support::backend_selected(BackendType::Metal) {
+            return;
+        }
         let Some(mtl_device) = MTLCreateSystemDefaultDevice() else {
             eprintln!("skipped: no Metal device");
             return;

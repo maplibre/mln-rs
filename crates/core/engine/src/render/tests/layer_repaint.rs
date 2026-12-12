@@ -415,22 +415,12 @@ fn retained_draws_skip_prepare_until_frame_or_layer_changes() {
 
 #[test]
 fn retained_raster_layer_reprepares_on_first_frame_after_tile_fade_expires() {
-    use crate::storage::{FileSource, Resource, Responder, Response};
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+    use crate::storage::{FileSource, Response};
 
-    struct StaticPng;
-    impl FileSource for StaticPng {
-        fn load(&self, _resource: &Resource, responder: Responder) {
-            let mut image = mln_style::bitmap::PremultipliedImage::new(Size::new(4, 4));
-            image.data.fill(255);
-            let mut response = Response::new();
-            response.data = Some(Arc::new(crate::image::encode_png(&image)));
-            responder.send(response);
-        }
-
-        fn can_request(&self, _resource: &Resource) -> bool {
-            true
-        }
-    }
+    let mut image = mln_style::bitmap::PremultipliedImage::new(Size::new(4, 4));
+    image.data.fill(255);
+    let png = Arc::new(crate::image::encode_png(&image));
 
     let mut builder = RegistryBuilder::new();
     mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
@@ -455,7 +445,9 @@ fn retained_raster_layer_reprepares_on_first_frame_after_tile_fade_expires() {
     style.apply(Edit::AddLayer { layer, before: None }).unwrap();
     let style = Arc::new(style);
 
-    let file_source: Arc<dyn FileSource> = Arc::new(StaticPng);
+    let file_source = StubFileSource::new(ResponseType::Synchronous);
+    file_source.set_global_response(move |_| Some(Response { data: Some(Arc::clone(&png)), ..Response::new() }));
+    let file_source: Arc<dyn FileSource> = Arc::new(file_source);
     let pool = crate::exec::pool::Pool::local();
     let mut renderer = TestRenderer::with_registry(Size::new(64, 64), registry, &pool);
     let mut transform = Transform::new(ConstrainMode::HeightOnly);

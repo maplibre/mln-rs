@@ -16,7 +16,6 @@ use mln_style::terrain::Terrain;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{PartialTileset, RasterEncoding};
 use mln_style::{Edit, Source, Style};
-use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation, ViewProjection};
@@ -27,7 +26,8 @@ use crate::render::terrain::{RenderTerrain, TerrainCover, TerrainElevation};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::render_source::RenderSource;
 use crate::storage::response::{Reason, ResourceError};
-use crate::storage::{FileSource, Resource, Responder, Response};
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+use crate::storage::{FileSource, Resource, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile::dem::{DemCoords, DemUnpack};
 use crate::tile_store::contents::Contents;
@@ -130,63 +130,40 @@ fn terrain_draws_from_a_raster_dem_source_whose_tileset_has_loaded() {
 /// A file source whose DEM tile requests wait until the test answers them,
 /// and that can answer a request that stays open again, as the online file
 /// source does to retry an error or revalidate expired data.
-#[derive(Default)]
-struct DemTiles {
-    requested: Mutex<Vec<CanonicalTileID>>,
-    pending: Mutex<Vec<(CanonicalTileID, Responder)>>,
-    answered: Mutex<Vec<(CanonicalTileID, Responder)>>,
-}
-
-impl FileSource for DemTiles {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        let data = resource.tile_data.as_ref().expect("only tiles are requested");
-        let tile = CanonicalTileID::new(data.z as u8, data.x as u32, data.y as u32);
-        self.requested.lock().push(tile);
-        self.pending.lock().push((tile, responder));
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
-}
+struct DemTiles(Arc<StubFileSource>);
 
 impl DemTiles {
+    fn new() -> Self {
+        Self(Arc::new(StubFileSource::new(ResponseType::Manual)))
+    }
+
+    fn tile_id(resource: &Resource) -> CanonicalTileID {
+        let data = resource.tile_data.as_ref().expect("only tiles are requested");
+        CanonicalTileID::new(data.z as u8, data.x as u32, data.y as u32)
+    }
+
+    fn file_source(&self) -> Arc<dyn FileSource> {
+        Arc::<StubFileSource>::clone(&self.0)
+    }
+
     /// Answers the waiting requests for which `answer` has a response.
     fn answer(&self, answer: impl Fn(CanonicalTileID) -> Option<Response>) {
-        let pending = std::mem::take(&mut *self.pending.lock());
-        let mut waiting = Vec::new();
-        for (tile, responder) in pending {
-            match answer(tile) {
-                Some(response) => {
-                    responder.send(response);
-                    self.answered.lock().push((tile, responder));
-                }
-                None => waiting.push((tile, responder)),
-            }
-        }
-        self.pending.lock().extend(waiting);
+        self.0.respond_held(|resource| answer(Self::tile_id(resource)));
     }
 
     /// Answers again the answered requests that are still open and for which
     /// `answer` has a response.
     fn answer_again(&self, answer: impl Fn(CanonicalTileID) -> Option<Response>) {
-        let answered = std::mem::take(&mut *self.answered.lock());
-        let open: Vec<_> = answered.into_iter().filter(|(_, responder)| !responder.is_cancelled()).collect();
-        for (tile, responder) in &open {
-            if let Some(response) = answer(*tile) {
-                responder.send(response);
-            }
-        }
-        self.answered.lock().extend(open);
+        self.0.respond_again(|resource| answer(Self::tile_id(resource)));
     }
 
     fn requested(&self) -> BTreeSet<CanonicalTileID> {
-        self.requested.lock().iter().copied().collect()
+        self.0.requests().iter().map(Self::tile_id).collect()
     }
 
     /// How many requests `tile` got.
     fn requests_of(&self, tile: CanonicalTileID) -> usize {
-        self.requested.lock().iter().filter(|&&requested| requested == tile).count()
+        self.0.requests().iter().filter(|resource| Self::tile_id(resource) == tile).count()
     }
 }
 
@@ -234,7 +211,7 @@ struct TerrainLoad {
     transform: Transform,
     style: Style,
     source: Source,
-    tiles: Arc<DemTiles>,
+    tiles: DemTiles,
     pool: TaskGroup,
     store: TileStore,
     render_source: Box<dyn RenderSource>,
@@ -272,7 +249,7 @@ impl TerrainLoad {
             transform,
             style,
             source,
-            tiles: Arc::default(),
+            tiles: DemTiles::new(),
             pool,
             store,
             render_source,
@@ -295,7 +272,7 @@ impl TerrainLoad {
     /// One update, as a frame's.
     fn update(&mut self) {
         crate::tests::update(&mut self.store);
-        let file_source: Arc<dyn FileSource> = Arc::<DemTiles>::clone(&self.tiles);
+        let file_source = self.tiles.file_source();
         let parameters = UpdateParameters {
             elevation: self.seen.clone(),
             file_source: Some(Arc::clone(&file_source)),

@@ -54,6 +54,13 @@ pub(super) struct AttachedTarget {
     pub(super) ring: Option<AttachedRing>,
 }
 
+impl AttachedTarget {
+    pub(super) fn has_unrendered_change(&self, generation: u64) -> bool {
+        generation > 0
+            && (generation != self.attachment.rendered_update() || self.target_generation != self.rendered_generation)
+    }
+}
+
 impl Map {
     // MARK: - Target lifecycle
 
@@ -609,10 +616,7 @@ impl Map {
             return Ok(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, latest_generation));
         };
 
-        let changed = self.attached.as_ref().is_some_and(|attached| {
-            update.generation != attached.attachment.rendered_update()
-                || attached.target_generation != attached.rendered_generation
-        });
+        let changed = self.attached.as_ref().is_some_and(|attached| attached.has_unrendered_change(update.generation));
         if mode != DemandMode::Force && !changed {
             return Ok(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, update.generation));
         }
@@ -796,7 +800,7 @@ impl Map {
                     return Err(Error::failed("the still image request ended without a result"));
                 }
                 let mut woken = signal.0.lock();
-                if !*woken && !guard.map.has_reports() {
+                if !*woken && !guard.map.has_pending_update() {
                     signal.1.wait(&mut woken);
                 }
                 *woken = false;

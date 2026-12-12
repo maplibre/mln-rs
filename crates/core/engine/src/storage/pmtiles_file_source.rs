@@ -802,35 +802,20 @@ mod tests {
     use super::*;
     use crate::storage::local_file_request::read_file;
     use crate::storage::resource::TileFormat;
+    use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 
     /// Holds the archive's reads until the test answers them.
-    #[derive(Default)]
-    struct Held(Mutex<Vec<(Resource, Responder)>>);
-
-    impl FileSource for Held {
-        fn load(&self, resource: &Resource, responder: Responder) {
-            self.0.lock().push((resource.clone(), responder));
-        }
-
-        fn can_request(&self, _resource: &Resource) -> bool {
-            true
-        }
-    }
+    struct Held(Arc<StubFileSource>);
 
     impl Held {
         /// The reads waiting, as their ranges and loading methods.
         fn waiting(&self) -> Vec<((u64, u64), LoadingMethod)> {
-            let held = self.0.lock();
-            held.iter()
-                .filter(|(_, r)| !r.is_cancelled())
-                .map(|(res, _)| (res.data_range.unwrap(), res.loading_method))
-                .collect()
+            self.0.held().into_iter().map(|res| (res.data_range.unwrap(), res.loading_method)).collect()
         }
 
         /// Answers the reads waiting from the archive, or with `error`.
         fn answer(&self, error: Option<Reason>) {
-            let held = std::mem::take(&mut *self.0.lock());
-            for (resource, responder) in held {
+            for (resource, responder) in self.0.take_held() {
                 let mut response = Response::new();
                 match error {
                     Some(reason) => response.error = Some(Box::new(ResourceError::new(reason, "down"))),
@@ -862,9 +847,10 @@ mod tests {
         (task, request, answers)
     }
 
-    fn source() -> (Arc<Held>, PMTilesFileSource) {
-        let held = Arc::new(Held::default());
-        (Arc::clone(&held), PMTilesFileSource::new(held, crate::storage::tests::pool()))
+    fn source() -> (Held, PMTilesFileSource) {
+        let held = Arc::new(StubFileSource::new(ResponseType::Manual));
+        let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&held);
+        (Held(held), PMTilesFileSource::new(file_source, crate::storage::tests::pool()))
     }
 
     /// A tile reads the header and the root directory in one read of the
@@ -898,7 +884,7 @@ mod tests {
 
         let (held, archive) = source();
         let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
-        let (_, responder) = held.0.lock().pop().unwrap();
+        let (_, responder) = held.0.take_newest().unwrap();
         let mut miss = Response::new();
         miss.no_content = true;
         responder.send(miss);
@@ -970,7 +956,7 @@ mod tests {
         // Header + root directory read first (does not carry tile validators).
         held.answer(None);
 
-        let (tile_resource, tile_responder) = held.0.lock().pop().unwrap();
+        let (tile_resource, tile_responder) = held.0.take_newest().unwrap();
         assert_eq!(tile_resource.prior_caching, prior_caching);
         assert_eq!(tile_resource.prior_modified, prior_modified);
         assert_eq!(tile_resource.prior_etag.as_deref(), Some("\"v1\""));

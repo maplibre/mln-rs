@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{Layer, Registry};
 
-use super::{FillBucket, FillLayoutVertex};
+use super::FillBucket;
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::{TestFeature, collection, with_resources};
 
@@ -86,38 +86,23 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
     assert!(vertex_count > 0 && index_count > 0);
 
     with_resources(|res| {
-        // The bucket's upload moves its data to the context's stores, which
-        // hold it until a draw uploads it.
+        // The bucket's upload moves its data to the context's stores, freeing
+        // the CPU vectors on the bucket while preserving counts.
         let mut geometry = BucketGeometry::default();
         upload(&mut bucket, &mut geometry, res);
         let vertices = bucket_vertices(&geometry, &bucket.vertices).expect("moved");
-        assert!(bucket.vertices.data().is_empty());
+        assert!(bucket.vertices.is_moved() && bucket.vertices.data().is_empty());
         assert_eq!(bucket.vertices.len(), vertex_count);
-        let stored = res.test_vertex_bytes(&vertices).expect("stored");
-        assert_eq!(stored.len(), vertex_count * size_of::<FillLayoutVertex>());
-
-        // A draw's upload writes them to buffers.
-        let buffer = res.test_upload_vertices(&vertices).expect("a buffer");
-        let triangles = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
-        let (triangles_buffer, kept, len) = res.test_upload_indexes(&triangles);
-
-        // The CPU copies are gone, the counts that draws are built from
-        // are not.
-        assert!(!res.test_vertices_need_upload(&vertices));
-        assert!(res.test_vertex_bytes(&vertices).is_some_and(<[u8]>::is_empty));
         assert_eq!(vertices.count(), vertex_count);
-        assert!(!kept);
-        assert_eq!(len, index_count);
+
+        let triangles = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
+        assert!(bucket.triangles.is_moved() && bucket.triangles.data().is_empty());
         assert_eq!(bucket.triangles.len(), index_count);
 
-        // A second draw over the same bucket shares the vertices and the
-        // buffer without reading the data.
-        let again = bucket_vertices(&geometry, &bucket.vertices).expect("moved");
-        assert_eq!(vertices, again);
-        let indexes = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
-        assert_eq!(indexes, triangles);
-        assert!(triangles_buffer.is_some() && res.test_upload_indexes(&indexes).0 == triangles_buffer);
-        assert_eq!(buffer, res.test_upload_vertices(&again).expect("a buffer"));
+        // A second draw over the same bucket shares the stored handles without
+        // reading the freed bucket vectors.
+        assert_eq!(bucket_vertices(&geometry, &bucket.vertices), Some(vertices));
+        assert_eq!(bucket_indexes(&geometry, &bucket.triangles), Some(triangles));
 
         // Data-driven paint values are freed too when nothing can rewrite them.
         let binders = bucket.paint_property_binders.get("fill").unwrap();
@@ -125,14 +110,15 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, &geometry, buffer, false).expect("moved");
         assert!(paint.count() > 0);
-        assert!(res.test_upload_vertices(&paint).is_some());
-        assert!(!res.test_vertices_need_upload(&paint));
-        assert!(buffer.shared_vertex_vector.data().is_empty());
+        assert!(buffer.shared_vertex_vector.is_moved() && buffer.shared_vertex_vector.data().is_empty());
     });
 }
 
+/// A fill bucket's upload frees both kinds of outline geometry from the
+/// bucket, and stores the kind that the context's outlines draw: line
+/// indexes, or the ends of instanced quads.
 #[test]
-fn a_fill_bucket_stores_only_the_geometry_its_outlines_use() {
+fn a_fill_bucket_frees_its_outlines_and_stores_the_kind_it_draws() {
     use crate::layers::fill::layer::draws_outline_quads;
 
     let mut bucket = data_driven_fill_bucket(&serde_json::json!(["to-color", ["get", "c"]]));
@@ -143,10 +129,12 @@ fn a_fill_bucket_stores_only_the_geometry_its_outlines_use() {
         let mut geometry = BucketGeometry::default();
         upload(&mut bucket, &mut geometry, res);
         assert!(bucket.basic_lines.data().is_empty());
-        assert_eq!(geometry.test_keeps_indexes(&bucket.basic_lines), !quads);
+        assert!(bucket.outline_ends.data().is_empty());
         assert_eq!(bucket.basic_line_segments.len(), segments);
         if quads {
             assert!(bucket_vertices(&geometry, &bucket.outline_ends).is_some());
+        } else {
+            assert!(bucket_indexes(&geometry, &bucket.basic_lines).is_some());
         }
     });
 }
@@ -193,7 +181,6 @@ fn a_fill_bucket_keeps_the_paint_data_that_feature_state_rewrites() {
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, &geometry, buffer, true).expect("a copy");
         assert!(paint.count() > 0);
-        assert!(res.test_upload_vertices(&paint).is_some());
         assert!(!buffer.shared_vertex_vector.is_moved());
         assert_eq!(buffer.shared_vertex_vector.data().len(), paint.count());
     });

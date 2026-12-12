@@ -25,7 +25,8 @@ use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::map::{MapMode, TerrainOptions};
 use crate::render::events::{RenderMode, RendererEvent, Repaint};
 use crate::render::update_parameters::{StillImageId, UpdateParameters};
-use crate::storage::{FileSource, Resource, Responder, Response};
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+use crate::storage::{FileSource, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::tile::TileOperation;
 
@@ -76,39 +77,47 @@ fn png(pixel: [u8; 4]) -> Response {
 
 /// Answers every tile request at once, sea level for the DEM, grey for the
 /// raster source, but the raster tile `held`, which waits until released.
-#[derive(Default)]
 struct Tiles {
-    held: Mutex<Option<CanonicalTileID>>,
-    waiting: Mutex<Vec<(Responder, Response)>>,
-}
-
-impl FileSource for Tiles {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        let data = resource.tile_data.as_ref().expect("only tiles are requested");
-        let tile = CanonicalTileID::new(data.z as u8, data.x as u32, data.y as u32);
-        let dem = data.url_template.starts_with("dem/");
-        // (1 · 65536 + 134 · 256 + 160) · 0.1 − 10000 = 0 m.
-        let response = png(if dem { [1, 134, 160, 255] } else { [128, 128, 128, 255] });
-        if !dem && *self.held.lock() == Some(tile) {
-            self.waiting.lock().push((responder, response));
-        } else {
-            responder.send(response);
-        }
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
+    held: Arc<Mutex<Option<CanonicalTileID>>>,
+    source: Arc<StubFileSource>,
 }
 
 impl Tiles {
+    fn holding(held: Option<CanonicalTileID>) -> Self {
+        let held = Arc::new(Mutex::new(held));
+        let held_ref = Arc::clone(&held);
+        let source = StubFileSource::new(ResponseType::Synchronous);
+        source.set_global_response(move |resource| {
+            let data = resource.tile_data.as_ref().expect("only tiles are requested");
+            let tile = CanonicalTileID::new(data.z as u8, data.x as u32, data.y as u32);
+            let dem = data.url_template.starts_with("dem/");
+            if !dem && *held_ref.lock() == Some(tile) { None } else { Some(Self::response(dem)) }
+        });
+        Self { held, source: Arc::new(source) }
+    }
+
+    fn response(dem: bool) -> Response {
+        // (1 · 65536 + 134 · 256 + 160) · 0.1 − 10000 = 0 m.
+        png(if dem { [1, 134, 160, 255] } else { [128, 128, 128, 255] })
+    }
+
+    fn file_source(&self) -> Arc<dyn FileSource> {
+        Arc::<StubFileSource>::clone(&self.source)
+    }
+
     /// Answers the held tile.
     fn release(&self) {
         *self.held.lock() = None;
-        let waiting = std::mem::take(&mut *self.waiting.lock());
-        for (responder, response) in waiting {
-            responder.send(response);
-        }
+        self.source.respond_held(|resource| {
+            let data = resource.tile_data.as_ref().expect("only tiles are requested");
+            Some(Self::response(data.url_template.starts_with("dem/")))
+        });
+    }
+}
+
+impl Default for Tiles {
+    fn default() -> Self {
+        Self::holding(None)
     }
 }
 
@@ -153,7 +162,7 @@ impl TileWork {
 /// seen from above over four terrain tiles, drawn frame by frame.
 struct DrapedMap {
     renderer: TestRenderer,
-    tiles: Arc<Tiles>,
+    tiles: Tiles,
     style: Arc<Style>,
     transform: Transform,
     /// The ground the renderer last told of, which the updates carry, as a
@@ -190,7 +199,7 @@ impl DrapedMap {
         });
         DrapedMap {
             renderer: TestRenderer::new(Size::new(SIDE, SIDE), &pool),
-            tiles: Arc::new(tiles),
+            tiles,
             style: Arc::new(style_of(STYLE)),
             transform,
             elevation: None,
@@ -208,7 +217,7 @@ impl DrapedMap {
     /// whether it requested an immediate repaint, any scheduled repaint time,
     /// and the tiles and stacks of the drapes it drew.
     fn frame_info(&mut self) -> (bool, bool, Option<Instant>, BTreeSet<(OverscaledTileID, usize)>) {
-        let file_source: Arc<dyn FileSource> = Arc::<Tiles>::clone(&self.tiles);
+        let file_source = self.tiles.file_source();
         let parameters = UpdateParameters {
             file_source: Some(file_source),
             terrain: self.terrain,
@@ -267,7 +276,7 @@ impl DrapedMap {
             drawn.extend(self.frame().1);
             let worked = self.queued.swap(false, std::sync::atomic::Ordering::SeqCst);
             self.pool.run_all();
-            if !worked && self.work.idle(self.tiles.waiting.lock().len()) {
+            if !worked && self.work.idle(self.tiles.source.held().len()) {
                 drawn.extend(self.frame().1);
                 return drawn;
             }
@@ -450,8 +459,8 @@ fn a_new_image_draws_every_drape_again() {
 #[test]
 fn a_new_source_tile_draws_the_drapes_it_overlaps_again() {
     let held = CanonicalTileID::new(3, 3, 3);
-    let (mut map, drapes) = settled(Tiles { held: Mutex::new(Some(held)), ..Tiles::default() });
-    assert!(!map.tiles.waiting.lock().is_empty(), "the held tile was requested");
+    let (mut map, drapes) = settled(Tiles::holding(Some(held)));
+    assert!(!map.tiles.source.held().is_empty(), "the held tile was requested");
     map.tiles.release();
     let drawn = map.settle();
     let overlapping: BTreeSet<_> = drapes.into_iter().filter(|(drape, _)| held.is_child_of(&drape.canonical)).collect();

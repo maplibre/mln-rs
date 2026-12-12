@@ -165,6 +165,9 @@ fn frame(session: &Session, token: u64) -> FrameResult {
 }
 
 fn device_of(backend: BackendType) -> Option<Device> {
+    if !crate::support::backend_selected(backend) {
+        return None;
+    }
     match Device::with_backend(backend, DeviceOptions::default()) {
         Ok(device) if device.presents_to(mln_runtime::SurfaceType::Win32) => Some(device),
         Ok(_) => {

@@ -10,12 +10,11 @@ use mln_runtime::frame_pacer::Limit;
 use mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 use mln_runtime::{
     AttachOptions, DemandMode, DemandOrigin, ErrorKind, FrameDemand, FrameDisposition, FrameResult, LogicalExtent, Map,
-    RenderTarget,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
-use crate::support::{Count, Session, map, result_of, runtime, solid_style, until, wait};
+use crate::support::{Count, Session, map, offscreen, result_of, runtime, solid_style, until, wait};
 
 const SIZE: Size = Size { width: 16, height: 16 };
 
@@ -115,8 +114,7 @@ impl FakeDisplay {
 /// An offscreen session without a redraw wake that has drawn its map, with
 /// no frame result waiting, so that it has nothing new to draw.
 fn settled_session(map: &Map) -> Session {
-    let (session, attached) =
-        Session::attach(map, RenderTarget::Offscreen { size: SIZE, device: None }, AttachOptions::default()).unwrap();
+    let (session, attached) = Session::attach(map, offscreen(SIZE), AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
     // The redraw that the new session's map asks for comes before the
     // barrier, so the demand after answers it.
@@ -466,7 +464,7 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
     let runtime = runtime();
     let map = map(&runtime);
     let options = AttachOptions { redraw_wake: Some(Arc::new(|| {})), ..AttachOptions::default() };
-    let attached = map.attach_target(RenderTarget::Offscreen { size: SIZE, device: None }, options).unwrap();
+    let attached = map.attach_target(offscreen(SIZE), options).unwrap();
     result_of(attached).unwrap();
     let pacer = Arc::new(FakeDisplay::default()).pacer();
     assert_eq!(map.set_frame_pacer(Some(pacer)).unwrap_err().kind, ErrorKind::InvalidState);

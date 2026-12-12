@@ -18,7 +18,7 @@ use mln_engine::tile::feature::Feature;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_rs::{
     BackendRef, BackendType, BuiltinSourcesExt, Context, DemandMode, Device, DeviceOptions, FeatureState,
-    FeatureStateSelector, FrameDisposition, GeoJsonSourceOptions, GlApi, LocalTarget, Map, MapOptions, MapTarget,
+    FeatureStateSelector, FrameDisposition, GeoJsonSourceOptions, LocalTarget, Map, MapOptions, MapTarget,
     RenderedQueryGeometry, RenderedQueryOptions, parse_geojson,
 };
 use mln_style::feature::Identifier;
@@ -42,19 +42,9 @@ const FRAME_LIMIT: u64 = 10_000;
 /// The device the tests render on: the backend that `MLN_RENDER_BACKEND`
 /// names, or WebGPU. `gl` names OpenGL ES, and `gl-desktop` desktop OpenGL.
 fn harness_device() -> Device {
-    let mut options = DeviceOptions::default();
-    let backend = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
-        Ok("metal") => BackendType::Metal,
-        Ok("vulkan") => BackendType::Vulkan,
-        Ok("d3d12") => BackendType::D3D12,
-        Ok("gl") => BackendType::OpenGL,
-        Ok("gl-desktop") => {
-            options.gl_api = GlApi::Gl;
-            BackendType::OpenGL
-        }
-        Ok("webgpu") | Err(_) => BackendType::WebGPU,
-        Ok(other) => panic!("MLN_RENDER_BACKEND names no backend: {other}"),
-    };
+    let (backend, options) = mln_engine::target::backend_from_env()
+        .expect("valid MLN_RENDER_BACKEND")
+        .unwrap_or((BackendType::WebGPU, DeviceOptions::default()));
     Device::with_backend(backend, options).expect("a device")
 }
 

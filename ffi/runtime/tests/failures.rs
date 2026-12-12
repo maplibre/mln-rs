@@ -19,8 +19,7 @@ use mln_style::size::Size;
 
 use crate::display::{Display, is_idle};
 use crate::support::lends::{self, LendingHost, RenderParameters, runtime};
-use crate::support::still::center_pixel;
-use crate::support::{EventLog, device_of, drawn_center, result_of, wait};
+use crate::support::{EventLog, center_pixel, device_of, drawn_center, result_of, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 

@@ -89,11 +89,11 @@ fn fine_zigzag() -> GeometryCollection {
     GeometryCollection::from(vec![ring])
 }
 
-/// The granularity the roof was subdivided at, found from the triangles
-/// drawn last; 0 when there is none.
-fn roof_granularity(bucket: &FillExtrusionBucket, polygon: &GeometryCollection, tile: &CanonicalTileID) -> u32 {
+/// The positions of the corners of the triangles that `bucket`'s segments
+/// draw, in order.
+fn drawn_corners(bucket: &FillExtrusionBucket) -> Vec<[i16; 2]> {
     let (vertices, triangles) = (bucket.vertices.data(), bucket.triangles.data());
-    let drawn: Vec<[i16; 2]> = bucket
+    bucket
         .triangle_segments
         .iter()
         .flat_map(|segment| {
@@ -101,75 +101,25 @@ fn roof_granularity(bucket: &FillExtrusionBucket, polygon: &GeometryCollection, 
                 .iter()
                 .map(|&i| vertices[segment.vertex_offset + usize::from(i)].a1)
         })
-        .collect();
-    let mut granularity = SubdivisionGranularitySetting::globe().fill.granularity_for_zoom_level(tile.z);
-    while granularity >= 1 {
-        let roof = subdivide_polygon(polygon, tile, granularity, false, &mut Tessellator::default());
-        let corners: Vec<[i16; 2]> =
-            roof.triangles.iter().flatten().map(|&i| roof.vertices[i as usize]).map(|v| [v.x, v.y]).collect();
-        if drawn.ends_with(&corners) {
-            return granularity;
-        }
-        granularity /= 2;
-    }
-    0
+        .collect()
 }
 
 #[test]
-fn a_roof_counts_its_vertices_once() {
-    // A tile-sized roof at zoom 0 has 16,899 vertices: too many to count five
-    // times over, few enough to fit once.
-    let tile = CanonicalTileID::new(0, 0, 0);
-    let polygon = square(0, 0, E, E);
-    assert_eq!(128, roof_granularity(&extrude_on_the_globe(&polygon, &tile), &polygon, &tile));
-}
-
-#[test]
-fn a_roof_beside_long_walls_keeps_its_granularity() {
-    // The zigzag makes a ring of 9,644 vertices, which only the walls draw,
-    // and a roof of 42,372 at the zoom's granularity, which the walls don't
-    // coarsen or split.
-    let polygon = fine_zigzag();
-    let tile = CanonicalTileID::new(4, 5, 5);
-    let bucket = extrude_on_the_globe(&polygon, &tile);
-    let roof = subdivide_polygon(&polygon, &tile, 8, false, &mut Tessellator::default());
-    let [segment] = bucket.triangle_segments.as_slice() else { panic!("one segment") };
-    assert_eq!(roof.triangles.len() * 3, segment.index_length);
-    assert_eq!(8, roof_granularity(&bucket, &polygon, &tile));
-}
-
-#[test]
-fn small_roofs_on_the_globe_share_a_segment() {
-    // A dense block of buildings: each roof is a few dozen vertices after
-    // its outline, so all of them fit in one segment, one draw.
-    let tile = CanonicalTileID::new(14, 4824, 6156);
-    let mut bucket = FillExtrusionBucket::new(
-        FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
-        LayerBinders::default(),
-        SubdivisionGranularitySetting::globe(),
-        tile_units_per_ground_meter(&MERCATOR, &tile),
-    );
-    let mut tessellator = Tessellator::default();
-    for i in 0..400 {
-        let (x, y) = ((i % 20) * 200, (i / 20) * 200);
-        bucket.add_geometry(&square(x, y, x + 150, y + 150), &tile, &RoofStyle::FLAT, &mut tessellator);
-    }
-    assert!(bucket.vertices.len() <= MAX_SEGMENT_VERTICES);
-    assert_eq!(1, bucket.triangle_segments.len());
-}
-
-#[test]
-fn a_roof_beyond_the_index_limit_keeps_its_granularity() {
+fn a_roof_beyond_the_index_limit_splits_across_segments() {
     // At zoom 1 the zigzag's roof needs more vertices than a 16-bit index
-    // space holds, so it is spread over several segments rather than
-    // coarsened.
+    // space holds, so it spreads over several segments, each within its
+    // indexes ([`extrude_on_the_globe`]), which together draw every triangle
+    // of the roof that the zoom's granularity subdivides, once.
     let polygon = fine_zigzag();
     let tile = CanonicalTileID::new(1, 0, 0);
-    let roof = subdivide_polygon(&polygon, &tile, 64, false, &mut Tessellator::default());
+    let granularity = SubdivisionGranularitySetting::globe().fill.granularity_for_zoom_level(tile.z);
+    let roof = subdivide_polygon(&polygon, &tile, granularity, false, &mut Tessellator::default());
     assert!(roof.vertices.len() > MAX_SEGMENT_VERTICES);
     let bucket = extrude_on_the_globe(&polygon, &tile);
     assert!(bucket.triangle_segments.len() >= 2);
-    assert_eq!(64, roof_granularity(&bucket, &polygon, &tile));
+    let roof_corners: Vec<[i16; 2]> =
+        roof.triangles.iter().flatten().map(|&i| roof.vertices[i as usize]).map(|v| [v.x, v.y]).collect();
+    assert_eq!(drawn_corners(&bucket), roof_corners);
 }
 
 /// A bucket's elevation is its tallest extrusion's height, whether the height

@@ -40,6 +40,8 @@ pub(crate) mod context;
 pub(crate) mod draws;
 pub(crate) mod dynamic_texture;
 pub(crate) mod dynamic_texture_atlas;
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod fake_gpu;
 pub(crate) mod identity;
 pub(crate) mod indexes;
 pub(crate) mod objects;

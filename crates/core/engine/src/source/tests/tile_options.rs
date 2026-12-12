@@ -10,10 +10,12 @@ use std::sync::Arc;
 use mln_style::size::Size;
 use mln_style::tileset::PartialTileset;
 
-use super::{PendingTileSource, SourceTest, Tiled, tiles_tileset};
+use super::{SourceTest, Tiled, requested_tiles, tiles_tileset};
 use crate::camera::CameraOptions;
 use crate::map::{Map, MapMode, MapOptions, TileSettings};
 use crate::render::update_parameters::UpdateParameters;
+use crate::storage::FileSource;
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tile_store::tile_parameters::TileParameters;
 
 /// The update that a map of `size` pixels square in `mode` publishes for a
@@ -28,7 +30,7 @@ fn map_update(
     camera: &CameraOptions,
 ) -> Arc<UpdateParameters> {
     let options = MapOptions { map_mode: mode, size: Size::new(size, size), ..MapOptions::default() };
-    let file_source = Arc::new(PendingTileSource::default());
+    let file_source: Arc<dyn FileSource> = Arc::new(StubFileSource::new(ResponseType::Manual));
     let mut map =
         Map::with_file_source(file_source, options, crate::tests::registry(), &crate::tests::pool()).expect("map");
     crate::tests::hold_clock(&map.frame_clock());
@@ -55,14 +57,13 @@ fn map_update(
 /// `tileset` requests for the frame of `update`.
 fn requested(update: &UpdateParameters, kind: Tiled, tileset: PartialTileset) -> Vec<(i8, i32, i32)> {
     let test = SourceTest::new();
-    let file_source = Arc::new(PendingTileSource::default());
-    let requested = Arc::clone(&file_source.requested);
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let parameters = TileParameters {
         pixel_ratio: update.pixel_ratio,
         view: &update.view,
         min_zoom: update.min_zoom,
         max_zoom: update.max_zoom,
-        file_source: Some(file_source),
+        file_source: Some(Arc::<StubFileSource>::clone(&file_source)),
         mode: update.mode,
         time: update.time_point,
         prefetch_zoom_delta: update.prefetch_zoom_delta,
@@ -79,7 +80,7 @@ fn requested(update: &UpdateParameters, kind: Tiled, tileset: PartialTileset) ->
     let mut store = test.store();
     let mut render_source = crate::tests::create_render_source(&source, &mut store);
     render_source.update(&mut store, source.clone(), &kind.layers(), true, true, &parameters);
-    requested.lock().clone()
+    requested_tiles(&file_source.requests())
 }
 
 /// The level of detail options decide how many tiles a 256 pixel still

@@ -363,6 +363,9 @@ pub(super) mod gpu_tests {
         assert!(map.has_target());
         assert!(map.backend().is_some());
         assert!(map.device().is_some());
+        // Before any style loads (`update_generation == 0`), `render()` returns `NoUpdate`,
+        // so `has_pending_update()` must stay false rather than spinning callers.
+        assert!(!map.has_pending_update());
 
         // Solid red background renders and reads back as red.
         map.set_style_json(&solid_background_style("#ff0000")).expect("load red style");

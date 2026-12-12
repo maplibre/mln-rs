@@ -8,11 +8,11 @@ use std::sync::mpsc::{Sender, channel};
 
 use httpmock::MockServer;
 use mln_engine::storage::resource_transform::Transformed;
-use mln_runtime::{AttachOptions, Map, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
+use mln_runtime::{AttachOptions, Map, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use crate::support::{Count, EMPTY_STYLE, map, wait};
+use crate::support::{Count, EMPTY_STYLE, map, offscreen, wait};
 
 /// The calling thread's name, and a flag that it sets once it has ended.
 #[derive(Clone)]
@@ -67,7 +67,7 @@ fn attach_tracking_wake(map: &Map, dropped: Count) {
         }
     }
     let guard = SignalOnDrop(dropped);
-    let target = RenderTarget::Offscreen { size: Size::new(64, 64), device: None };
+    let target = offscreen(Size::new(64, 64));
     let options = AttachOptions {
         frame_wake: Some(std::sync::Arc::new(move || {
             let _ = &guard;

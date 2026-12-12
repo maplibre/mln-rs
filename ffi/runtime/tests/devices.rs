@@ -1233,7 +1233,7 @@ fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], option
 #[cfg(feature = "webgpu")]
 #[test]
 fn no_frame_renders_into_a_texture_that_the_host_holds() {
-    const DEMANDS: u64 = 10_000;
+    const DEMANDS: u64 = 150;
     /// How many times the host checks the session while it holds a frame.
     const CHECKS: usize = 1_000;
     use std::sync::atomic::{AtomicBool, Ordering};

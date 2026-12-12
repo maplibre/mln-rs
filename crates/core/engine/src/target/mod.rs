@@ -26,12 +26,36 @@ pub use device::{
 };
 pub use frame::{DemandMode, DemandOrigin, FrameDemand, FrameDisposition, FrameResult};
 pub use local::{BackendRef, LocalTarget};
+use mln_style::error::Error;
 #[cfg(has_any_backend)]
-use mln_style::error::{Error, ErrorKind};
+use mln_style::error::ErrorKind;
 use mln_style::size::Size;
 pub use ring::{AcquiredFrame, DiscardFrameError, ReleaseFrameError};
 #[doc(hidden)]
 pub use ring::{PublishedFrame, RingPick, RingState};
+
+/// Parses `MLN_RENDER_BACKEND` (`metal`, `vulkan`, `d3d12`, `gl`,
+/// `gl-desktop`, or `webgpu`), returning `Ok(None)` when unset. Not API.
+#[doc(hidden)]
+pub fn backend_from_env() -> Result<Option<(BackendType, DeviceOptions)>, Error> {
+    let Ok(name) = std::env::var("MLN_RENDER_BACKEND") else {
+        return Ok(None);
+    };
+    let mut options = DeviceOptions::default();
+    let backend = match name.to_ascii_lowercase().as_str() {
+        "metal" => BackendType::Metal,
+        "vulkan" => BackendType::Vulkan,
+        "d3d12" => BackendType::D3D12,
+        "gl" => BackendType::OpenGL,
+        "gl-desktop" => {
+            options.gl_api = GlApi::Gl;
+            BackendType::OpenGL
+        }
+        "webgpu" => BackendType::WebGPU,
+        other => return Err(Error::invalid_argument(format!("MLN_RENDER_BACKEND names no backend: {other}"))),
+    };
+    Ok(Some((backend, options)))
+}
 
 /// A graphics backend's `error` as the engine's.
 #[cfg(has_any_backend)]

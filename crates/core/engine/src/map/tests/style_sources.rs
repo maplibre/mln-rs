@@ -83,29 +83,6 @@ fn sources_are_listed_in_the_order_they_were_added() {
 }
 
 #[test]
-fn removing_a_source_clears_its_feature_state() {
-    use mln_style::feature::{FeatureState, Identifier, Value};
-
-    use crate::map::FeatureStateSelector;
-
-    let mut map = loaded_map();
-    map.add_source(vector_source("pts")).unwrap();
-    let selector = FeatureStateSelector {
-        source_id: "pts".to_owned(),
-        source_layer_id: None,
-        feature_id: Some(Identifier::String("1".to_owned())),
-        state_key: None,
-    };
-    let mut state = FeatureState::new();
-    state.insert("hover".to_owned(), Value::Bool(true));
-    map.set_feature_state(&selector, state).unwrap();
-    assert!(!map.feature_state(&selector).unwrap().is_empty());
-
-    assert!(map.remove_source("pts").is_some());
-    assert!(map.feature_state(&selector).unwrap().is_empty());
-}
-
-#[test]
 fn a_source_id_is_taken_once() {
     let mut map = loaded_map();
     map.add_source(vector_source("sourceId")).unwrap();

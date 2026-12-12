@@ -798,6 +798,7 @@ impl DrawObjects {
 
     /// The buffer the draws bind as the storage buffer `id`, of the
     /// vertices read there as of the last upload.
+    #[cfg(test)]
     pub(crate) fn storage_buffer(&self, id: VerticesBinding) -> Option<BufferId> {
         self.storage_vertices.iter().find(|(at, ..)| *at == id).and_then(|&(_, _, buffer)| buffer)
     }
@@ -867,11 +868,6 @@ impl DrawObjects {
         self.pipelines.clear();
         self.geometry = None;
         self.storage_epoch += 1;
-    }
-
-    /// How the objects blend.
-    pub(crate) fn color_mode(&self) -> ColorMode {
-        self.color_mode
     }
 }
 
@@ -1035,6 +1031,7 @@ impl Mesh {
     }
 
     /// See `DrawObjects::storage_buffer`.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn storage_buffer(&self, context: &Context, id: VerticesBinding) -> Option<BufferId> {
         context.mesh(self)?.storage_buffer(id)
