@@ -102,6 +102,16 @@ type Handle = (message: ToMap) => void;
 
 // Frames without a camera change after which the map has stopped moving.
 const IDLE_FRAMES = 10;
+// Extra animation frames to run after the last one that drew. They draw
+// nothing.
+//
+// A workaround for a browser bug, seen in Huawei Browser 14 (an Android
+// WebView on Chromium 99): the frame a worker draws to its canvas may never
+// reach the screen unless another animation frame follows it. Without the
+// extra frames, a map that stops asking for frames once it has loaded can
+// stay stuck showing a half-loaded map until it next draws. One extra
+// frame is not always enough.
+const SETTLE_FRAMES = 2;
 // How often a map that hasn't loaded yet looks again whether it has, and how
 // long a status report waits after the last one.
 const LOADING_POLL_MS = 100;
@@ -466,7 +476,8 @@ async function run({
   // Animation frames run only while the map has work for them: the map
   // says when it next needs one after each (`next_frame`), and asks for one
   // when work arrives between them (`set_wake`), as the page's messages and
-  // rendered frames do.
+  // rendered frames do. A frame that drew is followed by `SETTLE_FRAMES`
+  // more, so that browsers with the bug described there show it.
   let frameRequest: number | null = null;
   let frameTimer: { at: number; id: ReturnType<typeof setTimeout> } | null =
     null;
@@ -604,6 +615,7 @@ async function run({
   let nextFrames = 0; // `nextFrame` requests to answer
   let gpuChecks = 0; // `checkGpu` requests to answer
   let stillFrames = 0;
+  let settleFrames = 0; // extra frames still to run (`SETTLE_FRAMES`)
   let reported = 0;
   let attribution = "";
   let styleName = "";
@@ -689,12 +701,14 @@ async function run({
   function scheduleFrame() {
     const next = map.next_frame();
     const now = performance.now();
-    // `idle` counts still frames, and the others answer with a frame.
+    // `idle` counts still frames, the page's other requests answer with a
+    // frame, and a frame that drew is followed by `SETTLE_FRAMES` more.
     if (
       idle > 0 ||
       nextFrames > 0 ||
       gpuChecks > 0 ||
       readPixels > 0 ||
+      settleFrames > 0 ||
       (next !== undefined && next <= now)
     ) {
       requestFrame();
@@ -714,6 +728,8 @@ async function run({
   let lastDrawn: number | null = null;
   function drawFrame(time: number) {
     const drew = map.frame(performance.now());
+    if (drew) settleFrames = SETTLE_FRAMES;
+    else if (settleFrames > 0) settleFrames--;
     if (drew && readPixels > 0) {
       const pixels = canvasPixels(canvas);
       if (pixels !== undefined) {
