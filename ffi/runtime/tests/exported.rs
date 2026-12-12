@@ -8,13 +8,14 @@
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DmaBufFormat, ErrorKind, ExportKind,
-    ExportKinds, ExportedImage, ExportedRing, FrameDisposition, FrameTextureKind, GpuSync, LogicalExtent, Map,
-    RenderTarget, Runtime, SyncKind, SyncKinds,
+    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, DemandOrigin, Device, DmaBufFormat, ErrorKind,
+    ExportKind, ExportKinds, ExportedImage, ExportedRing, FrameDemand, FrameDisposition, FrameTextureKind, GpuSync,
+    LogicalExtent, Map, RenderTarget, Reply, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::size::Size;
 
-use crate::support::{Session, device_of, runtime, solid_map, wait};
+use crate::driver::start_attach;
+use crate::support::{Count, Session, device_of, runtime, solid_map, start, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 const DEPTH: usize = 3;
@@ -69,7 +70,7 @@ fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
 /// Detaches `session`, so that its map takes another.
 #[expect(clippy::needless_pass_by_value, reason = "a detached session is done with")]
 fn detach(session: Session) {
-    wait(session.detach_target());
+    wait(|r| session.detach_target(r));
 }
 
 /// The backends, in the order that `Device::new` tries them.
@@ -162,12 +163,15 @@ fn an_exported_ring_rejects_what_it_cannot_take() {
     let session = attach(&map, ring(&[kind]), Some(device), SyncKinds::NONE).unwrap();
     let mut deeper = ring(&[kind]);
     deeper.depth += 1;
-    assert_eq!(ErrorKind::InvalidArgument, session.set_exported(SIZE, &deeper).unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidArgument, session.set_exported(SIZE, &deeper, Reply::ignore()).unwrap_err().kind);
     let others: Vec<ExportKind> = EVERY_KIND.into_iter().filter(|other| *other != kind).collect();
-    assert_eq!(ErrorKind::InvalidArgument, session.set_exported(SIZE, &ring(&others)).unwrap_err().kind);
+    assert_eq!(
+        ErrorKind::InvalidArgument,
+        session.set_exported(SIZE, &ring(&others), Reply::ignore()).unwrap_err().kind
+    );
     let held = render_and_acquire(&session, 1);
-    assert_eq!(ErrorKind::InvalidState, session.release_target().unwrap_err().kind);
-    assert_eq!(ErrorKind::InvalidState, session.set_exported(SIZE, &ring(&[kind])).unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, session.release_target(Reply::ignore()).unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, session.set_exported(SIZE, &ring(&[kind]), Reply::ignore()).unwrap_err().kind);
     drop(held);
 }
 
@@ -178,14 +182,14 @@ fn a_released_exported_ring_renders_nothing_until_it_gets_images_again() {
     for kind in EVERY_KIND {
         for (backend, session) in sessions_exporting(&runtime, kind, SyncKinds::NONE) {
             drop(render_and_acquire(&session, 1));
-            assert_eq!(None, wait(session.release_target()), "{backend:?} {kind:?}");
+            assert_eq!(None, wait(|r| session.release_target(r)), "{backend:?} {kind:?}");
             assert!(!session.render_snapshot().unwrap().unwrap().has_target, "{backend:?} {kind:?}");
             let result = session.frame(DemandMode::Force, 2);
             assert_eq!(FrameDisposition::TargetNotReady, result.disposition, "{backend:?} {kind:?}");
             // A resize while released sizes the map alone.
             resize(&session, larger);
             assert!(!session.render_snapshot().unwrap().unwrap().has_target, "{backend:?} {kind:?}");
-            wait(session.set_exported(larger, &ring(&[kind])));
+            wait(|r| session.set_exported(larger, &ring(&[kind]), r));
             assert!(session.render_snapshot().unwrap().unwrap().has_target, "{backend:?} {kind:?}");
             for token in 3..3 + DEPTH as u64 {
                 let frame = render_and_acquire(&session, token);
@@ -215,7 +219,99 @@ fn sessions_exporting(runtime: &Runtime, kind: ExportKind, producer: SyncKinds) 
 /// Resizes the session's ring to `size` logical pixels.
 fn resize(map: &Map, size: Size) {
     let scale_factor = map.render_snapshot().unwrap().unwrap().extent.scale_factor;
-    wait(map.resize(LogicalExtent { size, scale_factor }));
+    wait(|r| map.resize(LogicalExtent { size, scale_factor }, r));
+}
+
+#[test]
+fn a_queued_frame_with_a_free_slot_draws_into_the_replacement_ring() {
+    check_queued_frame(|map, larger, kind, reply| map.set_exported(larger, &ring(&[kind]), reply).unwrap());
+}
+
+#[test]
+fn a_queued_frame_draws_into_the_resized_exported_ring() {
+    check_queued_frame(|map, larger, _, reply| map.resize(LogicalExtent::new(larger, 1.0), reply).unwrap());
+}
+
+fn check_queued_frame(resize: impl Fn(&Map, Size, ExportKind, Reply<mln_runtime::Applied>)) {
+    let runtime = runtime();
+    let larger = Size::new(SIZE.width * 2, SIZE.height);
+    for backend in BACKENDS {
+        let Some(device) = device_of(backend) else { continue };
+        let Some(kind) = device.export_kinds().iter().next() else { continue };
+        let map = red_map(&runtime);
+        let target = RenderTarget::Exported { size: SIZE, ring: ring(&[kind]), device: Some(device) };
+        let (attached, driven) = start_attach(&map, target, AttachOptions::default(), Count::default());
+        driven.serviced(attached).unwrap();
+
+        map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+        let (reply, resized) = driven.reply();
+        resize(&map, larger, kind, reply);
+        // Let the map publish the resize before the driver first sees the demand.
+        wait(|r| map.camera(r));
+        assert_eq!(larger, map.snapshot().unwrap().view.extent.size);
+        driven.serviced(resized).unwrap();
+
+        let result = driven.take_one(&map);
+        assert_eq!(FrameDisposition::Rendered, result.disposition, "{backend:?} {kind:?}");
+        assert_eq!(map.render_snapshot().unwrap().unwrap().generation, result.generation);
+        let frame = map.acquire_frame().unwrap().expect("a frame in the new ring");
+        assert_eq!(larger, exported_image(&frame).0);
+        drop(frame);
+        driven.release(&map);
+    }
+}
+
+#[test]
+fn a_new_demand_supersedes_one_waiting_for_a_free_slot() {
+    let runtime = runtime();
+    for kind in EVERY_KIND {
+        for (_, session) in sessions_exporting(&runtime, kind, SyncKinds::NONE) {
+            let _held: Vec<_> = (0..DEPTH as u64).map(|token| render_and_acquire(&session, token)).collect();
+            wait(|r| session.request_repaint(r));
+            session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 10)).unwrap();
+            session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 11)).unwrap();
+            wait(|r| session.render_barrier(r));
+            let results = session.take_results(2);
+            assert_eq!(
+                (DemandOrigin::Host(10), FrameDisposition::Superseded),
+                (results[0].origin, results[0].disposition)
+            );
+            assert_eq!(
+                (DemandOrigin::Host(11), FrameDisposition::NoUpdate),
+                (results[1].origin, results[1].disposition)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_frame_waiting_for_a_free_slot_draws_into_the_replacement_ring() {
+    let runtime = runtime();
+    let larger = Size::new(SIZE.width * 2, SIZE.height);
+    for kind in EVERY_KIND {
+        for (backend, session) in sessions_exporting(&runtime, kind, SyncKinds::NONE) {
+            let held: Vec<_> = (0..DEPTH as u64).map(|token| render_and_acquire(&session, token)).collect();
+            session.demand_frame(FrameDemand::new(DemandMode::Force, DEPTH as u64)).unwrap();
+
+            // Queue the replacement before the worker can reuse a returned slot.
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            session
+                .camera(Reply::callback(move |_| {
+                    let _ = gate.recv();
+                }))
+                .unwrap();
+            drop(held);
+            let replaced = start(|r| session.set_exported(larger, &ring(&[kind]), r));
+            open.send(()).unwrap();
+            replaced.wait().unwrap();
+
+            let result = session.take_one();
+            assert_eq!(FrameDisposition::Rendered, result.disposition, "{backend:?} {kind:?}");
+            assert_eq!(session.render_snapshot().unwrap().unwrap().generation, result.generation);
+            let frame = session.acquire_frame().unwrap().expect("a frame in the new ring");
+            assert_eq!(larger, exported_image(&frame).0);
+        }
+    }
 }
 
 #[test]
@@ -336,7 +432,8 @@ fn a_resize_that_makes_no_images_fails_the_session() {
             continue;
         }
         let scale_factor = session.render_snapshot().unwrap().unwrap().extent.scale_factor;
-        let Err(error) = session.resize(LogicalExtent { size: huge, scale_factor }).unwrap().wait() else {
+        let resized = start(|r| session.resize(LogicalExtent { size: huge, scale_factor }, r));
+        let Err(error) = resized.wait() else {
             eprintln!("skipped: the {backend:?} ring makes buffers of {huge:?}");
             continue;
         };
@@ -497,9 +594,8 @@ mod linux {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
-        let (map, created) = runtime.create_map(options).unwrap();
-        created.wait().unwrap();
-        wait(map.set_style_json(style.to_owned()));
+        let map = crate::support::map_with(runtime, options);
+        wait(|r| map.set_style_json(style.to_owned(), r));
         map
     }
 
@@ -1019,7 +1115,7 @@ mod win32 {
         // release it in queue order while the read is in flight so the retired
         // generation tears down through deferred destruction.
         let held = render_and_acquire(&session, 10);
-        wait(session.resize(LogicalExtent::new(Size::new(32, 24), 1.0)));
+        wait(|r| session.resize(LogicalExtent::new(Size::new(32, 24), 1.0), r));
         let pending_held = submit_read(&held);
         held.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
         let resized = render_and_acquire(&session, 11);
@@ -1279,7 +1375,7 @@ mod apple {
         // Hold a frame across a resize, submit a read on the shared queue, and
         // release it in queue order while the read is still in flight.
         let held = render_and_acquire(&session, 10);
-        wait(session.resize(LogicalExtent::new(Size::new(32, 24), 1.0)));
+        wait(|r| session.resize(LogicalExtent::new(Size::new(32, 24), 1.0), r));
         let pending_held = submit_read(&held);
         held.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
         let resized = render_and_acquire(&session, 11);
@@ -1346,9 +1442,8 @@ mod android {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
-        let (map, created) = runtime.create_map(options).unwrap();
-        created.wait().unwrap();
-        wait(map.set_style_json(style.to_owned()));
+        let map = crate::support::map_with(runtime, options);
+        wait(|r| map.set_style_json(style.to_owned(), r));
         let ring = ExportedRing {
             android_hardware_buffer_usage: USAGE_CPU_READ_OFTEN,
             ..ring(&[ExportKind::AndroidHardwareBuffer])
