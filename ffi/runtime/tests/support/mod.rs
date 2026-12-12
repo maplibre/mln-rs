@@ -1,7 +1,6 @@
-use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Once};
 
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
@@ -10,11 +9,11 @@ use mln_runtime::{
     FrameDemand, FrameResult, Map, MapOptions, RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions,
     Wake,
 };
+use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
 pub(crate) mod lends;
-pub(crate) mod still;
 
 pub(crate) const EMPTY_STYLE: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
 
@@ -96,14 +95,43 @@ pub(crate) fn solid_map(runtime: &Runtime, mode: MapMode, color: &str) -> Map {
     map
 }
 
-/// A device of `backend`, or `None` where this build or machine has none.
+/// The backend that `MLN_RENDER_BACKEND` names (`webgpu`, `metal`, `vulkan`,
+/// `d3d12`, `gl` or `gl-desktop`), with the options its devices are made
+/// with, or `None` without it.
+pub(crate) fn selected_backend() -> Option<(BackendType, DeviceOptions)> {
+    mln_engine::target::backend_from_env().expect("valid MLN_RENDER_BACKEND")
+}
+
+/// Whether the tests may make devices of `backend`: without
+/// `MLN_RENDER_BACKEND`, every backend, and with it, the one it names.
+pub(crate) fn backend_selected(backend: BackendType) -> bool {
+    selected_backend().is_none_or(|(selected, _)| selected == backend)
+}
+
+/// The device the tests render on: one of the backend that
+/// `MLN_RENDER_BACKEND` names, or without it `None`, the platform's default.
+pub(crate) fn test_device() -> Option<Device> {
+    let (backend, options) = selected_backend()?;
+    Some(Device::with_backend(backend, options).expect("a device of MLN_RENDER_BACKEND's backend"))
+}
+
+/// An offscreen target of `size` on [`test_device`].
+pub(crate) fn offscreen(size: Size) -> RenderTarget {
+    RenderTarget::Offscreen { size, device: test_device() }
+}
+
+/// A device of `backend`, or `None` where this build, machine, or
+/// `MLN_RENDER_BACKEND` leaves it out.
 pub(crate) fn device_of(backend: BackendType) -> Option<Device> {
     device_with(backend, DeviceOptions::default())
 }
 
-/// A device of `backend` made with `options`, or `None` where this build or
-/// machine has none.
+/// A device of `backend` made with `options`, or `None` where this build,
+/// machine, or `MLN_RENDER_BACKEND` leaves it out.
 pub(crate) fn device_with(backend: BackendType, options: DeviceOptions) -> Option<Device> {
+    if !backend_selected(backend) {
+        return None;
+    }
     match Device::with_backend(backend, options) {
         Ok(device) => Some(device),
         Err(error) if error.kind == ErrorKind::Unsupported => {
@@ -114,11 +142,22 @@ pub(crate) fn device_with(backend: BackendType, options: DeviceOptions) -> Optio
     }
 }
 
+/// The pixel at `x`, `y`.
+pub(crate) fn pixel(image: &PremultipliedImage, x: u32, y: u32) -> [u8; 4] {
+    let offset = y as usize * image.stride() + x as usize * 4;
+    image.data[offset..offset + 4].try_into().expect("four channels")
+}
+
+/// The pixel in the image's center.
+pub(crate) fn center_pixel(image: &PremultipliedImage) -> [u8; 4] {
+    pixel(image, image.size.width / 2, image.size.height / 2)
+}
+
 /// The premultiplied RGBA of the center pixel of the frame that `map`
 /// rendered last.
 #[track_caller]
 pub(crate) fn drawn_center(map: &Map) -> [u8; 4] {
-    still::center_pixel(&wait(map.read_texture()))
+    center_pixel(&wait(map.read_texture()))
 }
 
 /// A style centered on 10° N, 20° E at zoom 12 and pitch 60, over the
@@ -129,7 +168,7 @@ pub(crate) const LEVEL_TERRAIN_STYLE: &str = r##"{"version":8,"center":[20,10],"
 /// 1000 m high everywhere, in the Mapbox encoding:
 /// (1 · 65536 + 173 · 256 + 176) · 0.1 − 10000.
 pub(crate) fn serve_level_dem(runtime: &Runtime) {
-    let mut dem = mln_style::bitmap::PremultipliedImage::new(Size::new(4, 4));
+    let mut dem = PremultipliedImage::new(Size::new(4, 4));
     for pixel in dem.data.as_chunks_mut::<4>().0 {
         pixel.copy_from_slice(&[1, 173, 176, 255]);
     }
@@ -156,8 +195,7 @@ pub(crate) fn level_terrain_map(runtime: &Runtime) -> Map {
     let (map, created) = runtime.create_map(options).unwrap();
     result_of(created).unwrap();
     wait(map.set_style_json(LEVEL_TERRAIN_STYLE));
-    let target = RenderTarget::Offscreen { size: Size::new(256, 256), device: None };
-    let attached = map.attach_target(target, AttachOptions::default()).unwrap();
+    let attached = map.attach_target(offscreen(Size::new(256, 256)), AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
     map
 }
@@ -347,70 +385,6 @@ impl Session {
     pub(crate) fn frames_until<T>(&self, done: impl FnMut(FrameResult) -> Option<T>) -> T {
         self.frames_from(DemandMode::Force, done)
     }
-
-    /// Draws frames, as [`frames_until`](Self::frames_until) does, until one
-    /// shows everything loaded with nothing left to animate. Returns that
-    /// frame's result.
-    #[track_caller]
-    pub(crate) fn settle(&self) -> FrameResult {
-        self.settle_from(DemandMode::Force)
-    }
-
-    /// [`settle`](Self::settle), starting with a frame in `mode`.
-    #[track_caller]
-    pub(crate) fn settle_from(&self, mode: DemandMode) -> FrameResult {
-        self.frames_from(mode, |result| {
-            (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
-        })
-    }
-}
-
-/// The warnings logged so far in the test's process, from any thread, each
-/// its message followed by ` name=value` for each of its fields; the first
-/// call makes the test binary's subscriber record them. Tests that share a
-/// process, as `cargo test` runs them, see each other's.
-pub(crate) fn warnings() -> Vec<String> {
-    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    /// An event's message and fields, as one line.
-    #[derive(Default)]
-    struct Line {
-        message: String,
-        fields: String,
-    }
-    impl tracing::field::Visit for Line {
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            if field.name() == "message" {
-                self.message = format!("{value:?}");
-            } else {
-                let _ = write!(self.fields, " {}={value:?}", field.name());
-            }
-        }
-
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            if field.name() == "message" {
-                value.clone_into(&mut self.message);
-            } else {
-                let _ = write!(self.fields, " {}={value}", field.name());
-            }
-        }
-    }
-    struct Warnings;
-    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
-        fn on_event(&self, event: &tracing::Event<'_>, _cx: tracing_subscriber::layer::Context<'_, S>) {
-            if *event.metadata().level() <= tracing::Level::WARN {
-                let mut line = Line::default();
-                event.record(&mut line);
-                WARNINGS.lock().push(format!("{}{}", line.message, line.fields));
-            }
-        }
-    }
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        use tracing_subscriber::layer::SubscriberExt;
-        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Warnings))
-            .expect("the test has no other subscriber");
-    });
-    WARNINGS.lock().clone()
 }
 
 /// The events that a runtime's handler received.
@@ -484,11 +458,14 @@ impl Drop for TempDir {
 }
 
 /// Loads the system's EGL library, or `MLN_EGL_LIBRARY` / `libEGL.dylib` on
-/// macOS.
+/// macOS. Returns `None` when `MLN_RENDER_BACKEND` selects another backend.
 #[cfg(all(has_gl_device, unix))]
 #[expect(unsafe_code, reason = "loading EGL through khronos-egl is FFI")]
 pub(crate) fn load_egl() -> Option<khronos_egl::DynamicInstance<khronos_egl::EGL1_4>> {
     type Egl = khronos_egl::DynamicInstance<khronos_egl::EGL1_4>;
+    if !backend_selected(BackendType::OpenGL) {
+        return None;
+    }
     #[cfg(target_os = "macos")]
     {
         if let Some(path) = std::env::var_os("MLN_EGL_LIBRARY").filter(|path| !path.is_empty()) {

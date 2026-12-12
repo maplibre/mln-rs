@@ -1,5 +1,5 @@
 //! How the source types' sources load: what they describe their fetched
-//! data and the style's GeoJSON as, and what they report. `mln_runtime`'s
+//! data and the style's GeoJSON as, and what they report. `mln-rs`'s
 //! integration tests cover how their tiles load.
 
 use std::sync::Arc;
@@ -312,4 +312,48 @@ fn a_cluster_id_above_u32_is_an_unknown_cluster() {
     for value in query(u64::from(u32::MAX) - 1).iter().chain(&query(*id + (1 << 32))) {
         assert_eq!(Err(ErrorKind::NotFound), value.as_ref().map_err(|e| e.kind), "{value:?}");
     }
+}
+
+/// A source serializes as style JSON that converts back to it, with the
+/// defaults that its type fills in.
+#[rstest]
+#[case::a_raster_source_with_a_url(
+    r#"{"type": "raster", "url": "fixture://tiles.json", "volatile": true}"#,
+    r#"{"type": "raster", "url": "fixture://tiles.json", "tileSize": 512, "volatile": true}"#
+)]
+#[case::an_inline_raster_dem_source(
+    r#"{"type": "raster-dem", "attribution": "Fixture tiles", "tiles": ["fixture://a/{z}/{x}/{y}.png"], "encoding": "custom", "redFactor": 2, "greenFactor": 3, "blueFactor": 4, "baseShift": 5}"#,
+    r#"{"type": "raster-dem", "tiles": ["fixture://a/{z}/{x}/{y}.png"], "attribution": "Fixture tiles", "encoding": "custom", "redFactor": 2.0, "greenFactor": 3.0, "blueFactor": 4.0, "baseShift": 5.0, "tileSize": 512}"#
+)]
+fn a_source_serializes_as_its_style_json(#[case] json: &str, #[case] expected: &str) {
+    let source = converted_source(json).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
+    assert_eq!(source.serialize(), expected);
+    assert_eq!(converted_source(&expected.to_string()).unwrap().serialize(), expected);
+}
+
+/// A GeoJSON source serializes its options as JSON that adds a source of the
+/// same options, and its data only when it loads it from a URL, so that
+/// reading a source never copies its GeoJSON.
+#[test]
+fn a_geojson_source_serializes_its_options_and_only_a_url_for_data() {
+    let clustered = converted_source(
+        r#"{"type": "geojson", "data": {"type": "FeatureCollection", "features": []}, "minzoom": 3, "maxzoom": 12, "buffer": 64, "tolerance": 0.5, "cluster": true, "clusterRadius": 40, "clusterMaxZoom": 10, "clusterMinPoints": 3, "clusterProperties": {"total": ["+", ["get", "weight"]]}, "attribution": "Fixture data"}"#,
+    )
+    .unwrap();
+    let json = clustered.serialize();
+    assert_eq!((&json["minzoom"], &json["maxzoom"], &json["clusterMinPoints"]), (&3.into(), &12.into(), &3.into()));
+    assert!(json["clusterProperties"]["total"].is_array(), "{json}");
+    assert_eq!(json.get("data"), None);
+
+    let mut style = style_with(converted_source(&json.to_string()).unwrap());
+    assert_eq!(style.source("source").unwrap().serialize(), json);
+    let data = create_geojson_data(
+        r#"{"type": "FeatureCollection", "features": []}"#.parse().unwrap(),
+        &GeoJSONOptions::default_options(),
+    );
+    style.apply(set_data("source", Some(data.unwrap()))).unwrap();
+    assert_eq!(style.source("source").unwrap().serialize(), json);
+    style.apply(GeoJsonSourceType::set_url("source", "fixture://points.geojson")).unwrap();
+    assert_eq!(style.source("source").unwrap().serialize()["data"], "fixture://points.geojson");
 }

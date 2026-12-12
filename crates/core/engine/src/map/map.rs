@@ -474,14 +474,8 @@ impl Map {
                 }
             }
         }
-        match &self.attached {
-            Some(attached) => {
-                let latest = self.update_generation();
-                (latest > 0 && latest != attached.attachment.rendered_update())
-                    || attached.target_generation != attached.rendered_generation
-            }
-            None => self.update_generation() > 0,
-        }
+        let latest = self.update_generation();
+        self.attached.as_ref().map_or(latest > 0, |attached| attached.has_unrendered_change(latest))
     }
 
     /// Receives any finished tile/glyph replies into the attached renderer,

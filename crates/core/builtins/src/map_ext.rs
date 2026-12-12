@@ -316,6 +316,37 @@ mod tests {
     const POINT_A: &str = r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0.0,0.0]},"properties":{"name":"a"}}]}"#;
     const POINT_B: &str = r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[10.0,10.0]},"properties":{"name":"b"}}]}"#;
 
+    const LINE: &str = r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]},"properties":{}}]}"#;
+
+    /// Clustering takes a feature collection of points, or of anything a
+    /// filter may drop, and names what it refuses.
+    #[rstest::rstest]
+    #[case::points(POINT_A, false, None)]
+    #[case::an_empty_collection(r#"{"type":"FeatureCollection","features":[]}"#, false, None)]
+    #[case::a_line_that_a_filter_may_drop(LINE, true, None)]
+    #[case::a_line(LINE, false, Some("feature 0 has LineString geometry"))]
+    #[case::a_bare_geometry(r#"{"type":"Point","coordinates":[0,0]}"#, false, Some("the data is a bare geometry"))]
+    #[case::a_single_feature(
+        r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}}"#,
+        false,
+        Some("the data is a single feature")
+    )]
+    fn clustering_takes_a_collection_of_points(
+        #[case] json: &str,
+        #[case] filtered: bool,
+        #[case] refused: Option<&str>,
+    ) {
+        let result = check_clusterable(&parse_geojson(json).unwrap(), filtered);
+        match refused {
+            None => result.unwrap(),
+            Some(reason) => {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind, ErrorKind::InvalidArgument);
+                assert!(error.message.contains(reason), "{}", error.message);
+            }
+        }
+    }
+
     #[test]
     fn parse_geojson_parses_valid_and_rejects_invalid() {
         let parsed = parse_geojson(POINT_A).expect("valid GeoJSON");

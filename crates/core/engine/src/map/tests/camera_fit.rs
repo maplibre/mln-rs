@@ -2,13 +2,18 @@
 //! keeps, how its margin, maximum zoom and pitch limits frame the area, and
 //! the area that a camera shows.
 
+use std::time::Duration;
+
 use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, GeometryCollection, LineString, MultiPoint, Point, Polygon};
 use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
 
-use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions, LogicalExtent};
+use crate::camera::{
+    AnimationOptions, BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraUpdate,
+    CameraUpdateMode, LogicalExtent, TransitionOutcome,
+};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::{Map, MapOptions};
@@ -82,6 +87,83 @@ fn a_fit_with_padding_gives_the_camera_that_padding() {
     let camera = map.camera_for_lat_lng_bounds(&route(), &options).unwrap();
     assert_eq!(camera.padding, Some(padding));
     assert_framed(&mut map, &camera, &route(), &padding);
+}
+
+/// An empty area, and padding and margin that leave no room in the view,
+/// fit no camera, and a fit of them leaves the camera where it is.
+#[test]
+fn a_fit_of_no_area_or_into_no_room_fails() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    let crowded = CameraFitOptions {
+        padding: Some(insets(0.0, 256.0, 0.0, 0.0)),
+        margin: insets(0.0, 0.0, 0.0, 256.0),
+        ..CameraFitOptions::default()
+    };
+    let empty_geometry = CameraFitArea::Geometry(Geometry::GeometryCollection(GeometryCollection(Vec::new())));
+    let before = map.snapshot().view.camera;
+    for (area, options) in [
+        (CameraFitArea::Bounds(route()), crowded),
+        (CameraFitArea::Coordinates(Vec::new()), CameraFitOptions::default()),
+        (empty_geometry, CameraFitOptions::default()),
+    ] {
+        let what = format!("{area:?} {options:?}");
+        assert_eq!(ErrorKind::InvalidArgument, map.camera_for(&area, &options).unwrap_err().kind, "{what}");
+        let update = CameraFitUpdate { fit: options, ..CameraFitUpdate::default() };
+        assert_eq!(ErrorKind::InvalidArgument, map.fit_camera(&area, &update).unwrap_err().kind, "{what}");
+        assert_eq!(map.snapshot().view.camera, before, "{what}");
+    }
+}
+
+/// A fit keeps the padding that a running animation heads for, and leaves
+/// the animations of the fields it keeps running. An anchored animation's
+/// padding goes with its center, which the fit takes, so the fit replaces
+/// the animation and carries the padding to its end itself.
+#[test]
+fn a_fit_keeps_the_padding_that_an_animation_ends_at() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    let sheet = insets(100.0, 0.0, 0.0, 0.0);
+    let area = [ll(37.0, -120.0), ll(38.0, -119.0)];
+    let fit = CameraFitOptions { margin: insets(10.0, 0.0, 0.0, 0.0), ..CameraFitOptions::default() };
+    let sliding = CameraOptions { padding: Some(sheet), ..Default::default() };
+    let turning = CameraOptions { bearing: Some(90.0), pitch: Some(30.0), ..Default::default() };
+    let anchored = CameraOptions {
+        padding: Some(sheet),
+        zoom: Some(4.0),
+        anchor: Some(ScreenCoordinate::new(10.0, 10.0)),
+        ..Default::default()
+    };
+    // A flight couples only its center and zoom, so its padding keeps going.
+    let flying =
+        CameraOptions { center: Some(ll(10.0, 10.0)), zoom: Some(3.0), padding: Some(sheet), ..Default::default() };
+    for (camera, expected, replaced) in [
+        (sliding, sheet, false),
+        (flying, sheet, false),
+        (turning, EdgeInsets::default(), false),
+        (anchored, sheet, true),
+    ] {
+        let what = format!("{camera:?}");
+        let mode = if camera.center.is_some() { CameraUpdateMode::Fly } else { CameraUpdateMode::Ease };
+        let animation = AnimationOptions::new(Duration::from_secs(60));
+        let animating = map.update_camera(&CameraUpdate { mode, camera, animation, ..CameraUpdate::default() });
+        assert_eq!(map.camera_for_lat_lngs(&area, &fit).unwrap().padding, Some(expected), "{what}");
+
+        map.fit_camera(&CameraFitArea::Coordinates(area.to_vec()), &CameraFitUpdate { fit, ..Default::default() })
+            .unwrap();
+        let ended: Vec<_> =
+            map.drain_command_ends().filter(|end| end.command == animating).map(|end| end.end.outcome).collect();
+        if replaced {
+            assert_eq!(ended, [TransitionOutcome::Replaced], "{what}");
+            // The fit jumped, so the padding is already at the end.
+            assert_eq!(map.snapshot().view.camera.padding, sheet, "{what}");
+        } else {
+            assert_eq!(ended, [], "{what}");
+        }
+        map.cancel_transitions();
+        map.jump_to(&CameraOptions { padding: Some(EdgeInsets::default()), ..Default::default() });
+        map.drain_command_ends();
+    }
 }
 
 /// The fitted camera sets every field that decides what it shows, so that

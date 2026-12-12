@@ -25,7 +25,7 @@ fn map_of(runtime: &Runtime, color: &str) -> Map {
 }
 
 fn offscreen() -> RenderTarget {
-    RenderTarget::Offscreen { size: SIZE, device: None }
+    crate::support::offscreen(SIZE)
 }
 
 fn caller_options() -> AttachOptions {
@@ -90,7 +90,7 @@ impl Driven {
     }
 
     fn center_pixel(&self, map: &Map) -> [u8; 4] {
-        crate::support::still::center_pixel(&self.serviced(map.read_texture().unwrap()).unwrap())
+        crate::support::center_pixel(&self.serviced(map.read_texture().unwrap()).unwrap())
     }
 
     /// Releases `map`, servicing its target until the release completes.

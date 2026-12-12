@@ -15,8 +15,7 @@ use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::support::lends::{self, LendingHost, PrerenderParameters, RenderParameters, runtime};
-use crate::support::still::pixel;
-use crate::support::{device_of, result_of, wait};
+use crate::support::{device_of, pixel, result_of, wait};
 
 const SIDE: u32 = 64;
 

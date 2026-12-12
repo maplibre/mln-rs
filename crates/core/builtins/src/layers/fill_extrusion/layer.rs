@@ -1484,56 +1484,11 @@ impl RenderFillExtrusionLayer {
 
 #[cfg(test)]
 mod tests {
-    use mln_engine::draw::{DrawRange, MeshDesc, Textures, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::draw::{VertexAttribute, VertexBinding};
     use mln_gfx::AttributeDataType::{Float, Float4};
-    use mln_gfx::shaders::bindings::VerticesBinding;
-    use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 
     use super::paint_layout;
-    use crate::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
     use crate::layers::test_support::with_resources;
-
-    // A draw binds the buffer of the vertices it reads as a storage buffer as
-    // a buffer of its own, which its uploads write the vertices' updates to.
-    #[test]
-    fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
-        const ID: VerticesBinding = FILL_EXTRUSION_PULLED.vertices_binding("wallVertices");
-        with_resources(|res| {
-            let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
-            let shader = res.shader_key(&FILL_EXTRUSION_PULLED, Uniforms::default(), variant);
-            let vertices = res.dynamic_vertices(&[[0u32; 2], [1; 2]]);
-            let indexes = res.indexes(&[0, 2, 1, 1, 2, 3]);
-            let mesh = res.mesh(MeshDesc {
-                shader,
-                color_mode: ColorMode::alpha_blended(),
-                cull_face_mode: CullFaceMode::back_ccw(),
-                mode: DrawMode::Triangles(),
-                vertices: Vec::new(),
-                vertex_count: 4,
-                instances: None,
-                indexes,
-                ranges: vec![DrawRange::indexes(0)],
-                textures: Textures::default(),
-            });
-            mesh.read_as_storage(res, ID, Some(vertices.clone()));
-            assert!(res.test_storage_buffer(&mesh, ID).is_none(), "bound before the upload");
-
-            res.test_upload_mesh(&mesh);
-            let buffer = res.test_upload_vertices(&vertices);
-            assert!(buffer.is_some() && res.test_storage_buffer(&mesh, ID) == buffer);
-            let uploaded = res.test_rendering_stats().buffer_updates;
-
-            // An update goes to the same buffer.
-            assert!(res.update_vertices(&vertices, &[[2u32; 2], [3; 2]]));
-            res.test_upload_mesh(&mesh);
-            assert_eq!(res.test_rendering_stats().buffer_updates, uploaded + 1);
-            assert_eq!(res.test_storage_buffer(&mesh, ID), buffer);
-
-            mesh.read_as_storage(res, ID, None);
-            res.test_upload_mesh(&mesh);
-            assert!(res.test_storage_buffer(&mesh, ID).is_none());
-        });
-    }
 
     // The pulled walls' shader finds a vertex's paint values where the paint
     // attributes read them.

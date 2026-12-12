@@ -584,6 +584,12 @@ repository.workspace = true
 include = ["/src", "/LICENSE.md"]
 keywords = ["maplibre", "map", "vector-tiles", "gis", "rendering"]
 categories = ["graphics", "rendering::engine", "science::geo"]
+# The one [[test]] below, whose tests/main.rs holds the other files in tests/.
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 # The backends that render targets draw with (crates/core/engine/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
@@ -624,6 +630,16 @@ mln_plugin.workspace = true
 mln_style.workspace = true
 mln_vulkan = { workspace = true, optional = true }
 mln_webgpu = { workspace = true, optional = true }
+
+[dev-dependencies]
+approx.workspace = true
+image_diff.workspace = true
+parking_lot.workspace = true
+rstest.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

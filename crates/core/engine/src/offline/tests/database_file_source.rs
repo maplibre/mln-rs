@@ -8,14 +8,14 @@ use httpmock::MockServer;
 use mln_style::geo::{LatLng, LatLngBounds};
 
 use crate::offline::database_file_source::{DatabaseFileSourceExt, RegionDatabase, region_database};
-use crate::storage::file_source::FileSource;
 use crate::storage::offline::{
     OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionObserver, OfflineRegionStatus,
     OfflineTilePyramidRegionDefinition,
 };
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
+use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::tests::{TempPath, temp_path};
-use crate::storage::{OnlineFileSource, Resource, Responder, Response};
+use crate::storage::{OnlineFileSource, Response};
 
 /// A style without subresources.
 const STYLE: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
@@ -45,19 +45,6 @@ fn style_server() -> MockServer {
         then.status(200).body(STYLE);
     });
     server
-}
-
-/// A network that hands each request it gets to the test to answer.
-struct HeldNetwork(Sender<Responder>);
-
-impl FileSource for HeldNetwork {
-    fn load(&self, _resource: &Resource, responder: Responder) {
-        let _ = self.0.send(responder);
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
 }
 
 /// Sends every status the region reports.
@@ -145,14 +132,14 @@ fn a_region_lives_from_creation_to_deletion() {
 #[test]
 fn a_deleted_region_stops_downloading() {
     let path = temp_path("cache.db");
-    let (network, requests) = channel();
-    let source = region_database(&path, Some(Arc::new(HeldNetwork(network))), crate::tests::registry());
+    let network = Arc::new(StubFileSource::new(ResponseType::Manual));
+    let source = region_database(&path, Some(Arc::<StubFileSource>::clone(&network)), crate::tests::registry());
     let region =
         wait(|done| source.create_offline_region(&definition("http://example.com/style.json"), &Vec::new(), done))
             .unwrap();
     let statuses = observe(&source, &region);
     wait(|done| source.set_offline_region_download_state(region.id, OfflineRegionDownloadState::Active, done)).unwrap();
-    let style = requests.recv().unwrap();
+    let (_, style) = network.wait_for_held();
     wait(|done| source.delete_offline_region(region.id, done)).unwrap();
     assert!(statuses.try_iter().all(|status| !status.complete()));
 
@@ -164,7 +151,7 @@ fn a_deleted_region_stops_downloading() {
     style.send(response);
     wait(|done| source.list_offline_regions(done)).unwrap();
     assert!(statuses.try_recv().is_err());
-    assert!(requests.try_recv().is_err());
+    assert!(network.take_first(|_| true).is_none());
 }
 
 /// A download after invalidating the region revalidates the style with the

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::tileset::Scheme;
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::Mutex;
 
 use crate::exec::queue::Queue;
 use crate::offline::offline_download::{Downloads, OfflineDownload, Post};
@@ -28,7 +28,7 @@ use crate::storage::resource::{Priority, Usage};
 use crate::storage::response::{Caching, Reason, ResourceError};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::tests::fixture;
-use crate::storage::{FileSource, Kind, LoadingMethod, Resource, Responder, Response, TileFormat};
+use crate::storage::{FileSource, Kind, LoadingMethod, Resource, Response, TileFormat};
 use crate::text::glyph::NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK;
 
 /// The database and its downloads, which the test's thread owns as a
@@ -642,50 +642,20 @@ fn an_inactive_downloads_status_counts_what_is_stored() {
 #[test]
 fn a_download_does_not_flood_the_file_source_with_requests() {
     let test = OfflineTest::new();
-    let file_source = Arc::new(HeldRequests::default());
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     let region = test.create_region().expect("region");
     let download =
-        test.download_with_zoom(region.id, STYLE_URL, 0.0, 0.0, true, Arc::<HeldRequests>::clone(&file_source));
+        test.download_with_zoom(region.id, STYLE_URL, 0.0, 0.0, true, Arc::<StubFileSource>::clone(&file_source));
 
     download.set_observer(Some(Rc::new(Observer::default())));
     download.set_state(OfflineRegionDownloadState::Active);
     test.run_loop.run_once();
-    assert_eq!(1, file_source.requests().len());
+    assert_eq!(1, file_source.held().len());
 
-    file_source.respond(Kind::Style, &test.response("style.json"));
+    let (_, style) = file_source.take_first(|resource| resource.kind == Kind::Style).expect("a style request");
+    style.send(test.response("style.json"));
     test.run_loop.run_once();
-    assert_eq!(crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS as usize, file_source.requests().len());
-}
-
-/// Keeps the requests it gets for the test to answer.
-#[derive(Default)]
-struct HeldRequests {
-    requests: Mutex<Vec<(Resource, Responder)>>,
-}
-
-impl HeldRequests {
-    /// The requests that weren't cancelled.
-    fn requests(&self) -> MutexGuard<'_, Vec<(Resource, Responder)>> {
-        let mut requests = self.requests.lock();
-        requests.retain(|(_, responder)| !responder.is_cancelled());
-        requests
-    }
-
-    /// Answers the first request of `kind` with `response`.
-    fn respond(&self, kind: Kind, response: &Response) {
-        let responder = self.requests().iter().find(|(resource, _)| resource.kind == kind).map(|(_, r)| r.clone());
-        responder.expect("a request of the kind").send(response.clone());
-    }
-}
-
-impl FileSource for HeldRequests {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        self.requests().push((resource.clone(), responder));
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
+    assert_eq!(crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS as usize, file_source.held().len());
 }
 
 fn connection_error() -> Response {

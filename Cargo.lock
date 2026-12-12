@@ -2595,6 +2595,7 @@ dependencies = [
 name = "mln-rs"
 version = "0.0.26"
 dependencies = [
+ "approx",
  "geo-types",
  "geojson",
  "glam",
@@ -2603,11 +2604,18 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
+ "mln-rs-image-diff",
  "mln-rs-mtl",
  "mln-rs-plugin",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
+ "parking_lot",
+ "rstest",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2700,7 +2708,6 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-style",
- "mln-rs-webgpu",
  "mln-rs-wire",
  "mlt-core",
  "parking_lot",
@@ -3233,7 +3240,6 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-image-diff",
  "mln-rs-mtl",
  "mln-rs-runtime",
  "mln-rs-style",
@@ -3243,10 +3249,8 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "pollster",
- "rstest",
  "serde_json",
  "tracing",
- "tracing-subscriber",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu",

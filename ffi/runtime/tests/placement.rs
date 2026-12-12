@@ -8,7 +8,6 @@ use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
 use crate::display::Display;
-use crate::support::still::StillOptions;
 use crate::support::wait;
 
 /// An icon at the center, which shows at once: the style's transitions take
@@ -18,7 +17,7 @@ const STYLE: &str = r#"{"version":8,"transition":{"duration":0},"sources":{"poin
 
 #[test]
 fn the_runtime_repaints_a_map_whose_symbols_wait_for_a_placement() {
-    let display = Display::new(StillOptions { size: Size::new(64, 64), ..StillOptions::default() });
+    let display = Display::new(Size::new(64, 64));
     display.load_json(STYLE);
     let marker = PremultipliedImage::from_vec(Size::new(16, 16), vec![255; 16 * 16 * 4]);
     let marker =

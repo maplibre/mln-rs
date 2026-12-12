@@ -21,7 +21,7 @@ mod tile_store_test;
 pub(crate) mod types;
 
 // The tests' backend, which draws nothing.
-pub(crate) mod fake_gpu;
+pub(crate) use crate::draw::fake_gpu;
 
 /// The registrations that the tests' maps, renderers and styles use: the
 /// specification's expression functions, the tests' layer types and source

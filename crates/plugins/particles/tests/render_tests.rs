@@ -12,18 +12,25 @@ use mln_style::size::Size;
 use mln_style::time::Instant;
 use rstest::rstest;
 
+fn run_render_tests(name: &str, tile_worker_codec: usize) {
+    let (built, tmp) = (env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"));
+    assert!(
+        render_test::crate_tests_pass(built, tmp, name, tile_worker_codec, |builder| {
+            mln_particles::register(builder)?;
+            builder.add_projection_plugin(mln_projections::Epsg4326Plugin::new())
+        }),
+        "particles render tests failed (tile_worker_codec={tile_worker_codec})"
+    );
+}
+
 #[test]
 fn render_tests() {
-    let (built, tmp) = (env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"));
-    for (name, tile_worker_codec) in [("particles_render_tests", 0), ("particles_render_tests_through_the_codec", 2)] {
-        assert!(
-            render_test::crate_tests_pass(built, tmp, name, tile_worker_codec, |builder| {
-                mln_particles::register(builder)?;
-                builder.add_projection_plugin(mln_projections::Epsg4326Plugin::new())
-            }),
-            "particles render tests failed (tile_worker_codec={tile_worker_codec})"
-        );
-    }
+    run_render_tests("particles_render_tests", 0);
+}
+
+#[test]
+fn render_tests_through_the_codec() {
+    run_render_tests("particles_render_tests_through_the_codec", 2);
 }
 
 struct OffscreenHarness {

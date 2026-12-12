@@ -14,7 +14,7 @@ use mln_engine::map::MapEvent;
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::resources::{ResourceProvider, ResourceRequest};
 use mln_engine::storage::{FileSource, Request};
-use mln_engine::target::{BackendType, DemandMode, Device, DeviceOptions, FrameDisposition, GlApi};
+use mln_engine::target::{BackendType, DemandMode, Device, DeviceOptions, FrameDisposition};
 use mln_engine::tile::feature::Feature;
 use mln_engine::{Context, ContextOptions, FeatureStateSelector, Map, MapOptions, MapTarget, Registry, RenderMode};
 use mln_style::bitmap::PremultipliedImage;
@@ -41,19 +41,8 @@ use crate::watchdog;
 /// For a name that `MLN_RENDER_BACKEND` doesn't know, and as
 /// [`Device::with_backend`] fails.
 pub fn harness_device() -> Result<Device, Error> {
-    let mut options = DeviceOptions::default();
-    let backend = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
-        Ok("metal") => BackendType::Metal,
-        Ok("vulkan") => BackendType::Vulkan,
-        Ok("d3d12") => BackendType::D3D12,
-        Ok("gl") => BackendType::OpenGL,
-        Ok("gl-desktop") => {
-            options.gl_api = GlApi::Gl;
-            BackendType::OpenGL
-        }
-        Ok("webgpu") | Err(_) => BackendType::WebGPU,
-        Ok(other) => return Err(Error::invalid_argument(format!("MLN_RENDER_BACKEND names no backend: {other}"))),
-    };
+    let (backend, options) =
+        mln_engine::target::backend_from_env()?.unwrap_or((BackendType::WebGPU, DeviceOptions::default()));
     Device::with_backend(backend, options)
 }
 
