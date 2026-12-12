@@ -14,10 +14,17 @@ use mln_gfx::shaders::source::GlslEsSource;
 use super::declarations::{self, Stage};
 use super::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
 
-/// The bytes of a uniform block that holds a window of a storage buffer's
-/// elements: the most that OpenGL ES 3.0 and WebGL2 let every context's
-/// blocks hold (`GL_MAX_UNIFORM_BLOCK_SIZE`).
-const WINDOW_SIZE: usize = 16384;
+/// The most bytes of a uniform block that holds a window of a storage
+/// buffer's elements.
+///
+/// Kept this small as a workaround for a driver bug on Adreno 3xx phones,
+/// seen on an Adreno 308 in Chrome, where maps came out blank. The driver
+/// skips a draw, without a GL error, when the arrays its vertex shader
+/// indexes in uniform blocks total more than 7,680 bytes. A vertex shader
+/// reads at most three windows, so 2 KiB each stays under that. Every
+/// WebGL2 context gets the small windows rather than a list of GPUs: which
+/// drivers have the bug isn't known, and smaller windows cost little.
+const WINDOW_SIZE: usize = 2048;
 
 /// How a uniform block holds a window of a storage buffer's elements, which
 /// the GL buffer holds `stride` bytes apart: `len` of them, from an element
@@ -75,7 +82,7 @@ impl ElementArray {
         Ok(ElementArray { stride, len: 1, step: 1 })
     }
 
-    /// Packed 16 KiB windows when `packed` is true (WebGL2), or one element
+    /// Packed windows when `packed` is true (WebGL2), or one element
     /// per uniform block when false (native OpenGL / OpenGL ES, where
     /// per-draw `glBindBufferRange` is cheap and dynamic UBO array indexing
     /// inhibits shader constant-register promotion).

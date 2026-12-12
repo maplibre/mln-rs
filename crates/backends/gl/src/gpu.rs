@@ -416,7 +416,7 @@ pub struct GlGpu {
     pass: Option<OpenPass>,
     /// The texels each readback read.
     readbacks: SlotMap<ReadbackId, Vec<u8>>,
-    /// Whether storage buffers pack elements into 16 KiB `std140` UBO windows
+    /// Whether storage buffers pack elements into `std140` UBO windows
     /// (WebGL2) instead of binding one element per uniform block (native GL/GLES).
     packed_storage_windows: bool,
     /// Driver-specific workarounds detected at context creation.

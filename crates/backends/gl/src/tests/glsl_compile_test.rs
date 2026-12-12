@@ -176,6 +176,36 @@ fn every_declared_uniform_block_has_a_buffer() {
     }
 }
 
+/// The total bytes of windows a vertex shader can read before the driver of
+/// an Adreno 3xx phone skips its draws, without a GL error (480 `vec4`).
+const ADRENO_3XX_VERTEX_WINDOW_BYTES: usize = 7680;
+
+/// A map is blank on Adreno 3xx phones if any program's vertex shader reads
+/// more window bytes than their driver draws with. The window size is small
+/// to prevent that; this fails if a larger window or another windowed
+/// buffer in a vertex shader brings it back.
+#[test]
+fn vertex_shader_windows_fit_the_adreno_3xx_limit() {
+    for alignment in [1, ALIGNMENT] {
+        for (program, source) in programs() {
+            for variant in variants(program) {
+                let [vertex, _] = stages(source, &variant.key, alignment, true);
+                let windows: usize = declared_blocks(&vertex)
+                    .iter()
+                    .filter_map(|block| uniform_block(variant.key.program(), block, alignment, true))
+                    .filter(|info| info.elements.is_some_and(|(_, elements)| elements.is_window()))
+                    .map(|info| info.size)
+                    .sum();
+                assert!(
+                    windows <= ADRENO_3XX_VERTEX_WINDOW_BYTES,
+                    "{}: vertex stage's windows hold {windows} bytes (alignment={alignment})",
+                    variant.what
+                );
+            }
+        }
+    }
+}
+
 /// SwiftShader, which Chrome's WebGL falls back to without a GPU, misreads a
 /// fragment shader whose blocks shared with the vertex shader don't come
 /// first, in the vertex shader's order (maplibre/maplibre-native#4625).
