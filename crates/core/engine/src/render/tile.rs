@@ -181,19 +181,39 @@ pub(crate) const TILE_BOUNDS: [i32; 4] = [0, 0, constants::EXTENT, constants::EX
 /// the tile `other`. A box that only touches its edge doesn't.
 pub(crate) fn overlaps(tile: &UnwrappedTileID, bounds: [i32; 4], other: &UnwrappedTileID) -> bool {
     // Both boxes in the tile units of the finer of the two zooms, from the
-    // west edge of world copy 0.
+    // west edge of world copy 0. Up to zoom 30 they stay under 2^62, which
+    // an `i64` holds; an `i128` holds a box far outside a tile 32 zooms
+    // above the other.
     let zoom = tile.canonical.z.max(other.canonical.z);
-    // An `i128` holds a box far outside a tile 32 zooms above the other.
+    if zoom <= 30 {
+        overlaps_in::<i64>(tile, bounds, other, zoom)
+    } else {
+        overlaps_in::<i128>(tile, bounds, other, zoom)
+    }
+}
+
+/// [`overlaps`] at `zoom`, in `T`.
+fn overlaps_in<T>(tile: &UnwrappedTileID, bounds: [i32; 4], other: &UnwrappedTileID, zoom: u8) -> bool
+where
+    T: Copy
+        + PartialOrd
+        + From<i16>
+        + From<i32>
+        + From<u32>
+        + std::ops::Add<Output = T>
+        + std::ops::Mul<Output = T>
+        + std::ops::Shl<u8, Output = T>,
+{
     let place = |id: &UnwrappedTileID| {
         let shift = zoom - id.canonical.z;
-        let column = (i128::from(id.wrap) << id.canonical.z) + i128::from(id.canonical.x);
-        let extent = i128::from(constants::EXTENT);
-        ((column * extent) << shift, (i128::from(id.canonical.y) * extent) << shift, shift)
+        let column = (T::from(id.wrap) << id.canonical.z) + T::from(id.canonical.x);
+        let extent = T::from(constants::EXTENT);
+        ((column * extent) << shift, (T::from(id.canonical.y) * extent) << shift, shift)
     };
     let (left, top, shift) = place(tile);
-    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| i128::from(bound) << shift);
+    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| T::from(bound) << shift);
     let (other_left, other_top, other_shift) = place(other);
-    let other_extent = i128::from(constants::EXTENT) << other_shift;
+    let other_extent = T::from(constants::EXTENT) << other_shift;
     left + min_x < other_left + other_extent
         && other_left < left + max_x
         && top + min_y < other_top + other_extent
@@ -445,6 +465,15 @@ mod tests {
             // deepest tile there, and one far east of the tile doesn't.
             (tile(0, 0, 0, 0), [0, 0, 1, 1], tile(0, 32, 0, 0), true),
             (tile(1, 0, 0, 0), [i32::MAX - 10, 0, i32::MAX, 10], tile(0, 32, 0, 0), false),
+            // 30 zooms apart, the farthest world copies and the widest box
+            // still compare exactly.
+            (
+                tile(i16::MAX, 0, 0, 0),
+                [i32::MIN, i32::MIN, i32::MAX, i32::MAX],
+                tile(i16::MAX, 30, (1 << 30) - 1, 0),
+                true,
+            ),
+            (tile(i16::MIN, 0, 0, 0), [0, 0, 1, 1], tile(i16::MAX, 30, 0, 0), false),
         ];
         for (tile, bounds, other, expected) in cases {
             assert_eq!(expected, overlaps(&tile, bounds, &other), "{bounds:?} of {tile:?} over {other:?}");
