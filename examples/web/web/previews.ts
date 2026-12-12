@@ -11,7 +11,7 @@ import type {
   ToPreviews,
 } from "./protocol.ts";
 import { type Style, styleId } from "./styles.ts";
-import { startTileWorker, tileWorker, watchWorkers } from "./workers.ts";
+import { watchWorkers } from "./workers.ts";
 
 export interface PreviewSessionOptions {
   backend: Backend;
@@ -95,15 +95,12 @@ export function startPreviewSession(
       : new Worker(new URL("./preview-worker.ts", import.meta.url), {
           type: "module",
         });
-  const tileWorkers = Array.from({ length: options.tileWorkers }, () =>
-    tileWorker(backend),
-  );
 
   const post = (message: ToPreviews, transfer: Transferable[] = []) => {
     if (!stopped) worker.postMessage(message, transfer);
   };
 
-  let compiledModule: WebAssembly.Module | null = null;
+  let started = false;
 
   const stop = () => {
     if (stopped) return;
@@ -111,25 +108,20 @@ export function startPreviewSession(
     unwatch();
     attached.clear();
     worker.terminate();
-    for (const tw of tileWorkers) tw.terminate();
   };
 
   const unwatch = watchWorkers({
-    backend,
     owner: worker,
-    tileWorkers,
-    getModule: () => compiledModule,
-    isActive: () => !stopped,
+    isActive: () => started && !stopped,
     onOwnerLost: stop,
-    onTileWorkerReplaced: (index, control) =>
-      post({ type: "replaceTileWorker", index, control }, [control]),
-    onTileWorkersChanged: () => post({ type: "ensureTileWorkers" }),
+    onEnsureTileWorkers: () => post({ type: "ensureTileWorkers" }),
   });
 
   const cameraFor = (style: Style) =>
     previewCameraFor(style, camera, currentStyleId, mapSize, width, height);
 
   worker.onmessage = ({ data }: MessageEvent<FromPreviews>) => {
+    if (data.type === "pong") return;
     console.error(`style previews stopped: ${data.message}`);
     stop();
   };
@@ -137,22 +129,18 @@ export function startPreviewSession(
   void options.module.then(
     (module) => {
       if (stopped) return;
-      compiledModule = module;
-      const controls = tileWorkers.map((tw) => startTileWorker(tw, module));
-      post(
-        {
-          type: "start",
-          module,
-          tileWorkers: controls,
-          width,
-          height,
-          ratio,
-          projection,
-          fallbackFontFaces: options.fallbackFontFaces,
-          localIdeographs: options.localIdeographs,
-        },
-        controls,
-      );
+      started = true;
+      post({
+        type: "start",
+        module,
+        tileWorkers: options.tileWorkers,
+        width,
+        height,
+        ratio,
+        projection,
+        fallbackFontFaces: options.fallbackFontFaces,
+        localIdeographs: options.localIdeographs,
+      });
     },
     () => {},
   );

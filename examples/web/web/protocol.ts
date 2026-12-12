@@ -1,11 +1,6 @@
-// The messages between the page (main.ts), the map's Web Worker
-// (map-worker.ts), the style picker's previews' (preview-worker.ts) and the
-// tile workers' Web Workers (tile-worker.ts).
-//
-// Each tile workers' Web Worker has a control port to the map's: the map's
-// runtime connects each of its render sessions to it there, with a port of
-// its own (TileWorkerConnect), and the Web Worker reports there
-// (TileWorkerReport).
+// The messages between the page (main.tsx), the map's Web Worker
+// (map-worker.ts), the style picker's previews' (preview-worker.ts), and
+// their nested tile workers' Web Workers (tile-worker.ts).
 
 import type { Terrain } from "./styles.ts";
 
@@ -245,8 +240,8 @@ export interface Start {
   type: "start";
   module: WebAssembly.Module;
   canvas: OffscreenCanvas;
-  /** One per tile workers' Web Worker: its control port. */
-  tileWorkers: MessagePort[];
+  /** Number of nested tile workers' Web Workers to start. */
+  tileWorkers: number;
   /** CSS pixels. */
   width: number;
   height: number;
@@ -268,14 +263,15 @@ export interface Start {
   fixedLimits: boolean;
   /** A message to panic with once the map exists, for check/check.mjs. */
   panic: string | undefined;
+  /** A message to panic tile worker 0 with once it starts, for check/check.mjs. */
+  panicTile: string | undefined;
 }
 
 /** From the page to the map's Web Worker. */
 export type ToMap =
   | { type: "preload"; style: StyleSource; ratio: number; zoom: number }
   | Start
-  | { type: "ping"; ping: MessagePort }
-  | { type: "replaceTileWorker"; index: number; control: MessagePort }
+  | { type: "ping"; id: number }
   | { type: "ensureTileWorkers" }
   | { type: "readPixels" }
   // Run mln_engine's conformance cases of writes from JS arrays, and of
@@ -415,7 +411,9 @@ export type FromMap =
   // The map didn't start: the browser's API couldn't draw it.
   | { type: "unsupported"; message: string }
   // The map lost its device, as when the browser's GPU process restarts.
-  | { type: "lost"; message: string };
+  | { type: "lost"; message: string }
+  // Liveness reply to `{ type: "ping", id }`.
+  | { type: "pong"; id: number };
 
 /** A style's preview in the style picker (previews.ts). */
 export interface Preview {
@@ -435,8 +433,8 @@ export interface Preview {
 export interface StartPreviews {
   type: "start";
   module: WebAssembly.Module;
-  /** One per tile workers' Web Worker of the previews: its control port. */
-  tileWorkers: MessagePort[];
+  /** Number of nested tile workers' Web Workers to start. */
+  tileWorkers: number;
   /** Every preview's size, in CSS pixels. */
   width: number;
   height: number;
@@ -451,8 +449,7 @@ export interface StartPreviews {
 /** From the page to the previews' Web Worker. */
 export type ToPreviews =
   | StartPreviews
-  | { type: "ping"; ping: MessagePort }
-  | { type: "replaceTileWorker"; index: number; control: MessagePort }
+  | { type: "ping"; id: number }
   | { type: "ensureTileWorkers" }
   | { type: "add"; preview: Preview }
   | { type: "remove"; id: string }
@@ -464,53 +461,31 @@ export type ToPreviews =
   | { type: "pixelRatio"; ratio: number };
 
 /**
- * From the previews' Web Worker to the page: the previews stopped, on a
- * panic or because the browser's API couldn't draw them.
+ * From the previews' Web Worker to the page: the previews stopped, or a
+ * liveness reply.
  */
-export interface FromPreviews {
-  type: "fatal";
-  message: string;
-}
+export type FromPreviews =
+  | { type: "fatal"; message: string }
+  | { type: "pong"; id: number };
 
-/** From the page to a tile workers' Web Worker. */
-export interface StartTileWorker {
-  module: WebAssembly.Module;
-  /** The control port, whose other end is the map's Web Worker. */
-  control: MessagePort;
-  /** A message to panic with once the instance starts, for check/check.mjs. */
-  panic: string | undefined;
-}
-
-/** Messages from the page to a tile workers' Web Worker. */
+/** Messages sent directly to a nested tile worker over `Worker.postMessage`. */
 export type ToTileWorker =
-  | StartTileWorker
-  | { type: "ping"; ping: MessagePort };
+  | {
+      session: number;
+      module: WebAssembly.Module;
+      dataCacheBytes: number;
+    }
+  | [number, unknown]
+  | { ping: number }
+  | { type: "syncClock"; unixSeconds: number; seq: number }
+  | { type: "panic"; message: string };
 
-/**
- * From the map's runtime (or Lab clock sync) to a tile workers' Web Worker
- * over its control port.
- */
-export type TileWorkerConnect =
-  | { module: WebAssembly.Module; port: MessagePort; dataCacheBytes: number }
-  | { ping: MessagePort }
-  | { type: "syncClock"; unixSeconds: number; seq: number };
-
-/**
- * From a tile workers' Web Worker to the map's, over its control port: how
- * many replies it sent in a batch, a clock-sync acknowledgement, or that its
- * instance panicked.
- */
-export type TileWorkerReport =
-  | { replies: number }
-  | { clockAck: number }
+/** Messages sent back by a tile worker over `Worker.postMessage`. */
+export type FromTileWorker =
+  | [number, (Uint8Array | ImageBitmap)[][]]
+  | { pong: number }
+  | { type: "clockAck"; seq: number }
   | { fatal: string };
-
-/**
- * From a tile worker to the map's runtime, over a session's port: a batch of
- * replies, each its bytes and its payloads (raster tiles' images as the
- * bitmaps the browser decoded), or that its instance panicked.
- */
-export type FromTileWorker = (Uint8Array | ImageBitmap)[][] | { fatal: string };
 
 declare global {
   /** The message of the panic that aborted this instance (src/lib.rs). */

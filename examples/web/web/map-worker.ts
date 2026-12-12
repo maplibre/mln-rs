@@ -1,11 +1,9 @@
 // The map's Web Worker: its own instance of the page's module, whose
 // runtime renders the map into the page's canvas (an OffscreenCanvas), so
-// that the map's work never runs on the page's thread. The page starts the
-// tile workers' Web Workers (worker.ts) and gives this worker a control port
-// to each, where the runtime connects its render session to them
-// (`mlnWebConfigureTileWorkers`): requests go as bytes, and replies come back
-// as bytes and payloads, transferred, straight to this worker's instance.
-// The control ports also carry how many replies each tile worker sent.
+// that the map's work never runs on the page's thread. This worker spawns its
+// own nested tile workers' Web Workers (worker.ts) through
+// `mlnWebConfigureTileWorkers`, communicating directly over `Worker.postMessage`
+// (no shipped `MessagePort`s).
 //
 // The page sends a preload as soon as it starts, the start once the module
 // compiled, then the rest of ToMap (protocol.ts); this worker answers with
@@ -34,12 +32,12 @@ import type {
   CheckBindings,
   CheckWebMap,
   FromMap,
+  FromTileWorker,
   Input,
   LabSnapshot,
   Loaded,
   Start,
   StyleSource,
-  TileWorkerReport,
   ToMap,
   WebLabHostEffect,
 } from "./protocol.ts";
@@ -113,8 +111,7 @@ let start: Promise<Handle | undefined> | null = null;
 const early: ToMap[] = []; // messages before the map exists
 onmessage = ({ data }: MessageEvent<ToMap>) => {
   if (data.type === "ping") {
-    data.ping.postMessage(null);
-    data.ping.close();
+    post({ type: "pong", id: data.id });
   } else if (data.type === "preload")
     preloadStyle(data.style, data.ratio, data.zoom);
   else if (data.type === "fetches")
@@ -353,7 +350,7 @@ function percentEncode(text: string): string {
 async function run({
   module,
   canvas,
-  tileWorkers,
+  tileWorkers: tileWorkerCount,
   width,
   height,
   ratio,
@@ -365,6 +362,7 @@ async function run({
   capDrapeMemory,
   fixedLimits,
   panic,
+  panicTile,
 }: Start): Promise<Handle> {
   const {
     default: init,
@@ -381,31 +379,76 @@ async function run({
   stopPump = mlnWebStopPump;
   set_preloads(takePreload);
 
-  // The runtime connects its session to the tile workers' Web Workers over
-  // their control ports, which report the replies they send, clock-sync
-  // acknowledgements, and their panics.
+  // Nested tile workers communicate directly over Worker.postMessage (no
+  // shipped MessagePorts), reporting reply counts, clock-sync acks, and panics.
   let replies = 0;
   let clockSeq = 0;
   const pendingClockAcks = new Set<number>();
   let lastClockUnixSeconds: number | null = null;
   let clockMap: WebMap | undefined;
-  const attachControl = (control: MessagePort, i: number) => {
-    control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
-      if ("fatal" in data) fatal(`tile worker ${i}`, data.fatal);
-      else if ("clockAck" in data) {
-        if (data.clockAck === clockSeq && pendingClockAcks.delete(i)) {
-          if (pendingClockAcks.size === 0) {
-            guard(() => clockMap?.lab_clock_synced());
-            requestFrame();
+  let pendingTilePanic = panicTile;
+  const liveTileWorkers = new Map<number, Worker>();
+  const spawnTileWorker = (i: number): Worker => {
+    const worker = webgl2
+      ? new Worker(new URL("./worker-webgl.ts", import.meta.url), {
+          type: "module",
+        })
+      : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    worker.addEventListener(
+      "message",
+      ({ data }: MessageEvent<FromTileWorker>) => {
+        if (Array.isArray(data) && Array.isArray(data[1])) {
+          replies += data[1].length;
+        } else if (typeof data === "object" && data !== null) {
+          if ("fatal" in data) {
+            fatal(`tile worker ${i}`, data.fatal);
+          } else if ("type" in data && data.type === "clockAck") {
+            if (
+              liveTileWorkers.get(i) === worker &&
+              data.seq === clockSeq &&
+              pendingClockAcks.delete(i)
+            ) {
+              if (pendingClockAcks.size === 0) {
+                guard(() => clockMap?.lab_clock_synced());
+                requestFrame();
+              }
+            }
           }
         }
-      } else {
-        replies += data.replies;
+      },
+    );
+    const terminate = worker.terminate.bind(worker);
+    worker.terminate = () => {
+      if (liveTileWorkers.get(i) === worker) {
+        liveTileWorkers.delete(i);
+        if (pendingClockAcks.delete(i) && pendingClockAcks.size === 0) {
+          const seq = clockSeq;
+          queueMicrotask(() => {
+            if (seq === clockSeq && pendingClockAcks.size === 0) {
+              guard(() => clockMap?.lab_clock_synced());
+              requestFrame();
+            }
+          });
+        }
       }
+      terminate();
     };
+    liveTileWorkers.set(i, worker);
+    if (pendingTilePanic !== undefined && i === 0) {
+      const message = pendingTilePanic;
+      pendingTilePanic = undefined;
+      worker.postMessage({ type: "panic", message });
+    }
+    if (lastClockUnixSeconds !== null) {
+      worker.postMessage({
+        type: "syncClock",
+        unixSeconds: lastClockUnixSeconds,
+        seq: clockSeq,
+      });
+    }
+    return worker;
   };
-  tileWorkers.forEach((control, i) => attachControl(control, i));
-  mlnWebConfigureTileWorkers(tileWorkers.length, (i: number) => tileWorkers[i]);
+  mlnWebConfigureTileWorkers(tileWorkerCount, spawnTileWorker);
 
   // The map's work (finished fetches, worker replies, queued tasks, its
   // frames) runs as soon as the map asks for it, in a task of its own
@@ -476,18 +519,19 @@ async function run({
         if (effect.type === "syncClock") {
           clockSeq++;
           lastClockUnixSeconds = effect.unix_seconds;
-          if (tileWorkers.length === 0) {
+          if (liveTileWorkers.size === 0) {
             map.lab_clock_synced();
           } else {
+            const seq = clockSeq;
             pendingClockAcks.clear();
-            tileWorkers.forEach((control, i) => {
+            for (const [i, worker] of liveTileWorkers) {
               pendingClockAcks.add(i);
-              control.postMessage({
+              worker.postMessage({
                 type: "syncClock",
                 unixSeconds: effect.unix_seconds,
-                seq: clockSeq,
+                seq,
               });
-            });
+            }
           }
         } else if (effect.type === "fetchJson") {
           const { request_id, url } = effect;
@@ -589,7 +633,7 @@ async function run({
     post({
       type: "status",
       text:
-        `${tileWorkers.length} tile workers, ${replies} replies` +
+        `${liveTileWorkers.size} tile workers, ${replies} replies` +
         (webgl2 ? ", WebGL2" : "") +
         (loaded === null
           ? ""
@@ -864,23 +908,6 @@ async function run({
           map.lab_clear_popup();
           syncLab();
           break;
-        case "replaceTileWorker": {
-          const prev = tileWorkers[data.index];
-          if (prev) {
-            prev.onmessage = null;
-            prev.close();
-          }
-          tileWorkers[data.index] = data.control;
-          attachControl(data.control, data.index);
-          if (lastClockUnixSeconds !== null) {
-            data.control.postMessage({
-              type: "syncClock",
-              unixSeconds: lastClockUnixSeconds,
-              seq: clockSeq,
-            });
-          }
-          break;
-        }
         case "ensureTileWorkers":
           void mlnWebEnsureTileWorkers();
           break;

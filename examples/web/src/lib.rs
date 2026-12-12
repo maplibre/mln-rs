@@ -14,8 +14,8 @@
 //! - In each tile worker's Web Worker, `mln_engine::web`'s tile worker side
 //!   (`serve_tile_worker`): a `TileWorkerHost`, which runs the tiles' jobs:
 //!   layouts, and raster and raster-dem tiles' image decodes. The renderer
-//!   sends them only bytes, over a `MessageChannel` between the two Web
-//!   Workers. Both sides make their registry with `registry`.
+//!   sends them only bytes, multiplexed over `Worker.postMessage` between the
+//!   two Web Workers. Both sides make their registry with `registry`.
 //! - In the map's Web Worker again, once a style declares font faces: the
 //!   shaper module (`ffi/web-shaper`), which shapes and rasterizes them
 //!   (`mln_engine::web::shaper`). Only the map's Web Worker loads it, and maps
@@ -61,13 +61,12 @@ static TILE_WORKER_CLOCK: std::sync::LazyLock<mln_example_common::OpeningHoursCl
     mln_example_common::OpeningHoursClock::new(mln_example_common::DEFAULT_OPENING_HOURS_UNIX_SECONDS)
 });
 
-/// Runs tile workers for the map side at the other end of `port`, until it
-/// disconnects. web/tile-worker.ts calls it for each port that a map's Web
-/// Worker sends it.
+/// Runs tile workers for multiplexed map `session`, until it disconnects.
+/// web/tile-worker.ts calls it for each session that a map's Web Worker opens.
 #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-pub fn serve_tile_worker(port: &web_sys::MessagePort, data_cache_bytes: Option<u32>) {
+pub fn serve_tile_worker(session: u32, data_cache_bytes: Option<u32>) {
     let registry = mln_example_common::registry_with_clock(TILE_WORKER_CLOCK.clone());
-    mln_engine::web::tile_worker::serve_with_cache_bytes(port, registry, None, data_cache_bytes);
+    mln_engine::web::tile_worker::serve_with_cache_bytes(session, registry, None, data_cache_bytes);
 }
 
 /// Updates this tile worker instance's `OpeningHoursClock` before the map

@@ -15,19 +15,113 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Tracks the tile workers' Web Workers that the library starts and terminates.
+// Tracks the tile workers' Web Workers that the library starts and terminates,
+// and wraps each module worker script with a test-only channel tracker so the
+// `closed-ports` case can close every tile worker's local pump MessageChannel
+// as well as this worker's own.
 let spawned = 0;
+let tileWorkerReplies = 0;
 const liveWorkers = new Set();
+const workerChannelCloseResolvers = new WeakMap();
+const workerPatchUrl = URL.createObjectURL(
+  new Blob(
+    [
+      `const channels = new Set();
+const NativeMC = globalThis.MessageChannel;
+globalThis.MessageChannel = class extends NativeMC {
+  constructor() {
+    super();
+    channels.add(this);
+  }
+};
+addEventListener("message", (event) => {
+  if (event.data && event.data.__testCloseChannels) {
+    event.stopImmediatePropagation();
+    const count = channels.size;
+    for (const ch of channels) {
+      ch.port1.close();
+      ch.port2.close();
+    }
+    channels.clear();
+    postMessage({ __testChannelsClosed: count });
+  }
+});
+`,
+    ],
+    { type: "text/javascript" },
+  ),
+);
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
-  constructor(...args) {
-    super(...args);
+  constructor(url, options) {
+    const resolved = new URL(url, self.location.href).href;
+    let wrapperUrl = null;
+    if (options?.type === "module") {
+      wrapperUrl = URL.createObjectURL(
+        new Blob(
+          [
+            `import ${JSON.stringify(workerPatchUrl)};\nimport ${JSON.stringify(resolved)};\n`,
+          ],
+          { type: "text/javascript" },
+        ),
+      );
+      super(wrapperUrl, options);
+    } else {
+      super(url, options);
+    }
+    this._wrapperUrl = wrapperUrl;
+    this.addEventListener("message", (event) => {
+      if (
+        event.data &&
+        typeof event.data === "object" &&
+        "__testChannelsClosed" in event.data
+      ) {
+        event.stopImmediatePropagation();
+        const resolve = workerChannelCloseResolvers.get(this);
+        if (resolve) {
+          workerChannelCloseResolvers.delete(this);
+          resolve(event.data.__testChannelsClosed);
+        }
+        return;
+      }
+      if (Array.isArray(event.data) && Array.isArray(event.data[1])) {
+        tileWorkerReplies += event.data[1].length;
+      }
+    });
     spawned++;
     liveWorkers.add(this);
   }
   terminate() {
     liveWorkers.delete(this);
+    if (this._wrapperUrl) {
+      URL.revokeObjectURL(this._wrapperUrl);
+      this._wrapperUrl = null;
+    }
     return super.terminate();
+  }
+};
+function closeWorkerChannels(worker) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("timed out closing tile worker MessageChannels")),
+      10000,
+    );
+    workerChannelCloseResolvers.set(worker, (count) => {
+      clearTimeout(timer);
+      resolve(count);
+    });
+    worker.postMessage({ __testCloseChannels: true });
+  });
+}
+
+// Tracks MessageChannels created by this worker (the pump's local channel) so
+// tests can simulate WebKit closing every MessagePort on Networking restart.
+const activeChannels = new Set();
+const NativeMessageChannel = globalThis.MessageChannel;
+globalThis.MessageChannel = class extends NativeMessageChannel {
+  constructor() {
+    super();
+    activeChannels.add(this);
   }
 };
 
@@ -440,12 +534,37 @@ async function show(
     if (failureStatusOf(map) !== MLN_STATUS_TARGET_LOST) throw error;
     log(label, "failed with its context lost");
   }
-  if (end === "preempt") {
+  if (end === "preempt" || end === "closed-ports") {
     const preempted = [...liveWorkers];
     if (preempted.length === 0)
       throw new Error(`${label}: expected live tile workers`);
     const spawnedBefore = spawned;
-    for (const w of preempted) NativeWorker.prototype.terminate.call(w);
+    let repliesBefore = tileWorkerReplies;
+    if (end === "preempt") {
+      for (const w of preempted) NativeWorker.prototype.terminate.call(w);
+    } else {
+      // Simulate WebKit Networking process restart: close every MessagePort in
+      // this worker AND in every tile worker (each context's local pump
+      // MessageChannel). Tile workers multiplex over Worker.postMessage, so
+      // both pumps self-heal without respawning any worker.
+      const workerClosed = await Promise.all(
+        preempted.map((w) => closeWorkerChannels(w)),
+      );
+      if (workerClosed.some((count) => count === 0)) {
+        throw new Error(
+          `${label}: expected active MessageChannels in every tile worker (${workerClosed.join(", ")})`,
+        );
+      }
+      const channels = [...activeChannels];
+      activeChannels.clear();
+      if (channels.length === 0)
+        throw new Error(`${label}: expected active MessageChannels`);
+      for (const ch of channels) {
+        ch.port1.close();
+        ch.port2.close();
+      }
+      repliesBefore = tileWorkerReplies;
+    }
     isShown = (r, g, b) => g > 200 && r < 50 && b < 50;
     const recovered = new Promise(
       (resolve, reject) => (settled = { resolve, reject }),
@@ -466,6 +585,13 @@ async function show(
         },
       ],
     };
+    if (end === "preempt") {
+      await glue.mlnWebEnsureTileWorkers(150);
+      if (spawned <= spawnedBefore)
+        throw new Error(
+          `${label}: expected replacement workers (${spawnedBefore} -> ${spawned})`,
+        );
+    }
     const restyled = completion();
     check(
       wasm.mln_map_set_style(
@@ -478,19 +604,43 @@ async function show(
     );
     check(await restyled.done, `${label}: green style`);
     demandFrame();
-    await glue.mlnWebEnsureTileWorkers(150);
     await recovered.finally(() => clearTimeout(recoveryTimer));
-    if (spawned <= spawnedBefore)
-      throw new Error(
-        `${label}: expected replacement workers (${spawnedBefore} -> ${spawned})`,
-      );
-    if (preempted.some((w) => liveWorkers.has(w)))
-      throw new Error(`${label}: preempted worker was not terminated`);
-    log(label, "recovered after silent tile worker termination");
+    if (end === "preempt") {
+      if (preempted.some((w) => liveWorkers.has(w)))
+        throw new Error(`${label}: preempted worker was not terminated`);
+    } else {
+      if (spawned !== spawnedBefore)
+        throw new Error(
+          `${label}: tile workers should not respawn on closed MessagePorts (${spawnedBefore} -> ${spawned})`,
+        );
+      if (!preempted.every((w) => liveWorkers.has(w)))
+        throw new Error(`${label}: tile worker unexpectedly terminated`);
+      if (tileWorkerReplies <= repliesBefore)
+        throw new Error(
+          `${label}: expected fresh tile worker replies after closing MessageChannels (${repliesBefore} -> ${tileWorkerReplies})`,
+        );
+    }
+    const restored = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(style)),
+        restored.pointer,
+        prepare(),
+      ),
+      `${label}: restore style`,
+    );
+    check(await restored.done, `${label}: restore style`);
+    log(label, "recovered");
   }
   detaching = true;
 
-  if (end === "detach" || end === "lose" || end === "preempt") {
+  if (
+    end === "detach" ||
+    end === "lose" ||
+    end === "preempt" ||
+    end === "closed-ports"
+  ) {
     const detached = completion();
     check(
       wasm.mln_map_detach_target(map, detached.pointer, prepare()),
@@ -1396,6 +1546,7 @@ try {
     await showAfterContextLoss();
   }
   await show("after silent worker preemption", "preempt");
+  await show("after closed MessagePorts", "closed-ports");
   await showPluginSourceAndLayer();
   if (liveWorkers.size !== 0)
     throw new Error(
@@ -1404,7 +1555,7 @@ try {
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 9 : 5,
+    sessions: params.get("backend") === "gl" ? 10 : 6,
     frames,
     spawned,
   });
