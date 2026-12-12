@@ -662,7 +662,7 @@ impl Transform {
         let globe = self.view().is_globe();
         let cur = self.view().center(WrapMode::Unwrapped);
         let zoom = self.view().zoom();
-        let raw_checked = if globe { self.state.bounds_copy(raw_center) } else { *raw_center };
+        let raw_checked = if globe { self.state.bounds_copy(raw_center).unwrapped() } else { *raw_center };
         let space = PanSpace::for_pose(zoom, cur.latitude(), globe);
         let (cu, cv) = space.coords(&self.state, &cur)?;
         let (ru, rv) = space.coords(&self.state, &raw_checked)?;

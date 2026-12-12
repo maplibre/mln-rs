@@ -204,7 +204,7 @@ impl SkyPass {
 mod tests {
     use approx::assert_abs_diff_eq;
     use glam::Vec3;
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::types::Position;
 
@@ -224,7 +224,7 @@ mod tests {
         };
         let mut state = TransformState::default();
         state.set_size(mln_style::size::Size::new(512, 512));
-        state.set_lat_lng_zoom(&LatLng::new(0.0, 0.0).unwrap(), 1.0);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
         state.set_north_orientation(NorthOrientation::Downwards);
         let sun = Vec3::from_slice(&sun_position(&light, state.view(), 1.0));
         assert_abs_diff_eq!(Vec3::new(-1.5, 0.0, 0.0), sun, epsilon = 1e-5);

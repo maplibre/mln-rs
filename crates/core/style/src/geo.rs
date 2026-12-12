@@ -117,6 +117,57 @@ impl LatLng {
     }
 }
 
+/// A location whose longitude also names a world copy: 200° is 160° W, one
+/// copy east of the one from -180° to 180°.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnwrappedLatLng(LatLng);
+
+impl UnwrappedLatLng {
+    /// Fails as [`LatLng::new`] does.
+    pub fn new(lat: f64, lon: f64) -> Result<Self, Error> {
+        LatLng::new(lat, lon).map(Self)
+    }
+
+    /// The nearest valid location, as [`LatLng::saturating`] gives it.
+    #[must_use]
+    pub fn saturating(lat: f64, lon: f64) -> Self {
+        Self(LatLng::saturating(lat, lon, WrapMode::Unwrapped))
+    }
+
+    /// `lat_lng` in the world copy its longitude names.
+    #[must_use]
+    pub const fn as_given(lat_lng: LatLng) -> Self {
+        Self(lat_lng)
+    }
+
+    #[must_use]
+    pub fn latitude(&self) -> f64 {
+        self.0.latitude()
+    }
+
+    #[must_use]
+    pub fn longitude(&self) -> f64 {
+        self.0.longitude()
+    }
+
+    /// The location in the world copy from -180° to 180°.
+    #[must_use]
+    pub fn wrapped(&self) -> LatLng {
+        self.0.wrapped()
+    }
+
+    /// The location as a [`LatLng`] that keeps its world copy.
+    #[must_use]
+    pub fn unwrapped(&self) -> LatLng {
+        self.0
+    }
+
+    /// Moves to the world copy within half a turn of `end`.
+    pub fn unwrap_for_shortest_path(&mut self, end: &UnwrappedLatLng) {
+        self.0.unwrap_for_shortest_path(&end.0);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct LatLngBounds {
     sw: LatLng,
@@ -238,12 +289,12 @@ impl LatLngBounds {
     /// meridian, so they limit which world copy a point is in, and they
     /// return `point`, as infinite bounds do.
     #[must_use]
-    pub fn nearest_copy(&self, point: &LatLng) -> LatLng {
+    pub fn nearest_copy(&self, point: &LatLng) -> UnwrappedLatLng {
         if !self.bounded || self.east() - self.west() >= constants::DEGREES_MAX {
-            return *point;
+            return UnwrappedLatLng::as_given(*point);
         }
         let turns = ((self.center().longitude() - point.longitude()) / constants::DEGREES_MAX + 0.5).floor();
-        LatLng::saturating(point.latitude(), point.longitude() + turns * constants::DEGREES_MAX, WrapMode::Unwrapped)
+        UnwrappedLatLng::saturating(point.latitude(), point.longitude() + turns * constants::DEGREES_MAX)
     }
 
     /// The location inside the bounds nearest `p`, east or west: its
@@ -255,7 +306,7 @@ impl LatLngBounds {
             return *p;
         }
 
-        let p = self.nearest_copy(p);
+        let p = self.nearest_copy(p).unwrapped();
         let mut lat = p.latitude();
         let mut lng = p.longitude();
 
@@ -500,8 +551,8 @@ mod tests {
             (wide, 380.0, 380.0),
         ] {
             let nearest = bounds.nearest_copy(&ll(5.0, longitude));
-            assert_eq!(ll(5.0, copy), nearest, "{longitude} near {bounds:?}");
-            assert_eq!(nearest, bounds.nearest_copy(&nearest), "{longitude} again near {bounds:?}");
+            assert_eq!(UnwrappedLatLng::new(5.0, copy).unwrap(), nearest, "{longitude} near {bounds:?}");
+            assert_eq!(nearest, bounds.nearest_copy(&nearest.unwrapped()), "{longitude} again near {bounds:?}");
         }
     }
 

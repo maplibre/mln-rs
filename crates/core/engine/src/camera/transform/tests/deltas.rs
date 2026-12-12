@@ -3,6 +3,7 @@
 
 use approx::assert_abs_diff_eq;
 use glam::DVec4;
+use mln_style::geo::UnwrappedLatLng;
 use mln_style::math::deg2rad;
 
 use super::super::flip_y;
@@ -565,7 +566,7 @@ fn from_straight_above_at_sea_level_gestures_move_as_the_state_converts() {
         .view()
         .screen_coordinate_to_lat_lng(&flipped(sc(400.0 - offset.x, 300.0 - offset.y)), WrapMode::Unwrapped)
         .unwrap();
-    expected.set_lat_lng_zoom(&center, 10.0);
+    expected.set_lat_lng_zoom(&UnwrappedLatLng::as_given(center), 10.0);
     let (actual, expected_center) =
         (transform.view().center(WrapMode::Unwrapped), expected.view().center(WrapMode::Unwrapped));
     assert_abs_diff_eq!(expected_center.latitude(), actual.latitude(), epsilon = 1e-9);
@@ -584,7 +585,7 @@ fn from_straight_above_at_sea_level_gestures_move_as_the_state_converts() {
         })
         .unwrap();
     expected.set_angle(deg2rad(-(before.bearing.unwrap() - 12.0)));
-    expected.set_lat_lng_zoom(&before.center.unwrap(), before.zoom.unwrap() + 1.3f64.log2());
+    expected.set_lat_lng_zoom(&UnwrappedLatLng::as_given(before.center.unwrap()), before.zoom.unwrap() + 1.3f64.log2());
     expected.move_lat_lng(&location, &flipped(anchor)).unwrap();
     let (expected, actual) = (expected.camera_options(None), transform.camera_options(None));
     assert_eq!((expected.zoom, expected.bearing), (actual.zoom, actual.bearing), "the pinch");

@@ -11,7 +11,7 @@ use mln_engine::query::IndexedSubfeature;
 use mln_engine::tile::OverscaledTileID;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
-use mln_style::geo::LatLng;
+use mln_style::geo::UnwrappedLatLng;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
@@ -82,7 +82,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch: Alignme
     // DEM tile.
     let mut state = TransformState::default();
     state.set_size(Size::new(1024, 1024));
-    state.set_lat_lng_zoom(&LatLng::new(45.0, 10.0).unwrap(), 10.5);
+    state.set_lat_lng_zoom(&UnwrappedLatLng::new(45.0, 10.0).unwrap(), 10.5);
     state.set_pitch(60f64.to_radians());
     let view = state.view().clone();
     let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 540, 368));

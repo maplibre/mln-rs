@@ -12,7 +12,7 @@ use mln_style::crs::{
 };
 use mln_style::error::Error;
 use mln_style::expression::CameraContext;
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
 
@@ -419,6 +419,12 @@ impl View {
     pub fn center(&self, wrap_mode: WrapMode) -> LatLng {
         let offset = Point::new(-self.params.x, -self.params.y);
         self.params.projection.world().unproject_from_center(&offset, self.params.scale, wrap_mode)
+    }
+
+    /// The center in the world copy the camera is in.
+    #[must_use]
+    pub fn center_unwrapped(&self) -> UnwrappedLatLng {
+        UnwrappedLatLng::as_given(self.center(WrapMode::Unwrapped))
     }
 
     /// The world copy of `location` nearest the center, which bounds can keep

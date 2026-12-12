@@ -606,7 +606,7 @@ mod tests {
     use mln_engine::camera::{ProjectionData, TransformState};
     use mln_engine::tile::OverscaledTileID;
     use mln_style::collections::VecMap;
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::property::stage::PossiblyEvaluated;
@@ -651,7 +651,7 @@ mod tests {
     fn view_at(lon: f64) -> View {
         let mut state = TransformState::default();
         state.set_size(Size { width: 512, height: 512 });
-        state.set_lat_lng_zoom(&LatLng::new(39.0, lon).expect("valid LatLng"), 6.5);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(39.0, lon).expect("valid LatLng"), 6.5);
         state.view().clone()
     }
 

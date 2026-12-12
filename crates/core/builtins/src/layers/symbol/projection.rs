@@ -953,7 +953,7 @@ mod tests {
     use glam::Vec2;
     use mln_engine::camera::{TileProjector, TransformState, View};
     use mln_engine::tile::OverscaledTileID;
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::geometry::Point;
     use mln_style::size::Size;
     use mln_style::tile_id::CanonicalTileID;
@@ -972,7 +972,7 @@ mod tests {
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 512));
         let n = std::f64::consts::PI * (1.0 - 2.0 * 1500.5 / 4096.0);
-        let center = LatLng::new(n.sinh().atan().to_degrees(), 2000.5 / 4096.0 * 360.0 - 180.0).unwrap();
+        let center = UnwrappedLatLng::new(n.sinh().atan().to_degrees(), 2000.5 / 4096.0 * 360.0 - 180.0).unwrap();
         state.set_lat_lng_zoom(&center, 12.5);
         state.set_pitch(60f64.to_radians());
         state.set_angle(0.4);
@@ -1070,7 +1070,7 @@ mod tests {
             .unwrap();
         // Look north at 85° tilt from the center of tile 14/8192/8192.
         let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
-        let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
+        let center = UnwrappedLatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
         state.set_lat_lng_zoom(&center, 17.5);
         state.set_pitch(85f64.to_radians());
         let view = state.view();

@@ -47,7 +47,7 @@ fn linear(color: &Color, opacity: f32) -> [f32; 4] {
 mod tests {
     use approx::assert_abs_diff_eq;
     use mln_style::MapProjection;
-    use mln_style::geo::LatLng;
+    use mln_style::geo::UnwrappedLatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::size::Size;
 
@@ -70,7 +70,7 @@ mod tests {
     fn pitched(pitch: f64) -> TransformState {
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 384));
-        state.set_lat_lng_zoom(&LatLng::new(46.5, 7.9).unwrap(), 12.0);
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(46.5, 7.9).unwrap(), 12.0);
         state.set_center_altitude(1000.0);
         state.set_pitch(pitch.to_radians());
         state.set_terrain_min_elevation(Some(500.0));

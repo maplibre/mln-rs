@@ -3,13 +3,12 @@
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use mln_style::geo::WrapMode;
+use mln_style::geo::{UnwrappedLatLng, WrapMode};
 use mln_style::interpolate::interpolate;
 
 use super::transition::{AlongFn, FrameFn, ImmediateTarget, LimitSettle, TransitionSpec};
 use super::{
-    BEARING, CameraCommandId, PITCH, Transform, frame_edge_insets, frame_unproject, lat_lng, nanos_from_secs,
-    normalize_angle,
+    BEARING, CameraCommandId, PITCH, Transform, frame_edge_insets, frame_unproject, nanos_from_secs, normalize_angle,
 };
 use crate::camera::{
     AnimationOptions, CameraOptions, TransformState, TransitionOutcome, VerticalPerspectiveProjection,
@@ -119,12 +118,12 @@ impl Transform {
         }
 
         let padding = camera.padding.unwrap_or(self.state.view().padding());
-        let mut start_lat_lng = self.view().center(WrapMode::Unwrapped);
-        let unwrapped_lat_lng = camera.center.unwrap_or(start_lat_lng);
+        let mut start_lat_lng = self.view().center_unwrapped();
+        let unwrapped_lat_lng = camera.center.unwrap_or(start_lat_lng.unwrapped());
         // On the globe the ease heads for the center the zoom it was given
         // allows, or else the zoom it starts from; its last
         // frame is bounded by the zoom it ends on.
-        let lat_lng_end = if elastic_axes.pan {
+        let lat_lng_end = UnwrappedLatLng::as_given(if elastic_axes.pan {
             if self.state.limits().bounds.is_none()
                 && self.state.constrain_mode() != crate::camera::ConstrainMode::WidthAndHeight
                 && !globe
@@ -140,11 +139,11 @@ impl Transform {
                 } else {
                     // The ease heads for the copy the bounds keep, not one a
                     // world away that every frame would clamp to an edge.
-                    self.state.bounds_copy(&unwrapped_lat_lng)
+                    self.state.bounds_copy(&unwrapped_lat_lng).unwrapped()
                 },
                 if camera.zoom.is_some() { zoom } else { self.view().zoom() },
             )
-        };
+        });
 
         let mut bearing = match camera.bearing {
             Some(b) => mln_style::math::deg2rad(-b),
@@ -194,7 +193,8 @@ impl Transform {
         let is_immediate = duration == Duration::ZERO;
         let owns_zoom = camera.zoom.is_some() || is_immediate || (globe && camera.center.is_some());
         let limit_zoom = if owns_zoom { zoom } else { self.end_zoom() };
-        let limit_center = if camera.center.is_some() || is_immediate { lat_lng_end } else { self.end_center() };
+        let limit_center =
+            if camera.center.is_some() || is_immediate { lat_lng_end.unwrapped() } else { self.end_center() };
         let limit_lat = self.state.limits().bounds.map_or(limit_center, |b| b.constrain(&limit_center)).latitude();
         let limit_globe = match &self.projection_for_zoom {
             Some(projection_for_zoom) => projection_for_zoom(limit_zoom).globe_transition() > 0.0,
@@ -239,7 +239,7 @@ impl Transform {
         let mut fields = if globe && moves_around_anchor {
             CameraOptions { zoom: Some(zoom), ..*input_camera }
         } else if globe && moves_center {
-            CameraOptions { center: Some(lat_lng_end), zoom: Some(zoom), ..*input_camera }
+            CameraOptions { center: Some(lat_lng_end.unwrapped()), zoom: Some(zoom), ..*input_camera }
         } else {
             *input_camera
         };
@@ -297,7 +297,7 @@ impl Transform {
                 // the world is the same while assuring the end longitude
                 // remains wrapped.
                 let wrap = unwrapped_lat_lng.longitude() - lat_lng_end.longitude();
-                start_lat_lng = lat_lng(start_lat_lng.latitude(), start_lat_lng.longitude() - wrap);
+                start_lat_lng = UnwrappedLatLng::saturating(start_lat_lng.latitude(), start_lat_lng.longitude() - wrap);
             } else {
                 // Find the shortest path otherwise.
                 start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
@@ -307,8 +307,8 @@ impl Transform {
 
         let start_scale = self.state.view().scale();
         let world = self.state.view().world().clone();
-        let start_point = world.project(&start_lat_lng, start_scale);
-        let end_point = world.project(&lat_lng_end, start_scale);
+        let start_point = world.project(&start_lat_lng.unwrapped(), start_scale);
+        let end_point = world.project(&lat_lng_end.unwrapped(), start_scale);
 
         // Minimize rotation by taking the shorter path around the circle.
         bearing = normalize_angle(bearing, self.state.view().angle());
@@ -362,8 +362,11 @@ impl Transform {
                 // An anchor moves the center a frame at a time (see
                 // apply_transitions), so it stays, and the zoom follows its
                 // latitude to keep the planet's size.
-                let mut frame_lat_lng =
-                    if moves_around_anchor { state.view().center(WrapMode::Unwrapped) } else { lat_lng_end };
+                let mut frame_lat_lng = if moves_around_anchor {
+                    state.view().center(WrapMode::Unwrapped)
+                } else {
+                    lat_lng_end.unwrapped()
+                };
                 let mut frame_zoom = zoom;
                 if moves_around_anchor {
                     frame_zoom = interpolate(&normalized_start_zoom, &normalized_zoom, t)
@@ -371,7 +374,7 @@ impl Transform {
                 } else if t < 1.0 {
                     let factor = t * base.powf(1.0 - t);
                     frame_lat_lng = VerticalPerspectiveProjection::interpolate_lat_lng(
-                        &start_lat_lng,
+                        &start_lat_lng.unwrapped(),
                         delta_latitude,
                         delta_longitude,
                         factor,
@@ -386,7 +389,7 @@ impl Transform {
                 }
                 (Some(frame_lat_lng), frame_zoom)
             } else if t == 1.0 {
-                (Some(lat_lng_end), zoom)
+                (Some(lat_lng_end.unwrapped()), zoom)
             } else {
                 let frame_point = interpolate(&start_point, &end_point, t);
                 let frame_lat_lng = frame_unproject(&world, &frame_point, start_scale, WrapMode::Unwrapped);

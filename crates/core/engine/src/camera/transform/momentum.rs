@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use std::time::Duration;
 
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
@@ -854,7 +854,7 @@ impl Transform {
                 center = bounded_center;
             }
         }
-        self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, zoom));
+        self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&UnwrappedLatLng::as_given(center), zoom));
     }
 
     /// Places one sampled scalar spring value (`zoom`, `angle` rad, or `pitch`
@@ -986,7 +986,7 @@ impl Transform {
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
             let elastic = ElasticAxes { zoom: elastic_zoom, pan: false };
             self.state.with_elastic(elastic, |state| {
-                state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
+                state.set_lat_lng_zoom(&UnwrappedLatLng::as_given(camera.center.unwrap_or(unwrapped)), zoom);
             });
             if let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
                 return PanStep::Bounced(plan);
@@ -1091,7 +1091,7 @@ impl Transform {
             self.state.set_angle(mln_style::math::deg2rad(-bearing));
         }
         self.state.with_elastic(ElasticAxes { zoom: elastic_zoom, pan: false }, |state| {
-            state.set_lat_lng_zoom(&center, zoom);
+            state.set_lat_lng_zoom(&UnwrappedLatLng::as_given(center), zoom);
         });
     }
 
@@ -1105,11 +1105,11 @@ impl Transform {
     ) -> ScalarStep {
         let before = self.state.view().zoom();
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_ZOOM);
-        let center = self.view().center(WrapMode::Unwrapped);
+        let center = self.view().center_unwrapped();
         let rest_max = self.state.limits().max_zoom;
         let raw = before + zoom;
         let mut target = mln_style::math::clamp_f64(raw, self.state.min_zoom_at_latitude(center.latitude()), rest_max);
-        let mut camera = CameraOptions { center: Some(center), ..Default::default() };
+        let mut camera = CameraOptions { center: Some(center.unwrapped()), ..Default::default() };
         if !elastic.pan {
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
         } else if let Some(min_screen_zoom) = self.state.min_zoom_for_screen_bounds() {
@@ -1117,7 +1117,7 @@ impl Transform {
         }
         let step_elastic = ElasticAxes { zoom: false, pan: elastic.pan };
         self.state.with_elastic(step_elastic, |state| {
-            state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
+            state.set_lat_lng_zoom(&camera.center.map_or(center, UnwrappedLatLng::as_given), target);
         });
         match anchor {
             // On the globe the zoom around the anchor is the globe's, as in
