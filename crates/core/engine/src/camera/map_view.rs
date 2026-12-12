@@ -269,13 +269,10 @@ impl ViewProjection {
     /// between them.
     #[must_use]
     pub(crate) fn globe_transition(&self) -> f64 {
-        if self.from == self.to {
-            return if self.from.is_spherical() { 1.0 } else { 0.0 };
-        }
-        let share = self.transition.clamp(0.0, 1.0);
+        let share = || self.transition.clamp(0.0, 1.0);
         match (self.from.is_spherical(), self.to.is_spherical()) {
-            (true, false) => 1.0 - share,
-            (false, true) => share,
+            (true, false) => 1.0 - share(),
+            (false, true) => share(),
             (true, true) => 1.0,
             (false, false) => 0.0,
         }
