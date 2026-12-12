@@ -176,13 +176,16 @@ fn every_declared_uniform_block_has_a_buffer() {
     }
 }
 
-/// The bytes of uniform block arrays, over all of a vertex stage's blocks,
-/// past which Qualcomm's drivers for Adreno 3xx GPUs drop its draws without
-/// an error: 480 `vec4`.
+/// The total bytes of windows a vertex shader can read before the driver of
+/// an Adreno 3xx phone skips its draws, without a GL error (480 `vec4`).
 const ADRENO_3XX_VERTEX_WINDOW_BYTES: usize = 7680;
 
+/// A map is blank on Adreno 3xx phones if any program's vertex shader reads
+/// more window bytes than their driver draws with. The window size is small
+/// to prevent that; this fails if a larger window or another windowed
+/// buffer in a vertex shader brings it back.
 #[test]
-fn every_vertex_stage_reads_windows_that_adreno_3xx_draws_with() {
+fn vertex_shader_windows_fit_the_adreno_3xx_limit() {
     for alignment in [1, ALIGNMENT] {
         for (program, source) in programs() {
             for variant in variants(program) {
