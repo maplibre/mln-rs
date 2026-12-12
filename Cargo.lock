@@ -2593,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "geo-types",
  "geojson",
@@ -2612,7 +2612,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-bench"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "libc",
@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-bench-snapshot"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mlt-core",
  "pmtiles",
@@ -2661,7 +2661,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-bench-workload"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-engine",
  "mln-rs-style",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-binary-size"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "brotli",
  "flate2",
@@ -2684,7 +2684,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-builtins"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-c"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "geo-types",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-c-abi-gen"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "bindgen",
  "prettyplease",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-c-abi-test"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "regex",
  "tempfile",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-camera-scale"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
@@ -2781,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-color-expressions"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-d3d12"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "gpu-allocator",
  "mln-rs-builtins",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-debug-overlays"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "bytemuck",
  "mln-rs-engine",
@@ -2819,7 +2819,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-desktop"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "ash",
  "egui",
@@ -2853,7 +2853,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-engine"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "ab_glyph_rasterizer",
  "approx",
@@ -2927,7 +2927,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-example-common"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "geo-types",
  "mln-rs-builtins",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-example-custom-layer"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs",
  "mln-rs-ngon",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-expression-test"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "geo-types",
  "geojson",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-gfx"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-gl"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "bytemuck",
  "glow",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-glsl"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-gltf"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3036,14 +3036,14 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-image-diff"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "blazediff",
 ]
 
 [[package]]
 name = "mln-rs-image-process"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-location-puck"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-mtl"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "block2 0.6.2",
  "mln-rs-builtins",
@@ -3095,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-ngon"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-opening-hours"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "chrono",
  "mln-rs-engine",
@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-particles"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3134,11 +3134,11 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-plugin"
-version = "0.0.26"
+version = "0.0.27"
 
 [[package]]
 name = "mln-rs-plugin-abi"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-wire",
  "serde",
@@ -3147,7 +3147,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-plugin-c"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "bytemuck",
@@ -3170,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-projections"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "mln-rs-engine",
@@ -3181,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-regex"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-render-test"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "geojson",
@@ -3217,7 +3217,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-runtime"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "geo-types",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-style"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "approx",
  "cheap-ruler",
@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-style-codegen"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "mln-rs-style",
  "prettyplease",
@@ -3306,7 +3306,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-style-derive"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3316,14 +3316,14 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-unicode-tables"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "unicode-bidi",
 ]
 
 [[package]]
 name = "mln-rs-vulkan"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "ash",
  "bytemuck",
@@ -3342,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-web"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "js-sys",
  "mln-rs-builtins",
@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-web-shaper"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "js-sys",
  "mln-rs-engine",
@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-webgpu"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "js-sys",
  "mln-rs-builtins",
@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-wire"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -3404,7 +3404,7 @@ dependencies = [
 
 [[package]]
 name = "mln-rs-wire-derive"
-version = "0.0.26"
+version = "0.0.27"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
