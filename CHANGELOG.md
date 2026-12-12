@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.0.27](https://github.com/maplibre/mln-rs/compare/v0.0.26...v0.0.27) - 2026-12-12
+
+- feat(camera): rubber-band pitch below 0° like above the maximum ([#1827](https://github.com/maplibre/mln-rs/pull/1827))
+- fix(web): terminate idle tile workers and recover from silent worker preemption ([#1826](https://github.com/maplibre/mln-rs/pull/1826))
+- feat(gestures)!: add magnetic detents and notch source phase ([#1825](https://github.com/maplibre/mln-rs/pull/1825))
+- refactor: decompose monolithic engine, runtime, and GPU backend files ([#1818](https://github.com/maplibre/mln-rs/pull/1818))
+- refactor(plugins): unify plugin host validation, verify ABI header parity, and tighten plugin crate surface ([#1816](https://github.com/maplibre/mln-rs/pull/1816))
+- refactor(gfx,engine,examples): deduplicate buffer pages, shader caches, FrameImage depth flag, and layer/lab helpers ([#1817](https://github.com/maplibre/mln-rs/pull/1817))
+- chore(ci,tests): share no-anisotropy ignores, reuse Mesa archives, and consolidate test suites ([#1815](https://github.com/maplibre/mln-rs/pull/1815))
+- fix(web): destroy WebGPU resources explicitly and honor canvas/surface size limits ([#1822](https://github.com/maplibre/mln-rs/pull/1822))
+- fix: close FFI panic boundaries, backend bugs, and release/doc drift ([#1814](https://github.com/maplibre/mln-rs/pull/1814))
+- fix(gl): reset depth range before clear, write symbol gl_Position once, and document Safari 16.4+ ([#1820](https://github.com/maplibre/mln-rs/pull/1820))
+- fix(hillshade): add a 1px slope border to eliminate DEM tile seams ([#1823](https://github.com/maplibre/mln-rs/pull/1823))
+- fix(text)!: pass text_language to browser local CJK glyph rasterization ([#1821](https://github.com/maplibre/mln-rs/pull/1821))
+- feat(camera): add elastic overscroll and spring-back for pan bounds ([#1812](https://github.com/maplibre/mln-rs/pull/1812))
+- fix(webgl): fail the session when the browser loses its WebGL2 context ([#1810](https://github.com/maplibre/mln-rs/pull/1810))
+- feat(camera): add elastic rubber-band overscroll and spring-back for zoom, pitch, and bearing ([#1809](https://github.com/maplibre/mln-rs/pull/1809))
+- fix(plugins)!: reject plugin extra_defines that alias the engine's own defines ([#1661](https://github.com/maplibre/mln-rs/pull/1661))
+- fix(web): close four browser hazards from the release triage ([#1806](https://github.com/maplibre/mln-rs/pull/1806))
+- feat(camera)!: unify camera limits with dynamic pitch and bearing constraints ([#1804](https://github.com/maplibre/mln-rs/pull/1804))
+- perf(d3d12): cut WARP render time 8× by keeping shader inputs in cached memory ([#1805](https://github.com/maplibre/mln-rs/pull/1805))
+- feat(camera): add projection-aware north direction, heading, and world-square APIs ([#1794](https://github.com/maplibre/mln-rs/pull/1794))
+- fix(engine): stop rebuilding a refused shader or pipeline every frame ([#1789](https://github.com/maplibre/mln-rs/pull/1789))
+- fix(engine): respect wrapping in registered projection camera bounds ([#1793](https://github.com/maplibre/mln-rs/pull/1793))
+- refactor(engine)!: remove Mercator-only geo::Projection helper ([#1797](https://github.com/maplibre/mln-rs/pull/1797))
+
 ## [0.0.26](https://github.com/maplibre/mln-rs/compare/v0.0.25...v0.0.26) - 2026-12-10
 
 - feat(gpu)!: let hosts prefer the low-power or fast GPU on Vulkan, D3D12, Metal and WebGL, and from C ([#1790](https://github.com/maplibre/mln-rs/pull/1790))
