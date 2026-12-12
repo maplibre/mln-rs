@@ -9,40 +9,153 @@
 //! Web Workers and load the shaper module; the package that ships those
 //! files beside the module's bindings calls them.
 
+#[cfg(any(target_family = "wasm", test))]
+mod objects {
+    use core::num::NonZeroU32;
+
+    const GENERATION_BITS: u32 = 16;
+    const INDEX_BITS: u32 = 16;
+    const MAX_GENERATION: u32 = (1 << GENERATION_BITS) - 1;
+    const MAX_INDEX: u32 = (1 << INDEX_BITS) - 1;
+
+    /// An `mln_web_object`: a slot's index above the generation it was
+    /// filled with, from 1, as in `handles.rs`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct WebObject(NonZeroU32);
+
+    impl WebObject {
+        pub(crate) fn new(handle: u32) -> Option<Self> {
+            NonZeroU32::new(handle).map(Self)
+        }
+
+        pub(crate) const fn handle(self) -> u32 {
+            self.0.get()
+        }
+
+        const fn index(self) -> usize {
+            (self.0.get() >> GENERATION_BITS) as usize
+        }
+
+        const fn generation(self) -> u32 {
+            self.0.get() & MAX_GENERATION
+        }
+    }
+
+    /// The objects, by handle. A released slot's generation advances, and
+    /// one whose generation runs out is never filled again.
+    pub(crate) struct Table<T> {
+        slots: Vec<Slot<T>>,
+        free: Vec<u32>,
+    }
+
+    struct Slot<T> {
+        generation: u32,
+        object: Option<T>,
+    }
+
+    impl<T> Table<T> {
+        pub(crate) const fn new() -> Self {
+            Self { slots: Vec::new(), free: Vec::new() }
+        }
+
+        /// Stores `value` and returns its handle, or `None` when the table
+        /// is full.
+        pub(crate) fn insert(&mut self, value: T) -> Option<WebObject> {
+            let (index, generation) = if let Some(index) = self.free.pop() {
+                let slot = &mut self.slots[index as usize];
+                slot.object = Some(value);
+                (index, slot.generation)
+            } else {
+                let index = u32::try_from(self.slots.len()).ok().filter(|index| *index <= MAX_INDEX)?;
+                self.slots.push(Slot { generation: 1, object: Some(value) });
+                (index, 1)
+            };
+            WebObject::new((index << GENERATION_BITS) | generation)
+        }
+
+        pub(crate) fn get(&self, object: WebObject) -> Option<&T> {
+            let slot = self.slots.get(object.index())?;
+            slot.object.as_ref().filter(|_| slot.generation == object.generation())
+        }
+
+        pub(crate) fn release(&mut self, object: WebObject) {
+            let Some(slot) = self.slots.get_mut(object.index()) else { return };
+            if slot.generation != object.generation() || slot.object.take().is_none() {
+                return;
+            }
+            slot.generation += 1;
+            if slot.generation <= MAX_GENERATION {
+                self.free.push(object.index() as u32);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_released_handle_names_no_object_after_its_slot_is_refilled() {
+            let mut table = Table::new();
+            let first = table.insert("first").unwrap();
+            table.release(first);
+            let second = table.insert("second").unwrap();
+
+            assert_ne!(first.handle(), second.handle());
+            assert_eq!(table.get(first), None);
+            assert_eq!(table.get(second), Some(&"second"));
+        }
+
+        #[test]
+        fn releasing_a_stale_handle_leaves_the_slots_new_object() {
+            let mut table = Table::new();
+            let lent = table.insert("frame texture").unwrap();
+            table.release(lent);
+            let host = table.insert("host canvas").unwrap();
+
+            table.release(lent);
+
+            assert_eq!(table.get(host), Some(&"host canvas"));
+        }
+
+        #[test]
+        fn an_exhausted_slot_is_retired() {
+            let mut table = Table::new();
+            let first = table.insert("first").unwrap();
+            table.slots[0].generation = MAX_GENERATION;
+            let last = WebObject::new(MAX_GENERATION).unwrap();
+            table.release(last);
+            let next = table.insert("next").unwrap();
+
+            assert_eq!(table.free, Vec::<u32>::new());
+            assert_ne!(next, first);
+            assert_ne!(next, last);
+            assert_eq!(table.get(last), None);
+            assert_eq!(table.get(next), Some(&"next"));
+        }
+    }
+}
+
 #[cfg(target_family = "wasm")]
 mod table {
     use wasm_bindgen::prelude::*;
 
+    use super::objects::{Table, WebObject};
     use crate::error::Error;
-
-    /// The objects, by handle; handle `index + 1` is at `index`.
-    struct Table {
-        objects: Vec<Option<JsValue>>,
-        free: Vec<u32>,
-    }
 
     thread_local! {
         #[expect(clippy::disallowed_types, reason = "thread-local !Send JS object table on single-threaded wasm32")]
-        static TABLE: std::cell::RefCell<Table> =
-            const { std::cell::RefCell::new(Table { objects: Vec::new(), free: Vec::new() }) };
+        static TABLE: std::cell::RefCell<Table<JsValue>> = const { std::cell::RefCell::new(Table::new()) };
     }
 
     /// Puts `value` in the table, and returns its handle: an
-    /// `mln_web_object`, which `mln_web_object_release()` releases.
+    /// `mln_web_object`, which `mln_web_object_release()` releases, or 0
+    /// when the table is full.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebObjectInsert)]
     #[must_use]
     pub fn insert(value: JsValue) -> u32 {
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if let Some(handle) = table.free.pop() {
-                table.objects[handle as usize - 1] = Some(value);
-                handle
-            } else {
-                table.objects.push(Some(value));
-                table.objects.len() as u32
-            }
-        })
+        TABLE.with(|table| table.borrow_mut().insert(value)).map_or(0, WebObject::handle)
     }
 
     /// The object of a handle, or `undefined` for one that names none.
@@ -54,9 +167,9 @@ mod table {
     }
 
     /// The object of `handle`, if it names one.
-    pub(crate) fn object(handle: u32) -> Option<JsValue> {
-        let index = (handle as usize).checked_sub(1)?;
-        TABLE.with(|table| table.borrow().objects.get(index).cloned().flatten())
+    fn object(handle: u32) -> Option<JsValue> {
+        let object = WebObject::new(handle)?;
+        TABLE.with(|table| table.borrow().get(object).cloned())
     }
 
     /// The object of a descriptor's `name`d handle, which must name one.
@@ -68,18 +181,38 @@ mod table {
     }
 
     pub(crate) fn release(handle: u32) {
-        let Some(index) = (handle as usize).checked_sub(1) else { return };
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if table.objects.get_mut(index).and_then(Option::take).is_some() {
-                table.free.push(handle);
-            }
-        });
+        let Some(object) = WebObject::new(handle) else { return };
+        TABLE.with(|table| table.borrow_mut().release(object));
+    }
+
+    /// A handle that the library lends the host, released when dropped.
+    #[cfg(feature = "gl")]
+    pub(crate) struct OwnedWebObject(WebObject);
+
+    #[cfg(feature = "gl")]
+    impl OwnedWebObject {
+        pub(crate) fn new(value: JsValue) -> Result<Self, Error> {
+            TABLE
+                .with(|table| table.borrow_mut().insert(value))
+                .map(Self)
+                .ok_or_else(|| Error::failed("the web object table is full"))
+        }
+
+        pub(crate) const fn handle(&self) -> u32 {
+            self.0.handle()
+        }
+    }
+
+    #[cfg(feature = "gl")]
+    impl Drop for OwnedWebObject {
+        fn drop(&mut self) {
+            TABLE.with(|table| table.borrow_mut().release(self.0));
+        }
     }
 }
 
 #[cfg(all(target_family = "wasm", feature = "gl"))]
-pub(crate) use table::insert;
+pub(crate) use table::OwnedWebObject;
 #[cfg(target_family = "wasm")]
 pub(crate) use table::{release, required};
 
