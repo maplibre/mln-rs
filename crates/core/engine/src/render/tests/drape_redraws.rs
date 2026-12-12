@@ -1115,7 +1115,10 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
     assert_eq!(3, drawn_reuse.len());
     assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
 
-    // Dropping 3 tiles again and advancing to the cleanup deadline releases the pool.
+    // Dropping 3 tiles again schedules the cleanup deadline: once the dropped
+    // source tiles finish fading out while `camera_moving` stays true,
+    // `RenderFrameFinished` carries `Repaint::At(second_deadline)` directly,
+    // and advancing to the deadline releases the pool.
     let second_pause = pause_at + Duration::from_millis(32);
     map.time_point = Some(second_pause);
     map.transform.jump_to(&CameraOptions {
@@ -1128,8 +1131,25 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
     assert_eq!(Repaint::At(second_deadline), map.renderer.renderer.terrain().drapes().repaint());
     assert_eq!(3, map.renderer.renderer.terrain().drapes().pooled_count());
 
+    // Drain any immediate repaints (such as dropped source tiles finishing fade)
+    // before the cleanup deadline; the settled frame must report the deadline
+    // on `RenderFrameFinished`.
+    let mut now = second_pause;
+    let repaint_at_settled = loop {
+        now += Duration::from_millis(16);
+        assert!(now < second_deadline, "immediate repaints did not settle before cleanup deadline");
+        map.time_point = Some(now);
+        let (_, repaint_now, repaint_at, _) = map.frame_info();
+        if !repaint_now {
+            break repaint_at;
+        }
+    };
+    assert_eq!(Some(second_deadline), repaint_at_settled);
+    assert_eq!(3, map.renderer.renderer.terrain().drapes().pooled_count());
+
     map.time_point = Some(second_deadline);
-    let (_, _, repaint_at_done, _) = map.frame_info();
+    let (_, repaint_done, repaint_at_done, _) = map.frame_info();
+    assert!(!repaint_done);
     assert_eq!(Repaint::Idle, map.renderer.renderer.terrain().drapes().repaint());
     assert_eq!(None, repaint_at_done);
     assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count(), "pool cleared at deadline");

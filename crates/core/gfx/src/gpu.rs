@@ -49,7 +49,7 @@ use crate::log_target;
 use crate::projection_variant::ProjectionVariant;
 use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::shaders::program::{
-    Attribute, CLIP_LAYER_DEPTH_DEFINE, Define, GLOBE_DEFINE, PIXEL_RATIO_DEFINE, Program, PropertySet, TERRAIN_DEFINE,
+    Attribute, CLIP_LAYER_DEPTH_DEFINE, Define, ENGINE_DEFINES, GLOBE_DEFINE, Program, PropertySet, TERRAIN_DEFINE,
     UNIFORM_DEFINE_PREFIX, Variants,
 };
 use crate::size::Size;
@@ -426,9 +426,7 @@ impl ShaderKey {
         if !identifier {
             return Err(invalid("not an identifier"));
         }
-        if [GLOBE_DEFINE, TERRAIN_DEFINE, CLIP_LAYER_DEPTH_DEFINE, PIXEL_RATIO_DEFINE].contains(&name)
-            || name.starts_with(UNIFORM_DEFINE_PREFIX)
-        {
+        if ENGINE_DEFINES.contains(&name) || name.starts_with(UNIFORM_DEFINE_PREFIX) {
             return Err(invalid("the engine sets it"));
         }
         if value.contains(['\n', '\r']) {
@@ -876,6 +874,8 @@ pub struct Draw {
     pub geometry: GeometryId,
     pub first_index: u32,
     pub index_count: u32,
+    /// Apple's paravirtual GPU, that of macOS virtual machines, draws nothing
+    /// at a base vertex past `u16::MAX`.
     pub base_vertex: u16,
     pub first_instance: u32,
     pub instance_count: u32,
@@ -1278,8 +1278,11 @@ mod tests {
         assert_eq!(refused("TERRAIN", ""), r#"invalid define "TERRAIN": the engine sets it"#);
         assert_eq!(refused("PROJECTION_GLOBE", ""), r#"invalid define "PROJECTION_GLOBE": the engine sets it"#);
         assert_eq!(refused("CLIP_LAYER_DEPTH", ""), r#"invalid define "CLIP_LAYER_DEPTH": the engine sets it"#);
-        assert_eq!(refused("DEVICE_PIXEL_RATIO", "3.0"), r#"invalid define "DEVICE_PIXEL_RATIO": the engine sets it"#);
         assert_eq!(refused("HAS_UNIFORM_u_color", ""), r#"invalid define "HAS_UNIFORM_u_color": the engine sets it"#);
+        assert_eq!(
+            defines(&ShaderKey::new(&P).with_named_define("DEVICE_PIXEL_RATIO", "3.0").unwrap()),
+            ["DEVICE_PIXEL_RATIO=3.0"]
+        );
     }
 
     #[test]

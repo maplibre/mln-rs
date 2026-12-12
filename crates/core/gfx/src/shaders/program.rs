@@ -468,8 +468,8 @@ pub const GLOBE_DEFINE: &str = "PROJECTION_GLOBE";
 pub const TERRAIN_DEFINE: &str = "TERRAIN";
 /// The define that compiles a program's 2D variants that apply the layer's depth ([`clip_layer_depth`](Program::clip_layer_depth)).
 pub const CLIP_LAYER_DEPTH_DEFINE: &str = "CLIP_LAYER_DEPTH";
-/// The define that holds the pixel ratio
-pub const PIXEL_RATIO_DEFINE: &str = "DEVICE_PIXEL_RATIO";
+/// The defines the engine itself sets on shader variants.
+pub const ENGINE_DEFINES: &[&str] = &[GLOBE_DEFINE, TERRAIN_DEFINE, CLIP_LAYER_DEPTH_DEFINE];
 /// The start of the define that has a variant read the property named by the rest from its uniform.
 pub const UNIFORM_DEFINE_PREFIX: &str = "HAS_UNIFORM_u_";
 
