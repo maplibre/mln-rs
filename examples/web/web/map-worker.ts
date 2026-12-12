@@ -102,14 +102,15 @@ type Handle = (message: ToMap) => void;
 
 // Frames without a camera change after which the map has stopped moving.
 const IDLE_FRAMES = 10;
-// How many animation frames run after the last one that drew, before the
-// frames stop. A callback's frame goes to the browser's compositor when the
-// callback returns, and Android WebViews before Chromium 104 put it on
-// screen only at a display refresh that comes after that while the worker
-// still waits for an animation frame. A callback that outlasts a refresh
-// leaves none, and its frame stays unseen until the next one that draws.
-// The refresh of the first frame after may have come before the drawn frame
-// arrived, so there are two.
+// Extra animation frames to run after the last one that drew. They draw
+// nothing.
+//
+// A workaround for a browser bug, seen in Huawei Browser 14 (an Android
+// WebView on Chromium 99): the frame a worker draws to its canvas may never
+// reach the screen unless another animation frame follows it. Without the
+// extra frames, a map that stops asking for frames once it has loaded can
+// stay stuck showing a half-loaded map until it next draws. One extra
+// frame is not always enough.
 const SETTLE_FRAMES = 2;
 // How often a map that hasn't loaded yet looks again whether it has, and how
 // long a status report waits after the last one.
@@ -475,7 +476,8 @@ async function run({
   // Animation frames run only while the map has work for them: the map
   // says when it next needs one after each (`next_frame`), and asks for one
   // when work arrives between them (`set_wake`), as the page's messages and
-  // rendered frames do. `SETTLE_FRAMES` more follow the last one that drew.
+  // rendered frames do. A frame that drew is followed by `SETTLE_FRAMES`
+  // more, so that browsers with the bug described there show it.
   let frameRequest: number | null = null;
   let frameTimer: { at: number; id: ReturnType<typeof setTimeout> } | null =
     null;
@@ -613,7 +615,7 @@ async function run({
   let nextFrames = 0; // `nextFrame` requests to answer
   let gpuChecks = 0; // `checkGpu` requests to answer
   let stillFrames = 0;
-  let settleFrames = 0; // animation frames still to run after the last that drew
+  let settleFrames = 0; // extra frames still to run (`SETTLE_FRAMES`)
   let reported = 0;
   let attribution = "";
   let styleName = "";
