@@ -50,7 +50,7 @@ import {
   parseUrl,
 } from "./url-state.ts";
 import { wheelDelta } from "./wheel.ts";
-import { startTileWorker, tileWorker, watchWorkers } from "./workers.ts";
+import { watchWorkers } from "./workers.ts";
 
 declare global {
   interface Window {
@@ -143,7 +143,6 @@ const compiling = WebAssembly.compileStreaming(
 const count =
   parsedUrl.workers ??
   Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-const tileWorkers = Array.from({ length: count }, () => tileWorker(backend));
 const map =
   backend === "webgl2"
     ? new Worker(new URL("./map-worker.ts", import.meta.url), {
@@ -160,8 +159,6 @@ function sendInputs() {
   map.postMessage({ type: "input", inputs } satisfies ToMap);
   inputs = [];
 }
-const endOfTask = new MessageChannel();
-endOfTask.port1.onmessage = sendInputs;
 const toMap = (message: ToMap, transfer: Transferable[] = []) => {
   sendInputs();
   map.postMessage(message, transfer);
@@ -207,25 +204,18 @@ const capDrapeMemory = parsedUrl.view.capDrapeMemory;
 const fixedLimits =
   new URLSearchParams(location.search).get("fixedLimits") === "true";
 
-let compiledModule: WebAssembly.Module | null = null;
+let started = false;
 
 compiling.then(
   (module) => {
-    compiledModule = module;
-    const controls = tileWorkers.map((worker, i) =>
-      startTileWorker(
-        worker,
-        module,
-        panic === "tile" && i === 0 ? panicMessage : undefined,
-      ),
-    );
+    started = true;
     const offscreen = canvas.transferControlToOffscreen();
     toMap(
       {
         type: "start",
         module,
         canvas: offscreen,
-        tileWorkers: controls,
+        tileWorkers: count,
         width: size[0],
         height: size[1],
         ratio,
@@ -237,8 +227,9 @@ compiling.then(
         capDrapeMemory,
         fixedLimits,
         panic: panic === "map" ? panicMessage : undefined,
+        panicTile: panic === "tile" ? panicMessage : undefined,
       },
-      [offscreen, ...controls],
+      [offscreen],
     );
   },
   (error: unknown) =>
@@ -772,6 +763,8 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
     case "lost":
       lost(data.message);
       break;
+    case "pong":
+      break;
     case "camera":
       latestCamera = data.camera;
       latestCameraFull = data.full;
@@ -822,7 +815,7 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
 
 // Map canvas input forwarding (runs directly on #map outside React).
 const send = (input: Input) => {
-  if (inputs.push(input) === 1) endOfTask.port2.postMessage(null);
+  if (inputs.push(input) === 1) queueMicrotask(sendInputs);
 };
 const time = (e: Event) => performance.timeOrigin + e.timeStamp;
 const modifiers = (e: MouseEvent | KeyboardEvent) =>
@@ -944,11 +937,8 @@ if (parsedUrl.ratio === null) {
 const WORKER_LOST_KEY = "mln-lost-worker";
 const WORKER_LOST_AGAIN_MS = 10_000;
 watchWorkers({
-  backend,
   owner: map,
-  tileWorkers,
-  getModule: () => compiledModule,
-  isActive: () => fatal === null,
+  isActive: () => started && fatal === null,
   onOwnerLost: () => {
     urlState.flush();
     try {
@@ -963,9 +953,7 @@ watchWorkers({
     }
     stop("the map worker stopped responding");
   },
-  onTileWorkerReplaced: (index, control) =>
-    toMap({ type: "replaceTileWorker", index, control }, [control]),
-  onTileWorkersChanged: () => toMap({ type: "ensureTileWorkers" }),
+  onEnsureTileWorkers: () => toMap({ type: "ensureTileWorkers" }),
 });
 
 window.addEventListener("hashchange", () => {

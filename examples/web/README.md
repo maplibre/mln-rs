@@ -73,21 +73,22 @@ past the map's default of 60°, to look across terrain.
 
 ```
 page (main thread, no wasm)
- ├─ map worker:    WebMap: a context, its map and canvas target
- │   └─ shaper module, loaded on demand
- ├─ tile worker 0: TileWorkerHost: parses, lays out and decodes tiles
- ├─ tile worker 1
- ├─ ...
+ ├─ map worker: WebMap: a context, its map and canvas target
+ │   ├─ shaper module, loaded on demand
+ │   ├─ tile worker 0: TileWorkerHost: parses, lays out and decodes tiles
+ │   ├─ tile worker 1
+ │   └─ ...
  └─ while the style picker is open:
-     ├─ preview worker: a WebMap per style, each for its preview's canvas
-     └─ tile workers of the previews' own, up to two
+     └─ preview worker: a WebMap per style, each for its preview's canvas
+         └─ tile workers of the previews' own, up to two
 ```
 
-- The page compiles the wasm module once and sends it to each worker, which
-  instantiates it with its own memory. The page transfers its canvas to the map
-  worker as an OffscreenCanvas, and forwards pointer, wheel, keyboard and focus
-  events to it. The map worker's gesture recognizer (mln_engine::gestures) turns
-  them into camera moves.
+- The page compiles the wasm module once and sends it to the map and preview
+  workers, which instantiate it with their own memory and forward it to their
+  nested tile workers. The page transfers its canvas to the map worker as an
+  OffscreenCanvas, and forwards pointer, wheel, keyboard and focus events to it.
+  The map worker's gesture recognizer (mln_engine::gestures) turns them into
+  camera moves.
 - The map worker drives the map directly through `mln_engine`: a `Context`, its
   `Map`, and a canvas render target. Work runs in short tasks as it arrives, and
   each animation frame renders when the map has something new to draw.
@@ -95,17 +96,17 @@ page (main thread, no wasm)
   finished fetches, tile replies and tasks are handled as they arrive, and
   retries and revalidations once they're due
   ([crates/core/engine/src/web/pump.rs](../../crates/core/engine/src/web/pump.rs)).
-- The map sends work to the tile workers as serialized messages over
-  MessageChannels, which the page connects through a control port given to the
-  map worker for each tile worker. Large arrays, such as pixels and vertices,
-  are transferred rather than copied.
+- The map sends work to the tile workers as serialized messages multiplexed over
+  `Worker.postMessage` (the map and preview workers spawn their own nested tile
+  workers). Large arrays, such as pixels and vertices, are transferred rather
+  than copied.
 - The style picker's previews are maps like the page's, one per style, in a Web
-  Worker of their own (web/preview-worker.ts). The page starts it and its tile
-  workers when the picker opens and terminates them when it closes, so the map's
-  thread does none of their work and a closed picker holds no memory. A browser
-  gives a Web Worker only a few WebGL2 contexts (Chromium four), so with WebGL2
-  the previews' maps draw with one, a whole frame at a time, and each frame goes
-  to its preview's canvas as a bitmap.
+  Worker of their own (web/preview-worker.ts). The page starts it when the
+  picker opens (it spawns its own nested tile workers) and terminates it when it
+  closes, so the map's thread does none of their work and a closed picker holds
+  no memory. A browser gives a Web Worker only a few WebGL2 contexts (Chromium
+  four), so with WebGL2 the previews' maps draw with one, a whole frame at a
+  time, and each frame goes to its preview's canvas as a bitmap.
 - The module comes in two builds, and a browser downloads only one: WebGPU
   (mln_webgpu), or WebGL2 (mln_gl, the `webgl` feature without the default ones)
   for browsers without a working WebGPU.

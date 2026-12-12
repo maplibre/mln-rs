@@ -26,6 +26,9 @@ use crate::exec::queue::Queue;
 
 const SLICE: Duration = Duration::from_millis(8);
 const POOL_SLICE: Duration = Duration::from_millis(4);
+/// How long a scheduled slice may go unrun before assuming the browser closed
+/// the pump's `MessageChannel` (e.g. a `WebKit` Networking process restart).
+const WATCHDOG_DELAY: Duration = Duration::from_millis(100);
 
 /// What a step runs in each slice. It returns `false` once it is done, which
 /// removes it.
@@ -39,10 +42,12 @@ struct Entry {
 
 struct Pump {
     /// `None` where the browser gave none, which leaves the instance's work
-    /// to its host's frames.
-    channel: Option<web_sys::MessageChannel>,
-    /// A slice's message is on its way.
-    scheduled: Cell<bool>,
+    /// to its host's frames. Replaced if the browser closes its ports.
+    channel: Cell<Option<web_sys::MessageChannel>>,
+    /// Deadline by which the currently posted slice must start before the
+    /// watchdog treats the `MessageChannel` as closed. `None` when no slice is
+    /// on its way.
+    pending_deadline: Cell<Option<Instant>>,
     running: Cell<bool>,
     stopped: Cell<bool>,
     /// The time the slices spent on the pools' tasks since
@@ -55,8 +60,11 @@ struct Pump {
     /// The timeout armed for the earliest time that [`wake_at`] was given
     /// since the last one fired: that time, and the timeout's id.
     timeout: Cell<Option<(Instant, JsValue)>>,
-    _on_message: Closure<dyn FnMut()>,
+    /// Watchdog timer id armed while a slice is pending.
+    watchdog: Cell<Option<JsValue>>,
+    on_message: Closure<dyn FnMut()>,
     on_timeout: Closure<dyn FnMut()>,
+    on_watchdog: Closure<dyn FnMut()>,
 }
 
 #[wasm_bindgen]
@@ -74,14 +82,25 @@ thread_local! {
     static PUMP: Rc<Pump> = Pump::new();
 }
 
+fn open_channel(on_message: &Closure<dyn FnMut()>) -> Option<web_sys::MessageChannel> {
+    let channel = web_sys::MessageChannel::new()
+        .inspect_err(|error| {
+            web_sys::console::error_2(&JsValue::from_str("the pump has no MessageChannel:"), error);
+        })
+        .ok()?;
+    channel.port1().set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    Some(channel)
+}
+
+fn close_channel(channel: &web_sys::MessageChannel) {
+    channel.port1().set_onmessage(None);
+    channel.port1().close();
+    channel.port2().close();
+}
+
 impl Pump {
     fn new() -> Rc<Pump> {
         Rc::new_cyclic(|pump: &Weak<Pump>| {
-            let channel = web_sys::MessageChannel::new()
-                .inspect_err(|error| {
-                    web_sys::console::error_2(&JsValue::from_str("the pump has no MessageChannel:"), error);
-                })
-                .ok();
             let weak = Weak::clone(pump);
             let on_message = Closure::<dyn FnMut()>::new(move || {
                 if let Some(pump) = weak.upgrade() {
@@ -95,12 +114,16 @@ impl Pump {
                     pump.wake();
                 }
             });
-            if let Some(channel) = &channel {
-                channel.port1().set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-            }
+            let weak = Weak::clone(pump);
+            let on_watchdog = Closure::<dyn FnMut()>::new(move || {
+                if let Some(pump) = weak.upgrade() {
+                    pump.check_watchdog();
+                }
+            });
+            let channel = open_channel(&on_message);
             Pump {
-                channel,
-                scheduled: Cell::new(false),
+                channel: Cell::new(channel),
+                pending_deadline: Cell::new(None),
                 running: Cell::new(false),
                 stopped: Cell::new(false),
                 pool_time: Cell::new(Duration::ZERO),
@@ -109,19 +132,58 @@ impl Pump {
                 #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
                 pools: std::cell::RefCell::new(Vec::new()),
                 timeout: Cell::new(None),
-                _on_message: on_message,
+                watchdog: Cell::new(None),
+                on_message,
                 on_timeout,
+                on_watchdog,
             }
         })
     }
 
-    fn wake(&self) {
-        if let Some(channel) = &self.channel
-            && !self.stopped.get()
-            && !self.scheduled.replace(true)
-        {
-            let _ = channel.port2().post_message(&JsValue::NULL);
+    fn arm_watchdog(&self, delay: Duration) {
+        if let Some(id) = self.watchdog.take() {
+            self.watchdog.set(Some(id));
+            return;
         }
+        let ms = i32::try_from(delay.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+        self.watchdog.set(Some(set_timeout(self.on_watchdog.as_ref().unchecked_ref(), ms)));
+    }
+
+    fn check_watchdog(&self) {
+        self.watchdog.take();
+        if self.stopped.get() {
+            return;
+        }
+        let Some(deadline) = self.pending_deadline.get() else {
+            return;
+        };
+        let now = Instant::now();
+        if now < deadline {
+            self.arm_watchdog(deadline.saturating_duration_since(now));
+            return;
+        }
+        // A slice was posted and did not run by its deadline: replace the
+        // dead MessageChannel and run the stalled slice.
+        if let Some(old) = self.channel.take() {
+            close_channel(&old);
+        }
+        self.channel.set(open_channel(&self.on_message));
+        self.run_slice();
+    }
+
+    fn wake(&self) {
+        if self.stopped.get() {
+            return;
+        }
+        let Some(channel) = self.channel.take() else {
+            return;
+        };
+        if self.pending_deadline.get().is_none() {
+            self.pending_deadline.set(Some(Instant::now() + WATCHDOG_DELAY));
+            let _ = channel.port2().post_message(&JsValue::NULL);
+            self.arm_watchdog(WATCHDOG_DELAY);
+        }
+        self.channel.set(Some(channel));
     }
 
     /// Arms the timeout for `deadline`, unless one is armed for that time
@@ -145,10 +207,10 @@ impl Pump {
     }
 
     fn run_slice(&self) {
-        self.scheduled.set(false);
-        if self.stopped.get() || self.running.replace(true) {
+        if self.stopped.get() || self.running.get() || self.pending_deadline.take().is_none() {
             return;
         }
+        self.running.set(true);
         let start = Instant::now();
         let deadline = start + SLICE;
         self.run_steps(deadline);
@@ -159,6 +221,10 @@ impl Pump {
         self.running.set(false);
         if more {
             self.wake();
+        } else if self.pending_deadline.get().is_none()
+            && let Some(id) = self.watchdog.take()
+        {
+            clear_timeout(&id);
         }
     }
 
@@ -302,8 +368,15 @@ pub fn take_pool_time() -> Duration {
 pub fn stop() {
     PUMP.with(|pump| {
         pump.stopped.set(true);
+        pump.pending_deadline.set(None);
         if let Some((_, id)) = pump.timeout.take() {
             clear_timeout(&id);
+        }
+        if let Some(id) = pump.watchdog.take() {
+            clear_timeout(&id);
+        }
+        if let Some(channel) = pump.channel.take() {
+            close_channel(&channel);
         }
     });
 }

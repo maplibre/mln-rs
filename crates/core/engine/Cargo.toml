@@ -222,6 +222,7 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
+  "DedicatedWorkerGlobalScope",
   "EventTarget",
   "HtmlCanvasElement",
   "ImageBitmap",
@@ -230,6 +231,7 @@ web-sys = { workspace = true, features = [
   "MessagePort",
   "OffscreenCanvas",
   "WebGl2RenderingContext",
+  "Worker",
 ] }
 # wgpu's objects are Send and Sync on an instance without threads, as the
 # engine's handles need.

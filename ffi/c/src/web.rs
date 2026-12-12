@@ -172,7 +172,7 @@ mod upcalls {
 mod tile_worker {
     use wasm_bindgen::prelude::*;
 
-    /// Runs tile workers for the map side at the other end of `port`.
+    /// Runs tile workers for multiplexed map `session`.
     ///
     /// When `registry` is omitted or `0` (`MLN_HANDLE_NULL`), tile workers lay
     /// out with the default built-in registry. Pass an `mln_registry` handle
@@ -180,11 +180,7 @@ mod tile_worker {
     /// types, expression functions, or projections.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-    pub fn serve(
-        port: &web_sys::MessagePort,
-        registry: Option<u64>,
-        data_cache_bytes: Option<u32>,
-    ) -> Result<(), JsValue> {
+    pub fn serve(session: u32, registry: Option<u64>, data_cache_bytes: Option<u32>) -> Result<(), JsValue> {
         let (registry, keep_alive) = match registry {
             None | Some(0) => (crate::registry::registry(), None),
             Some(handle) => {
@@ -194,7 +190,7 @@ mod tile_worker {
                 (std::sync::Arc::clone(&entry.registry), Some(keep_alive))
             }
         };
-        mln_runtime::web::tile_worker::serve_with_cache_bytes(port, registry, keep_alive, data_cache_bytes);
+        mln_runtime::web::tile_worker::serve_with_cache_bytes(session, registry, keep_alive, data_cache_bytes);
         Ok(())
     }
 }

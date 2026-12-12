@@ -1,16 +1,18 @@
 // The script of the library's tile worker Web Workers in the browser package
-// (`mise run c-web:build`), beside the module's bindings. Each message is
-// `{module, port}` (or `{module, port, registrySteps}` when the runtime built
-// a custom registry) from a map's instance: the first instantiates the module,
-// and each port gets tile workers of its own.
+// (`mise run c-web:build`), beside the module's bindings. Sessions multiplex
+// over `Worker.postMessage` (no transferred `MessagePort`s): each map sends
+// `{session, module, dataCacheBytes}` (with optional `registrySteps`), then
+// `[session, frame]` requests and `[session, null]` disconnects, plus `{ping}`
+// liveness checks.
 //
 // A panic aborts the instance, and nothing may call into it after that: the
-// Web Worker sends {fatal: message} over each port instead.
+// Web Worker sends `{fatal: message}` instead.
 
 import init, {
   mlnWebServeTileWorker,
   mlnWebSetPanicHook,
   mlnWebSetPluginBridge,
+  mlnWebTileWorkerMessage,
 } from "./maplibre_native_c.js";
 import * as bindings from "./maplibre_native_c.js";
 import { createPluginBridge, loadWebPlugin } from "./plugin_bridge.js";
@@ -18,16 +20,16 @@ import { createPluginBridge, loadWebPlugin } from "./plugin_bridge.js";
 const DIAGNOSTIC_SIZE = 4 + 4096;
 const decoder = new TextDecoder();
 
-const ports = new Set();
 let ready = null;
+let wasmInstance = null;
 let dead = false;
+const pending = [];
 
 function fatal(error) {
   if (dead) return;
   dead = true;
-  for (const port of ports)
-    port.postMessage({ fatal: self.mlnPanic ?? String(error) });
-  ports.clear();
+  pending.length = 0;
+  postMessage({ fatal: self.mlnPanic ?? String(error) });
 }
 
 addEventListener("error", (event) => fatal(event.error ?? event.message));
@@ -124,51 +126,53 @@ function buildCustomRegistry(wasm, steps) {
   return { registry };
 }
 
+function openSession(wasm, data) {
+  if (dead) return;
+  if (!Array.isArray(data.registrySteps)) {
+    mlnWebServeTileWorker(data.session, undefined, data.dataCacheBytes);
+    return;
+  }
+  const built = buildCustomRegistry(wasm, data.registrySteps);
+  if (self.mlnPanic != null) {
+    fatal(self.mlnPanic);
+    return;
+  }
+  if (built.setupError) {
+    postMessage({ session: data.session, setupError: built.setupError });
+    return;
+  }
+  mlnWebServeTileWorker(data.session, built.registry, data.dataCacheBytes);
+  wasm.mln_handle_dispose(built.registry, 0);
+}
+
+function handleMessage(data) {
+  if (dead) return;
+  if (Array.isArray(data) || data?.ping !== undefined) {
+    mlnWebTileWorkerMessage(data);
+  } else if (data?.session !== undefined) {
+    openSession(wasmInstance, data);
+  }
+}
+
 onmessage = ({ data }) => {
-  if (data?.ping) {
-    data.ping.postMessage(null);
-    data.ping.close();
-    return;
-  }
   if (dead) {
-    data.port.postMessage({ fatal: self.mlnPanic ?? "tile worker died" });
-    data.port.close();
+    postMessage({ fatal: self.mlnPanic ?? "tile worker died" });
     return;
   }
-  ports.add(data.port);
-  const onPortMessage = (event) => {
-    if (event.data === null) {
-      ports.delete(data.port);
-      data.port.removeEventListener("message", onPortMessage);
-    }
-  };
-  data.port.addEventListener("message", onPortMessage);
-  ready ??= init({ module_or_path: data.module }).then((wasm) => {
-    mlnWebSetPanicHook();
-    mlnWebSetPluginBridge(createPluginBridge(bindings));
-    return wasm;
-  });
-  ready
-    .then((wasm) => {
-      if (dead) return;
-      if (!Array.isArray(data.registrySteps)) {
-        mlnWebServeTileWorker(data.port, undefined, data.dataCacheBytes);
-        return;
-      }
-      const built = buildCustomRegistry(wasm, data.registrySteps);
-      if (self.mlnPanic != null) {
-        fatal(self.mlnPanic);
-        return;
-      }
-      if (built.setupError) {
-        ports.delete(data.port);
-        data.port.removeEventListener("message", onPortMessage);
-        data.port.postMessage({ setupError: built.setupError });
-        data.port.close();
-        return;
-      }
-      mlnWebServeTileWorker(data.port, built.registry, data.dataCacheBytes);
-      wasm.mln_handle_dispose(built.registry, 0);
-    })
-    .catch(fatal);
+  if (wasmInstance !== null) {
+    handleMessage(data);
+    return;
+  }
+  pending.push(data);
+  if (ready === null && data?.module) {
+    ready = init({ module_or_path: data.module })
+      .then((wasm) => {
+        if (dead) return;
+        mlnWebSetPanicHook();
+        mlnWebSetPluginBridge(createPluginBridge(bindings));
+        wasmInstance = wasm;
+        for (const queued of pending.splice(0)) handleMessage(queued);
+      })
+      .catch(fatal);
+  }
 };

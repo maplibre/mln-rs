@@ -1,19 +1,24 @@
 //! The side of a Web Worker that runs tile workers: its own wasm instance,
-//! with its own memory, and a `TileWorkerHost` for each map side that
-//! connected a port to it ([`tile_workers`](super::tile_workers) describes
-//! the messages). A host runs a tile's job as its message arrives, one job
-//! per message, so the browser's event loop runs between jobs; raster and
-//! raster-dem tiles' images decode in the browser's decoder, whose answer
-//! the job replies with later. A raster tile's reply carries the decoded
-//! `ImageBitmap` itself, transferred.
+//! with its own memory, and a `TileWorkerHost` for each map session that
+//! connected to it ([`tile_workers`](super::tile_workers) describes the
+//! messages). Sessions multiplex over `Worker.postMessage` by session id — no
+//! transferred `MessagePort`s — so `WebKit` Networking process restarts cannot
+//! close the channel.
 //!
-//! The JavaScript that runs the Web Worker sends `{fatal: message}` over
-//! each port instead when the instance panics, which it sees as an `error`
-//! event: nothing may call into the instance after that.
+//! A host runs a tile's job as its message arrives, one job per message, so
+//! the browser's event loop runs between jobs; raster and raster-dem tiles'
+//! images decode in the browser's decoder, whose answer the job replies with
+//! later. A raster tile's reply carries the decoded `ImageBitmap` itself,
+//! transferred.
+//!
+//! The JavaScript that runs the Web Worker sends `{fatal: message}` instead
+//! when the instance panics, which it sees as an `error` event: nothing may
+//! call into the instance after that.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
@@ -21,49 +26,61 @@ use super::{frames, pump};
 use crate::worker::worker_codec::{Encoded, TileWorkerHost};
 use crate::{Registry, log_target};
 
-/// The tile workers of one port.
-struct Connection {
-    port: web_sys::MessagePort,
+/// The tile workers of one map session.
+struct Session {
+    id: u32,
     /// Dropped before the replies it sends to.
     host: TileWorkerHost,
     /// Keeps any plugin registrations and Wasm instances backing `host`'s
-    /// registry alive until this port disconnects.
+    /// registry alive until this session disconnects.
     _keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
     replies: Arc<Mutex<Vec<Encoded>>>,
-    _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
     _step: pump::Step,
 }
 
+type PongState = (Arc<Mutex<Vec<u32>>>, pump::Step);
+
 thread_local! {
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send worker connections on single-threaded wasm32")]
-    static CONNECTIONS: std::cell::RefCell<Vec<Rc<Connection>>> = const { std::cell::RefCell::new(Vec::new()) };
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send worker sessions on single-threaded wasm32")]
+    static SESSIONS: std::cell::RefCell<HashMap<u32, Rc<Session>>> = std::cell::RefCell::default();
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send worker pong queue on single-threaded wasm32")]
+    static PONGS: std::cell::RefCell<Option<PongState>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs tile workers for the map side at the other end of `port`, until it
-/// disconnects, laying out with `registry`, which must be filled by the
-/// same calls as the map side's: a job that names a registration it lacks
-/// fails. Call it on the
-/// instance of a Web Worker, once for each port that a map side sends it.
-/// The app's module exports it as `mlnWebServeTileWorker`, which the Web
-/// Worker's script calls after the module's `init`.
-pub fn serve(port: &web_sys::MessagePort, registry: Arc<Registry>) {
-    serve_with_keep_alive(port, registry, None);
+/// Extracts a positive `u32` JS number.
+pub(super) fn js_u32(value: &JsValue) -> Option<u32> {
+    let number = value.as_f64()?;
+    (number.is_finite() && number >= 1.0 && number <= f64::from(u32::MAX) && number.fract() == 0.0)
+        .then_some(number as u32)
+}
+
+fn worker_scope() -> Option<web_sys::DedicatedWorkerGlobalScope> {
+    js_sys::global().dyn_into::<web_sys::DedicatedWorkerGlobalScope>().ok()
+}
+
+/// Runs tile workers for map session `session`, until it disconnects, laying
+/// out with `registry`, which must be filled by the same calls as the map
+/// side's: a job that names a registration it lacks fails. The app's module
+/// exports it as `mlnWebServeTileWorker`, which the Web Worker's script calls
+/// after the module's `init`.
+pub fn serve(session: u32, registry: Arc<Registry>) {
+    serve_with_keep_alive(session, registry, None);
 }
 
 /// Runs tile workers as [`serve`] does while holding `keep_alive` until the
-/// port disconnects.
+/// session disconnects.
 pub fn serve_with_keep_alive(
-    port: &web_sys::MessagePort,
+    session: u32,
     registry: Arc<Registry>,
     keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
 ) {
-    serve_with_cache_bytes(port, registry, keep_alive, None);
+    serve_with_cache_bytes(session, registry, keep_alive, None);
 }
 
 /// Runs tile workers as [`serve_with_keep_alive`] does with an optional
-/// per-connection data cache budget in bytes. Defaults to 32 MiB.
+/// per-session data cache budget in bytes. Defaults to 32 MiB.
 pub fn serve_with_cache_bytes(
-    port: &web_sys::MessagePort,
+    session: u32,
     registry: Arc<Registry>,
     keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
     data_cache_bytes: Option<u32>,
@@ -82,54 +99,103 @@ pub fn serve_with_cache_bytes(
         Some(bytes) => TileWorkerHost::with_cache_bytes(registry, bytes as usize, send),
         None => TileWorkerHost::new(registry, send),
     };
-    let connection = Rc::new_cyclic(|weak: &std::rc::Weak<Connection>| {
-        let connection = std::rc::Weak::clone(weak);
-        let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
-            let Some(connection) = connection.upgrade() else { return };
-            let data = event.data();
-            if data.is_null() {
-                connection.disconnect();
-            } else {
-                // A malformed request gets the reply of a frame without a
-                // header: the map side then takes this instance as lost.
-                let request = frames::read(&data, false).and_then(|mut frames| frames.pop());
-                connection.host.handle(request.unwrap_or_default());
-                pump::wake();
-            }
-        });
-        port.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-        let connection = std::rc::Weak::clone(weak);
+    let entry = Rc::new_cyclic(|weak: &std::rc::Weak<Session>| {
+        let session_ref = std::rc::Weak::clone(weak);
         let step = pump::add(move || {
-            if let Some(connection) = connection.upgrade() {
-                connection.send_replies();
+            if let Some(session) = session_ref.upgrade() {
+                session.send_replies();
             }
             true
         });
-        Connection { port: port.clone(), host, _keep_alive: keep_alive, replies, _listener: listener, _step: step }
+        Session { id: session, host, _keep_alive: keep_alive, replies, _step: step }
     });
-    CONNECTIONS.with(|connections| connections.borrow_mut().push(connection));
+    SESSIONS.with(|sessions| {
+        sessions.borrow_mut().insert(session, entry);
+    });
 }
 
-impl Connection {
+/// Handles a multiplexed session message (`[session, frame]` or
+/// `[session, null]`) or liveness ping (`{ping: token}`) received on a tile
+/// worker's `onmessage`.
+#[wasm_bindgen(js_name = mlnWebTileWorkerMessage)]
+pub fn on_message(data: &JsValue) {
+    if let Some(pair) = data.dyn_ref::<js_sys::Array>()
+        && pair.length() == 2
+        && let Some(session_id) = js_u32(&pair.get(0))
+    {
+        let payload = pair.get(1);
+        if payload.is_null() {
+            SESSIONS.with(|sessions| {
+                sessions.borrow_mut().remove(&session_id);
+            });
+            return;
+        }
+        let session = SESSIONS.with(|sessions| sessions.borrow().get(&session_id).cloned());
+        let Some(session) = session else {
+            frames::close_bitmaps(&payload);
+            return;
+        };
+        // A malformed request gets the reply of a frame without a header: the
+        // map side then takes this instance as lost.
+        let request = frames::read(&payload, false).and_then(|mut frames| frames.pop());
+        session.host.handle(request.unwrap_or_default());
+        pump::wake();
+        return;
+    }
+    if let Some(token) = js_sys::Reflect::get(data, &JsValue::from_str("ping")).ok().and_then(|v| js_u32(&v)) {
+        queue_pong(token);
+        return;
+    }
+    frames::close_bitmaps(data);
+}
+
+/// Replies to a `{ping: token}` on the next pump slice so a wedged pump fails
+/// liveness checks too.
+fn queue_pong(token: u32) {
+    PONGS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let (queue, _) = slot.get_or_insert_with(|| {
+            let queue = Arc::new(Mutex::new(Vec::<u32>::new()));
+            let drain = Arc::clone(&queue);
+            let step = pump::add(move || {
+                let tokens = std::mem::take(&mut *drain.lock());
+                if !tokens.is_empty()
+                    && let Some(scope) = worker_scope()
+                {
+                    for token in tokens {
+                        let reply = js_sys::Object::new();
+                        let _ = js_sys::Reflect::set(&reply, &JsValue::from_str("pong"), &JsValue::from(token));
+                        let _ = scope.post_message(&reply);
+                    }
+                }
+                true
+            });
+            (queue, step)
+        });
+        queue.lock().push(token);
+    });
+    pump::wake();
+}
+
+impl Session {
     /// Sends the replies since the last batch, their payloads transferred.
     fn send_replies(&self) {
         let replies = std::mem::take(&mut *self.replies.lock());
         if replies.is_empty() {
             return;
         }
+        let Some(scope) = worker_scope() else {
+            return;
+        };
         let transfer = js_sys::Array::new();
         let batch: js_sys::Array = replies.into_iter().map(|reply| frames::write(reply, &transfer)).collect();
-        if let Err(error) = frames::post(&self.port, &batch, &transfer) {
+        let message = js_sys::Array::of2(&JsValue::from(self.id), &batch);
+        if let Err(error) = frames::post_worker_global(&scope, &message, &transfer) {
             tracing::error!(target: log_target::GENERAL, error = ?error, "Posting tile worker replies failed");
             // The replies' jobs are lost: the map side gives them to another
             // instance once it reads that this one is.
-            let _ = self.port.post_message(&js_sys::Array::of1(&frames::lost()));
+            let lost = js_sys::Array::of2(&JsValue::from(self.id), &js_sys::Array::of1(&frames::lost()));
+            let _ = scope.post_message(&lost);
         }
-    }
-
-    fn disconnect(self: Rc<Self>) {
-        self.port.set_onmessage(None);
-        self.port.close();
-        CONNECTIONS.with(|connections| connections.borrow_mut().retain(|other| !Rc::ptr_eq(other, &self)));
     }
 }

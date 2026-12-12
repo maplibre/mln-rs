@@ -1,15 +1,17 @@
 //! The map side of tile workers in other Web Workers: `mln_engine`'s
-//! `WorkerInstances` over a `MessagePort` to each, whose other end a Web
-//! Worker serves with [`tile_worker::serve`](super::tile_worker::serve).
+//! `WorkerInstances` multiplexed directly over `Worker.postMessage` by session
+//! id (no transferred `MessagePort`s), whose other end a Web Worker serves
+//! with [`tile_worker::serve`](super::tile_worker::serve) and
+//! [`tile_worker::on_message`](super::tile_worker::on_message).
 //!
-//! A request goes as its frame, and a batch of replies comes back as an
-//! array of them (`frames`). A request's payloads are the tiles' encoded
-//! data; a reply's are pixels, vertices and indices as `Uint8Array`s, and
-//! raster tiles' images as the `ImageBitmap`s the browser decoded them into.
-//! A Web Worker whose instance panicked sends `{fatal: message}` instead:
-//! its jobs are lost, and a new Web Worker takes its place if the map side
-//! can start one. So are they when a batch is malformed, or when a request
-//! can't be posted.
+//! A request goes as `[session, frame]`, and a batch of replies comes back as
+//! `[session, [frame, ...]]` (`frames`). A request's payloads are the tiles'
+//! encoded data; a reply's are pixels, vertices and indices as `Uint8Array`s,
+//! and raster tiles' images as the `ImageBitmap`s the browser decoded them
+//! into. A Web Worker whose instance panicked sends `{fatal: message}` instead:
+//! its jobs are lost, and a new Web Worker takes its place if the map side can
+//! start one. So are they when a batch is malformed, or when a request can't
+//! be posted.
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
@@ -19,8 +21,9 @@ use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
-use crate::Registry;
-use crate::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
+use super::{frames, tile_worker};
+use crate::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances, read_reply_header};
+use crate::{Registry, log_target};
 
 /// A standalone WebAssembly plugin to instantiate in each tile worker Web
 /// Worker connected by a runtime.
@@ -133,9 +136,6 @@ impl WebPluginsHandle {
     }
 }
 
-use super::frames;
-use crate::log_target;
-
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = setTimeout)]
@@ -147,57 +147,24 @@ extern "C" {
 
 const DEFAULT_PING_TIMEOUT_MS: u32 = 500;
 
-type PortWithHandle = (web_sys::MessagePort, Option<Rc<WorkerHandle>>);
-type RespawnFn = Box<dyn Fn(usize, Option<&Rc<WorkerHandle>>) -> Option<PortWithHandle>>;
-
-/// Tile workers in the Web Workers at the other end of `ports` (at least
-/// one), which listen to their ports once a renderer takes the workers.
-/// Their jobs name `registry`'s registrations, so each Web Worker must serve
-/// with a registry filled by the same calls. `on_fatal(instance, message)`
-/// is called when an instance panicked. `respawn(instance)` gives a port to
-/// a new Web Worker in place of a lost one, if it can.
-pub fn workers(
-    ports: Vec<web_sys::MessagePort>,
-    registry: Arc<Registry>,
-    on_fatal: impl Fn(usize, JsValue) + 'static,
-    respawn: impl Fn(usize) -> Option<web_sys::MessagePort> + 'static,
-) -> RemoteWorkers {
-    workers_with_handles(
-        ports.into_iter().map(|port| (port, None)).collect(),
-        None,
-        registry,
-        on_fatal,
-        move |instance, _| respawn(instance).map(|port| (port, None)),
-    )
+fn get_prop(object: &JsValue, key: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(object, &JsValue::from_str(key)).ok().filter(|value| !value.is_undefined() && !value.is_null())
 }
 
-fn workers_with_handles(
-    ports: Vec<PortWithHandle>,
-    group: Option<Rc<WorkerGroup>>,
-    registry: Arc<Registry>,
-    on_fatal: impl Fn(usize, JsValue) + 'static,
-    respawn: impl Fn(usize, Option<&Rc<WorkerHandle>>) -> Option<PortWithHandle> + 'static,
-) -> RemoteWorkers {
-    RemoteWorkers::new(registry, move |sink| {
-        let handlers = Rc::new(Handlers { sink, on_fatal: Box::new(on_fatal) });
-        Box::new(PortInstances::new(ports, group, handlers, Box::new(respawn)))
-    })
+fn get_u32(object: &JsValue, key: &str) -> Option<u32> {
+    let value = get_prop(object, key)?;
+    tile_worker::js_u32(&value)
 }
 
-/// What a map side sends a port to disconnect it: the Web Worker drops the
-/// port's tile workers.
-const DISCONNECT: JsValue = JsValue::NULL;
-
-/// What the ports' messages go to.
+/// What a map's sessions deliver replies and fatal reports to.
 struct Handlers {
     sink: ReplySink,
     on_fatal: Box<dyn Fn(usize, JsValue)>,
 }
 
 impl Handlers {
-    /// Reports instance `instance`, behind the port whose loss `lost` says,
-    /// lost, unless that port did already: its replacement, which takes the
-    /// instance's place, mustn't be lost too.
+    /// Reports instance `instance` lost once for this session so its
+    /// replacement isn't lost too.
     fn lose(&self, instance: usize, lost: &Cell<bool>) {
         if !lost.replace(true) {
             self.sink.lost(instance);
@@ -205,176 +172,292 @@ impl Handlers {
     }
 }
 
-type LaneRef = (Rc<Cell<bool>>, Weak<WorkerHandle>);
-
-/// Connected map registration so [`WorkerGroup`] can notify each map when a
-/// silent worker is replaced.
-struct LossTarget {
-    handlers: Rc<Handlers>,
-    lanes: Mutex<Vec<LaneRef>>,
+/// A Web Worker owned by a pool generation, demultiplexing replies, pings, and
+/// fatal errors across every map session connected to it. Calls `terminate()`
+/// when the last pool and map session referencing it drop.
+struct WorkerHandle {
+    worker: web_sys::Worker,
+    sessions: Mutex<HashMap<u32, Weak<Session>>>,
+    pending_pings: Mutex<HashMap<u32, js_sys::Function>>,
+    next_ping_token: Cell<u32>,
+    on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
 }
 
-/// Tile worker instances behind `MessagePort`s, instance `i` behind port `i`.
-/// Dropping it disconnects them.
-struct PortInstances {
-    ports: Vec<Port>,
-    handlers: Rc<Handlers>,
-    target: Rc<LossTarget>,
-    respawn: RespawnFn,
-}
-
-/// A port, the listener that takes its messages, and an optional handle to the
-/// pool worker serving it so retired workers terminate once their ports drop.
-struct Port {
-    port: web_sys::MessagePort,
-    /// Whether the port's instance was reported lost.
-    lost: Rc<Cell<bool>>,
-    _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
-    worker: Option<Rc<WorkerHandle>>,
-    /// Cleared on a per-connection `{setupError}` so a failing registry replay
-    /// does not respawn replacement Web Workers in a loop.
-    allow_respawn: Rc<Cell<bool>>,
-}
-
-impl Port {
-    /// Listens to `port`, as instance `instance`.
-    fn new(
-        instance: usize,
-        port: web_sys::MessagePort,
-        worker: Option<Rc<WorkerHandle>>,
-        handlers: &Rc<Handlers>,
-    ) -> Port {
-        let handlers = Rc::clone(handlers);
-        let allow_respawn = Rc::new(Cell::new(true));
-        let allow_respawn_cb = Rc::clone(&allow_respawn);
-        let lost = Rc::new(Cell::new(false));
-        let port_lost = Rc::clone(&lost);
-        let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
-            let data = event.data();
-            if !js_sys::Array::is_array(&data) {
-                // Read for its bitmaps, which it closes.
-                let _ = frames::read(&data, true);
-                let setup_error = js_sys::Reflect::get(&data, &JsValue::from_str("setupError"))
-                    .ok()
-                    .filter(|value| !value.is_undefined() && !value.is_null());
-                if let Some(message) = setup_error {
-                    allow_respawn_cb.set(false);
-                    (handlers.on_fatal)(instance, message);
-                } else {
-                    let message = js_sys::Reflect::get(&data, &JsValue::from_str("fatal")).unwrap_or(data);
-                    (handlers.on_fatal)(instance, message);
-                }
-                handlers.lose(instance, &lost);
-                return;
+impl WorkerHandle {
+    fn new(worker: web_sys::Worker) -> Rc<WorkerHandle> {
+        Rc::new_cyclic(|weak: &Weak<WorkerHandle>| {
+            let weak_msg = Weak::clone(weak);
+            let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
+                let Some(this) = weak_msg.upgrade() else { return };
+                this.handle_message(&event.data());
+            });
+            let _ = worker.add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref());
+            WorkerHandle {
+                worker,
+                sessions: Mutex::new(HashMap::default()),
+                pending_pings: Mutex::new(HashMap::default()),
+                next_ping_token: Cell::new(0),
+                on_message,
             }
-            let Some(replies) = frames::read(&data, true) else {
-                tracing::error!(target: log_target::GENERAL, instance, "A tile worker sent a malformed batch of replies");
-                handlers.lose(instance, &lost);
+        })
+    }
+
+    fn handle_message(&self, data: &JsValue) {
+        if let Some(pair) = data.dyn_ref::<js_sys::Array>()
+            && pair.length() == 2
+            && let Some(session_id) = tile_worker::js_u32(&pair.get(0))
+        {
+            let batch = pair.get(1);
+            let session = self.sessions.lock().get(&session_id).and_then(Weak::upgrade);
+            let Some(session) = session else {
+                frames::close_bitmaps(&batch);
+                return;
+            };
+            let Some(replies) = frames::read(&batch, true) else {
+                tracing::error!(
+                    target: log_target::GENERAL,
+                    instance = session.instance,
+                    "A tile worker sent a malformed batch of replies"
+                );
+                session.lose();
                 return;
             };
             for reply in replies {
-                handlers.sink.send(instance, reply);
+                if read_reply_header(&reply.bytes).is_none() {
+                    session.lose();
+                    return;
+                }
+                session.handlers.sink.send(session.instance, reply);
             }
-        });
-        port.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-        Port { port, lost: port_lost, _listener: listener, worker, allow_respawn }
+            return;
+        }
+        if let Some(token) = get_u32(data, "pong") {
+            let resolve = self.pending_pings.lock().remove(&token);
+            if let Some(resolve) = resolve {
+                let _ = resolve.call1(&JsValue::UNDEFINED, &JsValue::TRUE);
+            }
+            return;
+        }
+        if let Some(message) = get_prop(data, "setupError") {
+            if let Some(session_id) = get_u32(data, "session") {
+                let session = self.sessions.lock().get(&session_id).and_then(Weak::upgrade);
+                if let Some(session) = session {
+                    session.allow_respawn.set(false);
+                    (session.handlers.on_fatal)(session.instance, message);
+                    session.lose();
+                }
+            }
+            return;
+        }
+        if let Some(message) = get_prop(data, "fatal") {
+            for session in self.live_sessions() {
+                (session.handlers.on_fatal)(session.instance, message.clone());
+                session.lose();
+            }
+        }
     }
 
-    fn lane_ref(&self) -> (Rc<Cell<bool>>, Weak<WorkerHandle>) {
-        (Rc::clone(&self.lost), self.worker.as_ref().map_or_else(Weak::new, Rc::downgrade))
+    fn live_sessions(&self) -> Vec<Rc<Session>> {
+        let mut sessions = self.sessions.lock();
+        let mut live = Vec::with_capacity(sessions.len());
+        sessions.retain(|_, weak| match weak.upgrade() {
+            Some(session) => {
+                live.push(session);
+                true
+            }
+            None => false,
+        });
+        live
+    }
+
+    fn has_live_sessions(&self) -> bool {
+        !self.live_sessions().is_empty()
+    }
+
+    fn lose_all(&self) {
+        for session in self.live_sessions() {
+            session.lose();
+        }
+    }
+
+    fn open_session(
+        &self,
+        session_id: u32,
+        registry_steps: Option<&[WebWorkerRegistryStep]>,
+        data_cache_bytes: u32,
+    ) -> Result<(), String> {
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("session"), &JsValue::from(session_id));
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("module"), &wasm_bindgen::module());
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("dataCacheBytes"), &JsValue::from(data_cache_bytes));
+        if let Some(steps) = registry_steps {
+            let _ = js_sys::Reflect::set(&message, &JsValue::from_str("registrySteps"), &registry_steps_array(steps));
+        }
+        self.worker.post_message(&message).map_err(|error| format!("posting to a tile worker failed: {error:?}"))
+    }
+
+    fn ping(self: &Rc<Self>, timeout_ms: i32) -> Ping {
+        let token = self.next_ping_token.get().wrapping_add(1).max(1);
+        self.next_ping_token.set(token);
+        let mut resolver = None;
+        let pong = js_sys::Promise::new(&mut |resolve, _| {
+            resolver = Some(resolve);
+        });
+        if let Some(resolve) = resolver {
+            self.pending_pings.lock().insert(token, resolve);
+        }
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("ping"), &JsValue::from(token));
+        if self.worker.post_message(&message).is_err() {
+            self.pending_pings.lock().remove(&token);
+            return Ping::Immediate(false);
+        }
+        let mut timer_id = JsValue::UNDEFINED;
+        let timeout = js_sys::Promise::new(&mut |resolve, _| {
+            timer_id = set_timeout(&resolve, timeout_ms);
+        });
+        let race = js_sys::Promise::race(&js_sys::Array::of2(&pong, &timeout));
+        Ping::Pending { worker: Rc::downgrade(self), token, race, timer_id }
+    }
+}
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        let _ = self.worker.remove_event_listener_with_callback("message", self.on_message.as_ref().unchecked_ref());
+        let pending = std::mem::take(&mut *self.pending_pings.lock());
+        for (_, resolve) in pending {
+            let _ = resolve.call1(&JsValue::UNDEFINED, &JsValue::FALSE);
+        }
+        self.worker.terminate();
+    }
+}
+
+/// One map's connection to a tile worker instance.
+struct Session {
+    id: u32,
+    instance: usize,
+    worker: Rc<WorkerHandle>,
+    handlers: Rc<Handlers>,
+    /// Whether this session's instance was reported lost.
+    lost: Cell<bool>,
+    /// Cleared on a per-session `{setupError}` so a failing registry replay
+    /// does not respawn replacement Web Workers in a loop.
+    allow_respawn: Cell<bool>,
+}
+
+impl Session {
+    fn open(
+        instance: usize,
+        worker: &Rc<WorkerHandle>,
+        registry_steps: Option<&[WebWorkerRegistryStep]>,
+        data_cache_bytes: u32,
+        handlers: &Rc<Handlers>,
+    ) -> Result<Rc<Session>, String> {
+        let id = next_session_id();
+        let session = Rc::new(Session {
+            id,
+            instance,
+            worker: Rc::clone(worker),
+            handlers: Rc::clone(handlers),
+            lost: Cell::new(false),
+            allow_respawn: Cell::new(true),
+        });
+        worker.sessions.lock().insert(id, Rc::downgrade(&session));
+        if let Err(error) = worker.open_session(id, registry_steps, data_cache_bytes) {
+            worker.sessions.lock().remove(&id);
+            return Err(error);
+        }
+        Ok(session)
+    }
+
+    fn lose(&self) {
+        self.handlers.lose(self.instance, &self.lost);
     }
 
     fn disconnect(&self) {
-        self.port.set_onmessage(None);
-        let _ = self.port.post_message(&DISCONNECT);
-        self.port.close();
-    }
-}
-
-impl PortInstances {
-    fn new(
-        ports: Vec<PortWithHandle>,
-        group: Option<Rc<WorkerGroup>>,
-        handlers: Rc<Handlers>,
-        respawn: RespawnFn,
-    ) -> PortInstances {
-        let ports: Vec<Port> = ports
-            .into_iter()
-            .enumerate()
-            .map(|(instance, (port, worker))| Port::new(instance, port, worker, &handlers))
-            .collect();
-        let lanes = ports.iter().map(Port::lane_ref).collect();
-        let target = Rc::new(LossTarget { handlers: Rc::clone(&handlers), lanes: Mutex::new(lanes) });
-        if let Some(group) = group {
-            let mut targets = group.targets.lock();
-            targets.retain(|existing| existing.strong_count() > 0);
-            targets.push(Rc::downgrade(&target));
+        if self.worker.sessions.lock().remove(&self.id).is_some() {
+            let message = js_sys::Array::of2(&JsValue::from(self.id), &JsValue::NULL);
+            let _ = self.worker.worker.post_message(&message);
         }
-        PortInstances { ports, handlers, target, respawn }
     }
 }
 
-impl WorkerInstances for PortInstances {
+/// Tile worker sessions multiplexed over a shared [`WorkerGroup`]. Dropping it
+/// disconnects every session, and once the last connected map drops, the group
+/// terminates its Web Workers.
+struct SessionInstances {
+    sessions: Vec<Rc<Session>>,
+    group: Rc<WorkerGroup>,
+    registry_steps: Option<Rc<[WebWorkerRegistryStep]>>,
+    handlers: Rc<Handlers>,
+    on_respawn_error: Box<dyn Fn(usize, String)>,
+}
+
+impl WorkerInstances for SessionInstances {
     fn count(&self) -> usize {
-        self.ports.len()
+        self.sessions.len()
     }
 
     fn post(&mut self, instance: usize, request: Encoded) {
         let transfer = js_sys::Array::new();
-        let request = frames::write(request, &transfer);
-        let Some(port) = self.ports.get(instance) else {
+        let frame = frames::write(request, &transfer);
+        let Some(session) = self.sessions.get(instance) else {
             return;
         };
-        if let Err(error) = frames::post(&port.port, &request, &transfer) {
+        let message = js_sys::Array::of2(&JsValue::from(session.id), &frame);
+        if let Err(error) = frames::post_worker(&session.worker.worker, &message, &transfer) {
             tracing::error!(target: log_target::GENERAL, instance, error = ?error, "Posting to a tile worker failed");
             // Its jobs, which it never gets, go to another.
-            self.handlers.lose(instance, &port.lost);
+            session.lose();
         }
     }
 
     fn replace(&mut self, instance: usize) -> bool {
-        let Some(current) = self.ports.get(instance) else {
+        let Some(current) = self.sessions.get(instance) else {
             return false;
         };
         if !current.allow_respawn.get() {
             current.disconnect();
             return false;
         }
-        let expected = current.worker.clone();
-        let Some((port, worker)) = (self.respawn)(instance, expected.as_ref()) else {
-            return false;
-        };
-        if let Some(slot) = self.ports.get_mut(instance) {
-            slot.disconnect();
-            *slot = Port::new(instance, port, worker, &self.handlers);
-            if let Some(lane) = self.target.lanes.lock().get_mut(instance) {
-                *lane = slot.lane_ref();
+        // Mark the initiating session as handling loss so `replace_if_current`
+        // only notifies sibling maps sharing the retired worker.
+        current.lost.set(true);
+        let worker = match self.group.replace_if_current(instance, &current.worker) {
+            Ok(worker) => worker,
+            Err(error) => {
+                (self.on_respawn_error)(instance, error);
+                return false;
             }
+        };
+        let next = match Session::open(
+            instance,
+            &worker,
+            self.registry_steps.as_deref(),
+            self.group.data_cache_bytes,
+            &self.handlers,
+        ) {
+            Ok(session) => session,
+            Err(error) => {
+                (self.on_respawn_error)(instance, error);
+                return false;
+            }
+        };
+        if let Some(slot) = self.sessions.get_mut(instance) {
+            slot.disconnect();
+            *slot = next;
             true
         } else {
+            next.disconnect();
             false
         }
     }
 }
 
-impl Drop for PortInstances {
+impl Drop for SessionInstances {
     fn drop(&mut self) {
-        for port in &self.ports {
-            port.disconnect();
-        }
-    }
-}
-
-/// A Web Worker (or message target) owned by a pool generation. Calls
-/// `terminate()` when the last pool and map port referencing it drop.
-struct WorkerHandle(JsValue);
-
-impl Drop for WorkerHandle {
-    fn drop(&mut self) {
-        if let Ok(terminate) = js_sys::Reflect::get(&self.0, &JsValue::from_str("terminate"))
-            && let Ok(terminate) = terminate.dyn_into::<js_sys::Function>()
-        {
-            let _ = terminate.call0(&self.0);
+        for session in &self.sessions {
+            session.disconnect();
         }
     }
 }
@@ -385,7 +468,6 @@ impl Drop for WorkerHandle {
 struct WorkerGroup {
     spawn: js_sys::Function,
     workers: Mutex<Vec<Rc<WorkerHandle>>>,
-    targets: Mutex<Vec<Weak<LossTarget>>>,
     ensure_in_flight: Mutex<Option<js_sys::Promise>>,
     data_cache_bytes: u32,
 }
@@ -396,65 +478,31 @@ impl WorkerGroup {
     }
 
     /// Replaces `workers[instance]` if it is still `expected`, returning the
-    /// shared replacement worker.
+    /// shared replacement worker and notifying any sibling sessions still
+    /// attached to the retired worker.
     fn replace_if_current(&self, instance: usize, expected: &Rc<WorkerHandle>) -> Result<Rc<WorkerHandle>, String> {
         if let Some(current) = self.workers.lock().get(instance)
             && !Rc::ptr_eq(current, expected)
         {
             return Ok(Rc::clone(current));
         }
-        let fresh = Rc::new(WorkerHandle(start_one(&self.spawn, instance)?));
-        let (result, old) = {
+        let fresh = WorkerHandle::new(start_one(&self.spawn, instance)?);
+        let (result, old, swapped) = {
             let mut workers = self.workers.lock();
             match workers.get_mut(instance) {
                 Some(slot) if Rc::ptr_eq(slot, expected) => {
                     let old = std::mem::replace(slot, Rc::clone(&fresh));
-                    (Rc::clone(&fresh), Some(old))
+                    (Rc::clone(&fresh), Some(old), true)
                 }
-                Some(slot) => (Rc::clone(slot), Some(fresh)),
-                None => (fresh, None),
+                Some(slot) => (Rc::clone(slot), Some(fresh), false),
+                None => (fresh, None, false),
             }
         };
+        if swapped {
+            expected.lose_all();
+        }
         drop(old);
         Ok(result)
-    }
-
-    fn respawn_for(
-        &self,
-        instance: usize,
-        expected: Option<&Rc<WorkerHandle>>,
-        registry_steps: Option<&[WebWorkerRegistryStep]>,
-    ) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
-        let worker = if let Some(dead) = expected {
-            self.replace_if_current(instance, dead)?
-        } else {
-            let fresh = Rc::new(WorkerHandle(start_one(&self.spawn, instance)?));
-            let old = self.workers.lock().get_mut(instance).map(|slot| std::mem::replace(slot, Rc::clone(&fresh)));
-            drop(old);
-            fresh
-        };
-        let port = port_to(&worker.0, registry_steps, self.data_cache_bytes)?;
-        Ok((port, worker))
-    }
-
-    /// Connected maps still attached to `expected` at `instance`, pruning dead ones.
-    fn live_targets_for(&self, instance: usize, expected: &Rc<WorkerHandle>) -> Vec<(Rc<Handlers>, Rc<Cell<bool>>)> {
-        let mut live = Vec::new();
-        self.targets.lock().retain(|weak| match weak.upgrade() {
-            Some(target) => {
-                live.push(target);
-                true
-            }
-            None => false,
-        });
-        live.into_iter()
-            .filter_map(|target| {
-                let lost = target.lanes.lock().get(instance).and_then(|(lost, worker)| {
-                    worker.upgrade().is_some_and(|w| Rc::ptr_eq(&w, expected)).then(|| Rc::clone(lost))
-                })?;
-                Some((Rc::clone(&target.handlers), lost))
-            })
-            .collect()
     }
 }
 
@@ -464,7 +512,7 @@ struct Pool {
     /// How many to start; by default one fewer than the browser's logical
     /// processors, from one to four.
     count: Option<usize>,
-    /// `spawn(instance)` returns a new Web Worker (or what posts to one).
+    /// `spawn(instance)` returns a new Web Worker.
     spawn: Option<js_sys::Function>,
     /// Overrides the per-worker data cache budget, in bytes.
     data_cache_bytes: Option<u32>,
@@ -473,11 +521,20 @@ struct Pool {
     workers: Option<Weak<WorkerGroup>>,
     /// Keeps the `document` `visibilitychange` listener alive on window scopes.
     visibility_listener: Option<(web_sys::EventTarget, Closure<dyn FnMut()>)>,
+    /// Monotonic session id allocator (starts at 1).
+    next_session_id: u32,
 }
 
 thread_local! {
     #[expect(clippy::disallowed_types, reason = "thread-local !Send Web Worker pool on single-threaded wasm32")]
     static POOL: std::cell::RefCell<Pool> = std::cell::RefCell::new(Pool::default());
+}
+
+fn next_session_id() -> u32 {
+    with_pool(|pool| {
+        pool.next_session_id = pool.next_session_id.wrapping_add(1).max(1);
+        pool.next_session_id
+    })
 }
 
 /// Sets up the tile workers with the default cache budget.
@@ -491,10 +548,11 @@ pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
 /// `spawn`, none start, and each map side loads its tiles on the instance's
 /// thread. Workers terminate once the last connected map disconnects;
 /// reconfiguring retires any active pool so already-connected maps finish on
-/// the old generation. Each Web Worker gets `{module, port, dataCacheBytes}`
-/// per map (with optional `registrySteps`) and `{ping: port}` for liveness
-/// checks. Unless overridden, each map's data caches divide 32 MiB across its
-/// workers, with a 4 MiB floor per worker.
+/// the old generation. Each Web Worker receives
+/// `{session, module, dataCacheBytes}` per map (with optional `registrySteps`),
+/// `[session, frame]` requests, `[session, null]` disconnects, and `{ping}`
+/// liveness probes over `Worker.postMessage`. Unless overridden, each map's
+/// data caches divide 32 MiB across its workers, with a 4 MiB floor per worker.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
 pub fn configure_with_cache_bytes(count: Option<u32>, spawn: Option<js_sys::Function>, data_cache_bytes: Option<u32>) {
     with_pool(|pool| {
@@ -505,8 +563,9 @@ pub fn configure_with_cache_bytes(count: Option<u32>, spawn: Option<js_sys::Func
     });
 }
 
-/// Pings active tile workers and restarts any that do not answer within
-/// `timeout_ms` (default 500 ms), recovering from silent browser preemption.
+/// Pings active tile workers over `Worker.postMessage` (answered from the
+/// worker's pump slice) and restarts any that do not answer within `timeout_ms`
+/// (default 500 ms), recovering from silent background worker preemption.
 /// Concurrent calls share the in-flight check. Window scopes run this
 /// automatically on `document` `visibilitychange` returning to `visible`;
 /// worker-hosted maps and `WebView` hosts can call it directly on resume.
@@ -526,35 +585,32 @@ pub fn ensure_workers(timeout_ms: Option<u32>) -> js_sys::Promise {
         .lock()
         .iter()
         .enumerate()
+        .filter(|(_, worker)| worker.has_live_sessions())
         .map(|(instance, worker)| {
             let weak_group = Weak::clone(&weak_group);
             let weak_worker = Rc::downgrade(worker);
-            let ping = start_ping(&worker.0, timeout_ms);
+            let ping = worker.ping(timeout_ms);
             JsValue::from(wasm_bindgen_futures::future_to_promise(async move {
                 if !await_ping(ping).await
                     && let Some(group) = weak_group.upgrade()
                     && let Some(worker) = weak_worker.upgrade()
                     && group.is_current(instance, &worker)
+                    && worker.has_live_sessions()
                 {
-                    let targets = group.live_targets_for(instance, &worker);
-                    if !targets.is_empty() {
-                        tracing::warn!(
+                    tracing::warn!(
+                        target: log_target::GENERAL,
+                        instance,
+                        timeout_ms,
+                        "A tile worker did not answer a liveness ping; restarting it"
+                    );
+                    if let Err(error) = group.replace_if_current(instance, &worker) {
+                        tracing::error!(
                             target: log_target::GENERAL,
                             instance,
-                            timeout_ms,
-                            "A tile worker did not answer a liveness ping; restarting it"
+                            error = %error,
+                            "No tile worker took a lost one's place"
                         );
-                        if let Err(error) = group.replace_if_current(instance, &worker) {
-                            tracing::error!(
-                                target: log_target::GENERAL,
-                                instance,
-                                error = %error,
-                                "No tile worker took a lost one's place"
-                            );
-                        }
-                        for (handlers, lost) in targets {
-                            handlers.lose(instance, &lost);
-                        }
+                        worker.lose_all();
                     }
                 }
                 Ok(JsValue::UNDEFINED)
@@ -574,43 +630,18 @@ pub fn ensure_workers(timeout_ms: Option<u32>) -> js_sys::Promise {
 
 enum Ping {
     Immediate(bool),
-    Pending { port: web_sys::MessagePort, race: js_sys::Promise, timer_id: JsValue },
-}
-
-fn start_ping(worker: &JsValue, timeout_ms: i32) -> Ping {
-    let Ok(channel) = web_sys::MessageChannel::new() else {
-        return Ping::Immediate(true);
-    };
-    let message = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&message, &JsValue::from_str("ping"), &channel.port2());
-    let Ok(post) =
-        js_sys::Reflect::get(worker, &JsValue::from_str("postMessage")).and_then(JsCast::dyn_into::<js_sys::Function>)
-    else {
-        return Ping::Immediate(false);
-    };
-    if post.call2(worker, &message, &js_sys::Array::of1(&channel.port2())).is_err() {
-        return Ping::Immediate(false);
-    }
-    let port = channel.port1();
-    let pong = js_sys::Promise::new(&mut |resolve, _| {
-        port.set_onmessage(Some(&resolve));
-    });
-    let mut timer_id = JsValue::UNDEFINED;
-    let timeout = js_sys::Promise::new(&mut |resolve, _| {
-        timer_id = set_timeout(&resolve, timeout_ms);
-    });
-    let race = js_sys::Promise::race(&js_sys::Array::of2(&pong, &timeout));
-    Ping::Pending { port, race, timer_id }
+    Pending { worker: Weak<WorkerHandle>, token: u32, race: js_sys::Promise, timer_id: JsValue },
 }
 
 async fn await_ping(ping: Ping) -> bool {
     match ping {
         Ping::Immediate(alive) => alive,
-        Ping::Pending { port, race, timer_id } => {
+        Ping::Pending { worker, token, race, timer_id } => {
             let alive = wasm_bindgen_futures::JsFuture::from(race).await.is_ok_and(|value| value.is_truthy());
             clear_timeout(&timer_id);
-            port.set_onmessage(None);
-            port.close();
+            if let Some(worker) = worker.upgrade() {
+                worker.pending_pings.lock().remove(&token);
+            }
             alive
         }
     }
@@ -664,20 +695,17 @@ fn start(
         return Err("no tile worker spawn was set (`mlnWebConfigureTileWorkers`)".to_owned());
     };
     let workers = (0..count)
-        .map(|instance| Ok(Rc::new(WorkerHandle(start_one(&spawn, instance)?))))
+        .map(|instance| Ok(WorkerHandle::new(start_one(&spawn, instance)?)))
         .collect::<Result<Vec<_>, String>>()?;
     let data_cache_bytes = data_cache_bytes.unwrap_or_else(|| ((32 << 20) / count).max(4 << 20) as u32);
-    Ok(WorkerGroup {
-        spawn,
-        workers: Mutex::new(workers),
-        targets: Mutex::new(Vec::new()),
-        ensure_in_flight: Mutex::new(None),
-        data_cache_bytes,
-    })
+    Ok(WorkerGroup { spawn, workers: Mutex::new(workers), ensure_in_flight: Mutex::new(None), data_cache_bytes })
 }
 
-fn start_one(spawn: &js_sys::Function, instance: usize) -> Result<JsValue, String> {
-    spawn.call1(&JsValue::NULL, &JsValue::from(instance as u32)).map_err(|error| format!("spawn() threw {error:?}"))
+fn start_one(spawn: &js_sys::Function, instance: usize) -> Result<web_sys::Worker, String> {
+    let value = spawn
+        .call1(&JsValue::NULL, &JsValue::from(instance as u32))
+        .map_err(|error| format!("spawn() threw {error:?}"))?;
+    value.dyn_into::<web_sys::Worker>().map_err(|value| format!("spawn({instance}) did not return a Worker: {value:?}"))
 }
 
 /// Converts `steps` into the JS array of `{kind: "builtins"}` /
@@ -703,28 +731,6 @@ fn registry_steps_array(steps: &[WebWorkerRegistryStep]) -> js_sys::Array {
         .collect()
 }
 
-/// A port to `worker` for a new map side.
-fn port_to(
-    worker: &JsValue,
-    registry_steps: Option<&[WebWorkerRegistryStep]>,
-    data_cache_bytes: u32,
-) -> Result<web_sys::MessagePort, String> {
-    let channel = web_sys::MessageChannel::new().map_err(|error| format!("{error:?}"))?;
-    let message = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&message, &JsValue::from_str("module"), &wasm_bindgen::module());
-    let _ = js_sys::Reflect::set(&message, &JsValue::from_str("port"), &channel.port2());
-    let _ = js_sys::Reflect::set(&message, &JsValue::from_str("dataCacheBytes"), &JsValue::from(data_cache_bytes));
-    if let Some(steps) = registry_steps {
-        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("registrySteps"), &registry_steps_array(steps));
-    }
-    let post: js_sys::Function = js_sys::Reflect::get(worker, &JsValue::from_str("postMessage"))
-        .map_err(|error| format!("{error:?}"))?
-        .unchecked_into();
-    post.call2(worker, &message, &js_sys::Array::of1(&channel.port2()))
-        .map_err(|error| format!("posting to a tile worker failed: {error:?}"))?;
-    Ok(channel.port1())
-}
-
 /// Connects a new map side to the configured Web Worker pool, starting a pool
 /// generation on the first connection after [`configure`].
 pub(super) fn connect_workers(
@@ -742,25 +748,46 @@ pub(super) fn connect_workers(
     };
     let workers = group.workers.lock().clone();
     let steps_slice = registry_steps.as_deref();
-    let ports = workers
-        .into_iter()
-        .map(|worker| Ok((port_to(&worker.0, steps_slice, group.data_cache_bytes)?, Some(worker))))
-        .collect::<Result<Vec<_>, String>>()?;
+    let mut opened: Vec<(u32, Rc<WorkerHandle>)> = Vec::with_capacity(workers.len());
+    for worker in workers {
+        let id = next_session_id();
+        if let Err(error) = worker.open_session(id, steps_slice, group.data_cache_bytes) {
+            for (opened_id, opened_worker) in opened {
+                let message = js_sys::Array::of2(&JsValue::from(opened_id), &JsValue::NULL);
+                let _ = opened_worker.worker.post_message(&message);
+            }
+            return Err(error);
+        }
+        opened.push((id, worker));
+    }
     if created {
         with_pool(|pool| pool.workers = Some(Rc::downgrade(&group)));
     }
     watch_visibility();
-    let group_for_respawn = Rc::clone(&group);
-    let respawn = move |instance: usize, expected: Option<&Rc<WorkerHandle>>| match group_for_respawn.respawn_for(
-        instance,
-        expected,
-        registry_steps.as_deref(),
-    ) {
-        Ok((port, worker)) => Some((port, Some(worker))),
-        Err(error) => {
-            on_respawn_error(instance, error);
-            None
-        }
-    };
-    Ok(workers_with_handles(ports, Some(group), registry, on_fatal, respawn))
+    Ok(RemoteWorkers::new(registry, move |sink| {
+        let handlers = Rc::new(Handlers { sink, on_fatal: Box::new(on_fatal) });
+        let sessions = opened
+            .into_iter()
+            .enumerate()
+            .map(|(instance, (id, worker))| {
+                let session = Rc::new(Session {
+                    id,
+                    instance,
+                    worker: Rc::clone(&worker),
+                    handlers: Rc::clone(&handlers),
+                    lost: Cell::new(false),
+                    allow_respawn: Cell::new(true),
+                });
+                worker.sessions.lock().insert(id, Rc::downgrade(&session));
+                session
+            })
+            .collect();
+        Box::new(SessionInstances {
+            sessions,
+            group,
+            registry_steps,
+            handlers,
+            on_respawn_error: Box::new(on_respawn_error),
+        })
+    }))
 }

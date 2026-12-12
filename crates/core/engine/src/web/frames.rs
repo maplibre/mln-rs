@@ -1,4 +1,4 @@
-//! Frames as they cross between wasm instances over a `MessagePort`: the
+//! Frames as they cross between wasm instances over `Worker.postMessage`: the
 //! map side's requests to its tile workers, and their replies
 //! ([`tile_workers`](super::tile_workers) describes the messages).
 //!
@@ -77,8 +77,8 @@ fn decode(frame: &js_sys::Array) -> Encoded {
     Encoded { bytes, payloads }
 }
 
-/// Closes each bitmap in `message`, a rejected message, once.
-fn close_bitmaps(message: &JsValue) {
+/// Closes each bitmap in `message`, a rejected or orphaned message, once.
+pub(super) fn close_bitmaps(message: &JsValue) {
     fn collect(value: &JsValue, depth: u8, bitmaps: &js_sys::Array) {
         if value.is_instance_of::<web_sys::ImageBitmap>() {
             if !bitmaps.includes(value, 0) {
@@ -129,17 +129,38 @@ pub(super) fn write(frame: Encoded, transfer: &js_sys::Array) -> js_sys::Array {
         .collect()
 }
 
-/// Posts `message` to `port`, transferring `transfer`. If it can't, it
-/// closes the bitmaps it would have transferred, which their owners took
-/// out to transfer (`HostBitmap::take`).
-pub(super) fn post(port: &web_sys::MessagePort, message: &JsValue, transfer: &js_sys::Array) -> Result<(), JsValue> {
-    let posted = port.post_message_with_transferable(message, transfer);
-    if posted.is_err() {
-        for item in transfer.iter() {
-            if let Some(bitmap) = item.dyn_ref::<web_sys::ImageBitmap>() {
-                bitmap.close();
-            }
+fn close_transfer_bitmaps(transfer: &js_sys::Array) {
+    for item in transfer.iter() {
+        if let Some(bitmap) = item.dyn_ref::<web_sys::ImageBitmap>() {
+            bitmap.close();
         }
+    }
+}
+
+/// Posts `message` to `worker`, transferring `transfer`. If it can't, closes
+/// the bitmaps it would have transferred (`HostBitmap::take`).
+pub(super) fn post_worker(
+    worker: &web_sys::Worker,
+    message: &JsValue,
+    transfer: &js_sys::Array,
+) -> Result<(), JsValue> {
+    let posted = worker.post_message_with_transfer(message, transfer);
+    if posted.is_err() {
+        close_transfer_bitmaps(transfer);
+    }
+    posted
+}
+
+/// Posts `message` from a tile worker's global scope, transferring `transfer`.
+/// If it can't, closes the bitmaps it would have transferred.
+pub(super) fn post_worker_global(
+    scope: &web_sys::DedicatedWorkerGlobalScope,
+    message: &JsValue,
+    transfer: &js_sys::Array,
+) -> Result<(), JsValue> {
+    let posted = scope.post_message_with_transfer(message, transfer);
+    if posted.is_err() {
+        close_transfer_bitmaps(transfer);
     }
     posted
 }
