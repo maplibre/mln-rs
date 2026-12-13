@@ -94,34 +94,11 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     let session = attach(&map, RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) });
     assert_eq!(FrameDisposition::Rendered, render(&session));
 
-    let still_map = solid_map(&runtime, MapMode::Static, "#ff0000");
-    let target = RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) };
-    let (attached, driven) =
-        crate::driver::start_attach(&still_map, target, AttachOptions::default(), crate::support::Count::default());
-    driven.serviced(attached).unwrap();
-    driven.settle(&still_map);
     lose_device(&device);
     assert_eq!(FrameDisposition::Failed, render(&session));
     let failure = session.render_snapshot().unwrap().unwrap().failure.expect("a failure");
     assert_eq!(failure.kind, ErrorKind::TargetLost);
     assert!(failure.message.contains("the WebGPU device was lost"), "{}", failure.message);
-
-    // The host sees device loss before the driver services the still request.
-    still_map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    let (reply, still) = driven.reply();
-    still_map.request_still_image(reply).unwrap();
-    wait(|r| still_map.camera(r));
-    assert_eq!(ErrorKind::Failed, driven.serviced(still).unwrap_err().kind);
-    let results = still_map.drain_frame_results().unwrap();
-    let failed: Vec<_> = results.iter().map(|frame| (frame.origin, frame.disposition)).collect();
-    assert_eq!(
-        failed,
-        [
-            (mln_runtime::DemandOrigin::Host(1), FrameDisposition::Failed),
-            (mln_runtime::DemandOrigin::StillImage, FrameDisposition::Failed),
-        ]
-    );
-    driven.release(&still_map);
 }
 
 #[cfg(feature = "webgpu")]
@@ -137,19 +114,45 @@ fn lose_device(device: &Device) {
 
 #[cfg(feature = "webgpu")]
 #[test]
+fn device_loss_ends_a_still_even_after_the_last_texture_is_discarded() {
+    let Some((device, textures)) = webgpu_ring(1) else { return };
+    let runtime = runtime();
+    let map = solid_map(&runtime, MapMode::Static, "#ff0000");
+    let driven = driven_ring(&map, &device, &textures);
+    let (reply, first) = driven.reply();
+    map.request_still_image(reply).unwrap();
+    driven.serviced(first).unwrap();
+    assert_eq!(driven.take_one(&map).disposition, FrameDisposition::Rendered);
+    let held = map.acquire_frame().unwrap().unwrap();
+
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    driven.settle(&map);
+    assert!(map.drain_frame_results().unwrap().is_empty());
+    let (reply, still) = driven.reply();
+    map.request_still_image(reply).unwrap();
+    wait(|r| map.camera(r));
+    lose_device(&device);
+    held.discard();
+    assert_eq!(ErrorKind::Failed, driven.serviced(still).unwrap_err().kind);
+    let results = map.drain_frame_results().unwrap();
+    let failed: Vec<_> = results.iter().map(|frame| (frame.origin, frame.disposition)).collect();
+    assert_eq!(
+        failed,
+        [
+            (mln_runtime::DemandOrigin::Host(1), FrameDisposition::Failed),
+            (mln_runtime::DemandOrigin::StillImage, FrameDisposition::Failed),
+        ]
+    );
+    driven.release(&map);
+}
+
+#[cfg(feature = "webgpu")]
+#[test]
 fn a_parked_demand_cannot_block_detach_after_device_loss() {
     let Some((device, textures)) = webgpu_ring(1) else { return };
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let target = RenderTarget::Borrowed {
-        size: SIZE,
-        ring: webgpu_borrowed(&textures),
-        device: device.clone(),
-        producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
-    };
-    let (attached, driven) =
-        crate::driver::start_attach(&map, target, AttachOptions::default(), crate::support::Count::default());
-    driven.serviced(attached).unwrap();
+    let driven = driven_ring(&map, &device, &textures);
     map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
     assert_eq!(driven.take_one(&map).disposition, FrameDisposition::Rendered);
     let held = map.acquire_frame().unwrap().unwrap();
@@ -1315,16 +1318,30 @@ fn webgpu_borrowed(textures: &[wgpu::Texture]) -> BorrowedRing {
     })
 }
 
-/// A session of `map` that draws into a ring of `textures`, which the host
-/// gives back in queue order.
 #[cfg(feature = "webgpu")]
-fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], options: AttachOptions) -> Session {
-    let target = RenderTarget::Borrowed {
+fn webgpu_target(device: &Device, textures: &[wgpu::Texture]) -> RenderTarget {
+    RenderTarget::Borrowed {
         size: SIZE,
         ring: webgpu_borrowed(textures),
         device: device.clone(),
         producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
-    };
+    }
+}
+
+#[cfg(feature = "webgpu")]
+fn driven_ring(map: &Map, device: &Device, textures: &[wgpu::Texture]) -> crate::driver::Driven {
+    let target = webgpu_target(device, textures);
+    let (attached, driven) =
+        crate::driver::start_attach(map, target, AttachOptions::default(), crate::support::Count::default());
+    driven.serviced(attached).unwrap();
+    driven
+}
+
+/// A session of `map` that draws into a ring of `textures`, which the host
+/// gives back in queue order.
+#[cfg(feature = "webgpu")]
+fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], options: AttachOptions) -> Session {
+    let target = webgpu_target(device, textures);
     let (session, attached) = Session::attach(map, target, options).unwrap();
     attached.wait().unwrap();
     session

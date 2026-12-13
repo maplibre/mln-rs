@@ -395,6 +395,9 @@ impl Worker {
     /// Logs device loss and fails the attached session.
     pub(super) fn log_and_fail_device_lost(&mut self, error: Error, turn: &mut Outbox) {
         let pending = self.sync_still(self.pending_still_image(), turn);
+        if let Some(request) = pending {
+            self.begin_still(request);
+        }
         if !self.fail(error.clone(), turn) {
             return;
         }

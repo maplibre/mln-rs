@@ -249,15 +249,14 @@ impl Worker {
             self.shared
                 .publish(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, self.latest_generation()), turn);
         }
-        let pending = pending?;
+        pending.filter(|id| self.still_rendered.is_none_or(|rendered| *id > rendered))
+    }
+
+    pub(super) fn begin_still(&mut self, request: StillImageId) {
         if self.still.is_none() {
-            if self.still_rendered.is_some_and(|rendered| pending <= rendered) || !self.can_render() {
-                return None;
-            }
             self.demands_received += 1;
-            self.still = Some(StillDemand { request: pending, serial: self.demands_received, tried: None });
+            self.still = Some(StillDemand { request, serial: self.demands_received, tried: None });
         }
-        Some(pending)
     }
 
     /// A still demand ends when its request goes away, renders or fails.
@@ -273,6 +272,10 @@ impl Worker {
             return;
         }
         let Some(pending) = self.sync_still(pending, turn) else { return };
+        if self.still.is_none() && !self.can_render() {
+            return;
+        }
+        self.begin_still(pending);
         let origin = DemandOrigin::StillImage;
         if Some(pending) == self.still_failing {
             return;
