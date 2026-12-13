@@ -33,15 +33,14 @@ use crate::log_target;
 
 pub(crate) mod anchor;
 mod animation;
-mod elastic;
 mod gesture;
-mod momentum;
+mod motion;
+mod physics;
 mod terrain;
-mod transition;
 
 use gesture::GestureState;
+use motion::{CommandLedger, LimitSettle, PathSpec, Track};
 pub(crate) use terrain::{TerrainGround, lowest_ground};
-use transition::{JointEnd, LimitSettle, Motion, Transition};
 
 use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 
@@ -217,13 +216,12 @@ struct Command {
 pub struct Transform {
     state: TransformState,
 
-    transitions: Vec<Transition>,
+    tracks: Vec<Track>,
     /// What the transform reports, for [`Self::drain_events`].
     events: Vec<TransformEvent>,
     next_command: u64,
-    /// The commands made of several transitions, whose end waits for the
-    /// last of them.
-    joint_ends: Vec<JointEnd>,
+    /// Tracks command completion, multi-part outcomes, and leftover velocity.
+    ledger: CommandLedger,
     /// Over terrain, a gesture holds the altitude, and comes to rest on the
     /// ground as it ends (see `terrain`).
     gesture: GestureState,
@@ -283,10 +281,10 @@ impl Transform {
         let bearing_locked = state.is_bearing_locked_now();
         Transform {
             state,
-            transitions: Vec::new(),
+            tracks: Vec::new(),
             events: Vec::new(),
             next_command: 0,
-            joint_ends: Vec::new(),
+            ledger: CommandLedger::default(),
             gesture: GestureState::default(),
             moving: 0,
             frame_time: FrameClock::default(),
@@ -446,7 +444,7 @@ impl Transform {
             };
             let end = VerticalPerspectiveProjection::fling_camera(self.state.view(), &view_center, offset);
             let start_zoom = self.view().zoom();
-            let frame = Motion::Turn { start, end, apparent_zoom: self.view().apparent_zoom() };
+            let path = animation::Path::turn(self.view(), start, end);
             // The fling sets the center, the zoom that keeps the planet's
             // size and the bearing.
             let fields = CameraOptions {
@@ -455,13 +453,7 @@ impl Transform {
                 bearing: Some(end.bearing),
                 ..Default::default()
             };
-            self.start_transition(
-                cmd,
-                &fields,
-                animation,
-                frame,
-                transition::TransitionSpec { duration, ..transition::TransitionSpec::default() },
-            );
+            self.start_path(cmd, &fields, animation, path, PathSpec { duration, ..PathSpec::default() });
             return Ok(());
         }
 

@@ -5,7 +5,7 @@ use approx::assert_abs_diff_eq;
 
 use super::*;
 use crate::camera::MomentumSnap;
-use crate::camera::transform::momentum::GlidePlan;
+use crate::camera::transform::physics::GlidePlan;
 
 #[test]
 fn momentum_slows_each_part_by_friction() {

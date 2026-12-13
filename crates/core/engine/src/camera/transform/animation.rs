@@ -8,10 +8,10 @@ use mln_style::geo::{UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
-use super::transition::{Keyframe, LimitSettle, Motion, TransitionSpec};
+use super::motion::{Keyframe, LimitSettle, PathSpec};
 use super::{
-    BEARING, CameraCommandId, Command, PITCH, Transform, frame_edge_insets, frame_unproject, nanos_from_secs,
-    normalize_angle,
+    BEARING, CameraCommandId, CenterAndBearing, Command, PITCH, Transform, frame_edge_insets, frame_unproject,
+    nanos_from_secs, normalize_angle,
 };
 use crate::camera::{
     AnimationOptions, CameraOptions, TransformState, TransitionOutcome, VerticalPerspectiveProjection,
@@ -48,6 +48,7 @@ pub(super) struct Path {
 enum GroundPath {
     Plane { world: WorldMapping, start: Point<f64>, end: Point<f64>, scale: f64 },
     Globe { latitude: f64, longitude: f64, anchored: bool },
+    Turn { start: CenterAndBearing, end: CenterAndBearing },
 }
 
 struct Flight {
@@ -88,12 +89,14 @@ impl Flight {
         // measured in pixels from the world image origin at the initial scale.
         let u1 = match &path.ground {
             GroundPath::Plane { start, end, .. } => (end.x - start.x).hypot(end.y - start.y),
-            GroundPath::Globe { .. } => VerticalPerspectiveProjection::surface_distance_pixels(
-                world_size(state.view().scale()),
-                path.from.center.latitude(),
-                &path.from.center.unwrapped(),
-                &path.to.center.unwrapped(),
-            ),
+            GroundPath::Globe { .. } | GroundPath::Turn { .. } => {
+                VerticalPerspectiveProjection::surface_distance_pixels(
+                    world_size(state.view().scale()),
+                    path.from.center.latitude(),
+                    &path.from.center.unwrapped(),
+                    &path.to.center.unwrapped(),
+                )
+            }
         };
 
         // ρ: The relative amount of zooming that takes place along the flight
@@ -224,11 +227,34 @@ impl Flight {
 }
 
 impl Path {
+    pub(super) fn turn(view: &crate::camera::View, start: CenterAndBearing, end: CenterAndBearing) -> Self {
+        let apparent_zoom = view.apparent_zoom();
+        let current = Keyframe::of(view);
+        Self {
+            ground: GroundPath::Turn { start, end },
+            flight: None,
+            from: current,
+            to: current,
+            start_zoom: apparent_zoom,
+            end_zoom: apparent_zoom,
+        }
+    }
+
     pub(super) fn share(&self, t: f64) -> f64 {
         self.flight.as_ref().map_or(t, |flight| flight.along(t))
     }
 
     pub(super) fn sample(&self, state: &TransformState, t: f64) -> Keyframe {
+        if let GroundPath::Turn { start, end } = &self.ground {
+            let camera = VerticalPerspectiveProjection::interpolate_camera(start, end, t);
+            let center = state.constrained_center(&camera.center, state.view().zoom());
+            return Keyframe {
+                center: UnwrappedLatLng::as_given(center),
+                zoom: TransformState::globe_zoom(self.start_zoom, center.latitude()),
+                bearing: mln_style::math::deg2rad(camera.bearing),
+                ..Keyframe::of(state.view())
+            };
+        }
         let (a, b) = (&self.from, &self.to);
         let travel = self.share(t);
         let along = if self.flight.as_ref().is_some_and(|f| f.close) && t != 1.0 { 0.0 } else { travel };
@@ -270,6 +296,7 @@ impl Path {
             GroundPath::Plane { world, start, end, scale } => {
                 (frame_unproject(world, &interpolate(start, end, along), *scale, WrapMode::Unwrapped), zoom)
             }
+            GroundPath::Turn { .. } => (Some(b.center.unwrapped()), b.zoom),
         };
         let bearing = match self.flight.as_ref().and_then(|f| f.lock) {
             Some(BearingLock { enter, exit, locked, first, last }) => {
@@ -592,10 +619,7 @@ impl Transform {
         // terrain (which shares multi-transition altitude pacing and gesture
         // altitude-hold rules).
         let normalized_zoom = TransformState::apparent_zoom_for(zoom, lat_lng_end.latitude(), globe);
-        if travel == Travel::Ease
-            && duration == Duration::ZERO
-            && (self.transitions.is_empty() || self.terrain.is_none())
-        {
+        if travel == Travel::Ease && duration == Duration::ZERO && (self.tracks.is_empty() || self.terrain.is_none()) {
             let (target_center, target_zoom) = if globe && moves_around_anchor {
                 let adjusted = TransformState::globe_zoom(normalized_zoom, start_lat_lng.latitude());
                 (start_lat_lng, adjusted)
@@ -714,12 +738,12 @@ impl Transform {
             path.flight = Some(flight);
             duration
         };
-        self.start_transition(
+        self.start_path(
             cmd,
             &fields,
             animation,
-            Motion::Path(Box::new(path)),
-            TransitionSpec { duration, flight: travel == Travel::Fly, implicit_zoom_fields, start, settle },
+            path,
+            PathSpec { duration, flight: travel == Travel::Fly, implicit_zoom_fields, start, settle },
         );
     }
 }

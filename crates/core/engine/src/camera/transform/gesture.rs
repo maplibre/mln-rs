@@ -1,8 +1,8 @@
 //! Gestures: camera deltas and updates relative to where the camera is.
 
-use super::elastic::ReleaseSprings;
-use super::transition::LimitSettle;
+use super::motion::LimitSettle;
 use super::{BEARING, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM};
+use crate::camera::constraints::ReleaseSprings;
 use crate::camera::transform_state::ElasticAxes;
 use crate::camera::{
     AnimationOptions, CameraDelta, CameraError, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
@@ -171,38 +171,28 @@ impl Transform {
         if eases {
             let elastic_step =
                 gesture && parts.duration.is_none_or(|d| d.is_zero()) && self.state.limits().elasticity.is_enabled();
-            let current = self.camera_options(None);
-            let mut target = if elastic_step {
-                let zoom = delta.scale.map(|scale| self.elastic_step_zoom(scale.log2()));
-                let resolved_zoom = zoom.unwrap_or_else(|| self.view().zoom());
-                let pitch = delta.pitch.map(|pitch| self.elastic_step_pitch(pitch, resolved_zoom));
-                let lock_preview = CameraOptions { zoom, anchor: delta.anchor, ..CameraOptions::default() };
-                let bearing = if let Some(bearing_delta) = delta.bearing {
-                    if self.is_bearing_locked_for(&lock_preview) {
-                        self.state
-                            .limits()
-                            .bearing
-                            .locked_bearing()
-                            .and_then(|locked| self.elastic_step_bearing(bearing_delta, locked))
-                    } else {
-                        Some(current.bearing.unwrap_or(0.0) + bearing_delta)
-                    }
+            let zoom = delta.scale.map(|scale| {
+                let dz = scale.log2();
+                if elastic_step { self.elastic_step_zoom(dz) } else { self.view().zoom() + dz }
+            });
+            let resolved_zoom = zoom.unwrap_or_else(|| self.view().zoom());
+            let pitch = delta.pitch.map(|pitch| {
+                if elastic_step {
+                    self.elastic_step_pitch(pitch, resolved_zoom)
                 } else {
-                    None
-                };
-                CameraOptions { zoom, bearing, pitch, anchor: delta.anchor, ..CameraOptions::default() }
-            } else {
-                CameraOptions {
-                    zoom: delta.scale.map(|scale| current.zoom.unwrap_or(0.0) + scale.log2()),
-                    bearing: delta.bearing.map(|bearing| current.bearing.unwrap_or(0.0) + bearing),
-                    pitch: delta.pitch.map(|pitch| current.pitch.unwrap_or(0.0) + pitch),
-                    anchor: delta.anchor,
-                    ..CameraOptions::default()
+                    mln_style::math::rad2deg(self.view().pitch()) + pitch
                 }
-            };
-            if !elastic_step && self.is_bearing_locked_for(&target) {
-                target.bearing = None;
-            }
+            });
+            let bearing = delta.bearing.and_then(|bearing_delta| {
+                let lock_preview = CameraOptions { zoom, anchor: delta.anchor, ..CameraOptions::default() };
+                if self.is_bearing_locked_for(&lock_preview) {
+                    let locked = elastic_step.then(|| self.state.limits().bearing.locked_bearing()).flatten()?;
+                    self.elastic_step_bearing(bearing_delta, locked)
+                } else {
+                    Some(mln_style::math::rad2deg(self.view().bearing_rad()) + bearing_delta)
+                }
+            });
+            let target = CameraOptions { zoom, bearing, pitch, anchor: delta.anchor, ..CameraOptions::default() };
             let settle = if elastic_step { LimitSettle::Elastic } else { LimitSettle::None };
             self.ease_with(super::Command { id, source, parts: ease }, &target, &parts, settle, None);
         }
@@ -348,9 +338,10 @@ impl Transform {
     /// gesture started since or another transition of the same gesture (such
     /// as an elastic spring-back) is still running.
     pub(super) fn end_gesture_momentum(&mut self, gesture: Option<GestureSerial>) {
-        if gesture == Some(self.gesture.serial)
+        if let Some(serial) = gesture
+            && serial == self.gesture.serial
             && self.gesture.is_gliding()
-            && !self.transitions.iter().any(|t| t.gesture == gesture)
+            && !self.ledger.has_gesture(serial)
         {
             self.gesture.stage = GestureStage::Idle;
         }

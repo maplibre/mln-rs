@@ -43,7 +43,7 @@ use glam::DVec3;
 use mln_style::geo::{UnwrappedLatLng, WrapMode};
 use mln_style::time::Instant;
 
-use super::transition::Transition;
+use super::motion::{Keyframe, Track};
 use super::{CENTER, Transform};
 use crate::camera::{Elevation, TransformState, View};
 
@@ -75,12 +75,7 @@ pub(super) struct Asked {
 
 impl Asked {
     fn of(view: &View) -> Asked {
-        Asked {
-            center: view.center_unwrapped(),
-            zoom: view.zoom(),
-            pitch: view.pitch(),
-            bearing: view.bearing_rad(),
-        }
+        Asked { center: view.center_unwrapped(), zoom: view.zoom(), pitch: view.pitch(), bearing: view.bearing_rad() }
     }
 
     /// Puts `state`'s center, zoom, pitch, and bearing back to these, clamped
@@ -256,7 +251,7 @@ impl Transform {
     /// Whether a gesture holds the altitude: from its first step to the end
     /// of its momentum, except while its fingers are up and a command runs.
     pub(super) fn gesture_holds_altitude(&self) -> bool {
-        self.gesture.is_active() || (self.gesture.is_gliding() && !self.transitions.iter().any(Transition::is_command))
+        self.gesture.is_active() || (self.gesture.is_gliding() && !self.tracks.iter().any(Track::is_command))
     }
 
     /// Puts the center at the height of the ground under it, where that is
@@ -286,15 +281,15 @@ impl Transform {
     /// Returns whether this frame ends the commands, which then stand the
     /// center on the ground under where they put it
     /// ([`Self::stand_on_ground`]).
-    pub(super) fn ease_altitude(&mut self, camera: &mut super::transition::Keyframe, now: Option<Instant>) -> bool {
+    pub(super) fn ease_altitude(&mut self, camera: &mut Keyframe, now: Option<Instant>) -> bool {
         let before = std::mem::replace(&mut self.last_frame, now);
         let Some(TerrainGround { elevation: Some(ground), clamped: true }) = &self.terrain else { return false };
         if self.gesture_holds_altitude() {
             return false;
         }
-        let commands = || self.transitions.iter().filter(|transition| transition.is_command());
-        let Some(pacing) = commands().max_by_key(|transition| transition.remaining(now)) else { return false };
-        let end = match commands().find(|transition| transition.fields & CENTER != 0) {
+        let commands = || self.tracks.iter().filter(|track| track.is_command());
+        let Some(pacing) = commands().max_by_key(|track| track.remaining(now)) else { return false };
+        let end = match commands().find(|track| track.fields & CENTER != 0) {
             Some(owner) => owner.end_center(&self.state, camera, &**ground),
             None => self.view().center(WrapMode::Wrapped),
         };
@@ -330,7 +325,7 @@ impl Transform {
         let Some(TerrainGround { elevation: Some(ground), clamped: true }) = &self.terrain else { return false };
         let view = self.view();
         let off = ground.ground_at(view.center(WrapMode::Wrapped)).is_some_and(|h| h != view.center_altitude());
-        if !off || self.gesture.in_progress() || !self.transitions.is_empty() {
+        if !off || self.gesture.in_progress() || !self.tracks.is_empty() {
             return false;
         }
         let ground = Arc::clone(ground);
