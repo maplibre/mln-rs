@@ -484,6 +484,23 @@ fn one_thread_drives_the_sessions_of_two_maps() {
 }
 
 #[test]
+fn a_read_before_resize_sees_the_frame_demanded_before_it() {
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let driven = attach(&map, caller_options());
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
+    let (reply, pixels) = driven.reply();
+    map.read_texture(reply).unwrap();
+    let (reply, resized) = driven.reply();
+    map.resize(LogicalExtent::new(Size::new(32, 48), 1.0), reply).unwrap();
+    // Let the map start resizing before the driver services the earlier draw.
+    wait(|r| map.camera(r));
+    assert_eq!(SIZE, driven.serviced(pixels).unwrap().size);
+    driven.serviced(resized).unwrap();
+    driven.release(&map);
+}
+
+#[test]
 fn a_caller_driven_session_resizes_in_order_with_frames() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");

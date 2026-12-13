@@ -7,7 +7,6 @@ use mln_style::error::Error;
 use mln_style::size::Size;
 
 use super::{Worker, target_lost};
-use crate::render::session::RenderSessionState;
 use crate::render::target::{BorrowedRing, Surface};
 use crate::runtime::Outbox;
 
@@ -42,21 +41,11 @@ impl Worker {
             Some(session) => session.release_slot(slot, consumer),
             None => SlotReleaseOutcome::Failed(target_lost()),
         };
-        let failed = {
-            let mut state = self.shared.state.lock();
-            match state.ring.finish_release(slot, kind, outcome) {
-                Err(error) if self.session.is_some() && state.lifecycle == RenderSessionState::Attached => {
-                    state.lifecycle = RenderSessionState::Failed;
-                    state.failure = Some(error);
-                    true
-                }
-                _ => false,
-            }
-        };
-        if failed {
-            self.end_demands(FrameDisposition::Failed, turn);
-            self.drop_gfx();
-            return self.run_queued(turn);
+        let released = self.shared.state.lock().ring.finish_release(slot, kind, outcome);
+        if let Err(error) = released
+            && self.fail(error, turn)
+        {
+            return;
         }
         self.pump(turn);
     }

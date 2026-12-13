@@ -17,6 +17,9 @@ pub(super) struct PendingDemand {
     pub(super) demand: PreparedDemand,
     /// The demand's place among the demands that reached the session.
     serial: u64,
+    /// A retry follows a pending replacement even if it has to rejoin the
+    /// command queue. A first attempt keeps the target order at submission.
+    retry: bool,
 }
 
 pub(super) struct StillDemand {
@@ -66,7 +69,7 @@ impl Worker {
             self.waiting.retain(|(pending, _)| keep(pending));
         }
         self.demands_received += 1;
-        self.queue.push_back(PendingDemand { demand, serial: self.demands_received });
+        self.queue.push_back(PendingDemand { demand, serial: self.demands_received, retry: false });
         self.pump(turn);
     }
 
@@ -186,7 +189,7 @@ impl Worker {
     /// queue. Both paths must wait for any replacement already in flight.
     fn evaluate(&mut self, pending: PendingDemand, turn: &mut Outbox) -> Option<PendingDemand> {
         let latest = self.latest();
-        if self.session.is_some() && self.retargeting() {
+        if pending.retry && self.session.is_some() && self.retargeting() {
             return Some(pending);
         }
         self.evaluate_with(pending, latest.as_ref(), turn)
@@ -194,7 +197,7 @@ impl Worker {
 
     fn evaluate_with(
         &mut self,
-        pending: PendingDemand,
+        mut pending: PendingDemand,
         latest: Option<&Update>,
         turn: &mut Outbox,
     ) -> Option<PendingDemand> {
@@ -207,6 +210,7 @@ impl Worker {
             return None;
         };
         let mode = pending.demand.mode;
+        pending.retry = true;
         self.rendering = Some(pending);
         let attempt =
             session.render_frame(origin, mode, latest, |draw| self.shared.pick_slot(draw), Some(&self.events));
