@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::EdgeInsets;
 use mln_style::geo::{LatLng, LatLngBounds};
 
@@ -46,7 +46,7 @@ impl CityFlightsProbe {
                     ..Default::default()
                 },
                 animation,
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

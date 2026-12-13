@@ -192,8 +192,7 @@ pub struct Fling {
 pub enum NotchSource {
     /// The gesture itself is active (pointers down or deltas under way).
     Active,
-    /// Post-release momentum (a glide, elastic spring, or snap) moved the axis
-    /// after the gesture ended.
+    /// A finishing step, glide, elastic spring, or snap moved the axis after release.
     Momentum,
 }
 
@@ -217,10 +216,10 @@ pub enum GestureEvent {
     DoubleTap { id: u32, position: ScreenCoordinate },
     /// Two fingers tapped together, around `position`.
     TwoFingerTap { position: ScreenCoordinate },
-    /// A gesture, its glide or its snap moved `axis` to or across the
+    /// A gesture or its post-release motion moved `axis` to or across the
     /// [`Notch`](crate::gestures::Notch) of `kind` at `value`, in the axis's unit, a
     /// bearing in [0°, 360°): the host plays its feedback. `source` tells
-    /// whether the active gesture or post-release momentum reached the notch.
+    /// whether the active gesture or post-release motion reached the notch.
     /// A gesture that starts at a notch reports it only once it leaves and
     /// comes back, an axis reports at most one notch every 50 ms, and box
     /// zooms report none.

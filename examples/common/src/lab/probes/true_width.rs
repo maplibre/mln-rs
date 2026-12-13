@@ -9,7 +9,7 @@
 //! everywhere.
 
 use mln_camera_scale::CAMERA_SCALE_EXPRESSION;
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::MERCATOR;
 use mln_style::geo::LatLng;
@@ -192,7 +192,7 @@ impl TrueWidthProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

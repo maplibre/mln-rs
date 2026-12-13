@@ -361,7 +361,7 @@ fn set_bounds_animation_eases_into_tightened_limits() {
 /// switch preserves a legal negative high-latitude globe zoom at the start
 /// instead of snapping to Mercator's z=0 floor.
 #[test]
-fn set_bounds_animation_preserves_negative_globe_zoom_across_projection_change() {
+fn set_bounds_animation_preserves_negative_zoom_across_projection_change() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
     map.load_style_json(
@@ -573,6 +573,7 @@ fn projection_switch_to_mercator_enforces_bearing_limit_on_published_frame() {
             ..Default::default()
         },
         phase: GesturePhase::Begin,
+        gesture: None,
     });
     super::set_time(&mut map, gest_start + Duration::from_millis(200));
     let at_switch = map.snapshot();
@@ -611,6 +612,7 @@ fn projection_switch_to_mercator_enforces_bearing_limit_on_published_frame() {
             ..Default::default()
         },
         phase: GesturePhase::Begin,
+        gesture: None,
     });
     super::set_time(&mut map, rev_start + Duration::from_millis(200));
     let landed = map.snapshot();

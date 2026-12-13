@@ -8,7 +8,7 @@
 //! [`DragAction`], [`PointerFlags`] and [`Modes`], and how far a wheel, a dial
 //! or a key moves the camera. The recognizer interprets them over time, and
 //! reports what gestures mean beyond camera moves as [`GestureEvent`]s: taps,
-//! which hosts answer, and the notches where hosts play haptic feedback.
+//! which hosts answer, and notches the camera reports for haptic feedback.
 //! [`GestureOptions`] separates camera-axis rules ([`GestureAxes`]),
 //! per-gesture behavior ([`GestureBehavior`]), and platform/accessibility
 //! metrics ([`GestureMetrics`]).
@@ -31,11 +31,15 @@ mod options;
 mod recognizer;
 mod velocity;
 
-pub use camera::{GestureCamera, PendingEnd, apply_detents, zoom_range};
+pub use camera::{GestureCamera, PendingEnd, zoom_range};
 pub use input::{DragAction, Fling, GestureEvent, Input, Modes, NotchSource, PointerFlags, PointerKind};
+pub use notches::NotchFeed;
+pub(crate) use notches::NotchWatch;
 pub use options::{
-    Axis, AxisOptions, BoxZoomOptions, DeltaOptions, Detent, DragOptions, GestureAnchor, GestureAxes, GestureBehavior,
+    Axis, AxisOptions, BoxZoomOptions, DeltaOptions, DragOptions, GestureAnchor, GestureAxes, GestureBehavior,
     GestureMetrics, GestureOptions, InvalidGestureOptions, Notch, PanOptions, PinchOptions, TapDragOptions,
     TapZoomOptions,
 };
 pub use recognizer::{GestureRecognizer, NextTick};
+
+pub use crate::camera::Detent;

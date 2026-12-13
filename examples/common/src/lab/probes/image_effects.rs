@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_image_process::LAYER_TYPE;
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
@@ -1076,7 +1076,7 @@ impl ImageEffectsProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::new(Duration::from_millis(if animate { 650 } else { 0 })),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

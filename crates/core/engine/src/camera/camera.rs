@@ -1,9 +1,11 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use glam::{DQuat, DVec3};
 use mln_style::geo::LatLng;
 use mln_style::unitbezier::UnitBezier;
 
+use super::CameraDetents;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
 /// Various options for describing the viewpoint of a map. All fields are
@@ -172,10 +174,19 @@ pub struct FreeCameraOptions {
     pub orientation: Option<DQuat>,
 }
 
-/// Where a camera change stands in a gesture, as the C API's
-/// `mln_gesture_phase` defines it. `Begin` and `Update` mark a gesture in
-/// progress, and `End` and `Cancel` end it; a gesture whose end starts
-/// momentum stays in progress until the momentum ends.
+/// Identifies one gesture across commands from a recognizer sharing a map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GestureId(u64);
+
+impl GestureId {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Where a camera change stands in a gesture. The gesture stays in progress
+/// through any steps or momentum that continue after release.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GesturePhase {
     /// The change isn't part of a gesture: a command.
@@ -197,9 +208,16 @@ pub enum GesturePhase {
 /// A change to the camera from where it is now, as a gesture makes it
 /// (the C API's `mln_camera_delta`).
 ///
-/// The pan and the anchored change are separate camera commands, because an
-/// explicit center overrides an anchor; the anchored change reads the camera
-/// after the pan. The delta's command ends once both have ended.
+/// A `Begin` or `Update` with an explicit duration is a discrete step. It
+/// stays within resting limits and applies immediately when the duration
+/// is zero. Repeated steps add to the unfinished distance on each axis
+/// and preserve the current speed.
+/// Other relative changes and release momentum in the same gesture move
+/// alongside steps. Conflicting absolute or external changes replace them.
+/// A new `Begin`, `Cancel` or transition cancellation stops them.
+///
+/// Other deltas apply the pan before the anchored change. The command ends
+/// when both have ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CameraDelta {
     /// Moves the map's content this far on the screen, as a drag does.
@@ -214,16 +232,21 @@ pub struct CameraDelta {
     /// and that a drag's `offset` holds: on the globe the location under it
     /// follows the drag, and over terrain, in a delta of [`GesturePhase::None`], the ground
     /// drawn under it does, while a flat map moves the same wherever it is
-    /// held. It needs one of them, and it combines with `offset` and one of
-    /// the others only in a delta without a duration.
+    /// held. Only discrete steps can animate an anchored change together
+    /// with an offset.
     pub anchor: Option<ScreenCoordinate>,
     /// How the gesture keeps moving after this delta, which only a delta in
     /// the [`GesturePhase::End`] phase carries. Its parts' snaps apply only
     /// to the parts the gesture changed. With momentum, `animation` may set
     /// only its transition id, and the command ends when the momentum does.
     pub momentum: Option<crate::camera::CameraMomentum>,
+    /// Resistance for immediate movement and the initial speed of a glide.
+    pub detents: CameraDetents,
     pub animation: AnimationOptions,
     pub phase: GesturePhase,
+    /// A recognizer's updates and release apply only while its gesture owns
+    /// the camera. Manual deltas leave this unset.
+    pub gesture: Option<GestureId>,
 }
 
 /// How [`CameraUpdate`] moves the camera.
@@ -245,6 +268,9 @@ pub struct CameraUpdate {
     pub camera: CameraOptions,
     pub animation: AnimationOptions,
     pub phase: GesturePhase,
+    /// A recognizer's absolute updates apply only while it owns the gesture.
+    /// Manual commands leave this unset.
+    pub gesture: Option<GestureId>,
 }
 
 /// Why a [`CameraDelta`] was rejected.
@@ -259,6 +285,10 @@ pub enum CameraError {
     /// An anchor needs an offset, scale, bearing or pitch to hold in place.
     #[error("a camera delta anchor requires scale, bearing, or pitch, or an offset to hold")]
     AnchorWithoutChange,
+    #[error("invalid camera detent")]
+    InvalidDetent,
+    #[error("camera detents require an immediate delta")]
+    DetentsWithAnimation,
     /// Only a delta in the end phase carries momentum.
     #[error("only a camera delta in the end phase carries momentum")]
     MomentumOutsideEnd,
@@ -266,10 +296,8 @@ pub enum CameraError {
     /// momentum, not an animation, moves the camera.
     #[error("a camera delta with momentum sets only the transition ID of its animation")]
     MomentumWithAnimation,
-    /// An anchor combines with an offset and a scale, bearing or pitch only
-    /// in an immediate delta: an anchored ease couples the center with its
-    /// fields, so it would replace an animated pan.
-    #[error("a camera delta anchor combines with offset only in an immediate delta")]
+    /// Outside a discrete step an anchored ease would replace an animated pan.
+    #[error("an animated anchored change combines with an offset only in a gesture step")]
     AnimatedAnchoredOffset,
 }
 
@@ -287,6 +315,16 @@ impl CameraDelta {
         }
         if self.scale.is_some_and(|scale| !scale.is_finite() || scale <= 0.0) {
             return Err(CameraError::InvalidScale);
+        }
+        let CameraDetents { zoom, bearing, pitch } = self.detents;
+        let animated = self.animation.duration.is_some_and(|duration| !duration.is_zero());
+        for detent in [zoom, bearing, pitch].into_iter().flatten() {
+            if !detent.is_valid() {
+                return Err(CameraError::InvalidDetent);
+            }
+            if animated {
+                return Err(CameraError::DetentsWithAnimation);
+            }
         }
         let anchored = self.scale.is_some() || self.bearing.is_some() || self.pitch.is_some();
         if self.anchor.is_some() && !anchored && self.offset.is_none() {
@@ -306,10 +344,11 @@ impl CameraDelta {
                 return Err(CameraError::MomentumWithAnimation);
             }
         }
-        if self.offset.is_some()
+        if !matches!(self.phase, GesturePhase::Begin | GesturePhase::Update)
+            && self.offset.is_some()
             && self.anchor.is_some()
             && anchored
-            && self.animation.duration.is_some_and(|duration| duration > Duration::ZERO)
+            && animated
         {
             return Err(CameraError::AnimatedAnchoredOffset);
         }

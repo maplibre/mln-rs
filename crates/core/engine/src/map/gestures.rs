@@ -2,27 +2,17 @@
 //! `GestureRecognizer<mln_engine::Map>` drives the map directly.
 
 use mln_style::geo::{LatLng, WrapMode};
-use mln_style::range::Range;
 use mln_style::size::Size;
 
 use super::Map;
-use crate::camera::{CameraDelta, CameraOptions, CameraUpdate};
+use crate::camera::{CameraDelta, CameraUpdate, GestureId};
 use crate::geo::ScreenCoordinate;
-use crate::gestures::{GestureCamera, PendingEnd, zoom_range};
+use crate::gestures::{GestureCamera, Notch, NotchFeed, PendingEnd};
 use crate::log_target;
 
 impl GestureCamera for Map {
     fn viewport(&self) -> Size {
         self.transform_state().view().size()
-    }
-
-    fn camera(&self) -> CameraOptions {
-        CameraOptions::from(self.camera())
-    }
-
-    fn zoom_range(&self) -> Range<f64> {
-        let state = self.transform_state();
-        zoom_range(state, self.camera().center.latitude())
     }
 
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
@@ -31,6 +21,14 @@ impl GestureCamera for Map {
 
     fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
         self.view_converter().camera_for_box(a, b)
+    }
+
+    fn watch_notches(&mut self, feed: NotchFeed) {
+        self.watch_notches(feed);
+    }
+
+    fn update_notches(&mut self, gesture: GestureId, notches: [Vec<Notch>; 3]) {
+        self.update_notches(gesture, notches);
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
@@ -57,7 +55,7 @@ impl GestureCamera for Map {
         let _ = self.update_camera(update);
     }
 
-    fn cancel_transitions_with_id(&mut self, transition_id: u64) {
-        self.cancel_transitions_with_id(transition_id);
+    fn cancel_gesture_motion(&mut self, gesture: GestureId) {
+        self.cancel_gesture_motion(gesture);
     }
 }

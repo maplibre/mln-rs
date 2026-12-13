@@ -9,14 +9,13 @@ use std::time::Duration;
 use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
-use mln_style::range::Range;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
 use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap, ViewProjection};
-use crate::gestures::{Axis, Detent, Notch};
+use crate::gestures::{Axis, Detent, Notch, NotchSource};
 use crate::map::{CameraChange, CameraParts};
 
 /// A transform as the recognizer's camera. It sets its releases' commands'
@@ -31,6 +30,10 @@ struct TestCamera {
 }
 
 impl TestCamera {
+    fn camera(&self) -> CameraOptions {
+        self.transform.camera_options(None)
+    }
+
     /// Takes what the transform reported.
     fn take_events(&mut self) {
         for event in self.transform.drain_events() {
@@ -66,21 +69,20 @@ impl GestureCamera for TestCamera {
         self.transform.state().view().size()
     }
 
-    fn camera(&self) -> CameraOptions {
-        self.transform.camera_options(None)
-    }
-
-    fn zoom_range(&self) -> Range<f64> {
-        let state = self.transform.state();
-        crate::gestures::zoom_range(state, state.view().center(WrapMode::Unwrapped).latitude())
-    }
-
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.transform.screen_coordinate_to_lat_lng(&pixel, WrapMode::Unwrapped).ok()
     }
 
     fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
         crate::camera::ViewConverter::from_state(self.transform.state().clone()).camera_for_box(a, b)
+    }
+
+    fn watch_notches(&mut self, feed: NotchFeed) {
+        self.transform.watch_notches(feed);
+    }
+
+    fn update_notches(&mut self, gesture: GestureId, notches: [Vec<Notch>; 3]) {
+        self.transform.update_notches(gesture, notches);
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
@@ -103,8 +105,8 @@ impl GestureCamera for TestCamera {
         self.take_events();
     }
 
-    fn cancel_transitions_with_id(&mut self, transition_id: u64) {
-        self.transform.cancel_transitions_with_id(transition_id);
+    fn cancel_gesture_motion(&mut self, gesture: GestureId) {
+        self.transform.cancel_gesture_motion(gesture);
         self.take_events();
     }
 }
@@ -258,15 +260,14 @@ impl Rig {
     /// Returns whether either needs another.
     fn frame(&mut self) -> bool {
         self.now += 16.0;
-        // The recognizer has work of its own: deltas easing or idling, or a
-        // deadline. Frames that only watch a gesture for notches wait for
-        // input.
-        let next = self.input.tick(self.now);
-        let gesture = self.input.deltas.is_some() || matches!(next, Some(NextTick::At(_)));
         self.time += Duration::from_millis(16);
-        self.input.camera.update_transitions(Some(self.time));
         self.input.camera.frame_clock().hold(Some(self.time));
+        self.input.camera.update_transitions(Some(self.time));
         self.input.camera.take_events();
+        // Drain even the final frame's notches. An active watch alone can
+        // wait for input when the camera is still.
+        let next = self.input.tick(self.now);
+        let gesture = self.input.delta_idle_until.is_some() || matches!(next, Some(NextTick::At(_)));
         gesture || self.input.camera.in_transition()
     }
 

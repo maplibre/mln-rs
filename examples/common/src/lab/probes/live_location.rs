@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::map::{CameraChange, CameraChangeSource};
 use mln_location_puck::LAYER_TYPE;
 use mln_style::geo::LatLng;
@@ -160,7 +160,7 @@ impl LiveLocationProbe {
                 } else {
                     AnimationOptions::default()
                 },
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }
@@ -197,7 +197,7 @@ impl LiveLocationProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

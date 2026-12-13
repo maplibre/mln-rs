@@ -38,12 +38,12 @@ use std::time::{Duration, Instant};
 
 use mln_engine::camera::{
     AnimationOptions, BearingLimit, BoundOptions, CameraFitArea, CameraOptions, CameraUpdate, CameraUpdateMode,
-    GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
+    GlobePanMode, LogicalExtent, PitchLimit,
 };
 use mln_engine::frame_pacer::{FrameGate, FramePacer, GateReady, RefreshSource, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
-    DragAction, GestureCamera, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
+    DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind, zoom_range,
 };
 use mln_engine::map::MapEvent;
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
@@ -819,8 +819,10 @@ impl View {
             Message::Input { input, at } => self.gesture(input, at),
             Message::Wheel { anchor, discrete, mut zoom, at } => {
                 if !discrete {
-                    let range = self.gestures.camera().zoom_range();
-                    let current = self.gestures.camera().camera().zoom;
+                    let map = self.gestures.camera();
+                    let camera = map.camera();
+                    let range = zoom_range(map.transform_state(), camera.center.latitude());
+                    let current = camera.zoom;
                     zoom = zoom.clamp((range.min - current).min(0.0), (range.max - current).max(0.0));
                     if zoom == 0.0 {
                         return;
@@ -1073,7 +1075,7 @@ impl View {
                         ..Default::default()
                     },
                     animation: AnimationOptions::new(Duration::from_millis(500)),
-                    phase: GesturePhase::None,
+                    ..Default::default()
                 };
                 self.gestures.step_to(&north);
             }

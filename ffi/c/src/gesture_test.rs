@@ -2,6 +2,7 @@ use std::sync::mpsc;
 
 use approx::assert_abs_diff_eq;
 use mln_runtime::Reply;
+use mln_style::time::Instant;
 
 use super::*;
 use crate::diagnostic::tests::{diagnostic, message};
@@ -125,7 +126,7 @@ fn zoom(map: mln_map) -> f64 {
     camera_of(map).zoom
 }
 
-/// A result asks for a tick every frame while something moves, at a time
+/// A result asks for a tick every frame while watching for notches, at a time
 /// in the caller's milliseconds while a press waits to become a long press,
 /// and for none once the recognizer idles. The delta's zoom reaches the map,
 /// and the tick at the asked time reports the long press.
@@ -135,18 +136,29 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
 
+    let start = Instant::now();
+    let runtime_map = &map::resolve(map).unwrap().map;
+    runtime_map.with_core(move |core| core.frame_clock().hold(Some(start)), Reply::ignore()).unwrap();
     let delta =
         mln_gesture_delta { has_anchor: true, anchor: point(32.0, 16.0), discrete: true, zoom: 1.0, ..zeroed() };
     let (status, result) = handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 0.0);
     assert_eq!((status, result.handled, result.next_tick), (MLN_STATUS_OK, true, MLN_GESTURE_NEXT_TICK_FRAME));
-    let mut time = 0.0;
-    while tick(recognizer, time).next_tick != MLN_GESTURE_NEXT_TICK_NONE {
-        time += 16.0;
-        assert!(time < 2000.0, "the delta idles");
-    }
+    // A camera frame lands the step. The idle tick queues the release,
+    // and reading the zoom waits for that command before the final tick.
+    runtime_map
+        .with_core(
+            move |core| {
+                core.frame_clock().hold(Some(start + Duration::from_millis(200)));
+                core.sample_frame();
+            },
+            Reply::ignore(),
+        )
+        .unwrap();
+    tick(recognizer, 400.0);
     assert_abs_diff_eq!(zoom(map), 1.0, epsilon = 1e-6);
+    assert_eq!(tick(recognizer, 416.0).next_tick, MLN_GESTURE_NEXT_TICK_NONE);
 
-    let time = time + 1000.0;
+    let time = 1400.0;
     let (_, result) = handle(recognizer, &down(2, 30.0, 16.0, MLN_GESTURE_DRAG_PAN, 0), time);
     assert_eq!((result.next_tick, result.next_tick_ms), (MLN_GESTURE_NEXT_TICK_AT, time + 500.0));
     let result = tick(recognizer, result.next_tick_ms);

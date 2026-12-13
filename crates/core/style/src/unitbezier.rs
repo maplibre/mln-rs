@@ -45,6 +45,12 @@ impl UnitBezier {
         UnitBezier { cx, bx, ax, cy, by, ay }
     }
 
+    /// Changes the initial tangent while keeping the second control point.
+    #[must_use]
+    pub fn with_first_control_point(self, x: f64, y: f64) -> Self {
+        Self::new(x, y, (self.bx + 2.0 * self.cx) / 3.0, (self.by + 2.0 * self.cy) / 3.0)
+    }
+
     #[must_use]
     pub(crate) fn sample_curve_x(&self, t: f64) -> f64 {
         // `ax t^3 + bx t^2 + cx t` expanded using Horner's rule.

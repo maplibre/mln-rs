@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ::mln_engine::camera::{
-    AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, Camera, CameraDelta, CameraElasticity, CameraOptions,
-    CameraUpdate, CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, GlobePanMode, NorthOrientation,
-    PitchLimit, TransitionEnd, TransitionOutcome,
+    AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, Camera, CameraDelta, CameraDetents, CameraElasticity,
+    CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, GlobePanMode,
+    NorthOrientation, PitchLimit, TransitionEnd, TransitionOutcome,
 };
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
@@ -682,7 +682,7 @@ pub(crate) unsafe extern "C" fn mln_map_update_camera(
         // The update versions the camera that it holds.
         let camera = camera_options(&update.camera)?;
         let Animation { options: animation, handler } = Animation::new(&update.animation)?;
-        let update = CameraUpdate { mode, camera, animation, phase: GesturePhase::None };
+        let update = CameraUpdate { mode, camera, animation, phase: GesturePhase::None, gesture: None };
         // SAFETY: the caller's contract.
         unsafe {
             command(map, completion, move |map, reply| {
@@ -718,6 +718,8 @@ pub(crate) unsafe extern "C" fn mln_map_apply_camera_delta(
             pitch: fields.get(MLN_CAMERA_DELTA_PITCH, delta.pitch),
             anchor: anchor.map(|anchor| ScreenCoordinate::new(anchor.x, anchor.y)),
             momentum: None,
+            detents: CameraDetents::default(),
+            gesture: None,
             animation,
             phase: GesturePhase::None,
         };

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_gltf::LAYER_TYPE as GLTF_LAYER_TYPE;
 use mln_style::error::Error;
 use mln_style::geo::LatLng;
@@ -389,7 +389,7 @@ impl LandmarksProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::new(Duration::from_millis(750)),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

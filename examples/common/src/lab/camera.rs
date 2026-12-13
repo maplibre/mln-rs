@@ -7,7 +7,7 @@ use std::time::Duration;
 use mln_engine::Map;
 use mln_engine::camera::{
     AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, CameraElasticity, CameraOptions, CameraUpdate,
-    CameraUpdateMode, GesturePhase, GlobePanMode, PitchLimit,
+    CameraUpdateMode, GlobePanMode, PitchLimit,
 };
 use mln_engine::gestures::Detent;
 use mln_engine::map::CameraBounds;
@@ -727,7 +727,7 @@ fn jump_effect(camera: CameraOptions) -> LabEffect {
         mode: CameraUpdateMode::Jump,
         camera,
         animation: AnimationOptions::default(),
-        phase: GesturePhase::None,
+        ..Default::default()
     }))
 }
 

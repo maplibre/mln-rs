@@ -264,8 +264,8 @@ typedef struct mln_gesture_axis_options {
   mln_momentum_snap snap
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_AXIS_OPTION_SNAP");
   /**
-   * Where the part reports notches while gestures, their glides, and their
-   * snaps move it, replacing the ones it had. Several notches at one value
+   * Where the part reports notches during gestures and post-release
+   * motion, replacing the ones it had. Several notches at one value
    * report one event, with the kind of the first in the list. At most
    * MLN_GESTURE_AXIS_NOTCH_CAPACITY.
    */
@@ -470,9 +470,7 @@ typedef struct mln_gesture_delta_options {
   double step_duration_ms
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS");
   /**
-   * Maximum zoom levels applied in one step for continuous deltas and eased
-   * discrete steps; not applied to immediate discrete deltas when
-   * `step_duration_ms` is zero. Finite and at least 1e-6.
+   * Maximum zoom levels per continuous delta. Finite and at least 1e-6.
    */
   double max_step_zoom
     MLN_BINDING("mask=fields;bit=MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM");
@@ -577,11 +575,11 @@ typedef struct mln_gesture_metrics {
  * at the midpoint. A double tap zooms in 1 level and a two-finger tap out 1
  * level around the focal point; a double-tap drag zooms in 1/128 level per
  * logical pixel down around the camera center. Discrete deltas ease over
- * 200 ms (at most 1 level per step) and idle after 200 ms. Default metrics are
- * 8 px touch slop, 3 px pointer slop, 40 px double-tap slop, 300 ms double-tap
- * interval, 500 ms long press, 0.1 level pinch zoom threshold, 25 px pinch
- * rotate threshold, and 2 px pinch pitch slop.
- * mln_gesture_resolve_options() reports every setting that options give.
+ * 200 ms. Continuous deltas zoom at most 1 level each. Deltas idle after
+ * 200 ms. Default metrics are 8 px touch slop, 3 px pointer slop, 40 px
+ * double-tap slop, 300 ms double-tap interval, 500 ms long press, 0.1 level
+ * pinch zoom threshold, 25 px pinch rotate threshold, and 2 px pinch pitch
+ * slop. mln_gesture_resolve_options() reports every setting that options give.
  */
 typedef struct mln_gesture_options {
   uint32_t size;
@@ -915,11 +913,10 @@ typedef enum mln_gesture_input_type : uint32_t {
    */
   MLN_GESTURE_INPUT_CONFIRM_TAP = 10,
   /**
-   * Time passing, with no other input: times long presses and single-tap
-   * confirmations, steps the eases of discrete deltas, ends deltas once they
-   * idle, and samples the camera for notches. Send it when the last result's
-   * `next_tick` says: on the next display frame, or at its time with a frame or
-   * a timer. A tick at any other time does no harm.
+   * Times long presses and single-tap confirmations, ends idle deltas and
+   * delivers the notches the map's camera reached. Send it on the next
+   * display frame or at the time the last result's `next_tick` requests.
+   * A tick at any other time does no harm.
    */
   MLN_GESTURE_INPUT_TICK = 11,
 } mln_gesture_input_type;
@@ -953,8 +950,8 @@ typedef struct mln_gesture_pointer {
  * its center.
  *
  * A continuous delta, such as a trackpad scroll or a platform pinch, applies
- * at once. A discrete one, such as a wheel detent or a key press, eases, and a
- * quick run of them merges into one ease that speeds up. Deltas are one
+ * at once. The map eases discrete deltas, such as wheel detents or key
+ * presses, merging a quick run into one faster ease. Deltas are one
  * gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
  * MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
  * it, and a pointer that goes down takes over from them. The recommended
@@ -1083,8 +1080,8 @@ typedef enum mln_gesture_event_type : uint32_t {
   /** Two fingers tapped together. */
   MLN_GESTURE_EVENT_TWO_FINGER_TAP = 3,
   /**
-   * A gesture, its glide, or its snap moved a part to or across a notch. A
-   * gesture that starts at a notch reports it only once it leaves and comes
+   * A gesture or its post-release motion moved a part to or across a notch.
+   * A gesture that starts at a notch reports it only once it leaves and comes
    * back, a part reports at most one notch every 50 ms, and box zooms report
    * none.
    */
@@ -1127,7 +1124,7 @@ typedef enum mln_gesture_axis : uint32_t {
 typedef enum mln_gesture_notch_source : uint32_t {
   /** Reached while pointers or deltas actively moved the camera. */
   MLN_GESTURE_NOTCH_SOURCE_ACTIVE = 0,
-  /** Reached during post-release momentum glide, snap, or spring settling. */
+  /** Reached after release during a finishing step, glide, snap, or spring. */
   MLN_GESTURE_NOTCH_SOURCE_MOMENTUM = 1,
 } mln_gesture_notch_source;
 
@@ -1187,8 +1184,8 @@ typedef enum mln_gesture_next_tick : uint32_t {
   /** Not until the next input. */
   MLN_GESTURE_NEXT_TICK_NONE = 0,
   /**
-   * Every display frame, while a delta eases or a gesture, its glide, or its
-   * snap may reach a notch.
+   * Every display frame while a gesture or its post-release motion may
+   * reach a notch.
    */
   MLN_GESTURE_NEXT_TICK_FRAME = 1,
   /**

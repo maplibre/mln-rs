@@ -21,11 +21,11 @@ use std::time::Duration;
 
 use mln_engine::camera::{
     AnimationOptions, BearingLimit, BoundOptions, CameraFitArea, CameraOptions, CameraUpdate, CameraUpdateMode,
-    GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
+    GlobePanMode, LogicalExtent, PitchLimit,
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
-    DragAction, GestureCamera, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
+    DragAction, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind, zoom_range,
 };
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
@@ -320,7 +320,7 @@ impl WebMap {
             mode: CameraUpdateMode::Jump,
             camera: camera_options(latitude, longitude, zoom, bearing, pitch),
             animation: AnimationOptions::default(),
-            phase: GesturePhase::None,
+            ..Default::default()
         };
         self.gestures.camera_mut().update_camera(&update);
     }
@@ -370,7 +370,7 @@ impl WebMap {
                 ..Default::default()
             },
             animation: AnimationOptions::new(Duration::from_millis(500)),
-            phase: GesturePhase::None,
+            ..Default::default()
         };
         self.gestures.step_to(&update);
     }
@@ -447,7 +447,7 @@ impl WebMap {
             mode: CameraUpdateMode::Jump,
             camera: camera_options(latitude, longitude, zoom, bearing, pitch),
             animation: AnimationOptions::default(),
-            phase: GesturePhase::None,
+            ..Default::default()
         };
         self.gestures.step_to(&update);
     }
@@ -716,8 +716,10 @@ impl WebMap {
         // does not stick in elastic overscroll. Trackpad pinch (`CTRL`) and
         // touch pinch stay elastic.
         if kind == WHEEL_PIXELS && modifiers & CTRL == 0 {
-            let range = GestureCamera::zoom_range(self.gestures.camera());
-            let current = self.gestures.camera().camera().zoom;
+            let map = self.gestures.camera();
+            let camera = map.camera();
+            let range = zoom_range(map.transform_state(), camera.center.latitude());
+            let current = camera.zoom;
             zoom = zoom.clamp((range.min - current).min(0.0), (range.max - current).max(0.0));
             if zoom == 0.0 {
                 return true;
@@ -846,7 +848,7 @@ impl WebMap {
                 mode: CameraUpdateMode::Jump,
                 camera: camera_options(lat, lon, zoom, bearing, pitch),
                 animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
+                ..Default::default()
             })
         });
         let effects = self.lab.dismiss_style_probe(self.gestures.camera_mut(), deferred);

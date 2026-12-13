@@ -1,4 +1,32 @@
+use rstest::rstest;
+
 use super::*;
+
+#[test]
+fn a_superseded_box_zoom_cannot_move_or_end_the_new_gesture() {
+    let mut rig = Rig::new();
+    rig.down_with(1, PointerKind::Mouse, 200.0, 150.0, BOX);
+    rig.to(1, 600.0, 450.0);
+    assert!(rig.input.box_zoom().is_some());
+    let owner = GestureId::next();
+    rig.input.camera.apply_camera_delta(&CameraDelta {
+        phase: GesturePhase::Begin,
+        gesture: Some(owner),
+        ..Default::default()
+    });
+    let before = rig.input.camera.camera();
+    rig.up(1, 600.0, 450.0);
+    rig.input.camera.update_transitions(None);
+    assert_eq!(rig.input.camera.camera(), before);
+    assert!(rig.input.camera.is_gesture_in_progress());
+    rig.input.camera.apply_camera_delta(&CameraDelta {
+        phase: GesturePhase::Update,
+        gesture: Some(owner),
+        bearing: Some(10.0),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(rig.bearing(), 10.0, epsilon = 1e-9);
+}
 
 #[test]
 fn dragging_pans_and_glides_on() {
@@ -101,6 +129,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     let mut rig = Rig::new();
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     rig.input.camera.cancel_transitions_with_id(GestureOptions::default().transition_id);
+    rig.input.camera.take_events();
     let after_cancel = rig.fling(300.0, 10.0);
     assert_abs_diff_eq!(after_cancel, alone, epsilon = 0.01);
 
@@ -235,6 +264,19 @@ fn a_box_zoom_drag_zooms_to_its_box() {
     assert_eq!(rig.input.box_zoom(), None);
     rig.settle();
     assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
+}
+
+#[test]
+fn box_zoom_stops_at_the_camera_limit() {
+    let mut rig = Rig::new();
+    let max_zoom = rig.zoom() + 0.5;
+    let limits = CameraLimits { max_zoom, ..*rig.input.camera.state().limits() };
+    rig.input.camera.set_limits(limits).unwrap();
+    rig.down_with(1, PointerKind::Mouse, 100.0, 100.0, BOX);
+    rig.to(1, 500.0, 400.0);
+    rig.up(1, 500.0, 400.0);
+    rig.settle();
+    assert_abs_diff_eq!(rig.zoom(), max_zoom, epsilon = 1e-9);
 }
 
 #[test]
@@ -839,42 +881,42 @@ fn deferred_drag_holds_pan_until_decided_then_catches_up_and_glides() {
     assert_abs_diff_eq!(deferred.center().latitude(), immediate.center().latitude(), epsilon = 1e-6);
 }
 
-#[test]
-fn deferred_drag_resolved_to_none_holds_camera_and_fires_even_with_pan_disabled() {
-    for (axes_pan, drag_pan) in [(true, true), (false, true), (true, false)] {
-        let mut options = GestureOptions::default();
-        options.axes.pan.enabled = axes_pan;
-        options.gestures.drag.pan = drag_pan;
-        let mut rig = Rig::with(&options);
-        let initial = rig.center();
+#[rstest]
+#[case::pan_enabled(true, true)]
+#[case::axis_disabled(false, true)]
+#[case::drag_disabled(true, false)]
+fn deferred_drag_resolved_to_none_holds_camera_and_allows_a_pinch(#[case] axes_pan: bool, #[case] drag_pan: bool) {
+    let mut options = GestureOptions::default();
+    options.axes.pan.enabled = axes_pan;
+    options.gestures.drag.pan = drag_pan;
+    let mut rig = Rig::with(&options);
+    let initial = rig.center();
 
-        let flags = PointerFlags::for_kind(PointerKind::Touch);
-        rig.down_action(1, PointerKind::Touch, 300.0, 300.0, DragAction::Defer, flags);
-        rig.now += 16.0;
-        rig.to(1, 320.0, 300.0);
-        assert_eq!(
-            rig.input.take_events(),
-            [GestureEvent::DragPending { id: 1, origin: p(300.0, 300.0), position: p(320.0, 300.0) }],
-            "axes_pan={axes_pan}, drag_pan={drag_pan}"
-        );
-        assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::None }, rig.now));
-        rig.now += 16.0;
-        rig.to(1, 420.0, 300.0);
-        assert_eq!(rig.center(), initial);
+    let flags = PointerFlags::for_kind(PointerKind::Touch);
+    rig.down_action(1, PointerKind::Touch, 300.0, 300.0, DragAction::Defer, flags);
+    rig.now += 16.0;
+    rig.to(1, 320.0, 300.0);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::DragPending { id: 1, origin: p(300.0, 300.0), position: p(320.0, 300.0) }],
+    );
+    assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::None }, rig.now));
+    rig.now += 16.0;
+    rig.to(1, 420.0, 300.0);
+    assert_eq!(rig.center(), initial);
 
-        // A second finger with allow_pinch still pinches after DragAction::None.
-        let zoom_before = rig.zoom();
-        rig.down_action(2, PointerKind::Touch, 520.0, 300.0, DragAction::Defer, flags);
-        for i in 1..=6 {
-            rig.now += 16.0;
-            let spread = 50.0 + 15.0 * f64::from(i);
-            rig.to(1, 470.0 - spread, 300.0);
-            rig.to(2, 470.0 + spread, 300.0);
-        }
-        assert!(rig.zoom() > zoom_before + 0.3, "zoom={}", rig.zoom());
-        rig.up(1, 330.0, 300.0);
-        rig.up(2, 610.0, 300.0);
+    // A second finger with allow_pinch still pinches after DragAction::None.
+    let zoom_before = rig.zoom();
+    rig.down_action(2, PointerKind::Touch, 520.0, 300.0, DragAction::Defer, flags);
+    for i in 1..=6 {
+        rig.now += 16.0;
+        let spread = 50.0 + 15.0 * f64::from(i);
+        rig.to(1, 470.0 - spread, 300.0);
+        rig.to(2, 470.0 + spread, 300.0);
     }
+    assert!(rig.zoom() > zoom_before + 0.3, "zoom={}", rig.zoom());
+    rig.up(1, 330.0, 300.0);
+    rig.up(2, 610.0, 300.0);
 }
 
 #[test]

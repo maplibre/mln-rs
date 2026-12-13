@@ -4,7 +4,7 @@
 //! `org.maplibre.regex-replace` and highlighted with `org.maplibre.regex-match`
 //! anywhere on Earth.
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_regex::{REGEX_MATCH_EXPRESSION, REGEX_REPLACE_EXPRESSION};
 use mln_style::geo::LatLng;
 
@@ -215,7 +215,7 @@ impl Probe for StreetNamesProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }

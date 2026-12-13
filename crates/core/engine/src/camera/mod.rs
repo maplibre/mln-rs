@@ -9,6 +9,7 @@ mod camera_limits;
 mod camera_momentum;
 mod camera_projection;
 pub(crate) mod constraints;
+mod detent;
 mod elevation;
 pub(crate) mod fit;
 mod frame_transform;
@@ -23,7 +24,7 @@ pub(crate) mod view_converter;
 pub use bound_options::BoundOptions;
 pub use camera::{
     AnimationOptions, CameraDelta, CameraError, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
-    CameraVelocity, GesturePhase, TransitionEnd, TransitionOutcome,
+    CameraVelocity, GestureId, GesturePhase, TransitionEnd, TransitionOutcome,
 };
 pub use camera_limits::{
     AxisElasticity, BearingLimit, CameraElasticity, CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW, PitchLimit,
@@ -33,10 +34,12 @@ pub use camera_momentum::{
     MomentumGlide, MomentumSnap,
 };
 pub use camera_projection::CameraProjection;
+pub use detent::{CameraDetents, Detent};
 pub use elevation::Elevation;
 pub use frame_transform::{ClipDepthRange, FrameTransform};
 #[cfg(test)]
 pub(crate) use ground::GroundHit;
+pub(crate) use map_view::{ApparentZoom, MercatorZoom};
 pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 pub use mode::{ConstrainMode, GlobePanMode};
 pub(crate) use options::fit_camera_on;
@@ -60,7 +63,7 @@ pub use spring::{Spring, rubber_band, rubber_band_inv};
 pub use tile_coordinate::TileCoordinate;
 pub use tile_projector::TileProjector;
 pub use transform::{CameraCommandId, CommandEnd, FrameClock};
-pub(crate) use transform_state::CameraPlacement;
+pub(crate) use transform_state::ProjectionLaw;
 pub use transform_state::TransformState;
 pub use vertical_perspective_projection::{CenterAndBearing, VerticalPerspectiveProjection};
 pub use view::{NorthOrientation, View, scale_zoom, zoom_scale};

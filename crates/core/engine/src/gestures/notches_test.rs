@@ -2,38 +2,36 @@ use super::*;
 
 /// A watch over the options' notches, fed camera values one axis at a time.
 struct Probe {
-    options: GestureOptions,
+    receiver: NotchReceiver,
     axis: Axis,
     watch: NotchWatch,
+    driven: [bool; 3],
+    start: Instant,
 }
 
 impl Probe {
-    /// A watch whose gesture drives `axis`.
     fn new(axis: Axis, notches: &[Notch], start: f64) -> Probe {
         let mut probe = Probe::undriven(axis, notches, start);
         probe.drive();
         probe
     }
 
-    /// A watch whose gesture hasn't moved `axis` yet.
     fn undriven(axis: Axis, notches: &[Notch], start: f64) -> Probe {
         let mut options = GestureOptions::default();
-        for axis in Axis::ALL {
-            options.axis_mut(axis).notches.clear();
-        }
         options.axis_mut(axis).notches = notches.to_vec();
-        let watch = NotchWatch::new(&camera(axis, start), &options);
-        Probe { options, axis, watch }
+        let (feed, receiver) = NotchFeed::new(GestureId::next(), &options);
+        let watch = NotchWatch::new(values(axis, start), feed);
+        Probe { receiver, axis, watch, driven: [false; 3], start: Instant::now() }
     }
 
     fn drive(&mut self) {
-        self.watch.drive([self.axis == Axis::Zoom, self.axis == Axis::Bearing, self.axis == Axis::Pitch]);
+        self.driven[self.axis.index()] = true;
     }
 
-    /// The notch, and its kind, that moving to `to` at `now` reports.
     fn to(&mut self, to: f64, now: f64) -> Option<(f64, u32)> {
-        let mut events = Vec::new();
-        self.watch.sample(&camera(self.axis, to), &self.options, now, NotchSource::Active, &mut events);
+        let time = self.start + Duration::from_secs_f64(now / 1000.0);
+        self.watch.sample(values(self.axis, to), self.driven, time, NotchSource::Active);
+        let events = self.receiver.take();
         assert!(events.len() <= 1, "{events:?}");
         events.first().map(|event| match *event {
             GestureEvent::Notch { axis, value, kind, .. } => {
@@ -55,14 +53,10 @@ impl GestureOptions {
     }
 }
 
-fn camera(axis: Axis, value: f64) -> CameraOptions {
-    let mut camera = CameraOptions { zoom: Some(10.0), bearing: Some(90.0), pitch: Some(30.0), ..Default::default() };
-    match axis {
-        Axis::Zoom => camera.zoom = Some(value),
-        Axis::Bearing => camera.bearing = Some(value),
-        Axis::Pitch => camera.pitch = Some(value),
-    }
-    camera
+fn values(axis: Axis, value: f64) -> [Option<f64>; 3] {
+    let mut values = [None; 3];
+    values[axis.index()] = Some(value);
+    values
 }
 
 const ZERO: [Notch; 1] = [Notch::BEARING];
@@ -174,9 +168,9 @@ fn tiny_spacings_stay_bounded() {
 
 #[test]
 fn a_disabled_axis_or_one_without_notches_reports_nothing() {
-    let mut probe = Probe::new(Axis::Bearing, &ZERO, 355.0);
-    probe.options.axes.bearing.enabled = false;
-    assert_eq!(probe.to(5.0, 0.0), None);
+    let mut options = GestureOptions::default();
+    options.axes.bearing.enabled = false;
+    assert_eq!(options.notches(Axis::Bearing), []);
     let mut probe = Probe::new(Axis::Zoom, &[], 10.5);
     assert_eq!(probe.to(11.5, 0.0), None);
 }

@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 use crate::camera::{AxisElasticity, CameraElasticity};
 
@@ -167,37 +169,17 @@ fn spin_into_a_limit_and_back(rig: &mut Rig, at: ScreenCoordinate, direction: f6
     (limit, rig.zoom())
 }
 
-#[test]
-fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
-    let at = p(400.0, 300.0);
-    for (zoom, direction) in [(2.0, 1.0), (20.0, -1.0)] {
-        let mut rig = Rig::new();
-        rig.input.camera.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
-        let (limit, back) = spin_into_a_limit_and_back(&mut rig, at, direction);
-        let range = rig.input.camera.zoom_range();
-        assert_abs_diff_eq!(limit, if direction > 0.0 { range.min } else { range.max }, epsilon = 1e-6);
-        assert_abs_diff_eq!(back, limit + direction / 3.0, epsilon = 1e-6);
-    }
-}
-
-#[test]
-fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
+fn plain(zoom: f64) -> Rig {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection(ViewProjection::vertical_perspective());
-    rig.input.camera.jump_to(&CameraOptions {
-        center: Some(LatLng::new(60.0, 20.0).unwrap()),
-        zoom: Some(1.0),
-        ..Default::default()
-    });
-    let (limit, back) = spin_into_a_limit_and_back(&mut rig, p(400.0, 300.0), 1.0);
-    // The floor at 60° is a level below the plain minimum.
-    assert_abs_diff_eq!(limit, rig.input.camera.state().min_zoom_at_latitude(60.0), epsilon = 1e-6);
-    assert!(limit < rig.input.camera.state().min_zoom() - 0.5, "{limit}");
-    assert_abs_diff_eq!(back, limit + 1.0 / 3.0, epsilon = 1e-6);
+    rig.input.camera.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
+    rig
 }
 
-#[test]
-fn notches_zoom_out_to_the_floor_screen_bounds_set() {
+fn globe_at_60(zoom: f64) -> Rig {
+    globe_rig(60.0, zoom, 0.0)
+}
+
+fn screen_bounds(zoom: f64) -> Rig {
     let mut rig = Rig::new();
     let bounds = LatLngBounds::hull(LatLng::new(52.3, 4.8).unwrap(), LatLng::new(52.4, 5.0).unwrap());
     let limits = CameraLimits {
@@ -208,16 +190,32 @@ fn notches_zoom_out_to_the_floor_screen_bounds_set() {
     rig.input.camera.set_limits(limits).unwrap();
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(52.35, 4.9).unwrap()),
-        zoom: Some(14.0),
+        zoom: Some(zoom),
         ..Default::default()
     });
-    let (limit, back) = spin_into_a_limit_and_back(&mut rig, p(400.0, 300.0), 1.0);
-    // The bounds fill the 800 px width at about 11.46, far above the plain
-    // minimum.
-    let floor = rig.input.camera.state().min_zoom_for_screen_bounds().unwrap();
-    assert_abs_diff_eq!(limit, floor, epsilon = 1e-6);
-    assert!(limit > rig.input.camera.state().min_zoom() + 10.0, "{limit}");
-    assert_abs_diff_eq!(back, limit + 1.0 / 3.0, epsilon = 1e-6);
+    rig
+}
+
+#[rstest]
+#[case::zoom_out_to_min(plain, 2.0, 1.0, |rig: &Rig| rig.input.camera.state().min_zoom())]
+#[case::zoom_in_to_max(plain, 20.0, -1.0, |rig: &Rig| rig.input.camera.state().limits().max_zoom)]
+#[case::globe_floor_one_level_below_min(globe_at_60, 1.0, 1.0, |rig: &Rig| rig.input.camera.state().min_zoom() - 1.0)]
+#[case::screen_bounds_raise_the_floor(screen_bounds, 14.0, 1.0, |rig: &Rig| {
+    let state = rig.input.camera.state();
+    let floor = state.domain().screen_floor().unwrap();
+    assert!(floor > state.min_zoom() + 10.0, "{floor}");
+    floor
+})]
+fn notches_past_a_zoom_limit_dont_hold_the_zoom_there(
+    #[case] setup: fn(f64) -> Rig,
+    #[case] zoom: f64,
+    #[case] direction: f64,
+    #[case] expected: fn(&Rig) -> f64,
+) {
+    let mut rig = setup(zoom);
+    let (limit, back) = spin_into_a_limit_and_back(&mut rig, p(400.0, 300.0), direction);
+    assert_abs_diff_eq!(limit, expected(&rig), epsilon = 1e-6);
+    assert_abs_diff_eq!(back, limit + direction / 3.0, epsilon = 1e-6);
 }
 
 #[test]
@@ -270,8 +268,9 @@ fn a_delta_stops_the_cameras_animations() {
         &AnimationOptions::new(Duration::from_millis(500)),
     );
     rig.send(detents(p(400.0, 300.0), 1.0));
-    assert!(!rig.input.camera.in_transition());
     assert!(rig.input.camera.is_gesture_in_progress());
+    rig.settle();
+    assert_eq!(rig.bearing(), 0.0);
 }
 
 #[test]
@@ -363,6 +362,7 @@ fn a_command_through_the_recognizer_stops_its_eases() {
         camera: CameraOptions { bearing: Some(0.0), ..Default::default() },
         animation: AnimationOptions::new(Duration::from_millis(100)),
         phase: GesturePhase::None,
+        gesture: None,
     };
     rig.input.step_to(&north);
     rig.settle();
@@ -398,6 +398,41 @@ fn twist(rig: &mut Rig, degrees: f64) {
     rig.now += 300.0;
     rig.up(1, 0.0, 0.0);
     rig.up(2, 0.0, 0.0);
+}
+
+#[test]
+fn a_discrete_turn_requests_notch_frames_during_a_held_press() {
+    let mut rig = Rig::new();
+    rig.input.camera.jump_to(&CameraOptions { bearing: Some(-5.0), ..Default::default() });
+    rig.down(1, PointerKind::Touch, 200.0, 200.0);
+    assert!(matches!(rig.input.next_tick(), Some(NextTick::At(_))));
+    rig.send(key(p(0.0, 0.0), 10.0, 0.0));
+    assert_eq!(rig.input.next_tick(), Some(NextTick::Frame));
+    while rig.input.camera.in_transition() {
+        rig.frame();
+    }
+    assert_eq!(notch_events(&mut rig), [(Axis::Bearing, 0.0, 0, NotchSource::Active)]);
+}
+
+#[test]
+fn a_superseded_gestures_release_reports_cancellation() {
+    let mut rig = Rig::new();
+    rig.pinch(1.0, 20.0);
+    rig.input.camera.apply_camera_delta(&CameraDelta { phase: GesturePhase::Begin, ..Default::default() });
+    assert!(rig.delta_end(None));
+    let end = rig.input.release_end.take().unwrap().take().unwrap();
+    assert_eq!(end.outcome, TransitionOutcome::Cancelled);
+    assert!(rig.input.camera.is_gesture_in_progress());
+}
+
+#[test]
+fn dropping_the_recognizer_stops_camera_notch_sampling() {
+    let mut rig = Rig::new();
+    rig.pinch(1.0, 20.0);
+    assert!(rig.input.camera.watches_notches());
+    let mut camera = rig.input.into_camera();
+    camera.jump_to(&CameraOptions { bearing: Some(10.0), ..Default::default() });
+    assert!(!camera.watches_notches());
 }
 
 #[test]
@@ -446,14 +481,13 @@ fn a_notch_crossed_on_the_final_move_before_lift_is_active() {
 /// asynchronous `mln_runtime::Map` command queue for command-order detents.
 struct QueuedCamera {
     inner: TestCamera,
-    queue: Vec<(CameraDelta, [Option<Detent>; 3])>,
+    queue: Vec<CameraDelta>,
 }
 
 impl QueuedCamera {
     fn flush(&mut self) {
-        for (delta, detents) in self.queue.drain(..) {
-            let filtered = crate::gestures::apply_detents(&self.inner.camera(), &delta, detents);
-            self.inner.apply_camera_delta(&filtered);
+        for delta in self.queue.drain(..) {
+            self.inner.apply_camera_delta(&delta);
         }
     }
 }
@@ -462,20 +496,20 @@ impl GestureCamera for QueuedCamera {
     fn viewport(&self) -> Size {
         self.inner.viewport()
     }
-    fn camera(&self) -> CameraOptions {
-        self.inner.camera()
-    }
-    fn zoom_range(&self) -> Range<f64> {
-        self.inner.zoom_range()
-    }
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.inner.lat_lng_for_pixel(pixel)
     }
-    fn apply_camera_delta(&mut self, delta: &CameraDelta) {
-        self.queue.push((delta.clone(), [None; 3]));
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        self.inner.camera_for_box(a, b)
     }
-    fn apply_camera_delta_with_detents(&mut self, delta: &CameraDelta, detents: [Option<Detent>; 3]) {
-        self.queue.push((delta.clone(), detents));
+    fn watch_notches(&mut self, feed: NotchFeed) {
+        self.inner.watch_notches(feed);
+    }
+    fn update_notches(&mut self, gesture: GestureId, notches: [Vec<Notch>; 3]) {
+        self.inner.update_notches(gesture, notches);
+    }
+    fn apply_camera_delta(&mut self, delta: &CameraDelta) {
+        self.queue.push(delta.clone());
     }
     fn release(&mut self, delta: &CameraDelta) -> PendingEnd {
         self.inner.release(delta)
@@ -483,8 +517,8 @@ impl GestureCamera for QueuedCamera {
     fn update_camera(&mut self, update: &CameraUpdate) {
         self.inner.update_camera(update);
     }
-    fn cancel_transitions_with_id(&mut self, transition_id: u64) {
-        self.inner.cancel_transitions_with_id(transition_id);
+    fn cancel_gesture_motion(&mut self, gesture: GestureId) {
+        self.inner.cancel_gesture_motion(gesture);
     }
 }
 
@@ -519,7 +553,7 @@ fn detent_rebases_on_clamped_camera_limit_before_reversing() {
         now,
     );
     recognizer.camera_mut().flush();
-    let pitch = recognizer.camera().camera().pitch.unwrap();
+    let pitch = recognizer.camera().inner.camera().pitch.unwrap();
     assert!(pitch > 0.5 && pitch < 1.2, "expected detented reversal from 0°, got {pitch}");
 }
 
@@ -528,7 +562,9 @@ fn release_inside_detent_scales_inferred_velocity_before_min_speed() {
     // Rotate into the ±12° north detent at ~80°/s raw speed (above 60°/s
     // min_speed): inside the well, detent gain halves the velocity to ~40°/s,
     // dropping the glide below `min_speed`.
-    let mut rig = Rig::new();
+    let mut options = GestureOptions::default();
+    options.axes.bearing.snap = None;
+    let mut rig = Rig::with(&options);
     rig.input.camera.jump_to(&CameraOptions { bearing: Some(-14.0), ..Default::default() });
     for _ in 0..13 {
         rig.now += 16.0;
@@ -541,13 +577,10 @@ fn release_inside_detent_scales_inferred_velocity_before_min_speed() {
             pitch: 0.0,
         });
     }
+    let at_lift = rig.bearing();
     assert!(rig.delta_end(None));
-    let released = rig.input.camera.released.expect("release applied");
-    assert!(
-        released.bearing.glide.is_none(),
-        "80°/s raw release inside north detent should fall below 60°/s min_speed, got {:?}",
-        released.bearing.glide
-    );
+    rig.settle();
+    assert_abs_diff_eq!(rig.bearing(), at_lift, epsilon = 1e-9);
 }
 
 #[test]
@@ -588,7 +621,7 @@ fn idle_deltas_overscrolled_past_elastic_limit_report_momentum_notch_on_rebound(
 }
 
 #[test]
-fn bearing_detent_slows_continuous_rotation_near_north_but_not_discrete_deltas() {
+fn bearing_detent_slows_continuous_rotation_near_north() {
     // Continuous delta crossing north feels resistance proportional to strength.
     let bearing_after = |detent: Option<Detent>| {
         let mut options = GestureOptions::default();
@@ -617,8 +650,10 @@ fn bearing_detent_slows_continuous_rotation_near_north_but_not_discrete_deltas()
     assert_abs_diff_eq!(free, 6.0, epsilon = 1e-6);
     assert!(gentle > 0.0 && gentle < free, "gentle={gentle}, free={free}");
     assert!(full > -1.0 && full < gentle, "full={full}, gentle={gentle}");
+}
 
-    // Discrete deltas (e.g. keyboard rotation) bypass the detent completely.
+#[test]
+fn discrete_rotation_bypasses_the_bearing_detent() {
     let mut rig = Rig::new();
     rig.send(Input::Delta { anchor: None, discrete: true, pan: p(0.0, 0.0), zoom: 0.0, bearing: 15.0, pitch: 0.0 });
     rig.settle();
@@ -682,9 +717,51 @@ fn a_fling_and_a_command_in_a_gesture_report_the_notches_they_reach() {
         camera: CameraOptions { zoom: Some(13.5), ..Default::default() },
         animation: AnimationOptions::default(),
         phase: GesturePhase::None,
+        gesture: None,
     });
     rig.frame();
     assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 13.0, 7, NotchSource::Active)]);
+}
+
+#[test]
+fn enabling_notches_during_a_previously_silent_glide_reports_the_next_crossing() {
+    let mut options = GestureOptions::default();
+    options.axes.bearing.notches.clear();
+    options.axes.bearing.snap = None;
+    let mut rig = Rig::with(&options);
+    rig.input.camera.jump_to(&CameraOptions { bearing: Some(-12.0), ..Default::default() });
+    assert!(rig.delta_end(Some(Fling { bearing: 120.0, ..Default::default() })));
+    rig.frame();
+    assert_eq!(rig.input.next_tick(), None);
+    assert!(rig.bearing() < -1.0);
+    options.axes.bearing.notches = vec![Notch { spacing: 360.0, offset: 0.0, kind: 3 }];
+    rig.input.set_options(options).unwrap();
+    assert_eq!(rig.input.next_tick(), Some(NextTick::Frame));
+    rig.settle();
+    assert!(rig.bearing() > 0.0);
+    assert_eq!(notch_events(&mut rig), [(Axis::Bearing, 0.0, 3, NotchSource::Momentum)]);
+    assert_eq!(rig.input.next_tick(), None);
+}
+
+#[test]
+fn a_rejected_discrete_delta_during_a_held_press_keeps_its_normal_deadline() {
+    let mut rig = Rig::new();
+    rig.down(1, PointerKind::Mouse, 200.0, 200.0);
+    let deadline = rig.input.next_tick();
+    assert!(matches!(deadline, Some(NextTick::At(_))));
+    let accepted = rig.input.handle(
+        Input::Delta {
+            anchor: Some(ScreenCoordinate::new(f64::NAN, 100.0)),
+            pan: ScreenCoordinate::default(),
+            zoom: 0.0,
+            bearing: 20.0,
+            pitch: 0.0,
+            discrete: true,
+        },
+        rig.now,
+    );
+    assert!(!accepted);
+    assert_eq!(rig.input.next_tick(), deadline);
 }
 
 #[test]
@@ -760,9 +837,9 @@ fn the_next_tick_is_every_frame_only_while_something_moves() {
     let mut rig = Rig::with(&options);
     rig.send(pixels(p(400.0, 300.0), -30.0));
     assert_eq!(rig.input.next_tick(), Some(NextTick::At(rig.now + 200.0)));
-    // A discrete one asks for frames while it eases.
+    // The camera animates a discrete step. Idle starts after its 200 ms ease.
     rig.send(detents(p(400.0, 300.0), -1.0));
-    assert_eq!(rig.input.next_tick(), Some(NextTick::Frame));
+    assert_eq!(rig.input.next_tick(), Some(NextTick::At(rig.now + 400.0)));
 }
 
 #[test]

@@ -37,6 +37,43 @@ fn count_wakes(map: &Map) -> (UpdateReader, Arc<AtomicU64>) {
     (reader, wakes)
 }
 
+fn release_bearing_step(map: &mut Map) -> crate::gestures::PendingEnd {
+    use std::time::Duration;
+
+    use crate::camera::{AnimationOptions, CameraDelta, CameraMomentum, GesturePhase, MomentumSnap};
+    use crate::gestures::GestureCamera;
+
+    map.jump_to(&CameraOptions { zoom: Some(8.0), ..Default::default() });
+    map.apply_camera_delta(&CameraDelta {
+        phase: GesturePhase::Begin,
+        bearing: Some(5.0),
+        animation: AnimationOptions::new(Duration::from_secs(1)),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut momentum = CameraMomentum::default();
+    momentum.bearing.snap = Some(MomentumSnap::BEARING);
+    let end = map.release(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() });
+    assert!(end.take().is_none());
+    end
+}
+
+#[test]
+fn interrupting_a_bearing_step_cancels_its_pending_release() {
+    let mut map = map(&Queue::new());
+    let end = release_bearing_step(&mut map);
+    map.cancel_transitions();
+    assert_eq!(end.take().unwrap().outcome, crate::camera::TransitionOutcome::Cancelled);
+}
+
+#[test]
+fn closing_the_map_closes_the_pending_release_of_a_bearing_step() {
+    let mut map = map(&Queue::new());
+    let end = release_bearing_step(&mut map);
+    map.close_camera();
+    assert_eq!(end.take().unwrap().outcome, crate::camera::TransitionOutcome::Closed);
+}
+
 #[test]
 fn a_command_group_holds_its_updates_until_the_outermost_group_ends() {
     let run_loop = Queue::<()>::new();

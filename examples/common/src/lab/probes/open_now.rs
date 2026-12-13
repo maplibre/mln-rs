@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_opening_hours::IS_OPEN_NOW_EXPRESSION;
 use mln_style::geo::LatLng;
 
@@ -251,7 +251,7 @@ impl Probe for OpenNowProbe {
                     ..Default::default()
                 },
                 animation: AnimationOptions::new(Duration::from_millis(550)),
-                phase: GesturePhase::None,
+                ..Default::default()
             });
         }
     }
