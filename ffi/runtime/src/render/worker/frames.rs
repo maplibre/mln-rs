@@ -83,14 +83,10 @@ impl Worker {
             }
             return self.run_queued(turn);
         }
-        while !self.yielding && !self.parked.is_empty() {
-            let latest = self.latest();
-            if self.retargeting() {
-                self.run_queued(turn);
-                return self.still_image_changed(turn);
-            }
-            let Some(pending) = self.parked.pop_front() else { break };
-            if let Some(pending) = self.evaluate_with(pending, latest.as_ref(), turn) {
+        while !self.yielding
+            && let Some(pending) = self.parked.pop_front()
+        {
+            if let Some(pending) = self.evaluate(pending, turn) {
                 self.parked.push_front(pending);
                 self.run_queued(turn);
                 return self.still_image_changed(turn);
@@ -186,9 +182,13 @@ impl Worker {
         }
     }
 
-    /// Returns the demand if every usable slot is busy.
+    /// Returning a slot can move a parked demand back to the command
+    /// queue. Both paths must wait for any replacement already in flight.
     fn evaluate(&mut self, pending: PendingDemand, turn: &mut Outbox) -> Option<PendingDemand> {
         let latest = self.latest();
+        if self.session.is_some() && self.retargeting() {
+            return Some(pending);
+        }
         self.evaluate_with(pending, latest.as_ref(), turn)
     }
 
