@@ -117,7 +117,14 @@ impl GlidePlan {
         let Some(easing) = self.easing else {
             return self.rate * (-self.rate * t).exp() / -(-self.rate * total).exp_m1();
         };
-        UnitBezier::new(easing.x1, easing.y1, easing.x2, easing.y2).slope(t / total) / total
+        let ease = UnitBezier::new(easing.x1, easing.y1, easing.x2, easing.y2);
+        let p = ease.solve_curve_x(t / total, 1e-6).max(1e-6);
+        let cy = 3.0 * easing.y1;
+        let by = 3.0 * (easing.y2 - easing.y1) - cy;
+        let ay = 1.0 - cy - by;
+        let dy = (3.0 * ay * p + 2.0 * by) * p + cy;
+        let dx = ease.sample_curve_derivative_x(p);
+        if dx > 0.0 { dy / dx / total } else { 0.0 }
     }
 
     fn advance(&self, elapsed: Duration, applied: &mut f64) -> (f64, bool) {
