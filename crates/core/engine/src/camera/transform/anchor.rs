@@ -291,9 +291,9 @@ impl Transform {
 
         // Shift the center by `-(dx_ground, dy_ground)` in the camera's ground
         // basis (world pixels: x east, y south).
-        let (sin_a, cos_a) = view.upright_angle().sin_cos();
-        let world_dx = -dx_ground * cos_a + dy_ground * sin_a;
-        let world_dy = dx_ground * sin_a + dy_ground * cos_a;
+        let (sin_b, cos_b) = view.upright_bearing_rad().sin_cos();
+        let world_dx = -dx_ground * cos_b - dy_ground * sin_b;
+        let world_dy = -dx_ground * sin_b + dy_ground * cos_b;
 
         let scale = view.scale();
         let world = view.world();

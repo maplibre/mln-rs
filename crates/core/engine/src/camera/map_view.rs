@@ -13,7 +13,7 @@ use crate::camera::camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF
 use crate::camera::camera_projection::CameraProjection;
 use crate::camera::constants;
 use crate::camera::transform_state::TransformState;
-use crate::camera::view::{ViewParams, center_offset, zoom_scale};
+use crate::camera::view::{ViewParams, zoom_scale};
 use crate::geo::{EdgeInsets, NorthOrientation};
 
 /// A camera with every member set: the camera that a map has, where
@@ -309,13 +309,14 @@ impl MapView {
         let projection = self.projection.clone();
         let world = projection.world();
         let scale = zoom_scale(camera.zoom);
-        let Some((x, y)) = center_offset(world, &camera.center, scale) else {
+        let focus = world.project_from_center(&camera.center, 1.0 / mln_style::constants::TILE_SIZE_D);
+        if !(focus.x.is_finite() && focus.y.is_finite()) {
             return Err(Error::invalid_argument(format!(
                 "the projection \"{}\" has no place for the view's center",
                 world.name()
             )));
-        };
-        let mut params = ViewParams {
+        }
+        let params = ViewParams {
             size: self.extent.size,
             frustum_offset: viewport.frustum_offset,
             north_orientation: viewport.north_orientation,
@@ -324,7 +325,7 @@ impl MapView {
             projection,
             pose: crate::camera::view::Pose {
                 padding: camera.padding,
-                focus: mln_style::geometry::Point::new(0.0, 0.0),
+                focus,
                 center_altitude: camera.center_altitude,
                 scale,
                 bearing: mln_style::math::deg2rad(camera.bearing),
@@ -336,7 +337,6 @@ impl MapView {
             terrain_min_elevation: None,
             min_content_elevation: 0.0,
         };
-        params.set_position(scale, x, y);
         Ok(TransformState::from_parts(params, &CameraLimits::widest()))
     }
 

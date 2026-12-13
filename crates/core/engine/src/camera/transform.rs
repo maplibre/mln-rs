@@ -442,7 +442,7 @@ impl Transform {
             // of spinning round it.
             let start = CenterAndBearing {
                 center: self.view().center(WrapMode::Unwrapped),
-                bearing: -mln_style::math::rad2deg(self.view().angle()),
+                bearing: mln_style::math::rad2deg(self.view().bearing_rad()),
             };
             let end = VerticalPerspectiveProjection::fling_camera(self.state.view(), &view_center, offset);
             let start_zoom = self.view().zoom();
@@ -728,7 +728,7 @@ impl Transform {
         let moved = (to.latitude() - from.latitude()).abs() > 1e-9 || (to.longitude() - from.longitude()).abs() > 1e-9;
         let zoomed = moved || (target.zoom() - before.zoom()).abs() > 1e-9;
         let tilted = (target.pitch() - before.pitch()).abs() > 1e-9;
-        let turned = mln_style::math::wrap(target.angle() - before.angle(), -PI, PI).abs() > 1e-6;
+        let turned = mln_style::math::wrap(target.bearing_rad() - before.bearing_rad(), -PI, PI).abs() > 1e-6;
         if !(zoomed || tilted || turned) {
             return Ok(None);
         }
@@ -737,7 +737,7 @@ impl Transform {
             center: moved.then_some(to),
             zoom: zoomed.then_some(target.zoom()),
             pitch: (tilted || reorient).then(|| mln_style::math::rad2deg(target.pitch())),
-            bearing: (turned || reorient).then(|| -mln_style::math::rad2deg(target.angle())),
+            bearing: (turned || reorient).then(|| mln_style::math::rad2deg(target.bearing_rad())),
             ..Default::default()
         }))
     }
@@ -814,7 +814,7 @@ impl Transform {
             BearingLimit::LockedBelow { min_zoom, bearing } => {
                 let lat = self.view().center(WrapMode::Unwrapped).latitude();
                 let zoom = if elastic_zoom {
-                    self.view().zoom().max(self.state.resting_min_zoom_at_latitude(lat))
+                    self.view().zoom().max(crate::camera::constraints::zoom_axis(&self.state, lat, false).rest_min)
                 } else {
                     self.view().zoom()
                 };
@@ -846,14 +846,14 @@ impl Transform {
             self.cancel_bearing_return();
             return;
         };
-        let target_angle = mln_style::math::deg2rad(-target_bearing);
-        let delta = mln_style::math::wrap(self.view().angle() - target_angle, -PI, PI).abs();
+        let target_rad = mln_style::math::deg2rad(target_bearing);
+        let delta = mln_style::math::wrap(self.view().bearing_rad() - target_rad, -PI, PI).abs();
         if delta <= 1e-6 {
             return;
         }
         // Keep an already-running return-to-locked-bearing ease instead of
         // restarting its timer on every gesture step.
-        if self.is_easing_bearing_to(target_angle) {
+        if self.is_easing_bearing_to(target_rad) {
             return;
         }
         let fraction = (delta / PI).clamp(0.0, 1.0);
@@ -888,6 +888,15 @@ impl Transform {
     pub(crate) fn set_projection_for_zoom(&mut self, projection_for_zoom: Option<ProjectionForZoomFn>) {
         self.globe_drag_hold = None;
         self.projection_for_zoom = projection_for_zoom;
+        self.sync_projection();
+    }
+
+    /// Keeps the view's projection consistent with the zoom-projection law.
+    pub(super) fn sync_projection(&mut self) {
+        if self.projection_for_zoom.is_some() {
+            let projection = self.projection_at(self.view().zoom());
+            self.set_projection(projection);
+        }
     }
 
     #[cfg(test)]

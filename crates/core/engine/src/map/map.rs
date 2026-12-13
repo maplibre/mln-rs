@@ -852,8 +852,6 @@ impl Map {
         let ground = self.terrain_ground();
         self.transform.set_terrain(ground);
         self.transform.update_transitions(time_point);
-        let projection = self.transform.projection_at(self.transform.view().zoom());
-        self.transform.set_projection(projection);
         self.follow_terrain();
 
         self.update_id = self.update_id.next();
@@ -916,15 +914,13 @@ impl Map {
         let style_projection = Arc::clone(self.style.projection());
         let registry = Arc::clone(self.style.registry());
         let tile_mode = self.mode == MapMode::Tile;
+        let before = self.transform.view().world().clone();
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| {
             resolve_style_projection(&style_projection.evaluate(zoom), &registry, tile_mode)
         })));
-        let before = self.transform.view().world().clone();
-        let projection = self.transform.projection_at(self.transform.view().zoom());
-        if *projection.world() != before {
+        if *self.transform.view().world() != before {
             self.elevation = None;
         }
-        self.transform.set_projection(projection);
     }
 
     // MARK: - Still images
@@ -1627,22 +1623,22 @@ impl Map {
             .pitch
             .map_or_else(|| state.view().pitch(), mln_style::math::deg2rad)
             .clamp(limits.min_pitch, limits.max_pitch.max());
-        let desired_angle = options.bearing.map_or_else(|| state.view().angle(), |b| mln_style::math::deg2rad(-b));
+        let desired_bearing = options.bearing.map_or_else(|| state.view().bearing_rad(), mln_style::math::deg2rad);
 
-        let make_transform = |zoom: f64, pitch_rad: f64, angle_rad: f64| {
+        let make_transform = |zoom: f64, pitch_rad: f64, bearing_rad: f64| {
             let mut copy = self.transform.at_zoom(zoom);
             if self.terrain_applies() {
                 copy.set_center_altitude(0.0);
             }
             copy.set_pitch(pitch_rad);
-            copy.set_angle(angle_rad);
+            copy.set_bearing_rad(bearing_rad);
             Transform::from_state(copy)
         };
 
         let max_zoom = options.max_zoom.unwrap_or(f64::INFINITY);
         let mut pitch = desired_pitch;
-        let mut angle = desired_angle;
-        let mut trial = make_transform(state.view().zoom(), pitch, angle);
+        let mut bearing = desired_bearing;
+        let mut trial = make_transform(state.view().zoom(), pitch, bearing);
         let mut fitted = fit(&trial, &padding, max_zoom)?;
         // Flattening a pitched fit or locking bearing can lower the fitted
         // zoom, which in turn can tighten the dynamic pitch/bearing ceiling;
@@ -1660,32 +1656,33 @@ impl Map {
             let geometry_changed =
                 trial.view().is_globe() != target_globe || trial.view().world() != projection.world();
             let next_pitch = pitch.clamp(limits.min_pitch, state.max_pitch_at(fitted_zoom, fitted_lat, target_globe));
-            let next_angle = state.locked_angle_at(fitted_zoom, fitted_lat, target_globe).unwrap_or(angle);
+            let next_bearing = state.locked_bearing_rad_at(fitted_zoom, fitted_lat, target_globe).unwrap_or(bearing);
             let changed = (next_pitch - pitch).abs() > 1e-6
-                || mln_style::math::wrap(next_angle - angle, -std::f64::consts::PI, std::f64::consts::PI).abs() > 1e-6;
+                || mln_style::math::wrap(next_bearing - bearing, -std::f64::consts::PI, std::f64::consts::PI).abs()
+                    > 1e-6;
             pitch = next_pitch;
-            angle = next_angle;
+            bearing = next_bearing;
             if !changed && !geometry_changed {
                 converged = true;
                 break;
             }
-            trial = make_transform(fitted_zoom, pitch, angle);
+            trial = make_transform(fitted_zoom, pitch, bearing);
             fitted = fit(&trial, &padding, max_zoom)?;
         }
         if !converged {
             pitch = pitch.clamp(limits.min_pitch, limits.max_pitch.min().max(limits.min_pitch));
             if let Some(locked_deg) = limits.bearing.locked_bearing() {
-                angle = mln_style::math::deg2rad(-locked_deg);
+                bearing = mln_style::math::deg2rad(locked_deg);
             }
             // If two geometries alternate at a projection boundary, a
             // fit at the lower zoom cannot cross back to the upper one.
             let zoom = lowest.min(fitted.zoom.unwrap_or_else(|| state.view().zoom()));
-            fitted = fit(&make_transform(zoom, pitch, angle), &padding, zoom)?;
+            fitted = fit(&make_transform(zoom, pitch, bearing), &padding, zoom)?;
         }
 
         Ok(CameraOptions {
             padding: Some(padding),
-            bearing: Some(mln_style::math::rad2deg(-angle)),
+            bearing: Some(mln_style::math::rad2deg(bearing)),
             pitch: Some(mln_style::math::rad2deg(pitch)),
             ..fitted
         })

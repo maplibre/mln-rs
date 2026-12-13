@@ -558,15 +558,15 @@ pub(crate) fn camera_for_box(
     let scale = view.scale();
     let world = view.world();
     let center_world = world.project(&view.center(WrapMode::Unwrapped), scale);
-    let (sin_a, cos_a) = view.upright_angle().sin_cos();
+    let (sin_b, cos_b) = view.upright_bearing_rad().sin_cos();
     let (mut gx_min, mut gx_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut gy_min, mut gy_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut ground_xy = Vec::with_capacity(ground_points.len());
     for ll in &ground_points {
         let p = world.project(ll, scale);
         let (wx, wy) = (p.x - center_world.x, p.y - center_world.y);
-        let gx = wx * cos_a - wy * sin_a;
-        let gy = -wx * sin_a - wy * cos_a;
+        let gx = wx * cos_b + wy * sin_b;
+        let gy = wx * sin_b - wy * cos_b;
         ground_xy.push((gx, gy));
         gx_min = gx_min.min(gx);
         gx_max = gx_max.max(gx);
@@ -580,8 +580,8 @@ pub(crate) fn camera_for_box(
         return None;
     }
 
-    let wx_mid = gx_mid * cos_a - gy_mid * sin_a;
-    let wy_mid = -gx_mid * sin_a - gy_mid * cos_a;
+    let wx_mid = gx_mid * cos_b + gy_mid * sin_b;
+    let wy_mid = gx_mid * sin_b - gy_mid * cos_b;
     let target_center = world
         .unproject(&Point::new(center_world.x + wx_mid, center_world.y + wy_mid), scale, WrapMode::Unwrapped)
         .ok()?;
@@ -773,12 +773,12 @@ fn camera_for_box_globe(
         return None;
     }
     let mean_ll = VerticalPerspectiveProjection::surface_vector_to_lat_lng(sum.normalize())?;
-    let (sin_a, cos_a) = view.angle().sin_cos();
+    let (sin_b, cos_b) = view.bearing_rad().sin_cos();
 
     // Center on the geodesic bounding-box midpoint in `mean`'s camera-aligned
     // frame (using `atan2` on the tangent projection so large whole-planet
     // spans don't fold past 90° and zoom 24+ spans stay numerically exact).
-    let (mean_right, mean_forward, mean_up) = globe_camera_basis(&mean_ll, (sin_a, cos_a));
+    let (mean_right, mean_forward, mean_up) = globe_camera_basis(&mean_ll, (-sin_b, cos_b));
     let (mut mx_min, mut mx_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut my_min, mut my_max) = (f64::INFINITY, f64::NEG_INFINITY);
     for &v in &vectors {
@@ -809,7 +809,7 @@ fn camera_for_box_globe(
     // Express the 3D sphere vectors in the target center's local frame (matching
     // `VerticalPerspectiveProjection::globe_view_projection_matrix`). For unit
     // vectors, `v · up - 1 = -0.5 * |v - up|²`, exact at all zoom levels.
-    let (target_right, target_forward, target_up) = globe_camera_basis(&target_center, (sin_a, cos_a));
+    let (target_right, target_forward, target_up) = globe_camera_basis(&target_center, (-sin_b, cos_b));
     let radius_scale = radius_px * (1.0 + height / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS);
     let relative: Vec<(f64, f64, f64)> = vectors
         .iter()

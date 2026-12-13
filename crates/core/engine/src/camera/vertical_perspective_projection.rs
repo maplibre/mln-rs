@@ -276,7 +276,7 @@ impl VerticalPerspectiveProjection {
             * DMat4::from_translation(DVec3::new(0.0, 0.0, -camera_to_center_distance))
             * DMat4::from_rotation_z(view.roll())
             * DMat4::from_rotation_x(-view.pitch())
-            * DMat4::from_rotation_z(-view.angle())
+            * DMat4::from_rotation_z(view.bearing_rad())
             * DMat4::from_translation(DVec3::new(0.0, 0.0, -radius * center_radius))
             * DMat4::from_rotation_x(mln_style::math::deg2rad(center.latitude()))
             * DMat4::from_rotation_y(-mln_style::math::deg2rad(center.longitude()))
@@ -299,7 +299,7 @@ impl VerticalPerspectiveProjection {
             DVec3::new(0.0, -distance_camera_to_a / distance_camera_to_c, distance_a_to_c / distance_camera_to_c);
 
         let center = view.center(WrapMode::Unwrapped);
-        plane = rotate_z(plane, view.angle());
+        plane = rotate_z(plane, -view.bearing_rad());
         plane = rotate_x(plane, -mln_style::math::deg2rad(center.latitude()));
         plane = rotate_y(plane, mln_style::math::deg2rad(center.longitude()));
 
@@ -314,7 +314,7 @@ impl VerticalPerspectiveProjection {
         let mut position = DVec3::new(0.0, 0.0, view.camera_to_center_distance() / radius);
         position = rotate_z(position, -view.roll());
         position = rotate_x(position, view.pitch());
-        position = rotate_z(position, view.angle());
+        position = rotate_z(position, -view.bearing_rad());
         position += DVec3::Z * Self::center_radius(view);
         position = rotate_x(position, -mln_style::math::deg2rad(center.latitude()));
         rotate_y(position, mln_style::math::deg2rad(center.longitude()))
@@ -691,7 +691,7 @@ impl VerticalPerspectiveProjection {
                 anchor_weight,
             );
             state.move_on_globe(camera.center, elastic);
-            state.set_angle(-mln_style::math::deg2rad(camera.bearing));
+            state.set_bearing_rad(mln_style::math::deg2rad(camera.bearing));
             return;
         }
         let heuristic_center = LatLng::saturating(
@@ -762,7 +762,7 @@ impl VerticalPerspectiveProjection {
     pub(crate) fn pan_center(view: &View, offset: &ScreenCoordinate) -> LatLng {
         // The pan turns by the bearing, which is the view's angle with the sign
         // flipped.
-        let bearing = -view.angle();
+        let bearing = view.bearing_rad();
         let x = offset.x * bearing.cos() - offset.y * bearing.sin();
         let y = offset.x * bearing.sin() + offset.y * bearing.cos();
 
@@ -888,7 +888,7 @@ impl VerticalPerspectiveProjection {
         let lat_lng = view.center(WrapMode::Unwrapped);
         let pixels = offset.x.hypot(offset.y);
         if pixels == 0.0 {
-            return CenterAndBearing { center: lat_lng, bearing: -mln_style::math::rad2deg(view.angle()) };
+            return CenterAndBearing { center: lat_lng, bearing: mln_style::math::rad2deg(view.bearing_rad()) };
         }
         let axis =
             pan_surface_vector(view, &Point::new(center.x - offset.x / pixels, center.y - offset.y / pixels), 0.0)
@@ -927,8 +927,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
     ) -> LatLng {
         let center = view.center(WrapMode::Unwrapped);
-        // The bearing is the view's angle with the sign flipped.
-        let bearing = -mln_style::math::rad2deg(view.angle());
+        let bearing = mln_style::math::rad2deg(view.bearing_rad());
         let swung = orientation_to_lat_lng_bearing(turned(
             camera_orientation(view),
             pan_surface_vector(view, &Point::new(point.x - pan_delta.x, point.y - pan_delta.y), height),
@@ -1207,10 +1206,9 @@ fn camera_over_sphere(view: &View, height: f64) -> DVec3 {
     view.globe_camera_position() / (1.0 + height / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS)
 }
 
-/// The globe camera's orientation, whose bearing is the view's angle with
-/// the sign flipped.
+/// The globe camera's orientation from its center and clockwise bearing.
 fn camera_orientation(view: &View) -> DQuat {
-    orientation_from_lat_lng_bearing(&view.center(WrapMode::Unwrapped), -mln_style::math::rad2deg(view.angle()))
+    orientation_from_lat_lng_bearing(&view.center(WrapMode::Unwrapped), mln_style::math::rad2deg(view.bearing_rad()))
 }
 
 /// The rotation about `axis` by `angle`, as a drag composes it: the axis is

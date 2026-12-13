@@ -48,7 +48,7 @@ impl Motion {
                 Keyframe {
                     center: UnwrappedLatLng::as_given(center),
                     zoom: TransformState::globe_zoom(*apparent_zoom, center.latitude()),
-                    angle: mln_style::math::deg2rad(-camera.bearing),
+                    bearing: mln_style::math::deg2rad(camera.bearing),
                     ..Keyframe::of(state.view())
                 }
             }),
@@ -256,7 +256,8 @@ impl Transition {
 pub(super) struct Keyframe {
     pub(super) center: UnwrappedLatLng,
     pub(super) zoom: f64,
-    pub(super) angle: f64,
+    /// Clockwise bearing in radians.
+    pub(super) bearing: f64,
     pub(super) pitch: f64,
     pub(super) roll: f64,
     pub(super) fov: f64,
@@ -269,7 +270,7 @@ impl Keyframe {
         Self {
             center: view.center_unwrapped(),
             zoom: view.zoom(),
-            angle: view.angle(),
+            bearing: view.bearing_rad(),
             pitch: view.pitch(),
             roll: view.roll(),
             fov: view.fov(),
@@ -286,7 +287,7 @@ impl Keyframe {
             self.zoom = value.zoom;
         }
         if fields & BEARING != 0 {
-            self.angle = value.angle;
+            self.bearing = value.bearing;
         }
         if fields & PITCH != 0 {
             self.pitch = value.pitch;
@@ -309,7 +310,7 @@ impl Keyframe {
         CameraPlacement {
             padding: self.padding,
             fov: Some(self.fov),
-            angle: Some(self.angle),
+            bearing: Some(self.bearing),
             roll: Some(self.roll),
             pitch: Some(self.pitch),
             center_altitude: Some(self.center_altitude),
@@ -557,7 +558,7 @@ impl Transform {
             fields &= !ALTITUDE;
         }
         let changes_zoom = fields & ZOOM != 0 && !same_zoom(target.zoom, self.state.view().zoom());
-        let changes_bearing = fields & BEARING != 0 && (target.angle - self.state.view().angle()).abs() > 1e-12;
+        let changes_bearing = fields & BEARING != 0 && (target.bearing - self.state.view().bearing_rad()).abs() > 1e-12;
         let changes_pitch = fields & PITCH != 0 && (target.pitch - self.state.view().pitch()).abs() > 1e-12;
         let raw_anchor = if camera.center.is_some() { None } else { camera.anchor };
         // When a single immediate step both zooms and rotates/tilts around an
@@ -639,7 +640,7 @@ impl Transform {
         if let Some(raw) = split_pivot {
             // Zoom and tilt can have different usable pivots near the horizon.
             let pivot =
-                CameraPlacement { angle: sample.angle.take(), pitch: sample.pitch.take(), ..Default::default() };
+                CameraPlacement { bearing: sample.bearing.take(), pitch: sample.pitch.take(), ..Default::default() };
             self.apply_frame(sample, PlacePolicy { enforce_pitch: false, enforce_bearing: false, ..policy }, anchored);
             let anchor = self
                 .resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch)
@@ -684,7 +685,7 @@ impl Transform {
 
         let target = motion.sample(&self.state, 1.0).unwrap_or_else(|| Keyframe::of(self.view()));
         let changes_zoom = !same_zoom(target.zoom, self.view().zoom());
-        let changes_bearing = fields & BEARING != 0 && (target.angle - self.view().angle()).abs() > 1e-12;
+        let changes_bearing = fields & BEARING != 0 && (target.bearing - self.view().bearing_rad()).abs() > 1e-12;
         let changes_pitch = fields & PITCH != 0 && (target.pitch - self.view().pitch()).abs() > 1e-12;
         let (anchor, anchor_lat_lng, anchor_height) =
             match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
@@ -698,7 +699,7 @@ impl Transform {
 
         let panning = flight || anchor.is_some() || camera.center != Some(self.view().center(WrapMode::Unwrapped));
         let scaling = flight || target.zoom != self.view().zoom();
-        let rotating = target.angle != self.view().angle();
+        let rotating = target.bearing != self.view().bearing_rad();
         let moving_fields = (if panning { CENTER } else { 0 })
             | (if scaling { ZOOM } else { 0 })
             | (if rotating { BEARING } else { 0 });
@@ -815,7 +816,7 @@ impl Transform {
                         .flatten()
                 })?;
                 let changes_zoom = camera.zoom != current.zoom;
-                let changes_bearing = camera.angle != current.angle;
+                let changes_bearing = camera.bearing != current.bearing;
                 let changes_pitch = camera.pitch != current.pitch;
                 let (point, lat_lng, height) =
                     self.resolve_conditioned_anchor(raw_anchor, changes_zoom, changes_bearing, changes_pitch)?;
@@ -996,14 +997,15 @@ impl Transform {
     }
 
     /// Whether a running non-momentum transition currently owns `BEARING` and
-    /// ends at `target_angle` (radians).
+    /// ends at `target_bearing` (clockwise radians).
     #[must_use]
-    pub(super) fn is_easing_bearing_to(&self, target_angle: f64) -> bool {
+    pub(super) fn is_easing_bearing_to(&self, target_bearing: f64) -> bool {
         self.transitions.iter().any(|transition| {
             transition.motion.momentum().is_none()
                 && transition.fields & BEARING != 0
                 && transition.motion.sample(&self.state, 1.0).is_some_and(|frame| {
-                    mln_style::math::wrap(frame.angle - target_angle, -std::f64::consts::PI, std::f64::consts::PI).abs()
+                    mln_style::math::wrap(frame.bearing - target_bearing, -std::f64::consts::PI, std::f64::consts::PI)
+                        .abs()
                         <= 1e-6
                 })
         })
@@ -1094,6 +1096,7 @@ impl Transform {
         }
 
         self.finish_transitions(finished);
+        self.sync_projection();
         if ran_interactive {
             self.update_bearing_lock_at(now);
         }

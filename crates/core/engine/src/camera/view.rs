@@ -55,15 +55,6 @@ pub fn scale_zoom(scale: f64) -> f64 {
     round_for_accuracy(scale.log2())
 }
 
-/// The map's offset from the world's center that puts `center` at the
-/// center of a view at `scale` in `world`, in pixels: the negated center, as
-/// [`WorldMapping::project_from_center`] measures it. `None` where `world`
-/// has no place for it.
-pub(crate) fn center_offset(world: &WorldMapping, center: &LatLng, scale: f64) -> Option<(f64, f64)> {
-    let point = world.project_from_center(center, scale);
-    (point.x.is_finite() && point.y.is_finite()).then_some((-point.x, -point.y))
-}
-
 /// How many pixels apart the places are whose ground distance gives a
 /// registered projection's ground scale.
 const SCALE_SPAN_PX: f64 = 100.0;
@@ -122,12 +113,6 @@ pub(crate) struct ViewParams {
 }
 
 impl ViewParams {
-    pub(crate) fn set_position(&mut self, scale: f64, x: f64, y: f64) {
-        let width = world_size(scale);
-        self.pose.focus = Point::new(-x / width, -y / width);
-        self.pose.scale = scale;
-    }
-
     pub(crate) fn new() -> Self {
         ViewParams {
             size: Size::default(),
@@ -609,12 +594,14 @@ impl View {
 
     /// The map's offset from the world's center along x, in pixels at the
     /// scale: the negated center.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn x(&self) -> f64 {
         -self.params().pose.focus.x * world_size(self.scale())
     }
 
     /// The map's offset from the world's center along y.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn y(&self) -> f64 {
         -self.params().pose.focus.y * world_size(self.scale())
@@ -644,6 +631,12 @@ impl View {
         }
     }
 
+    /// The map's rotation, clockwise in radians.
+    #[must_use]
+    pub(crate) fn bearing_rad(&self) -> f64 {
+        self.params().pose.bearing
+    }
+
     /// The map's rotation, counterclockwise: the negated bearing.
     #[must_use]
     pub fn angle(&self) -> f64 {
@@ -667,9 +660,9 @@ impl View {
         if pitch < 0.0 { (-pitch, mln_style::math::wrap(roll + PI, -PI, PI)) } else { (pitch, roll) }
     }
 
-    /// Ground rotation in the same basis as `upright_pitch_and_roll`.
-    pub(crate) fn upright_angle(&self) -> f64 {
-        if self.pitch() < 0.0 { self.angle() + PI } else { self.angle() }
+    /// Clockwise ground bearing in the same basis as `upright_pitch_and_roll`.
+    pub(crate) fn upright_bearing_rad(&self) -> f64 {
+        if self.pitch() < 0.0 { self.bearing_rad() - PI } else { self.bearing_rad() }
     }
 
     #[must_use]
@@ -760,10 +753,9 @@ impl View {
             return CameraPose::default();
         }
         let world_size = world_size(self.scale());
-        // x and y are the map's position, the camera's negated, from the
-        // middle of the world.
+        let focus = self.params().pose.focus;
         let center =
-            DVec3::new(0.5 * world_size - self.x(), 0.5 * world_size - self.y(), self.center_altitude_pixels());
+            DVec3::new((0.5 + focus.x) * world_size, (0.5 + focus.y) * world_size, self.center_altitude_pixels());
         // Orient the camera, then move it back from the center along its line
         // of sight.
         let mut camera =
@@ -1124,8 +1116,9 @@ impl View {
         // so that rasters at right angles draw crisp.
         if aligned {
             let world_size = world_size(self.scale());
-            let dx = self.x() - 0.5 * world_size;
-            let dy = self.y() - 0.5 * world_size;
+            let focus = params.pose.focus;
+            let dx = -(0.5 + focus.x) * world_size;
+            let dy = -(0.5 + focus.y) * world_size;
 
             let x_shift = f64::from(params.size.width % 2) / 2.0;
             let y_shift = f64::from(params.size.height % 2) / 2.0;
@@ -1183,8 +1176,9 @@ impl View {
     /// The center of the map in the units that `coord` takes: world pixels
     /// over the tile size, at the scale.
     fn center_coordinate(&self) -> DVec3 {
-        let world_size = world_size(self.scale());
-        DVec3::new((0.5 * world_size - self.x()) / TILE_SIZE_D, (0.5 * world_size - self.y()) / TILE_SIZE_D, 0.0)
+        let focus = self.params().pose.focus;
+        let scale = self.scale();
+        DVec3::new((0.5 + focus.x) * scale, (0.5 + focus.y) * scale, 0.0)
     }
 
     /// The matrix from world space in tiles to screen pixels, y down.

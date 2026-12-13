@@ -350,7 +350,7 @@ fn snap_delta(value: f64, snap: &MomentumSnap, circular: bool) -> f64 {
 fn momentum_value(state: &TransformState, part: usize) -> f64 {
     match part {
         MOMENTUM_ZOOM => state.view().zoom(),
-        MOMENTUM_BEARING => -mln_style::math::rad2deg(state.view().angle()),
+        MOMENTUM_BEARING => mln_style::math::rad2deg(state.view().bearing_rad()),
         _ => mln_style::math::rad2deg(state.view().pitch()),
     }
 }
@@ -863,7 +863,7 @@ impl Transform {
         let mut sample = CameraPlacement::default();
         match part {
             MOMENTUM_ZOOM => sample.lat_lng_zoom = Some((self.view().center_unwrapped(), value)),
-            MOMENTUM_BEARING => sample.angle = Some(mln_style::math::wrap(value, -PI, PI)),
+            MOMENTUM_BEARING => sample.bearing = Some(mln_style::math::wrap(value, -PI, PI)),
             _ => sample.pitch = Some(value),
         }
         self.apply_release_sample(sample, elastic, anchor);
@@ -977,13 +977,13 @@ impl Transform {
         if !angle.is_finite() {
             return PanStep::Stopped;
         }
-        let before = (self.view().center(WrapMode::Unwrapped), self.view().angle());
+        let before = (self.view().center(WrapMode::Unwrapped), self.view().bearing_rad());
         let camera = VerticalPerspectiveProjection::turn_camera(self.state.view(), &turn.turn, angle);
         self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing), elastic_zoom);
         if let Some(plan) = self.pan_wall_spring(&camera.center, velocity) {
             return PanStep::Bounced(plan);
         }
-        if (self.view().center(WrapMode::Unwrapped), self.view().angle()) == before {
+        if (self.view().center(WrapMode::Unwrapped), self.view().bearing_rad()) == before {
             PanStep::Stopped
         } else {
             PanStep::Moved
@@ -1021,7 +1021,7 @@ impl Transform {
         let elastic = ElasticAxes { zoom: elastic_zoom, pan: false };
         let sample = CameraPlacement {
             lat_lng_zoom: Some(self.state.globe_position(*center, elastic)),
-            angle: bearing.map(|b| mln_style::math::deg2rad(-b)),
+            bearing: bearing.map(mln_style::math::deg2rad),
             ..Default::default()
         };
         self.apply_release_sample(sample, elastic, None);
@@ -1038,11 +1038,7 @@ impl Transform {
         let before = self.state.view().zoom();
         let raw = before + zoom;
         let latitude = self.view().center_unwrapped().latitude();
-        let target = mln_style::math::clamp_f64(
-            raw,
-            self.state.resting_min_zoom_at_latitude(latitude),
-            self.state.limits().max_zoom,
-        );
+        let target = crate::camera::constraints::zoom_axis(&self.state, latitude, false).clamp_resting(raw);
         self.place_scalar(
             MOMENTUM_ZOOM,
             target,
@@ -1088,8 +1084,8 @@ impl Transform {
         if self.bearing_locked {
             return;
         }
-        let angle = self.view().angle() - mln_style::math::deg2rad(bearing);
-        self.place_scalar(MOMENTUM_BEARING, angle, anchor, elastic, momentum);
+        let target = self.view().bearing_rad() + mln_style::math::deg2rad(bearing);
+        self.place_scalar(MOMENTUM_BEARING, target, anchor, elastic, momentum);
     }
 
     fn step_pitch(
