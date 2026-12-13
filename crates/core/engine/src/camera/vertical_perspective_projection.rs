@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
-use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
+use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
@@ -13,7 +13,7 @@ use crate::camera::transform::anchor::{
     PIVOT_PITCH_EXACT_SENSITIVITY, ZOOM_ANCHOR_EXACT_REACH, ZOOM_ANCHOR_MAX_REACH, ZOOM_SKY_FADE_HEIGHT,
     anchor_reach_unit, saturate_reach, smoothstep,
 };
-use crate::camera::transform_state::TransformState;
+use crate::camera::transform_state::{ElasticAxes, TransformState};
 use crate::camera::view::{NorthOrientation, View};
 use crate::geo::{ScreenCoordinate, world_size};
 use crate::tile::UnwrappedTileID;
@@ -76,7 +76,7 @@ fn point_plane_signed_distance(plane: DVec4, point: DVec3) -> f64 {
 fn ray_direction_from_pixel(view: &View, point: &ScreenCoordinate, inverse_view_projection: &DMat4) -> DVec3 {
     let size = view.size();
     let clip =
-        DVec3::new(point.x / f64::from(size.width) * 2.0 - 1.0, point.y / f64::from(size.height) * 2.0 - 1.0, 1.0);
+        DVec3::new(point.x / f64::from(size.width) * 2.0 - 1.0, 1.0 - point.y / f64::from(size.height) * 2.0, 1.0);
     (inverse_view_projection.project_point3(clip) - view.globe_camera_position()).normalize()
 }
 
@@ -131,7 +131,7 @@ pub struct CenterAndBearing {
 /// drag holds ([`VerticalPerspectiveProjection::trackball_drag`]).
 #[derive(Clone, Debug)]
 pub(crate) struct TrackballHold {
-    start: Box<View>,
+    start: View,
     grabbed: DVec3,
 }
 
@@ -354,7 +354,7 @@ impl VerticalPerspectiveProjection {
     }
 
     /// The direction from the planet's center, as a unit-sphere point, of
-    /// where the ray through a screen pixel (y up, as `TransformState` takes
+    /// where the ray through a screen pixel (y down, as `TransformState` takes
     /// it) meets the sphere `height` meters above sea level; pixels off that
     /// sphere snap to the nearest point on its horizon. It solves on the unit
     /// sphere with the camera scaled by 1 / (1 + height / R), which at
@@ -392,7 +392,7 @@ impl VerticalPerspectiveProjection {
         horizon_center + relative * (horizon_radius / relative.length())
     }
 
-    /// Whether a screen pixel (y up) looks at the sphere `height` meters
+    /// Whether a screen pixel (y down) looks at the sphere `height` meters
     /// above sea level rather than past it, from a camera outside it.
     #[must_use]
     pub(crate) fn screen_coordinate_hits_globe(view: &View, point: &ScreenCoordinate, height: f64) -> bool {
@@ -400,7 +400,7 @@ impl VerticalPerspectiveProjection {
         ray_sphere_intersection(camera_over_sphere(view, height), direction).is_some()
     }
 
-    /// The point (y up) a bearing or pitch change that keeps `anchor_yup`'s
+    /// The point (y down) a bearing or pitch change that keeps `anchor`'s
     /// location in place, on the sphere `height` meters above sea level,
     /// pivots around instead, or `None` to pivot around the view's center.
     ///
@@ -415,21 +415,20 @@ impl VerticalPerspectiveProjection {
     #[must_use]
     pub(crate) fn conditioned_pivot_anchor(
         view: &View,
-        anchor_yup: &ScreenCoordinate,
+        anchor: &ScreenCoordinate,
         height: f64,
         changes_pitch: bool,
     ) -> Option<ScreenCoordinate> {
         if !view.is_globe() || view.size().is_empty() {
-            return Some(*anchor_yup);
+            return Some(*anchor);
         }
         let origin = camera_over_sphere(view, height);
-        let ray = ray_direction_from_pixel(view, anchor_yup, &view.inverse_globe_view_projection_matrix());
+        let ray = ray_direction_from_pixel(view, anchor, &view.inverse_globe_view_projection_matrix());
         let surface = (origin + ray * ray_sphere_intersection(origin, ray)?).normalize();
         let center_lat_lng = view.center(WrapMode::Unwrapped);
         let center = Self::surface_vector(&center_lat_lng);
         let size = view.size();
         let view_center = view.padding().center_in(size);
-        let view_center_yup = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
 
         let cos_incidence = (-ray).dot(surface).max(1e-9);
         let slide = (surface - center).length() / cos_incidence;
@@ -465,15 +464,15 @@ impl VerticalPerspectiveProjection {
             return None;
         }
         if weight >= 1.0 {
-            return Some(*anchor_yup);
+            return Some(*anchor);
         }
         Some(ScreenCoordinate::new(
-            view_center_yup.x + (anchor_yup.x - view_center_yup.x) * weight,
-            view_center_yup.y + (anchor_yup.y - view_center_yup.y) * weight,
+            view_center.x + (anchor.x - view_center.x) * weight,
+            view_center.y + (anchor.y - view_center.y) * weight,
         ))
     }
 
-    /// The location under a screen pixel (y up) on the sphere `height`
+    /// The location under a screen pixel (y down) on the sphere `height`
     /// meters above sea level ([`Self::screen_coordinate_to_surface`]).
     pub(crate) fn screen_coordinate_to_lat_lng(
         view: &View,
@@ -485,7 +484,7 @@ impl VerticalPerspectiveProjection {
         Some(if wrap_mode == WrapMode::Wrapped { lat_lng.wrapped() } else { lat_lng })
     }
 
-    /// The screen point (y up) of a location `height` meters above sea level
+    /// The screen point (y down) of a location `height` meters above sea level
     /// on the globe, raised along its vertical, and its clip-space position.
     #[must_use]
     pub(crate) fn lat_lng_to_screen_coordinate(
@@ -498,7 +497,7 @@ impl VerticalPerspectiveProjection {
         let size = view.size();
         let point = Point::new(
             (clip.x / clip.w * 0.5 + 0.5) * f64::from(size.width),
-            (clip.y / clip.w * 0.5 + 0.5) * f64::from(size.height),
+            (0.5 - clip.y / clip.w * 0.5) * f64::from(size.height),
         );
         (point, clip)
     }
@@ -601,6 +600,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
         zoom_delta: f64,
         free_bearing: bool,
+        elastic: ElasticAxes,
     ) {
         if zoom_delta == 0.0 {
             return;
@@ -681,8 +681,8 @@ impl VerticalPerspectiveProjection {
 
         let factor = (1.0 - 2.0f64.powf(-zoom_delta)) * slowing_factor;
         if free_bearing {
-            zoom_turning_the_planet(
-                state,
+            let camera = zoom_turning_the_planet(
+                state.view(),
                 anchor,
                 zoom_location,
                 height,
@@ -690,6 +690,8 @@ impl VerticalPerspectiveProjection {
                 interpolation_factor_horizon,
                 anchor_weight,
             );
+            state.move_on_globe(camera.center, elastic);
+            state.set_angle(-mln_style::math::deg2rad(camera.bearing));
             return;
         }
         let heuristic_center = LatLng::saturating(
@@ -716,9 +718,7 @@ impl VerticalPerspectiveProjection {
         let anchored = Self::blend_lat_lng(&exact_center, &heuristic_center, heuristic_factor);
         let target =
             if anchor_weight < 1.0 { Self::blend_lat_lng(&center, &anchored, anchor_weight) } else { anchored };
-        let constrained = UnwrappedLatLng::as_given(state.constrained_center(&target, state.view().zoom()));
-        let zoom = state.view().zoom() + Self::zoom_adjustment(center.latitude(), constrained.latitude());
-        state.set_lat_lng_zoom(&constrained, zoom);
+        state.move_on_globe(target, elastic);
     }
 
     /// The location a `t` of the way from `from` to `to` in latitude and in
@@ -773,7 +773,7 @@ impl VerticalPerspectiveProjection {
         // narrower, but as the globe zooms out from 7 to 3 the latitude it
         // speeds up for is capped at 60°, so that a pan far out stays
         // steady near the poles.
-        let zoomed_out = ((7.0 - (view.zoom() + Self::zoom_adjustment(latitude, 0.0))) / 4.0).clamp(0.0, 1.0);
+        let zoomed_out = ((7.0 - view.apparent_zoom()) / 4.0).clamp(0.0, 1.0);
         let longitude_speed =
             interpolate(&inverse_scale(latitude), &inverse_scale(f64::min(latitude.abs(), 60.0)), zoomed_out);
         let degrees_per_pixel = 360.0 / (2.0 * PI * Self::globe_radius_pixels(world_size(view.scale()), latitude));
@@ -785,7 +785,7 @@ impl VerticalPerspectiveProjection {
     }
 
     /// The whole rotation that brings the location under `point - pan_delta`
-    /// under `point` (both y up), so the grabbed location tracks the cursor
+    /// under `point` (both y down), so the grabbed location tracks the cursor
     /// exactly and the bearing turns with the planet, over the poles too. The
     /// location is on the sphere `height` meters above sea level. The longitude
     /// stays unwrapped around the current center, the latitude is not yet
@@ -807,14 +807,14 @@ impl VerticalPerspectiveProjection {
         )
     }
 
-    /// Grabs the planet under `point` (y up), on the sphere `height` meters
+    /// Grabs the planet under `point` (y down), on the sphere `height` meters
     /// above sea level, for [`Self::trackball_drag`].
     #[must_use]
     pub(crate) fn trackball_grab(view: &View, point: &ScreenCoordinate, height: f64) -> TrackballHold {
-        TrackballHold { start: Box::new(view.clone()), grabbed: pan_surface_vector(view, point, height) }
+        TrackballHold { start: view.clone(), grabbed: pan_surface_vector(view, point, height) }
     }
 
-    /// The camera that brings the point `hold` grabbed under `point` (y up),
+    /// The camera that brings the point `hold` grabbed under `point` (y down),
     /// on the sphere `height` meters above sea level, in one turn from the
     /// view the drag started with, the bearing carried along. The camera
     /// depends only on where the cursor is, not on the path it took there,
@@ -842,8 +842,8 @@ impl VerticalPerspectiveProjection {
         Some(center_and_bearing(turned(camera_orientation(&hold.start), hold.grabbed, to), near))
     }
 
-    /// The turn a drag with the bearing free makes at `point` (y up) as it
-    /// moves in the unit direction `direction` (y up), on the sphere
+    /// The turn a drag with the bearing free makes at `point` (y down) as it
+    /// moves in the unit direction `direction` (y down), on the sphere
     /// `height` meters above sea level, where [`Self::drag_camera`] would
     /// grab it: at `point` while it is on the planet, and at the padded
     /// view's center otherwise or without one. Near the planet's edge, where
@@ -859,8 +859,7 @@ impl VerticalPerspectiveProjection {
     ) -> Option<GlobeTurn> {
         let size = view.size();
         let view_center = view.padding().center_in(size);
-        let at_center =
-            turn_at(view, &Point::new(view_center.x, f64::from(size.height) - view_center.y), direction, height)?;
+        let at_center = turn_at(view, &view_center, direction, height)?;
         let Some(point) = point.filter(|point| Self::screen_coordinate_hits_globe(view, point, height)) else {
             return Some(at_center);
         };
@@ -879,9 +878,9 @@ impl VerticalPerspectiveProjection {
         center_and_bearing(camera_orientation(view) * rotation(turn.axis, angle), &view.center(WrapMode::Unwrapped))
     }
 
-    /// Where a fling of `offset` pixels (y up) ends with the bearing free:
+    /// Where a fling of `offset` pixels (y down) ends with the bearing free:
     /// the planet turns about the axis a drag in that direction at `center`
-    /// (y up) turns it about, by a pan's degrees per pixel at the center's
+    /// (y down) turns it about, by a pan's degrees per pixel at the center's
     /// latitude and short of half a turn, the orientation carried along. Its
     /// axis is the sea-level sphere's, as its pace is.
     #[must_use]
@@ -916,7 +915,7 @@ impl VerticalPerspectiveProjection {
 
     /// With the bearing held, as a drag holds it: the center after the one
     /// rotation that brings the location under `point - pan_delta` back under
-    /// `point` (both y up), on the sphere `height` meters above sea level.
+    /// `point` (both y down), on the sphere `height` meters above sea level.
     /// Within 12 degrees of the pole's edge the cursor turns a dial around the
     /// pole, and a swing over a pole stops on it. The longitude stays unwrapped
     /// around the current center, the latitude is not yet constrained.
@@ -964,7 +963,7 @@ impl VerticalPerspectiveProjection {
         let mut d_lng_dial = 0.0;
         if dial > 0.0 {
             let radius_squared = f64::max(rx * rx + ry * ry, DIAL_MIN_RADIUS_PIXELS * DIAL_MIN_RADIUS_PIXELS);
-            let d_theta = (rx * -pan_delta.y - ry * pan_delta.x) / radius_squared;
+            let d_theta = (rx * pan_delta.y + ry * pan_delta.x) / radius_squared;
             d_lng_dial = (if pole_latitude > 0.0 { 1.0 } else { -1.0 }) * mln_style::math::rad2deg(d_theta);
         }
         LatLng::saturating(
@@ -975,7 +974,7 @@ impl VerticalPerspectiveProjection {
     }
 
     /// The center that puts `location`, on the sphere `height` meters above
-    /// sea level, under `point` (y up) with the bearing held, where a drag
+    /// sea level, under `point` (y down) with the bearing held, where a drag
     /// can hold a location exactly. Elsewhere `None`, and
     /// [`Self::drag_center`] makes the step:
     ///
@@ -1089,8 +1088,8 @@ const TRACKBALL_MIN_COS: f64 = -0.9;
 /// turns it ever farther, and a flick there would send it spinning.
 const FLING_MAX_GAIN: f64 = 2.5;
 
-/// The turn of a drag at `point` (y up) that moves in the unit direction
-/// `direction` (y up), on the sphere `height` meters above sea level,
+/// The turn of a drag at `point` (y down) that moves in the unit direction
+/// `direction` (y down), on the sphere `height` meters above sea level,
 /// measured across one pixel centered on `point`.
 fn turn_at(view: &View, point: &ScreenCoordinate, direction: &ScreenCoordinate, height: f64) -> Option<GlobeTurn> {
     let half = Point::new(direction.x / 2.0, direction.y / 2.0);
@@ -1275,28 +1274,23 @@ fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
 /// rotation does not. The planet turns `anchor_weight` of the way to that
 /// blend, as `zoom_around_point` weighs how much a zoom out holds the anchor.
 fn zoom_turning_the_planet(
-    state: &mut TransformState,
+    view: &View,
     anchor: &ScreenCoordinate,
     zoom_location: &LatLng,
     height: f64,
     factor: f64,
     interpolation_factor_horizon: f64,
     anchor_weight: f64,
-) {
-    let center = state.view().center(WrapMode::Unwrapped);
-    let orientation = camera_orientation(state.view());
+) -> CenterAndBearing {
+    let center = view.center(WrapMode::Unwrapped);
+    let orientation = camera_orientation(view);
     let location = VerticalPerspectiveProjection::surface_vector(zoom_location);
     let center_vector = VerticalPerspectiveProjection::surface_vector(&center);
-    let exact = turned(orientation, location, pan_surface_vector(state.view(), anchor, height));
+    let exact = turned(orientation, location, pan_surface_vector(view, anchor, height));
     let heuristic = turned(orientation, slerp_vec3(center_vector, location, factor), center_vector);
     let anchored = exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT));
     let weighed = if anchor_weight < 1.0 { orientation.slerp(anchored, anchor_weight) } else { anchored };
-    let camera = center_and_bearing(weighed, &center);
-    let constrained = UnwrappedLatLng::as_given(state.constrained_center(&camera.center, state.view().zoom()));
-    let zoom =
-        state.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(center.latitude(), constrained.latitude());
-    state.set_lat_lng_zoom(&constrained, zoom);
-    state.set_angle(-mln_style::math::deg2rad(camera.bearing));
+    center_and_bearing(weighed, &center)
 }
 
 impl VerticalPerspectiveProjection {

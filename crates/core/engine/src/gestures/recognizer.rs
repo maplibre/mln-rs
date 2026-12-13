@@ -382,8 +382,7 @@ impl StepEase {
 
     /// Units per millisecond at `now`.
     fn speed(&self, now: f64, duration: f64) -> f64 {
-        let dt = 1.0;
-        (self.value(now + dt, duration) - self.value(now, duration)) / dt
+        self.distance * self.curve().slope(self.progress(now, duration)) / duration
     }
 }
 

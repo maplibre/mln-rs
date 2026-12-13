@@ -61,6 +61,16 @@ impl UnitBezier {
         (3.0 * self.ax * t + 2.0 * self.bx) * t + self.cx
     }
 
+    /// Instantaneous rate of change of the eased value per unit progress.
+    /// Sample just inside endpoints where both derivatives can vanish.
+    #[must_use]
+    pub fn slope(&self, x: f64) -> f64 {
+        let t = self.solve_curve_x(x, 1e-6).clamp(1e-6, 1.0 - 1e-6);
+        let dx = self.sample_curve_derivative_x(t);
+        let dy = (3.0 * self.ay * t + 2.0 * self.by) * t + self.cy;
+        if dx > 0.0 { dy / dx } else { 0.0 }
+    }
+
     /// Given an x value, find a parametric value it came from.
     #[must_use]
     pub fn solve_curve_x(&self, x: f64, epsilon: f64) -> f64 {

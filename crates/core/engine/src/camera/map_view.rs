@@ -315,26 +315,28 @@ impl MapView {
                 world.name()
             )));
         };
-        let params = ViewParams {
+        let mut params = ViewParams {
             size: self.extent.size,
             frustum_offset: viewport.frustum_offset,
             north_orientation: viewport.north_orientation,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
             camera_projection: viewport.camera_projection,
             projection,
-            padding: camera.padding,
-            x,
-            y,
-            center_altitude: camera.center_altitude,
-            scale,
-            angle: -mln_style::math::deg2rad(camera.bearing),
-            pitch: mln_style::math::deg2rad(camera.pitch),
-            roll: mln_style::math::deg2rad(camera.roll),
-            fov: mln_style::math::deg2rad(camera.fov),
+            pose: crate::camera::view::Pose {
+                padding: camera.padding,
+                focus: mln_style::geometry::Point::new(0.0, 0.0),
+                center_altitude: camera.center_altitude,
+                scale,
+                bearing: mln_style::math::deg2rad(camera.bearing),
+                pitch: mln_style::math::deg2rad(camera.pitch),
+                roll: mln_style::math::deg2rad(camera.roll),
+                fov: mln_style::math::deg2rad(camera.fov),
+            },
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
             min_content_elevation: 0.0,
         };
+        params.set_position(scale, x, y);
         Ok(TransformState::from_parts(params, &CameraLimits::widest()))
     }
 
