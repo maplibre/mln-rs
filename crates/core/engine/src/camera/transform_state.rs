@@ -12,7 +12,7 @@ use crate::camera::camera_limits::CameraLimits;
 use crate::camera::camera_pose::CameraPose;
 use crate::camera::camera_projection::CameraProjection;
 use crate::camera::constraints::{
-    MAX_ELASTIC_GLOBE_LAT, MAX_ELASTIC_MERCATOR_LAT, flat_pan_axes, focus_pixels, min_scale_for_mode,
+    MAX_ELASTIC_GLOBE_LAT, MAX_ELASTIC_MERCATOR_LAT, clamp_pan_pixels, focus_pixels, min_scale_for_mode,
     min_zoom_for_screen_bounds, screen_inset_ranges, zoom_axis,
 };
 use crate::camera::ground::GroundHit;
@@ -189,7 +189,7 @@ impl TransformState {
         let DVec3 { x: dx, y: dy, z: dz } = camera.forward();
 
         let (new_roll, mut new_pitch, new_angle) = camera.orientation_angles();
-        let mut new_bearing = -new_angle;
+        let new_bearing = -new_angle;
         new_pitch = mln_style::math::clamp_f64(new_pitch, self.limits.min_pitch, self.limits.max_pitch.max());
 
         // The zoom from the camera's altitude, and how far along its line of
@@ -214,17 +214,6 @@ impl TransformState {
         self.set_lat_lng_zoom(&UnwrappedLatLng::as_given(center), zoom);
 
         let landed_center = self.view.center(WrapMode::Unwrapped);
-        let landed_zoom = self.view.zoom();
-        let globe = self.view.is_globe();
-        new_pitch = mln_style::math::clamp_f64(
-            new_pitch,
-            self.limits.min_pitch,
-            self.max_pitch_at(landed_zoom, landed_center.latitude(), globe),
-        );
-        if let Some(locked) = self.locked_bearing_rad_at(landed_zoom, landed_center.latitude(), globe) {
-            new_bearing = locked;
-        }
-
         // The meters of the center, where the limits put it.
         let world_z = position.z + dz * travel;
         let alt_m = world_z * self.view.world().height_meters_per_world_unit(&landed_center);
@@ -232,6 +221,7 @@ impl TransformState {
         self.set_bearing_rad(new_bearing);
         self.set_pitch(new_pitch);
         self.set_roll(new_roll);
+        self.clamp_orientation_now(true, true);
     }
 
     /// `position` with its altitude clamped to the zoom range, or `None` for
@@ -614,17 +604,7 @@ impl TransformState {
         if !(u.is_finite() && v.is_finite()) {
             return;
         }
-        let (cu, cv) = if matches!(mode, ConstrainMode::None | ConstrainMode::Screen) {
-            (u, v)
-        } else if self.view.is_globe() {
-            let max_lat = VerticalPerspectiveProjection::max_latitude(&self.view, scale_zoom(scale));
-            let max_v = focus_pixels(&self.view, &LatLng::saturating(max_lat, 0.0, WrapMode::Unwrapped), scale)
-                .map_or(f64::INFINITY, |(_, v)| v.abs());
-            (u, mln_style::math::clamp_f64(v, -max_v, max_v))
-        } else {
-            let (u_axis, v_axis) = flat_pan_axes(&self.view, &self.limits, self.center_world_box, scale, false);
-            (u_axis.map_or(u, |a| a.clamp_resting(u)), v_axis.map_or(v, |a| a.clamp_resting(v)))
-        };
+        let (cu, cv) = clamp_pan_pixels(&self.view, &self.limits, self.center_world_box, scale, u, v, false);
         let next = Point::new(cu / ws, cv / ws);
         if next.x.is_finite() && next.y.is_finite() {
             self.update(|p| {
@@ -861,31 +841,15 @@ impl TransformState {
         let (mut u, mut v) = focus_pixels(&self.view, &constrained, scale)?;
 
         if !elastic.pan {
-            let mode = self.constrain_mode();
-            if mode == ConstrainMode::Screen
-                && let Some(bounds) = &self.limits.bounds
-                && !self.relaxes_screen_bounds(elastic)
-            {
-                let ((u_min, u_max), (v_min, v_max)) =
-                    screen_inset_ranges(&self.view, self.center_world_box, bounds, scale);
-                u = mln_style::math::clamp_f64(u, u_min, u_max);
-                v = mln_style::math::clamp_f64(v, v_min, v_max);
-            } else if globe {
-                if !matches!(mode, ConstrainMode::None | ConstrainMode::Screen) {
-                    let max_lat = VerticalPerspectiveProjection::max_latitude(&self.view, clamped_zoom);
-                    let max_v = focus_pixels(&self.view, &LatLng::saturating(max_lat, 0.0, WrapMode::Unwrapped), scale)
-                        .map_or(f64::INFINITY, |(_, mv)| mv.abs());
-                    v = mln_style::math::clamp_f64(v, -max_v, max_v);
-                }
-            } else if !matches!(mode, ConstrainMode::None | ConstrainMode::Screen) {
-                let (u_axis, v_axis) = flat_pan_axes(&self.view, &self.limits, self.center_world_box, scale, false);
-                if let Some(a) = u_axis {
-                    u = a.clamp_resting(u);
-                }
-                if let Some(a) = v_axis {
-                    v = a.clamp_resting(v);
-                }
-            }
+            (u, v) = clamp_pan_pixels(
+                &self.view,
+                &self.limits,
+                self.center_world_box,
+                scale,
+                u,
+                v,
+                !self.relaxes_screen_bounds(elastic),
+            );
         } else if !world.is_mercator() {
             let valid = world.valid_world_box();
             if !world.wraps() {
@@ -1002,22 +966,8 @@ impl TransformState {
         let raw_pitch = across.atan2(up);
         let before = view.params().clone();
         self.set_lat_lng_zoom(&center, zoom);
-        let landed = self.view.center(WrapMode::Unwrapped);
-        let landed_zoom = self.view.zoom();
-        let globe = self.view.is_globe();
-        let pitch = mln_style::math::clamp_f64(
-            raw_pitch,
-            self.limits.min_pitch,
-            self.max_pitch_at(landed_zoom, landed.latitude(), globe),
-        );
-        self.set_pitch(pitch);
-        if let Some(locked) = self.locked_bearing_rad_at(landed_zoom, landed.latitude(), globe)
-            && mln_style::math::wrap(self.view.bearing_rad() - locked, -std::f64::consts::PI, std::f64::consts::PI)
-                .abs()
-                > 1e-6
-        {
-            self.set_bearing_rad(locked);
-        }
+        self.set_pitch(raw_pitch);
+        self.clamp_orientation_now(true, true);
         *self.view.params() != before
     }
 

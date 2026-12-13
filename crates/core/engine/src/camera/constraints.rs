@@ -759,6 +759,40 @@ impl ReleaseSprings {
     }
 }
 
+/// Clamps world-pixel focus `(u, v)` at `scale` to the constrain mode's hard
+/// resting bounds (Mercator / registered world edges, globe pole latitude, or
+/// screen-inset bounds when `apply_screen_bounds` is true).
+#[must_use]
+pub(crate) fn clamp_pan_pixels(
+    view: &View,
+    limits: &CameraLimits,
+    center_world_box: WorldBox,
+    scale: f64,
+    u: f64,
+    v: f64,
+    apply_screen_bounds: bool,
+) -> (f64, f64) {
+    let mode = limits.constrain_mode;
+    if mode == ConstrainMode::Screen {
+        if apply_screen_bounds && let Some(bounds) = &limits.bounds {
+            let ((u_min, u_max), (v_min, v_max)) = screen_inset_ranges(view, center_world_box, bounds, scale);
+            return (mln_style::math::clamp_f64(u, u_min, u_max), mln_style::math::clamp_f64(v, v_min, v_max));
+        }
+        return (u, v);
+    }
+    if mode == ConstrainMode::None {
+        return (u, v);
+    }
+    if view.is_globe() {
+        let max_lat = VerticalPerspectiveProjection::max_latitude(view, scale_zoom(scale));
+        let max_v = focus_pixels(view, &LatLng::saturating(max_lat, 0.0, WrapMode::Unwrapped), scale)
+            .map_or(f64::INFINITY, |(_, mv)| mv.abs());
+        return (u, mln_style::math::clamp_f64(v, -max_v, max_v));
+    }
+    let (u_axis, v_axis) = flat_pan_axes(view, limits, center_world_box, scale, false);
+    (u_axis.map_or(u, |a| a.clamp_resting(u)), v_axis.map_or(v, |a| a.clamp_resting(v)))
+}
+
 // MARK: - Shared periodic target grid (snaps, detents, notches)
 
 /// A 1D periodic target grid at `offset + k * spacing`, optionally wrapped
@@ -804,15 +838,17 @@ impl PeriodicGrid {
     }
 
     /// Shortest signed displacement from `value` to the nearest target on the
-    /// grid.
+    /// grid, using [`Self::circular_layout`] when circular so snaps, detents,
+    /// and notches share one target set.
     #[must_use]
     pub(crate) fn nearest_delta(&self, value: f64) -> f64 {
         match self.period {
             Some(period) => {
-                let turn = value - self.offset - period * ((value - self.offset) / period).floor();
-                let below = (turn / self.spacing).floor() * self.spacing;
-                let above = f64::min(below + self.spacing, period);
-                if turn - below <= above - turn { below - turn } else { above - turn }
+                let (spacing, n, _) = self.circular_layout();
+                let rel = value - self.offset;
+                let turn = rel - period * (rel / period).floor();
+                let target = Self::circular_target(turn, spacing, period, n).map_or(period, |idx| idx * spacing);
+                target - turn
             }
             None => self.offset + ((value - self.offset) / self.spacing).round() * self.spacing - value,
         }
@@ -840,29 +876,38 @@ impl PeriodicGrid {
         Self::signed_delta(circular, a, b).abs()
     }
 
-    /// Target step indices lying inside `[low, high]`, capped at `max_steps`.
-    #[must_use]
-    pub(crate) fn steps_in_range(&self, low: f64, high: f64, max_steps: i64) -> Vec<i64> {
-        let between = |low: f64, high: f64, min: f64, max: f64| {
-            let first = ((low - self.offset) / self.spacing).ceil().max(min) as i64;
-            let end = ((high - self.offset) / self.spacing).floor().min(max) as i64;
-            first..=end.min(first.saturating_add(max_steps - 1))
+    /// Calls `visit` for each target step index lying inside `[low, high]`,
+    /// stopping after `max_steps` total indices across all turns (zero heap
+    /// allocation, using [`Self::circular_layout`] for circular grids).
+    pub(crate) fn for_each_step_in_range(&self, low: f64, high: f64, max_steps: usize, mut visit: impl FnMut(i64)) {
+        let mut emitted = 0usize;
+        let mut emit_between = |lo: f64, hi: f64, min: f64, max: f64, spacing: f64| -> bool {
+            if emitted >= max_steps {
+                return true;
+            }
+            let remaining = (max_steps - emitted) as i64;
+            let first = ((lo - self.offset) / spacing).ceil().max(min) as i64;
+            let end = ((hi - self.offset) / spacing).floor().min(max) as i64;
+            for step in first..=end.min(first.saturating_add(remaining - 1)) {
+                visit(step);
+                emitted += 1;
+            }
+            emitted >= max_steps
         };
         let Some(period) = self.period else {
-            return between(low, high, f64::MIN, f64::MAX).collect();
+            emit_between(low, high, f64::MIN, f64::MAX, self.spacing);
+            return;
         };
-        let last = ((period / self.spacing).ceil() - 1.0).max(0.0);
+        let (spacing, n, _) = self.circular_layout();
+        let last = (n - 1.0).max(0.0);
         let first_turn = ((low - self.offset) / period).floor() as i64;
         let last_turn = ((high - self.offset) / period).floor() as i64;
-        let mut steps = Vec::new();
         for turn in first_turn..=last_turn {
             let shift = period * turn as f64;
-            steps.extend(between(low - shift, high - shift, 0.0, last));
-            if steps.len() >= max_steps as usize {
+            if emit_between(low - shift, high - shift, 0.0, last, spacing) {
                 break;
             }
         }
-        steps
     }
 }
 
@@ -907,14 +952,27 @@ mod tests {
 
     #[test]
     fn periodic_grid_agrees_across_linear_and_circular_seams() {
+        let collect = |grid: PeriodicGrid, lo: f64, hi: f64, cap: usize| {
+            let mut out = Vec::new();
+            grid.for_each_step_in_range(lo, hi, cap, |s| out.push(s));
+            out
+        };
         let linear = PeriodicGrid::new(1.0, 0.0, false).unwrap();
         assert_abs_diff_eq!(linear.nearest_delta(2.3), -0.3, epsilon = 1e-12);
-        assert_eq!(linear.steps_in_range(-0.2, 2.1, 16), vec![0, 1, 2]);
+        assert_eq!(collect(linear, -0.2, 2.1, 16), vec![0, 1, 2]);
 
         let circular = PeriodicGrid::new(200.0, 0.0, true).unwrap();
         assert_abs_diff_eq!(circular.nearest_delta(350.0), 10.0, epsilon = 1e-12);
         assert_abs_diff_eq!(circular.nearest_delta(195.0), 5.0, epsilon = 1e-12);
         assert_abs_diff_eq!(circular.value_at(1), 200.0, epsilon = 1e-12);
-        assert_eq!(circular.steps_in_range(-10.0, 210.0, 16), vec![0, 1]);
+        assert_eq!(collect(circular, -10.0, 210.0, 16), vec![0, 1]);
+
+        // Near-divisor spacing deduplicates the seam target consistently
+        // across layout, nearest_delta, and step iteration.
+        let near = PeriodicGrid::new(119.999_999_99, 0.0, true).unwrap();
+        assert_eq!(near.circular_layout().1, 3.0);
+        assert_eq!(collect(near, -1.0, 361.0, 16), vec![0, 1, 2, 0]);
+        // Cap applies across turns, not per turn.
+        assert_eq!(collect(near, -1.0, 361.0, 2), vec![0, 1]);
     }
 }

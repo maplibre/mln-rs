@@ -10,7 +10,7 @@ use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
 use super::gesture::GestureSerial;
-use super::motion::{AnchorHold, LimitSettle, PlacePolicy, Track, TrackKind};
+use super::motion::{AnchorHold, PlacePolicy, Track, TrackKind};
 use super::{BEARING, CENTER, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM, nanos_from_secs};
 use crate::camera::constraints::{
     AxisDomain, AxisSpringPlan, BEARING_EPS, PanSpace, PanSpringPlan, PeriodicGrid, ReleaseSprings, bearing_lock_axis,
@@ -658,6 +658,7 @@ impl Transform {
                     }
                 }
                 self.keep_clear_of_ground();
+                self.sync_projection();
             }
             self.end_gesture_momentum(gesture);
             let rests = self.come_to_rest();
@@ -696,15 +697,10 @@ impl Transform {
                 group,
                 fields,
                 coupled_fields: fields,
-                implicit_zoom_fields: 0,
                 moving_fields,
-                settle: LimitSettle::None,
                 source: CameraChangeSource::Momentum,
                 start,
-                duration: Duration::ZERO,
                 last_elapsed: Duration::ZERO,
-                easing: None,
-                anchor: None,
                 kind,
                 finished: false,
             });
@@ -1020,14 +1016,18 @@ impl Transform {
         let step = ScreenCoordinate::new(offset.x / steps, offset.y / steps);
         let bounded = self.state.limits().bounds.is_some();
 
-        // Fast O(1) path on flat Mercator at sea level (not Screen constrain
-        // mode): the ground displacement per fixed `step` around view_center
-        // is translation-invariant, avoiding up to 100 View rebuilds per frame.
+        // Fast O(1) path on unbounded flat Mercator at sea level (not Screen
+        // or WidthAndHeight constrain modes, and without geographic bounds
+        // where accumulated displacement across ±180° would wrap before
+        // clamping): the ground displacement per fixed `step` around
+        // `view_center` is translation-invariant, avoiding up to 100 View
+        // rebuilds per frame.
         if !self.globe_on_screen()
+            && !bounded
             && self.view().world().is_mercator()
             && !self.view().params().camera_projection.is_oblique()
             && self.view().center_altitude() == 0.0
-            && self.state.constrain_mode() != ConstrainMode::Screen
+            && !matches!(self.state.constrain_mode(), ConstrainMode::Screen | ConstrainMode::WidthAndHeight)
         {
             let view_center = self.state.view().padding().center_in(self.state.view().size());
             let point = ScreenCoordinate::new(view_center.x - step.x, view_center.y - step.y);
@@ -1051,10 +1051,11 @@ impl Transform {
                     let (u_eps, v_eps) = space.eps();
                     let first_crossing = |p0: f64, dp: f64, vel: f64, vel_eps: f64, axis: Option<AxisDomain>| {
                         let a = axis?;
-                        if dp < -1e-12 && vel < -vel_eps {
+                        let damped = vel * a.resistance;
+                        if dp < -1e-12 && damped < -vel_eps && a.d_low > a.eps.over.max(1e-6) {
                             let k = (a.rest_min - p0) / dp;
                             (k < steps).then(|| k.max(0.0).floor() + 1.0)
-                        } else if dp > 1e-12 && vel > vel_eps {
+                        } else if dp > 1e-12 && damped > vel_eps && a.d_high > a.eps.over.max(1e-6) {
                             let k = (a.rest_max - p0) / dp;
                             (k < steps).then(|| k.max(0.0).floor() + 1.0)
                         } else {
@@ -1071,14 +1072,31 @@ impl Transform {
                     }
                 }
                 let unwrapped = space.unproject(&self.state, u0 + du * take, v0 + dv * take);
-                let target = if bounded { unwrapped } else { self.view().world().wrap(unwrapped) };
+                let target = self.view().world().wrap(unwrapped);
                 self.set_physics_lat_lng_zoom(
                     target,
                     self.view().zoom(),
                     ElasticAxes { zoom: elastic_zoom, pan: false },
                 );
-                if elastic_pan && let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
-                    return PanStep::Bounced(plan);
+                if elastic_pan {
+                    if let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
+                        return PanStep::Bounced(plan);
+                    }
+                    // If the wall hit declined to bounce (e.g. damped speed
+                    // below threshold or zero elastic room), complete the
+                    // remaining steps so orthogonal wall-slide is never lost.
+                    if take < steps {
+                        let full = space.unproject(&self.state, u0 + du * steps, v0 + dv * steps);
+                        let target = self.view().world().wrap(full);
+                        self.set_physics_lat_lng_zoom(
+                            target,
+                            self.view().zoom(),
+                            ElasticAxes { zoom: elastic_zoom, pan: false },
+                        );
+                        if let Some(plan) = self.pan_wall_spring(&full, velocity) {
+                            return PanStep::Bounced(plan);
+                        }
+                    }
                 }
                 return if self.view().center(WrapMode::Unwrapped) == before {
                     PanStep::Stopped

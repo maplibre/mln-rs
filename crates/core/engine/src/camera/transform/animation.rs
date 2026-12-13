@@ -614,10 +614,9 @@ impl Transform {
             }
         }
 
-        // Zero-duration jumps skip path interpolation and
-        // Transition allocation unless other transitions are also running over
-        // terrain (which shares multi-transition altitude pacing and gesture
-        // altitude-hold rules).
+        // Zero-duration jumps skip path interpolation and track allocation
+        // unless other tracks are also running over terrain (which shares
+        // multi-track altitude pacing and gesture altitude-hold rules).
         let normalized_zoom = TransformState::apparent_zoom_for(zoom, lat_lng_end.latitude(), globe);
         if travel == Travel::Ease && duration == Duration::ZERO && (self.tracks.is_empty() || self.terrain.is_none()) {
             let (target_center, target_zoom) = if globe && moves_around_anchor {

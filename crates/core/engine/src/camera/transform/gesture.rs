@@ -165,8 +165,10 @@ impl Transform {
         self.gesture_phase_before(delta.phase);
         self.gesture.change(ease);
         let before_delta = self.state.view().params().clone();
-        if let Some(offset) = delta.offset {
-            let _ = self.move_by_now(super::Command { id, source, parts: pan }, &offset, delta.anchor, &parts);
+        if let Some(offset) = delta.offset
+            && self.move_by_now(super::Command { id, source, parts: pan }, &offset, delta.anchor, &parts).is_err()
+        {
+            self.end_unstarted(id, &parts, TransitionOutcome::Cancelled);
         }
         if eases {
             let elastic_step =

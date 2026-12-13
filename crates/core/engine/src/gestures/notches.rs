@@ -9,7 +9,7 @@ use crate::gestures::options::{Axis, GestureOptions, Notch};
 
 /// The most notches of one [`Notch`] that a single sample checks: a move
 /// that crosses more reports one event all the same.
-const MAX_CROSSED: i64 = 64;
+const MAX_CROSSED: usize = 64;
 /// Feedback comes at most this often on an axis, in milliseconds; a notch
 /// reached sooner still disarms, so it can't replay later.
 const MIN_INTERVAL_MS: f64 = 50.0;
@@ -61,7 +61,7 @@ impl NotchWatch {
             let Some(value) = axis.value(camera) else { continue };
             let (capture, _) = axis.capture_and_rearm();
             state.last = Some(value);
-            state.disarmed = reached(axis, &options.axis(axis).notches, value, 0.0, capture).collect();
+            for_each_reached(axis, &options.axis(axis).notches, value, 0.0, capture, |key| state.disarmed.push(key));
         }
         watch
     }
@@ -107,7 +107,7 @@ impl NotchWatch {
                 // a notch it rests on when the gesture takes it up is silent,
                 // as one a gesture starts at is.
                 state.disarmed.clear();
-                state.disarmed.extend(reached(axis, notches, to, 0.0, capture));
+                for_each_reached(axis, notches, to, 0.0, capture, |key| state.disarmed.push(key));
                 continue;
             }
             let travel = PeriodicGrid::signed_delta(axis.circular(), from, to);
@@ -115,13 +115,12 @@ impl NotchWatch {
                 continue;
             }
             let mut first = None;
-            for key in reached(axis, notches, from, travel, capture) {
-                if state.disarmed.contains(&key) {
-                    continue;
+            for_each_reached(axis, notches, from, travel, capture, |key| {
+                if !state.disarmed.contains(&key) {
+                    state.disarmed.push(key);
+                    first.get_or_insert(key);
                 }
-                state.disarmed.push(key);
-                first.get_or_insert(key);
-            }
+            });
             state.disarmed.retain(|&key| {
                 notches
                     .get(key.0)
@@ -141,16 +140,16 @@ impl NotchWatch {
     }
 }
 
-/// The notches that a move from `from` by `travel` reaches, within `capture`
-/// of its path, in the order of the axis's list.
-fn reached(axis: Axis, notches: &[Notch], from: f64, travel: f64, capture: f64) -> impl Iterator<Item = Key> {
+/// Visits the notches that a move from `from` by `travel` reaches, within
+/// `capture` of its path, in the order of the axis's list (zero heap
+/// allocation).
+fn for_each_reached(axis: Axis, notches: &[Notch], from: f64, travel: f64, capture: f64, mut visit: impl FnMut(Key)) {
     let (low, high) = (from + travel.min(0.0) - capture, from + travel.max(0.0) + capture);
-    notches.iter().enumerate().flat_map(move |(index, notch)| {
-        PeriodicGrid::new(notch.spacing, notch.offset, axis.circular())
-            .map_or_else(Vec::new, |grid| grid.steps_in_range(low, high, MAX_CROSSED))
-            .into_iter()
-            .map(move |step| (index, step))
-    })
+    for (index, notch) in notches.iter().enumerate() {
+        if let Some(grid) = PeriodicGrid::new(notch.spacing, notch.offset, axis.circular()) {
+            grid.for_each_step_in_range(low, high, MAX_CROSSED, |step| visit((index, step)));
+        }
+    }
 }
 
 #[cfg(test)]

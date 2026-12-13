@@ -126,6 +126,7 @@ impl Transform {
             if clamped {
                 self.go_to_sea_level();
             }
+            self.sync_projection();
         }
     }
 
@@ -198,6 +199,7 @@ impl Transform {
         }
         if self.view().params().pose != before.pose {
             self.globe_drag_hold = None;
+            self.sync_projection();
         }
         *self.view().params() != before
     }
@@ -336,6 +338,7 @@ impl Transform {
         }
         self.stand_on_ground();
         self.globe_drag_hold = None;
+        self.sync_projection();
         true
     }
 

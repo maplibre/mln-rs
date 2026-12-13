@@ -1,9 +1,9 @@
 //! The map's camera: the commands, animations, gestures and momentum that
 //! move it within its limits.
 //!
-//! Each command is a transition whose frame function takes the state and
-//! returns the camera at the command's progress, which `apply_transitions`
-//! composes with the other commands' cameras. The transform calls no
+//! Every animated motion — eases, flights, globe turns, velocity glides,
+//! elastic springs and target snaps — runs as a `Track` in `motion` and
+//! `physics`, coordinated by `CommandLedger`. The transform calls no
 //! observer: it queues what happens as `TransformEvent`s, which its owner
 //! drains once the call returns, so no callback runs while the transform
 //! changes. Over terrain, the rules of `terrain` stand the camera on the
@@ -343,11 +343,13 @@ impl Transform {
             // must change too, which `set_lat_lng_zoom` does.
             let zoom = crate::camera::scale_zoom(scale);
             self.state.set_lat_lng_zoom(&center, zoom);
+            self.sync_projection();
             self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
 
             return Ok(());
         }
         self.state.constrain_position(scale);
+        self.sync_projection();
 
         self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
         Ok(())
@@ -689,6 +691,7 @@ impl Transform {
     pub(crate) fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         self.state.set_limits(limits)?;
         self.cancel_elastic_transitions();
+        self.sync_projection();
         self.sync_bearing_lock();
         Ok(())
     }
@@ -909,6 +912,7 @@ impl Transform {
         self.globe_drag_hold = None;
         self.state.set_north_orientation(orientation);
         self.state.constrain_position(self.state.view().scale());
+        self.sync_projection();
     }
 
     /// Sets whether the center stands on the terrain. The map hands the
@@ -1052,6 +1056,7 @@ impl Transform {
         self.cancel_transitions();
         if self.state.set_free_camera_options(options) {
             self.begin_placement();
+            self.sync_projection();
         }
         self.sync_bearing_lock();
     }

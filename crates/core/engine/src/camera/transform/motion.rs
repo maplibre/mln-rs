@@ -192,8 +192,20 @@ pub(super) struct AnchorHold {
     pub(super) height: f64,
 }
 
+/// Path-only payload for time-eased commands (`ease_to`, `fly_to`, globe turns).
+pub(super) struct PathTrack {
+    pub(super) path: Path,
+    pub(super) duration: Duration,
+    pub(super) easing: Option<UnitBezier>,
+    pub(super) anchor: Option<AnchorHold>,
+    /// Fields claimed implicitly because a zoom change clamped orientation or
+    /// dipped pitch along a flight arc.
+    pub(super) implicit_zoom_fields: u16,
+    pub(super) settle: LimitSettle,
+}
+
 pub(super) enum TrackKind {
-    Path(Box<Path>),
+    Path(Box<PathTrack>),
     PanGlide { glide: GlidePlan, applied: f64, total: ScreenCoordinate, turn: Option<GlideTurn> },
     PanSpring { plan: PanSpringPlan, start: Duration },
     Scalar(ScalarTrack),
@@ -206,26 +218,36 @@ pub(super) struct Track {
     pub(super) fields: u16,
     /// Replacing any coupled bit relinquishes the whole coupled group.
     pub(super) coupled_fields: u16,
-    /// Fields claimed implicitly because a zoom change clamped orientation or
-    /// dipped pitch along a flight arc.
-    pub(super) implicit_zoom_fields: u16,
     /// Properties classified as moving (intersected with `fields` for
     /// `is_camera_moving`).
     pub(super) moving_fields: u16,
-    pub(super) settle: LimitSettle,
     pub(super) source: CameraChangeSource,
     pub(super) start: Instant,
-    pub(super) duration: Duration,
+    /// Elapsed time of the latest frame that advanced this track, used to
+    /// report leftover glide velocity on early stop.
     pub(super) last_elapsed: Duration,
-    pub(super) easing: Option<UnitBezier>,
-    pub(super) anchor: Option<AnchorHold>,
     pub(super) kind: TrackKind,
+    /// Set once a physics track lands or stops, so active-spring queries in
+    /// the remainder of the same frame stop treating it as elastic before the
+    /// frame reaps finished tracks.
     pub(super) finished: bool,
 }
 
 impl Track {
+    fn as_path(&self) -> Option<&PathTrack> {
+        if let TrackKind::Path(p) = &self.kind { Some(p) } else { None }
+    }
+
+    fn as_path_mut(&mut self) -> Option<&mut PathTrack> {
+        if let TrackKind::Path(p) = &mut self.kind { Some(p) } else { None }
+    }
+
+    pub(super) fn settle(&self) -> LimitSettle {
+        self.as_path().map_or(LimitSettle::None, |p| p.settle)
+    }
+
     pub(super) fn is_path(&self) -> bool {
-        matches!(self.kind, TrackKind::Path(_))
+        self.as_path().is_some()
     }
 
     pub(super) fn is_command(&self) -> bool {
@@ -233,18 +255,20 @@ impl Track {
     }
 
     pub(super) fn is_pan_spring(&self) -> bool {
-        matches!(self.kind, TrackKind::PanSpring { .. })
+        !self.finished && matches!(self.kind, TrackKind::PanSpring { .. })
     }
 
     pub(super) fn is_scalar_spring(&self, axis: ScalarAxis) -> bool {
-        matches!(self.kind, TrackKind::Scalar(ScalarTrack { axis: a, phase: ScalarPhase::Spring { .. }, .. }) if a == axis)
+        !self.finished
+            && matches!(self.kind, TrackKind::Scalar(ScalarTrack { axis: a, phase: ScalarPhase::Spring { .. }, .. }) if a == axis)
     }
 
     pub(super) fn is_spring(&self) -> bool {
-        matches!(
-            self.kind,
-            TrackKind::PanSpring { .. } | TrackKind::Scalar(ScalarTrack { phase: ScalarPhase::Spring { .. }, .. })
-        )
+        !self.finished
+            && matches!(
+                self.kind,
+                TrackKind::PanSpring { .. } | TrackKind::Scalar(ScalarTrack { phase: ScalarPhase::Spring { .. }, .. })
+            )
     }
 
     fn is_idle_pending_snap(&self) -> bool {
@@ -252,12 +276,12 @@ impl Track {
     }
 
     pub(super) fn sample_path(&self, state: &TransformState, t: f64) -> Option<Keyframe> {
-        if let TrackKind::Path(path) = &self.kind { Some(path.sample(state, t)) } else { None }
+        self.as_path().map(|p| p.path.sample(state, t))
     }
 
     pub(super) fn end_center(&self, state: &TransformState, frame: &Keyframe, ground: &dyn Elevation) -> LatLng {
         let end = self.sample_path(state, 1.0).unwrap_or(*frame);
-        match self.anchor {
+        match self.as_path().and_then(|p| p.anchor) {
             Some(hold) => {
                 let mut camera = *frame;
                 camera.compose(&end, self.fields);
@@ -281,27 +305,27 @@ impl Track {
     }
 
     fn eased_progress(&self, now: Option<Instant>) -> f64 {
+        let Some(p) = self.as_path() else {
+            return 1.0;
+        };
         let t = match now {
-            Some(now) if !self.duration.is_zero() => mln_style::math::clamp_f64(
-                now.saturating_duration_since(self.start).div_duration_f64(self.duration),
+            Some(now) if !p.duration.is_zero() => mln_style::math::clamp_f64(
+                now.saturating_duration_since(self.start).div_duration_f64(p.duration),
                 0.0,
                 1.0,
             ),
             _ => 1.0,
         };
-        if t == 1.0 { 1.0 } else { self.easing.unwrap_or(DEFAULT_TRANSITION_EASE).solve(t, 0.001) }
+        if t == 1.0 { 1.0 } else { p.easing.unwrap_or(DEFAULT_TRANSITION_EASE).solve(t, 0.001) }
     }
 
     pub(super) fn share(&self, now: Option<Instant>) -> f64 {
         let k = self.eased_progress(now);
-        match &self.kind {
-            TrackKind::Path(path) => path.share(k),
-            _ => k,
-        }
+        self.as_path().map_or(k, |p| p.path.share(k))
     }
 
     pub(super) fn remaining(&self, now: Option<Instant>) -> Duration {
-        self.duration.saturating_sub(self.elapsed(now))
+        self.as_path().map_or(Duration::ZERO, |p| p.duration.saturating_sub(self.elapsed(now)))
     }
 
     pub(super) fn elapsed(&self, now: Option<Instant>) -> Duration {
@@ -310,7 +334,9 @@ impl Track {
 
     fn has_run_out(&self, now: Option<Instant>) -> bool {
         self.finished
-            || (self.is_path() && now.is_none_or(|now| now >= self.start && self.elapsed(Some(now)) >= self.duration))
+            || self
+                .as_path()
+                .is_some_and(|p| now.is_none_or(|now| now >= self.start && self.elapsed(Some(now)) >= p.duration))
     }
 }
 
@@ -551,7 +577,8 @@ impl Transform {
                 && zoom_delta < 0.0
                 && let Ok(now_under) =
                     self.state.view().location_at_pixel(&hold.screen, hold.height, WrapMode::Unwrapped)
-                && let Some(anchor) = &mut self.tracks[index].anchor
+                && let Some(path) = self.tracks[index].as_path_mut()
+                && let Some(anchor) = &mut path.anchor
             {
                 anchor.location = now_under;
             }
@@ -561,7 +588,9 @@ impl Transform {
             let zoom = self.view().zoom();
             self.state.set_position(&before_center, zoom, elastic);
             if let Some(index) = index {
-                self.tracks[index].anchor = None;
+                if let Some(path) = self.tracks[index].as_path_mut() {
+                    path.anchor = None;
+                }
                 self.tracks[index].fields &= !CENTER;
             }
             return;
@@ -602,7 +631,7 @@ impl Transform {
 
     fn active_track_anchor(&self) -> Option<(AnchorHold, Option<usize>)> {
         self.tracks.iter().enumerate().rev().find_map(|(index, track)| {
-            let hold = track.anchor.filter(|_| track.fields & CENTER != 0)?;
+            let hold = track.as_path()?.anchor.filter(|_| track.fields & CENTER != 0)?;
             Some((hold, Some(index)))
         })
     }
@@ -708,6 +737,7 @@ impl Transform {
         }
         self.finish_placement(lands);
         self.come_to_rest();
+        self.sync_projection();
 
         self.report_end(
             cmd.id,
@@ -770,16 +800,18 @@ impl Transform {
             group,
             fields,
             coupled_fields,
-            implicit_zoom_fields,
             moving_fields,
-            settle: track_settle,
             source: cmd.source,
             start,
-            duration,
             last_elapsed: Duration::ZERO,
-            easing: animation.easing,
-            anchor,
-            kind: TrackKind::Path(Box::new(path)),
+            kind: TrackKind::Path(Box::new(PathTrack {
+                path,
+                duration,
+                easing: animation.easing,
+                anchor,
+                implicit_zoom_fields,
+                settle: track_settle,
+            })),
             finished: false,
         });
         self.update_movement_flags();
@@ -794,6 +826,7 @@ impl Transform {
             let track = self.tracks.remove(index);
             let done = self.ledger.finish_track(track.group, TransitionOutcome::Completed, CameraVelocity::default());
             self.update_movement_flags();
+            self.sync_projection();
             if let Some(group) = done {
                 self.finish_groups(vec![group], false, true);
             }
@@ -806,6 +839,7 @@ impl Transform {
     /// and finishes the ones that have run out; `None` finishes all tracks.
     pub(crate) fn update_transitions(&mut self, now: Option<Instant>) {
         if self.tracks.is_empty() {
+            self.sync_projection();
             return;
         }
 
@@ -828,6 +862,9 @@ impl Transform {
         let (completed_groups, _) =
             self.extract_tracks(|t| t.has_run_out(now) || t.fields == 0, TransitionOutcome::Completed, false);
         self.update_movement_flags();
+        // Sync projection before emitting `CameraIsChanging`/`CameraDidChange`
+        // so observers see the projection matching the landed zoom.
+        self.sync_projection();
         if !self.tracks.is_empty() {
             self.emit(TransformEvent::CameraIsChanging);
         }
@@ -852,9 +889,9 @@ impl Transform {
                 camera.compose(&sample, track.fields);
             }
         }
-        let settling_limits = active.iter().any(|t| t.settle == LimitSettle::Limits && !t.has_run_out(now));
+        let settling_limits = active.iter().any(|t| t.settle() == LimitSettle::Limits && !t.has_run_out(now));
         let elastic_step =
-            |field: u16| active.iter().any(|t| t.settle == LimitSettle::Elastic && t.fields & field != 0);
+            |field: u16| active.iter().any(|t| t.settle() == LimitSettle::Elastic && t.fields & field != 0);
         let elastic = ElasticAxes {
             zoom: elastic_step(ZOOM) || self.is_elastic_zoom_active(),
             pan: elastic_step(CENTER) || self.is_elastic_pan_active(),
@@ -866,7 +903,7 @@ impl Transform {
             && active.iter().any(|t| t.source != CameraChangeSource::Command)
             && !active.iter().any(|t| t.source == CameraChangeSource::Command && t.fields & BEARING != 0);
         let settling_bearing =
-            active.iter().any(|t| t.settle != LimitSettle::None && t.fields & BEARING != 0 && !t.has_run_out(now))
+            active.iter().any(|t| t.settle() != LimitSettle::None && t.fields & BEARING != 0 && !t.has_run_out(now))
                 || interactive_bearing_crossing
                 || elastic_bearing;
         let lands = self.ease_altitude(&mut camera, now);
@@ -903,10 +940,11 @@ impl Transform {
 
     pub(super) fn finish_groups(&mut self, groups: Vec<CommandGroup>, interrupted_settle: bool, clamp_elastic: bool) {
         if interrupted_settle
-            && !self.tracks.iter().any(|t| t.settle != LimitSettle::None)
+            && !self.tracks.iter().any(|t| t.settle() != LimitSettle::None)
             && !self.has_elastic_spring()
         {
             self.state.clamp_to_limits();
+            self.sync_projection();
             self.sync_bearing_lock();
         }
         if clamp_elastic && !self.has_elastic_spring() && !self.gesture.is_active() {
@@ -931,8 +969,10 @@ impl Transform {
             if coupled & replaced != 0 {
                 replaced |= coupled;
             }
-            if replaced & ZOOM != 0 {
-                replaced |= active.implicit_zoom_fields;
+            if replaced & ZOOM != 0
+                && let Some(p) = active.as_path()
+            {
+                replaced |= p.implicit_zoom_fields;
             }
             active.fields &= !replaced;
         }
@@ -941,7 +981,7 @@ impl Transform {
         let mut groups = Vec::new();
         for track in removed {
             interrupted |=
-                matches!(track.settle, LimitSettle::Limits | LimitSettle::BearingReturn) || track.is_spring();
+                matches!(track.settle(), LimitSettle::Limits | LimitSettle::BearingReturn) || track.is_spring();
             let outcome = if track.is_idle_pending_snap() && self.ledger.group_live(track.group) > 1 {
                 TransitionOutcome::Completed
             } else {
@@ -965,7 +1005,7 @@ impl Transform {
         let mut interrupted = false;
         let mut groups = Vec::new();
         for track in removed {
-            if matches!(track.settle, LimitSettle::Limits | LimitSettle::BearingReturn)
+            if matches!(track.settle(), LimitSettle::Limits | LimitSettle::BearingReturn)
                 || (clamp_elastic && track.is_spring())
             {
                 interrupted = true;
@@ -1002,12 +1042,12 @@ impl Transform {
 
     #[must_use]
     pub(super) fn is_settling_limits(&self) -> bool {
-        self.tracks.iter().any(|t| t.settle == LimitSettle::Limits)
+        self.tracks.iter().any(|t| t.settle() == LimitSettle::Limits)
     }
 
     #[must_use]
     pub(super) fn has_bearing_return_transition(&self) -> bool {
-        self.tracks.iter().any(|t| t.settle == LimitSettle::BearingReturn)
+        self.tracks.iter().any(|t| t.settle() == LimitSettle::BearingReturn)
     }
 
     #[must_use]
@@ -1052,18 +1092,32 @@ impl Transform {
         })
     }
 
+    /// Stops active elastic springs while leaving concurrent non-spring glides
+    /// and snaps intact; only marks a group `Cancelled` when removing its last
+    /// live track so surviving glides still report `Completed`.
     pub(super) fn cancel_elastic_transitions(&mut self) {
         self.elastic_anchor = None;
-        let before = self.tracks.len();
-        let (groups, _) = self.extract_tracks(Track::is_spring, TransitionOutcome::Cancelled, false);
-        if self.tracks.len() != before {
-            self.update_movement_flags();
-            self.finish_groups(groups, false, false);
+        let removed: Vec<_> = self.tracks.extract_if(.., |t| t.is_spring()).collect();
+        if removed.is_empty() {
+            return;
         }
+        let mut groups = Vec::new();
+        for track in removed {
+            let outcome = if self.ledger.group_live(track.group) <= 1 {
+                TransitionOutcome::Cancelled
+            } else {
+                TransitionOutcome::Completed
+            };
+            if let Some(group) = self.ledger.finish_track(track.group, outcome, CameraVelocity::default()) {
+                groups.push(group);
+            }
+        }
+        self.update_movement_flags();
+        self.finish_groups(groups, false, false);
     }
 
     pub(super) fn cancel_bearing_return(&mut self) {
-        self.stop_tracks(|t| t.settle == LimitSettle::BearingReturn, true);
+        self.stop_tracks(|t| t.settle() == LimitSettle::BearingReturn, true);
     }
 
     pub(crate) fn cancel_transitions(&mut self) {
