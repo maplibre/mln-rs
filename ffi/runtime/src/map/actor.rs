@@ -394,11 +394,10 @@ fn flush_map(core: &mut RuntimeCore, id: MapId, created: Option<Resolver<Applied
         .map
         .take_still_image()
         .and_then(|outcome| Some((outcome.map_err(still_image_error), entry.pending_still.take()?)));
-    // The session demands a frame for the image while it waits, and lets
-    // the demand go once it doesn't.
-    let still_image = entry.map.pending_still_image();
-    let still_changed = entry.published.swap_pending_still_image(still_image) != still_image;
-    if still_changed && let Some(link) = &entry.session {
+    // Starting a still publishes an update. Ending it may not.
+    if still.is_some()
+        && let Some(link) = &entry.session
+    {
         link.queue.post(Worker::still_image_changed);
     }
 

@@ -1,13 +1,12 @@
 //! Shared cross-thread map state, published snapshots, and handle lifecycle.
 
-use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use mln_engine::UpdateReader;
 use mln_engine::camera::{Elevation, FrameClock, LogicalExtent};
 use mln_engine::exec::queue::PostEffect;
 use mln_engine::map::{MapMode, MapSnapshot};
-use mln_engine::{StillImageId, UpdateReader};
 use mln_style::error::Error;
 use mln_style::size::Size;
 use mln_style::time::Instant;
@@ -42,9 +41,6 @@ pub(crate) struct Published {
     /// the demands that ask meanwhile.
     pub(super) sample_queued: AtomicBool,
     pub(super) event_mask: AtomicU64,
-    /// The still image that waits for a frame, as the bits of its
-    /// [`StillImageId`], or 0.
-    pub(super) still_image: AtomicU64,
 }
 
 /// The map's state as of a flush.
@@ -75,19 +71,6 @@ impl Published {
         self.state.lock().as_ref().is_some_and(|state| state.snapshot.transition_in_progress)
     }
 
-    /// The still image that waits for a frame, which the updates that ask
-    /// for it carry, or `None` when none waits.
-    pub(crate) fn pending_still_image(&self) -> Option<StillImageId> {
-        NonZeroU64::new(self.still_image.load(Ordering::SeqCst)).map(StillImageId::new)
-    }
-
-    /// Sets the still image that waits for a frame, and returns the one
-    /// that waited before.
-    pub(super) fn swap_pending_still_image(&self, still_image: Option<StillImageId>) -> Option<StillImageId> {
-        let bits = still_image.map_or(0, |still_image| still_image.get().get());
-        NonZeroU64::new(self.still_image.swap(bits, Ordering::SeqCst)).map(StillImageId::new)
-    }
-
     pub(crate) fn new(event_mask: EventMask) -> Self {
         Published {
             state: Mutex::new(None),
@@ -98,7 +81,6 @@ impl Published {
             sampled: AtomicU64::new(0),
             sample_queued: AtomicBool::new(false),
             event_mask: AtomicU64::new(event_mask.bits()),
-            still_image: AtomicU64::new(0),
         }
     }
 }

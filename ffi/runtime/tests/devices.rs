@@ -115,10 +115,27 @@ fn lose_device(device: &Device) {
 #[cfg(feature = "webgpu")]
 #[test]
 fn device_loss_ends_a_still_even_after_the_last_texture_is_discarded() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
     let Some((device, textures)) = webgpu_ring(1) else { return };
     let runtime = runtime();
     let map = solid_map(&runtime, MapMode::Static, "#ff0000");
-    let driven = driven_ring(&map, &device, &textures);
+
+    let gate = Arc::new(Barrier::new(2));
+    let armed = Arc::new(AtomicBool::new(false));
+    let pause = Arc::clone(&gate);
+    let active = Arc::clone(&armed);
+    let options = AttachOptions {
+        driver_work_wake: Some(Arc::new(move || {
+            if active.swap(false, Ordering::SeqCst) {
+                pause.wait();
+                pause.wait();
+            }
+        })),
+        ..Default::default()
+    };
+    let driven = driven_ring(&map, &device, &textures, options);
     let (reply, first) = driven.reply();
     map.request_still_image(reply).unwrap();
     driven.serviced(first).unwrap();
@@ -129,10 +146,15 @@ fn device_loss_ends_a_still_even_after_the_last_texture_is_discarded() {
     driven.settle(&map);
     assert!(map.drain_frame_results().unwrap().is_empty());
     let (reply, still) = driven.reply();
+    // Service the update as soon as the map wakes the driver, before the
+    // requesting command can return and flush the map's snapshot.
+    armed.store(true, Ordering::SeqCst);
     map.request_still_image(reply).unwrap();
-    wait(|r| map.camera(r));
+    gate.wait();
     lose_device(&device);
     held.discard();
+    driven.service().unwrap();
+    gate.wait();
     assert_eq!(ErrorKind::Failed, driven.serviced(still).unwrap_err().kind);
     let results = map.drain_frame_results().unwrap();
     let failed: Vec<_> = results.iter().map(|frame| (frame.origin, frame.disposition)).collect();
@@ -152,7 +174,7 @@ fn a_parked_demand_cannot_block_detach_after_device_loss() {
     let Some((device, textures)) = webgpu_ring(1) else { return };
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let driven = driven_ring(&map, &device, &textures);
+    let driven = driven_ring(&map, &device, &textures, AttachOptions::default());
     map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
     assert_eq!(driven.take_one(&map).disposition, FrameDisposition::Rendered);
     let held = map.acquire_frame().unwrap().unwrap();
@@ -1329,10 +1351,14 @@ fn webgpu_target(device: &Device, textures: &[wgpu::Texture]) -> RenderTarget {
 }
 
 #[cfg(feature = "webgpu")]
-fn driven_ring(map: &Map, device: &Device, textures: &[wgpu::Texture]) -> crate::driver::Driven {
+fn driven_ring(
+    map: &Map,
+    device: &Device,
+    textures: &[wgpu::Texture],
+    options: AttachOptions,
+) -> crate::driver::Driven {
     let target = webgpu_target(device, textures);
-    let (attached, driven) =
-        crate::driver::start_attach(map, target, AttachOptions::default(), crate::support::Count::default());
+    let (attached, driven) = crate::driver::start_attach(map, target, options, crate::support::Count::default());
     driven.serviced(attached).unwrap();
     driven
 }

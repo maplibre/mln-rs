@@ -393,40 +393,39 @@ impl Worker {
     // MARK: - Failure and lifecycle
 
     /// Logs device loss and fails the attached session.
-    pub(super) fn log_and_fail_device_lost(&mut self, error: Error, turn: &mut Outbox) {
-        let pending = self.sync_still(self.pending_still_image(), turn);
-        if let Some(request) = pending {
-            self.begin_still(request);
-        }
-        if !self.fail(error.clone(), turn) {
-            return;
-        }
-        tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
-        if pending.is_some() {
-            self.forward(vec![RendererEvent::ResourceError(error)]);
+    pub(super) fn log_and_fail_device_lost(&mut self, error: &Error, turn: &mut Outbox) {
+        if self.fail(error.clone(), turn) {
+            tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
         }
     }
 
     /// Fails the attached session with `error`, ending the demands on their
     /// way, and lets go of its renderer and target.
     fn fail(&mut self, error: Error, turn: &mut Outbox) -> bool {
-        let failed = {
+        let pending = {
             let mut state = self.shared.state.lock();
-            let attached = self.session.is_some() && state.lifecycle == RenderSessionState::Attached;
-            if attached {
-                state.lifecycle = RenderSessionState::Failed;
-                state.failure = Some(error);
+            if self.session.is_none() || state.lifecycle != RenderSessionState::Attached {
+                drop(state);
+                self.finish_rendering(FrameDisposition::TargetNotReady, turn);
+                return false;
             }
-            attached
+            state.lifecycle = RenderSessionState::Failed;
+            state.failure = Some(error.clone());
+            // Snapshot the request at the transition, before exposing Failed.
+            self.pending_still_image()
         };
-        let disposition = if failed { FrameDisposition::Failed } else { FrameDisposition::TargetNotReady };
-        self.finish_rendering(disposition, turn);
-        if failed {
-            self.end_demands(FrameDisposition::Failed, turn);
-            self.drop_gfx();
-            self.run_queued(turn);
+        self.finish_rendering(FrameDisposition::Failed, turn);
+        let pending = self.sync_still(pending, turn);
+        if let Some(request) = pending {
+            self.begin_still(request);
         }
-        failed
+        self.end_demands(FrameDisposition::Failed, turn);
+        if let Some(request) = pending {
+            self.forward(vec![RendererEvent::StillImageFailed { request, error }]);
+        }
+        self.drop_gfx();
+        self.run_queued(turn);
+        true
     }
 
     // Even if detach already claimed the session, finish the demand in hand

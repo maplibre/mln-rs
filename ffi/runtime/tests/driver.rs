@@ -62,7 +62,7 @@ impl Driven {
         Driven { driver: map.take_driver_work().unwrap(), wakes }
     }
 
-    fn service(&self) -> Result<ServiceOutcome, mln_runtime::Error> {
+    pub(super) fn service(&self) -> Result<ServiceOutcome, mln_runtime::Error> {
         self.driver.service()
     }
 

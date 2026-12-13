@@ -217,7 +217,7 @@ impl Worker {
                 return None;
             }
             Err(FrameBlock::DeviceLost(error)) => {
-                self.log_and_fail_device_lost(error, turn);
+                self.log_and_fail_device_lost(&error, turn);
                 return None;
             }
             Ok(output) => {
@@ -237,7 +237,7 @@ impl Worker {
     /// The still image that waits for a frame, which the updates that ask
     /// for it carry, or `None`.
     pub(super) fn pending_still_image(&self) -> Option<StillImageId> {
-        self.channel.as_ref()?.published.pending_still_image()
+        self.channel.as_ref()?.reader.pending_still_image()
     }
 
     /// Reconcile the worker's demand with the map's published request.
@@ -252,6 +252,7 @@ impl Worker {
         pending.filter(|id| self.still_rendered.is_none_or(|rendered| *id > rendered))
     }
 
+    /// Register a demand even if a terminal failure prevents drawing it.
     pub(super) fn begin_still(&mut self, request: StillImageId) {
         if self.still.is_none() {
             self.demands_received += 1;
@@ -295,7 +296,7 @@ impl Worker {
             |draw| self.shared.pick_slot(draw),
             Some(&self.events),
         ) {
-            Err(FrameBlock::DeviceLost(error)) => return self.log_and_fail_device_lost(error, turn),
+            Err(FrameBlock::DeviceLost(error)) => return self.log_and_fail_device_lost(&error, turn),
             Err(FrameBlock::RingFull | FrameBlock::WaitForUpdate(_)) => return,
             Ok(frame) => frame,
         };
