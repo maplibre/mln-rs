@@ -19,8 +19,8 @@ use crate::camera::constraints::{
 use crate::camera::transform_state::ElasticAxes;
 use crate::camera::vertical_perspective_projection::GlobeTurn;
 use crate::camera::{
-    AnchoredMomentum, AnimationOptions, BearingLimit, CameraMomentum, CameraPlacement, CameraVelocity, ConstrainMode,
-    MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
+    AnchoredMomentum, AnimationOptions, BearingLimit, CameraMomentum, CameraPlacement, CameraVelocity, MomentumDecay,
+    MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
 use crate::geo::{ScreenCoordinate, world_size};
@@ -1022,96 +1022,6 @@ impl Transform {
         let steps = f64::min((distance / MAX_STEP).ceil(), MAX_STEPS);
         let step = ScreenCoordinate::new(offset.x / steps, offset.y / steps);
         let bounded = self.state.limits().bounds.is_some();
-
-        // Fast O(1) path on unbounded flat Mercator at sea level (not Screen
-        // or WidthAndHeight constrain modes, and without geographic bounds
-        // where accumulated displacement across ±180° would wrap before
-        // clamping): the ground displacement per fixed `step` around
-        // `view_center` is translation-invariant, avoiding up to 100 View
-        // rebuilds per frame.
-        if !self.globe_on_screen()
-            && !bounded
-            && self.view().world().is_mercator()
-            && !self.view().params().camera_projection.is_oblique()
-            && self.view().center_altitude() == 0.0
-            && !matches!(self.state.constrain_mode(), ConstrainMode::Screen | ConstrainMode::WidthAndHeight)
-        {
-            let view_center = self.state.view().padding().center_in(self.state.view().size());
-            let point = ScreenCoordinate::new(view_center.x - step.x, view_center.y - step.y);
-            let one_step = match self.center_panning_on_plane(&point, &view_center, 0.0) {
-                Ok(lat_lng) => lat_lng,
-                Err(e) => {
-                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Stopping a momentum step that has no location");
-                    return PanStep::Stopped;
-                }
-            };
-            let space = PanSpace::Flat { scale: self.view().scale() };
-            if let (Some((u0, v0)), Some((u1, v1))) =
-                (space.coords(&self.state, &before), space.coords(&self.state, &one_step))
-            {
-                let (du, dv) = (u1 - u0, v1 - v0);
-                let elastic_pan = self.state.limits().elasticity.pan.is_enabled();
-                let mut take = steps;
-                if elastic_pan {
-                    let (ua, va) = space.axes(&self.state);
-                    let (vu, vv) = space.velocity(self.view(), velocity);
-                    let (u_eps, v_eps) = space.eps();
-                    let first_crossing = |p0: f64, dp: f64, vel: f64, vel_eps: f64, axis: Option<AxisDomain>| {
-                        let a = axis?;
-                        let damped = vel * a.resistance;
-                        if dp < -1e-12 && damped < -vel_eps && a.d_low > a.eps.over.max(1e-6) {
-                            let k = (a.rest_min - p0) / dp;
-                            (k < steps).then(|| k.max(0.0).floor() + 1.0)
-                        } else if dp > 1e-12 && damped > vel_eps && a.d_high > a.eps.over.max(1e-6) {
-                            let k = (a.rest_max - p0) / dp;
-                            (k < steps).then(|| k.max(0.0).floor() + 1.0)
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(k) =
-                        match (first_crossing(u0, du, vu, u_eps.vel, ua), first_crossing(v0, dv, vv, v_eps.vel, va)) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        }
-                    {
-                        take = k.clamp(1.0, steps);
-                    }
-                }
-                let unwrapped = space.unproject(&self.state, u0 + du * take, v0 + dv * take);
-                let target = self.view().world().wrap(unwrapped);
-                self.set_physics_lat_lng_zoom(
-                    target,
-                    self.view().zoom(),
-                    ElasticAxes { zoom: elastic_zoom, pan: false },
-                );
-                if elastic_pan {
-                    if let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
-                        return PanStep::Bounced(plan);
-                    }
-                    // If the wall hit declined to bounce (e.g. damped speed
-                    // below threshold or zero elastic room), complete the
-                    // remaining steps so orthogonal wall-slide is never lost.
-                    if take < steps {
-                        let full = space.unproject(&self.state, u0 + du * steps, v0 + dv * steps);
-                        let target = self.view().world().wrap(full);
-                        self.set_physics_lat_lng_zoom(
-                            target,
-                            self.view().zoom(),
-                            ElasticAxes { zoom: elastic_zoom, pan: false },
-                        );
-                        if let Some(plan) = self.pan_wall_spring(&full, velocity) {
-                            return PanStep::Bounced(plan);
-                        }
-                    }
-                }
-                return if self.view().center(WrapMode::Unwrapped) == before {
-                    PanStep::Stopped
-                } else {
-                    PanStep::Moved
-                };
-            }
-        }
 
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
