@@ -27,6 +27,10 @@
 //! [`TileRequest::on_cancel`] to stop work. Call [`TileInvalidator::invalidate`]
 //! or [`TileInvalidator::invalidate_all`] when the underlying data changes.
 //!
+//! Use [`TileSourceType::register_json`] for sources declared in a style.
+//! [`mln_builtins::sources::custom`] handles style options, encoded tiles
+//! and cutting GeoJSON features into tiles.
+//!
 //! For a source type with its own loading policy, implement the engine half
 //! ([`SourceType`], with its description's [`Load`], its [`Supply`] of
 //! tiles from a [`DataOrigin`] or of an image, and the kinds of data it

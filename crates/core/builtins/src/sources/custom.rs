@@ -1,5 +1,7 @@
 //! Style options and tile formats for application-provided sources.
 
+use std::sync::Arc;
+
 use geojson::GeoJson;
 use mln_engine::source::{TileReply, TileRequest, TileSourceOptions, TileTimes};
 use mln_engine::tile::{MltTile, MvtTile, TileData};
@@ -11,7 +13,6 @@ use mln_style::layer::SourceKind;
 use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
-use std::sync::Arc;
 
 use super::geojson::{TileFeatures, tile};
 
@@ -237,8 +238,9 @@ fn parse_tile_geojson(json: &str) -> Result<GeoJson, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use mln_style::range::Range;
+
+    use super::*;
 
     fn box_from_the_host() -> GeoJson {
         r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},

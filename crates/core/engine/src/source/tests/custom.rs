@@ -20,7 +20,7 @@ use super::{SourceTest, Tiled, circle_layers};
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::query::SourceQueryOptions;
 use crate::source::render_source::{self, RenderSource};
-use crate::source::{TileInvalidator, TileReply, TileRequest, TileSourceOptions, TileSourceType};
+use crate::source::{TileInvalidator, TileReply, TileRequest, TileSelection, TileSourceOptions, TileSourceType};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tile::{GeoJsonFeature, TileData};
 use crate::tile_store::store::{StoreEvent, TileStore};
@@ -111,6 +111,53 @@ fn point(n: u64) -> TileReply {
         ..Default::default()
     };
     TileReply::Geometry(TileData::Features(Arc::new(vec![feature])))
+}
+
+#[test]
+fn restyling_keeps_an_unchanged_sources_fetch_and_invalidation() {
+    let mut builder = crate::tests::registry_builder();
+    let (send, requests) = channel();
+    let send = Arc::new(send);
+    let weak = Arc::downgrade(&send);
+    TileSourceType::register_json(&mut builder, "custom", SourceKind::Raster, move |_, _| {
+        let send = weak.upgrade().unwrap();
+        Ok((TileSourceOptions::default(), move |request| send.send(request).unwrap()))
+    })
+    .unwrap();
+    let registry = builder.build();
+    let mut map = Map::with_file_source(
+        Arc::new(StubFileSource::new(ResponseType::Synchronous)),
+        MapOptions::default(),
+        Arc::clone(&registry),
+        &crate::tests::pool(),
+    )
+    .unwrap();
+    let style = r#"{"version":8,"sources":{"source":{"type":"custom"}},"layers":[]}"#;
+    map.set_style_json(style).unwrap();
+    let test = SourceTest::new();
+    let mut store = test.store();
+    let mut render = render_source::create(&registry, map.source("source").unwrap(), &mut store).unwrap();
+    let mut frame = |map: &Map| {
+        render.update(
+            &mut store,
+            map.source("source").unwrap().clone(),
+            &Tiled::Raster.layers(),
+            true,
+            false,
+            &test.parameters(MapMode::Static, None),
+        );
+        store.drive();
+    };
+    frame(&map);
+    let pending = requests.try_recv().unwrap();
+    map.set_style_json(style).unwrap();
+    frame(&map);
+    assert!(!pending.is_cancelled());
+    assert!(requests.try_recv().is_err());
+
+    map.set_style_json(style).unwrap();
+    map.invalidate_source_tiles("source", TileSelection::Tile(pending.id())).unwrap();
+    assert!(pending.is_cancelled());
 }
 
 #[test]

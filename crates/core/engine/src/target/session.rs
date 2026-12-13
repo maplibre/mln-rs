@@ -229,6 +229,15 @@ impl TargetSession {
             RendererEvent::RenderFrameFinished { mode, repaint, .. } => Some((*mode, *repaint != Repaint::Idle)),
             _ => None,
         });
+        if still_failed {
+            // A completed draw overwrites the offscreen pixels, even when
+            // the still request failed and no frame can be published.
+            if report.is_some() {
+                self.has_frame = false;
+            }
+            self.record_update(update, still_owner, FrameDisposition::NoUpdate);
+            return unavailable(events, true, true);
+        }
         let result = match report {
             Some((mode, needs_repaint)) => {
                 self.frame_generation += 1;
@@ -247,9 +256,6 @@ impl TargetSession {
             None => FrameResult::unrendered(origin, FrameDisposition::NoUpdate, update.generation),
         };
         self.record_update(update, still_owner, result.disposition);
-        if still_failed {
-            return unavailable(events, true, true);
-        }
         let handoff_none = handoff.is_none();
         let slot = slot.map(|slot| {
             let published = match handoff {

@@ -575,6 +575,7 @@ impl Map {
                     if style.host_transition_settings() != host_transition {
                         let _ = Arc::make_mut(&mut style).apply(Edit::SetHostTransitionSettings(host_transition));
                     }
+                    self.retain_tile_sources(&mut style);
                     self.style = style;
                     self.font_faces = font_faces;
                     self.watch_sources();

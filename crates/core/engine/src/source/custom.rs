@@ -11,10 +11,10 @@ use mln_style::hash::HashMap;
 use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::source::SourceTypeInfo;
-use mln_style::source::dynamic::{DynamicSourceParser, DynamicStyleSourceType};
+use mln_style::source::dynamic::{DynamicSourceData, DynamicSourceParser, DynamicStyleSourceType};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
-use mln_style::{Source, constants};
+use mln_style::{Edit, Source, Style, constants};
 use parking_lot::Mutex;
 
 use super::dynamic::{
@@ -31,7 +31,7 @@ use crate::{Map, RegistryBuilder};
 const MAX_TILE_SIZE: u32 = constants::EXTENT as u32;
 
 /// Grid and metadata shared by a source's renderers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TileSourceOptions {
     /// Tile width and height in pixels, a power of two from 1 through 8192.
     pub tile_size: u16,
@@ -96,6 +96,7 @@ impl TileSourceType {
 
     /// Registers a type that a style can instantiate. The factory receives
     /// each source's ID and its full JSON object once, at parse time.
+    /// Reloading an unchanged source keeps its provider and cached tiles.
     /// The registry keeps the type descriptor for the life of the process,
     /// so capture per-registry resources weakly in the factory.
     pub fn register_json<P: Fn(TileRequest) + Send + Sync + 'static>(
@@ -166,11 +167,34 @@ pub enum TileSelection {
 }
 
 impl Map {
+    // Keep the invalidator live across a restyle, including commands issued
+    // before any renderer sees the new style.
+    pub(crate) fn retain_tile_sources(&self, style: &mut Arc<Style>) {
+        for old in self.sources() {
+            let Some(previous) = DynamicSourceData::recover(old) else { continue };
+            let Some(source) = style.source(old.id()) else { continue };
+            let Some(next) = DynamicSourceData::recover(source) else { continue };
+            if std::ptr::eq(previous.dynamic_type(), next.dynamic_type())
+                && previous.options_json() == next.options_json()
+                && let (Some(a), Some(b)) = (instance(old), instance(source))
+                && a.options == b.options
+            {
+                let edit = Edit::SetSourceDescription {
+                    id: old.id().to_owned(),
+                    instance: source.instance(),
+                    load: source.data().load(),
+                    description: old.data().description().cloned(),
+                };
+                let _ = Arc::make_mut(style).apply(edit);
+            }
+        }
+    }
+
     /// Invalidates selected tiles in every renderer drawing this source.
     pub fn invalidate_source_tiles(&self, id: &str, selection: TileSelection) -> Result<(), Error> {
         let source = self.source(id).ok_or_else(|| Error::not_found(format!("source \"{id}\" does not exist")))?;
         let instance = instance(source)
-            .ok_or_else(|| Error::invalid_argument(format!("source \"{id}\" is not a plugin source")))?;
+            .ok_or_else(|| Error::invalid_argument(format!("source \"{id}\" does not support tile invalidation")))?;
         match selection {
             TileSelection::All => instance.invalidator.clear(),
             TileSelection::Tile(id) => instance.invalidator.invalidate(id),
@@ -293,6 +317,7 @@ impl TileRequest {
     /// Runs a provider's work in request order off the render thread.
     /// When the renderer lets go of the tile, even after a successful
     /// answer, the same lane runs `release` after `fetch`.
+    #[doc(hidden)]
     pub fn dispatch(self, fetch: impl FnOnce(Self) + Send + 'static, release: impl FnOnce() + Send + 'static) {
         let Some(tiles) = self.tiles.upgrade() else { return };
         let tasks = tiles.tasks.clone();
@@ -334,7 +359,7 @@ impl TileRequest {
     /// Computes a tile on the worker pool if the fetch is still live.
     pub fn build(self, times: TileTimes, make: impl FnOnce(&Self) -> TileReply + Send + 'static) {
         if let Some(tiles) = self.tiles.upgrade() {
-            tiles.tasks.spawn(move || {
+            tiles.tasks.pool().spawn(move || {
                 if !self.is_cancelled() {
                     let reply = make(&self);
                     self.deliver(reply, times);
@@ -421,16 +446,16 @@ impl TileInvalidator {
         let renderers: Vec<_> = self.0.lock().iter().filter_map(Weak::upgrade).collect();
         for tiles in renderers {
             let removed = remove(&tiles, &mut tiles.entries.lock());
-            for entry in removed {
-                entry.invalidate();
+            for mut entry in removed {
+                entry.cancel();
+                entry.wake_copies();
             }
         }
     }
 }
 
 impl Entry {
-    fn invalidate(mut self) {
-        self.cancel();
+    fn wake_copies(self) {
         for copy in self.copies {
             copy.send(Box::new(()));
         }
@@ -492,6 +517,9 @@ impl Drop for Subscription {
     fn drop(&mut self) {
         let mut entries = self.tiles.entries.lock();
         let Some(entry) = entries.get_mut(&self.id) else { return };
+        if entry.fetch != self.fetch {
+            return;
+        }
         entry.copies.retain(|copy| copy.load != self.load);
         if entry.copies.is_empty() {
             let removed = entries.remove(&self.id);
@@ -510,9 +538,11 @@ impl DynamicOrigin for Origin {
 
     fn update(&mut self, update: &mut DynamicOriginUpdate<'_>) -> Option<Cover> {
         let source = update.source();
+        let previous = instance(&self.source);
         let instance = instance(source)?;
         let world = &update.map().world;
-        if self.source.instance() != source.instance() || self.tiles.as_ref().is_none_or(|tiles| &tiles.world != world)
+        if previous.is_none_or(|old| !std::ptr::eq(old, instance))
+            || self.tiles.as_ref().is_none_or(|tiles| &tiles.world != world)
         {
             self.source = source.clone();
             let world = world.clone();
@@ -613,7 +643,7 @@ impl DynamicOrigin for Origin {
         };
         drop(entries);
         if let Some(entry) = failed {
-            entry.invalidate();
+            entry.wake_copies();
         }
         *subscription = None;
         self.set_necessity(tile, cx.necessity(), cx);

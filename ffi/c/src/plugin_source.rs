@@ -1,6 +1,8 @@
 //! C registration, callback delivery and owned tile request handles.
 
 use core::ffi::c_void;
+use std::sync::Arc;
+
 use mln_builtins::sources::custom::{self, Options, Response};
 use mln_engine::source::{
     TileNecessity, TileReply, TileRequest, TileSelection, TileSourceOptions, TileSourceType, TileTimes,
@@ -11,7 +13,6 @@ use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
-use std::sync::Arc;
 
 use crate::abi::{Fields, read_sized};
 use crate::buffer::{self, LentText};
@@ -456,6 +457,10 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tiles(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use parking_lot::{Condvar, Mutex};
+
     use super::*;
     use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch};
     use crate::generated::types::{
@@ -472,8 +477,6 @@ mod tests {
     use crate::render_target::mln_map_attach_target;
     use crate::runtime::mln_runtime_create;
     use crate::runtime::tests::{Waiter, release as release_runtime};
-    use parking_lot::{Condvar, Mutex};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 
