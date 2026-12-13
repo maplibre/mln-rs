@@ -3,10 +3,9 @@
 //! axis.
 
 use crate::camera::CameraOptions;
+use crate::camera::constraints::PeriodicGrid;
 use crate::gestures::input::{GestureEvent, NotchSource};
 use crate::gestures::options::{Axis, GestureOptions, Notch};
-
-const AXES: [Axis; 3] = [Axis::Zoom, Axis::Bearing, Axis::Pitch];
 
 /// The most notches of one [`Notch`] that a single sample checks: a move
 /// that crosses more reports one event all the same.
@@ -58,7 +57,7 @@ impl NotchWatch {
     /// report until the value leaves it and comes back.
     pub(crate) fn new(camera: &CameraOptions, options: &GestureOptions) -> NotchWatch {
         let mut watch = NotchWatch::default();
-        for (axis, state) in AXES.into_iter().zip(&mut watch.axes) {
+        for (axis, state) in Axis::ALL.into_iter().zip(&mut watch.axes) {
             let Some(value) = axis.value(camera) else { continue };
             let (capture, _) = axis.capture_and_rearm();
             state.last = Some(value);
@@ -78,7 +77,7 @@ impl NotchWatch {
     /// Whether any enabled axis with configured notches has been driven by the
     /// gesture.
     pub(crate) fn watches_any(&self, options: &GestureOptions) -> bool {
-        AXES.into_iter().zip(&self.axes).any(|(axis, state)| {
+        Axis::ALL.into_iter().zip(&self.axes).any(|(axis, state)| {
             let axis_options = options.axis(axis);
             state.driven && axis_options.enabled && !axis_options.notches.is_empty()
         })
@@ -94,7 +93,7 @@ impl NotchWatch {
         source: NotchSource,
         events: &mut Vec<GestureEvent>,
     ) {
-        for (axis, state) in AXES.into_iter().zip(&mut self.axes) {
+        for (axis, state) in Axis::ALL.into_iter().zip(&mut self.axes) {
             let axis_options = options.axis(axis);
             let Some(to) = axis.value(camera) else { continue };
             let Some(from) = state.last.replace(to) else { continue };
@@ -111,7 +110,7 @@ impl NotchWatch {
                 state.disarmed.extend(reached(axis, notches, to, 0.0, capture));
                 continue;
             }
-            let travel = if axis.circular() { bearing_delta(from, to) } else { to - from };
+            let travel = PeriodicGrid::signed_delta(axis.circular(), from, to);
             if travel == 0.0 {
                 continue;
             }
@@ -124,7 +123,10 @@ impl NotchWatch {
                 first.get_or_insert(key);
             }
             state.disarmed.retain(|&key| {
-                notches.get(key.0).is_some_and(|notch| distance(axis, notch_value(axis, notch, key.1), to) <= rearm)
+                notches
+                    .get(key.0)
+                    .and_then(|n| PeriodicGrid::new(n.spacing, n.offset, axis.circular()))
+                    .is_some_and(|grid| PeriodicGrid::distance(axis.circular(), grid.value_at(key.1), to) <= rearm)
             });
             let Some((index, step)) = first else { continue };
             if state.last_event.is_some_and(|last| now - last < MIN_INTERVAL_MS) {
@@ -132,7 +134,9 @@ impl NotchWatch {
             }
             state.last_event = Some(now);
             let notch = notches[index];
-            events.push(GestureEvent::Notch { axis, value: notch_value(axis, &notch, step), kind: notch.kind, source });
+            let value = PeriodicGrid::new(notch.spacing, notch.offset, axis.circular())
+                .map_or(notch.offset, |grid| grid.value_at(step));
+            events.push(GestureEvent::Notch { axis, value, kind: notch.kind, source });
         }
     }
 }
@@ -141,58 +145,12 @@ impl NotchWatch {
 /// of its path, in the order of the axis's list.
 fn reached(axis: Axis, notches: &[Notch], from: f64, travel: f64, capture: f64) -> impl Iterator<Item = Key> {
     let (low, high) = (from + travel.min(0.0) - capture, from + travel.max(0.0) + capture);
-    notches
-        .iter()
-        .enumerate()
-        .flat_map(move |(index, notch)| steps(axis, notch, low, high).into_iter().map(move |step| (index, step)))
-}
-
-/// The steps of `notch` from `low` to `high`, at most [`MAX_CROSSED`]. On
-/// the bearing's circle, the notches lie within one turn from the offset, as
-/// snap targets do.
-fn steps(axis: Axis, notch: &Notch, low: f64, high: f64) -> Vec<i64> {
-    // Saturating float-to-int conversions keep a huge range finite.
-    let between = |low: f64, high: f64, min: f64, max: f64| {
-        let first = ((low - notch.offset) / notch.spacing).ceil().max(min) as i64;
-        let end = ((high - notch.offset) / notch.spacing).floor().min(max) as i64;
-        first..=end.min(first.saturating_add(MAX_CROSSED - 1))
-    };
-    if !axis.circular() {
-        return between(low, high, f64::MIN, f64::MAX).collect();
-    }
-    // The steps within a turn, and the turns that the range spans.
-    let last = ((360.0 / notch.spacing).ceil() - 1.0).max(0.0);
-    let first_turn = ((low - notch.offset) / 360.0).floor() as i64;
-    let last_turn = ((high - notch.offset) / 360.0).floor() as i64;
-    let mut steps = Vec::new();
-    for turn in first_turn..=last_turn {
-        let shift = 360.0 * turn as f64;
-        steps.extend(between(low - shift, high - shift, 0.0, last));
-        if steps.len() >= MAX_CROSSED as usize {
-            break;
-        }
-    }
-    steps
-}
-
-/// The value of `notch`'s step; on the bearing's circle, in [0°, 360°).
-fn notch_value(axis: Axis, notch: &Notch, step: i64) -> f64 {
-    let value = notch.offset + step as f64 * notch.spacing;
-    if axis.circular() { normalize_bearing(value) } else { value }
-}
-
-fn distance(axis: Axis, a: f64, b: f64) -> f64 {
-    if axis.circular() { bearing_delta(a, b).abs() } else { (a - b).abs() }
-}
-
-/// `bearing` in [0°, 360°).
-fn normalize_bearing(bearing: f64) -> f64 {
-    mln_style::math::wrap(bearing, 0.0, 360.0)
-}
-
-/// The shorter turn from `from` to `to`, in [-180°, 180°).
-fn bearing_delta(from: f64, to: f64) -> f64 {
-    mln_style::math::wrap(to - from, -180.0, 180.0)
+    notches.iter().enumerate().flat_map(move |(index, notch)| {
+        PeriodicGrid::new(notch.spacing, notch.offset, axis.circular())
+            .map_or_else(Vec::new, |grid| grid.steps_in_range(low, high, MAX_CROSSED))
+            .into_iter()
+            .map(move |step| (index, step))
+    })
 }
 
 #[cfg(test)]

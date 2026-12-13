@@ -13,8 +13,8 @@ use super::gesture::GestureSerial;
 use super::motion::{AnchorHold, LimitSettle, PlacePolicy, Track, TrackKind};
 use super::{BEARING, CENTER, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM, nanos_from_secs};
 use crate::camera::constraints::{
-    AxisDomain, AxisSpringPlan, BEARING_EPS, PanSpace, PanSpringPlan, ReleaseSprings, bearing_lock_axis, coast_axis,
-    pitch_axis, zoom_axis,
+    AxisDomain, AxisSpringPlan, BEARING_EPS, PanSpace, PanSpringPlan, PeriodicGrid, ReleaseSprings, bearing_lock_axis,
+    coast_axis, pitch_axis, zoom_axis,
 };
 use crate::camera::transform_state::ElasticAxes;
 use crate::camera::vertical_perspective_projection::GlobeTurn;
@@ -127,17 +127,10 @@ impl GlidePlan {
 }
 
 fn snap_delta(value: f64, snap: &MomentumSnap, circular: bool) -> f64 {
-    if snap.spacing.is_nan() || snap.spacing <= 0.0 {
+    let Some(grid) = PeriodicGrid::new(snap.spacing, snap.offset, circular) else {
         return 0.0;
-    }
-    let delta = if circular {
-        let turn = value - snap.offset - 360.0 * ((value - snap.offset) / 360.0).floor();
-        let below = (turn / snap.spacing).floor() * snap.spacing;
-        let above = f64::min(below + snap.spacing, 360.0);
-        if turn - below <= above - turn { below - turn } else { above - turn }
-    } else {
-        snap.offset + ((value - snap.offset) / snap.spacing).round() * snap.spacing - value
     };
+    let delta = grid.nearest_delta(value);
     if delta.abs() <= snap.tolerance { delta } else { 0.0 }
 }
 

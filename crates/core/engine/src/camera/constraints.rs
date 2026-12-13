@@ -759,6 +759,113 @@ impl ReleaseSprings {
     }
 }
 
+// MARK: - Shared periodic target grid (snaps, detents, notches)
+
+/// A 1D periodic target grid at `offset + k * spacing`, optionally wrapped
+/// within one `period` (360° for circular bearings, where targets lie at
+/// `0, spacing, …, (n-1)*spacing` modulo `period`).
+///
+/// Shared across momentum snaps, gesture detents, and haptic notch detection
+/// so all three agree on circular wrap seams and non-divisor spacings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PeriodicGrid {
+    pub(crate) spacing: f64,
+    pub(crate) offset: f64,
+    pub(crate) period: Option<f64>,
+}
+
+impl PeriodicGrid {
+    #[must_use]
+    pub(crate) fn new(spacing: f64, offset: f64, circular: bool) -> Option<Self> {
+        (spacing.is_finite() && spacing > 0.0 && offset.is_finite()).then_some(Self {
+            spacing,
+            offset,
+            period: circular.then_some(360.0),
+        })
+    }
+
+    /// Circular layout within one turn: `(spacing, target_count, last_gap)`.
+    #[must_use]
+    pub(crate) fn circular_layout(&self) -> (f64, f64, f64) {
+        let period = self.period.unwrap_or(360.0);
+        let spacing = self.spacing.min(period);
+        let count = (period / spacing).ceil();
+        let n = if period - (count - 1.0) * spacing <= 1e-9 * spacing { (count - 1.0).max(1.0) } else { count };
+        let last_gap = (period - (n - 1.0) * spacing).max(0.0);
+        (spacing, n, last_gap)
+    }
+
+    /// Index `0..n` of the nearest target on a periodic grid of length `total`
+    /// with targets at `0, step, …, (n-1)*step`, or `None` when wrapped to
+    /// `total`.
+    #[must_use]
+    pub(crate) fn circular_target(pos: f64, step: f64, total: f64, n: f64) -> Option<f64> {
+        if pos > f64::midpoint((n - 1.0) * step, total) { None } else { Some((pos / step).round().clamp(0.0, n - 1.0)) }
+    }
+
+    /// Shortest signed displacement from `value` to the nearest target on the
+    /// grid.
+    #[must_use]
+    pub(crate) fn nearest_delta(&self, value: f64) -> f64 {
+        match self.period {
+            Some(period) => {
+                let turn = value - self.offset - period * ((value - self.offset) / period).floor();
+                let below = (turn / self.spacing).floor() * self.spacing;
+                let above = f64::min(below + self.spacing, period);
+                if turn - below <= above - turn { below - turn } else { above - turn }
+            }
+            None => self.offset + ((value - self.offset) / self.spacing).round() * self.spacing - value,
+        }
+    }
+
+    /// Target value at `step`; wrapped into `[0, period)` when circular.
+    #[must_use]
+    pub(crate) fn value_at(&self, step: i64) -> f64 {
+        let value = self.offset + step as f64 * self.spacing;
+        match self.period {
+            Some(period) => mln_style::math::wrap(value, 0.0, period),
+            None => value,
+        }
+    }
+
+    /// Shortest signed delta from `from` to `to`, respecting circular wrap.
+    #[must_use]
+    pub(crate) fn signed_delta(circular: bool, from: f64, to: f64) -> f64 {
+        if circular { mln_style::math::wrap(to - from, -180.0, 180.0) } else { to - from }
+    }
+
+    /// Unsigned distance between `a` and `b`, respecting circular wrap.
+    #[must_use]
+    pub(crate) fn distance(circular: bool, a: f64, b: f64) -> f64 {
+        Self::signed_delta(circular, a, b).abs()
+    }
+
+    /// Target step indices lying inside `[low, high]`, capped at `max_steps`.
+    #[must_use]
+    pub(crate) fn steps_in_range(&self, low: f64, high: f64, max_steps: i64) -> Vec<i64> {
+        let between = |low: f64, high: f64, min: f64, max: f64| {
+            let first = ((low - self.offset) / self.spacing).ceil().max(min) as i64;
+            let end = ((high - self.offset) / self.spacing).floor().min(max) as i64;
+            first..=end.min(first.saturating_add(max_steps - 1))
+        };
+        let Some(period) = self.period else {
+            return between(low, high, f64::MIN, f64::MAX).collect();
+        };
+        let last = ((period / self.spacing).ceil() - 1.0).max(0.0);
+        let first_turn = ((low - self.offset) / period).floor() as i64;
+        let last_turn = ((high - self.offset) / period).floor() as i64;
+        let mut steps = Vec::new();
+        for turn in first_turn..=last_turn {
+            let shift = period * turn as f64;
+            steps.extend(between(low - shift, high - shift, 0.0, last));
+            if steps.len() >= max_steps as usize {
+                break;
+            }
+        }
+        steps
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use approx::assert_abs_diff_eq;
@@ -796,5 +903,18 @@ mod tests {
         let neg = axis.step(pos, -40.0_f64.to_radians());
         assert!(neg < 0.0 && neg > -d);
         assert_abs_diff_eq!(neg, -rubber_band(20.0_f64.to_radians(), d, axis.resistance), epsilon = 1e-12);
+    }
+
+    #[test]
+    fn periodic_grid_agrees_across_linear_and_circular_seams() {
+        let linear = PeriodicGrid::new(1.0, 0.0, false).unwrap();
+        assert_abs_diff_eq!(linear.nearest_delta(2.3), -0.3, epsilon = 1e-12);
+        assert_eq!(linear.steps_in_range(-0.2, 2.1, 16), vec![0, 1, 2]);
+
+        let circular = PeriodicGrid::new(200.0, 0.0, true).unwrap();
+        assert_abs_diff_eq!(circular.nearest_delta(350.0), 10.0, epsilon = 1e-12);
+        assert_abs_diff_eq!(circular.nearest_delta(195.0), 5.0, epsilon = 1e-12);
+        assert_abs_diff_eq!(circular.value_at(1), 200.0, epsilon = 1e-12);
+        assert_eq!(circular.steps_in_range(-10.0, 210.0, 16), vec![0, 1]);
     }
 }
