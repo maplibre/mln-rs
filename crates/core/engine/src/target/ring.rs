@@ -309,6 +309,7 @@ impl RingState {
         }
     }
 
+    /// Return a slot after a sync wait, or after teardown prevented the wait.
     pub fn complete_release(&mut self, slot: usize, kind: Option<SyncKind>, succeeded: bool) {
         if let Some(entry) = self.slots.get_mut(slot) {
             entry.acquired = false;

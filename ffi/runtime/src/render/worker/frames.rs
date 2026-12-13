@@ -210,16 +210,13 @@ impl Worker {
         self.rendering = Some(pending);
         let attempt =
             session.render_frame(origin, mode, latest, |draw| self.shared.pick_slot(draw), Some(&self.events));
-        let pending = self.rendering.take()?;
         let rendered = match attempt {
-            Err(FrameBlock::RingFull) => return Some(pending),
+            Err(FrameBlock::RingFull) => return self.rendering.take(),
             Err(FrameBlock::WaitForUpdate(_)) => {
-                self.waiting.push((pending, generation));
+                self.waiting.push((self.rendering.take()?, generation));
                 return None;
             }
             Err(FrameBlock::DeviceLost(error)) => {
-                // Fail this demand ahead of the work that waited behind it.
-                self.parked.push_front(pending);
                 self.log_and_fail_device_lost(error, turn);
                 return None;
             }
@@ -229,7 +226,7 @@ impl Worker {
                 rendered
             }
         };
-        drop(pending);
+        self.rendering = None;
         // An update arriving while this demand was pending had its wake held back.
         if self.latest_generation() != generation || (rendered && self.map_animating()) {
             self.wake_for_redraw(turn);
@@ -241,6 +238,26 @@ impl Worker {
     /// for it carry, or `None`.
     pub(super) fn pending_still_image(&self) -> Option<StillImageId> {
         self.channel.as_ref()?.published.pending_still_image()
+    }
+
+    /// Reconcile the worker's demand with the map's published request.
+    /// A host frame can discover device loss ahead of the still's own wake.
+    pub(super) fn sync_still(&mut self, pending: Option<StillImageId>, turn: &mut Outbox) -> Option<StillImageId> {
+        let origin = DemandOrigin::StillImage;
+        if self.still.as_ref().is_some_and(|still| Some(still.request) != pending) {
+            self.still = None;
+            self.shared
+                .publish(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, self.latest_generation()), turn);
+        }
+        let pending = pending?;
+        if self.still.is_none() {
+            if self.still_rendered.is_some_and(|rendered| pending <= rendered) || !self.can_render() {
+                return None;
+            }
+            self.demands_received += 1;
+            self.still = Some(StillDemand { request: pending, serial: self.demands_received, tried: None });
+        }
+        Some(pending)
     }
 
     /// A still demand ends when its request goes away, renders or fails.
@@ -255,20 +272,8 @@ impl Worker {
             }
             return;
         }
+        let Some(pending) = self.sync_still(pending, turn) else { return };
         let origin = DemandOrigin::StillImage;
-        if self.still.as_ref().is_some_and(|still| Some(still.request) != pending) {
-            self.still = None;
-            self.shared
-                .publish(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, self.latest_generation()), turn);
-        }
-        let Some(pending) = pending else { return };
-        if self.still.is_none() {
-            if self.still_rendered.is_some_and(|rendered| pending <= rendered) || !self.can_render() {
-                return;
-            }
-            self.demands_received += 1;
-            self.still = Some(StillDemand { request: pending, serial: self.demands_received, tried: None });
-        }
         if Some(pending) == self.still_failing {
             return;
         }

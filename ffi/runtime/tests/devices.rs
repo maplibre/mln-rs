@@ -95,22 +95,74 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     assert_eq!(FrameDisposition::Rendered, render(&session));
 
     let still_map = solid_map(&runtime, MapMode::Static, "#ff0000");
-    let still_session = attach(&still_map, RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) });
-    let Device::WebGpu(webgpu) = &device else { unreachable!("a WebGPU device") };
+    let target = RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) };
+    let (attached, driven) =
+        crate::driver::start_attach(&still_map, target, AttachOptions::default(), crate::support::Count::default());
+    driven.serviced(attached).unwrap();
+    driven.settle(&still_map);
+    lose_device(&device);
+    assert_eq!(FrameDisposition::Failed, render(&session));
+    let failure = session.render_snapshot().unwrap().unwrap().failure.expect("a failure");
+    assert_eq!(failure.kind, ErrorKind::TargetLost);
+    assert!(failure.message.contains("the WebGPU device was lost"), "{}", failure.message);
+
+    // The host sees device loss before the driver services the still request.
+    still_map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    let (reply, still) = driven.reply();
+    still_map.request_still_image(reply).unwrap();
+    wait(|r| still_map.camera(r));
+    assert_eq!(ErrorKind::Failed, driven.serviced(still).unwrap_err().kind);
+    let results = still_map.drain_frame_results().unwrap();
+    let failed: Vec<_> = results.iter().map(|frame| (frame.origin, frame.disposition)).collect();
+    assert_eq!(
+        failed,
+        [
+            (mln_runtime::DemandOrigin::Host(1), FrameDisposition::Failed),
+            (mln_runtime::DemandOrigin::StillImage, FrameDisposition::Failed),
+        ]
+    );
+    driven.release(&still_map);
+}
+
+#[cfg(feature = "webgpu")]
+fn lose_device(device: &Device) {
+    let Device::WebGpu(webgpu) = device else { unreachable!("a WebGPU device") };
     webgpu.device().destroy();
     // wgpu runs the device-lost callback as it polls the device.
     eventually(|| {
         let _ = webgpu.device().poll(wgpu::PollType::Poll);
         webgpu.lost().is_some()
     });
-    assert_eq!(FrameDisposition::Failed, render(&session));
-    let failure = session.render_snapshot().unwrap().unwrap().failure.expect("a failure");
-    assert_eq!(failure.kind, ErrorKind::TargetLost);
-    assert!(failure.message.contains("the WebGPU device was lost"), "{}", failure.message);
+}
 
-    let still = crate::support::start(|r| still_map.request_still_image(r));
-    assert_eq!(FrameDisposition::Failed, still_session.take_one().disposition);
-    assert_eq!(ErrorKind::Failed, still.wait().unwrap_err().kind);
+#[cfg(feature = "webgpu")]
+#[test]
+fn a_parked_demand_cannot_block_detach_after_device_loss() {
+    let Some((device, textures)) = webgpu_ring(1) else { return };
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let target = RenderTarget::Borrowed {
+        size: SIZE,
+        ring: webgpu_borrowed(&textures),
+        device: device.clone(),
+        producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
+    };
+    let (attached, driven) =
+        crate::driver::start_attach(&map, target, AttachOptions::default(), crate::support::Count::default());
+    driven.serviced(attached).unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    assert_eq!(driven.take_one(&map).disposition, FrameDisposition::Rendered);
+    let held = map.acquire_frame().unwrap().unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 2)).unwrap();
+    driven.settle(&map);
+    assert!(map.drain_frame_results().unwrap().is_empty());
+
+    lose_device(&device);
+    held.discard();
+    let (reply, detached) = driven.reply();
+    map.detach_target(reply).unwrap();
+    driven.serviced(detached).unwrap();
+    assert_eq!(driven.take_one(&map).disposition, FrameDisposition::TargetNotReady);
 }
 
 /// A device names its GPU by index, and an index past the GPUs is not

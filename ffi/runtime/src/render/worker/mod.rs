@@ -394,17 +394,19 @@ impl Worker {
 
     /// Logs device loss and fails the attached session.
     pub(super) fn log_and_fail_device_lost(&mut self, error: Error, turn: &mut Outbox) {
+        let pending = self.sync_still(self.pending_still_image(), turn);
+        if !self.fail(error.clone(), turn) {
+            return;
+        }
         tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
-        let pending = self.pending_still_image().is_some();
-        self.fail(error.clone(), turn);
-        if pending {
+        if pending.is_some() {
             self.forward(vec![RendererEvent::ResourceError(error)]);
         }
     }
 
     /// Fails the attached session with `error`, ending the demands on their
     /// way, and lets go of its renderer and target.
-    fn fail(&mut self, error: Error, turn: &mut Outbox) {
+    fn fail(&mut self, error: Error, turn: &mut Outbox) -> bool {
         let failed = {
             let mut state = self.shared.state.lock();
             let attached = self.session.is_some() && state.lifecycle == RenderSessionState::Attached;
@@ -414,10 +416,22 @@ impl Worker {
             }
             attached
         };
+        let disposition = if failed { FrameDisposition::Failed } else { FrameDisposition::TargetNotReady };
+        self.finish_rendering(disposition, turn);
         if failed {
             self.end_demands(FrameDisposition::Failed, turn);
             self.drop_gfx();
             self.run_queued(turn);
+        }
+        failed
+    }
+
+    // Even if detach already claimed the session, finish the demand in hand
+    // before the rest of the queue. Parking it again would prevent detach.
+    fn finish_rendering(&mut self, disposition: FrameDisposition, turn: &mut Outbox) {
+        if let Some(pending) = self.rendering.take() {
+            let result = FrameResult::unrendered(pending.demand.origin, disposition, self.latest_generation());
+            self.shared.publish(result, turn);
         }
     }
 
@@ -443,11 +457,7 @@ impl Worker {
         // A second panic, such as a layer panicking during teardown, must
         // not strand a barrier or detach waiting behind the failed frame.
         let _ = mln_engine::exec::panic::catch(|| {
-            if let Some(pending) = self.rendering.take() {
-                let result =
-                    FrameResult::unrendered(pending.demand.origin, FrameDisposition::Failed, self.latest_generation());
-                self.shared.publish(result, turn);
-            }
+            self.finish_rendering(FrameDisposition::Failed, turn);
             self.end_demands(FrameDisposition::Failed, turn);
         });
         let _ = mln_engine::exec::panic::catch(|| self.drop_gfx());

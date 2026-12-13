@@ -126,7 +126,7 @@ impl Driven {
     /// Services until a service leaves no wake behind, once the runtime's
     /// thread has run what the service sent it: work that comes in during a
     /// service wakes the host again.
-    fn settle(&self, map: &Map) {
+    pub(super) fn settle(&self, map: &Map) {
         loop {
             let seen = self.wakes.get();
             self.service().unwrap();
