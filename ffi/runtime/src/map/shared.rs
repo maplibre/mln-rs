@@ -239,7 +239,7 @@ impl MapShared {
     pub(crate) fn claim_and_bind_session(
         &self,
         session: Arc<SessionShared>,
-        commit: impl FnOnce() -> LogicalExtent,
+        commit: impl FnOnce() -> Result<LogicalExtent, Error>,
     ) -> Result<u64, Error> {
         let (sequence, post) = {
             let mut slot = self.target.lock();
@@ -251,7 +251,7 @@ impl MapShared {
                 return Err(Error::invalid_state("the map already has an attached render target"));
             }
             self.runtime.check_running()?;
-            let extent = commit();
+            let extent = commit()?;
             *slot = Some(TargetSlot { session: Arc::clone(&session), claimed: true, removal: None });
             *sent += 1;
             let sequence = *sent;
@@ -332,10 +332,6 @@ impl MapShared {
                 return Ok(Some((Arc::clone(&target.session), reply)));
             }
             let LogicalExtent { size, scale_factor } = extent;
-            if size.is_empty() {
-                return Err(Error::invalid_argument("logical size dimensions must be positive"));
-            }
-            mln_engine::map::validate_scale_factor(scale_factor)?;
             mln_engine::target::physical_size(size, scale_factor)?;
             self.runtime.check_running()?;
             self.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);

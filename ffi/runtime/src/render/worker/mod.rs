@@ -395,7 +395,11 @@ impl Worker {
     /// Logs device loss and fails the attached session.
     pub(super) fn log_and_fail_device_lost(&mut self, error: Error, turn: &mut Outbox) {
         tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
-        self.fail(error, turn);
+        let pending = self.pending_still_image().is_some();
+        self.fail(error.clone(), turn);
+        if pending {
+            self.forward(vec![RendererEvent::ResourceError(error)]);
+        }
     }
 
     /// Fails the attached session with `error`, ending the demands on their

@@ -94,6 +94,8 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     let session = attach(&map, RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) });
     assert_eq!(FrameDisposition::Rendered, render(&session));
 
+    let still_map = solid_map(&runtime, MapMode::Static, "#ff0000");
+    let still_session = attach(&still_map, RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) });
     let Device::WebGpu(webgpu) = &device else { unreachable!("a WebGPU device") };
     webgpu.device().destroy();
     // wgpu runs the device-lost callback as it polls the device.
@@ -105,6 +107,10 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     let failure = session.render_snapshot().unwrap().unwrap().failure.expect("a failure");
     assert_eq!(failure.kind, ErrorKind::TargetLost);
     assert!(failure.message.contains("the WebGPU device was lost"), "{}", failure.message);
+
+    let still = crate::support::start(|r| still_map.request_still_image(r));
+    assert_eq!(FrameDisposition::Failed, still_session.take_one().disposition);
+    assert_eq!(ErrorKind::Failed, still.wait().unwrap_err().kind);
 }
 
 /// A device names its GPU by index, and an index past the GPUs is not
@@ -1418,8 +1424,9 @@ fn a_released_ring_forgets_the_textures_that_the_host_gave_up() {
     assert!(quarantined.is_err_and(|error| error.kind == ErrorKind::InvalidState));
 
     wait(|r| session.release_target(r));
+    session.demand_frame(FrameDemand::new(DemandMode::WaitForUpdate, 3)).unwrap();
     wait(|r| session.set_ring(SIZE, webgpu_borrowed(&textures), r));
-    assert_eq!(FrameDisposition::Rendered, render(&session));
+    assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
     wait(|r| session.detach_target(r));
 }
 

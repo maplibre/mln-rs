@@ -968,9 +968,7 @@ impl Map {
         if self.command_group_depth() > 0 {
             return Err(Error::invalid_state("a still image can't render while a command group is open"));
         }
-        if self.mode != MapMode::Static && self.mode != MapMode::Tile {
-            return Err(Error::invalid_state("Map is not in static or tile image render modes"));
-        }
+        self.mode.check_still_image()?;
         if self.still_image == StillImage::Pending {
             return Err(Error::invalid_state("Map is currently rendering an image"));
         }
@@ -1050,9 +1048,7 @@ impl Map {
     /// Triggers a repaint on a [`MapMode::Continuous`] map even when nothing
     /// changed.
     pub fn request_repaint(&mut self) -> Result<(), Error> {
-        if self.mode != MapMode::Continuous {
-            return Err(Error::invalid_state("map is not in continuous mode"));
-        }
+        self.mode.check_repaint()?;
         self.trigger_repaint();
         Ok(())
     }
