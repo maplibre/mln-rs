@@ -189,6 +189,41 @@ impl Matrices {
     };
 }
 
+/// A rectangle in a view, its edges in pixels from the view's top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScreenRect {
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
+}
+
+impl ScreenRect {
+    pub(crate) fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    pub(crate) fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+
+    /// This rectangle less `insets` on each side.
+    pub(crate) fn inset(&self, insets: &EdgeInsets) -> ScreenRect {
+        ScreenRect {
+            left: self.left + insets.left,
+            top: self.top + insets.top,
+            right: self.right - insets.right,
+            bottom: self.bottom - insets.bottom,
+        }
+    }
+
+    /// Half the width and height of the largest rectangle inside this one
+    /// with `point` in its middle: on each axis, how far the nearer edge is.
+    pub(crate) fn half_about(&self, point: ScreenCoordinate) -> (f64, f64) {
+        ((point.x - self.left).min(self.right - point.x), (point.y - self.top).min(self.bottom - point.y))
+    }
+}
+
 /// One view of a map: its camera, size and projection, and the matrices it
 /// draws with. A view never changes: a map that moves its camera makes a new
 /// one.
@@ -445,15 +480,17 @@ impl View {
         self.params().center_clamped_to_ground
     }
 
+    /// The visible area: the view less the viewport's padding.
+    pub(crate) fn visible_area(&self) -> ScreenRect {
+        let Size { width, height } = self.size();
+        ScreenRect { left: 0.0, top: 0.0, right: f64::from(width), bottom: f64::from(height) }.inset(&self.padding())
+    }
+
     /// The focal point: the pixel, from the top left, where the center
     /// draws, the focus's fraction of the way across the visible area.
     pub(crate) fn focal_point(&self) -> ScreenCoordinate {
-        let Size { width, height } = self.size();
-        let (padding, focus) = (self.padding(), self.focus());
-        ScreenCoordinate::new(
-            padding.left + focus.x * (f64::from(width) - padding.left - padding.right),
-            padding.top + focus.y * (f64::from(height) - padding.top - padding.bottom),
-        )
+        let (area, focus) = (self.visible_area(), self.focus());
+        ScreenCoordinate::new(area.left + focus.x * area.width(), area.top + focus.y * area.height())
     }
 
     /// The focal point's offset from the middle of the view, in pixels.

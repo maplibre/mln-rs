@@ -69,12 +69,8 @@ impl Flight {
         animation: &AnimationOptions,
         linear: bool,
     ) -> (Self, Duration, ApparentZoom) {
-        let padding = state.view().padding();
-        let size = state.view().size();
-        let w0 = f64::max(
-            f64::from(size.width) - padding.left - padding.right,
-            f64::from(size.height) - padding.top - padding.bottom,
-        );
+        let visible = state.view().visible_area();
+        let w0 = f64::max(visible.width(), visible.height());
         let w1 = w0 / crate::camera::zoom_scale(path.end_zoom - path.start_zoom);
         let u1 = match &path.ground {
             GroundPath::Endpoint => 0.0,

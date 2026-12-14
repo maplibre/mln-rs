@@ -9,7 +9,7 @@ use mln_style::size::Size;
 use crate::camera::map_view::ViewProjection;
 use crate::camera::transform::Transform;
 use crate::camera::transform::anchor::{FlatCameraFrame, sees_plane};
-use crate::camera::view::{ViewParams, max_mercator_horizon_angle};
+use crate::camera::view::{ScreenRect, ViewParams, max_mercator_horizon_angle};
 use crate::camera::view_converter::lat_lng_for_pixel;
 use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveProjection, View};
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -179,36 +179,13 @@ struct Drawn {
     bulge: [DVec4; 2],
 }
 
-/// The edges of a fit's frame, in pixels from the view's top left.
-struct Frame {
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
-}
-
-impl Frame {
-    /// `view`'s visible area less `margin`, or `None` where `view`'s focal
-    /// point isn't inside it: where it is empty or the focal point is on or
-    /// past an edge of it.
-    fn around_focal_point(view: &View, margin: &EdgeInsets) -> Option<Frame> {
-        let Size { width, height } = view.size();
-        let (padding, focal) = (view.padding(), view.focal_point());
-        let frame = Frame {
-            left: padding.left + margin.left,
-            top: padding.top + margin.top,
-            right: f64::from(width) - padding.right - margin.right,
-            bottom: f64::from(height) - padding.bottom - margin.bottom,
-        };
-        let inside = frame.left < focal.x && focal.x < frame.right && frame.top < focal.y && focal.y < frame.bottom;
-        inside.then_some(frame)
-    }
-
-    /// Half the width and height of the largest frame inside this one with
-    /// `point` in its middle: on each axis, how far the nearer edge is.
-    fn half_about(&self, point: ScreenCoordinate) -> (f64, f64) {
-        ((point.x - self.left).min(self.right - point.x), (point.y - self.top).min(self.bottom - point.y))
-    }
+/// `view`'s visible area less `margin`, the frame a fit keeps an area in, or
+/// `None` where `view`'s focal point isn't inside it: where it is empty or
+/// the focal point is on or past an edge of it.
+fn frame_around_focal_point(view: &View, margin: &EdgeInsets) -> Option<ScreenRect> {
+    let (frame, focal) = (view.visible_area().inset(margin), view.focal_point());
+    let inside = frame.left < focal.x && focal.x < frame.right && frame.top < focal.y && focal.y < frame.bottom;
+    inside.then_some(frame)
 }
 
 /// The camera at `transform`'s focus, bearing and pitch that fits the
@@ -218,7 +195,7 @@ impl Frame {
 /// `start`'s center. The zoom is the highest that keeps every sample
 /// inside, no higher than `max_zoom`, within the transform's limits. Fails
 /// where `margin` leaves no room around the focal point
-/// ([`Frame::around_focal_point`]), and where the middle has no location.
+/// ([`frame_around_focal_point`]), and where the middle has no location.
 fn fit(
     transform: &Transform,
     margin: &EdgeInsets,
@@ -229,7 +206,7 @@ fn fit(
 ) -> Result<CameraOptions, Error> {
     let state = transform.state();
     let base = state.view();
-    let frame = Frame::around_focal_point(base, margin).ok_or_else(|| {
+    let frame = frame_around_focal_point(base, margin).ok_or_else(|| {
         Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
     })?;
     let focal = base.focal_point();
@@ -239,7 +216,7 @@ fn fit(
         frame
     } else {
         let (x, y) = frame.half_about(focal);
-        Frame { left: focal.x - x, top: focal.y - y, right: focal.x + x, bottom: focal.y + y }
+        ScreenRect { left: focal.x - x, top: focal.y - y, right: focal.x + x, bottom: focal.y + y }
     };
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
@@ -284,7 +261,7 @@ fn fit(
 /// about its center moves a place's homogeneous pixel along the line from the
 /// center's through its own, so each edge of the frame limits the scale
 /// linearly.
-fn scale_into(drawn: &Drawn, frame: &Frame) -> Option<f64> {
+fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
     let Drawn { center, samples, bulge } = drawn;
     if !(center.is_finite() && center.w > 0.0) {
         return None;
@@ -478,7 +455,7 @@ pub(crate) fn camera_for_box(
 
     // The box's middle goes at the focal point, so the visible area's edge
     // nearer it limits each axis; without room around it, half the view does.
-    let half = Frame::around_focal_point(view, &EdgeInsets::default())
+    let half = frame_around_focal_point(view, &EdgeInsets::default())
         .map_or((0.5 * f64::from(size.width), 0.5 * f64::from(size.height)), |frame| {
             frame.half_about(view.focal_point())
         });
