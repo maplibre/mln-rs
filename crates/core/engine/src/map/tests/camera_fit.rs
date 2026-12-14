@@ -359,6 +359,29 @@ fn a_fit_that_needs_a_zoom_below_the_limits_gets_the_lowest(
     }
 }
 
+/// A tilted fit frames an area behind the camera, also where the map's
+/// minimum zoom is above the zoom that would bring the area in front of the
+/// camera where it stands.
+#[test]
+fn a_tilted_fit_frames_an_area_behind_the_camera() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map_in(&run_loop, MERCATOR);
+    map.set_camera_settings(&CameraSettingsOptions { min_zoom: Some(10.0), ..Default::default() }).unwrap();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(45.0, 0.0)),
+        zoom: Some(14.0),
+        pitch: Some(60.0),
+        ..Default::default()
+    });
+    // A town 150 km south of the center, which at zoom 10 is behind the
+    // camera.
+    let town = LatLngBounds::hull(ll(43.56, -0.13), ll(43.74, 0.13));
+
+    let camera = map.camera_for_lat_lng_bounds(&town, &CameraFitOptions::default()).unwrap();
+    assert_abs_diff_eq!(camera.pitch.unwrap(), 60.0, epsilon = 1e-9);
+    assert_framed(&mut map, &camera, &town, &EdgeInsets::default());
+}
+
 /// A fit at a pitch outside the map's pitch limits is the fit at the nearest
 /// limit.
 #[test]

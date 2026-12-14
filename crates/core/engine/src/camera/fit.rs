@@ -88,8 +88,16 @@ fn camera_for_world_points(
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let view = transform.view();
-    let start = (view.center(WrapMode::Unwrapped), view.zoom());
-    fit(transform, margin, center, max_zoom, start, |view| {
+    // The fit steps from the middle of the points' box, which lies among
+    // them, so a camera looking at it has some of them in front at any zoom.
+    // From the map's center, a zoom that the limits raise can leave them all
+    // behind a tilted camera.
+    let (min, max) = points.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), point| {
+        (min.min(DVec2::new(point.x, point.y)), max.max(DVec2::new(point.x, point.y)))
+    });
+    let middle = Point::new(f64::midpoint(min.x, max.x), f64::midpoint(min.y, max.y));
+    let start = view.world().lat_lng_from_world(&middle).unwrap_or_else(|_| view.center(WrapMode::Unwrapped));
+    fit(transform, margin, center, max_zoom, (start, view.zoom()), |view| {
         let (place, height) = (view.center_world(), view.center_altitude());
         let center = view.world_to_homogeneous_pixel(&place, height);
         let across = |dx, dy| view.world_to_homogeneous_pixel(&Point::new(place.x + dx, place.y + dy), height) - center;
