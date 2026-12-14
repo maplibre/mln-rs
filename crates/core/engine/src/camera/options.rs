@@ -40,9 +40,12 @@ pub enum PaddingKeep {
     /// a keyboard or a sheet opens.
     #[default]
     Center,
-    /// The picture: the location drawn at the new focal point becomes the
-    /// center, so nothing on screen moves, as when a panel slides over a
-    /// place the user is looking at. Where the new focal point shows no
+    /// The picture at the new focal point: the location drawn there, over
+    /// terrain that clamps the center the ground drawn there, becomes the
+    /// center and stays where it is on screen, as when a panel slides over a
+    /// place the user is looking at. An unpitched flat map keeps its whole
+    /// picture; in a pitched view or on the globe, the rest of the picture
+    /// shifts with the perspective. Where the new focal point shows no
     /// location, as in the sky of a pitched view or in the space around the
     /// globe, the center stays where it is.
     Picture,

@@ -11,10 +11,13 @@ use glam::DVec2;
 use mln_style::Edit;
 use mln_style::geo::{LatLng, WrapMode};
 
+use super::terrain_camera::{map_over, pixel, start};
 use crate::camera::{
-    AnimationOptions, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, Elevation,
+    AnimationOptions, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, Elevation, PaddingKeep,
+    ViewportOptions,
 };
 use crate::exec::queue::Queue;
+use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::{Map, MapEvent, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::{RenderMode, RendererEvent, Repaint, StillImageId, UpdateId};
@@ -337,6 +340,32 @@ fn an_unclamped_center_keeps_its_altitude() {
     // Clamping it again stands it on the ground.
     map.set_center_clamped_to_ground(true);
     assert_eq!((500.0, Some(300.0)), ground(&map));
+}
+
+/// A change of the padding that keeps the picture, over terrain that clamps
+/// the center, makes the ground drawn at the new focal point the center: it
+/// stays where it drew, and the center stands on it.
+#[test]
+fn a_padding_change_that_keeps_the_picture_centers_the_ground_drawn_at_the_new_focal_point() {
+    let run_loop = Queue::<()>::new();
+    let slope: Arc<dyn Elevation> = Arc::new(Slope { x: world(&start()).x, height: 1000.0, rise: 1e7 });
+    let (mut map, _) = map_over(Some(&slope), &run_loop);
+    // The visible area is 312 by 412 pixels, 200 from the left edge.
+    let focal = ScreenCoordinate::new(200.0 + 0.5 * 312.0, 0.5 * 412.0);
+    let view = map.transform_state().view();
+    let hit = view.ground_at_pixel(&focal, &*slope).expect("ground at the new focal point");
+    assert!(hit.height > view.center_altitude() + 100.0, "the ground there rises above the center");
+
+    map.set_viewport_options(&ViewportOptions {
+        padding: Some(EdgeInsets::new(0.0, 200.0, 100.0, 0.0)),
+        padding_keep: PaddingKeep::Picture,
+        ..Default::default()
+    });
+    let view = map.transform_state().view();
+    let drawn = pixel(view, hit.world, hit.height);
+    assert_abs_diff_eq!(focal.x, drawn.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(focal.y, drawn.y, epsilon = 1e-6);
+    assert_eq!(slope.at(view.center(WrapMode::Wrapped)).unwrap(), view.center_altitude());
 }
 
 /// Once terrain stops drawing, the planes fit the flat map and a clamped

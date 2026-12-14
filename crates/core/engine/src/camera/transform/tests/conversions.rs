@@ -221,7 +221,8 @@ fn a_padding_change_keeps_the_center_by_default(#[case] camera_projection: Camer
 }
 
 /// A change of the viewport's padding that keeps the picture moves nothing
-/// on screen: the location at the new focal point becomes the center.
+/// on the screen of an unpitched flat map: the location at the new focal
+/// point becomes the center.
 #[rstest]
 #[case::north_up(0.0)]
 #[case::turned(30.0)]
@@ -244,6 +245,33 @@ fn a_padding_change_that_keeps_the_picture_moves_nothing_on_screen(#[case] beari
     for (pixel, location) in pixels.into_iter().zip(before) {
         assert_same_place(location, shown_at(&transform, pixel));
     }
+}
+
+/// A change of the viewport's padding that keeps the picture of a pitched
+/// view, flat or on the globe, makes the location drawn at the new focal
+/// point the center, and it stays where it drew.
+#[rstest]
+#[case::flat(sized(800, 600), 10.0)]
+#[case::globe(globe(ll(0.0, 0.0), 0.0, 0.0, 0.0), 5.0)]
+fn a_pitched_padding_change_that_keeps_the_picture_keeps_the_location_at_the_new_focal_point(
+    #[case] mut transform: Transform,
+    #[case] zoom: f64,
+) {
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(10.0, -100.0)),
+        zoom: Some(zoom),
+        bearing: Some(30.0),
+        pitch: Some(50.0),
+        ..Default::default()
+    });
+    let focal = sc(200.0 + 0.5 * 400.0, 100.0 + 0.5 * 200.0);
+    let at_focal_point = shown_at(&transform, focal);
+
+    transform.set_padding(&insets(100.0, 200.0, 300.0, 200.0), PaddingKeep::Picture);
+    assert_same_place(at_focal_point, unwrapped_center(&transform));
+    let drawn = transform.lat_lng_to_screen_coordinate(&at_focal_point);
+    assert_abs_diff_eq!(focal.x, drawn.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(focal.y, drawn.y, epsilon = 1e-6);
 }
 
 /// A change of the viewport's padding that keeps the picture keeps the

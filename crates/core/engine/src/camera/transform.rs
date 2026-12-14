@@ -13,6 +13,7 @@ use mln_style::time::Instant;
 use parking_lot::Mutex;
 
 use crate::camera::constraints::{AxisRegimes, BearingLatch, Regime};
+use crate::camera::view::Pose;
 use crate::camera::{
     AnimationOptions, CameraDetents, CameraLimits, CameraMomentum, CameraNotches, CameraOptions, CameraProjection,
     CenterAndBearing, ConstrainMode, FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation, PaddingKeep,
@@ -281,10 +282,10 @@ impl Transform {
     ///
     /// [`PaddingKeep::Center`] keeps the center's location, and a change
     /// that holds a location under a pixel holds it where the focal point's
-    /// move put it. [`PaddingKeep::Picture`] keeps what the view shows, and
-    /// the pixels that changes hold: the location drawn at the new focal
-    /// point, at the center's altitude, becomes the center, unless the view
-    /// shows none there.
+    /// move put it. [`PaddingKeep::Picture`] keeps the pixels that changes
+    /// hold, and makes the location drawn at the new focal point, from
+    /// [`location_shown_at`](Self::location_shown_at), the center, unless
+    /// the view shows none there.
     fn reframe(&mut self, keep: PaddingKeep, change: impl FnOnce(&mut TransformState)) {
         self.emit(TransformEvent::CameraWillChange(CameraChange::default()));
         let mut next = self.state.clone();
@@ -295,8 +296,9 @@ impl Transform {
             PaddingKeep::Picture => (Vec::new(), self.location_shown_at(&to)),
         };
         self.state = next;
-        if let Some(center) = shown {
-            self.state.commit_pose(self.state.pose_at_center(center), CameraFields::CENTER, self.regimes(), None);
+        if let Some((center, center_altitude)) = shown {
+            let pose = Pose { center_altitude, ..self.state.pose_at_center(center) };
+            self.state.commit_pose(pose, CameraFields::CENTER, self.regimes(), None);
         }
         let mut camera = CameraOptions::default();
         self.state.plan_position(&mut camera, AxisRegimes::RESTING);
@@ -308,15 +310,23 @@ impl Transform {
         self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
     }
 
-    /// The location that `pixel` shows on the plane at the center's
-    /// altitude, or `None` where it shows none, as in the sky or the space
-    /// around the globe.
-    fn location_shown_at(&self, pixel: &ScreenCoordinate) -> Option<LatLng> {
-        let (view, height) = (self.view(), self.view().center_altitude());
+    /// The location that `pixel` shows, and its altitude: under terrain that
+    /// clamps the center, the ground drawn there, and elsewhere the plane at
+    /// the center's altitude. `None` where it shows none, as in the sky or
+    /// the space around the globe.
+    fn location_shown_at(&self, pixel: &ScreenCoordinate) -> Option<(LatLng, f64)> {
+        let view = self.view();
+        if let Some(TerrainGround { elevation: Some(ground), clamped: true }) = &self.terrain
+            && let Some(hit) = view.ground_at_pixel(pixel, &**ground)
+        {
+            return Some((hit.location(view.world(), WrapMode::Unwrapped), hit.height));
+        }
+        let height = view.center_altitude();
         if !anchor::sees_plane(view, pixel, height) {
             return None;
         }
-        view.screen_coordinate_to_lat_lng_at(pixel, height, WrapMode::Unwrapped).ok()
+        let location = view.screen_coordinate_to_lat_lng_at(pixel, height, WrapMode::Unwrapped).ok()?;
+        Some((location, height))
     }
 
     #[must_use]
