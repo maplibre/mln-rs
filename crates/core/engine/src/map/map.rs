@@ -1548,10 +1548,10 @@ impl Map {
     }
 
     /// The camera that fits every point of `lat_lngs` inside the visible
-    /// area less `options.margin`, with `options.center`, or else the middle
-    /// of where they draw, at the focal point, as [`CameraFitOptions`]
-    /// describes. The camera has every field that decides what it shows:
-    /// center, zoom, focus, bearing and pitch. Fails with
+    /// area less `options.margin`, with `options.center`, or else their
+    /// middle, at the focal point, as [`CameraFitOptions`] describes. The
+    /// camera has every field that decides what it shows: center, zoom,
+    /// focus, bearing and pitch. Fails with
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
     /// focus or a margin that isn't valid and for a margin that leaves the
     /// focal point no room, as [`CameraFitOptions`] describes.
@@ -1616,7 +1616,7 @@ impl Map {
         // orientation and refitting if the curve hasn't converged.
         let mut converged = false;
         let mut lowest = max_zoom;
-        for _ in 0..6 {
+        for _ in 0..16 {
             let fitted_zoom = fitted.zoom.unwrap_or_else(|| state.view().zoom());
             lowest = lowest.min(fitted_zoom);
             let center = fitted.center.unwrap_or_else(|| state.view().center(WrapMode::Unwrapped));

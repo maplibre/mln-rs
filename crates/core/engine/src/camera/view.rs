@@ -1086,17 +1086,21 @@ impl View {
             camera_to_sea_level_distance
         };
 
-        // How far past the center, along the lowest plane, the ray at `angle`
-        // above the center of the view meets it: the law of sines in the
-        // triangle of the camera, the center and that point.
-        let ground_angle = PI / 2.0 + pitch;
-        let distance_past_center = |angle: f64| {
-            angle.sin() * lowest_plane / mln_style::math::clamp_f64(PI - ground_angle - angle, 0.01, PI - 0.01).sin()
-        };
-        let top_half_distance = distance_past_center(self.tan_fov_above_center().atan())
-            .min(distance_past_center(self.fov_center_to_horizon()));
+        (limited_pitch.sin() * self.distance_past_center(lowest_plane) + lowest_plane) * 1.01
+    }
 
-        (limited_pitch.sin() * top_half_distance + lowest_plane) * 1.01
+    /// How far past the center of the view, along a plane under the camera
+    /// that the line of sight meets `plane` pixels away, the view draws the
+    /// plane: to where the ray to its edge farthest up the map meets it, or
+    /// the ray to the horizon where that is nearer. The law of sines in the
+    /// triangle of the camera, the center and that place, whose angle there
+    /// is taken as no less than 0.01 radians.
+    fn distance_past_center(&self, plane: f64) -> f64 {
+        let ground_angle = PI / 2.0 + self.upright_pitch_and_roll().0;
+        let along = |angle: f64| {
+            angle.sin() * plane / mln_style::math::clamp_f64(PI - ground_angle - angle, 0.01, PI - 0.01).sin()
+        };
+        along(self.tan_fov_above_center().atan()).min(along(self.fov_center_to_horizon()))
     }
 
     /// Whether a flat map ends inside the view: its edge farthest up the map
@@ -1144,11 +1148,14 @@ impl View {
     }
 
     /// How far up the map from the focal point, in pixels, the view draws a
-    /// flat map's sea level: to its edge farthest up the map, or to the
-    /// horizon where that is nearer. [`far_z`](Self::far_z) is no nearer
-    /// than sea level is there.
+    /// flat map's sea level: where the place [`far_z`](Self::far_z) reaches
+    /// on a plane at sea level draws, whatever the zoom and the center's
+    /// altitude. The far plane of a view whose lowest plane is under sea
+    /// level is farther.
     pub(crate) fn sea_level_reach(&self) -> f64 {
-        self.camera_to_center_distance() * self.tan_fov_above_center().min(self.fov_center_to_horizon().tan())
+        let (sin, cos) = self.upright_pitch_and_roll().0.min(max_mercator_horizon_angle()).sin_cos();
+        let past = self.distance_past_center(1.0);
+        self.camera_to_center_distance() * past * cos / (1.0 + past * sin)
     }
 
     /// The unit direction up the map in the view, toward its far side, x

@@ -83,8 +83,7 @@ pub struct TileOptions {
 /// The camera that fits `area` in `map`'s view. Fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an empty area,
 /// for a focus or a margin that isn't valid, and for a margin that leaves
-/// the focal point outside the frame, or without a center on its edge, as
-/// [`CameraFitOptions`] describes.
+/// the focal point outside the frame, as [`CameraFitOptions`] describes.
 pub fn camera_for(
     map: &crate::map::Map,
     area: &CameraFitArea,

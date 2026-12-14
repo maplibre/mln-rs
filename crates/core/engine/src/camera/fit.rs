@@ -14,9 +14,10 @@ use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveP
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
-/// How far past a side of the frame, in pixels, a sample may draw. Rounding
-/// puts a sample that lies on a side a hair to either side of it, as it does
-/// the center itself where the focal point is on the frame's edge.
+/// How far past a line across the view, in pixels, a sample may draw.
+/// Rounding puts a sample that lies on the line a hair to either side of it,
+/// as it does the center itself where the focal point is on the frame's
+/// edge.
 const EDGE_SLACK: f64 = 1e-7;
 
 /// The share of the scale that brings a sample to the planet's horizon that
@@ -73,8 +74,8 @@ pub(crate) fn camera_for_lat_lng_bounds(
 ///
 /// Without `center`, the camera's center is the locations' middle: on the
 /// flat map, the middle of the box around them as a camera looking straight
-/// down draws them, and on the globe the place under the middle of the box
-/// around them in space.
+/// down draws them, and on the globe [`middle_on_globe`]'s, or the view's
+/// center where they have none.
 ///
 /// Fails where the visible area less `margin` is empty or the focal point is
 /// outside it.
@@ -90,18 +91,10 @@ pub(crate) fn camera_for_lat_lngs(
     }
     let view = transform.view();
     if view.is_globe() {
-        // The middle of the box around the locations on the unit sphere,
-        // wherever the antimeridian is. Where no side of the planet holds
-        // them it is the planet's middle, and the camera keeps its center.
         let center = center.unwrap_or_else(|| {
-            let (min, max) = lat_lngs
-                .iter()
-                .map(VerticalPerspectiveProjection::surface_vector)
-                .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(min, max), point| (min.min(point), max.max(point)));
-            ((min + max) * 0.5)
-                .try_normalize()
-                .and_then(VerticalPerspectiveProjection::surface_vector_to_lat_lng)
-                .unwrap_or_else(|| view.center(WrapMode::Unwrapped))
+            let places: Vec<DVec3> = lat_lngs.iter().map(VerticalPerspectiveProjection::surface_vector).collect();
+            middle_on_globe(&places, view.bearing_rad())
+                .map_or_else(|| view.center(WrapMode::Unwrapped), |(middle, _)| middle)
         });
         return camera_for_lat_lngs_on_globe(lat_lngs, center, transform, margin, max_zoom);
     }
@@ -121,33 +114,35 @@ fn camera_for_world_points(
     center: Option<LatLng>,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
+    let pixels = |view: &View| -> Vec<DVec4> {
+        points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect()
+    };
     let draw = |view: &View| {
         let (place, height) = (view.center_world(), view.center_altitude());
         let center = view.world_to_homogeneous_pixel(&place, height);
         let across = |dx, dy| view.world_to_homogeneous_pixel(&Point::new(place.x + dx, place.y + dy), height) - center;
-        let mut drawn = Drawn {
+        let drawn = Drawn {
             center,
-            samples: points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect(),
+            samples: pixels(view),
             bulge: [across(bulge, 0.0), across(0.0, bulge)],
             reach: f64::INFINITY,
         };
-        // The view draws sea level as far up the map as its horizon: one
-        // more side for the samples to stay inside.
+        // The view draws sea level from its near plane as far up the map as
+        // its horizon, a line across it.
         let up = view.up_the_map() * DVec2::new(1.0, -1.0);
         let focal = view.focal_point();
         let horizon = up.dot(DVec2::new(focal.x, focal.y)) + view.sea_level_reach();
-        drawn.reach = drawn.scale_inside(&[Side { normal: -up, offset: -horizon }]);
-        drawn
+        let ground = [Side::of_line(-up, -horizon), Side { normal: DVec4::W, offset: view.near_z() }];
+        Drawn { reach: drawn.scale_inside(&ground), ..drawn }
     };
     // Looking straight down, a camera draws the map to scale, so the middle
     // of the box around the samples there is the place in the middle of
-    // them.
+    // them. From zoom 0 above sea level, every sample is in front of it.
     let middle = || {
         let view = transform.view();
-        let overhead =
-            View::new(ViewParams { pose: Pose { pitch: 0.0, ..view.params().pose }, ..view.params().clone() });
-        let (min, max) = draw(&overhead)
-            .samples
+        let pose = Pose { pitch: 0.0, center_altitude: 0.0, scale: 1.0, ..view.params().pose };
+        let overhead = View::new(ViewParams { pose, ..view.params().clone() });
+        let (min, max) = pixels(&overhead)
             .iter()
             .map(|sample| sample.truncate().truncate() / sample.w)
             .fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), pixel| (min.min(pixel), max.max(pixel)));
@@ -202,17 +197,19 @@ fn camera_for_lat_lngs_on_globe(
     })
 }
 
-/// A straight line across the view and the side of it that is inside: the
-/// pixels where `normal . pixel` is at least `offset`.
+/// A plane through what a view draws and the side of it that is inside:
+/// the homogeneous pixels where `normal . pixel` is at least `offset`.
 struct Side {
-    normal: DVec2,
+    normal: DVec4,
     offset: f64,
 }
 
 impl Side {
-    /// How far inside a homogeneous pixel is, in pixels times its depth.
-    fn inside(&self, pixel: DVec4) -> f64 {
-        self.normal.dot(pixel.truncate().truncate()) - self.offset * pixel.w
+    /// The side of a line across the view that `normal` points to: the
+    /// pixels where `normal . pixel` is at least `offset`, less
+    /// [`EDGE_SLACK`].
+    fn of_line(normal: DVec2, offset: f64) -> Self {
+        Self { normal: normal.extend(0.0).extend(EDGE_SLACK - offset), offset: 0.0 }
     }
 }
 
@@ -226,9 +223,9 @@ struct Drawn {
     /// world, as what two perpendicular displacements of that length add to a
     /// homogeneous pixel.
     bulge: [DVec4; 2],
-    /// The most the map may scale about its center before a sample passes
-    /// the horizon, where the view stops drawing the ground: 0 or less where
-    /// one is past it at every scale.
+    /// The most the map may scale about its center before a sample leaves
+    /// the ground the view draws, past its horizon or its near plane: 0 or
+    /// less where one is off it at every scale.
     reach: f64,
 }
 
@@ -241,12 +238,12 @@ impl Drawn {
     fn scale_inside(&self, sides: &[Side]) -> f64 {
         let mut scale = f64::INFINITY;
         for side in sides {
-            let room = side.inside(self.center);
+            let room = side.normal.dot(self.center) - side.offset;
             // The farthest toward the side that the area strays from a sample.
-            let stray = side.inside(self.bulge[0]).hypot(side.inside(self.bulge[1]));
+            let stray = side.normal.dot(self.bulge[0]).hypot(side.normal.dot(self.bulge[1]));
             for sample in &self.samples {
                 // At scale `s` a place is `room - s * approach` inside.
-                let approach = stray - side.inside(*sample - self.center);
+                let approach = stray - side.normal.dot(*sample - self.center);
                 if approach > 0.0 {
                     scale = scale.min(room / approach);
                 }
@@ -270,29 +267,33 @@ fn fit(
     let base = state.view();
     let frame = base.visible_area().inset(margin);
     if !frame.contains(base.focal_point()) {
-        return Err(Error::invalid_argument("camera fit margin must leave the focal point inside the visible area"));
+        return Err(Error::invalid_argument(
+            "camera fit margin must leave room for the focal point in the visible area",
+        ));
     }
     let sides = [
-        Side { normal: DVec2::X, offset: frame.left - EDGE_SLACK },
-        Side { normal: DVec2::NEG_X, offset: -frame.right - EDGE_SLACK },
-        Side { normal: DVec2::Y, offset: frame.top - EDGE_SLACK },
-        Side { normal: DVec2::NEG_Y, offset: -frame.bottom - EDGE_SLACK },
+        Side::of_line(DVec2::X, frame.left),
+        Side::of_line(DVec2::NEG_X, -frame.right),
+        Side::of_line(DVec2::Y, frame.top),
+        Side::of_line(DVec2::NEG_Y, -frame.bottom),
     ];
-    let mut zoom = base.zoom();
-    let pose = state.pose_at(center, MercatorZoom::from_public(zoom));
+    // The solve is the same from any zoom. From zoom 0, rounding moves the
+    // pixels least.
+    let pose = state.pose_at(center, MercatorZoom::from_public(0.0));
     let drawn = draw(&View::new(ViewParams { pose, ..base.params().clone() }));
-    if drawn.center.is_finite() && drawn.center.w > 0.0 {
+    let zoom = if drawn.center.is_finite() && drawn.center.w > 0.0 {
         let scale = drawn.scale_inside(&sides).min(drawn.reach).max(0.0);
         // A fit on the globe uses the public zoom floor even where the globe
-        // could pan to a higher latitude at a lower Mercator zoom.
-        let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
-        zoom = state.domain().zoom(latitude, false).clamp_resting(f64::min(zoom + scale.log2(), max_zoom));
+        // could pan to a higher latitude at a lower Mercator zoom. The flat
+        // map's floor is the same at every latitude.
+        state.domain().zoom(0.0, false).clamp_resting(f64::min(scale.log2(), max_zoom))
     } else {
         tracing::error!(
             target: log_target::GENERAL,
             "Unable to calculate a zoom level that fits the area; keeping the zoom"
         );
-    }
+        base.zoom()
+    };
     Ok(CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() })
 }
 
@@ -742,43 +743,11 @@ fn camera_for_box_globe(
         }
     }
 
-    let sum = vectors.iter().copied().fold(DVec3::ZERO, |acc, v| acc + v);
-    if sum.length_squared() < 1e-12 {
+    let (target_center, size) = middle_on_globe(&vectors, view.bearing_rad())?;
+    if !(size.x > 0.0 || size.y > 0.0) {
         return None;
     }
-    let mean_ll = VerticalPerspectiveProjection::surface_vector_to_lat_lng(sum.normalize())?;
     let (sin_b, cos_b) = view.bearing_rad().sin_cos();
-
-    // Center on the geodesic bounding-box midpoint in `mean`'s camera-aligned
-    // frame (using `atan2` on the tangent projection so large whole-planet
-    // spans don't fold past 90° and zoom 24+ spans stay numerically exact).
-    let (mean_right, mean_forward, mean_up) = globe_camera_basis(&mean_ll, (-sin_b, cos_b));
-    let (mut mx_min, mut mx_max) = (f64::INFINITY, f64::NEG_INFINITY);
-    let (mut my_min, mut my_max) = (f64::INFINITY, f64::NEG_INFINITY);
-    for &v in &vectors {
-        let delta = v - mean_up;
-        let (dx, dy) = (delta.dot(mean_right), delta.dot(mean_forward));
-        let r_sin = dx.hypot(dy);
-        let scale = if r_sin > 0.0 { r_sin.atan2(mean_up.dot(v)) / r_sin } else { 1.0 };
-        let (x, y) = (dx * scale, dy * scale);
-        mx_min = mx_min.min(x);
-        mx_max = mx_max.max(x);
-        my_min = my_min.min(y);
-        my_max = my_max.max(y);
-    }
-    if !(mx_max > mx_min || my_max > my_min) {
-        return None;
-    }
-
-    let (mx, my) = (f64::midpoint(mx_min, mx_max), f64::midpoint(my_min, my_max));
-    let m = mx.hypot(my);
-    let target_vec = if m > 0.0 {
-        let dir = mean_right * (mx / m) + mean_forward * (my / m);
-        (mean_up * m.cos() + dir * m.sin()).normalize()
-    } else {
-        mean_up
-    };
-    let target_center = VerticalPerspectiveProjection::surface_vector_to_lat_lng(target_vec)?;
 
     // Express the 3D sphere vectors in the target center's local frame (matching
     // `VerticalPerspectiveProjection::globe_view_projection_matrix`). For unit
@@ -806,6 +775,41 @@ fn camera_for_box_globe(
         .zoom_for_apparent(view.apparent_zoom() + fit_scale.log2(), target_center.latitude())
         .as_f64();
     Some((view.lat_lng_near_center(&target_center), zoom))
+}
+
+/// The place in the middle of `places` on the unit sphere, and the size in
+/// radians of the box around them that it is the middle of: on the map that
+/// draws each place at its distance and direction from their mean, the box
+/// with its sides along and across `bearing`. `None` where the places have
+/// no mean, as two opposite ones.
+fn middle_on_globe(places: &[DVec3], bearing: f64) -> Option<(LatLng, DVec2)> {
+    let sum = places.iter().copied().fold(DVec3::ZERO, |acc, v| acc + v);
+    if sum.length_squared() < 1e-12 {
+        return None;
+    }
+    let mean = VerticalPerspectiveProjection::surface_vector_to_lat_lng(sum.normalize())?;
+    let (sin_b, cos_b) = bearing.sin_cos();
+    let (right, forward, up) = globe_camera_basis(&mean, (-sin_b, cos_b));
+    // `atan2` on the tangent projection, so that spans of most of the planet
+    // don't fold past 90 degrees and tiny ones stay exact.
+    let (min, max) = places
+        .iter()
+        .map(|&place| {
+            let delta = place - up;
+            let across = DVec2::new(delta.dot(right), delta.dot(forward));
+            let sin = across.length();
+            if sin > 0.0 { across * (sin.atan2(up.dot(place)) / sin) } else { across }
+        })
+        .fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), point| (min.min(point), max.max(point)));
+    let middle = (min + max) * 0.5;
+    let angle = middle.length();
+    let place = if angle > 0.0 {
+        let toward = (right * middle.x + forward * middle.y) / angle;
+        (up * angle.cos() + toward * angle.sin()).normalize()
+    } else {
+        up
+    };
+    Some((VerticalPerspectiveProjection::surface_vector_to_lat_lng(place)?, max - min))
 }
 
 /// Camera-aligned `(right, forward, up)` orthonormal basis on the unit sphere

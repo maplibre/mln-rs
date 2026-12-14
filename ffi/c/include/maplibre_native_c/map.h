@@ -533,8 +533,9 @@ typedef struct mln_camera_update {
  * point, the camera's focus of the way across the visible area. Its center
  * is `center`, or else the area's middle: on the flat map, the middle of the
  * box around the area as a camera looking straight down draws it, and on the
- * globe the center of bounds, or for other locations the place under the
- * middle of the box around them in space.
+ * globe the center of bounds, or for other locations the middle of the box
+ * around them on a map that draws each at its distance and direction from
+ * their average.
  *
  * Looking straight down at the flat map, the area's middle is the middle of
  * where it draws. A tilted camera draws the nearer half larger, and the globe

@@ -60,8 +60,9 @@ pub struct CameraOptions {
 /// point, its `focus` of the way across the visible area. Its center is
 /// `center`, or else the area's middle: on the flat map, the middle of the
 /// box around the area as a camera looking straight down draws it, and on
-/// the globe the center of bounds, or for other locations the place under
-/// the middle of the box around them in space.
+/// the globe the center of bounds, or for other locations the middle of the
+/// box around them on a map that draws each at its distance and direction
+/// from their average.
 ///
 /// Looking straight down at the flat map, the area's middle is the middle of
 /// where it draws. A tilted camera draws the nearer half larger, and the
@@ -73,7 +74,9 @@ pub struct CameraOptions {
 /// side of the globe the camera sees, no higher than `max_zoom`, within the
 /// map's zoom limits. An area that needs a lower zoom than the limits allow
 /// gets the lowest, as does one that no zoom shows whole on the globe, or
-/// that reaches past a focal point on the frame's edge.
+/// that reaches past a focal point on the frame's edge. Of bounds on the
+/// globe, the fit keeps the corners and the middles of the edges inside the
+/// frame, and the edges bulge past it a little between them.
 ///
 /// A fit fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where the

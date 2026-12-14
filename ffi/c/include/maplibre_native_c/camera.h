@@ -87,7 +87,9 @@ MLN_API mln_status mln_map_get_camera(
  * no higher than their `max_zoom`, and within the map's zoom limits. An area
  * that needs a lower zoom than the limits allow gets the lowest, as does one
  * that no zoom shows whole on the globe, or that reaches past a focal point
- * on the frame's edge.
+ * on the frame's edge. Of bounds on the globe, the zoom keeps the corners and
+ * the middles of the edges inside the frame, and the edges bulge past it a
+ * little between them.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave
