@@ -58,6 +58,13 @@ impl EdgeInsets {
         EdgeInsets { top, left, bottom, right }
     }
 
+    /// Whether every inset is finite and at least 0, as the viewport's
+    /// padding and frustum offset must be.
+    #[must_use]
+    pub(crate) fn is_valid(&self) -> bool {
+        [self.top, self.left, self.bottom, self.right].iter().all(|value| value.is_finite() && *value >= 0.0)
+    }
+
     #[must_use]
     pub fn top(&self) -> f64 {
         self.top

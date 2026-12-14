@@ -269,8 +269,17 @@ impl Transform {
     }
 
     /// Sets the viewport's padding at once, keeping what `keep` says, as
-    /// [`reframe`](Self::reframe) does.
+    /// [`reframe`](Self::reframe) does. Leaves the padding as it is for an
+    /// inset that is negative or not finite.
     pub(crate) fn set_padding(&mut self, padding: &EdgeInsets, keep: PaddingKeep) {
+        if !padding.is_valid() {
+            tracing::warn!(
+                target: log_target::GENERAL,
+                ?padding,
+                "The viewport's padding must be finite and at least 0; keeping the padding"
+            );
+            return;
+        }
         if self.view().padding() != *padding {
             self.reframe(keep, |state| state.set_padding(padding));
         }

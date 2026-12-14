@@ -298,6 +298,20 @@ fn a_padding_change_that_keeps_the_picture_keeps_the_center_where_the_focal_poin
     assert_eq!(before, unwrapped_center(&transform));
 }
 
+/// A viewport padding with an inset that is negative or not finite leaves
+/// the padding as it was.
+#[test]
+fn an_invalid_padding_is_ignored() {
+    let mut transform = sized(800, 600);
+    let padding = insets(0.0, 0.0, 200.0, 0.0);
+    transform.set_padding(&padding, PaddingKeep::Center);
+
+    transform.set_padding(&insets(f64::NAN, 0.0, 0.0, 0.0), PaddingKeep::Center);
+    assert_eq!(padding, transform.view().padding());
+    transform.set_padding(&insets(0.0, -10.0, 0.0, 0.0), PaddingKeep::Picture);
+    assert_eq!(padding, transform.view().padding());
+}
+
 /// A move by an offset brings the location that offset from the middle to
 /// it, step after step.
 #[test]

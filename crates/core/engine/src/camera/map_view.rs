@@ -105,7 +105,8 @@ pub struct Viewport {
     /// and keyboard, leaves the map. The camera's
     /// [`focus`](Camera::focus) places the center in it, and fits and flights
     /// size themselves to it. It isn't part of the camera: a change applies
-    /// at once, as a resize does.
+    /// at once, as a resize does. Each inset is finite and at least 0; the
+    /// map keeps its padding in place of one that isn't.
     pub padding: EdgeInsets,
     pub north_orientation: NorthOrientation,
     /// Insets that move the vanishing point off the center of the map.
@@ -538,7 +539,7 @@ impl MapView {
         if !camera.focus.is_valid() {
             return Err(Error::invalid_argument("view camera focus must be within 0 and 1"));
         }
-        if !valid_insets(&self.viewport.padding) || !valid_insets(&self.viewport.frustum_offset) {
+        if !self.viewport.padding.is_valid() || !self.viewport.frustum_offset.is_valid() {
             return Err(Error::invalid_argument("view padding and frustum offset must be finite and at least 0"));
         }
         let extent = &self.extent;
@@ -550,10 +551,6 @@ impl MapView {
         }
         Ok(())
     }
-}
-
-fn valid_insets(insets: &EdgeInsets) -> bool {
-    [insets.top, insets.left, insets.bottom, insets.right].iter().all(|value| value.is_finite() && *value >= 0.0)
 }
 
 #[cfg(test)]
