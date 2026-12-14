@@ -224,16 +224,12 @@ impl Path {
                 } else {
                     t * crate::camera::zoom_scale(self.end_zoom - self.start_zoom).clamp(0.5, 2.0).powf(1.0 - t)
                 };
-                // The globe turns the short way; a limit that keeps the camera
-                // in one copy of the world keeps each frame's center there.
-                let c = state
-                    .constrained_copy(&VerticalPerspectiveProjection::interpolate_lat_lng(
-                        &a.center.unwrapped(),
-                        *latitude,
-                        *longitude,
-                        frac,
-                    ))
-                    .unwrapped();
+                let c = VerticalPerspectiveProjection::interpolate_lat_lng(
+                    &a.center.unwrapped(),
+                    *latitude,
+                    *longitude,
+                    frac,
+                );
                 let z = if self.flight.is_none() && a.zoom == b.zoom {
                     a.zoom
                 } else {
@@ -378,7 +374,7 @@ impl Transform {
         }
 
         let unwrapped = camera.center.unwrap_or(start_lat_lng.unwrapped());
-        let copy = self.state.constrained_copy(&unwrapped).unwrapped();
+        let copy = self.state.bounds_copy(&unwrapped).unwrapped();
         let lat_lng_end = UnwrappedLatLng::as_given(if regimes.pan == Regime::Resting {
             self.state
                 .constrained_center(&copy, if immediate || camera.zoom.is_some() { zoom } else { self.view().zoom() })

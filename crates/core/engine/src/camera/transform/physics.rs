@@ -407,7 +407,7 @@ impl Transform {
             return None;
         }
         let (globe, cur) = (self.view().is_globe(), self.view().center(WrapMode::Unwrapped));
-        let raw = if globe { self.state.constrained_copy(raw_center).unwrapped() } else { *raw_center };
+        let raw = if globe { self.state.bounds_copy(raw_center).unwrapped() } else { *raw_center };
         let space = PanSpace::for_pose(self.view().zoom(), cur.latitude(), globe);
         let ((cu, cv), (ru, rv)) = (space.coords(&self.state, &cur)?, space.coords(&self.state, &raw)?);
         let ((ua, va), (vu, vv)) = (space.axes(&self.state), space.velocity(self.view(), velocity_screen));

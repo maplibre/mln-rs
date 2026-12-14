@@ -454,7 +454,7 @@ impl TransformState {
 
     pub(crate) fn clamp_to_limits(&mut self) -> bool {
         let before = self.view.params().clone();
-        self.set_lat_lng_zoom(&self.constrained_copy(&self.view.center(WrapMode::Unwrapped)), self.view.zoom());
+        self.set_lat_lng_zoom(&self.view.center_unwrapped(), self.view.zoom());
         self.clamp_orientation(AxisRegimes::RESTING, None);
         *self.view.params() != before
     }
@@ -466,7 +466,7 @@ impl TransformState {
     pub fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         let (bounds_changed, constrain_changed) = self.set_limits_deferred(&limits)?;
         if bounds_changed || constrain_changed {
-            self.set_lat_lng_zoom(&self.constrained_copy(&self.view.center(WrapMode::Unwrapped)), self.view.zoom());
+            self.set_lat_lng_zoom(&self.view.center_unwrapped(), self.view.zoom());
         }
         if !bounds_changed && constrain_changed {
             self.constrain_position(self.view.scale());
@@ -574,7 +574,7 @@ impl TransformState {
             return;
         };
         if let Some(center) = &mut requested_camera.center {
-            *center = self.constrained_copy(center).unwrapped();
+            *center = self.bounds_copy(center).unwrapped();
         }
         let current_center = self.view.center_unwrapped();
         let requested = *requested_zoom;
@@ -598,30 +598,25 @@ impl TransformState {
         }
     }
 
-    /// The copy of the world that the camera's limits put `lat_lng` in: the
-    /// copy inside the bounds, the first copy when
-    /// [`ConstrainMode::WidthAndHeight`] keeps the camera in one, or else the
-    /// copy `lat_lng` is in.
     #[must_use]
-    pub(crate) fn constrained_copy(&self, lat_lng: &LatLng) -> UnwrappedLatLng {
-        let world = self.view.world();
+    pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> UnwrappedLatLng {
         match &self.limits.bounds {
-            Some(bounds) if world.wraps() => bounds.nearest_copy(lat_lng),
-            None if world.wraps() && self.constrain_mode() == ConstrainMode::WidthAndHeight => {
-                UnwrappedLatLng::as_given(world.wrap(*lat_lng))
-            }
+            Some(bounds) if self.view.world().wraps() => bounds.nearest_copy(lat_lng),
             _ => UnwrappedLatLng::as_given(*lat_lng),
         }
     }
 
+    /// Whether [`ConstrainMode::WidthAndHeight`] walls the view in the first
+    /// copy of the world, as it does a flat view of a world that wraps.
+    fn walled_in_one_copy(&self) -> bool {
+        self.view.world().wraps() && !self.view.is_globe() && self.constrain_mode() == ConstrainMode::WidthAndHeight
+    }
+
     /// Whether the camera may move from one copy of the world to another:
-    /// where the world wraps and no limit keeps it in one copy
-    /// ([`constrained_copy`](Self::constrained_copy)).
+    /// where the world wraps and neither bounds nor walls keep it in one.
     #[must_use]
     pub(crate) fn moves_between_copies(&self) -> bool {
-        self.view.world().wraps()
-            && self.limits.bounds.is_none()
-            && self.constrain_mode() != ConstrainMode::WidthAndHeight
+        self.view.world().wraps() && self.limits.bounds.is_none() && !self.walled_in_one_copy()
     }
 
     #[must_use]
@@ -690,12 +685,11 @@ impl TransformState {
     }
 
     /// Where a move on the globe to `center` puts the camera: in the copy of
-    /// the world that its limits allow, nearest the camera's, as the sphere
-    /// names each location once.
+    /// the world nearest the camera's, as the sphere names each location once.
     pub(crate) fn globe_position(&self, center: LatLng, regimes: AxisRegimes) -> (UnwrappedLatLng, f64) {
         let target =
             if regimes.pan == Regime::Resting { self.constrained_center(&center, self.view.zoom()) } else { center };
-        let mut target = self.constrained_copy(&target);
+        let mut target = UnwrappedLatLng::as_given(target);
         if self.moves_between_copies() {
             target.unwrap_for_shortest_path(&self.view.center_unwrapped());
         }
@@ -726,6 +720,8 @@ impl TransformState {
             && let Some(bounds) = &self.limits.bounds
         {
             bounds.constrain(&lat_lng)
+        } else if !pan_elastic && self.walled_in_one_copy() {
+            world.wrap(lat_lng)
         } else {
             lat_lng
         };
