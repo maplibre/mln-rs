@@ -989,16 +989,20 @@ fn a_fit_over_a_center_under_sea_level_keeps_the_area_in_front_of_the_near_plane
 
 /// A tilted fit whose zoom lowers the pitch that the map's limits allow,
 /// which changes the zoom that fits, settles at the pitch its own zoom
-/// allows.
-#[test]
-fn a_tilted_fit_settles_at_the_pitch_its_zoom_allows() {
+/// allows, as a navigation camera's does with its location low in the view
+/// and the route far ahead.
+#[rstest]
+#[case::a_place_ahead(Focus::default(), 0.1)]
+#[case::a_route_far_ahead_of_a_location_low_in_the_view(Focus::new(0.5, 0.75), 0.25)]
+fn a_tilted_fit_settles_at_the_pitch_its_zoom_allows(#[case] focus: Focus, #[case] ahead: f64) {
     let run_loop = Queue::<()>::new();
     let map = map(&run_loop);
-    let options = CameraFitOptions { center: Some(ll(0.0, 0.0)), pitch: Some(60.0), ..Default::default() };
+    let options =
+        CameraFitOptions { center: Some(ll(0.0, 0.0)), focus: Some(focus), pitch: Some(60.0), ..Default::default() };
 
-    let camera = map.camera_for_lat_lngs(&[ll(0.1, 0.0)], &options).unwrap();
+    let camera = map.camera_for_lat_lngs(&[ll(ahead, 0.0)], &options).unwrap();
     let limit = crate::camera::PitchLimit::DEFAULT.at(camera.zoom.unwrap());
-    assert!(limit > 40.0, "{camera:?}");
+    assert!(limit > 30.0, "{camera:?}");
     assert_abs_diff_eq!(camera.pitch.unwrap(), limit, epsilon = 1e-3);
 }
 

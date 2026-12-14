@@ -1617,7 +1617,7 @@ impl Map {
         // orientation and refitting if the curve hasn't converged.
         let mut converged = false;
         let mut lowest = max_zoom;
-        for _ in 0..16 {
+        for _ in 0..64 {
             let fitted_zoom = fitted.zoom.unwrap_or_else(|| state.view().zoom());
             lowest = lowest.min(fitted_zoom);
             let center = fitted.center.unwrap_or_else(|| state.view().center(WrapMode::Unwrapped));
