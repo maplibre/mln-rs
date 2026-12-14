@@ -80,12 +80,15 @@ MLN_API mln_status mln_map_get_camera(
 /**
  * Computes a camera that fits `area` in the map's view.
  *
- * The camera sets the center, zoom, padding, bearing, and pitch, so moving to
- * it shows the view that it fits. Its zoom stays within the map's zoom limits.
+ * The camera sets the center, zoom, focus, bearing, and pitch, so moving to it
+ * shows the view that it fits. Its zoom is the highest that keeps the area in
+ * the frame that `fit_options` describes, no higher than their `max_zoom`, and
+ * within the map's zoom limits: an area that needs a lower zoom than the
+ * limits allow gets the lowest they do.
  *
  * Completes with:
- * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
- *   the area.
+ * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave no
+ *   room around the focal point.
  */
 MLN_BINDING("execution=query;result=mln_camera_options")
 MLN_API mln_status mln_map_camera_for_area(
@@ -103,8 +106,8 @@ MLN_API mln_status mln_map_camera_for_area(
  * applies the change, before an animation ends.
  *
  * Completes with:
- * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
- *   the area. The camera doesn't move.
+ * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave no
+ *   room around the focal point. The camera doesn't move.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_map_fit_camera(
