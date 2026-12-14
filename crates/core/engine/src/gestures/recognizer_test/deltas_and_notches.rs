@@ -860,8 +860,8 @@ fn a_pan_delta_with_an_anchor_does_not_reanchor_an_in_flight_center_zoom_ease() 
     let mut rig = Rig::new();
     let padding = crate::geo::EdgeInsets { top: 0.0, left: 0.0, bottom: 200.0, right: 0.0 };
     rig.input.camera.set_padding(&padding, crate::camera::PaddingKeep::Center);
-    let padded_center = p(400.0, 200.0);
-    let ground = rig.unproject(padded_center);
+    let focal_point = p(400.0, 200.0);
+    let ground = rig.unproject(focal_point);
 
     rig.send(Input::Delta { anchor: None, discrete: true, pan: p(0.0, 0.0), zoom: 1.0, bearing: 0.0, pitch: 0.0 });
     rig.frame();
@@ -875,16 +875,12 @@ fn a_pan_delta_with_an_anchor_does_not_reanchor_an_in_flight_center_zoom_ease() 
         pitch: 0.0,
     });
     // Track where the ground moved to after the 20 px pan, then verify the
-    // remaining zoom ease holds the padded center (not (50, 550)).
-    let panned_center_ground = rig.unproject(padded_center);
+    // remaining zoom ease holds the focal point (not (50, 550)).
+    let panned_center_ground = rig.unproject(focal_point);
     rig.settle();
     assert_abs_diff_eq!(rig.zoom(), 13.0, epsilon = 1e-6);
-    assert!(
-        distance(rig.project(panned_center_ground), padded_center) < 1e-4,
-        "{:?}",
-        rig.project(panned_center_ground)
-    );
-    assert!(distance(rig.project(ground), padded_center) > 10.0);
+    assert!(distance(rig.project(panned_center_ground), focal_point) < 1e-4, "{:?}", rig.project(panned_center_ground));
+    assert!(distance(rig.project(ground), focal_point) > 10.0);
 }
 
 #[test]
