@@ -56,8 +56,9 @@ pub(crate) fn camera_for_lat_lng_bounds(
 /// focus, bearing and pitch, inside its visible area less `margin`: with
 /// `center`, that location draws at the focal point, and otherwise the
 /// middle of where they draw does. The zoom is the highest that keeps them
-/// inside, no higher than `max_zoom`, within the transform's limits. Fails
-/// as [`fit`] does.
+/// inside, and on the globe on the side of the planet the camera sees, no
+/// higher than `max_zoom`, within the transform's limits. Fails as [`fit`]
+/// does.
 pub(crate) fn camera_for_lat_lngs(
     lat_lngs: &[LatLng],
     transform: &Transform,
@@ -105,6 +106,7 @@ fn camera_for_world_points(
             center,
             samples: points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect(),
             bulge: [across(bulge, 0.0), across(0.0, bulge)],
+            horizon: f64::INFINITY,
         }
     })
 }
@@ -159,10 +161,27 @@ fn camera_for_lat_lngs_on_globe(
                 clip.w,
             )
         };
+        // In unit-sphere space, scaling the map about its center by `s` keeps
+        // the camera's offset from the center and scales a sample's. The
+        // sample faces the camera while the camera is above its horizon:
+        // while `(camera - center - s * (sample - center)) . sample` is
+        // positive.
+        let camera = view.globe_camera_position();
+        let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
+            * (1.0 + view.center_altitude() / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS);
+        let horizon = samples
+            .iter()
+            .map(|sample| {
+                let up = VerticalPerspectiveProjection::surface_vector(sample);
+                let (room, approach) = ((camera - center).dot(up), (up - center).dot(up));
+                if approach > 0.0 { room / approach } else { f64::INFINITY }
+            })
+            .fold(f64::INFINITY, f64::min);
         Drawn {
             center: homogeneous_pixel(&view.center(WrapMode::Unwrapped), view.center_altitude()),
             samples: samples.iter().map(|sample| homogeneous_pixel(sample, 0.0)).collect(),
             bulge: [DVec4::ZERO; 2],
+            horizon,
         }
     })
 }
@@ -177,6 +196,10 @@ struct Drawn {
     /// world, as what two perpendicular displacements of that length add to a
     /// homogeneous pixel.
     bulge: [DVec4; 2],
+    /// The most the map may scale about its center before a sample turns
+    /// behind the planet's horizon, 0 or less where one never faces the
+    /// camera: infinity on the flat map.
+    horizon: f64,
 }
 
 /// The camera at `transform`'s focus, bearing and pitch that fits the
@@ -184,9 +207,10 @@ struct Drawn {
 /// with `center`, that location draws at the focal point; without, the
 /// middle of where the samples draw does, which the fit steps toward from
 /// `start`'s center. The zoom is the highest that keeps every sample
-/// inside, no higher than `max_zoom`, within the transform's limits. Fails
-/// where the visible area less `margin` leaves no room around the focal
-/// point, and where the middle has no location.
+/// inside and in front of the horizon ([`Drawn::horizon`]), no higher than
+/// `max_zoom`, within the transform's limits. Fails where the visible area
+/// less `margin` leaves no room around the focal point, and where the
+/// middle has no location.
 fn fit(
     transform: &Transform,
     margin: &EdgeInsets,
@@ -242,17 +266,18 @@ fn fit(
 }
 
 /// How much to scale a view's map about its center for the area `drawn`
-/// there to draw inside `frame`: infinity where nothing limits it, and `None`
+/// there to draw inside `frame` and in front of the horizon: infinity where
+/// nothing limits it, 0 where a sample never faces the camera, and `None`
 /// where the center doesn't draw in front of the camera. Scaling the map
 /// about its center moves a place's homogeneous pixel along the line from the
 /// center's through its own, so each edge of the frame limits the scale
 /// linearly.
 fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
-    let Drawn { center, samples, bulge } = drawn;
+    let Drawn { center, samples, bulge, horizon } = drawn;
     if !(center.is_finite() && center.w > 0.0) {
         return None;
     }
-    let mut scale = f64::INFINITY;
+    let mut scale = *horizon;
     // Each edge: the axis it crosses, where, and the side of it that is
     // inside, where `inside * (pixel - edge)` is positive.
     for (axis, edge, inside) in
@@ -271,7 +296,7 @@ fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
             }
         }
     }
-    Some(scale)
+    Some(scale.max(0.0))
 }
 
 /// The middle of the pixels where `samples`, homogeneous pixels, draw in

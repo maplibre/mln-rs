@@ -82,9 +82,10 @@ MLN_API mln_status mln_map_get_camera(
  *
  * The camera sets the center, zoom, focus, bearing, and pitch, so moving to it
  * shows the view that it fits. Its zoom is the highest that keeps the area in
- * the frame that `fit_options` describes, no higher than their `max_zoom`, and
- * within the map's zoom limits: an area that needs a lower zoom than the
- * limits allow gets the lowest they do.
+ * the frame that `fit_options` describes, and on the globe on the side of the
+ * planet the camera sees, no higher than their `max_zoom`, and within the
+ * map's zoom limits: an area that needs a lower zoom than the limits allow,
+ * as on the globe one that no zoom shows whole, gets the lowest they do.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave no

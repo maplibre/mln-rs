@@ -470,6 +470,34 @@ fn a_globe_fit_capped_below_the_minimum_zoom_takes_the_minimum() {
     assert_abs_diff_eq!(transform.state().min_zoom(), fit.zoom.unwrap(), epsilon = 1e-9);
 }
 
+/// A globe fit around a center zooms in only as far as keeps the area on the
+/// side of the planet the camera sees, and takes the lowest zoom for an area
+/// that is never on that side.
+#[test]
+fn a_globe_fit_around_a_center_keeps_the_area_in_front_of_the_horizon() {
+    let transform = square_globe(ll(0.0, 0.0), 0.0);
+    let center = ll(0.0, 0.0);
+    let fitted_zoom = |location: LatLng| {
+        let margin = EdgeInsets::default();
+        let fit =
+            crate::camera::fit::camera_for_lat_lngs(&[location], &transform, &margin, Some(center), f64::INFINITY);
+        fit.unwrap().zoom.unwrap()
+    };
+    let at = |zoom: f64| {
+        let mut shown = Transform::from_state(transform.state().clone());
+        shown.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
+        shown
+    };
+
+    let near_the_horizon = ll(0.0, 80.0);
+    let zoom = fitted_zoom(near_the_horizon);
+    assert!(!at(zoom - 1e-4).is_location_occluded(&near_the_horizon));
+    assert!(at(zoom + 1e-4).is_location_occluded(&near_the_horizon));
+
+    assert_abs_diff_eq!(transform.state().min_zoom(), fitted_zoom(ll(0.0, 120.0)), epsilon = 1e-9);
+    assert_abs_diff_eq!(transform.state().min_zoom(), fitted_zoom(ll(0.0, 180.0)), epsilon = 1e-9);
+}
+
 // Bounds fitted on the globe, with even or uneven padding and margin, a
 // focus off the middle, or a turned camera, fill the visible area less the
 // margin: every corner and edge middle draws inside it, the nearest at its

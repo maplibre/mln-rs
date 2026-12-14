@@ -64,9 +64,11 @@ pub struct CameraOptions {
 /// smaller. With `center`, that location goes at the focal point, and the
 /// area may reach any edge of the frame.
 ///
-/// The fitted zoom is the highest that keeps the area inside the frame, no
-/// higher than `max_zoom`, within the map's zoom limits: an area that needs a
-/// lower zoom than the limits allow gets the lowest they do.
+/// The fitted zoom is the highest that keeps the area inside the frame, and
+/// on the globe on the side of the planet the camera sees, no higher than
+/// `max_zoom`, within the map's zoom limits: an area that needs a lower zoom
+/// than the limits allow, as on the globe one that no zoom shows whole, gets
+/// the lowest they do.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraFitOptions {
     /// The space to leave between the area and each edge of the visible area.
