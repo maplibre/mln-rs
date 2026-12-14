@@ -584,7 +584,7 @@ mod tests {
     /// `MLN_GPU_SYNC_CPU_COMPLETE` when `None`.
     fn release_frame(frame: crate::generated::types::mln_acquired_frame, fd: Option<i32>) {
         let sync = match fd {
-            Some(fd) => mln_gpu_sync { kind: MLN_GPU_SYNC_SYNC_FD, handle: fd as i64 as u64, ..sized() },
+            Some(fd) => mln_gpu_sync { kind: MLN_GPU_SYNC_SYNC_FD, handle: i64::from(fd).cast_unsigned(), ..sized() },
             None => mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() },
         };
         // SAFETY: a live frame and a local sync whose fd (if any) the call takes.
