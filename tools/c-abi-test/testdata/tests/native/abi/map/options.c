@@ -460,14 +460,13 @@ static void options_negative_padding(void* descriptor) {
 }
 static void options_bad_padding_keep(void* descriptor) {
   mln_map_options* options = descriptor;
-  options->fields = MLN_MAP_OPTION_PADDING;
+  options->fields = MLN_MAP_OPTION_PADDING | MLN_MAP_OPTION_PADDING_KEEP;
   options->padding_keep = MLN_PADDING_KEEP_PICTURE + 1;
 }
-// The keep mode goes with a padding, and alone isn't read.
-static void options_padding_keep_alone(void* descriptor) {
+// A padding without its keep mode's bit doesn't read the keep mode.
+static void options_padding_without_keep(void* descriptor) {
   mln_map_options* options = descriptor;
-  options->fields = MLN_MAP_OPTION_NORTH_ORIENTATION;
-  options->north_orientation = MLN_NORTH_ORIENTATION_UP;
+  options->fields = MLN_MAP_OPTION_PADDING;
   options->padding_keep = MLN_PADDING_KEEP_PICTURE + 1;
 }
 static void options_infinite_offset(void* descriptor) {
@@ -619,8 +618,8 @@ static const mln_test_validation_case options_cases[] = {
    "padding values must be finite and greater than or equal to 0"},
   {"padding keep out of range", options_bad_padding_keep,
    MLN_STATUS_INVALID_ARGUMENT, "padding_keep is invalid"},
-  {"padding keep without padding", options_padding_keep_alone, MLN_STATUS_OK,
-   NULL},
+  {"padding without its keep mode", options_padding_without_keep,
+   MLN_STATUS_OK, NULL},
   {"infinite frustum offset", options_infinite_offset,
    MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
   {"negative frustum offset", options_negative_offset,
@@ -826,22 +825,26 @@ static mln_screen_point pixel_of(mln_map map, mln_lat_lng coordinate) {
   return point;
 }
 
+// Sets the padding, and the keep mode when `keep` isn't null.
 static void set_padding_keeping(
-  mln_map map, mln_edge_insets padding, mln_padding_keep keep
+  mln_map map, mln_edge_insets padding, const mln_padding_keep* keep
 ) {
   mln_map_options options = {.size = sizeof(mln_map_options)};
   options.fields = MLN_MAP_OPTION_PADDING;
   options.padding = padding;
-  options.padding_keep = keep;
+  if (keep != NULL) {
+    options.fields |= MLN_MAP_OPTION_PADDING_KEEP;
+    options.padding_keep = *keep;
+  }
   MLN_TEST_AWAIT_OK(
     mln_map_set_options(map, &options, &completion.descriptor, NULL)
   );
 }
 
-// A change of the padding keeps the center's location by default, which
-// then draws at the new focal point. Keeping the picture instead leaves every
-// location where it drew, and the one at the new focal point becomes the
-// center.
+// A change of the padding without a keep mode keeps the center's location,
+// which then draws at the new focal point. Keeping the picture instead leaves
+// every location where it drew, and the one at the new focal point becomes
+// the center.
 static void a_padding_change_keeps_the_center_or_the_picture(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -860,7 +863,7 @@ static void a_padding_change_keeps_the_center_or_the_picture(void) {
   // The map is 64 pixels square, so a sheet over its lower half moves the
   // focal point to (32, 16).
   const mln_edge_insets sheet = {.bottom = 32.0};
-  set_padding_keeping(map, sheet, MLN_PADDING_KEEP_CENTER);
+  set_padding_keeping(map, sheet, NULL);
   mln_map_snapshot snapshot = read_snapshot(map);
   TEST_ASSERT_EQUAL_MEMORY(
     &sheet, &snapshot.view.viewport.padding, sizeof(sheet)
@@ -875,7 +878,8 @@ static void a_padding_change_keeps_the_center_or_the_picture(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 32.0, drawn.x);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 16.0, drawn.y);
 
-  set_padding_keeping(map, (mln_edge_insets){0}, MLN_PADDING_KEEP_PICTURE);
+  const mln_padding_keep picture = MLN_PADDING_KEEP_PICTURE;
+  set_padding_keeping(map, (mln_edge_insets){0}, &picture);
   snapshot = read_snapshot(map);
   TEST_ASSERT_EQUAL_DOUBLE(0.0, snapshot.view.viewport.padding.bottom);
   drawn = pixel_of(map, center);

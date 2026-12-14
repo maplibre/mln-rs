@@ -2114,60 +2114,61 @@ pub const MLN_PADDING_KEEP_PICTURE: mln_padding_keep = 1;
 /// What a change to the map's padding keeps in place.
 pub type mln_padding_keep = u32;
 pub const MLN_MAP_OPTION_PADDING: mln_map_option_field = 1;
-pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 2;
-pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 4;
-pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 8;
-pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 16;
-pub const MLN_MAP_OPTION_GLOBE_PAN_MODE: mln_map_option_field = 32;
-pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 64;
-pub const MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE: mln_map_option_field = 128;
-pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 256;
-pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 512;
+pub const MLN_MAP_OPTION_PADDING_KEEP: mln_map_option_field = 2;
+pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 4;
+pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 8;
+pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 16;
+pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 32;
+pub const MLN_MAP_OPTION_GLOBE_PAN_MODE: mln_map_option_field = 64;
+pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 128;
+pub const MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE: mln_map_option_field = 256;
+pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 512;
+pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 1024;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 1024;
+pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 2048;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 2048;
+pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 4096;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 4096;
+pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 8192;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 8192;
+pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 16384;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 16384;
+pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 32768;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_CAMERA_PROJECTION: mln_map_option_field = 32768;
+pub const MLN_MAP_OPTION_CAMERA_PROJECTION: mln_map_option_field = 65536;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 65536;
+pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 131072;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 131072;
+pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 262144;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 262144;
+pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 524288;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_BEARING_LIMIT: mln_map_option_field = 524288;
+pub const MLN_MAP_OPTION_BEARING_LIMIT: mln_map_option_field = 1048576;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_BOUNDS_ANIMATION: mln_map_option_field = 1048576;
+pub const MLN_MAP_OPTION_BOUNDS_ANIMATION: mln_map_option_field = 2097152;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_ELASTICITY: mln_map_option_field = 2097152;
+pub const MLN_MAP_OPTION_ELASTICITY: mln_map_option_field = 4194304;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_DETENTS: mln_map_option_field = 4194304;
+pub const MLN_MAP_OPTION_DETENTS: mln_map_option_field = 8388608;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_NOTCHES: mln_map_option_field = 8388608;
+pub const MLN_MAP_OPTION_NOTCHES: mln_map_option_field = 16777216;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MOMENTUM: mln_map_option_field = 16777216;
+pub const MLN_MAP_OPTION_MOMENTUM: mln_map_option_field = 33554432;
 /// The fields that mln_map_options sets.
 pub type mln_map_option_field = u32;
 /// A set of mln_map_option_field bits.
@@ -2193,7 +2194,8 @@ pub struct mln_map_options {
  applies at once, as a resize does: running camera animations go on, unless
  the map's bounds move the center. Each inset is finite and at least 0.*/
     pub padding: mln_edge_insets,
-    /// What a change to `padding` keeps in place. Read only with `padding`.
+    /** What a change to `padding` keeps in place, MLN_PADDING_KEEP_CENTER
+ without it. It applies only to a change that sets `padding`.*/
     pub padding_keep: mln_padding_keep,
     pub north_orientation: mln_north_orientation,
     pub constrain_mode: mln_constrain_mode,
