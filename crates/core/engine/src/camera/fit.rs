@@ -76,29 +76,6 @@ pub(crate) fn camera_for_lat_lngs(
     camera_for_world_points(&points, 0.0, transform, margin, center, max_zoom)
 }
 
-/// How far `view`'s focal point is from each edge of its visible area less
-/// `margin`, or `None` where it isn't inside that frame: where the frame is
-/// empty or the focal point is on or past an edge of it.
-fn room(view: &View, margin: &EdgeInsets) -> Option<EdgeInsets> {
-    let Size { width, height } = view.size();
-    let (padding, focal) = (view.padding(), view.focal_point());
-    let room = EdgeInsets::new(
-        focal.y - padding.top - margin.top,
-        focal.x - padding.left - margin.left,
-        f64::from(height) - padding.bottom - margin.bottom - focal.y,
-        f64::from(width) - padding.right - margin.right - focal.x,
-    );
-    [room.top, room.left, room.bottom, room.right].iter().all(|side| *side > 0.0).then_some(room)
-}
-
-/// The room a fit has around `view`'s focal point ([`room`]). Fails with
-/// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where it has none.
-fn fit_room(view: &View, margin: &EdgeInsets) -> Result<EdgeInsets, Error> {
-    room(view, margin).ok_or_else(|| {
-        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
-    })
-}
-
 /// The camera that fits `points` of the flat map's world square, at sea
 /// level, each grown by `bulge` world units on every side, as
 /// [`camera_for_lat_lngs`] fits locations.
@@ -202,14 +179,38 @@ struct Frame {
     bottom: f64,
 }
 
+impl Frame {
+    /// `view`'s visible area less `margin`, or `None` where `view`'s focal
+    /// point isn't inside it: where it is empty or the focal point is on or
+    /// past an edge of it.
+    fn around_focal_point(view: &View, margin: &EdgeInsets) -> Option<Frame> {
+        let Size { width, height } = view.size();
+        let (padding, focal) = (view.padding(), view.focal_point());
+        let frame = Frame {
+            left: padding.left + margin.left,
+            top: padding.top + margin.top,
+            right: f64::from(width) - padding.right - margin.right,
+            bottom: f64::from(height) - padding.bottom - margin.bottom,
+        };
+        let inside = frame.left < focal.x && focal.x < frame.right && frame.top < focal.y && focal.y < frame.bottom;
+        inside.then_some(frame)
+    }
+
+    /// Half the width and height of the largest frame inside this one with
+    /// `point` in its middle: on each axis, how far the nearer edge is.
+    fn half_about(&self, point: ScreenCoordinate) -> (f64, f64) {
+        ((point.x - self.left).min(self.right - point.x), (point.y - self.top).min(self.bottom - point.y))
+    }
+}
+
 /// The camera at `transform`'s focus, bearing and pitch that fits the
 /// samples `draw` gives for a view inside its visible area less `margin`:
 /// with `center`, that location draws at the focal point; without, the
 /// middle of where the samples draw does, which the fit steps toward from
 /// `start`'s center. The zoom is the highest that keeps every sample
 /// inside, no higher than `max_zoom`, within the transform's limits. Fails
-/// where `margin` leaves no room around the focal point ([`fit_room`]), and
-/// where the middle has no location.
+/// where `margin` leaves no room around the focal point
+/// ([`Frame::around_focal_point`]), and where the middle has no location.
 fn fit(
     transform: &Transform,
     margin: &EdgeInsets,
@@ -220,17 +221,18 @@ fn fit(
 ) -> Result<CameraOptions, Error> {
     let state = transform.state();
     let base = state.view();
-    let room = fit_room(base, margin)?;
+    let frame = Frame::around_focal_point(base, margin).ok_or_else(|| {
+        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
+    })?;
+    let focal = base.focal_point();
     // Without a center, the area's middle goes at the focal point, so the
     // frame's edge nearer it limits each axis.
-    let (x, y) = if center.is_some() {
-        ((room.left, room.right), (room.top, room.bottom))
+    let frame = if center.is_some() {
+        frame
     } else {
-        let (x, y) = (room.left.min(room.right), room.top.min(room.bottom));
-        ((x, x), (y, y))
+        let (x, y) = frame.half_about(focal);
+        Frame { left: focal.x - x, top: focal.y - y, right: focal.x + x, bottom: focal.y + y }
     };
-    let focal = base.focal_point();
-    let frame = Frame { left: focal.x - x.0, top: focal.y - y.0, right: focal.x + x.1, bottom: focal.y + y.1 };
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
@@ -468,9 +470,9 @@ pub(crate) fn camera_for_box(
 
     // The box's middle goes at the focal point, so the visible area's edge
     // nearer it limits each axis; without room around it, half the view does.
-    let half = room(view, &EdgeInsets::default())
-        .map_or((0.5 * f64::from(size.width), 0.5 * f64::from(size.height)), |room| {
-            (room.left.min(room.right), room.top.min(room.bottom))
+    let half = Frame::around_focal_point(view, &EdgeInsets::default())
+        .map_or((0.5 * f64::from(size.width), 0.5 * f64::from(size.height)), |frame| {
+            frame.half_about(view.focal_point())
         });
 
     if view.is_globe() {

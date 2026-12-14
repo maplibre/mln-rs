@@ -521,9 +521,7 @@ impl TransformState {
         self.edit(|p| p.padding = *padding);
     }
     pub(crate) fn set_focus(&mut self, focus: Focus) {
-        if focus.is_valid() {
-            self.edit(|p| p.pose.focus = focus);
-        }
+        self.edit(|p| p.pose.focus = focus);
     }
 
     #[must_use]
