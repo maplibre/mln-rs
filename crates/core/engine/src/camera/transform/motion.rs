@@ -603,6 +603,15 @@ impl Transform {
         })
     }
 
+    /// Whether a running change moves the center along a path of its own,
+    /// as a flight or an ease to a center does, rather than holding a
+    /// location under a pixel.
+    pub(super) fn center_follows_a_path(&self) -> bool {
+        self.tracks
+            .iter()
+            .any(|t| t.fields.contains(CameraFields::CENTER) && t.as_path().is_some_and(|path| path.anchor.is_none()))
+    }
+
     /// The location under each pixel that a running change holds, with its
     /// height: an anchored command's, an anchored glide's, and a rubber
     /// band's, in the order [`move_held_pixels`](Self::move_held_pixels)

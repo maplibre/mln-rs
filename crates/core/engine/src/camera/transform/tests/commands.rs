@@ -991,9 +991,9 @@ fn an_overshooting_ease_holds_the_focus_within_the_visible_area() {
     assert_eq!(Focus::new(0.5, 1.0), transform.view().focus());
 }
 
-/// A change of the viewport's padding during a flight leaves the rest of
-/// the flight's path, and the camera it reports, as they would be without
-/// it, whatever the change keeps.
+/// A change of the viewport's padding during a flight leaves the camera it
+/// reports, at once and for the rest of the flight's path, as they would be
+/// without it, whatever the change keeps.
 #[rstest]
 #[case::keeping_the_center(PaddingKeep::Center)]
 #[case::keeping_the_picture(PaddingKeep::Picture)]
@@ -1017,6 +1017,7 @@ fn a_padding_change_during_a_flight_leaves_its_path_and_camera_alone(#[case] kee
     let (mut transform, start) = flying();
 
     transform.set_padding(&insets(0.0, 0.0, 300.0, 0.0), keep);
+    assert_eq!(expected.camera_options(), transform.camera_options());
     for k in [0.75, 1.0] {
         run_to(&mut expected, expected_start, k);
         run_to(&mut transform, start, k);

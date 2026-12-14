@@ -2108,8 +2108,9 @@ pub const MLN_PADDING_KEEP_CENTER: mln_padding_keep = 0;
  center's height in place too; what draws above or below it, and the rest
  of the picture in a pitched view or on the globe, shifts with the
  perspective. Where the new focal point shows no location, as in the sky
- of a pitched view or in the space around the globe, the center stays where
- it is.*/
+ of a pitched view or in the space around the globe, and while an animation
+ moves the center along its own path, as a flight does, the center stays
+ where it is.*/
 pub const MLN_PADDING_KEEP_PICTURE: mln_padding_keep = 1;
 /// What a change to the map's padding keeps in place.
 pub type mln_padding_keep = u32;

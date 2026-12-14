@@ -285,7 +285,8 @@ impl Transform {
     /// move put it. [`PaddingKeep::Picture`] keeps the pixels that changes
     /// hold, and makes the location drawn at the new focal point, from
     /// [`location_shown_at`](Self::location_shown_at), the center, unless
-    /// the view shows none there.
+    /// the view shows none there or a running change moves the center along
+    /// a path of its own.
     fn reframe(&mut self, keep: PaddingKeep, change: impl FnOnce(&mut TransformState)) {
         self.emit(TransformEvent::CameraWillChange(CameraChange::default()));
         let mut next = self.state.clone();
@@ -293,6 +294,7 @@ impl Transform {
         let (from, to) = (self.view().focal_point(), next.view().focal_point());
         let (held, shown) = match keep {
             PaddingKeep::Center => (self.held_locations(), None),
+            PaddingKeep::Picture if self.center_follows_a_path() => (Vec::new(), None),
             PaddingKeep::Picture => (Vec::new(), self.location_shown_at(&to)),
         };
         self.state = next;
