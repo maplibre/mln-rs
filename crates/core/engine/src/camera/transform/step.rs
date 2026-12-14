@@ -12,9 +12,9 @@ use super::gesture::GestureSerial;
 use super::motion::{CommandLedger, Track, TrackKind};
 use super::physics::{ScalarPhase, ScalarTrack};
 use super::{CameraFields, Command, Transform, TransformEvent};
-use crate::camera::constraints::{AxisRegimes, ZoomIntent};
-use crate::camera::view::{Pose, scale_zoom};
-use crate::camera::{CameraDelta, TransitionOutcome, zoom_scale};
+use crate::camera::constraints::AxisRegimes;
+use crate::camera::view::Pose;
+use crate::camera::{CameraDelta, TransitionOutcome};
 use crate::geo::ScreenCoordinate;
 use crate::gestures::Axis;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
@@ -93,11 +93,10 @@ impl StepChannel {
         let view = transform.view();
         match self {
             Self::Zoom => {
-                let current = view.zoom();
-                let desired = Pose { scale: zoom_scale(current + distance), ..view.params().pose };
-                let resolved = scale_zoom(
-                    transform.state.resolve_pose(desired, ZoomIntent::Absolute, AxisRegimes::RESTING, None).pose.scale,
-                );
+                let current = view.mercator_zoom();
+                let desired = Pose { scale: (current + distance).to_scale(), ..view.params().pose };
+                let resolved =
+                    transform.state.resolve_pose(desired, CameraFields::ZOOM, AxisRegimes::RESTING, None).zoom();
                 if distance < 0.0 {
                     distance.clamp((resolved - current).min(0.0), 0.0)
                 } else {

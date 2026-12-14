@@ -327,7 +327,10 @@ impl Transform {
             self.gesture.elastic_anchor = None;
         }
         self.gesture_phase_after_delta(delta.phase, has_post);
-        if releasing && self.gesture.is_gliding() && let Some(watch) = &self.notches {
+        if releasing
+            && self.gesture.is_gliding()
+            && let Some(watch) = &self.notches
+        {
             watch.release(Axis::ALL.map(|axis| self.gesture.changed.contains(axis.field())));
         }
         self.update_bearing_lock();
