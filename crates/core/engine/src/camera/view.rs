@@ -217,10 +217,18 @@ impl ScreenRect {
         }
     }
 
-    /// Half the width and height of the largest rectangle inside this one
-    /// with `point` in its middle: on each axis, how far the nearer edge is.
-    pub(crate) fn half_about(&self, point: ScreenCoordinate) -> (f64, f64) {
-        ((point.x - self.left).min(self.right - point.x), (point.y - self.top).min(self.bottom - point.y))
+    /// The largest rectangle inside this one with `point` in its middle, its
+    /// half extent on each axis how far the nearer edge is, or `None` where
+    /// `point` isn't inside this one, off its edges.
+    pub(crate) fn centered_on(&self, point: ScreenCoordinate) -> Option<ScreenRect> {
+        let half_width = (point.x - self.left).min(self.right - point.x);
+        let half_height = (point.y - self.top).min(self.bottom - point.y);
+        (half_width > 0.0 && half_height > 0.0).then_some(ScreenRect {
+            left: point.x - half_width,
+            top: point.y - half_height,
+            right: point.x + half_width,
+            bottom: point.y + half_height,
+        })
     }
 }
 

@@ -179,23 +179,14 @@ struct Drawn {
     bulge: [DVec4; 2],
 }
 
-/// `view`'s visible area less `margin`, the frame a fit keeps an area in, or
-/// `None` where `view`'s focal point isn't inside it: where it is empty or
-/// the focal point is on or past an edge of it.
-fn frame_around_focal_point(view: &View, margin: &EdgeInsets) -> Option<ScreenRect> {
-    let (frame, focal) = (view.visible_area().inset(margin), view.focal_point());
-    let inside = frame.left < focal.x && focal.x < frame.right && frame.top < focal.y && focal.y < frame.bottom;
-    inside.then_some(frame)
-}
-
 /// The camera at `transform`'s focus, bearing and pitch that fits the
 /// samples `draw` gives for a view inside its visible area less `margin`:
 /// with `center`, that location draws at the focal point; without, the
 /// middle of where the samples draw does, which the fit steps toward from
 /// `start`'s center. The zoom is the highest that keeps every sample
 /// inside, no higher than `max_zoom`, within the transform's limits. Fails
-/// where `margin` leaves no room around the focal point
-/// ([`frame_around_focal_point`]), and where the middle has no location.
+/// where the visible area less `margin` leaves no room around the focal
+/// point, and where the middle has no location.
 fn fit(
     transform: &Transform,
     margin: &EdgeInsets,
@@ -206,18 +197,13 @@ fn fit(
 ) -> Result<CameraOptions, Error> {
     let state = transform.state();
     let base = state.view();
-    let frame = frame_around_focal_point(base, margin).ok_or_else(|| {
-        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
-    })?;
-    let focal = base.focal_point();
+    let (frame, focal) = (base.visible_area().inset(margin), base.focal_point());
     // Without a center, the area's middle goes at the focal point, so the
     // frame's edge nearer it limits each axis.
-    let frame = if center.is_some() {
-        frame
-    } else {
-        let (x, y) = frame.half_about(focal);
-        ScreenRect { left: focal.x - x, top: focal.y - y, right: focal.x + x, bottom: focal.y + y }
-    };
+    let centered = frame.centered_on(focal).ok_or_else(|| {
+        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
+    })?;
+    let frame = if center.is_some() { frame } else { centered };
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
@@ -433,9 +419,9 @@ const BOX_MAX_GROUND_REACH: f64 = 4.0;
 /// middle at the focal point, at its current bearing, pitch, and roll, over
 /// `ground` when terrain is drawn.
 ///
-/// Returns `None` for degenerate boxes (< 1 px) or boxes that cover no visible
+/// Returns `None` for degenerate boxes (< 1 px), boxes that cover no visible
 /// ground (such as a box drawn entirely in the sky above the horizon or off
-/// the globe).
+/// the globe), and a focal point with no room around it in the visible area.
 #[must_use]
 pub(crate) fn camera_for_box(
     view: &View,
@@ -454,11 +440,9 @@ pub(crate) fn camera_for_box(
     }
 
     // The box's middle goes at the focal point, so the visible area's edge
-    // nearer it limits each axis; without room around it, half the view does.
-    let half = frame_around_focal_point(view, &EdgeInsets::default())
-        .map_or((0.5 * f64::from(size.width), 0.5 * f64::from(size.height)), |frame| {
-            frame.half_about(view.focal_point())
-        });
+    // nearer it limits each axis.
+    let room = view.visible_area().centered_on(view.focal_point())?;
+    let half = (0.5 * room.width(), 0.5 * room.height());
 
     if view.is_globe() {
         return camera_for_box_globe(view, ground, [x0, x1, y0, y1], half);

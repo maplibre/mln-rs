@@ -469,6 +469,30 @@ fn the_globe_gives_the_area_a_camera_shows() {
     }
 }
 
+/// Box zoom draws the box's middle at the focal point, as large as the
+/// visible area's edge nearer the focal point allows on each axis, and makes
+/// no move where the focal point is on the visible area's edge.
+#[test]
+fn a_box_zoom_fits_the_box_around_the_focal_point() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    // The visible area runs from x = 112 to 512, so the focal point is 100
+    // px from its left edge.
+    set_padding(&mut map, insets(0.0, 112.0, 0.0, 0.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(4.0),
+        focus: Some(Focus::new(0.25, 0.5)),
+        ..Default::default()
+    });
+    let (a, b) = (ScreenCoordinate::new(180.0, 231.0), ScreenCoordinate::new(230.0, 281.0));
+    let (_, zoom) = map.view_converter().camera_for_box(a, b).unwrap();
+    assert_abs_diff_eq!(6.0, zoom, epsilon = 1e-9);
+
+    map.jump_to(&CameraOptions { focus: Some(Focus::new(0.0, 0.5)), ..Default::default() });
+    assert_eq!(None, map.view_converter().camera_for_box(a, b));
+}
+
 /// Box zoom at extreme tilt ignores boxes drawn entirely in the sky (never
 /// falling back to the near plane), clips boxes straddling the horizon to
 /// visible ground, accounts for perspective foreshortening between distant and
