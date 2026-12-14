@@ -14,9 +14,8 @@ use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveP
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
-/// The most steps a fit takes toward a zoom that holds, and without a center
-/// toward drawing the area's middle at the focal point. A view without
-/// perspective needs one of each.
+/// The most steps a fit without a center takes toward drawing the area's
+/// middle at the focal point. A view without perspective needs one.
 const FIT_STEPS: usize = 16;
 
 /// How near to the focal point, in pixels, the area's middle draws when a
@@ -31,10 +30,6 @@ const REACH_MARGIN: f64 = 1e-9;
 /// puts a sample that lies on an edge a hair to either side of it, as it does
 /// the center itself where the focal point is on the frame's edge.
 const EDGE_SLACK: f64 = 1e-7;
-
-/// How little, in zoom levels, a fit's zoom changes between two solves once
-/// it holds.
-const ZOOM_TOLERANCE: f64 = 1e-9;
 
 /// The bounds of the area `transform` shows; when `unwrapped` is true, corners
 /// are unwrapped toward the center so bounds can cross the antimeridian.
@@ -94,18 +89,14 @@ pub(crate) fn camera_for_lat_lngs(
     if lat_lngs.is_empty() {
         return Ok(CameraOptions::default());
     }
-    let view = transform.view();
-    if view.is_globe() {
-        // Where the points balance on the sphere, which the middle of their
-        // longitudes isn't for points more than half way around it.
-        let sum: DVec3 = lat_lngs.iter().map(VerticalPerspectiveProjection::surface_vector).sum();
-        let start = sum
-            .try_normalize()
-            .and_then(VerticalPerspectiveProjection::surface_vector_to_lat_lng)
-            .unwrap_or_else(|| view.center(WrapMode::Unwrapped));
-        return camera_for_lat_lngs_on_globe(lat_lngs, start, transform, margin, center, max_zoom);
+    if transform.view().is_globe() {
+        let mut bounds = LatLngBounds::empty();
+        for lat_lng in lat_lngs {
+            bounds.extend(lat_lng);
+        }
+        return camera_for_lat_lngs_on_globe(lat_lngs, bounds.center(), transform, margin, center, max_zoom);
     }
-    let world = view.world();
+    let world = transform.view().world();
     let points: Vec<Point<f64>> = lat_lngs.iter().map(|lat_lng| world.world_from_lat_lng(lat_lng)).collect();
     camera_for_world_points(&points, 0.0, transform, margin, center, max_zoom)
 }
@@ -131,6 +122,14 @@ fn camera_for_world_points(
     });
     let middle = Point::new(f64::midpoint(min.x, max.x), f64::midpoint(min.y, max.y));
     let start = view.world().lat_lng_from_world(&middle).unwrap_or_else(|_| view.center(WrapMode::Unwrapped));
+    // The view draws no ground past the far plane. Its depth in pixels at
+    // the zoom holds as the map scales while the camera is more than 100 m
+    // above the ground, and grows with the zoom nearer it. The fit keeps the
+    // area within the far plane of the lowest zoom, its nearest, which then
+    // holds at every zoom.
+    let state = transform.state();
+    let lowest = state.pose_at(start, MercatorZoom::from_public(state.min_zoom()));
+    let far = View::new(ViewParams { pose: lowest, ..view.params().clone() }).far_z();
     fit(transform, margin, center, max_zoom, (start, view.zoom()), |view| {
         let (place, height) = (view.center_world(), view.center_altitude());
         let center = view.world_to_homogeneous_pixel(&place, height);
@@ -139,12 +138,8 @@ fn camera_for_world_points(
         let samples: Vec<DVec4> = points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect();
         // A homogeneous pixel's w is its depth from the camera, in pixels at
         // the zoom, which scaling the map about its center moves linearly
-        // too. The view draws no ground past the far plane, whose depth in
-        // pixels at the zoom holds as the map scales, except where the
-        // camera comes within 100 m of sea level or terrain lies below it:
-        // there it grows with the zoom, so `fit` solves again from the zoom
-        // this bound gives it.
-        let (far, deeper) = (view.far_z(), bulge[0].w.hypot(bulge[1].w));
+        // too.
+        let deeper = bulge[0].w.hypot(bulge[1].w);
         let reach = samples
             .iter()
             .map(|sample| {
@@ -281,31 +276,18 @@ fn fit(
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
-    // One solve is exact where the limits hold as the map scales. Near the
-    // ground the far plane's depth doesn't (see `camera_for_world_points`),
-    // so the fit solves again from each zoom it finds until the zoom holds.
-    let fitted_zoom = |center: LatLng, from: f64| {
+    let fitted_zoom = |center: LatLng, zoom: f64| {
+        let Some(scale) = scale_into(&draw(&view_at(center, zoom)), &frame) else {
+            tracing::error!(
+                target: log_target::GENERAL,
+                "Unable to calculate a zoom level that fits the area; keeping the zoom"
+            );
+            return zoom;
+        };
         // A fit on the globe uses the public zoom floor even where the globe
         // could pan to a higher latitude at a lower Mercator zoom.
         let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
-        let limits = state.domain().zoom(latitude, false);
-        let mut zoom = from;
-        for _ in 0..FIT_STEPS {
-            let Some(scale) = scale_into(&draw(&view_at(center, zoom)), &frame) else {
-                tracing::error!(
-                    target: log_target::GENERAL,
-                    "Unable to calculate a zoom level that fits the area; keeping the zoom"
-                );
-                break;
-            };
-            let solved = limits.clamp_resting(f64::min(zoom + scale.log2(), max_zoom));
-            let holds = (solved - zoom).abs() <= ZOOM_TOLERANCE;
-            zoom = solved;
-            if holds {
-                break;
-            }
-        }
-        zoom
+        state.domain().zoom(latitude, false).clamp_resting(f64::min(zoom + scale.log2(), max_zoom))
     };
     let camera =
         |center: LatLng, zoom: f64| CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };

@@ -14,6 +14,7 @@ use mln_style::error::Error;
 use mln_style::expression::CameraContext;
 use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
+use mln_style::interpolate::interpolate;
 use mln_style::size::Size;
 
 use crate::camera::camera::FreeCameraOptions;
@@ -506,8 +507,13 @@ impl View {
     /// The focal point: the pixel, from the top left, where the center
     /// draws, the focus's fraction of the way across the visible area.
     pub(crate) fn focal_point(&self) -> ScreenCoordinate {
+        // Interpolating between the edges puts a focus of 0 or 1 exactly on
+        // one.
         let (area, focus) = (self.visible_area(), self.focus());
-        ScreenCoordinate::new(area.left + focus.x * area.width(), area.top + focus.y * area.height())
+        ScreenCoordinate::new(
+            interpolate(&area.left, &area.right, focus.x),
+            interpolate(&area.top, &area.bottom, focus.y),
+        )
     }
 
     /// The focal point's offset from the middle of the view, in pixels.

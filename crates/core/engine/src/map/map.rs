@@ -1553,7 +1553,7 @@ impl Map {
     /// describes. The camera has every field that decides what it shows:
     /// center, zoom, focus, bearing and pitch. Fails with
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
-    /// focus that isn't valid and for a margin that leaves the focal point no
+    /// focus or a margin that isn't valid and for a margin that leaves the focal point no
     /// room, as [`CameraFitOptions`] describes.
     ///
     /// On the flat map the points stand at sea level, and the center keeps
@@ -1584,6 +1584,9 @@ impl Map {
         let focus = options.focus.unwrap_or_else(|| state.view().focus());
         if !focus.is_valid() {
             return Err(Error::invalid_argument("camera fit focus must be within 0 and 1"));
+        }
+        if !options.margin.is_valid() {
+            return Err(Error::invalid_argument("camera fit margin must be finite and at least 0"));
         }
         let domain = state.domain();
         let desired_pitch =
