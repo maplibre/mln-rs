@@ -970,24 +970,26 @@ fn a_globe_fit_shows_points_spread_over_one_side_of_the_planet(#[case] points: &
 }
 
 /// A fit of a place at sea level above a center under it, which no side of
-/// the frame keeps from the camera, keeps the place in front of the near
-/// plane.
-#[test]
-fn a_fit_over_a_center_under_sea_level_keeps_the_area_in_front_of_the_camera() {
+/// the frame keeps from the camera, keeps the place where the view draws
+/// it, past its near plane.
+#[rstest]
+#[case::flat(MERCATOR)]
+#[case::on_the_globe(GLOBE)]
+fn a_fit_over_a_center_under_sea_level_keeps_the_area_in_front_of_the_near_plane(#[case] projection: &str) {
     let run_loop = Queue::<()>::new();
-    let mut map = map(&run_loop);
+    let mut map = map_in(&run_loop, projection);
     map.jump_to(&CameraOptions { center_altitude: Some(-100.0), ..Default::default() });
     let above = ll(0.0, 0.0);
 
     let camera = map.camera_for_lat_lngs(&[above], &CameraFitOptions::default()).unwrap();
     map.jump_to(&camera);
-    let view = map.transform_state().view();
-    let (_, clip) = view.lat_lng_to_screen_coordinate_with_clip(&above);
-    assert_abs_diff_eq!(clip.w, view.near_z(), epsilon = 1e-6);
+    let (_, clip) = map.transform_state().view().lat_lng_to_screen_coordinate_with_clip(&above);
+    assert!(clip.w > 0.0 && clip.z >= -1e-6, "{clip:?} at {camera:?}");
 }
 
 /// A tilted fit whose zoom lowers the pitch that the map's limits allow,
-/// which raises the zoom again, settles at the pitch its own zoom allows.
+/// which changes the zoom that fits, settles at the pitch its own zoom
+/// allows.
 #[test]
 fn a_tilted_fit_settles_at_the_pitch_its_zoom_allows() {
     let run_loop = Queue::<()>::new();

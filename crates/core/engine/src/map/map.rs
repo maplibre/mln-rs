@@ -1554,7 +1554,8 @@ impl Map {
     /// focus, bearing and pitch. Fails with
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
     /// focus or a margin that isn't valid and for a margin that leaves the
-    /// focal point no room, as [`CameraFitOptions`] describes.
+    /// frame empty or the focal point outside it, as [`CameraFitOptions`]
+    /// describes.
     ///
     /// On the flat map the points stand at sea level, and the center keeps
     /// its altitude. Over terrain, where the center will stand isn't known

@@ -245,16 +245,22 @@ impl VerticalPerspectiveProjection {
         1.0 + view.center_altitude() / Self::GLOBE_RADIUS_METERS
     }
 
+    /// The distance from the camera to the near plane of the globe's
+    /// matrix, in pixels: half a pixel, or the terrain's ([`View::near_z`])
+    /// while terrain draws.
+    pub(crate) fn near_z(view: &View) -> f64 {
+        if view.terrain_min_elevation().is_some() { view.near_z() } else { 0.5 }
+    }
+
     /// The view-projection matrix that takes unit-sphere positions to clip
     /// space. It draws the center, at its altitude, at the view's focal
-    /// point. Its near plane is half a pixel from the eye, or the
-    /// terrain's ([`View::near_z`]) while terrain draws.
+    /// point, from its near plane ([`near_z`](Self::near_z)).
     #[must_use]
     pub(crate) fn globe_view_projection_matrix(view: &View, radius: f64) -> DMat4 {
         let size = view.size();
         let camera_to_center_distance = view.camera_to_center_distance();
         let center = view.center(WrapMode::Unwrapped);
-        let near = if view.terrain_min_elevation().is_some() { view.near_z() } else { 0.5 };
+        let near = Self::near_z(view);
         let center_radius = Self::center_radius(view);
 
         let mut projection = perspective(

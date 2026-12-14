@@ -127,13 +127,12 @@ fn camera_for_world_points(
             bulge: [across(bulge, 0.0), across(0.0, bulge)],
             reach: f64::INFINITY,
         };
-        // The view draws sea level from its near plane as far up the map as
-        // its horizon, a line across it.
+        // The view draws sea level as far up the map as its horizon, a line
+        // across it.
         let up = view.up_the_map() * DVec2::new(1.0, -1.0);
         let focal = view.focal_point();
         let horizon = up.dot(DVec2::new(focal.x, focal.y)) + view.sea_level_reach();
-        let ground = [Side::of_line(-up, -horizon), Side { normal: DVec4::W, offset: view.near_z() }];
-        Drawn { reach: drawn.scale_inside(&ground), ..drawn }
+        Drawn { reach: drawn.scale_inside(&[Side::of_line(-up, -horizon)]), ..drawn }
     };
     // Looking straight down, a camera draws the map to scale, so the middle
     // of the box around the samples there is the place in the middle of
@@ -223,9 +222,9 @@ struct Drawn {
     /// world, as what two perpendicular displacements of that length add to a
     /// homogeneous pixel.
     bulge: [DVec4; 2],
-    /// The most the map may scale about its center before a sample leaves
-    /// the ground the view draws, past its horizon or its near plane: 0 or
-    /// less where one is off it at every scale.
+    /// The most the map may scale about its center before a sample passes
+    /// the horizon, where the view stops drawing the ground: 0 or less where
+    /// one is past it at every scale.
     reach: f64,
 }
 
@@ -271,11 +270,16 @@ fn fit(
             "camera fit margin must leave room for the focal point in the visible area",
         ));
     }
+    // The sides of the frame keep a sample in front of the camera, not in
+    // front of its near plane. A view's matrix gives a place twice its near
+    // plane away a clip depth above 0, where every backend draws it.
+    let near = if base.is_globe() { VerticalPerspectiveProjection::near_z(base) } else { base.near_z() };
     let sides = [
         Side::of_line(DVec2::X, frame.left),
         Side::of_line(DVec2::NEG_X, -frame.right),
         Side::of_line(DVec2::Y, frame.top),
         Side::of_line(DVec2::NEG_Y, -frame.bottom),
+        Side { normal: DVec4::W, offset: 2.0 * near },
     ];
     // The solve is the same from any zoom. From zoom 0, rounding moves the
     // pixels least.
