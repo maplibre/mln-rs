@@ -56,45 +56,40 @@ pub struct CameraOptions {
 /// How a camera fits an area in the map's view.
 ///
 /// The fit's frame is the visible area, the view less the viewport's
-/// padding, less `margin`. The focal point, where the fitted camera's center
-/// draws, is the fitted camera's `focus` of the way across the visible area.
-/// Without `center`, the middle of the area as it draws goes at the focal
-/// point, and the frame's edge nearer the focal point limits the area's
-/// extent on each axis, so an area fitted off the frame's middle draws
-/// smaller. In perspective the fit steps the middle toward the focal point,
-/// and may stop a little way off it, or farther where no camera that draws
-/// the whole area brings it nearer. With `center`, that location goes at the
-/// focal point, and the area may reach any edge of the frame.
+/// padding, less `margin`. The fitted camera draws its center at the focal
+/// point, its `focus` of the way across the visible area. Its center is
+/// `center`, or else the area's middle: on the flat map, the middle of the
+/// box around the area as a camera looking straight down draws it, and on
+/// the globe the center of bounds, or for other locations the place under
+/// the middle of the box around them in space.
+///
+/// Looking straight down at the flat map, the area's middle is the middle of
+/// where it draws. A tilted camera draws the nearer half larger, and the
+/// globe curves away, so there the area can reach one edge of the frame and
+/// leave room at the opposite one.
 ///
 /// The fitted zoom is the highest that keeps the area inside the frame and
-/// where the view draws the ground, nearer than the far plane and on the
-/// globe on the side of the planet the camera sees, no higher than
-/// `max_zoom`, within the map's zoom limits: an area that needs a lower zoom
-/// than the limits allow, as on the globe one that no zoom shows whole, or
-/// one that reaches past a `center` on the frame's edge, gets the lowest
-/// they do. Where the far plane would cut the area off at the zoom that fits
-/// the frame, the fit keeps the area nearer than the far plane of the lowest
-/// zoom, where it is nearest, which can be a lower zoom than the highest
-/// that draws the area.
+/// on the ground the view draws, under the flat map's horizon and on the
+/// side of the globe the camera sees, no higher than `max_zoom`, within the
+/// map's zoom limits. An area that needs a lower zoom than the limits allow
+/// gets the lowest, as does one that no zoom shows whole on the globe, or
+/// that reaches past a focal point on the frame's edge.
 ///
 /// A fit fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where the
-/// frame is empty or the focal point is outside it, and without `center`
-/// also where the focal point is on the frame's edge, with no room around
-/// it.
+/// frame is empty or the focal point is outside it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraFitOptions {
     /// The space to leave between the area and each edge of the visible
-    /// area. Without `center` the area is centered on the focal point, so
-    /// an uneven margin limits both sides of an axis by the edge nearer the
-    /// focal point. A fit meant to center the area in a frame off the
-    /// visible area's middle sets `focus` to the frame's middle.
+    /// area. It doesn't move the focal point: a fit meant to center the area
+    /// in a frame off the visible area's middle sets `focus` to the frame's
+    /// middle.
     pub margin: EdgeInsets,
     /// The fitted camera's focus. `None` keeps the map's.
     pub focus: Option<Focus>,
     /// The fitted camera's center, which the area fits around, as a
     /// navigation camera follows its location with the route ahead in view.
-    /// `None` centers the area.
+    /// `None` is the area's middle.
     pub center: Option<LatLng>,
     /// The rotation from north, in degrees clockwise. In a registered
     /// projection, the rotation is from the projection's y axis, which

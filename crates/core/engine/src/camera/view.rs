@@ -1143,11 +1143,19 @@ impl View {
         (mln_style::math::clamp_f64(horizon + offset_up, 0.0, farthest) / camera_to_center).atan()
     }
 
+    /// How far up the map from the focal point, in pixels, the view draws a
+    /// flat map's sea level: to its edge farthest up the map, or to the
+    /// horizon where that is nearer. [`far_z`](Self::far_z) is no nearer
+    /// than sea level is there.
+    pub(crate) fn sea_level_reach(&self) -> f64 {
+        self.camera_to_center_distance() * self.tan_fov_above_center().min(self.fov_center_to_horizon().tan())
+    }
+
     /// The unit direction up the map in the view, toward its far side, x
     /// right and y up, which the roll and the north orientation turn: a roll
     /// of 90 degrees turns the left edge up, and a negative pitch the bottom
     /// edge.
-    fn up_the_map(&self) -> DVec2 {
+    pub(crate) fn up_the_map(&self) -> DVec2 {
         let (sin, cos) = self.upright_pitch_and_roll().1.sin_cos();
         DVec2::from_angle(-self.north_orientation_angle()).rotate(DVec2::new(-sin, cos))
     }

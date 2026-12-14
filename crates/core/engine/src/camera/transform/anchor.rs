@@ -321,10 +321,7 @@ impl Transform {
     }
 }
 
-/// Whether the line of sight through `point` meets the plane, or on the
-/// globe the sphere, `height` meters above sea level at a place with a
-/// location: not in the sky or in the space around the globe.
-pub(crate) fn sees_plane(view: &View, point: &ScreenCoordinate, height: f64) -> bool {
+pub(super) fn sees_plane(view: &View, point: &ScreenCoordinate, height: f64) -> bool {
     if view.is_globe() {
         let above =
             view.globe_camera_position().length() > 1.0 + height / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS;

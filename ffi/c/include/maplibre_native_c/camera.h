@@ -82,20 +82,16 @@ MLN_API mln_status mln_map_get_camera(
  *
  * The camera sets the center, zoom, focus, bearing, and pitch, so moving to it
  * shows the view that it fits. Its zoom is the highest that keeps the area in
- * the frame that `fit_options` describes and where the view draws the
- * ground, nearer than the far plane and on the globe on the side of the
- * planet the camera sees, no higher than their `max_zoom`, and within the
- * map's zoom limits: an area that needs a lower zoom than the limits allow,
- * as on the globe one that no zoom shows whole, or one that reaches past a
- * `center` on the frame's edge, gets the lowest they do. Where the far plane
- * would cut the area off at the zoom that fits the frame, the zoom keeps the
- * area nearer than the far plane of the lowest zoom, where it is nearest,
- * which can be lower than the highest zoom that draws the area.
+ * the frame that `fit_options` describes and on the ground the view draws,
+ * under the flat map's horizon and on the side of the globe the camera sees,
+ * no higher than their `max_zoom`, and within the map's zoom limits. An area
+ * that needs a lower zoom than the limits allow gets the lowest, as does one
+ * that no zoom shows whole on the globe, or that reaches past a focal point
+ * on the frame's edge.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave
- *   the frame empty or the focal point outside it, and without `center` when
- *   they leave the focal point on the frame's edge.
+ *   the frame empty or the focal point outside it.
  */
 MLN_BINDING("execution=query;result=mln_camera_options")
 MLN_API mln_status mln_map_camera_for_area(

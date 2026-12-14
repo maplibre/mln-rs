@@ -530,25 +530,25 @@ typedef struct mln_camera_update {
  *
  * The area fits inside a frame: the map's visible area, the view less the
  * viewport's padding, less `margin`. The camera's center draws at its focal
- * point, the camera's focus of the way across the visible area.
+ * point, the camera's focus of the way across the visible area. Its center
+ * is `center`, or else the area's middle: on the flat map, the middle of the
+ * box around the area as a camera looking straight down draws it, and on the
+ * globe the center of bounds, or for other locations the place under the
+ * middle of the box around them in space.
  *
- * Without `center`, the middle of the area draws at the focal point, and on
- * each axis the frame's edge nearer the focal point limits the area, so an
- * area fitted off the frame's middle draws smaller. In perspective the fit
- * steps the middle toward the focal point, and may stop a little way off it,
- * or farther where no camera that draws the whole area brings it nearer.
- * With `center`, that location draws at the focal point, and the area may
- * reach any edge of the frame.
+ * Looking straight down at the flat map, the area's middle is the middle of
+ * where it draws. A tilted camera draws the nearer half larger, and the globe
+ * curves away, so there the area can reach one edge of the frame and leave
+ * room at the opposite one.
  */
 typedef struct mln_camera_fit_options {
   uint32_t size;
   mln_camera_fit_option_fields fields;
   /**
    * Space to leave between the area and each edge of the visible area, 0 by
-   * default. Without `center` the area is centered on the focal point, so an
-   * uneven margin limits both sides of an axis by the edge nearer the focal
-   * point. A fit meant to center the area in a frame off the visible area's
-   * middle sets `focus` to the frame's middle.
+   * default. It doesn't move the focal point: a fit meant to center the area
+   * in a frame off the visible area's middle sets `focus` to the frame's
+   * middle.
    */
   mln_edge_insets margin
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_MARGIN");
@@ -560,7 +560,7 @@ typedef struct mln_camera_fit_options {
   /**
    * The camera's center, which the area fits around, as a navigation camera
    * follows its location with the route ahead in view. Without it, the
-   * camera centers the area.
+   * area's middle.
    */
   mln_lat_lng center
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_CENTER");

@@ -489,10 +489,12 @@ fn a_globe_fit_around_a_center_keeps_the_area_in_front_of_the_horizon() {
         shown
     };
 
-    let near_the_horizon = ll(0.0, 80.0);
-    let zoom = fitted_zoom(near_the_horizon);
-    assert!(!at(zoom).is_location_occluded(&near_the_horizon));
-    assert!(at(zoom + 1e-4).is_location_occluded(&near_the_horizon));
+    for longitude in [76.0, 78.0, 80.0, 82.0, 84.0] {
+        let near_the_horizon = ll(0.0, longitude);
+        let zoom = fitted_zoom(near_the_horizon);
+        assert!(!at(zoom).is_location_occluded(&near_the_horizon), "{longitude} at {zoom}");
+        assert!(at(zoom + 1e-4).is_location_occluded(&near_the_horizon), "{longitude} past {zoom}");
+    }
 
     assert_abs_diff_eq!(transform.state().min_zoom(), fitted_zoom(ll(0.0, 120.0)), epsilon = 1e-9);
     assert_abs_diff_eq!(transform.state().min_zoom(), fitted_zoom(ll(0.0, 180.0)), epsilon = 1e-9);

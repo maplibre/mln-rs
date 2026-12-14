@@ -125,20 +125,29 @@ fn assert_fills_the_frame(
 }
 
 /// Asserts that `map`, moved to `camera`, fills the visible area less
-/// `margin` with `bounds` ([`assert_fills_the_frame`]), its middle at the
-/// focal point.
+/// `margin` with `bounds` ([`assert_fills_the_frame`]) and looks at its
+/// middle: on the globe its center, and on the flat map the place that draws
+/// in the middle of it from straight above.
 fn assert_framed(map: &mut Map, camera: &CameraOptions, bounds: &LatLngBounds, margin: &EdgeInsets) {
-    let pixels = assert_fills_the_frame(map, camera, &outline(bounds), margin);
+    assert_fills_the_frame(map, camera, &outline(bounds), margin);
+    if map.transform_state().view().is_globe() {
+        let (center, middle) = (camera.center.unwrap(), bounds.center());
+        assert_abs_diff_eq!(center.latitude(), middle.latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(center.longitude(), middle.longitude(), epsilon = 1e-9);
+        return;
+    }
+    map.jump_to(&CameraOptions { pitch: Some(0.0), ..*camera });
+    let pixels = outline(bounds).map(|place| map.pixel_for_lat_lng(&place));
     let (middle, focal) = (middle(&pixels), focal_point(map));
     assert_abs_diff_eq!(middle.x, focal.x, epsilon = 1e-6);
     assert_abs_diff_eq!(middle.y, focal.y, epsilon = 1e-6);
 }
 
 /// The fitted camera has the focus of the options, or else the map's, and
-/// the area's middle draws at its focal point, in the visible area left by
-/// a bottom sheet's padding and the margin, off the frame's middle when the
-/// focus or the margin is, on the flat map, tilted and turned, and on the
-/// globe.
+/// looks at the area's middle, which draws at its focal point, with the area
+/// in the visible area left by a bottom sheet's padding and the margin, off
+/// the frame's middle when the focus or the margin is, on the flat map,
+/// tilted and turned, and on the globe.
 #[rstest]
 #[case::the_map_s_focus(MERCATOR, Focus::default(), None, insets(20.0, 20.0, 20.0, 20.0), 0.0, 0.0)]
 #[case::an_uneven_margin(MERCATOR, Focus::default(), None, insets(0.0, 80.0, 30.0, 10.0), 0.0, 0.0)]
@@ -239,9 +248,8 @@ fn a_fit_with_a_center_draws_it_at_the_focal_point_with_the_area_inside(
 }
 
 /// An empty area, a focus or a margin that isn't valid, and a margin that
-/// leaves no frame or the focal point outside it, with a center or without, or on its
-/// edge without, fit no camera, and a fit of them leaves the camera where it
-/// is.
+/// leaves no frame or the focal point outside it, with a center or without,
+/// fit no camera, and a fit of them leaves the camera where it is.
 #[test]
 fn a_fit_of_no_area_or_into_no_room_fails() {
     let run_loop = Queue::<()>::new();
@@ -249,7 +257,6 @@ fn a_fit_of_no_area_or_into_no_room_fails() {
     set_padding(&mut map, insets(0.0, 256.0, 0.0, 0.0));
     let crowded = CameraFitOptions { margin: insets(0.0, 0.0, 0.0, 256.0), ..CameraFitOptions::default() };
     let crowded_around = CameraFitOptions { center: Some(ll(37.0, -120.0)), ..crowded };
-    let on_the_edge = CameraFitOptions { focus: Some(Focus::new(0.0, 0.5)), ..CameraFitOptions::default() };
     let past_the_margin = CameraFitOptions {
         focus: Some(Focus::new(0.1, 0.5)),
         margin: insets(0.0, 30.0, 0.0, 0.0),
@@ -263,7 +270,6 @@ fn a_fit_of_no_area_or_into_no_room_fails() {
     for (area, options) in [
         (CameraFitArea::Bounds(route()), crowded),
         (CameraFitArea::Bounds(route()), crowded_around),
-        (CameraFitArea::Bounds(route()), on_the_edge),
         (CameraFitArea::Bounds(route()), past_the_margin),
         (CameraFitArea::Bounds(route()), past_the_margin_around),
         (CameraFitArea::Bounds(route()), outside),
@@ -351,9 +357,11 @@ fn a_fit_of_one_point_stops_at_the_maximum_zoom(#[case] center: Option<LatLng>) 
 
 /// An area that needs a lower zoom than the map's limits allow, whether it
 /// spans the world, lies far from the fit's center, or reaches past a center
-/// on the frame's edge, gets the lowest zoom they do.
+/// on the frame's edge, as its own middle is there, gets the lowest zoom
+/// they do.
 #[rstest]
 #[case::its_middle(LatLngBounds::hull(ll(-60.0, -170.0), ll(70.0, 170.0)), None, Focus::default())]
+#[case::its_middle_on_the_frame_s_edge(route(), None, Focus::new(0.0, 0.5))]
 #[case::a_center_far_from_it(route(), Some(ll(-30.0, 100.0)), Focus::default())]
 #[case::past_a_center_on_the_frame_s_edge(route(), Some(ll(37.0, -120.0)), Focus::new(0.5, 1.0))]
 fn a_fit_that_needs_a_zoom_below_the_limits_gets_the_lowest(
@@ -846,9 +854,8 @@ fn bounds_predict_the_view_across_the_globe_transition() {
 }
 
 /// Where `map` draws `place`: its pixel, and whether the view draws the
-/// ground there, in front of the camera, nearer than the far plane, which a
-/// fit may put it on, and on the globe on the side of the planet the camera
-/// sees.
+/// ground there, in front of the camera, nearer than the far plane, and on
+/// the globe on the side of the planet the camera sees.
 fn drawn(map: &Map, place: &LatLng) -> (ScreenCoordinate, bool) {
     let view = map.transform_state().view();
     let (pixel, clip) = view.lat_lng_to_screen_coordinate_with_clip(place);
@@ -871,18 +878,13 @@ fn steep_map_in(run_loop: &Queue<()>, projection: &str) -> Map {
 }
 
 /// A tilted fit with a center low in the view, as a navigation camera
-/// follows its location, keeps the area nearer than the far plane, where the
-/// view stops drawing the ground, though the horizon is inside the frame:
-/// from any zoom, as the far plane is farther in a view near the ground.
+/// follows its location, with the horizon inside the frame, puts a place
+/// far ahead on the horizon, where the view draws it, from any zoom.
 #[rstest]
-#[case::from_afar(2.0, 1.0, 16.0)]
-#[case::from_near_the_ground(20.0, 1.0, 16.0)]
-#[case::a_place_nearby_from_near_the_ground(20.0, 0.07, 22.0)]
-fn a_tilted_fit_keeps_the_area_nearer_than_the_far_plane(
-    #[case] from: f64,
-    #[case] latitude: f64,
-    #[case] max_zoom: f64,
-) {
+#[case::from_afar(2.0, 1.0)]
+#[case::from_near_the_ground(20.0, 1.0)]
+#[case::a_place_nearby(20.0, 0.07)]
+fn a_tilted_fit_keeps_the_area_under_the_horizon(#[case] from: f64, #[case] latitude: f64) {
     let run_loop = Queue::<()>::new();
     let mut map = steep_map_in(&run_loop, MERCATOR);
     map.jump_to(&CameraOptions { zoom: Some(from), ..Default::default() });
@@ -891,16 +893,16 @@ fn a_tilted_fit_keeps_the_area_nearer_than_the_far_plane(
         center: Some(ll(0.0, 0.0)),
         focus: Some(Focus::new(0.5, 0.9)),
         pitch: Some(60.0),
-        max_zoom: Some(max_zoom),
         ..Default::default()
     };
 
     let camera = map.camera_for_lat_lngs(&[ahead], &options).unwrap();
-    let zoom = camera.zoom.unwrap();
     map.jump_to(&camera);
-    assert!(drawn(&map, &ahead).1, "not drawn at {zoom}");
-    map.jump_to(&CameraOptions { zoom: Some(zoom + 1e-4), ..Default::default() });
-    assert!(!drawn(&map, &ahead).1, "drawn past {zoom}");
+    let (pixel, drawn) = drawn(&map, &ahead);
+    assert!(drawn, "not drawn by {camera:?}");
+    let horizon = focal_point(&map).y - map.transform_state().view().sea_level_reach();
+    assert!(horizon > 0.0, "the horizon is above the view");
+    assert_abs_diff_eq!(pixel.y, horizon, epsilon = 1e-6);
 }
 
 /// A fit without a center, with the flat map's horizon inside the frame,
@@ -1002,8 +1004,8 @@ fn a_globe_fit_shows_points_that_one_side_of_the_planet_holds(#[case] points: &[
     }
 }
 
-/// A fit under a center raised above the ground, whose far plane is farther
-/// the higher the zoom, fills the frame as one at sea level does.
+/// A fit under a center raised above the ground fills the frame as one at
+/// sea level does.
 #[test]
 fn a_fit_under_a_raised_center_fills_the_frame() {
     let run_loop = Queue::<()>::new();
