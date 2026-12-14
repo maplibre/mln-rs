@@ -967,6 +967,30 @@ fn a_focus_animates_with_a_command_and_lands_where_it_was_given(#[case] flies: b
     assert_abs_diff_eq!(drawn.y, 300.0, epsilon = 1e-6);
 }
 
+/// An easing that overshoots carries the focus to the edge of the visible
+/// area and no farther, and the focus lands where it was given.
+#[test]
+fn an_overshooting_ease_holds_the_focus_within_the_visible_area() {
+    let mut transform = sized(800, 600);
+    let start = start_clock(&mut transform);
+    transform.ease_to(
+        &CameraOptions { focus: Some(Focus::new(0.5, 1.0)), ..Default::default() },
+        &AnimationOptions {
+            duration: Some(Duration::from_secs(1)),
+            easing: Some(UnitBezier::new(1.0 / 3.0, 0.0, 2.0 / 3.0, 2.0)),
+            ..AnimationOptions::default()
+        },
+    );
+
+    // At 75% elapsed time this curve evaluates to about 1.27.
+    run_to(&mut transform, start, 0.75);
+    assert!(transform.in_transition());
+    assert_eq!(Focus::new(0.5, 1.0), transform.view().focus());
+    run_to(&mut transform, start, 1.0);
+    assert!(!transform.in_transition());
+    assert_eq!(Focus::new(0.5, 1.0), transform.view().focus());
+}
+
 /// A change of the viewport's padding during a flight leaves the rest of
 /// the flight's path, and the camera it reports, as they would be without
 /// it, whatever the change keeps.

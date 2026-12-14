@@ -795,11 +795,16 @@ impl<'a> CameraDomain<'a> {
             pose.scale = current.scale;
         }
         pose.fov = pose.fov.clamp(crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
+        // An easing that overshoots carries the focus past the visible area.
+        pose.focus.x = pose.focus.x.clamp(0.0, 1.0);
+        pose.focus.y = pose.focus.y.clamp(0.0, 1.0);
         for (field, fallback) in [
             (&mut pose.bearing, current.bearing),
             (&mut pose.pitch, current.pitch),
             (&mut pose.roll, current.roll),
             (&mut pose.fov, current.fov),
+            (&mut pose.focus.x, current.focus.x),
+            (&mut pose.focus.y, current.focus.y),
             (&mut pose.center_altitude, current.center_altitude),
         ] {
             if !field.is_finite() {
