@@ -10,8 +10,8 @@ pub enum GestureAnchor {
     /// point.
     #[default]
     FocalPoint,
-    /// The camera's center, at the focal point: the camera's focus of the
-    /// way across the visible area, the view less the viewport's padding.
+    /// The camera's center, where the camera's focus places it in the
+    /// visible area, the view less the viewport's padding.
     CameraCenter,
 }
 

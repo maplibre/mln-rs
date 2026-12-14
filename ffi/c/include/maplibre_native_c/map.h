@@ -380,9 +380,10 @@ typedef enum mln_camera_transition_outcome : uint32_t {
   MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED = 0,
   /**
    * mln_map_cancel_camera_transitions(), a gesture that a gesture recognizer
-   * begins or cancels, mln_map_set_free_camera_options(), or a resize that
-   * moved the camera back inside its bounds stopped the change. A command that
-   * fails before it moves the camera also reports this.
+   * begins or cancels, mln_map_set_free_camera_options(), or a resize or a
+   * change of the map's padding that moved the camera back inside its bounds
+   * stopped the change. A command that fails before it moves the camera also
+   * reports this.
    */
   MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED = 1,
   /** The map closed before the change ended. */
@@ -576,8 +577,8 @@ typedef struct mln_camera_fit_options {
 /**
  * A camera change that fits an area, for mln_map_fit_camera().
  *
- * Animations of the focus, bearing, and pitch that `fit` doesn't set keep
- * running, unless the change's center stops them, as
+ * Animations of the focus that `fit` doesn't set keep running. So do those of
+ * the bearing and pitch, unless the change's center stops them, as
  * MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes. A jump uses only the end
  * handler of `animation`, as in mln_camera_update.
  */
@@ -1531,11 +1532,14 @@ typedef enum mln_padding_keep : uint32_t {
    */
   MLN_PADDING_KEEP_CENTER = 0,
   /**
-   * The picture: the location drawn at the new focal point becomes the
-   * center, so nothing on the screen moves, as when a panel slides over a
-   * place the user is looking at. Where the new focal point shows no
-   * location, as in the sky of a pitched view or in the space around the
-   * globe, the center stays where it is.
+   * The picture at the new focal point: the location drawn there, over
+   * terrain that clamps the center the ground drawn there, becomes the center
+   * and stays where it is on the screen, as when a panel slides over a place
+   * the user is looking at. An unpitched flat map keeps its whole picture; in
+   * a pitched view or on the globe, the rest of the picture shifts with the
+   * perspective. Where the new focal point shows no location, as in the sky
+   * of a pitched view or in the space around the globe, the center stays where
+   * it is.
    */
   MLN_PADDING_KEEP_PICTURE = 1,
 } mln_padding_keep;
@@ -1595,8 +1599,8 @@ typedef struct mln_map_options {
    * map that the app's layout, such as safe areas, bars, sheets, and the
    * keyboard, leaves uncovered. The camera's focus places its center in the
    * visible area, and fits and fly animations size themselves to it. A change
-   * applies at once, as a resize does, and running camera animations go on.
-   * Each inset is finite and at least 0.
+   * applies at once, as a resize does: running camera animations go on, unless
+   * the map's bounds move the center. Each inset is finite and at least 0.
    */
   mln_edge_insets padding MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_PADDING");
   /** What a change to `padding` keeps in place. Read only with `padding`. */
