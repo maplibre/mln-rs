@@ -604,12 +604,15 @@ impl Transform {
     }
 
     /// Whether a running change moves the center along a path of its own,
-    /// as a flight or an ease to a center does, rather than holding a
-    /// location under a pixel.
+    /// as a flight, an ease to a center and a pan's spring back inside the
+    /// bounds do, rather than holding a location under a pixel or moving
+    /// the center on from where it is.
     pub(super) fn center_follows_a_path(&self) -> bool {
-        self.tracks
-            .iter()
-            .any(|t| t.fields.contains(CameraFields::CENTER) && t.as_path().is_some_and(|path| path.anchor.is_none()))
+        self.tracks.iter().any(|t| match &t.kind {
+            TrackKind::Path(path) => t.fields.contains(CameraFields::CENTER) && path.anchor.is_none(),
+            TrackKind::PanSpring { .. } => true,
+            TrackKind::PanGlide { .. } | TrackKind::Scalar(_) => false,
+        })
     }
 
     /// The location under each pixel that a running change holds, with its
