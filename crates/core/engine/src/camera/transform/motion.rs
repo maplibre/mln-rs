@@ -512,7 +512,7 @@ impl Transform {
 
     pub(super) fn apply_frame(
         &mut self,
-        mut sample: CameraPlacement,
+        sample: CameraPlacement,
         regimes: AxisRegimes,
         latch: Option<BearingLatch>,
         anchored: Option<(AnchorHold, Option<usize>)>,
@@ -527,10 +527,10 @@ impl Transform {
                 (loc, self.view().zoom())
             })
         });
-        if let Some((center, zoom)) = &mut sample.lat_lng_zoom
+        if let Some((_, zoom)) = sample.lat_lng_zoom
             && let Some(projection) = &self.projection_for_zoom
         {
-            self.state.project_focus(projection(*zoom), center);
+            self.state.project_focus(projection(zoom));
         }
         self.state.place_camera(sample, regimes, latch);
         if let Some((hold, index)) = anchored {

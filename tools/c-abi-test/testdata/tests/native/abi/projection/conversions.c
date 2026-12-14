@@ -104,7 +104,32 @@ static void empty_batches_convert_to_empty_results(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+// A converter's camera keeps the copy of the world that its center is given
+// in, as the map's does.
+static void a_converters_camera_keeps_its_centers_world_copy(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
+
+  mln_camera_options camera = {
+    .size = sizeof(mln_camera_options), .fields = MLN_CAMERA_OPTION_CENTER
+  };
+  camera.center.latitude = 10.0;
+  camera.center.longitude = 190.0;
+  MLN_TEST_OK(mln_view_converter_set_camera(converter, &camera, NULL));
+  mln_view_converter_camera_result result = {
+    .size = sizeof(mln_view_converter_camera_result)
+  };
+  MLN_TEST_OK(mln_view_converter_get_camera(converter, &result, NULL));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 190.0, result.camera.center.longitude);
+
+  mln_handle_dispose(converter, NULL);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(conversions_agree_singly_and_in_batches_and_invert);
   RUN_TEST(empty_batches_convert_to_empty_results);
+  RUN_TEST(a_converters_camera_keeps_its_centers_world_copy);
 }

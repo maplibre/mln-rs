@@ -113,19 +113,21 @@ fn padding_keeps_the_minimum_pitch() {
     }
 }
 
-/// Both constrain modes stop the center at the world's top and bottom edges;
-/// a longitude past the antimeridian wraps.
+/// Both constrain modes stop the center at the world's top and bottom edges.
+/// Height only keeps the center's copy of the world, and width and height
+/// keeps the camera in one copy.
 #[test]
 fn the_center_stops_at_the_worlds_edges() {
-    for mode in [ConstrainMode::HeightOnly, ConstrainMode::WidthAndHeight] {
+    for (mode, east) in [(ConstrainMode::HeightOnly, LONGITUDE_MAX), (ConstrainMode::WidthAndHeight, -LONGITUDE_MAX)] {
         let mut transform = Transform::new(mode);
         transform.resize(Size::new(2, 2)).unwrap();
-        for (requested, latitude) in
-            [(LatLngBounds::world().southwest(), -LATITUDE_MAX), (LatLngBounds::world().northeast(), LATITUDE_MAX)]
-        {
+        for (requested, latitude, longitude) in [
+            (LatLngBounds::world().southwest(), -LATITUDE_MAX, -LONGITUDE_MAX),
+            (LatLngBounds::world().northeast(), LATITUDE_MAX, east),
+        ] {
             transform.jump_to(&CameraOptions { center: Some(requested), zoom: Some(MAX_ZOOM), ..Default::default() });
             assert_abs_diff_eq!(latitude, center(&transform).latitude(), epsilon = 1e-7);
-            assert_abs_diff_eq!(-LONGITUDE_MAX, center(&transform).longitude(), epsilon = 1e-6);
+            assert_abs_diff_eq!(longitude, unwrapped_center(&transform).longitude(), epsilon = 1e-6);
         }
     }
 }

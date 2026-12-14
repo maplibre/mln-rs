@@ -1,6 +1,7 @@
 /**
  * @file maplibre_native_c/view_converter.h
- * Convert between geographic coordinates and screen points for one map view.
+ * Convert between geographic coordinates and screen points, in a map's current
+ * view or in one view of it.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_VIEW_CONVERTER_H
@@ -28,8 +29,9 @@ extern "C" {
  * or null for the map's current view. Any projection named in
  * `view->projection` is resolved against `map`'s registry. Over terrain,
  * coordinates convert on the ground that the map drew when `view` shares its
- * coordinate system. The converter doesn't follow the map, so create a new
- * one after the map's view or terrain changes.
+ * coordinate system. The converter keeps its view and that ground and doesn't
+ * follow the map. To convert in the map's view as it is now, use
+ * mln_map_pixels_for_lat_lngs() and the functions beside it.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
@@ -58,8 +60,9 @@ MLN_API mln_status mln_view_converter_get_camera(
 /**
  * Moves the converter's camera, without changing the map.
  *
- * Camera fields that `camera` doesn't set keep their values. The map
- * projection stays as the view had it, even at another zoom.
+ * Camera fields that `camera` doesn't set keep their values. The map's camera
+ * limits don't apply. The map projection stays as the view had it, even at
+ * another zoom.
  */
 MLN_API mln_status mln_view_converter_set_camera(
   mln_view_converter converter, const mln_camera_options* camera,
@@ -140,6 +143,10 @@ MLN_API mln_status mln_view_converter_world_points_for_lat_lngs(
  * When `wrapped` is true and the projection wraps, each longitude stays
  * between -180 and 180. When `wrapped` is false, a longitude can fall outside
  * that range to show which copy of the world the point is in.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when the projection has no coordinate at a
+ *   point.
  *
  * Lifetimes:
  * `out_coordinates` must have room for `point_count` coordinates.
@@ -262,6 +269,142 @@ typedef struct mln_view_converter_bearing_result {
 MLN_API mln_status mln_view_converter_get_bearing_for_heading(
   mln_view_converter converter,
   const mln_lat_lng* coordinate MLN_BINDING("nullable=true"),
+  double heading_degrees,
+  mln_view_converter_bearing_result* out_result MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the screen points of coordinates in the map's current view.
+ *
+ * Converts as mln_view_converter_pixels_for_lat_lngs() does, in the map's view
+ * and on the ground it drew, as of its latest snapshot
+ * (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ *
+ * Lifetimes:
+ * `out_points` must have room for `coordinate_count` points.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_pixels_for_lat_lngs(
+  mln_map map,
+  const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
+  size_t coordinate_count,
+  mln_screen_point* out_points
+    MLN_BINDING("direction=out;length=coordinate_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the coordinates at screen points in the map's current view.
+ *
+ * Converts as mln_view_converter_lat_lngs_for_pixels() does, in the map's view
+ * and on the ground it drew, as of its latest snapshot
+ * (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ *
+ * Lifetimes:
+ * `out_coordinates` must have room for `point_count` coordinates.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_lat_lngs_for_pixels(
+  mln_map map, const mln_screen_point* points MLN_BINDING("length=point_count"),
+  size_t point_count, bool wrapped,
+  mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the world-square points of coordinates in the map's current
+ * projection.
+ *
+ * Converts as mln_view_converter_world_points_for_lat_lngs() does, in the map's
+ * view and on the ground it drew, as of its latest snapshot
+ * (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ *
+ * Lifetimes:
+ * `out_points` must have room for `coordinate_count` points.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_world_points_for_lat_lngs(
+  mln_map map,
+  const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
+  size_t coordinate_count,
+  mln_world_point* out_points
+    MLN_BINDING("direction=out;length=coordinate_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the coordinates of world-square points in the map's current
+ * projection.
+ *
+ * Converts as mln_view_converter_lat_lngs_for_world_points() does, in the map's
+ * view and on the ground it drew, as of its latest snapshot
+ * (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ * - MLN_STATUS_INVALID_ARGUMENT when the projection has no coordinate at a
+ *   point.
+ *
+ * Lifetimes:
+ * `out_coordinates` must have room for `point_count` coordinates.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_lat_lngs_for_world_points(
+  mln_map map, const mln_world_point* points MLN_BINDING("length=point_count"),
+  size_t point_count, bool wrapped,
+  mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads properties of `coordinate` (or the map's camera center when
+ * `coordinate` is null) in the map's current view.
+ *
+ * Reads as mln_view_converter_get_location_info() does, in the map's view and
+ * on the ground it drew, as of its latest snapshot (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_get_location_info(
+  mln_map map, const mln_lat_lng* coordinate MLN_BINDING("nullable=true"),
+  mln_view_location_info_fields fields,
+  mln_view_location_info* out_result MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Computes the camera `bearing` that aligns geographic `heading_degrees` with
+ * the map's up axis at `coordinate` (or the map's camera center when
+ * `coordinate` is null) in the map's current view.
+ *
+ * Computes as mln_view_converter_get_bearing_for_heading() does, in the map's
+ * view and on the ground it drew, as of its latest snapshot
+ * (mln_map_get_snapshot()).
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
+ *   MLN_STATUS_OK.
+ */
+MLN_BINDING("execution=snapshot")
+MLN_API mln_status mln_map_get_bearing_for_heading(
+  mln_map map, const mln_lat_lng* coordinate MLN_BINDING("nullable=true"),
   double heading_degrees,
   mln_view_converter_bearing_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic

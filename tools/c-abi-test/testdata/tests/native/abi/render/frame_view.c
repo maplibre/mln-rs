@@ -117,8 +117,7 @@ typedef struct view_row {
   uint32_t north_orientation;
   bool oblique;
   mln_screen_point height_offset;
-  // Bounds that let the center stay in another world copy, which the map
-  // otherwise wraps into the first.
+  // Bounds that reach the other world copy the center is in.
   bool world_copy;
 } view_row;
 

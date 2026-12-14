@@ -1593,7 +1593,8 @@ static void flights_too_long_to_run_jump(void) {
 
 // The unbounded state is distinct from world bounds, which the
 // southwest/northeast pair alone cannot express: world bounds stop a jump that
-// unbounded wraps. An unbounded center reports the whole world as its bounds.
+// unbounded lets into the next copy of the world. An unbounded center reports
+// the whole world as its bounds.
 static void unbounded_and_world_bounds_stay_distinct(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -1603,7 +1604,7 @@ static void unbounded_and_world_bounds_stay_distinct(void) {
   TEST_ASSERT_EQUAL_DOUBLE(-180.0, snapshot.bounds.southwest.longitude);
   TEST_ASSERT_EQUAL_DOUBLE(90.0, snapshot.bounds.northeast.latitude);
   TEST_ASSERT_EQUAL_DOUBLE(180.0, snapshot.bounds.northeast.longitude);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, -160.0, jumped_longitude(map, 200.0));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 200.0, jumped_longitude(map, 200.0));
 
   mln_map_options world = {.size = sizeof(mln_map_options)};
   world.fields = MLN_MAP_OPTION_BOUNDS;
@@ -1628,7 +1629,7 @@ static void unbounded_and_world_bounds_stay_distinct(void) {
 
   snapshot = read_bounds(runtime, map);
   TEST_ASSERT_TRUE(snapshot.unbounded);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, -160.0, jumped_longitude(map, 200.0));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 200.0, jumped_longitude(map, 200.0));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

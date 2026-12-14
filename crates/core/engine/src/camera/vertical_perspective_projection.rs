@@ -473,7 +473,8 @@ impl VerticalPerspectiveProjection {
     }
 
     /// The location under a screen pixel (y down) on the sphere `height`
-    /// meters above sea level ([`Self::screen_coordinate_to_surface`]).
+    /// meters above sea level ([`Self::screen_coordinate_to_surface`]),
+    /// unwrapped in the copy of the world nearest the view's center.
     pub(crate) fn screen_coordinate_to_lat_lng(
         view: &View,
         point: &ScreenCoordinate,
@@ -481,7 +482,7 @@ impl VerticalPerspectiveProjection {
         wrap_mode: WrapMode,
     ) -> Option<LatLng> {
         let lat_lng = Self::surface_vector_to_lat_lng(Self::screen_coordinate_to_surface(view, point, height))?;
-        Some(if wrap_mode == WrapMode::Wrapped { lat_lng.wrapped() } else { lat_lng })
+        Some(if wrap_mode == WrapMode::Wrapped { lat_lng.wrapped() } else { view.lat_lng_near_center(&lat_lng) })
     }
 
     /// The screen point (y down) of a location `height` meters above sea level

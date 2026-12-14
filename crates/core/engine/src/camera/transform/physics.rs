@@ -407,7 +407,7 @@ impl Transform {
             return None;
         }
         let (globe, cur) = (self.view().is_globe(), self.view().center(WrapMode::Unwrapped));
-        let raw = if globe { self.state.bounds_copy(raw_center).unwrapped() } else { *raw_center };
+        let raw = if globe { self.state.constrained_copy(raw_center).unwrapped() } else { *raw_center };
         let space = PanSpace::for_pose(self.view().zoom(), cur.latitude(), globe);
         let ((cu, cv), (ru, rv)) = (space.coords(&self.state, &cur)?, space.coords(&self.state, &raw)?);
         let ((ua, va), (vu, vv)) = (space.axes(&self.state), space.velocity(self.view(), velocity_screen));
@@ -896,7 +896,6 @@ impl Transform {
         let before = self.view().center(WrapMode::Unwrapped);
         let steps = f64::min((distance / MAX_STEP).ceil(), MAX_STEPS);
         let step = ScreenCoordinate::new(offset.x / steps, offset.y / steps);
-        let bounded = self.state.limits().bounds.is_some();
 
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
@@ -914,8 +913,7 @@ impl Transform {
                     break;
                 }
             };
-            let target = if bounded { unwrapped } else { self.view().world().wrap(unwrapped) };
-            self.set_physics_lat_lng_zoom(target, self.view().zoom(), elastic_zoom, false);
+            self.set_physics_lat_lng_zoom(unwrapped, self.view().zoom(), elastic_zoom, false);
             if let Some(plan) = self.pan_wall_spring(&unwrapped, velocity) {
                 return StepResult::Bounced(plan);
             }

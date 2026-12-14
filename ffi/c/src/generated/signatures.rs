@@ -203,6 +203,13 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::camera::mln_map_fit_camera;
 const _: unsafe extern "C" fn(
     mln_map,
+    *const mln_lat_lng,
+    f64,
+    *mut mln_view_converter_bearing_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_get_bearing_for_heading;
+const _: unsafe extern "C" fn(
+    mln_map,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::camera::mln_map_get_camera;
@@ -237,6 +244,13 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::map::mln_map_get_loaded_style_json;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_lat_lng,
+    mln_view_location_info_fields,
+    *mut mln_view_location_info,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_get_location_info;
 const _: unsafe extern "C" fn(
     mln_map,
     *mut mln_render_capabilities,
@@ -317,6 +331,22 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::camera::mln_map_lat_lng_bounds_for_camera;
 const _: unsafe extern "C" fn(
     mln_map,
+    *const mln_screen_point,
+    usize,
+    bool,
+    *mut mln_lat_lng,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_lat_lngs_for_pixels;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_world_point,
+    usize,
+    bool,
+    *mut mln_lat_lng,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_lat_lngs_for_world_points;
+const _: unsafe extern "C" fn(
+    mln_map,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_list_style_layers;
@@ -332,6 +362,13 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_move_style_layer;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_lat_lng,
+    usize,
+    *mut mln_screen_point,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_pixels_for_lat_lngs;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_rendered_query_geometry,
@@ -505,6 +542,13 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_update_image_source;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_lat_lng,
+    usize,
+    *mut mln_world_point,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_map_world_points_for_lat_lngs;
 const _: unsafe extern "C" fn(
     *mut mln_network_state,
     *mut mln_diagnostic,

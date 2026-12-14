@@ -101,7 +101,7 @@ static mln_map create_terrain_map(mln_runtime runtime, bool clamped) {
 // below the center meets the ground nearer the camera than sea level, as a
 // projection made before the ground drew converts it, and converts back to
 // itself on the ground. A projection of a view given to it converts on the
-// same ground.
+// same ground, and the map's own conversions meet the ground once it draws.
 static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   mln_test_provider* provider = mln_test_provider_create(level_dem, 1);
   mln_runtime runtime = mln_test_create_runtime();
@@ -122,6 +122,12 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   const mln_view_location_info center = elevation_at(converter, 10.0, 20.0);
   TEST_ASSERT_TRUE(has_elevation(center));
   TEST_ASSERT_DOUBLE_WITHIN(0.1, 1000.0, center.elevation_meters);
+  mln_view_location_info on_the_map = {.size = sizeof(on_the_map)};
+  MLN_TEST_OK(mln_map_get_location_info(
+    map, &(mln_lat_lng){.latitude = 10.0, .longitude = 20.0},
+    MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, &on_the_map, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(0.1, 1000.0, on_the_map.elevation_meters);
   TEST_ASSERT_FALSE(has_elevation(elevation_at(converter, -60.0, -100.0)));
 
   const mln_screen_point below = {.x = 32.0, .y = 56.0};

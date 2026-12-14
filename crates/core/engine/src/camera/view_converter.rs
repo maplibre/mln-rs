@@ -26,10 +26,11 @@ const _: () = {
 
 impl ViewConverter {
     /// A converter for the map's camera, on the ground it draws
-    /// ([`Map::ground`]), as the map converts.
+    /// ([`Map::ground`]), as the map converts. The map's camera limits don't
+    /// apply to it.
     #[must_use]
     pub fn new(map: &Map) -> Self {
-        Self::from_state(map.transform_state().clone()).with_ground(map.ground())
+        Self::from_state(map.transform_state().unconstrained()).with_ground(map.ground())
     }
 
     pub(crate) fn from_state(state: TransformState) -> Self {
@@ -258,7 +259,7 @@ impl ViewConverter {
     }
 
     /// Moves the camera as a map's [`jump_to`](Map::jump_to) would, without
-    /// its constraints. On the projection's ground, as on the map's, a move
+    /// the map's camera limits. On the projection's ground, as on the map's, a move
     /// around an anchor holds the ground under it, and the eye stays above
     /// the ground; the center keeps the altitude it is given. The ground
     /// stays: where the camera now sees ground it doesn't hold, it converts

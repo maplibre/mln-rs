@@ -57,14 +57,14 @@ fn globe_projection_transition_past_either_end() {
             .jump_to(&CameraOptions { center: Some(ll(0.0, 40.0 + 120.0 * f64::from(step))), ..Default::default() });
     }
     assert_abs_diff_eq!(400.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
-    // Past Mercator the globe leaves as it does at 0, so the center wraps back
-    // into Mercator's world.
+    // Past Mercator the globe leaves as it does at 0, and the center keeps
+    // its world copy.
     transform.set_projection(
         ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 1.5).unwrap(),
     );
     assert!(!transform.state().view().is_globe());
     assert_ulps_eq!(0.0, transform.state().view().projection_transition());
-    assert_abs_diff_eq!(40.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(400.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
 
 // An animation that crosses into the globe ends where a jump to its camera
@@ -718,27 +718,25 @@ fn globe_location_occlusion() {
     assert!(!unsized_transform.is_location_occluded(&ll(0.0, 180.0)));
 }
 
+/// A globe's camera keeps the world copy its center is given in, reports it,
+/// and converts the screen in it, and a pan across the antimeridian carries
+/// the center on into the next copy.
 #[test]
-fn globe_center_longitude_stays_continuous() {
+fn a_globe_center_keeps_its_world_copy() {
     let mut transform = globe(ll(0.0, 179.0), 1.0, 0.0, 0.0);
-    transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), ..Default::default() });
-    assert_abs_diff_eq!(181.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
-    assert_abs_diff_eq!(-179.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
-    // The camera reports it wrapped.
-    assert_abs_diff_eq!(-179.0, transform.camera_options(None).center.unwrap().longitude(), epsilon = 1e-9);
+    for longitude in [-179.0, 181.0] {
+        transform.jump_to(&CameraOptions { center: Some(ll(0.0, longitude)), ..Default::default() });
+        assert_abs_diff_eq!(longitude, transform.camera_options(None).center.unwrap().longitude(), epsilon = 1e-9);
+        let middle = transform.lat_lng_to_screen_coordinate(&ll(0.0, longitude));
+        let under = transform.screen_coordinate_to_lat_lng(&middle, WrapMode::Unwrapped).unwrap();
+        assert_abs_diff_eq!(longitude, under.longitude(), epsilon = 1e-6);
+    }
     transform.move_by(&sc(-40.0, 0.0), &AnimationOptions::default()).unwrap();
     assert!(transform.view().center(WrapMode::Unwrapped).longitude() > 181.0);
-    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), ..Default::default() });
-    assert_abs_diff_eq!(179.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
-
-    // Mercator keeps its wrapped center.
-    transform.set_projection(ViewProjection::mercator());
-    transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), ..Default::default() });
-    assert_abs_diff_eq!(-179.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
 
-// Leaving the globe applies Mercator's limits again: its lowest zoom for the
-// view's height and a wrapped center.
+// Leaving the globe applies Mercator's limits again, its lowest zoom for the
+// view's height, and keeps the center.
 #[test]
 fn leaving_the_globe_constrains_the_camera() {
     let mut transform = sized(400, 800);
@@ -746,7 +744,6 @@ fn leaving_the_globe_constrains_the_camera() {
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(0.3), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 120.0)), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -150.0)), ..Default::default() });
-    assert_abs_diff_eq!(210.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(0.3, transform.view().zoom(), epsilon = 1e-9);
 
     transform.set_projection(ViewProjection::mercator());

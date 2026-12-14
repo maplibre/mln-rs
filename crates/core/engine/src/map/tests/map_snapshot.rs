@@ -791,6 +791,49 @@ fn projection_from_a_view_matches_the_map() {
     assert!(projection.lat_lng_for_pixel(&center, WrapMode::Unwrapped).is_ok());
 }
 
+/// A converter moved to a view's camera converts as one made from that view,
+/// in the copy of the world the view's center is in.
+#[test]
+fn a_converter_moved_to_a_views_camera_converts_as_that_view() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(400, 300), ..Default::default() }, &run_loop);
+    map.jump_to(&CameraOptions { center: Some(ll(0.0, 10.0)), zoom: Some(3.0), ..Default::default() });
+    let before = map.snapshot().view;
+    map.jump_to(&CameraOptions { center: Some(ll(5.0, 185.0)), zoom: Some(4.0), ..Default::default() });
+    let view = map.snapshot().view;
+
+    let made = ViewConverter::from_view(&view).unwrap();
+    let mut moved = ViewConverter::from_view(&before).unwrap();
+    moved.set_camera(&view.camera.into());
+    assert_eq!(made.camera(), moved.camera());
+    assert_abs_diff_eq!(185.0, moved.camera().center.longitude(), epsilon = 1e-9);
+    let pixel = ScreenCoordinate::new(120.0, 80.0);
+    assert_eq!(
+        made.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap(),
+        moved.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap()
+    );
+}
+
+/// A converter moves its camera where it is told, past the map's camera
+/// limits, however it was made.
+#[test]
+fn a_converter_moves_past_the_maps_camera_limits() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(400, 300), ..Default::default() }, &run_loop);
+    map.set_bounds(&BoundOptions {
+        max_zoom: Some(10.0),
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(30.0)),
+        ..Default::default()
+    })
+    .unwrap();
+    let camera = CameraOptions { zoom: Some(15.0), pitch: Some(50.0), ..Default::default() };
+    for mut converter in [map.view_converter(), ViewConverter::from_view(&map.snapshot().view).unwrap()] {
+        converter.set_camera(&camera);
+        assert_abs_diff_eq!(15.0, converter.camera().zoom, epsilon = 1e-9);
+        assert_abs_diff_eq!(50.0, converter.camera().pitch, epsilon = 1e-9);
+    }
+}
+
 #[test]
 fn projection_from_a_view_rejects_views_no_map_shows() {
     let run_loop = Queue::<()>::new();

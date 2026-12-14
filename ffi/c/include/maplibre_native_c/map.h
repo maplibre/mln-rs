@@ -244,6 +244,12 @@ typedef struct mln_lat_lng {
 typedef struct mln_camera_options {
   uint32_t size;
   mln_camera_option_fields fields;
+  /**
+   * The center. Its longitude also picks the copy of the world that the
+   * camera is in, which the camera keeps outside -180 to 180, unless the
+   * map's bounds pick the copy inside them or
+   * MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT keeps the camera in one copy.
+   */
   mln_lat_lng center MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_CENTER");
   /** The altitude of the center, in meters above sea level. */
   double center_altitude
@@ -274,6 +280,10 @@ typedef struct mln_camera_options {
 
 /** A map's whole camera. */
 typedef struct mln_camera {
+  /**
+   * The center, in the copy of the world that the camera is in, so its
+   * longitude can fall outside -180 to 180.
+   */
   mln_lat_lng center;
   /** The altitude of the center, in meters above sea level. */
   double center_altitude;

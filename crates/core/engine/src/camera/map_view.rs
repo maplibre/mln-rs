@@ -3,7 +3,7 @@
 
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::types::{ProjectionDefinition, ProjectionName};
 use mln_style::{MapProjection, StyleRegistry};
@@ -331,7 +331,6 @@ impl MapView {
                 roll: mln_style::math::deg2rad(camera.roll),
                 fov: mln_style::math::deg2rad(camera.fov),
             },
-            center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
             min_content_elevation: 0.0,
         };

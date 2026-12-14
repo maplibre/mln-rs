@@ -224,13 +224,16 @@ impl Path {
                 } else {
                     t * crate::camera::zoom_scale(self.end_zoom - self.start_zoom).clamp(0.5, 2.0).powf(1.0 - t)
                 };
-                let c = VerticalPerspectiveProjection::interpolate_lat_lng(
-                    &a.center.unwrapped(),
-                    *latitude,
-                    *longitude,
-                    frac,
-                )
-                .wrapped();
+                // The globe turns the short way; a limit that keeps the camera
+                // in one copy of the world keeps each frame's center there.
+                let c = state
+                    .constrained_copy(&VerticalPerspectiveProjection::interpolate_lat_lng(
+                        &a.center.unwrapped(),
+                        *latitude,
+                        *longitude,
+                        frac,
+                    ))
+                    .unwrapped();
                 let z = if self.flight.is_none() && a.zoom == b.zoom {
                     a.zoom
                 } else {
@@ -375,20 +378,10 @@ impl Transform {
         }
 
         let unwrapped = camera.center.unwrap_or(start_lat_lng.unwrapped());
+        let copy = self.state.constrained_copy(&unwrapped).unwrapped();
         let lat_lng_end = UnwrappedLatLng::as_given(if regimes.pan == Regime::Resting {
-            self.state.constrained_center(
-                &if self.state.limits().bounds.is_none() {
-                    self.view().world().wrap(unwrapped)
-                } else {
-                    self.state.bounds_copy(&unwrapped).unwrapped()
-                },
-                if immediate || camera.zoom.is_some() { zoom } else { self.view().zoom() },
-            )
-        } else if self.state.limits().bounds.is_none()
-            && self.state.constrain_mode() != crate::camera::ConstrainMode::WidthAndHeight
-            && !globe
-        {
-            self.view().world().wrap(unwrapped)
+            self.state
+                .constrained_center(&copy, if immediate || camera.zoom.is_some() { zoom } else { self.view().zoom() })
         } else {
             unwrapped
         });
@@ -544,16 +537,11 @@ impl Transform {
             return;
         }
 
-        if self.view().world().wraps() && self.state.limits().bounds.is_none() {
-            if travel != Travel::Ease {
-                start_lat_lng = UnwrappedLatLng::as_given(start_lat_lng.wrapped());
-                start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
-            } else if self.is_gesture_in_progress() {
-                let wrap = camera.center.unwrap_or(start_lat_lng.unwrapped()).longitude() - lat_lng_end.longitude();
-                start_lat_lng = UnwrappedLatLng::saturating(start_lat_lng.latitude(), start_lat_lng.longitude() - wrap);
-            } else {
-                start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
-            }
+        // The camera lands on the center it was given, by the shortest path:
+        // the start moves to the copy of the world nearest that center, which
+        // draws the same. A gesture's own moves stay in the copy it is in.
+        if self.state.moves_between_copies() && (travel != Travel::Ease || cmd.source == CameraChangeSource::Command) {
+            start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
         }
         bearing = normalize_angle(bearing, self.view().bearing_rad());
 
