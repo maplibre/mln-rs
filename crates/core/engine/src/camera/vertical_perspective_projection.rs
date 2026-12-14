@@ -8,7 +8,6 @@ use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 use mln_style::size::Size;
 
-use crate::camera::ApparentZoom;
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData, mercator_tile_coords};
 use crate::camera::transform::anchor::{
     PIVOT_BEARING_CENTERED_REACH, PIVOT_BEARING_EXACT_REACH, PIVOT_PITCH_CENTERED_SENSITIVITY,
@@ -16,6 +15,7 @@ use crate::camera::transform::anchor::{
     anchor_reach_unit, saturate_reach, smoothstep,
 };
 use crate::camera::view::{NorthOrientation, View};
+use crate::camera::{ApparentZoom, Degrees, Radians};
 use crate::geo::{ScreenCoordinate, world_size};
 use crate::tile::UnwrappedTileID;
 
@@ -23,16 +23,16 @@ use crate::tile::UnwrappedTileID;
 /// pole, with no longitude of its own: such a point takes longitude 0.
 const POLE_AXIS_DISTANCE: f64 = 1e-6;
 
-fn rotate_x(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_x(rad) * v
+fn rotate_x(v: DVec3, rad: Radians) -> DVec3 {
+    DMat3::from_rotation_x(rad.as_f64()) * v
 }
 
-fn rotate_y(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_y(rad) * v
+fn rotate_y(v: DVec3, rad: Radians) -> DVec3 {
+    DMat3::from_rotation_y(rad.as_f64()) * v
 }
 
-fn rotate_z(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_z(rad) * v
+fn rotate_z(v: DVec3, rad: Radians) -> DVec3 {
+    DMat3::from_rotation_z(rad.as_f64()) * v
 }
 
 /// Whether the planet stands between the camera and a point, both on the unit
@@ -82,7 +82,7 @@ fn ray_direction_from_pixel(view: &View, point: &ScreenCoordinate, inverse_view_
 }
 
 /// Angle to rotate the vector (x0, y0) onto the direction of (x1, y1).
-fn angle_to_rotate_between_vectors_2d(mut x0: f64, mut y0: f64, mut x1: f64, mut y1: f64) -> f64 {
+fn angle_to_rotate_between_vectors_2d(mut x0: f64, mut y0: f64, mut x1: f64, mut y1: f64) -> Radians {
     let len0 = (x0 * x0 + y0 * y0).sqrt();
     let len1 = (x1 * x1 + y1 * y1).sqrt();
     x0 /= len0;
@@ -90,21 +90,14 @@ fn angle_to_rotate_between_vectors_2d(mut x0: f64, mut y0: f64, mut x1: f64, mut
     x1 /= len1;
     y1 /= len1;
     let cross = x0 * y1 - x1 * y0;
-    let angle = (x0 * x1 + y0 * y1).clamp(-1.0, 1.0).acos();
+    let angle = Radians::new((x0 * x1 + y0 * y1).clamp(-1.0, 1.0).acos());
     if cross > 0.0 { angle } else { -angle }
-}
-
-fn distance_of_angles_radians(a: f64, b: f64) -> f64 {
-    let two_pi = 2.0 * PI;
-    // `%` on floats is C fmod.
-    let d = ((a - b) % two_pi + two_pi) % two_pi;
-    f64::min(d, two_pi - d)
 }
 
 /// The integral of 1 / cos(x): where the longitude gets to when the globe
 /// turns at a steady rate.
-fn integrate_secant(x: f64) -> f64 {
-    let half = 0.5 * x;
+fn integrate_secant(x: Radians) -> f64 {
+    let half = x * 0.5;
     let sin = half.sin();
     let cos = half.cos();
     (sin + cos).ln() - (cos - sin).ln()
@@ -123,8 +116,8 @@ pub struct VerticalPerspectiveProjection;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CenterAndBearing {
     pub(crate) center: LatLng,
-    /// In degrees, with `CameraOptions`'s sign.
-    pub(crate) bearing: f64,
+    /// Clockwise from north.
+    pub(crate) bearing: Radians,
 }
 
 /// Where a drag with the bearing free grabbed the planet: the view as the
@@ -142,7 +135,7 @@ pub(crate) struct TrackballHold {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GlobeTurn {
     axis: DVec3,
-    pub(crate) radians_per_pixel: f64,
+    pub(crate) radians_per_pixel: Radians,
 }
 
 // How a zoom around a point near the horizon eases from the exact solution
@@ -213,7 +206,7 @@ impl VerticalPerspectiveProjection {
     /// size there.
     #[must_use]
     pub(crate) fn planet_scale(center_latitude: f64) -> f64 {
-        mln_style::math::deg2rad(f64::min(center_latitude.abs(), LATITUDE_MAX)).cos()
+        Degrees::new(center_latitude.abs().min(LATITUDE_MAX)).to_rad().cos()
     }
 
     /// The unit-sphere position of a point in tile units.
@@ -258,7 +251,7 @@ impl VerticalPerspectiveProjection {
         let center_radius = Self::center_radius(view);
 
         let mut projection = perspective(
-            view.perspective_fov(),
+            view.perspective_fov().as_f64(),
             f64::from(size.width) / f64::from(size.height),
             near,
             camera_to_center_distance + radius * (center_radius + 1.0),
@@ -269,17 +262,17 @@ impl VerticalPerspectiveProjection {
         projection.z_axis.y = offset.y * 2.0 / f64::from(size.height);
 
         if view.north_orientation() != NorthOrientation::Upwards {
-            projection *= DMat4::from_rotation_z(-view.north_orientation_angle());
+            projection *= DMat4::from_rotation_z(-view.north_orientation_angle().as_f64());
         }
 
         projection
             * DMat4::from_translation(DVec3::new(0.0, 0.0, -camera_to_center_distance))
-            * DMat4::from_rotation_z(view.roll())
-            * DMat4::from_rotation_x(-view.pitch())
-            * DMat4::from_rotation_z(view.bearing_rad())
+            * DMat4::from_rotation_z(view.pose().roll.as_f64())
+            * DMat4::from_rotation_x(-view.pose().pitch.as_f64())
+            * DMat4::from_rotation_z(view.pose().bearing.as_f64())
             * DMat4::from_translation(DVec3::new(0.0, 0.0, -radius * center_radius))
-            * DMat4::from_rotation_x(mln_style::math::deg2rad(center.latitude()))
-            * DMat4::from_rotation_y(-mln_style::math::deg2rad(center.longitude()))
+            * DMat4::from_rotation_x(Degrees::new(center.latitude()).to_rad().as_f64())
+            * DMat4::from_rotation_y(-Degrees::new(center.longitude()).to_rad().as_f64())
             * DMat4::from_scale(DVec3::splat(radius))
     }
 
@@ -287,7 +280,7 @@ impl VerticalPerspectiveProjection {
     /// sea-level sphere the camera sees from the back of the globe.
     #[must_use]
     pub(crate) fn clipping_plane(view: &View, radius: f64) -> DVec4 {
-        let pitch = view.pitch();
+        let pitch = view.pose().pitch;
         let distance_camera_to_b = view.camera_to_center_distance() / radius;
         let distance_camera_to_a = pitch.sin() * distance_camera_to_b;
         let distance_a_to_c = pitch.cos() * distance_camera_to_b + Self::center_radius(view);
@@ -299,9 +292,9 @@ impl VerticalPerspectiveProjection {
             DVec3::new(0.0, -distance_camera_to_a / distance_camera_to_c, distance_a_to_c / distance_camera_to_c);
 
         let center = view.center(WrapMode::Unwrapped);
-        plane = rotate_z(plane, -view.bearing_rad());
-        plane = rotate_x(plane, -mln_style::math::deg2rad(center.latitude()));
-        plane = rotate_y(plane, mln_style::math::deg2rad(center.longitude()));
+        plane = rotate_z(plane, -view.pose().bearing);
+        plane = rotate_x(plane, -Degrees::new(center.latitude()).to_rad());
+        plane = rotate_y(plane, Degrees::new(center.longitude()).to_rad());
 
         plane.extend(-tangent_plane_distance_to_c) / plane.length()
     }
@@ -312,18 +305,18 @@ impl VerticalPerspectiveProjection {
     pub(crate) fn camera_position(view: &View, radius: f64) -> DVec3 {
         let center = view.center(WrapMode::Unwrapped);
         let mut position = DVec3::new(0.0, 0.0, view.camera_to_center_distance() / radius);
-        position = rotate_z(position, -view.roll());
-        position = rotate_x(position, view.pitch());
-        position = rotate_z(position, -view.bearing_rad());
+        position = rotate_z(position, -view.pose().roll);
+        position = rotate_x(position, view.pose().pitch);
+        position = rotate_z(position, -view.pose().bearing);
         position += DVec3::Z * Self::center_radius(view);
-        position = rotate_x(position, -mln_style::math::deg2rad(center.latitude()));
-        rotate_y(position, mln_style::math::deg2rad(center.longitude()))
+        position = rotate_x(position, -Degrees::new(center.latitude()).to_rad());
+        rotate_y(position, Degrees::new(center.longitude()).to_rad())
     }
 
     #[must_use]
     pub(crate) fn surface_vector(lat_lng: &LatLng) -> DVec3 {
-        let lng = mln_style::math::deg2rad(lat_lng.longitude());
-        let lat = mln_style::math::deg2rad(lat_lng.latitude());
+        let lng = Degrees::new(lat_lng.longitude()).to_rad();
+        let lat = Degrees::new(lat_lng.latitude()).to_rad();
         let len = lat.cos();
         DVec3::new(lng.sin() * len, lat.sin(), lng.cos() * len)
     }
@@ -331,13 +324,13 @@ impl VerticalPerspectiveProjection {
     /// The location of a unit-sphere point, or `None` for a point that isn't
     /// a number, as a degenerate camera's can be.
     pub(crate) fn surface_vector_to_lat_lng(surface: DVec3) -> Option<LatLng> {
-        let latitude = mln_style::math::rad2deg(surface.y.clamp(-1.0, 1.0).asin());
+        let latitude = Radians::new(surface.y.clamp(-1.0, 1.0).asin()).to_deg().as_f64();
         let length_xz = surface.xz().length();
         if length_xz <= POLE_AXIS_DISTANCE {
             return LatLng::with_mode(latitude, 0.0, WrapMode::Unwrapped).ok();
         }
         let acos_z = (surface.z / length_xz).clamp(-1.0, 1.0).acos();
-        let longitude = mln_style::math::rad2deg(if surface.x > 0.0 { acos_z } else { -acos_z });
+        let longitude = Radians::new(if surface.x > 0.0 { acos_z } else { -acos_z }).to_deg().as_f64();
         LatLng::with_mode(latitude, longitude, WrapMode::Wrapped).ok()
     }
 
@@ -514,14 +507,14 @@ impl VerticalPerspectiveProjection {
         // onto the target. Turning the planet carries every sphere about its
         // center with it, so the solve takes the direction of the point under
         // the pixel on the sphere at `height`.
-        const LIMIT: f64 = PI * 0.5;
+        const LIMIT: Radians = Radians::FRAC_PI_2;
         let center = view.center(WrapMode::Unwrapped);
         let vec_to_pixel_current = Self::screen_coordinate_to_surface(view, anchor, height);
         let vec_to_target = Self::surface_vector(lat_lng);
 
         let rotated_pixel_vector = rotate_x(
-            rotate_y(vec_to_pixel_current, -mln_style::math::deg2rad(center.longitude())),
-            mln_style::math::deg2rad(center.latitude()),
+            rotate_y(vec_to_pixel_current, -Degrees::new(center.longitude()).to_rad()),
+            Degrees::new(center.latitude()).to_rad(),
         );
 
         let vec_to_target_xz_length_squared = vec_to_target.xz().length_squared();
@@ -556,12 +549,10 @@ impl VerticalPerspectiveProjection {
         let valid_b = (-LIMIT..=LIMIT).contains(&lat_b);
 
         let (lng, lat) = if valid_a && valid_b {
-            let center_lng = mln_style::math::deg2rad(center.longitude());
-            let center_lat = mln_style::math::deg2rad(center.latitude());
-            let distance_a =
-                distance_of_angles_radians(lng_a, center_lng) + distance_of_angles_radians(lat_a, center_lat);
-            let distance_b =
-                distance_of_angles_radians(lng_b, center_lng) + distance_of_angles_radians(lat_b, center_lat);
+            let center_lng = Degrees::new(center.longitude()).to_rad();
+            let center_lat = Degrees::new(center.latitude()).to_rad();
+            let distance_a = (lng_a - center_lng).wrap_signed().abs() + (lat_a - center_lat).wrap_signed().abs();
+            let distance_b = (lng_b - center_lng).wrap_signed().abs() + (lat_b - center_lat).wrap_signed().abs();
             if distance_a < distance_b { (lng_a, lat_a) } else { (lng_b, lat_b) }
         } else if valid_a {
             (lng_a, lat_a)
@@ -570,11 +561,7 @@ impl VerticalPerspectiveProjection {
         } else {
             return None;
         };
-        Some(LatLng::saturating(
-            (mln_style::math::rad2deg(lat)).clamp(-90.0, 90.0),
-            mln_style::math::rad2deg(lng),
-            WrapMode::Unwrapped,
-        ))
+        Some(LatLng::saturating(lat.to_deg().as_f64().clamp(-90.0, 90.0), lng.to_deg().as_f64(), WrapMode::Unwrapped))
     }
 
     /// After the zoom changed by `zoom_delta`, move the center so that
@@ -600,7 +587,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
         zoom_delta: f64,
         free_bearing: bool,
-    ) -> Option<(LatLng, Option<f64>)> {
+    ) -> Option<(LatLng, Option<Radians>)> {
         if zoom_delta == 0.0 {
             return None;
         }
@@ -608,7 +595,7 @@ impl VerticalPerspectiveProjection {
         // A location on a pole has no longitude of its own, so the zoom keeps
         // the center's meridian rather than turning the planet about the pole
         // towards the longitude the location was given.
-        let on_pole = mln_style::math::deg2rad(zoom_location.latitude()).cos() <= POLE_AXIS_DISTANCE;
+        let on_pole = Degrees::new(zoom_location.latitude()).to_rad().cos() <= POLE_AXIS_DISTANCE;
         let d_lng_raw = if on_pole {
             0.0
         } else {
@@ -640,11 +627,11 @@ impl VerticalPerspectiveProjection {
         let size = view.size();
         let radius = view.globe_radius() / f64::from(size.width.min(size.height));
         let mut anchor_weight = if zoom_delta < 0.0 {
-            let arc = mln_style::math::rad2deg(
+            let arc = Radians::new(
                 Self::surface_vector(&center).dot(Self::surface_vector(zoom_location)).clamp(-1.0, 1.0).acos(),
             );
             smoothstep(ZOOM_OUT_ANCHOR_RADIUS_STOP, ZOOM_OUT_ANCHOR_RADIUS_START, radius)
-                * smoothstep(ZOOM_OUT_ANCHOR_ARC_STOP_DEGREES, ZOOM_OUT_ANCHOR_ARC_START_DEGREES, arc)
+                * smoothstep(ZOOM_OUT_ANCHOR_ARC_STOP_DEGREES, ZOOM_OUT_ANCHOR_ARC_START_DEGREES, arc.to_deg().as_f64())
         } else {
             1.0
         };
@@ -662,9 +649,9 @@ impl VerticalPerspectiveProjection {
         if ray_sphere_intersection(ray_origin, ray_direction).is_none() {
             let d_origin = ray_origin.length();
             if d_origin > 1.0 {
-                let limb_angle = (1.0 / d_origin).asin();
-                let ray_angle = (-ray_direction).dot(ray_origin / d_origin).clamp(-1.0, 1.0).acos();
-                let sky_px = (ray_angle - limb_angle).max(0.0) * view.camera_to_center_distance();
+                let limb_angle = Radians::new((1.0 / d_origin).asin());
+                let ray_angle = Radians::new((-ray_direction).dot(ray_origin / d_origin).clamp(-1.0, 1.0).acos());
+                let sky_px = (ray_angle - limb_angle).max(Radians::ZERO).as_f64() * view.camera_to_center_distance();
                 anchor_weight *= smoothstep(ZOOM_SKY_FADE_HEIGHT * f64::from(size.height), 0.0, sky_px);
             }
         }
@@ -686,7 +673,7 @@ impl VerticalPerspectiveProjection {
                 interpolation_factor_horizon,
                 anchor_weight,
             );
-            return Some((camera.center, Some(mln_style::math::deg2rad(camera.bearing))));
+            return Some((camera.center, Some(camera.bearing)));
         }
         let heuristic_center = LatLng::saturating(
             (center.latitude() + d_lat * factor).clamp(-90.0, 90.0),
@@ -732,12 +719,12 @@ impl VerticalPerspectiveProjection {
     /// only while that area fits in the view, and eases back to the edge of
     /// the range as the area outgrows the view.
     pub(crate) fn max_latitude(size: Size, apparent_zoom: ApparentZoom) -> f64 {
-        let area_radians = mln_style::math::deg2rad(90.0 - LATITUDE_MAX);
-        let area_pixels = Self::globe_radius_at(apparent_zoom) * area_radians;
+        let area_radians = Degrees::new(90.0 - LATITUDE_MAX).to_rad();
+        let area_pixels = Self::globe_radius_at(apparent_zoom) * area_radians.as_f64();
         let reach_pixels = f64::from(size.width.min(size.height)) / 2.0;
         let center_pixels = f64::min(area_pixels, reach_pixels)
             * remap_saturate(area_pixels, reach_pixels, reach_pixels * POLE_AREA_FADE_SCALE, 1.0, 0.0);
-        LATITUDE_MAX + mln_style::math::rad2deg(area_radians * center_pixels / area_pixels)
+        LATITUDE_MAX + (area_radians * center_pixels / area_pixels).to_deg().as_f64()
     }
 
     /// The center after a pan of `offset`
@@ -746,7 +733,7 @@ impl VerticalPerspectiveProjection {
     /// poles.
     #[must_use]
     pub(crate) fn pan_center(view: &View, offset: &ScreenCoordinate) -> LatLng {
-        let bearing = view.bearing_rad();
+        let bearing = view.pose().bearing;
         let x = offset.x * bearing.cos() - offset.y * bearing.sin();
         let y = offset.x * bearing.sin() + offset.y * bearing.cos();
 
@@ -850,7 +837,7 @@ impl VerticalPerspectiveProjection {
         let at_point = turn_at(view, point, direction, height)?;
         Some(GlobeTurn {
             axis: at_point.axis,
-            radians_per_pixel: at_point.radians_per_pixel.min(FLING_MAX_GAIN * at_center.radians_per_pixel),
+            radians_per_pixel: at_point.radians_per_pixel.min(at_center.radians_per_pixel * FLING_MAX_GAIN),
         })
     }
 
@@ -858,7 +845,7 @@ impl VerticalPerspectiveProjection {
     /// bearing carried along. The longitude stays unwrapped around the
     /// current center, the latitude is not yet constrained.
     #[must_use]
-    pub(crate) fn turn_camera(view: &View, turn: &GlobeTurn, angle: f64) -> CenterAndBearing {
+    pub(crate) fn turn_camera(view: &View, turn: &GlobeTurn, angle: Radians) -> CenterAndBearing {
         center_and_bearing(camera_orientation(view) * rotation(turn.axis, angle), &view.center(WrapMode::Unwrapped))
     }
 
@@ -872,7 +859,7 @@ impl VerticalPerspectiveProjection {
         let lat_lng = view.center(WrapMode::Unwrapped);
         let pixels = offset.x.hypot(offset.y);
         if pixels == 0.0 {
-            return CenterAndBearing { center: lat_lng, bearing: mln_style::math::rad2deg(view.bearing_rad()) };
+            return CenterAndBearing { center: lat_lng, bearing: view.pose().bearing };
         }
         let axis =
             pan_surface_vector(view, &Point::new(center.x - offset.x / pixels, center.y - offset.y / pixels), 0.0)
@@ -880,7 +867,7 @@ impl VerticalPerspectiveProjection {
         let degrees_per_pixel = 360.0 / (2.0 * PI * view.globe_radius());
         center_and_bearing(
             camera_orientation(view)
-                * rotation(axis, mln_style::math::deg2rad(f64::min(pixels * degrees_per_pixel, 179.5))),
+                * rotation(axis, Degrees::new(pixels * degrees_per_pixel).min(Degrees::new(179.5)).to_rad()),
             &lat_lng,
         )
     }
@@ -910,7 +897,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
     ) -> LatLng {
         let center = view.center(WrapMode::Unwrapped);
-        let bearing = mln_style::math::rad2deg(view.bearing_rad());
+        let bearing = view.pose().bearing;
         let swung = orientation_to_lat_lng_bearing(turned(
             camera_orientation(view),
             pan_surface_vector(view, &Point::new(point.x - pan_delta.x, point.y - pan_delta.y), height),
@@ -919,7 +906,7 @@ impl VerticalPerspectiveProjection {
 
         // A swing over a pole turns the bearing around; with the bearing held,
         // the center stops on that pole.
-        let latitude = if Self::difference_of_angles_degrees(bearing, swung.bearing).abs() <= 90.0 {
+        let latitude = if (swung.bearing - bearing).wrap_signed().abs() <= Radians::FRAC_PI_2 {
             swung.latitude
         } else if swung.latitude > 0.0 {
             90.0
@@ -946,7 +933,7 @@ impl VerticalPerspectiveProjection {
         if dial > 0.0 {
             let radius_squared = f64::max(rx * rx + ry * ry, DIAL_MIN_RADIUS_PIXELS * DIAL_MIN_RADIUS_PIXELS);
             let d_theta = (rx * pan_delta.y + ry * pan_delta.x) / radius_squared;
-            d_lng_dial = (if pole_latitude > 0.0 { 1.0 } else { -1.0 }) * mln_style::math::rad2deg(d_theta);
+            d_lng_dial = (if pole_latitude > 0.0 { 1.0 } else { -1.0 }) * Radians::new(d_theta).to_deg().as_f64();
         }
         LatLng::saturating(
             latitude,
@@ -989,8 +976,8 @@ impl VerticalPerspectiveProjection {
         // A pixel of cursor travel turns the center 1 / (cos(latitude) *
         // cos(longitude from the center)) times as far as it does for a
         // location at the center.
-        let gain = mln_style::math::deg2rad(location.latitude()).cos()
-            * mln_style::math::deg2rad(location.longitude() - held.longitude()).cos();
+        let gain = Degrees::new(location.latitude()).to_rad().cos()
+            * Degrees::new(location.longitude() - held.longitude()).to_rad().cos();
         if gain.abs() * DRAG_HOLD_MAX_GAIN < 1.0 {
             return None;
         }
@@ -1032,15 +1019,12 @@ impl VerticalPerspectiveProjection {
             return LatLng::saturating(latitude, start.longitude() + delta_longitude * t, WrapMode::Unwrapped);
         }
         let on_different_hemispheres = sign(end_latitude) != sign(start_latitude);
-        let sample_start = mln_style::math::deg2rad(if on_different_hemispheres {
-            -start_latitude.abs()
-        } else {
-            start_latitude.abs()
-        });
-        let sample_end = mln_style::math::deg2rad(end_latitude.abs());
+        let sample_start =
+            Degrees::new(if on_different_hemispheres { -start_latitude.abs() } else { start_latitude.abs() }).to_rad();
+        let sample_end = Degrees::new(end_latitude.abs()).to_rad();
         let value_start = integrate_secant(sample_start);
         let value_end = integrate_secant(sample_end);
-        let value_t = integrate_secant(sample_start + t * (sample_end - sample_start));
+        let value_t = integrate_secant(sample_start + (sample_end - sample_start) * t);
         let longitude_t = (value_t - value_start) / (value_end - value_start);
         LatLng::saturating(latitude, start.longitude() + delta_longitude * longitude_t, WrapMode::Unwrapped)
     }
@@ -1051,7 +1035,7 @@ impl VerticalPerspectiveProjection {
 const PAN_FALLOFF_BAND: f64 = 0.1;
 const DIAL_MIN_RADIUS_PIXELS: f64 = 20.0;
 const DIAL_RAMP_DEGREES: f64 = 12.0;
-const PAN_MAX_ANGLE: f64 = PI * 0.98;
+const PAN_MAX_ANGLE: Radians = Radians::new(PI * 0.98);
 
 /// The most a held location may turn the center per pixel, relative to a
 /// location at the center, before the drag stops holding it exactly.
@@ -1078,37 +1062,37 @@ fn turn_at(view: &View, point: &ScreenCoordinate, direction: &ScreenCoordinate, 
     let to = pan_surface_vector(view, &Point::new(point.x + half.x, point.y + half.y), height);
     let axis = from.cross(to);
     let length = axis.length();
-    let radians_per_pixel = from.dot(to).clamp(-1.0, 1.0).acos();
-    (length > 0.0 && length.is_finite() && radians_per_pixel > 0.0)
+    let radians_per_pixel = Radians::new(from.dot(to).clamp(-1.0, 1.0).acos());
+    (length > 0.0 && length.is_finite() && radians_per_pixel > Radians::ZERO)
         .then(|| GlobeTurn { axis: axis / length, radians_per_pixel })
 }
 
 /// The rotation by `-longitude` about x, then `-latitude` about y, then
-/// `bearing_degrees` about z.
-fn orientation_from_lat_lng_bearing(center: &LatLng, bearing_degrees: f64) -> DQuat {
+/// `bearing` about z.
+fn orientation_from_lat_lng_bearing(center: &LatLng, bearing: Radians) -> DQuat {
     DQuat::from_euler(
         EulerRot::ZYX,
-        mln_style::math::deg2rad(bearing_degrees),
-        mln_style::math::deg2rad(-center.latitude()),
-        mln_style::math::deg2rad(-center.longitude()),
+        bearing.as_f64(),
+        Degrees::new(-center.latitude()).to_rad().as_f64(),
+        Degrees::new(-center.longitude()).to_rad().as_f64(),
     )
 }
 
 struct Orientation {
     latitude: f64,
     longitude: f64,
-    bearing: f64,
+    bearing: Radians,
 }
 
 /// The center and bearing of the rotation
 /// [`orientation_from_lat_lng_bearing`] makes.
 fn orientation_to_lat_lng_bearing(q: DQuat) -> Orientation {
     Orientation {
-        latitude: -mln_style::math::rad2deg((2.0 * (q.w * q.y - q.z * q.x)).clamp(-1.0, 1.0).asin()),
-        longitude: -mln_style::math::rad2deg(
-            (2.0 * (q.w * q.x + q.y * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.y * q.y)),
-        ),
-        bearing: mln_style::math::rad2deg((2.0 * (q.w * q.z + q.x * q.y)).atan2(1.0 - 2.0 * (q.y * q.y + q.z * q.z))),
+        latitude: -Radians::new((2.0 * (q.w * q.y - q.z * q.x)).clamp(-1.0, 1.0).asin()).to_deg().as_f64(),
+        longitude: -Radians::new((2.0 * (q.w * q.x + q.y * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.y * q.y)))
+            .to_deg()
+            .as_f64(),
+        bearing: Radians::new((2.0 * (q.w * q.z + q.x * q.y)).atan2(1.0 - 2.0 * (q.y * q.y + q.z * q.z))),
     }
 }
 
@@ -1126,8 +1110,8 @@ struct PanFalloff {
     lateral_length: f64,
     /// The ray's angle from the line to the planet's center, and the angle
     /// the band starts at.
-    angle: f64,
-    handover_angle: f64,
+    angle: Radians,
+    handover_angle: Radians,
 }
 
 /// The falloff a drag towards `point` on the sphere `height` meters above sea
@@ -1147,8 +1131,8 @@ fn pan_falloff(view: &View, point: &ScreenCoordinate, height: f64) -> Option<Pan
     if lateral_length < 1e-9 {
         return None;
     }
-    let angle = lateral_length.atan2(c);
-    let handover_angle = (1.0 / distance).asin() * (1.0 - PAN_FALLOFF_BAND);
+    let angle = Radians::new(lateral_length.atan2(c));
+    let handover_angle = Radians::new((1.0 / distance).asin() * (1.0 - PAN_FALLOFF_BAND));
     (angle >= handover_angle).then_some(PanFalloff {
         toward_camera,
         distance,
@@ -1171,13 +1155,12 @@ fn pan_surface_vector(view: &View, point: &ScreenCoordinate, height: f64) -> DVe
         return VerticalPerspectiveProjection::screen_coordinate_to_surface(view, point, height);
     };
     let sin_handover = distance * handover_angle.sin();
-    let target_at_handover = sin_handover.clamp(-1.0, 1.0).asin() - handover_angle;
+    let target_at_handover = Radians::new(sin_handover.clamp(-1.0, 1.0).asin()) - handover_angle;
     let slope_at_handover =
         distance * handover_angle.cos() / f64::max(1.0 - sin_handover * sin_handover, 1e-12).sqrt() - 1.0;
     let room = PAN_MAX_ANGLE - target_at_handover;
-    let excess = angle - handover_angle;
-    let target = (target_at_handover + room * (slope_at_handover * excess) / (room + slope_at_handover * excess))
-        .clamp(0.0, PAN_MAX_ANGLE);
+    let excess = (angle - handover_angle) * slope_at_handover;
+    let target = (target_at_handover + room * (excess / (room + excess))).clamp(Radians::ZERO, PAN_MAX_ANGLE);
     (u * target.cos() + lateral * (target.sin() / s)).normalize()
 }
 
@@ -1190,13 +1173,13 @@ fn camera_over_sphere(view: &View, height: f64) -> DVec3 {
 
 /// The globe camera's orientation from its center and clockwise bearing.
 fn camera_orientation(view: &View) -> DQuat {
-    orientation_from_lat_lng_bearing(&view.center(WrapMode::Unwrapped), mln_style::math::rad2deg(view.bearing_rad()))
+    orientation_from_lat_lng_bearing(&view.center(WrapMode::Unwrapped), view.pose().bearing)
 }
 
 /// The rotation about `axis` by `angle`, as a drag composes it: the axis is
 /// in the surface-vector frame and the orientation in the
 /// Euler frame, hence the swizzle.
-fn rotation(axis: DVec3, angle: f64) -> DQuat {
+fn rotation(axis: DVec3, angle: Radians) -> DQuat {
     let l = axis.length();
     if l == 0.0 {
         return DQuat::IDENTITY;
@@ -1208,17 +1191,17 @@ fn rotation(axis: DVec3, angle: f64) -> DQuat {
 /// The orientation after the rotation that brings the surface location
 /// `from` to where `to` is.
 fn turned(orientation: DQuat, from: DVec3, to: DVec3) -> DQuat {
-    orientation * rotation(from.cross(to), from.dot(to).clamp(-1.0, 1.0).acos())
+    orientation * rotation(from.cross(to), Radians::new(from.dot(to).clamp(-1.0, 1.0).acos()))
 }
 
 /// The point `t` of the way from one unit vector to another along the great
 /// circle.
 fn slerp_vec3(a: DVec3, b: DVec3, t: f64) -> DVec3 {
-    let angle = a.dot(b).clamp(-1.0, 1.0).acos();
+    let angle = Radians::new(a.dot(b).clamp(-1.0, 1.0).acos());
     if angle.sin() < 1e-9 {
         return a;
     }
-    a * (((1.0 - t) * angle).sin() / angle.sin()) + b * ((t * angle).sin() / angle.sin())
+    a * ((angle * (1.0 - t)).sin() / angle.sin()) + b * ((angle * t).sin() / angle.sin())
 }
 
 /// The center and bearing of an orientation, the longitude unwrapped around
@@ -1230,7 +1213,7 @@ fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
     // `asin` of its height stays exact next to a pole.
     let axis = orientation * DVec3::X;
     let across = axis.x.hypot(axis.y);
-    let latitude = mln_style::math::rad2deg(axis.z.atan2(across));
+    let latitude = Radians::new(axis.z.atan2(across)).to_deg().as_f64();
     let longitude = if across < 1e-9 {
         center.longitude()
     } else {
@@ -1240,8 +1223,8 @@ fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
     let center = LatLng::saturating(latitude, longitude, WrapMode::Unwrapped);
     // The bearing is what the orientation turns beyond that center, so the
     // pair makes the orientation even where the longitude alone is unsure.
-    let rest = orientation * orientation_from_lat_lng_bearing(&center, 0.0).inverse();
-    let bearing = mln_style::math::wrap(mln_style::math::rad2deg(2.0 * rest.z.atan2(rest.w)), -180.0, 180.0);
+    let rest = orientation * orientation_from_lat_lng_bearing(&center, Radians::ZERO).inverse();
+    let bearing = Radians::new(2.0 * rest.z.atan2(rest.w)).wrap_signed();
     CenterAndBearing { center, bearing }
 }
 

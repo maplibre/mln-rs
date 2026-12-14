@@ -27,8 +27,8 @@ use crate::camera::transform::{
 };
 use crate::camera::{
     ApparentZoom, BoundOptions, Camera, CameraDelta, CameraError, CameraFitArea, CameraFitOptions, CameraFitUpdate,
-    CameraLimits, CameraOptions, CameraUpdate, Elevation, GestureId, LogicalExtent, MercatorZoom, ProjectionLaw,
-    TileOptions, TransformState, ViewConverter, ViewProjection, Viewport, ViewportOptions, fit,
+    CameraLimits, CameraOptions, CameraUpdate, Degrees, Elevation, GestureId, LogicalExtent, MercatorZoom,
+    ProjectionLaw, Radians, TileOptions, TransformState, ViewConverter, ViewProjection, Viewport, ViewportOptions, fit,
 };
 use crate::context::Context;
 use crate::exec::event_queue::{EventQueue, Waker};
@@ -1637,16 +1637,16 @@ impl Map {
         let state = self.transform.state();
         let domain = state.domain();
         let desired_pitch =
-            domain.trial_pitch(options.pitch.map_or_else(|| state.view().pitch(), mln_style::math::deg2rad));
-        let desired_bearing = options.bearing.map_or_else(|| state.view().bearing_rad(), mln_style::math::deg2rad);
+            domain.trial_pitch(options.pitch.map_or(state.view().pose().pitch, |p| Degrees::new(p).to_rad()));
+        let desired_bearing = options.bearing.map_or(state.view().pose().bearing, |b| Degrees::new(b).to_rad());
 
-        let make_transform = |zoom: f64, pitch_rad: f64, bearing_rad: f64| {
+        let make_transform = |zoom: f64, pitch: Radians, bearing: Radians| {
             let mut copy = self.transform.at_zoom(zoom);
             if self.terrain_applies() {
                 copy.set_center_altitude(0.0);
             }
-            copy.set_pitch(pitch_rad);
-            copy.set_bearing_rad(bearing_rad);
+            copy.set_pitch(pitch.as_f64());
+            copy.set_bearing_rad(bearing.as_f64());
             Transform::from_state(copy)
         };
 
@@ -1673,9 +1673,8 @@ impl Map {
             let geometry_changed = trial.view().is_globe() != (target.projection.globe_transition() > 0.0)
                 || trial.view().world() != target.projection.world();
             let (next_pitch, next_bearing) = (target.pose.pitch, target.pose.bearing);
-            let changed = (next_pitch - pitch).abs() > 1e-6
-                || mln_style::math::wrap(next_bearing - bearing, -std::f64::consts::PI, std::f64::consts::PI).abs()
-                    > 1e-6;
+            let changed = (next_pitch - pitch).abs() > Radians::new(1e-6)
+                || (next_bearing - bearing).wrap_signed().abs() > Radians::new(1e-6);
             pitch = next_pitch;
             bearing = next_bearing;
             if !changed && !geometry_changed {
@@ -1697,8 +1696,8 @@ impl Map {
 
         Ok(CameraOptions {
             padding: Some(padding),
-            bearing: Some(mln_style::math::rad2deg(bearing)),
-            pitch: Some(mln_style::math::rad2deg(pitch)),
+            bearing: Some(bearing.to_deg().as_f64()),
+            pitch: Some(pitch.to_deg().as_f64()),
             ..fitted
         })
     }

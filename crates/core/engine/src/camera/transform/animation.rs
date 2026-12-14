@@ -1,6 +1,5 @@
 //! Animated camera commands: easing and Van Wijk & Nuij flights.
 
-use std::f64::consts::PI;
 use std::time::Duration;
 
 use mln_style::geo::{UnwrappedLatLng, WrapMode};
@@ -15,7 +14,7 @@ use super::{
 use crate::camera::constraints::{AxisRegimes, Regime};
 use crate::camera::transform_state::ResolvedPose;
 use crate::camera::{
-    AnimationOptions, ApparentZoom, CameraOptions, MercatorZoom, TransformState, TransitionOutcome,
+    AnimationOptions, ApparentZoom, CameraOptions, Degrees, MercatorZoom, Radians, TransformState, TransitionOutcome,
     VerticalPerspectiveProjection, ViewProjection,
 };
 use crate::geo::EdgeInsets;
@@ -67,9 +66,9 @@ struct Flight {
 struct BearingLock {
     enter: f64,
     exit: f64,
-    locked: f64,
-    first: f64,
-    last: f64,
+    locked: Radians,
+    first: Radians,
+    last: Radians,
 }
 
 impl Flight {
@@ -145,9 +144,9 @@ impl Flight {
             crate::camera::BearingLimit::LockedBelow { min_zoom, bearing: locked_deg }
                 if has_arc_apex && total_s > 0.0 && apex_apparent < ApparentZoom::from_limit(min_zoom) =>
             {
-                let locked = mln_style::math::deg2rad(locked_deg);
-                let rotates = mln_style::math::wrap(path.from.bearing - locked, -PI, PI).abs() > 1e-6
-                    || mln_style::math::wrap(path.to.bearing - locked, -PI, PI).abs() > 1e-6;
+                let locked = Degrees::new(locked_deg).to_rad();
+                let rotates = (path.from.bearing - locked).wrap_signed().abs() > Radians::new(1e-6)
+                    || (path.to.bearing - locked).wrap_signed().abs() > Radians::new(1e-6);
                 rotates.then(|| {
                     let d = (r0.cosh()
                         / crate::camera::zoom_scale(path.start_zoom - ApparentZoom::from_limit(min_zoom)))
@@ -204,7 +203,7 @@ impl Path {
             return Keyframe {
                 center: UnwrappedLatLng::as_given(turn.center()),
                 zoom: turn.zoom(),
-                bearing: mln_style::math::deg2rad(camera.bearing),
+                bearing: camera.bearing,
                 ..Keyframe::of(state.view())
             };
         }
@@ -266,7 +265,7 @@ impl Path {
             center: center.map_or_else(|| state.view().center_unwrapped(), UnwrappedLatLng::as_given),
             zoom: if zoom.as_f64().is_nan() { b.zoom } else { zoom },
             center_altitude: interpolate(&a.center_altitude, &b.center_altitude, along),
-            bearing: mln_style::math::wrap(bearing, -PI, PI),
+            bearing: bearing.wrap_signed(),
             padding: interpolate_edge_insets(&a.padding.unwrap_or_default(), &b.padding.unwrap_or_default(), t),
             pitch: mix(a.pitch, b.pitch),
             roll: mix(a.roll, b.roll),
@@ -294,13 +293,13 @@ impl Transform {
 
     pub(super) fn ease_bearing_return(
         &mut self,
-        target_bearing: f64,
+        target_bearing: Radians,
         duration: Duration,
         start: Option<mln_style::time::Instant>,
     ) {
         self.ease_with(
             Command::default(),
-            &CameraOptions { bearing: Some(target_bearing), ..Default::default() },
+            &CameraOptions { bearing: Some(target_bearing.to_deg().as_f64()), ..Default::default() },
             &AnimationOptions {
                 duration: Some(duration),
                 easing: Some(mln_style::unitbezier::UnitBezier::new(0.42, 0.0, 0.58, 1.0)),
@@ -369,13 +368,13 @@ impl Transform {
         let (mut center, zoom) = self.state.plan_position(camera, regimes);
         let mut pose = self.state.pose_at(center, zoom);
         if let Some(fov) = camera.fov {
-            pose.fov = mln_style::math::deg2rad(fov);
+            pose.fov = Degrees::new(fov).to_rad();
         }
         if let Some(pitch) = camera.pitch {
-            pose.pitch = mln_style::math::deg2rad(pitch);
+            pose.pitch = Degrees::new(pitch).to_rad();
         }
         if let Some(bearing) = camera.bearing {
-            pose.bearing = mln_style::math::deg2rad(bearing);
+            pose.bearing = Degrees::new(bearing).to_rad();
         }
         // A registered mapping can project a location to a point whose
         // inverse is only approximate. Keep the requested path coordinate.
@@ -422,11 +421,11 @@ impl Transform {
         let (lat_lng_end, destination) = self.destination(&mut camera, regimes);
         let zoom = destination.zoom();
         let padding = camera.padding.unwrap_or(self.view().padding());
-        let mut bearing = camera.bearing.map_or_else(|| self.view().bearing_rad(), mln_style::math::deg2rad);
-        let mut pitch = camera.pitch.map_or_else(|| self.view().pitch(), mln_style::math::deg2rad);
+        let mut bearing = camera.bearing.map_or(self.view().pose().bearing, |v| Degrees::new(v).to_rad());
+        let mut pitch = camera.pitch.map_or(self.view().pose().pitch, |v| Degrees::new(v).to_rad());
         let fov = destination.pose.fov;
         let center_alt = camera.center_altitude.unwrap_or(self.view().center_altitude());
-        let roll = camera.roll.map_or_else(|| self.view().roll(), mln_style::math::deg2rad);
+        let roll = camera.roll.map_or(self.view().pose().roll, |v| Degrees::new(v).to_rad());
 
         let owns_zoom =
             travel == Travel::Fly || camera.zoom.is_some() || is_immediate || (globe && camera.center.is_some());
@@ -452,14 +451,14 @@ impl Transform {
         let moves_limits = owns_zoom || camera.center.is_some() || !self.is_settling_limits();
         let pitch_clamped = !elastic
             && during != AxisRegimes::BEARING_RETURN
-            && (pitch - raw_pitch).abs() > 1e-12
+            && (pitch - raw_pitch).abs() > Radians::new(1e-12)
             && (camera.pitch.is_some() || moves_limits);
 
         let locked_bearing = domain.bearing(apparent, None);
         let bearing_clamped = !elastic
             && (cmd.source == CameraChangeSource::Command || camera.bearing.is_some())
             && (camera.bearing.is_some() || moves_limits)
-            && (endpoint.pose.bearing - bearing).abs() > 1e-12;
+            && (endpoint.pose.bearing - bearing).abs() > Radians::new(1e-12);
         if bearing_clamped {
             bearing = endpoint.pose.bearing;
         }
@@ -495,7 +494,7 @@ impl Transform {
                 start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
             }
         }
-        bearing = normalize_angle(bearing, self.view().bearing_rad());
+        bearing = normalize_angle(bearing, self.view().pose().bearing);
 
         let ground = if globe {
             GroundPath::Globe {
@@ -527,7 +526,7 @@ impl Transform {
             end_zoom: normalized_zoom,
             from: Keyframe {
                 center: start_lat_lng,
-                bearing: normalize_angle(self.view().bearing_rad(), bearing),
+                bearing: normalize_angle(self.view().pose().bearing, bearing),
                 ..Keyframe::of(self.view())
             },
             to: Keyframe {
@@ -548,7 +547,7 @@ impl Transform {
                 Flight::solve(&path, &self.state, animation, travel == Travel::Timed);
             if travel == Travel::Fly
                 && camera.pitch.is_none()
-                && f64::max(path.from.pitch, pitch) > self.state.domain().pitch(apex_apparent).rest_max + 1e-6
+                && path.from.pitch.max(pitch) > self.state.domain().pitch(apex_apparent).rest_max() + Radians::new(1e-6)
             {
                 implicit_zoom_fields |= CameraFields::PITCH;
             }

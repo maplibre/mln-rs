@@ -4,7 +4,6 @@
 use approx::assert_abs_diff_eq;
 use glam::DVec4;
 use mln_style::geo::UnwrappedLatLng;
-use mln_style::math::deg2rad;
 
 use super::*;
 use crate::camera::{CameraDelta, CameraDetents, CameraError, CameraUpdate, Detent, GesturePhase, MomentumSnap};
@@ -582,11 +581,12 @@ fn from_straight_above_at_sea_level_gestures_move_as_the_state_converts() {
             ..CameraDelta::default()
         })
         .unwrap();
-    expected.set_bearing_rad(deg2rad(before.bearing.unwrap() - 12.0));
+    expected.set_bearing_rad(Degrees::new(before.bearing.unwrap() - 12.0).to_rad().as_f64());
     expected.set_lat_lng_zoom(&UnwrappedLatLng::as_given(before.center.unwrap()), before.zoom.unwrap() + 1.3f64.log2());
     expected.move_lat_lng(&location, &anchor).unwrap();
     let (expected, actual) = (expected.camera_options(None), transform.camera_options(None));
-    assert_eq!((expected.zoom, expected.bearing), (actual.zoom, actual.bearing), "the pinch");
+    assert_eq!(expected.zoom, actual.zoom, "the pinch");
+    assert_abs_diff_eq!(expected.bearing.unwrap(), actual.bearing.unwrap(), epsilon = 1e-9);
     let (expected, actual) = (expected.center.unwrap(), actual.center.unwrap());
     assert_abs_diff_eq!(expected.latitude(), actual.latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(expected.longitude(), actual.longitude(), epsilon = 1e-9);
@@ -894,7 +894,7 @@ fn high_pitch_pan_respects_bearing_roll_padding_and_altitude() {
         let view = transform.view();
         let center = view.padding().center_in(view.size());
         // Screen direction pointing down into the foreground under `roll`.
-        let (sin_r, cos_r) = deg2rad(roll).sin_cos();
+        let (sin_r, cos_r) = Degrees::new(roll).to_rad().sin_cos();
         // Unrolled (u=0, v=-1) maps to screen (sx = sin_r, sy = -cos_r), so in
         // y-down screen coordinates: (dx = sin_r, dy = cos_r).
         let fg_start = sc(center.x + 180.0 * sin_r, center.y + 180.0 * cos_r);

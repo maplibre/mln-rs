@@ -13,7 +13,7 @@ use crate::camera::camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF
 use crate::camera::camera_projection::CameraProjection;
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{ViewParams, scale_zoom, zoom_scale};
-use crate::camera::{VerticalPerspectiveProjection, constants};
+use crate::camera::{Degrees, Radians, VerticalPerspectiveProjection, constants};
 use crate::geo::{EdgeInsets, NorthOrientation};
 
 /// A camera with every member set: the camera that a map has, where
@@ -430,10 +430,10 @@ impl MapView {
                 focus,
                 center_altitude: camera.center_altitude,
                 scale,
-                bearing: mln_style::math::deg2rad(camera.bearing),
-                pitch: mln_style::math::deg2rad(camera.pitch),
-                roll: mln_style::math::deg2rad(camera.roll),
-                fov: mln_style::math::deg2rad(camera.fov),
+                bearing: Degrees::new(camera.bearing).to_rad(),
+                pitch: Degrees::new(camera.pitch).to_rad(),
+                roll: Degrees::new(camera.roll).to_rad(),
+                fov: Degrees::new(camera.fov).to_rad(),
             },
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
@@ -460,10 +460,9 @@ impl MapView {
             .zoom_for_apparent(ApparentZoom::from_limit(constants::MIN_ZOOM), camera.center.latitude())
             .as_f64();
         if !(min_zoom..=constants::MAX_ZOOM).contains(&camera.zoom)
-            || !(-mln_style::math::rad2deg(constants::PITCH_MAX)..=mln_style::math::rad2deg(constants::PITCH_MAX))
-                .contains(&camera.pitch)
-            || !(mln_style::math::rad2deg(MIN_FIELD_OF_VIEW)..=mln_style::math::rad2deg(MAX_FIELD_OF_VIEW))
-                .contains(&camera.fov)
+            || Degrees::new(camera.pitch).abs() > constants::PITCH_MAX.to_deg()
+            || !(Radians::new(MIN_FIELD_OF_VIEW).to_deg()..=Radians::new(MAX_FIELD_OF_VIEW).to_deg())
+                .contains(&Degrees::new(camera.fov))
         {
             return Err(Error::invalid_argument(
                 "view camera zoom, pitch and field of view must be within the limits of a map",

@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
-use mln_style::math::rad2deg;
 use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
@@ -14,7 +13,7 @@ use super::physics::{ScalarPhase, ScalarTrack};
 use super::{CameraFields, Command, Transform, TransformEvent};
 use crate::camera::constraints::AxisRegimes;
 use crate::camera::view::Pose;
-use crate::camera::{CameraDelta, TransitionOutcome};
+use crate::camera::{CameraDelta, Radians, TransitionOutcome};
 use crate::geo::ScreenCoordinate;
 use crate::gestures::Axis;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
@@ -66,7 +65,10 @@ impl StepCurve {
 
     pub(super) fn advance(&mut self, elapsed: Duration) -> (f64, bool) {
         let value = self.value(elapsed);
-        (value - std::mem::replace(&mut self.applied, value) + std::mem::take(&mut self.carry), elapsed >= self.duration)
+        (
+            value - std::mem::replace(&mut self.applied, value) + std::mem::take(&mut self.carry),
+            elapsed >= self.duration,
+        )
     }
 }
 
@@ -105,8 +107,13 @@ impl StepChannel {
             }
             Self::Pitch => {
                 let range = transform.state.domain().pitch(view.apparent_zoom());
-                let (current, min, max) = (rad2deg(view.pitch()), rad2deg(range.rest_min), rad2deg(range.rest_max));
-                distance.clamp((min - current).min(0.0), (max - current).max(0.0))
+                let current = view.pose().pitch;
+                Radians::new(distance)
+                    .clamp(
+                        (range.rest_min() - current).min(Radians::ZERO),
+                        (range.rest_max() - current).max(Radians::ZERO),
+                    )
+                    .as_f64()
             }
             _ => distance,
         }
@@ -147,7 +154,7 @@ impl Transform {
     pub(super) fn start_steps(&mut self, cmd: Command, delta: &CameraDelta, serial: GestureSerial, duration: Duration) {
         let start = self.now();
         let offset = delta.offset.unwrap_or_default();
-        let [zoom, bearing, pitch] = self.scalar_deltas(delta);
+        let (zoom, bearing, pitch) = self.scalar_deltas(delta);
         let easing = delta.animation.easing.unwrap_or(DEFAULT_TRANSITION_EASE);
         let mut fields = CameraFields::NONE;
         let mut live = 0;
@@ -155,8 +162,8 @@ impl Transform {
             (StepChannel::PanX, offset.x),
             (StepChannel::PanY, offset.y),
             (StepChannel::Zoom, zoom.unwrap_or_default()),
-            (StepChannel::Bearing, bearing.unwrap_or_default()),
-            (StepChannel::Pitch, pitch.unwrap_or_default()),
+            (StepChannel::Bearing, bearing.unwrap_or_default().as_f64()),
+            (StepChannel::Pitch, pitch.unwrap_or_default().as_f64()),
         ]
         .map(|(channel, amount)| {
             if amount == 0.0 {

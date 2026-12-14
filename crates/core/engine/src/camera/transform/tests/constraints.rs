@@ -4,7 +4,6 @@
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use mln_style::constants::{LATITUDE_MAX, LONGITUDE_MAX};
 use mln_style::geo::LatLngBounds;
-use mln_style::math::deg2rad;
 
 use super::*;
 use crate::camera::constants::MAX_ZOOM;
@@ -22,8 +21,8 @@ fn nan_camera_values_change_nothing() {
         transform.jump_to(&camera);
         assert_eq!(LatLng::default(), center(&transform), "{camera:?}");
         assert_ulps_eq!(1.0, transform.view().zoom());
-        assert_ulps_eq!(deg2rad(2.0), transform.view().bearing_rad());
-        assert_ulps_eq!(deg2rad(45.0), transform.view().pitch());
+        assert_ulps_eq!(Degrees::new(2.0).to_rad().as_f64(), transform.view().bearing_rad());
+        assert_ulps_eq!(Degrees::new(45.0).to_rad().as_f64(), transform.view().pitch());
     }
 }
 
@@ -75,7 +74,7 @@ fn pitch_lands_within_its_limits() {
         })
         .unwrap();
         transform.jump_to(&CameraOptions { pitch: Some(requested), ..Default::default() });
-        assert_ulps_eq!(deg2rad(expected), transform.view().pitch());
+        assert_ulps_eq!(Degrees::new(expected).to_rad().as_f64(), transform.view().pitch());
     }
 
     let mut transform = sized(1, 1);
@@ -103,11 +102,11 @@ fn padding_keeps_the_minimum_pitch() {
         for top in [28.0, 24.0] {
             let padding = insets(f64::from(size) * top, 392.0, 0.0, 0.0);
             transform.jump_to(&CameraOptions { padding: Some(padding), ..Default::default() });
-            assert_ulps_eq!(deg2rad(min_pitch), transform.view().pitch());
+            assert_ulps_eq!(Degrees::new(min_pitch).to_rad().as_f64(), transform.view().pitch());
             assert_eq!(padding, transform.state().view().padding());
         }
         transform.resize(Size::new(800, 600)).unwrap();
-        assert_ulps_eq!(deg2rad(min_pitch), transform.view().pitch());
+        assert_ulps_eq!(Degrees::new(min_pitch).to_rad().as_f64(), transform.view().pitch());
     }
 }
 
@@ -132,8 +131,9 @@ fn the_center_stops_at_the_worlds_edges() {
 /// stands over the center it asked for.
 #[test]
 fn a_jump_below_a_fractional_minimum_zoom_keeps_its_center() {
-    let mercator_y =
-        0.5 - (std::f64::consts::FRAC_PI_4 + deg2rad(10.0) / 2.0).tan().ln() / (2.0 * std::f64::consts::PI);
+    let mercator_y = 0.5
+        - (std::f64::consts::FRAC_PI_4 + Degrees::new(10.0).to_rad().as_f64() / 2.0).tan().ln()
+            / (2.0 * std::f64::consts::PI);
     for min_zoom in [1.525_373_023_184_723, 1.55, 3.1, 6.2] {
         let mut transform = sized(512, 512);
         limit(&mut transform, |limits| limits.min_zoom = min_zoom).unwrap();
@@ -723,8 +723,8 @@ fn free_camera_enforces_dynamic_pitch_and_bearing_limits() {
 
     let mut transform = sized(512, 512);
     // High altitude (low zoom ~ 1.0) with 45° pitch and 30° bearing requested.
-    let orientation =
-        DQuat::from_axis_angle(DVec3::Z, deg2rad(-30.0)) * DQuat::from_axis_angle(DVec3::X, deg2rad(45.0));
+    let orientation = DQuat::from_axis_angle(DVec3::Z, Degrees::new(-30.0).to_rad().as_f64())
+        * DQuat::from_axis_angle(DVec3::X, Degrees::new(45.0).to_rad().as_f64());
     transform.set_free_camera_options(&crate::camera::FreeCameraOptions {
         position: Some(dvec3(0.5, 0.5, 0.5)),
         orientation: Some(orientation),

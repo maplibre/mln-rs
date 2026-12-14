@@ -1,6 +1,5 @@
 //! Unified camera motion scheduler and command ledger.
 
-use std::f64::consts::PI;
 use std::time::Duration;
 
 use glam::DVec3;
@@ -18,8 +17,8 @@ use super::{CameraCommandId, CameraFields, Command, CommandEnd, Transform, Trans
 use crate::camera::constraints::{AxisRegimes, BearingLatch, PanSpringPlan, Regime};
 use crate::camera::view::Pose;
 use crate::camera::{
-    AnimationOptions, ApparentZoom, CameraOptions, CameraVelocity, Elevation, GestureId, MercatorZoom, TransformState,
-    TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
+    AnimationOptions, ApparentZoom, CameraOptions, CameraVelocity, Elevation, GestureId, MercatorZoom, Radians,
+    TransformState, TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -310,10 +309,10 @@ impl Track {
 pub(super) struct Keyframe {
     pub(super) center: UnwrappedLatLng,
     pub(super) zoom: MercatorZoom,
-    pub(super) bearing: f64,
-    pub(super) pitch: f64,
-    pub(super) roll: f64,
-    pub(super) fov: f64,
+    pub(super) bearing: Radians,
+    pub(super) pitch: Radians,
+    pub(super) roll: Radians,
+    pub(super) fov: Radians,
     pub(super) center_altitude: f64,
     pub(super) padding: Option<EdgeInsets>,
 }
@@ -323,10 +322,10 @@ impl Keyframe {
         Self {
             center: view.center_unwrapped(),
             zoom: view.mercator_zoom(),
-            bearing: view.bearing_rad(),
-            pitch: view.pitch(),
-            roll: view.roll(),
-            fov: view.fov(),
+            bearing: view.pose().bearing,
+            pitch: view.pose().pitch,
+            roll: view.pose().roll,
+            fov: view.pose().fov,
             center_altitude: view.center_altitude(),
             padding: Some(view.padding()),
         }
@@ -568,8 +567,8 @@ impl Transform {
             // the second ray in the view that the zoom actually produced.
             let (bearing, pitch) = (frame.pose.bearing, frame.pose.pitch);
             let regimes = frame.regimes;
-            frame.pose.bearing = self.view().bearing_rad();
-            frame.pose.pitch = self.view().pitch();
+            frame.pose.bearing = self.view().pose().bearing;
+            frame.pose.pitch = self.view().pose().pitch;
             frame.regimes.bearing = Regime::Elastic;
             frame.regimes.pitch = Regime::Elastic;
             self.place_anchored(&frame);
@@ -634,8 +633,10 @@ impl Transform {
         let target = path.path.sample(&self.state, 1.0).pose(&self.state);
         let zoom = crate::camera::scale_zoom(target.scale);
         let dz = (!duration.is_zero() || fields.contains(CameraFields::ZOOM)) && !same_zoom(zoom, self.view().zoom());
-        let db = fields.contains(CameraFields::BEARING) && (target.bearing - self.view().bearing_rad()).abs() > 1e-12;
-        let dp = fields.contains(CameraFields::PITCH) && (target.pitch - self.view().pitch()).abs() > 1e-12;
+        let db = fields.contains(CameraFields::BEARING)
+            && (target.bearing - self.view().pose().bearing).abs() > Radians::new(1e-12);
+        let dp = fields.contains(CameraFields::PITCH)
+            && (target.pitch - self.view().pose().pitch).abs() > Radians::new(1e-12);
         let raw_anchor = camera.anchor.filter(|_| camera.center.is_none());
         if let Some(raw) = raw_anchor {
             path.anchor = if duration.is_zero() && dz && (db || dp) {
@@ -689,7 +690,7 @@ impl Transform {
         if flight || zoom != self.view().zoom() {
             moving_fields |= CameraFields::ZOOM;
         }
-        if target.bearing != self.view().bearing_rad() {
+        if target.bearing != self.view().pose().bearing {
             moving_fields |= CameraFields::BEARING;
         }
         let start = start.unwrap_or_else(|| self.now());
@@ -922,11 +923,11 @@ impl Transform {
     }
 
     #[must_use]
-    pub(super) fn is_easing_bearing_to(&self, target_bearing: f64) -> bool {
+    pub(super) fn is_easing_bearing_to(&self, target_bearing: Radians) -> bool {
         self.tracks.iter().any(|t| {
             t.fields.contains(CameraFields::BEARING)
                 && t.keyframe(&self.state, 1.0)
-                    .is_some_and(|f| mln_style::math::wrap(f.bearing - target_bearing, -PI, PI).abs() <= 1e-6)
+                    .is_some_and(|f| (f.bearing - target_bearing).wrap_signed().abs() <= Radians::new(1e-6))
         })
     }
 

@@ -19,6 +19,7 @@ mod mode;
 mod options;
 mod projection;
 mod spring;
+mod units;
 pub(crate) mod view_converter;
 
 pub use bound_options::BoundOptions;
@@ -65,5 +66,6 @@ pub use tile_projector::TileProjector;
 pub use transform::{CameraCommandId, CommandEnd, FrameClock};
 pub(crate) use transform_state::ProjectionLaw;
 pub use transform_state::TransformState;
+pub(crate) use units::{Degrees, Radians};
 pub use vertical_perspective_projection::{CenterAndBearing, VerticalPerspectiveProjection};
 pub use view::{NorthOrientation, View, scale_zoom, zoom_scale};

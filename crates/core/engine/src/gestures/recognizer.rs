@@ -6,7 +6,7 @@ use mln_style::unitbezier::UnitBezier;
 
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraDelta, CameraDetents, CameraMomentum, CameraOptions, CameraUpdate,
-    CameraUpdateMode, CameraVelocity, GestureId, GesturePhase, MomentumGlide, TransitionOutcome,
+    CameraUpdateMode, CameraVelocity, Degrees, GestureId, GesturePhase, MomentumGlide, Radians, TransitionOutcome,
 };
 use crate::geo::ScreenCoordinate;
 use crate::gestures::camera::{GestureCamera, PendingEnd};
@@ -140,7 +140,7 @@ impl Pinch {
             } else {
                 distance * 0.5
             };
-            let rotate_travel = angle(start_vec, vector).to_radians().abs() * (self.min_diameter * 0.5);
+            let rotate_travel = angle(start_vec, vector).abs().as_f64() * (self.min_diameter * 0.5);
             if pan_travel.max(zoom_travel).max(rotate_travel) <= options.metrics.touch_slop {
                 self.last = points;
                 return (None, false);
@@ -181,8 +181,8 @@ impl Pinch {
             self.last = points;
             self.tap = false;
             self.claimed = true;
-            let pitch = f64::midpoint(a.y - la.y, b.y - lb.y) * opts.pitch_per_px;
-            return (Some(scalar_parts(Axis::Pitch, pitch, None)), false);
+            let pitch = Degrees::new(opts.pitch_per_px) * f64::midpoint(a.y - la.y, b.y - lb.y);
+            return (Some(scalar_parts(Axis::Pitch, pitch.as_f64(), None)), false);
         }
 
         let last_mid = (la + lb) * 0.5;
@@ -197,7 +197,7 @@ impl Pinch {
         if !rotate_on {
             reset_bearing = std::mem::replace(&mut self.rotating, false);
         } else if !self.rotating {
-            let threshold = options.metrics.pinch_rotate_threshold / (std::f64::consts::PI * self.min_diameter) * 360.0;
+            let threshold = Radians::new(options.metrics.pinch_rotate_threshold / (self.min_diameter * 0.5));
             if angle(start_vec, vector).abs() >= threshold {
                 self.rotating = true;
             }
@@ -212,9 +212,9 @@ impl Pinch {
 
         let pan = if self.panning { mid - last_mid } else { DVec2::ZERO };
         let zoom = if self.zooming && last_dist > 0.0 { (distance / last_dist).log2() } else { 0.0 };
-        let bearing = if self.rotating { -angle(lb - la, vector) } else { 0.0 };
+        let bearing = if self.rotating { -angle(lb - la, vector).to_deg() } else { Degrees::ZERO };
         self.last = points;
-        if pan == DVec2::ZERO && zoom == 0.0 && bearing == 0.0 {
+        if pan == DVec2::ZERO && zoom == 0.0 && bearing == Degrees::ZERO {
             return (None, reset_bearing);
         }
         self.claimed = true;
@@ -223,7 +223,7 @@ impl Pinch {
             (pan.x, Some(mid)),
             (pan.y, Some(mid)),
             (zoom, resolve_anchor(opts.zoom_anchor, mid)),
-            (bearing, resolve_anchor(opts.rotate_anchor, mid)),
+            (bearing.as_f64(), resolve_anchor(opts.rotate_anchor, mid)),
             (0.0, None),
         ];
         (Some(parts), reset_bearing)
@@ -280,7 +280,7 @@ impl Release {
             let velocity = if pan_v.dot(caught) > 0.0 { pan_v + caught } else { pan_v };
             Some(MomentumGlide { velocity: to_screen(velocity), decay })
         });
-        let caught_scalars = [caught.zoom, caught.bearing, caught.pitch];
+        let caught_scalars = [caught.zoom, caught.bearing.as_f64(), caught.pitch.as_f64()];
         let [zoom, bearing, pitch] = Axis::ALL.map(|axis| {
             let idx = axis.index();
             let part = options.axis(axis);
@@ -811,14 +811,21 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         match self.mode {
             Mode::Rotate => {
                 let drag = self.options.gestures.drag;
-                let bearing =
-                    if self.options.axes.bearing.enabled { delta.x * drag.rotate_bearing_per_px } else { 0.0 };
-                let pitch = if self.options.axes.pitch.enabled { delta.y * drag.rotate_pitch_per_px } else { 0.0 };
-                if bearing == 0.0 && pitch == 0.0 {
+                let bearing = if self.options.axes.bearing.enabled {
+                    Degrees::new(drag.rotate_bearing_per_px) * delta.x
+                } else {
+                    Degrees::ZERO
+                };
+                let pitch = if self.options.axes.pitch.enabled {
+                    Degrees::new(drag.rotate_pitch_per_px) * delta.y
+                } else {
+                    Degrees::ZERO
+                };
+                if bearing == Degrees::ZERO && pitch == Degrees::ZERO {
                     return None;
                 }
                 let anchor = resolve_anchor(drag.rotate_anchor, self.pointers[0].down);
-                Some([(0.0, None), (0.0, None), (0.0, None), (bearing, anchor), (pitch, anchor)])
+                Some([(0.0, None), (0.0, None), (0.0, None), (bearing.as_f64(), anchor), (pitch.as_f64(), anchor)])
             }
             Mode::Pan if self.pan_drag_enabled() => {
                 Some([(delta.x, Some(to)), (delta.y, Some(to)), (0.0, None), (0.0, None), (0.0, None)])
@@ -1332,8 +1339,8 @@ fn resolve_anchor(anchor: GestureAnchor, focal: DVec2) -> Option<DVec2> {
     }
 }
 
-fn angle(a: DVec2, b: DVec2) -> f64 {
-    a.perp_dot(b).atan2(a.dot(b)).to_degrees()
+fn angle(a: DVec2, b: DVec2) -> Radians {
+    Radians::new(a.perp_dot(b).atan2(a.dot(b)))
 }
 
 #[cfg(test)]

@@ -14,10 +14,12 @@ fn orientation_angles_round_trip() {
         ((0.45, 0.34, 0.22), (0.45, 0.34, 0.22)),
         ((0.45, 0.0, 0.22), (0.0, 0.0, 0.22 + 0.45)),
     ] {
-        let (roll, pitch, bearing) = CameraPose::from_angles(DVec3::ZERO, roll, pitch, bearing).orientation_angles();
-        assert_abs_diff_eq!(expected.0, roll, epsilon = 1e-9);
-        assert_abs_diff_eq!(expected.1, pitch, epsilon = 1e-9);
-        assert_abs_diff_eq!(expected.2, bearing, epsilon = 1e-9);
+        let (roll, pitch, bearing) =
+            CameraPose::from_angles(DVec3::ZERO, Radians::new(roll), Radians::new(pitch), Radians::new(bearing))
+                .orientation_angles();
+        assert_abs_diff_eq!(expected.0, roll.as_f64(), epsilon = 1e-9);
+        assert_abs_diff_eq!(expected.1, pitch.as_f64(), epsilon = 1e-9);
+        assert_abs_diff_eq!(expected.2, bearing.as_f64(), epsilon = 1e-9);
     }
 }
 

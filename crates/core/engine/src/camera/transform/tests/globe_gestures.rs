@@ -614,7 +614,10 @@ fn a_free_bearing_drag_step_moves_the_center_and_the_bearing() {
         );
         assert_abs_diff_eq!(
             0.0,
-            VerticalPerspectiveProjection::difference_of_angles_degrees(expected_bearing, drag.bearing),
+            VerticalPerspectiveProjection::difference_of_angles_degrees(
+                expected_bearing,
+                drag.bearing.to_deg().as_f64()
+            ),
             epsilon = 1e-6
         );
     }
@@ -645,7 +648,7 @@ fn free_bearing_drag_keeps_the_location_under_the_cursor() {
         if free_bearing {
             assert!(max_slip < 1e-6, "{max_slip}");
             assert_abs_diff_eq!(80.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
-            assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().bearing_rad()).abs(), epsilon = 1e-6);
+            assert_abs_diff_eq!(180.0, bearing_degrees(&transform).abs(), epsilon = 1e-6);
         } else {
             assert!(max_slip > 4.0, "{max_slip}");
             assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
@@ -702,7 +705,7 @@ fn free_bearing_zoom_around_the_pole_keeps_the_views_orientation() {
         transform.jump_to(&CameraOptions { zoom: Some(1.6), anchor: Some(anchor), ..Default::default() });
         let point = transform.lat_lng_to_screen_coordinate(&location);
         let beside_point = transform.lat_lng_to_screen_coordinate(&beside);
-        let turn = mln_style::math::rad2deg((beside_point.y - point.y).atan2(beside_point.x - point.x));
+        let turn = Radians::new((beside_point.y - point.y).atan2(beside_point.x - point.x)).to_deg().as_f64();
         if free_bearing {
             assert_abs_diff_eq!(anchor.x, point.x, epsilon = 1e-6);
             assert_abs_diff_eq!(anchor.y, point.y, epsilon = 1e-6);
@@ -741,10 +744,10 @@ fn free_bearing_fling_carries_on_over_the_pole() {
         if free_bearing {
             assert!(transform.view().center(WrapMode::Wrapped).latitude() < 85.0);
             assert_abs_diff_eq!(80.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
-            assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().bearing_rad()).abs(), epsilon = 1e-6);
+            assert_abs_diff_eq!(180.0, bearing_degrees(&transform).abs(), epsilon = 1e-6);
         } else {
             assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
-            assert_abs_diff_eq!(0.0, mln_style::math::rad2deg(transform.view().bearing_rad()), epsilon = 1e-9);
+            assert_abs_diff_eq!(0.0, bearing_degrees(&transform), epsilon = 1e-9);
         }
     }
 }
@@ -926,7 +929,7 @@ fn free_bearing_glide_carries_on_over_the_pole() {
     let center = transform.view().center(WrapMode::Wrapped);
     assert!(center.latitude() < 80.0, "{center:?}");
     assert_abs_diff_eq!(80.0, center.longitude(), epsilon = 1e-6);
-    assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().bearing_rad()).abs(), epsilon = 1e-6);
+    assert_abs_diff_eq!(180.0, bearing_degrees(&transform).abs(), epsilon = 1e-6);
 }
 
 /// How a turn or tilt around an anchor reaches the camera: one anchored
@@ -984,7 +987,7 @@ fn turn_in_steps(
 /// The angle in degrees between two locations, seen from the planet's center.
 fn arc_degrees(a: &LatLng, b: &LatLng) -> f64 {
     let dot = VerticalPerspectiveProjection::surface_vector(a).dot(VerticalPerspectiveProjection::surface_vector(b));
-    dot.clamp(-1.0, 1.0).acos().to_degrees()
+    Radians::new(dot.clamp(-1.0, 1.0).acos()).to_deg().as_f64()
 }
 
 // Turning or tilting around a point near the limb, or around one whose

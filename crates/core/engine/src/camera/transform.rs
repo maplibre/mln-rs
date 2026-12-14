@@ -1,6 +1,5 @@
 //! The map's camera: commands, animations, gestures, momentum, and terrain rules.
 
-use std::f64::consts::PI;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +14,8 @@ use parking_lot::Mutex;
 use crate::camera::constraints::{AxisRegimes, BearingLatch, Regime};
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CameraProjection, CenterAndBearing, ConstrainMode,
-    FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation, ProjectionLaw, TransformState, TransitionEnd,
-    VerticalPerspectiveProjection, View, ViewProjection,
+    FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation, ProjectionLaw, Radians, TransformState,
+    TransitionEnd, VerticalPerspectiveProjection, View, ViewProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -40,12 +39,12 @@ pub(crate) const STALE_FRAME_TIME: Duration = Duration::from_millis(100);
 const BEARING_LOCK_RETURN_MIN_DURATION: Duration = Duration::from_millis(500);
 const BEARING_LOCK_RETURN_MAX_DURATION: Duration = Duration::from_millis(900);
 
-fn normalize_angle(angle: f64, anchor_angle: f64) -> f64 {
-    if angle.is_nan() || anchor_angle.is_nan() {
-        return 0.0;
+fn normalize_angle(angle: Radians, anchor_angle: Radians) -> Radians {
+    if angle.as_f64().is_nan() || anchor_angle.as_f64().is_nan() {
+        return Radians::ZERO;
     }
     let delta = angle - anchor_angle;
-    if delta.abs() <= PI { angle } else { anchor_angle + mln_style::math::wrap(delta, -PI, PI) }
+    if delta.abs() <= Radians::PI { angle } else { anchor_angle + delta.wrap_signed() }
 }
 
 fn lat_lng(lat: f64, lon: f64) -> LatLng {
@@ -337,14 +336,14 @@ impl Transform {
                 if self.is_globe_trackball() {
                     let start = CenterAndBearing {
                         center: self.view().center(WrapMode::Unwrapped),
-                        bearing: mln_style::math::rad2deg(self.view().bearing_rad()),
+                        bearing: self.view().pose().bearing,
                     };
                     let end = VerticalPerspectiveProjection::fling_camera(self.view(), &view_center, offset);
                     let path = animation::Path::turn(self.view(), start, end);
                     let fields = CameraOptions {
                         center: Some(end.center),
                         zoom: Some(self.view().zoom()),
-                        bearing: Some(end.bearing),
+                        bearing: Some(end.bearing.to_deg().as_f64()),
                         ..Default::default()
                     };
                     self.start_path(cmd, &fields, animation, path, PathSpec { duration, ..Default::default() });
@@ -412,7 +411,7 @@ impl Transform {
                         Some(drag)
                     })
                     .unwrap_or_else(|| VerticalPerspectiveProjection::drag_camera(self.view(), &grab, offset, height));
-                bearing = Some(drag.bearing);
+                bearing = Some(drag.bearing.to_deg().as_f64());
                 drag.center
             } else {
                 VerticalPerspectiveProjection::drag_center(self.view(), &grab, offset, height)
@@ -440,10 +439,10 @@ impl Transform {
 
         // Flat / registered projection pan.
         let mut center_offset = *offset;
-        let (pitch, len) = (self.view().pitch(), offset.x.hypot(offset.y));
-        if anchor.is_none() && pitch > 0.0 && len > 0.0 {
+        let (pitch, len) = (self.view().pose().pitch, offset.x.hypot(offset.y));
+        if anchor.is_none() && pitch > Radians::ZERO && len > 0.0 {
             let h = f64::from(self.view().size().height);
-            let max_off = ((0.5 * h / (self.view().fov() / 2.0).tan() / pitch.tan()).abs() * 0.75).max(h);
+            let max_off = ((0.5 * h / (self.view().pose().fov / 2.0).tan() / pitch.tan()).abs() * 0.75).max(h);
             if max_off < len {
                 let s = max_off / len;
                 center_offset = ScreenCoordinate::new(offset.x * s, offset.y * s);
@@ -515,16 +514,16 @@ impl Transform {
         let (from, to) = (before.center(WrapMode::Unwrapped), target.center());
         let moved = (to.latitude() - from.latitude()).abs() > 1e-9 || (to.longitude() - from.longitude()).abs() > 1e-9;
         let zoomed = moved || (target.zoom() - before.mercator_zoom()).abs() > 1e-9;
-        let tilted = (target.pose.pitch - before.pitch()).abs() > 1e-9;
-        let turned = mln_style::math::wrap(target.pose.bearing - before.bearing_rad(), -PI, PI).abs() > 1e-6;
+        let tilted = (target.pose.pitch - before.pose().pitch).abs() > Radians::new(1e-9);
+        let turned = (target.pose.bearing - before.pose().bearing).wrap_signed().abs() > Radians::new(1e-6);
         if !(zoomed || tilted || turned) {
             return Ok(None);
         }
         Ok(Some(CameraOptions {
             center: moved.then_some(to),
             zoom: zoomed.then_some(target.zoom().as_f64()),
-            pitch: tilted.then(|| mln_style::math::rad2deg(target.pose.pitch)),
-            bearing: turned.then(|| mln_style::math::rad2deg(target.pose.bearing)),
+            pitch: tilted.then(|| target.pose.pitch.to_deg().as_f64()),
+            bearing: turned.then(|| target.pose.bearing.to_deg().as_f64()),
             ..Default::default()
         }))
     }
@@ -544,7 +543,7 @@ impl Transform {
         self.state.limits().globe_pan_mode == GlobePanMode::Trackball && !self.bearing_latch.is_locked()
     }
 
-    pub(super) fn latch_bearing_lock(&mut self) -> Option<f64> {
+    pub(super) fn latch_bearing_lock(&mut self) -> Option<Radians> {
         self.bearing_latch.latch(&self.state, self.regimes().zoom == Regime::Elastic)
     }
 
@@ -560,15 +559,14 @@ impl Transform {
             self.cancel_bearing_return();
             return;
         };
-        let target_rad = mln_style::math::deg2rad(target_bearing);
-        let delta = mln_style::math::wrap(self.view().bearing_rad() - target_rad, -PI, PI).abs();
-        if delta <= 1e-6 || self.is_easing_bearing_to(target_rad) {
+        let delta = (self.view().pose().bearing - target_bearing).wrap_signed().abs();
+        if delta <= Radians::new(1e-6) || self.is_easing_bearing_to(target_bearing) {
             return;
         }
         let min_ms = BEARING_LOCK_RETURN_MIN_DURATION.as_secs_f64() * 1000.0;
         let max_ms = BEARING_LOCK_RETURN_MAX_DURATION.as_secs_f64() * 1000.0;
         let duration =
-            Duration::from_millis((min_ms + (max_ms - min_ms) * (delta / PI).clamp(0.0, 1.0)).round() as u64);
+            Duration::from_millis((min_ms + (max_ms - min_ms) * (delta / Radians::PI).clamp(0.0, 1.0)).round() as u64);
         self.ease_bearing_return(target_bearing, duration, start);
     }
 

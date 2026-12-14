@@ -2,7 +2,6 @@
 //! how they end, the changes they report, and the time they start at.
 
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
-use mln_style::math::deg2rad;
 
 use super::*;
 use crate::camera::{CameraUpdate, CameraUpdateMode, CameraVelocity, GesturePhase};
@@ -21,7 +20,7 @@ fn an_animated_bearing_turns_the_short_way() {
     use crate::camera::transform::normalize_angle;
 
     for (angle, anchor) in [(0.0, 0.1), (3.0, -3.0), (-3.0, 3.0), (0.067_782_776_064_696_74, -3.089_962_991_320_071)] {
-        let normalized = normalize_angle(angle, anchor);
+        let normalized = normalize_angle(Radians::new(angle), Radians::new(anchor)).as_f64();
         assert!((normalized - anchor).abs() <= PI, "{angle} near {anchor}: {normalized}");
         assert_abs_diff_eq!(normalized.rem_euclid(2.0 * PI), f64::rem_euclid(angle, 2.0 * PI), epsilon = 1e-9);
     }
@@ -179,7 +178,7 @@ fn a_flight_and_an_anchor_tie_the_center_to_their_other_properties() {
         false,
     );
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().roll()), 5.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().camera().roll, 5.0, epsilon = 1e-5);
     let center = transform.view().center(WrapMode::Wrapped);
     transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
     assert_eq!(flight_finished.count(&transform), 0); // Roll remains after the coupled flight ends.
@@ -187,7 +186,7 @@ fn a_flight_and_an_anchor_tie_the_center_to_their_other_properties() {
     assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), center.latitude(), epsilon = 1e-5);
     assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), center.longitude(), epsilon = 1e-5);
     assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-5);
-    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().roll()), 20.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().camera().roll, 20.0, epsilon = 1e-5);
     assert_eq!(flight_finished.count(&transform), 1);
 
     let mut anchor_animation = AnimationOptions::new(Duration::from_secs(4));
@@ -236,8 +235,8 @@ fn commands_on_padding_pitch_and_field_of_view_compose() {
     let end = start + Duration::from_secs(4);
     transform.update_transitions(Some(end));
     assert_eq!(transform.state().view().padding(), insets(300.0, 20.0, 0.0, 0.0));
-    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().fov()), 45.0, epsilon = 1e-5);
-    assert_abs_diff_eq!(transform.view().pitch(), deg2rad(60.0), epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().camera().fov, 45.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().pitch(), std::f64::consts::FRAC_PI_3, epsilon = 1e-5);
     assert!(!transform.in_transition());
 }
 

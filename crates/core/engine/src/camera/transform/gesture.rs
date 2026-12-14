@@ -8,7 +8,7 @@ use crate::camera::constraints::{AxisRegimes, Regime, ReleaseSprings};
 use crate::camera::vertical_perspective_projection::TrackballHold;
 use crate::camera::{
     AnimationOptions, CameraDelta, CameraDetents, CameraError, CameraMomentum, CameraOptions, CameraUpdate,
-    CameraUpdateMode, Detent, GestureId, GesturePhase, TransitionOutcome,
+    CameraUpdateMode, Degrees, Detent, GestureId, GesturePhase, Radians, TransitionOutcome,
 };
 use crate::geo::ScreenCoordinate;
 use crate::gestures::{Axis, Notch, NotchFeed, NotchSource, NotchWatch};
@@ -138,7 +138,7 @@ fn gesture_source(phase: GesturePhase) -> CameraChangeSource {
 impl Transform {
     fn notch_values(&self) -> [Option<f64>; 3] {
         Axis::ALL.map(|axis| {
-            let value = axis.state_value(&self.state);
+            let value = axis.grid_value(self.view());
             value.is_finite().then_some(value)
         })
     }
@@ -192,16 +192,18 @@ impl Transform {
         Ok(self.command(|transform, cmd| transform.apply_camera_delta_now(cmd, delta)))
     }
 
-    pub(super) fn scalar_deltas(&self, delta: &CameraDelta) -> [Option<f64>; 3] {
-        let raw = [delta.scale.map(f64::log2), delta.bearing, delta.pitch];
-        Axis::ALL.map(|axis| {
-            raw[axis.index()].map(|amount| {
-                delta
-                    .detents
-                    .get(axis)
-                    .map_or(amount, |d| d.displacement(axis.state_value(&self.state), amount, axis.circular()))
-            })
-        })
+    pub(super) fn scalar_deltas(&self, delta: &CameraDelta) -> (Option<f64>, Option<Radians>, Option<Radians>) {
+        let adjusted = |axis: Axis, amount| {
+            delta
+                .detents
+                .get(axis)
+                .map_or(amount, |d| d.displacement(axis.grid_value(self.view()), amount, axis.circular()))
+        };
+        (
+            delta.scale.map(|scale| adjusted(Axis::Zoom, scale.log2())),
+            delta.bearing.map(|b| Degrees::new(adjusted(Axis::Bearing, b)).to_rad()),
+            delta.pitch.map(|p| Degrees::new(adjusted(Axis::Pitch, p)).to_rad()),
+        )
     }
 
     fn apply_camera_delta_now(&mut self, cmd: super::Command, delta: &CameraDelta) {
@@ -254,24 +256,30 @@ impl Transform {
         if eases {
             let elastic =
                 gesture && anim.duration.is_none_or(|d| d.is_zero()) && self.state.limits().elasticity.is_enabled();
-            let [dz, db, dp] = self.scalar_deltas(delta);
+            let (dz, db, dp) = self.scalar_deltas(delta);
             let zoom = dz.map(|dz| if elastic { self.elastic_step_zoom(dz) } else { self.view().zoom() + dz });
             let pitch = dp.map(|dp| {
                 if elastic {
                     self.elastic_step_pitch(dp, zoom.unwrap_or_else(|| self.view().zoom()))
                 } else {
-                    Axis::Pitch.state_value(&self.state) + dp
+                    self.view().pose().pitch + dp
                 }
             });
             let bearing = db.and_then(|db| {
                 if self.is_bearing_locked_for(&CameraOptions { zoom, anchor: delta.anchor, ..Default::default() }) {
-                    let locked = elastic.then(|| self.state.limits().bearing.locked_bearing()).flatten()?;
+                    let locked = elastic.then(|| self.state.limits().bearing.locked_bearing_rad()).flatten()?;
                     self.elastic_step_bearing(db, locked)
                 } else {
-                    Some(Axis::Bearing.state_value(&self.state) + db)
+                    Some(self.view().pose().bearing + db)
                 }
             });
-            let target = CameraOptions { zoom, bearing, pitch, anchor: delta.anchor, ..Default::default() };
+            let target = CameraOptions {
+                zoom,
+                bearing: bearing.map(|b| b.to_deg().as_f64()),
+                pitch: pitch.map(|p| p.to_deg().as_f64()),
+                anchor: delta.anchor,
+                ..Default::default()
+            };
             let e = self.state.limits().elasticity;
             let axis = |enabled: bool| if elastic && enabled { Regime::Elastic } else { Regime::Resting };
             let during = AxisRegimes {
@@ -295,7 +303,7 @@ impl Transform {
         if let Some(m) = &mut momentum {
             for (axis, part) in Axis::ALL.into_iter().zip([&mut m.zoom, &mut m.bearing, &mut m.pitch]) {
                 if let (Some(glide), Some(detent)) = (&mut part.glide, delta.detents.get(axis)) {
-                    glide.velocity *= detent.gain(axis.state_value(&self.state), axis.circular());
+                    glide.velocity *= detent.gain(axis.grid_value(self.view()), axis.circular());
                 }
             }
         }

@@ -12,7 +12,8 @@ use crate::camera::transform::{CameraFields, Transform};
 use crate::camera::view::max_mercator_horizon_angle;
 use crate::camera::view_converter::lat_lng_for_pixel;
 use crate::camera::{
-    CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveProjection, View, scale_zoom, zoom_scale,
+    CameraOptions, Degrees, Elevation, MercatorZoom, Radians, VerticalPerspectiveProjection, View, scale_zoom,
+    zoom_scale,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::log_target;
@@ -230,7 +231,7 @@ fn camera_for_lat_lngs_on_globe(
     let mut state = transform.state().clone();
     let mut pose = state.pose_at(fit_center, MercatorZoom::from_public(fit_zoom));
     pose.padding = *padding;
-    pose.roll = 0.0;
+    pose.roll = Radians::ZERO;
     state.commit_pose(pose, CameraFields::POSITION, AxisRegimes::POSITION, None);
     let matrix = state.view().globe_view_projection_matrix();
     let size = state.view().size();
@@ -475,7 +476,7 @@ pub(crate) fn camera_for_box(
 
     // Clip the box polygon in unrolled screen space against the visible ground
     // below the horizon (and within `BOX_MAX_GROUND_REACH * d`).
-    let v_far = d * (max_mercator_horizon_angle() - view.pitch().abs()).tan() * 0.95;
+    let v_far = d * (max_mercator_horizon_angle() - view.pose().pitch.abs()).tan() * 0.95;
     let v_reach = d * (BOX_MAX_GROUND_REACH * cos_p) / (BOX_MAX_GROUND_REACH * sin_p + 1.0);
     let v_limit = v_far.min(v_reach);
 
@@ -734,15 +735,15 @@ fn camera_for_box_globe(
     let view_center = view.center(WrapMode::Unwrapped);
     let view_center_vec = VerticalPerspectiveProjection::surface_vector(&view_center);
     let radius_px = view.globe_radius();
-    let max_arc = (BOX_MAX_GROUND_REACH * d / radius_px).min(std::f64::consts::FRAC_PI_2);
+    let max_arc = Radians::new(BOX_MAX_GROUND_REACH * d / radius_px).min(Radians::FRAC_PI_2);
 
     // Pull horizon-grazing points at high zoom inside `BOX_MAX_GROUND_REACH * d`.
     for v in &mut vectors {
-        let angle = view_center_vec.cross(*v).length().atan2(view_center_vec.dot(*v));
-        if angle > max_arc && angle > 1e-9 {
+        let angle = Radians::new(view_center_vec.cross(*v).length().atan2(view_center_vec.dot(*v)));
+        if angle > max_arc && angle > Radians::new(1e-9) {
             let t = max_arc / angle;
             let sin_a = angle.sin();
-            *v = (view_center_vec * (((1.0 - t) * angle).sin() / sin_a) + *v * ((t * angle).sin() / sin_a)).normalize();
+            *v = (view_center_vec * ((angle * (1.0 - t)).sin() / sin_a) + *v * ((angle * t).sin() / sin_a)).normalize();
         }
     }
 
@@ -751,7 +752,7 @@ fn camera_for_box_globe(
         return None;
     }
     let mean_ll = VerticalPerspectiveProjection::surface_vector_to_lat_lng(sum.normalize())?;
-    let (sin_b, cos_b) = view.bearing_rad().sin_cos();
+    let (sin_b, cos_b) = view.pose().bearing.sin_cos();
 
     // Center on the geodesic bounding-box midpoint in `mean`'s camera-aligned
     // frame (using `atan2` on the tangent projection so large whole-planet
@@ -801,8 +802,8 @@ fn camera_for_box_globe(
         })
         .collect();
 
-    let (sin_p, cos_p) = view.pitch().sin_cos();
-    let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+    let (sin_p, cos_p) = view.pose().pitch.sin_cos();
+    let (sin_psi, cos_psi) = (view.pose().roll - view.north_orientation_angle()).sin_cos();
     let fit_scale = perspective_box_scale(&relative, (0.5 * vw, 0.5 * vh), d, (sin_p, cos_p), (sin_psi, cos_psi))?;
     Some((
         target_center,
@@ -816,8 +817,8 @@ fn camera_for_box_globe(
 /// Camera-aligned `(right, forward, up)` orthonormal basis on the unit sphere
 /// at `center`, matching `VerticalPerspectiveProjection::globe_view_projection_matrix`.
 fn globe_camera_basis(center: &LatLng, (sin_a, cos_a): (f64, f64)) -> (DVec3, DVec3, DVec3) {
-    let lat = mln_style::math::deg2rad(center.latitude());
-    let lng = mln_style::math::deg2rad(center.longitude());
+    let lat = Degrees::new(center.latitude()).to_rad();
+    let lng = Degrees::new(center.longitude()).to_rad();
     let east = DVec3::new(lng.cos(), 0.0, -lng.sin());
     let north = DVec3::new(-lng.sin() * lat.sin(), lat.cos(), -lng.cos() * lat.sin());
     let up = VerticalPerspectiveProjection::surface_vector(center);

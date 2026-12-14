@@ -761,7 +761,7 @@ mod globe {
         let center_world = center_world_x.floor();
         let first_copy_center_x = center_world_x - center_world;
 
-        let fov_degrees = transform.fov() * 180.0 / PI;
+        let fov_degrees = transform.pose().fov.to_deg().as_f64();
         let tile_zoom = TileZoomFunction::new(
             fov_degrees,
             state.zoom_tolerance,
@@ -771,7 +771,7 @@ mod globe {
         );
         let min_cos_incidence = mln_style::math::deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos();
         let culling_elevation = elevation_for_tile_culling(
-            transform.upright_pitch_and_roll().0 * 180.0 / PI,
+            transform.upright_pitch_and_roll().0.to_deg().as_f64(),
             fov_degrees,
             center_altitude,
             state.max_content_elevation,
@@ -1008,7 +1008,7 @@ fn mercator_tile_cover(
     // so a building near the camera is kept while its roof is on screen.
     let min_content = transform.params().min_content_elevation.min(0.0);
     let culling_elevation = elevation_for_tile_culling(
-        transform.upright_pitch_and_roll().0.to_degrees(),
+        transform.upright_pitch_and_roll().0.to_deg().as_f64(),
         transform.fov().to_degrees(),
         transform.center_altitude(),
         state.max_content_elevation,

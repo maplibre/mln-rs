@@ -24,7 +24,7 @@ use crate::camera::map_view::{Camera, LogicalExtent, MapView, ViewProjection, Vi
 use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
 use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
-use crate::camera::{ApparentZoom, MercatorZoom};
+use crate::camera::{ApparentZoom, Degrees, MercatorZoom, Radians};
 pub use crate::geo::NorthOrientation;
 use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::tile::UnwrappedTileID;
@@ -32,8 +32,8 @@ use crate::tile::UnwrappedTileID;
 /// The largest pitch the Mercator horizon is computed for, in radians. Past
 /// it the distance to the horizon grows without bound, and with it the tiles
 /// the view needs.
-pub(crate) fn max_mercator_horizon_angle() -> f64 {
-    mln_style::math::deg2rad(89.25)
+pub(crate) const fn max_mercator_horizon_angle() -> Radians {
+    Degrees::new(89.25).to_rad()
 }
 
 /// `x` rounded to the nearest integer when it is within a billionth of it,
@@ -86,10 +86,10 @@ pub(crate) struct Pose {
     /// and globe paths use that apparent zoom.
     pub(crate) scale: f64,
     /// Clockwise radians from map north.
-    pub(crate) bearing: f64,
-    pub(crate) pitch: f64,
-    pub(crate) roll: f64,
-    pub(crate) fov: f64,
+    pub(crate) bearing: Radians,
+    pub(crate) pitch: Radians,
+    pub(crate) roll: Radians,
+    pub(crate) fov: Radians,
 }
 
 impl Pose {
@@ -142,10 +142,10 @@ impl ViewParams {
                 focus: Point::new(0.0, 0.0),
                 center_altitude: 0.0,
                 scale: 1.0,
-                bearing: 0.0,
-                pitch: 0.0,
-                roll: 0.0,
-                fov: DEFAULT_FOV,
+                bearing: Radians::ZERO,
+                pitch: Radians::ZERO,
+                roll: Radians::ZERO,
+                fov: Radians::new(DEFAULT_FOV),
             },
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
@@ -235,6 +235,10 @@ impl View {
 
     pub(crate) fn params(&self) -> &ViewParams {
         &self.0.params
+    }
+
+    pub(crate) fn pose(&self) -> &Pose {
+        &self.params().pose
     }
 
     /// This view with its far plane extended to cover content down to
@@ -335,16 +339,17 @@ impl View {
         if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 {
             return NorthDirection::Unavailable;
         }
-        let bearing_deg = mln_style::math::rad2deg(self.params().pose.bearing);
-        let roll_deg = mln_style::math::rad2deg(self.params().pose.roll);
-        let north_orient_deg = mln_style::math::rad2deg(self.north_orientation_angle());
-
+        let bearing = self.pose().bearing;
+        let roll = self.pose().roll;
+        let north = self.north_orientation_angle();
         let transition = self.projection_transition();
         if transition == 0.0 {
             return match self.params().projection.world().local_ground_frame_at(lat_lng) {
                 LocalGroundFrame::Geographic(frame) => {
-                    let north_az = frame.north_azimuth_deg();
-                    NorthDirection::Angle(wrap_degrees_signed(north_az + north_orient_deg - bearing_deg - roll_deg))
+                    let north_az = Degrees::new(frame.north_azimuth_deg());
+                    NorthDirection::Angle(wrap_degrees_signed(
+                        (north_az + north.to_deg() - bearing.to_deg() - roll.to_deg()).as_f64(),
+                    ))
                 }
                 LocalGroundFrame::AtPole { pole, .. } => NorthDirection::AtPole(pole),
                 LocalGroundFrame::Planar(_) | LocalGroundFrame::Unavailable => NorthDirection::Unavailable,
@@ -358,30 +363,29 @@ impl View {
             return NorthDirection::AtPole(if lat >= 0.0 { Pole::North } else { Pole::South });
         }
 
-        let (sin_phi, cos_phi) = mln_style::math::deg2rad(lat).sin_cos();
-        let (sin_lam, cos_lam) = mln_style::math::deg2rad(lon).sin_cos();
+        let (sin_phi, cos_phi) = Degrees::new(lat).to_rad().sin_cos();
+        let (sin_lam, cos_lam) = Degrees::new(lon).to_rad().sin_cos();
         let tangent_north = DVec3::new(-sin_lam * sin_phi, cos_phi, -cos_lam * sin_phi);
         let center = self.center(WrapMode::Unwrapped);
-        let rot = DMat3::from_rotation_z(-self.north_orientation_angle())
-            * DMat3::from_rotation_z(self.params().pose.roll)
-            * DMat3::from_rotation_z(self.params().pose.bearing)
-            * DMat3::from_rotation_x(mln_style::math::deg2rad(center.latitude()))
-            * DMat3::from_rotation_y(-mln_style::math::deg2rad(center.longitude()));
+        let rot = DMat3::from_rotation_z(-north.as_f64())
+            * DMat3::from_rotation_z(roll.as_f64())
+            * DMat3::from_rotation_z(bearing.as_f64())
+            * DMat3::from_rotation_x(Degrees::new(center.latitude()).to_rad().as_f64())
+            * DMat3::from_rotation_y(-Degrees::new(center.longitude()).to_rad().as_f64());
         let v = rot * tangent_north;
         let len = v.x.hypot(v.y);
         if !len.is_finite() || len < 1e-9 {
             return NorthDirection::Unavailable;
         }
         if transition < 1.0 {
-            let flat_deg = wrap_degrees_signed(north_orient_deg - bearing_deg - roll_deg);
-            let (sin_f, cos_f) = mln_style::math::deg2rad(flat_deg).sin_cos();
+            let (sin_f, cos_f) = (north - bearing - roll).wrap_signed().sin_cos();
             let bx = (1.0 - transition) * sin_f + transition * (v.x / len);
             let by = (1.0 - transition) * cos_f + transition * (v.y / len);
             if bx.hypot(by) >= 1e-9 {
-                return NorthDirection::Angle(wrap_degrees_signed(mln_style::math::rad2deg(bx.atan2(by))));
+                return NorthDirection::Angle(wrap_degrees_signed(Radians::new(bx.atan2(by)).to_deg().as_f64()));
             }
         }
-        NorthDirection::Angle(wrap_degrees_signed(mln_style::math::rad2deg(v.x.atan2(v.y))))
+        NorthDirection::Angle(wrap_degrees_signed(Radians::new(v.x.atan2(v.y)).to_deg().as_f64()))
     }
 
     /// Returns the `CameraOptions::bearing` value in `(-180, 180]` that aligns
@@ -395,7 +399,8 @@ impl View {
     /// projection's domain.
     #[must_use]
     pub fn bearing_for_heading_at(&self, lat_lng: &LatLng, heading_deg: f64) -> Option<f64> {
-        if !self.is_geographic() || !heading_deg.is_finite() {
+        let heading = Degrees::new(heading_deg);
+        if !self.is_geographic() || !heading.is_finite() {
             return None;
         }
         let lat = lat_lng.latitude();
@@ -407,22 +412,22 @@ impl View {
             if lat.abs() >= 90.0 - POLE_EPSILON_DEG {
                 return None;
             }
-            return Some(wrap_degrees_signed(heading_deg));
+            return Some(wrap_degrees_signed(heading.as_f64()));
         }
         match self.params().projection.world().local_ground_frame_at(lat_lng) {
-            LocalGroundFrame::Geographic(frame) => Some(frame.grid_azimuth_deg(heading_deg)),
+            LocalGroundFrame::Geographic(frame) => Some(frame.grid_azimuth_deg(heading.as_f64())),
             LocalGroundFrame::AtPole { .. } | LocalGroundFrame::Planar(_) | LocalGroundFrame::Unavailable => None,
         }
     }
 
     /// The rotation that the north orientation adds, in radians.
     #[must_use]
-    pub(crate) fn north_orientation_angle(&self) -> f64 {
+    pub(crate) fn north_orientation_angle(&self) -> Radians {
         match self.params().north_orientation {
-            NorthOrientation::Upwards => 0.0,
-            NorthOrientation::Rightwards => PI / 2.0,
-            NorthOrientation::Downwards => PI,
-            NorthOrientation::Leftwards => -PI / 2.0,
+            NorthOrientation::Upwards => Radians::ZERO,
+            NorthOrientation::Rightwards => Radians::FRAC_PI_2,
+            NorthOrientation::Downwards => Radians::PI,
+            NorthOrientation::Leftwards => -Radians::FRAC_PI_2,
         }
     }
 
@@ -645,7 +650,7 @@ impl View {
     /// The map's rotation, clockwise in radians.
     #[must_use]
     pub fn bearing_rad(&self) -> f64 {
-        self.params().pose.bearing
+        self.pose().bearing.as_f64()
     }
 
     /// The tilt toward the horizon. 0 looks straight down. A negative pitch,
@@ -654,31 +659,32 @@ impl View {
     /// positive pitch with the map turned and the view rolled half a turn.
     #[must_use]
     pub fn pitch(&self) -> f64 {
-        self.params().pose.pitch
+        self.pose().pitch.as_f64()
     }
 
     /// The pitch and roll of the same camera with a pitch of at least 0: a
     /// negative pitch is its opposite rolled half a turn, which puts the far
     /// side of the map, its horizon and its far plane, up the view.
-    pub(crate) fn upright_pitch_and_roll(&self) -> (f64, f64) {
+    pub(crate) fn upright_pitch_and_roll(&self) -> (Radians, Radians) {
         let Pose { pitch, roll, .. } = self.params().pose;
-        if pitch < 0.0 { (-pitch, mln_style::math::wrap(roll + PI, -PI, PI)) } else { (pitch, roll) }
+        if pitch < Radians::ZERO { (-pitch, (roll + Radians::PI).wrap_signed()) } else { (pitch, roll) }
     }
 
     /// Clockwise ground bearing in the same basis as `upright_pitch_and_roll`.
-    pub(crate) fn upright_bearing_rad(&self) -> f64 {
-        if self.pitch() < 0.0 { self.bearing_rad() - PI } else { self.bearing_rad() }
+    pub(crate) fn upright_bearing_rad(&self) -> Radians {
+        let pose = self.pose();
+        if pose.pitch < Radians::ZERO { pose.bearing - Radians::PI } else { pose.bearing }
     }
 
     #[must_use]
     pub fn roll(&self) -> f64 {
-        self.params().pose.roll
+        self.pose().roll.as_f64()
     }
 
     /// The vertical field of view in radians.
     #[must_use]
     pub fn fov(&self) -> f64 {
-        self.params().pose.fov
+        self.pose().fov.as_f64()
     }
 
     /// The field of view that the perspective projections use: [`fov`]
@@ -687,14 +693,14 @@ impl View {
     /// pixel away from theirs.
     ///
     /// [`fov`]: Self::fov
-    pub(crate) fn perspective_fov(&self) -> f64 {
-        f64::from(self.params().pose.fov as f32)
+    pub(crate) fn perspective_fov(&self) -> Radians {
+        Radians::new(f64::from(self.fov() as f32))
     }
 
     /// The distance from the camera to the center, in pixels.
     #[must_use]
     pub fn camera_to_center_distance(&self) -> f64 {
-        0.5 * f64::from(self.params().size.height) / (self.params().pose.fov / 2.0).tan()
+        0.5 * f64::from(self.params().size.height) / (self.pose().fov / 2.0).tan()
     }
 
     /// How far above the center of the view, in pixels, the map ends and the
@@ -705,7 +711,7 @@ impl View {
     pub(crate) fn mercator_horizon(&self) -> f64 {
         let pitch = self.upright_pitch_and_roll().0;
         self.camera_to_center_distance()
-            * f64::min((PI / 2.0 - pitch).tan() * 0.85, (max_mercator_horizon_angle() - pitch).tan())
+            * f64::min((Radians::FRAC_PI_2 - pitch).tan() * 0.85, (max_mercator_horizon_angle() - pitch).tan())
     }
 
     #[must_use]
@@ -721,10 +727,10 @@ impl View {
             center_altitude: self.center_altitude(),
             padding: self.params().pose.padding,
             zoom: self.zoom(),
-            bearing: mln_style::math::rad2deg(self.params().pose.bearing),
-            pitch: mln_style::math::rad2deg(self.params().pose.pitch),
-            roll: mln_style::math::rad2deg(self.params().pose.roll),
-            fov: mln_style::math::rad2deg(self.params().pose.fov),
+            bearing: self.pose().bearing.to_deg().as_f64(),
+            pitch: self.pose().pitch.to_deg().as_f64(),
+            roll: self.pose().roll.to_deg().as_f64(),
+            fov: self.pose().fov.to_deg().as_f64(),
         }
     }
 
@@ -763,8 +769,7 @@ impl View {
             DVec3::new((0.5 + focus.x) * world_size, (0.5 + focus.y) * world_size, self.center_altitude_pixels());
         // Orient the camera, then move it back from the center along its line
         // of sight.
-        let mut camera =
-            CameraPose::from_angles(DVec3::ZERO, self.params().pose.roll, self.params().pose.pitch, self.bearing_rad());
+        let mut camera = CameraPose::from_angles(DVec3::ZERO, self.pose().roll, self.pose().pitch, self.pose().bearing);
         camera.position = (center - camera.forward() * self.camera_to_center_distance()) / world_size;
         camera
     }
@@ -1001,11 +1006,12 @@ impl View {
         // How far past the center, along the lowest plane, the ray at `angle`
         // above the center of the view meets it: the law of sines in the
         // triangle of the camera, the center and that point.
-        let ground_angle = PI / 2.0 + pitch;
-        let distance_past_center = |angle: f64| {
-            angle.sin() * lowest_plane / mln_style::math::clamp_f64(PI - ground_angle - angle, 0.01, PI - 0.01).sin()
+        let ground_angle = Radians::FRAC_PI_2 + pitch;
+        let distance_past_center = |angle: Radians| {
+            angle.sin() * lowest_plane
+                / mln_style::math::clamp_f64((Radians::PI - ground_angle - angle).as_f64(), 0.01, PI - 0.01).sin()
         };
-        let top_half_distance = distance_past_center(self.tan_fov_above_center().atan())
+        let top_half_distance = distance_past_center(Radians::new(self.tan_fov_above_center().atan()))
             .min(distance_past_center(self.fov_center_to_horizon()));
 
         (limited_pitch.sin() * top_half_distance + lowest_plane) * 1.01
@@ -1015,7 +1021,7 @@ impl View {
     /// reaches past the horizon, where the sky starts.
     #[must_use]
     pub(crate) fn shows_horizon(&self) -> bool {
-        self.fov_center_to_horizon() < self.tan_fov_above_center().atan()
+        self.fov_center_to_horizon() < Radians::new(self.tan_fov_above_center().atan())
     }
 
     /// The tangent of the angle from the center of the view, with the
@@ -1042,17 +1048,17 @@ impl View {
     /// center of the view without the padding, so the padding's offset up the
     /// map moves it, but never past 89.25 degrees from straight down, nor below
     /// the center.
-    fn fov_center_to_horizon(&self) -> f64 {
+    fn fov_center_to_horizon(&self) -> Radians {
         let camera_to_center = self.camera_to_center_distance();
         let horizon = self.mercator_horizon();
-        let min_horizon_angle = PI / 2.0 - max_mercator_horizon_angle();
-        if (horizon / camera_to_center).atan() <= min_horizon_angle {
+        let min_horizon_angle = Radians::FRAC_PI_2 - max_mercator_horizon_angle();
+        if Radians::new((horizon / camera_to_center).atan()) <= min_horizon_angle {
             return min_horizon_angle;
         }
         let offset = self.center_offset();
         let offset_up = DVec2::new(-offset.x, offset.y).dot(self.up_the_map());
         let farthest = camera_to_center * (max_mercator_horizon_angle() - self.upright_pitch_and_roll().0).tan();
-        (mln_style::math::clamp_f64(horizon + offset_up, 0.0, farthest) / camera_to_center).atan()
+        Radians::new((mln_style::math::clamp_f64(horizon + offset_up, 0.0, farthest) / camera_to_center).atan())
     }
 
     /// The unit direction up the map in the view, toward its far side, x
@@ -1061,7 +1067,7 @@ impl View {
     /// edge.
     fn up_the_map(&self) -> DVec2 {
         let (sin, cos) = self.upright_pitch_and_roll().1.sin_cos();
-        DVec2::from_angle(-self.north_orientation_angle()).rotate(DVec2::new(-sin, cos))
+        DVec2::from_angle(-self.north_orientation_angle().as_f64()).rotate(DVec2::new(-sin, cos))
     }
 
     /// The projection matrix with its near plane at `near_z` pixels, aligned
@@ -1080,7 +1086,7 @@ impl View {
         let camera = self.camera_pose();
         let pixels_per_meter = 1.0 / self.meters_per_pixel();
         let world_to_camera = camera.world_to_camera(self.scale(), pixels_per_meter);
-        let mut camera_to_clip = perspective(self.perspective_fov(), width / height, near_z, self.far_z());
+        let mut camera_to_clip = perspective(self.perspective_fov().as_f64(), width / height, near_z, self.far_z());
 
         // The vanishing point moves to the center of the padded view, from -1
         // to 1 across it. An oblique view has no perspective vanishing point
@@ -1091,7 +1097,7 @@ impl View {
         }
 
         if params.north_orientation != NorthOrientation::Upwards {
-            camera_to_clip *= DMat4::from_rotation_z(-self.north_orientation_angle());
+            camera_to_clip *= DMat4::from_rotation_z(-self.north_orientation_angle().as_f64());
         }
 
         let mut proj_matrix = camera_to_clip * world_to_camera;
@@ -1127,8 +1133,8 @@ impl View {
 
             let x_shift = f64::from(params.size.width % 2) / 2.0;
             let y_shift = f64::from(params.size.height % 2) / 2.0;
-            let angle_cos = self.bearing_rad().cos();
-            let angle_sin = -self.bearing_rad().sin();
+            let angle_cos = self.pose().bearing.cos();
+            let angle_sin = -self.pose().bearing.sin();
             let dxa = -modf_fraction(dx) + angle_cos * x_shift + angle_sin * y_shift;
             let dya = -modf_fraction(dy) + angle_cos * y_shift + angle_sin * x_shift;
             proj_matrix *= DMat4::from_translation(DVec3::new(

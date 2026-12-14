@@ -20,9 +20,9 @@ use mln_style::unitbezier::UnitBezier;
 
 use super::{Transform, TransformEvent};
 use crate::camera::{
-    AnimationOptions, CameraLimits, CameraMomentum, CameraOptions, ConstrainMode, MomentumDecay, MomentumDecayModel,
-    MomentumEasing, MomentumGlide, ProjectionLaw, TransformState, TransitionEnd, TransitionOutcome,
-    VerticalPerspectiveProjection, ViewProjection,
+    AnimationOptions, CameraLimits, CameraMomentum, CameraOptions, ConstrainMode, Degrees, MomentumDecay,
+    MomentumDecayModel, MomentumEasing, MomentumGlide, ProjectionLaw, Radians, TransformState, TransitionEnd,
+    TransitionOutcome, VerticalPerspectiveProjection, ViewProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
@@ -79,11 +79,11 @@ fn unwrapped_center(transform: &Transform) -> LatLng {
 }
 
 fn bearing_degrees(transform: &Transform) -> f64 {
-    mln_style::math::rad2deg(transform.view().bearing_rad())
+    transform.view().camera().bearing
 }
 
 fn pitch_degrees(transform: &Transform) -> f64 {
-    mln_style::math::rad2deg(transform.view().pitch())
+    transform.view().camera().pitch
 }
 
 /// Changes the transform's limits by `change`.

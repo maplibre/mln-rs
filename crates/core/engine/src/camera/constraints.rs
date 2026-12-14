@@ -1,7 +1,6 @@
 //! Single constraint domain for camera limits, clamping, rubber-banding,
 //! elastic spring-back, and periodic target grids across all projections.
 
-use std::f64::consts::PI;
 use std::time::Duration;
 
 use mln_style::constants::{DEGREES_MAX, TILE_SIZE_D};
@@ -15,8 +14,8 @@ use crate::camera::mode::ConstrainMode;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::{NorthOrientation, Pose, scale_zoom, zoom_scale};
 use crate::camera::{
-    ApparentZoom, BearingLimit, CameraLimits, CameraOptions, MercatorZoom, Spring, TransformState, ViewProjection,
-    rubber_band, rubber_band_inv,
+    ApparentZoom, BearingLimit, CameraLimits, CameraOptions, Degrees, MercatorZoom, Radians, Spring, TransformState,
+    ViewProjection, rubber_band, rubber_band_inv,
 };
 use crate::geo::world_size;
 
@@ -96,19 +95,17 @@ impl BearingLatch {
         self.locked
     }
 
-    pub(crate) fn eval_at(self, limit: BearingLimit, apparent: ApparentZoom) -> Option<f64> {
-        match limit {
-            BearingLimit::Free => None,
-            BearingLimit::Locked { bearing } => Some(bearing),
-            BearingLimit::LockedBelow { min_zoom, bearing } => {
-                let threshold = ApparentZoom::from_limit(min_zoom);
-                (apparent < if self.locked { threshold + BEARING_LOCK_HYSTERESIS } else { threshold })
-                    .then_some(bearing)
-            }
+    pub(crate) fn eval_at(self, limit: BearingLimit, apparent: ApparentZoom) -> Option<Radians> {
+        if self.locked
+            && let BearingLimit::LockedBelow { min_zoom, .. } = limit
+        {
+            let threshold = ApparentZoom::from_limit(min_zoom) + BEARING_LOCK_HYSTERESIS;
+            return if apparent < threshold { limit.locked_bearing_rad() } else { None };
         }
+        limit.locked_bearing_rad_at(apparent)
     }
 
-    pub(crate) fn latch(&mut self, state: &TransformState, elastic_zoom: bool) -> Option<f64> {
+    pub(crate) fn latch(&mut self, state: &TransformState, elastic_zoom: bool) -> Option<Radians> {
         let mut apparent = state.view().apparent_zoom();
         if elastic_zoom {
             let projection = &state.view().params().projection;
@@ -133,13 +130,16 @@ impl BearingLatch {
 /// Maximum latitude (degrees) for elastic globe pole overscroll.
 pub(crate) const MAX_ELASTIC_GLOBE_LAT: f64 = 89.9;
 /// Maximum pitch (radians) for elastic overscroll (below the 89.25° horizon cap).
-pub(crate) const MAX_ELASTIC_PITCH: f64 = 88.0 * PI / 180.0;
+pub(crate) const MAX_ELASTIC_PITCH: Radians = Degrees::new(88.0).to_rad();
 
 pub(crate) const ZOOM_EPS: AxisTolerances = AxisTolerances { pos: 1e-3, vel: 1e-2, over: 1e-9, wall: 1e-3 };
-pub(crate) const ANGLE_EPS: AxisTolerances =
-    AxisTolerances { pos: 0.05 * PI / 180.0, vel: 0.5 * PI / 180.0, over: 1e-9, wall: 1e-3 };
-pub(crate) const BEARING_EPS: AxisTolerances =
-    AxisTolerances { pos: 0.05 * PI / 180.0, vel: 0.5 * PI / 180.0, over: 1e-6, wall: 1e-3 };
+pub(crate) const ANGLE_EPS: AxisTolerances = AxisTolerances {
+    pos: Degrees::new(0.05).to_rad().as_f64(),
+    vel: Degrees::new(0.5).to_rad().as_f64(),
+    over: 1e-9,
+    wall: 1e-3,
+};
+pub(crate) const BEARING_EPS: AxisTolerances = AxisTolerances { over: 1e-6, ..ANGLE_EPS };
 pub(crate) const FLAT_PAN_EPS: AxisTolerances = AxisTolerances { pos: 0.5, vel: 20.0, over: 1e-4, wall: 1.0 };
 
 fn globe_pan_eps(dpp: f64) -> AxisTolerances {
@@ -297,6 +297,75 @@ impl AxisDomain {
             spring,
             duration,
         })
+    }
+}
+
+/// Pitch and bearing use radians throughout the scalar spring solver.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AngleDomain(AxisDomain);
+
+impl AngleDomain {
+    fn new(
+        rest_min: Radians,
+        rest_max: Radians,
+        phys_min: Radians,
+        phys_max: Radians,
+        cap: Radians,
+        resistance: f64,
+        eps: AxisTolerances,
+    ) -> Self {
+        Self(AxisDomain::new(
+            rest_min.as_f64(),
+            rest_max.as_f64(),
+            phys_min.as_f64(),
+            phys_max.as_f64(),
+            cap.as_f64(),
+            resistance,
+            eps,
+        ))
+    }
+
+    pub(crate) fn rest_min(self) -> Radians {
+        Radians::new(self.0.rest_min)
+    }
+
+    pub(crate) fn rest_max(self) -> Radians {
+        Radians::new(self.0.rest_max)
+    }
+
+    pub(crate) fn clamp_resting(self, value: Radians) -> Radians {
+        Radians::new(self.0.clamp_resting(value.as_f64()))
+    }
+
+    pub(crate) fn clamp_elastic(self, value: Radians) -> Radians {
+        Radians::new(self.0.clamp_elastic(value.as_f64()))
+    }
+
+    pub(crate) fn is_overscrolled(self, value: Radians) -> bool {
+        self.0.is_overscrolled(value.as_f64())
+    }
+
+    pub(crate) fn step(self, current: Radians, delta: Radians) -> Radians {
+        Radians::new(self.0.step(current.as_f64(), delta.as_f64()))
+    }
+
+    pub(crate) fn spring_from_release(
+        self,
+        current: Radians,
+        velocity: Radians,
+        spring: Spring,
+    ) -> Option<AxisSpringPlan> {
+        self.0.spring_from_release(current.as_f64(), velocity.as_f64(), spring)
+    }
+
+    pub(crate) fn spring_from_wall_hit(
+        self,
+        raw: Radians,
+        current: Radians,
+        velocity: Radians,
+        spring: Spring,
+    ) -> Option<AxisSpringPlan> {
+        self.0.spring_from_wall_hit(raw.as_f64(), current.as_f64(), velocity.as_f64(), spring)
     }
 }
 
@@ -742,18 +811,22 @@ impl<'a> CameraDomain<'a> {
 
     /// A fit or free camera needs an angle to solve for its zoom. Apply the
     /// zoom-dependent ceiling once the center and scale are known.
-    pub(crate) fn trial_pitch(&self, pitch: f64) -> f64 {
-        mln_style::math::clamp_f64(pitch, self.limits.min_pitch_rad(), self.limits.max_pitch_rad())
+    pub(crate) fn trial_pitch(&self, pitch: Radians) -> Radians {
+        Radians::new(mln_style::math::clamp_f64(
+            pitch.as_f64(),
+            self.limits.min_pitch_rad().as_f64(),
+            self.limits.max_pitch_rad().as_f64(),
+        ))
     }
 
     #[must_use]
-    pub(crate) fn pitch(&self, apparent: ApparentZoom) -> AxisDomain {
+    pub(crate) fn pitch(&self, apparent: ApparentZoom) -> AngleDomain {
         let limits = self.limits;
         let cfg = limits.elasticity.pitch;
         let rest_max = limits.max_pitch_rad_at(apparent);
         let rest_min = limits.min_pitch_rad().min(rest_max);
-        let max_over = if cfg.is_enabled() { cfg.max_overscroll_rad() } else { 0.0 };
-        AxisDomain::new(
+        let max_over = if cfg.is_enabled() { cfg.max_overscroll_rad() } else { Radians::ZERO };
+        AngleDomain::new(
             rest_min,
             rest_max,
             (-MAX_ELASTIC_PITCH).min(rest_min),
@@ -765,16 +838,16 @@ impl<'a> CameraDomain<'a> {
     }
 
     #[must_use]
-    pub(crate) fn bearing_lock_axis(&self) -> AxisDomain {
+    pub(crate) fn bearing_lock_axis(&self) -> AngleDomain {
         let cfg = self.limits.elasticity.bearing;
-        let d = if cfg.is_enabled() { cfg.max_overscroll_rad() } else { 0.0 };
-        AxisDomain::new(0.0, 0.0, -d, d, d, cfg.resistance, BEARING_EPS)
+        let d = if cfg.is_enabled() { cfg.max_overscroll_rad() } else { Radians::ZERO };
+        AngleDomain::new(Radians::ZERO, Radians::ZERO, -d, d, d, cfg.resistance, BEARING_EPS)
     }
 
-    pub(crate) fn bearing(&self, apparent: ApparentZoom, latch: Option<BearingLatch>) -> Option<f64> {
+    pub(crate) fn bearing(&self, apparent: ApparentZoom, latch: Option<BearingLatch>) -> Option<Radians> {
         match latch {
             None => self.limits.bearing.locked_bearing_rad_at(apparent),
-            Some(l) if l.is_locked() => l.eval_at(self.limits.bearing, apparent).map(mln_style::math::deg2rad),
+            Some(l) if l.is_locked() => l.eval_at(self.limits.bearing, apparent),
             Some(_) => None,
         }
     }
@@ -794,13 +867,17 @@ impl<'a> CameraDomain<'a> {
             pose.focus = current.focus;
             pose.scale = current.scale;
         }
-        pose.fov = pose.fov.clamp(crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
+        pose.fov = pose
+            .fov
+            .clamp(Radians::new(crate::camera::MIN_FIELD_OF_VIEW), Radians::new(crate::camera::MAX_FIELD_OF_VIEW));
+        if !pose.center_altitude.is_finite() {
+            pose.center_altitude = current.center_altitude;
+        }
         for (field, fallback) in [
             (&mut pose.bearing, current.bearing),
             (&mut pose.pitch, current.pitch),
             (&mut pose.roll, current.roll),
             (&mut pose.fov, current.fov),
-            (&mut pose.center_altitude, current.center_altitude),
         ] {
             if !field.is_finite() {
                 *field = fallback;
@@ -817,12 +894,12 @@ impl<'a> CameraDomain<'a> {
             Regime::PhysicalOnly => pose.pitch.clamp(PITCH_MIN, PITCH_MAX),
             Regime::Elastic => pose.pitch,
         };
-        if (pitch - pose.pitch).abs() > 1e-12 {
+        if (pitch - pose.pitch).abs() > Radians::new(1e-12) {
             pose.pitch = pitch;
         }
         if regimes.bearing == Regime::Resting
             && let Some(locked) = self.bearing(apparent, latch)
-            && mln_style::math::wrap(pose.bearing - locked, -PI, PI).abs() > 1e-12
+            && (pose.bearing - locked).wrap_signed().abs() > Radians::new(1e-12)
         {
             pose.bearing = locked;
         }
@@ -918,8 +995,12 @@ impl PanSpace {
     fn for_pose(zoom: MercatorZoom, lat: f64, projection: &ViewProjection) -> Self {
         if projection.globe_transition() > 0.0 {
             let radius_px = VerticalPerspectiveProjection::globe_radius_at(projection.apparent_zoom(zoom, lat));
-            let lat_dpp = if !radius_px.is_finite() || radius_px <= 1e-6 { 0.0 } else { (180.0 / PI) / radius_px };
-            let lon_dpp = lat_dpp / mln_style::math::deg2rad(lat).cos().max(0.05);
+            let lat_dpp = if !radius_px.is_finite() || radius_px <= 1e-6 {
+                0.0
+            } else {
+                Radians::new(1.0).to_deg().as_f64() / radius_px
+            };
+            let lon_dpp = lat_dpp / Degrees::new(lat).to_rad().cos().max(0.05);
             Self::Globe { zoom, lat, lon_dpp, lat_dpp }
         } else {
             Self::Flat { scale: zoom.to_scale() }
@@ -1117,12 +1198,13 @@ mod tests {
 
     #[test]
     fn axis_domain_step_crosses_zero_smoothly_for_locked_bearing() {
-        let d = 15.0_f64.to_radians();
-        let axis = AxisDomain::new(0.0, 0.0, -d, d, d, 0.45, BEARING_EPS);
-        let pos = axis.step(0.0, 20.0_f64.to_radians());
-        assert!(pos > 0.0 && pos < d);
-        let neg = axis.step(pos, -40.0_f64.to_radians());
-        assert_abs_diff_eq!(neg, -rubber_band(20.0_f64.to_radians(), d, axis.resistance), epsilon = 1e-12);
+        let d = Degrees::new(15.0).to_rad();
+        let axis = AngleDomain::new(Radians::ZERO, Radians::ZERO, -d, d, d, 0.45, BEARING_EPS);
+        let delta = Degrees::new(20.0).to_rad();
+        let pos = axis.step(Radians::ZERO, delta);
+        assert!(pos > Radians::ZERO && pos < d);
+        let neg = axis.step(pos, -delta * 2.0);
+        assert_abs_diff_eq!(neg.as_f64(), -rubber_band(delta.as_f64(), d.as_f64(), 0.45), epsilon = 1e-12);
     }
 
     #[test]

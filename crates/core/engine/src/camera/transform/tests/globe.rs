@@ -10,7 +10,6 @@ use mln_style::MapProjection;
 use mln_style::constants::{EXTENT, LATITUDE_MAX};
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::Point;
-use mln_style::math::deg2rad;
 
 use super::*;
 use crate::camera::TileProjector;
@@ -214,7 +213,8 @@ fn off_globe_pixels_snap_to_the_horizon() {
     // is acos(1 / d) from the center.
     let camera = transform.state().view().globe_camera_position();
     let horizon = (1.0 / camera.length()).acos();
-    let angle = (deg2rad(corner.latitude()).cos() * deg2rad(corner.longitude()).cos()).acos();
+    let angle =
+        (Degrees::new(corner.latitude()).to_rad().cos() * Degrees::new(corner.longitude()).to_rad().cos()).acos();
     assert_abs_diff_eq!(horizon, angle, epsilon = 1e-6);
 }
 
@@ -227,11 +227,11 @@ fn poles_are_reachable_and_zoom_follows_latitude() {
     // Moving the center towards the pole lowers the zoom by log2(cos 80),
     // below the map's minimum zoom of 0, so the planet keeps its size on
     // screen.
-    assert_abs_diff_eq!(deg2rad(80.0).cos().log2(), transform.view().zoom(), epsilon = 1e-9);
+    assert_abs_diff_eq!(Degrees::new(80.0).to_rad().cos().log2(), transform.view().zoom(), epsilon = 1e-9);
     assert_abs_diff_eq!(radius_at_equator, transform.view().globe_radius(), epsilon = 1e-6);
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(3.0), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), ..Default::default() });
-    assert_abs_diff_eq!(3.0 - deg2rad(80.0).cos().log2(), transform.view().zoom(), epsilon = 1e-9);
+    assert_abs_diff_eq!(3.0 - Degrees::new(80.0).to_rad().cos().log2(), transform.view().zoom(), epsilon = 1e-9);
 
     // Past the Mercator range the center goes as far toward the pole as the
     // zoom it lands on allows, and the zoom follows the edge of the range:
@@ -289,7 +289,7 @@ fn min_zoom_follows_latitude() {
     assert_ulps_eq!(0.0, transform.state().domain().zoom(0.0, false).rest_min);
     assert_abs_diff_eq!(-1.0, transform.state().domain().zoom(60.0, false).rest_min, epsilon = 1e-12);
     assert_abs_diff_eq!(
-        deg2rad(80.0).cos().log2(),
+        Degrees::new(80.0).to_rad().cos().log2(),
         transform.state().domain().zoom(80.0, false).rest_min,
         epsilon = 1e-12
     );
@@ -325,7 +325,8 @@ fn camera_follows_the_globe_below_the_minimum_scale() {
     let position = transform.view().free_camera_options().position.unwrap();
     assert_abs_diff_eq!(0.75, position[0], epsilon = 1e-12);
     assert_abs_diff_eq!(
-        0.5 - (std::f64::consts::FRAC_PI_4 + deg2rad(80.0) / 2.0).tan().ln() / std::f64::consts::TAU,
+        0.5 - (std::f64::consts::FRAC_PI_4 + Degrees::new(80.0).to_rad().as_f64() / 2.0).tan().ln()
+            / std::f64::consts::TAU,
         position[1],
         epsilon = 1e-12
     );
@@ -636,13 +637,13 @@ fn globe_occludes_the_far_side_and_corrects_for_latitude() {
     assert!(!projector.project(&Point::new(f64::from(EXTENT), f64::from(EXTENT)), 0.0).occluded);
     assert!(projector.project(&Point::new(0.0, f64::from(EXTENT)), 0.0).occluded);
 
-    let cos40 = deg2rad(40.0).cos();
+    let cos40 = Degrees::new(40.0).to_rad().cos();
     assert_abs_diff_eq!(cos40, projector.map_aligned_scale(), epsilon = 1e-12);
     assert_abs_diff_eq!(1.0 / cos40, state.view().projection().pixel_scale(state.view()), epsilon = 1e-12);
     // Tile y of latitude 60 in tile 1/0/0.
     let tile_y = MERCATOR.world_from_lat_lng(&ll(60.0, 0.0)).y * 2.0 * f64::from(EXTENT);
     assert_abs_diff_eq!(
-        cos40 / deg2rad(60.0).cos(),
+        cos40 / Degrees::new(60.0).to_rad().cos(),
         projector.map_aligned_scale_at(&Point::new(100.0, tile_y)),
         epsilon = 1e-6
     );

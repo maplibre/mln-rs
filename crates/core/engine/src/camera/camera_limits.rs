@@ -7,17 +7,16 @@ use mln_style::constants::DEFAULT_MAX_ZOOM;
 use mln_style::error::Error;
 use mln_style::expression::CubicBezierInterpolator;
 use mln_style::geo::LatLngBounds;
-use mln_style::math::{deg2rad, rad2deg};
 
-use crate::camera::ApparentZoom;
 use crate::camera::constants::{MAX_ZOOM, MIN_ZOOM, PITCH_MAX, PITCH_MIN};
 use crate::camera::mode::{ConstrainMode, GlobePanMode};
 use crate::camera::spring::Spring;
+use crate::camera::{ApparentZoom, Degrees, Radians};
 
 /// The narrowest field of view a camera may take, in radians.
-pub const MIN_FIELD_OF_VIEW: f64 = 0.1 * std::f64::consts::PI / 180.0;
+pub const MIN_FIELD_OF_VIEW: f64 = Degrees::new(0.1).to_rad().as_f64();
 /// The widest field of view a camera may take, in radians.
-pub const MAX_FIELD_OF_VIEW: f64 = 150.0 * std::f64::consts::PI / 180.0;
+pub const MAX_FIELD_OF_VIEW: f64 = Degrees::new(150.0).to_rad().as_f64();
 
 /// The camera's pitch ceiling in degrees, fixed or interpolated along a
 /// cubic Bézier curve between two apparent zoom levels.
@@ -173,15 +172,15 @@ impl BearingLimit {
     /// Default bearing limit: free at high zoom, north-up below zoom `5.5`.
     pub const DEFAULT: Self = Self::LockedBelow { min_zoom: Self::DEFAULT_LOCKED_BELOW_ZOOM, bearing: 0.0 };
 
-    /// Normalizes a finite bearing in degrees into `(-180, 180]`, canonicalizing
+    /// Normalizes a finite bearing in degrees into `[-180, 180)`, canonicalizing
     /// `-0.0` to `0.0`.
     fn normalize_bearing(bearing: f64) -> f64 {
-        let wrapped = mln_style::math::wrap(bearing, -180.0, 180.0);
+        let wrapped = Degrees::new(bearing).wrap_signed().as_f64();
         if wrapped == 0.0 { 0.0 } else { wrapped }
     }
 
     /// Validates that zoom and bearing parameters are finite, normalizing the
-    /// bearing into `(-180, 180]`.
+    /// bearing into `[-180, 180)`.
     pub(crate) fn validated(self) -> Result<Self, Error> {
         match self {
             Self::Free => Ok(Self::Free),
@@ -216,8 +215,12 @@ impl BearingLimit {
     /// The locked bearing in clockwise radians at `apparent_zoom`, or `None`
     /// when bearing is free there.
     #[must_use]
-    pub(crate) fn locked_bearing_rad_at(self, apparent_zoom: ApparentZoom) -> Option<f64> {
-        self.locked_bearing_at(apparent_zoom.as_f64()).map(deg2rad)
+    pub(crate) fn locked_bearing_rad_at(self, apparent_zoom: ApparentZoom) -> Option<Radians> {
+        self.locked_bearing_at(apparent_zoom.as_f64()).map(Degrees::new).map(Radians::from_deg)
+    }
+
+    pub(crate) fn locked_bearing_rad(self) -> Option<Radians> {
+        self.locked_bearing().map(Degrees::new).map(Radians::from_deg)
     }
 
     /// Target bearing when locked, if this limit ever locks bearing.
@@ -315,8 +318,8 @@ impl AxisElasticity {
     /// `max_overscroll` converted from degrees to radians (for pitch and
     /// bearing).
     #[must_use]
-    pub(crate) fn max_overscroll_rad(self) -> f64 {
-        deg2rad(self.max_overscroll)
+    pub(crate) fn max_overscroll_rad(self) -> Radians {
+        Degrees::new(self.max_overscroll).to_rad()
     }
 
     pub(crate) fn validate(self) -> Result<(), Error> {
@@ -421,7 +424,7 @@ impl Default for CameraLimits {
             constrain_mode: ConstrainMode::default(),
             min_zoom: MIN_ZOOM,
             max_zoom: f64::from(DEFAULT_MAX_ZOOM),
-            min_pitch: rad2deg(PITCH_MIN),
+            min_pitch: PITCH_MIN.to_deg().as_f64(),
             max_pitch: PitchLimit::DEFAULT,
             bearing: BearingLimit::DEFAULT,
             globe_pan_mode: GlobePanMode::default(),
@@ -440,8 +443,8 @@ impl CameraLimits {
             constrain_mode: ConstrainMode::None,
             min_zoom: MIN_ZOOM,
             max_zoom: MAX_ZOOM,
-            min_pitch: rad2deg(PITCH_MIN),
-            max_pitch: PitchLimit::Fixed(rad2deg(PITCH_MAX)),
+            min_pitch: PITCH_MIN.to_deg().as_f64(),
+            max_pitch: PitchLimit::Fixed(PITCH_MAX.to_deg().as_f64()),
             bearing: BearingLimit::Free,
             globe_pan_mode: GlobePanMode::Turntable,
             elasticity: CameraElasticity::NONE,
@@ -465,19 +468,19 @@ impl CameraLimits {
     /// `min_pitch`).
     #[must_use]
     pub fn max_pitch_at(&self, apparent_zoom: f64) -> f64 {
-        self.max_pitch.at(apparent_zoom).max(self.min_pitch)
+        Degrees::new(self.max_pitch.at(apparent_zoom)).max(Degrees::new(self.min_pitch)).as_f64()
     }
 
-    pub(crate) fn min_pitch_rad(&self) -> f64 {
-        deg2rad(self.min_pitch)
+    pub(crate) fn min_pitch_rad(&self) -> Radians {
+        Degrees::new(self.min_pitch).to_rad()
     }
 
-    pub(crate) fn max_pitch_rad(&self) -> f64 {
-        deg2rad(self.max_pitch.max())
+    pub(crate) fn max_pitch_rad(&self) -> Radians {
+        Degrees::new(self.max_pitch.max()).to_rad()
     }
 
-    pub(crate) fn max_pitch_rad_at(&self, apparent_zoom: ApparentZoom) -> f64 {
-        deg2rad(self.max_pitch_at(apparent_zoom.as_f64()))
+    pub(crate) fn max_pitch_rad_at(&self, apparent_zoom: ApparentZoom) -> Radians {
+        Degrees::new(self.max_pitch_at(apparent_zoom.as_f64())).to_rad()
     }
 
     /// These limits with each zoom and pitch clamped to the range that any
@@ -501,7 +504,7 @@ impl CameraLimits {
         if self.min_pitch > self.max_pitch.max() {
             return Err(Error::invalid_argument("the minimum pitch must be at most the maximum pitch"));
         }
-        let clamp_pitch = |pitch: f64| pitch.clamp(rad2deg(PITCH_MIN), rad2deg(PITCH_MAX));
+        let clamp_pitch = |pitch: f64| Degrees::new(pitch).clamp(PITCH_MIN.to_deg(), PITCH_MAX.to_deg()).as_f64();
         Ok(CameraLimits {
             bounds: self.bounds.filter(|bounds| *bounds != LatLngBounds::infinite()),
             constrain_mode: self.constrain_mode,
@@ -658,10 +661,14 @@ mod tests {
         assert!(AxisElasticity { response: Duration::ZERO, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
         assert!(AxisElasticity { damping_ratio: 0.0, ..AxisElasticity::DEFAULT_ZOOM }.validate().is_err());
 
-        assert_abs_diff_eq!(AxisElasticity::DEFAULT_PITCH.max_overscroll_rad(), 12.0_f64.to_radians(), epsilon = 1e-12);
         assert_abs_diff_eq!(
-            AxisElasticity::DEFAULT_BEARING.max_overscroll_rad(),
-            15.0_f64.to_radians(),
+            AxisElasticity::DEFAULT_PITCH.max_overscroll_rad().as_f64(),
+            std::f64::consts::PI / 15.0,
+            epsilon = 1e-12
+        );
+        assert_abs_diff_eq!(
+            AxisElasticity::DEFAULT_BEARING.max_overscroll_rad().as_f64(),
+            std::f64::consts::PI / 12.0,
             epsilon = 1e-12
         );
     }

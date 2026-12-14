@@ -63,7 +63,7 @@ fn sun_position(light: &EvaluatedLight, state: &View, blend: f32) -> [f32; 4] {
             * DMat3::from_rotation_z(-state.bearing_rad())
             * DMat3::from_rotation_x(state.pitch())
             * DMat3::from_rotation_z(-state.roll())
-            * DMat3::from_rotation_z(state.north_orientation_angle());
+            * DMat3::from_rotation_z(state.north_orientation_angle().as_f64());
         sun = view_to_globe * sun;
     }
 

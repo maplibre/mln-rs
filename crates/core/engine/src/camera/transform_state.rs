@@ -22,7 +22,7 @@ use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjectio
 use crate::camera::view::{
     NorthOrientation, Pose, View, ViewParams, max_mercator_horizon_angle, scale_zoom, zoom_scale,
 };
-use crate::camera::{ApparentZoom, MercatorZoom};
+use crate::camera::{ApparentZoom, MercatorZoom, Radians};
 use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 
 fn center_world_box(world: &WorldMapping, bounds: Option<&LatLngBounds>) -> WorldBox {
@@ -544,24 +544,24 @@ impl TransformState {
     /// Sets the bearing clockwise from north, in radians.
     pub fn set_bearing_rad(&mut self, bearing: f64) {
         if bearing.is_finite() {
-            self.edit(|p| p.pose.bearing = bearing);
+            self.edit(|p| p.pose.bearing = Radians::new(bearing));
         }
     }
     #[cfg(test)]
-    pub(crate) fn set_fov(&mut self, fov: f64) {
+    pub(crate) fn set_fov(&mut self, fov: Radians) {
         if fov.is_finite() {
             self.edit(|p| p.pose.fov = fov);
         }
     }
     #[cfg(test)]
-    pub(crate) fn set_roll(&mut self, roll: f64) {
+    pub(crate) fn set_roll(&mut self, roll: Radians) {
         if roll.is_finite() {
             self.edit(|p| p.pose.roll = roll);
         }
     }
     pub fn set_pitch(&mut self, pitch: f64) {
         if pitch.is_finite() {
-            self.edit(|p| p.pose.pitch = pitch);
+            self.edit(|p| p.pose.pitch = Radians::new(pitch));
         }
     }
     pub fn set_camera_projection(&mut self, proj: CameraProjection) {
@@ -677,14 +677,17 @@ impl TransformState {
             return false;
         }
         let distance = view.camera_to_center_distance();
-        let across = view.pitch().sin() * distance;
-        let up = view.pitch().cos() * distance + lift / Self::height_meters_per_pixel(view);
+        let across = view.pose().pitch.sin() * distance;
+        let up = view.pose().pitch.cos() * distance + lift / Self::height_meters_per_pixel(view);
         let raised = across.hypot(up);
         if raised == 0.0 {
             return false;
         }
-        let pose =
-            Pose { scale: self.view.scale() * (distance / raised), pitch: across.atan2(up), ..view.params().pose };
+        let pose = Pose {
+            scale: self.view.scale() * (distance / raised),
+            pitch: Radians::new(across.atan2(up)),
+            ..view.params().pose
+        };
         let raised = self.resolve_pose(pose, CameraFields::ZOOM, AxisRegimes::RESTING, None);
         let already_raised = self.desired.is_some();
         let desired = self
@@ -738,10 +741,8 @@ impl TransformState {
         if (moved.zoom() - zoom).abs() > 1e-9
             || (landed.latitude() - center.latitude()).abs() > 1e-9
             || mln_style::math::wrap(landed.longitude() - center.longitude(), -180.0, 180.0).abs() > 1e-9
-            || (moved.pose.pitch - desired.pitch).abs() > 1e-9
-            || mln_style::math::wrap(moved.pose.bearing - desired.bearing, -std::f64::consts::PI, std::f64::consts::PI)
-                .abs()
-                > 1e-6
+            || (moved.pose.pitch - desired.pitch).abs() > Radians::new(1e-9)
+            || (moved.pose.bearing - desired.bearing).wrap_signed().abs() > Radians::new(1e-6)
         {
             return false;
         }

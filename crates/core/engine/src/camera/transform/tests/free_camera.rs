@@ -5,7 +5,6 @@ use std::f64::consts::PI;
 
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use glam::{DQuat, DVec3, EulerRot, dvec3};
-use mln_style::math::deg2rad;
 
 use super::*;
 use crate::camera::FreeCameraOptions;
@@ -75,7 +74,7 @@ fn a_free_camera_obeys_the_orientation_limits_at_its_landing_zoom() {
     transform.jump_to(&CameraOptions { zoom: Some(16.0), ..Default::default() });
     transform.set_free_camera_options(&FreeCameraOptions {
         position: Some(dvec3(0.5, 0.5, 0.05)),
-        orientation: Some(euler(deg2rad(-60.0), 0.0, deg2rad(30.0))),
+        orientation: Some(euler(Degrees::new(-60.0).to_rad().as_f64(), 0.0, Degrees::new(30.0).to_rad().as_f64())),
     });
     let camera = transform.view().camera();
     assert!(camera.zoom < 5.5);
@@ -95,13 +94,19 @@ fn an_orientation_sets_the_angles() {
     let position = transform.view().free_camera_options().position.unwrap();
     for (orientation, bearing, pitch, roll) in [
         (DQuat::IDENTITY, 0.0, 0.0, 0.0),
-        (DQuat::from_axis_angle(DVec3::X, deg2rad(-60.0)), 0.0, 60.0, 0.0),
-        (DQuat::from_axis_angle(DVec3::Z, deg2rad(56.0)), 56.0, 0.0, 0.0),
-        (euler(0.0, 0.0, deg2rad(-179.0)) * euler(deg2rad(-30.0), 0.0, 0.0), -179.0, 30.0, 0.0),
+        (DQuat::from_axis_angle(DVec3::X, Degrees::new(-60.0).to_rad().as_f64()), 0.0, 60.0, 0.0),
+        (DQuat::from_axis_angle(DVec3::Z, Degrees::new(56.0).to_rad().as_f64()), 56.0, 0.0, 0.0),
         (
-            DQuat::from_axis_angle(DVec3::Z, deg2rad(-33.0))
-                * DQuat::from_axis_angle(DVec3::X, deg2rad(-22.0))
-                * DQuat::from_axis_angle(DVec3::Z, deg2rad(11.0)),
+            euler(0.0, 0.0, Degrees::new(-179.0).to_rad().as_f64())
+                * euler(Degrees::new(-30.0).to_rad().as_f64(), 0.0, 0.0),
+            -179.0,
+            30.0,
+            0.0,
+        ),
+        (
+            DQuat::from_axis_angle(DVec3::Z, Degrees::new(-33.0).to_rad().as_f64())
+                * DQuat::from_axis_angle(DVec3::X, Degrees::new(-22.0).to_rad().as_f64())
+                * DQuat::from_axis_angle(DVec3::Z, Degrees::new(11.0).to_rad().as_f64()),
             -33.0,
             22.0,
             11.0,
@@ -109,18 +114,18 @@ fn an_orientation_sets_the_angles() {
     ] {
         transform.set_free_camera_options(&FreeCameraOptions { position: None, orientation: Some(orientation) });
         let view = transform.view();
-        assert_abs_diff_eq!(deg2rad(bearing), view.bearing_rad(), epsilon = 1e-12);
-        assert_abs_diff_eq!(deg2rad(pitch), view.pitch(), epsilon = 1e-12);
-        assert_abs_diff_eq!(deg2rad(roll), view.roll(), epsilon = 1e-12);
+        assert_abs_diff_eq!(Degrees::new(bearing).to_rad().as_f64(), view.bearing_rad(), epsilon = 1e-12);
+        assert_abs_diff_eq!(Degrees::new(pitch).to_rad().as_f64(), view.pitch(), epsilon = 1e-12);
+        assert_abs_diff_eq!(Degrees::new(roll).to_rad().as_f64(), view.roll(), epsilon = 1e-12);
         assert_abs_diff_eq!(position, view.free_camera_options().position.unwrap(), epsilon = 1e-9);
     }
 
     for pitch in [90.0, 135.0] {
         let position = dvec3(0.1, 0.1, 0.1);
-        let orientation = DQuat::from_axis_angle(DVec3::X, deg2rad(-pitch));
+        let orientation = DQuat::from_axis_angle(DVec3::X, Degrees::new(-pitch).to_rad().as_f64());
         transform
             .set_free_camera_options(&FreeCameraOptions { position: Some(position), orientation: Some(orientation) });
-        assert_abs_diff_eq!(deg2rad(pitch), transform.view().pitch(), epsilon = 1e-12);
+        assert_abs_diff_eq!(Degrees::new(pitch).to_rad().as_f64(), transform.view().pitch(), epsilon = 1e-12);
         assert_abs_diff_eq!(0.0, transform.view().bearing_rad(), epsilon = 1e-12);
         assert_abs_diff_eq!(position, transform.view().free_camera_options().position.unwrap(), epsilon = 1e-5);
     }
@@ -152,7 +157,7 @@ fn a_camera_off_the_map_is_pulled_back_to_its_edge() {
     transform.jump_to(&CameraOptions { zoom: Some(8.56), ..Default::default() });
     transform.set_free_camera_options(&FreeCameraOptions {
         position: Some(dvec3(-100.0, -10000.0, 1000.0)),
-        orientation: Some(euler(deg2rad(-45.0), 0.0, 0.0)),
+        orientation: Some(euler(Degrees::new(-45.0).to_rad().as_f64(), 0.0, 0.0)),
     });
 
     // The center is half the view, 50 px at zoom 2, from the world's edges.
@@ -160,7 +165,7 @@ fn a_camera_off_the_map_is_pulled_back_to_its_edge() {
     assert_ulps_eq!(206.0, view.x());
     assert_ulps_eq!(206.0, view.y());
     assert_ulps_eq!(0.0, view.bearing_rad());
-    assert_ulps_eq!(deg2rad(45.0), view.pitch());
+    assert_ulps_eq!(Degrees::new(45.0).to_rad().as_f64(), view.pitch());
     let options = view.free_camera_options();
     assert_abs_diff_eq!(dvec3(0.097_656_2, 0.304_816, 0.20716), options.position.unwrap(), epsilon = 1e-5);
     let (right, up, forward) = frame(options.orientation.unwrap());

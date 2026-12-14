@@ -5,7 +5,7 @@ use glam::{DQuat, DVec3};
 use mln_style::geo::LatLng;
 use mln_style::unitbezier::UnitBezier;
 
-use super::CameraDetents;
+use super::{CameraDetents, Degrees};
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
 /// Various options for describing the viewpoint of a map. All fields are
@@ -123,9 +123,9 @@ pub struct CameraVelocity {
     /// Zoom levels per second.
     pub(crate) zoom: f64,
     /// Degrees per second.
-    pub(crate) bearing: f64,
+    pub(crate) bearing: Degrees,
     /// Degrees per second.
-    pub(crate) pitch: f64,
+    pub(crate) pitch: Degrees,
 }
 
 /// How a camera command ended, once every field of it has: completed,

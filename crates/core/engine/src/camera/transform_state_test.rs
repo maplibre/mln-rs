@@ -8,8 +8,12 @@ use mln_style::size::Size;
 use super::{AxisRegimes, ProjectionLaw, TransformState};
 use crate::camera::constants::DEFAULT_FOV;
 use crate::camera::transform::CameraFields;
-use crate::camera::{Camera, CameraLimits, CameraProjection, LogicalExtent, MapView, ViewProjection, Viewport};
+use crate::camera::{
+    Camera, CameraLimits, CameraProjection, Degrees, LogicalExtent, MapView, Radians, ViewProjection, Viewport,
+};
 use crate::geo::world_size;
+
+const DEFAULT_FOV_DEGREES: f64 = Radians::new(DEFAULT_FOV).to_deg().as_f64();
 
 /// A 512 by 512 view at `pitch` degrees, looking north.
 fn pitched(pitch: f64) -> TransformState {
@@ -18,7 +22,7 @@ fn pitched(pitch: f64) -> TransformState {
             center: LatLng::new(0.0, -60.0).unwrap(),
             zoom: 5.0,
             pitch,
-            fov: mln_style::math::rad2deg(DEFAULT_FOV),
+            fov: DEFAULT_FOV_DEGREES,
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
@@ -78,7 +82,7 @@ fn padding_moves_the_map_s_end_with_the_sky_s_horizon() {
         state.set_padding(&EdgeInsets::new(top, 0.0, bottom, 0.0));
         let view = state.view();
         let center_row = 256.0 + (top - bottom) / 2.0;
-        let farthest = view.camera_to_center_distance() * mln_style::math::deg2rad(89.25 - 85.0).tan();
+        let farthest = view.camera_to_center_distance() * Degrees::new(89.25 - 85.0).to_rad().tan();
         let up = center_row - (256.0 - view.mercator_horizon());
         let end_row = center_row - mln_style::math::clamp_f64(up, 0.0, farthest);
         for min_elevation in [None, Some(0.0)] {
@@ -148,7 +152,7 @@ fn a_negative_pitch_draws_as_the_same_camera_upright(#[values(3.0, 12.0, 85.0)] 
 #[test]
 fn globe_and_mercator_latitude_to_y_agree() {
     for latitude in [-LATITUDE_MAX, -60.0, -1e-9, 0.0, 30.0, 80.0, LATITUDE_MAX] {
-        let phi = mln_style::math::deg2rad(latitude);
+        let phi = Degrees::new(latitude).to_rad();
         let globe = phi.tan().asinh();
         let f = phi.sin();
         let mercator = 0.5 * ((1.0 + f) / (1.0 - f)).ln();
@@ -211,8 +215,8 @@ fn numbers_out_of_range_do_not_panic() {
             s.commit_pose(pose, CameraFields::ZOOM, AxisRegimes::RESTING, None);
         }),
         ("bearing", |s, v| s.set_bearing_rad(v)),
-        ("field of view", |s, v| s.set_fov(v)),
-        ("roll", |s, v| s.set_roll(v)),
+        ("field of view", |s, v| s.set_fov(Radians::new(v))),
+        ("roll", |s, v| s.set_roll(Radians::new(v))),
         ("pitch", |s, v| s.set_pitch(v)),
         ("oblique x", |s, v| {
             s.set_camera_projection(CameraProjection::Oblique { height_offset: DVec2::new(v, -1.0) });
@@ -519,7 +523,7 @@ fn the_center_at_its_altitude_draws_at_the_center() {
                     zoom,
                     pitch: 60.0,
                     bearing: 45.0,
-                    fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                    fov: DEFAULT_FOV_DEGREES,
                     ..Camera::default()
                 },
                 extent: LogicalExtent::new(Size::new(512, 512), 1.0),
@@ -728,7 +732,7 @@ fn terrain_near_and_far_planes_reach_the_lowest_ground() {
                 zoom: case.zoom,
                 bearing: 20.0,
                 pitch: case.pitch,
-                fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                fov: DEFAULT_FOV_DEGREES,
                 ..Camera::default()
             },
             extent: LogicalExtent::new(case.size, 1.0),
@@ -767,7 +771,7 @@ fn a_flat_maps_far_plane_reaches_sea_level() {
                 zoom,
                 bearing: 20.0,
                 pitch,
-                fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                fov: DEFAULT_FOV_DEGREES,
                 ..Camera::default()
             },
             extent: LogicalExtent::new(size, 1.0),
@@ -803,7 +807,7 @@ fn a_registered_projections_far_plane_is_mercators_for_the_same_share_of_the_wor
                 center: LatLng::new(0.0, 0.0).unwrap(),
                 zoom,
                 pitch,
-                fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                fov: DEFAULT_FOV_DEGREES,
                 ..Camera::default()
             },
             extent: LogicalExtent::new(Size::new(512, 512), 1.0),
@@ -833,14 +837,14 @@ fn the_camera_to_sea_level_distance_follows_the_line_of_sight() {
     // The pixels per meter: the world's pixels over the circumference at
     // the latitude, on the WGS84 radius that heights scale on.
     let pixels_per_meter =
-        512.0 * 2f64.powf(zoom) / (2.0 * std::f64::consts::PI * 6_378_137.0 * mln_style::math::deg2rad(latitude).cos());
+        512.0 * 2f64.powf(zoom) / (2.0 * std::f64::consts::PI * 6_378_137.0 * Degrees::new(latitude).to_rad().cos());
     for (pitch, altitude) in [(60.0, 1200.0), (60.0, 0.0), (60.0, -400.0), (60.0, -30_000.0), (89.9, 1200.0)] {
         let mut state = pitched(pitch);
         state.set_lat_lng_zoom(&UnwrappedLatLng::new(latitude, 7.9).unwrap(), zoom);
         state.set_center_altitude(altitude);
         let view = state.view();
         let camera_to_center = view.camera_to_center_distance();
-        let limited_pitch = mln_style::math::deg2rad(f64::min(pitch, 89.25));
+        let limited_pitch = Degrees::new(f64::min(pitch, 89.25)).to_rad();
         let expected =
             f64::max(camera_to_center / 2.0, camera_to_center + altitude * pixels_per_meter / limited_pitch.cos());
         let distance = view.camera_to_sea_level_distance();
@@ -928,7 +932,7 @@ fn raised(projection: ViewProjection, zoom: f64, center_altitude: f64) -> Transf
             zoom,
             pitch: 60.0,
             bearing: 20.0,
-            fov: mln_style::math::rad2deg(DEFAULT_FOV),
+            fov: DEFAULT_FOV_DEGREES,
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
@@ -1072,14 +1076,14 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
     let mut state = pitched(70.0);
     state.set_limits(CameraLimits { max_pitch: crate::camera::PitchLimit::Fixed(180.0), ..*state.limits() }).unwrap();
     state.set_bearing_rad(-0.5);
-    state.set_roll(0.1);
+    state.set_roll(Radians::new(0.1));
     state.set_center_altitude(1000.0);
     state.set_terrain_min_elevation(Some(800.0));
     let view = state.view().clone();
     let meters_per_pixel = view.meters_per_pixel();
     let world_size = world_size(view.scale());
     let eye = view.eye_position();
-    let rise = mln_style::math::deg2rad(70.0).cos() * view.camera_to_center_distance() * meters_per_pixel;
+    let rise = Degrees::new(70.0).to_rad().cos() * view.camera_to_center_distance() * meters_per_pixel;
     assert_abs_diff_eq!(eye.z, 1000.0 + rise, epsilon = 1e-6);
     let middle = view.near_plane_points()[4];
     let to_middle = DVec3::new(
@@ -1089,7 +1093,7 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
     );
     let (near, far) = (view.near_z(), view.far_z());
     assert_abs_diff_eq!(to_middle.length(), 2.0 * near * far / (far + near), epsilon = 1e-6);
-    assert_abs_diff_eq!(to_middle.z / to_middle.length(), -mln_style::math::deg2rad(70.0).cos(), epsilon = 1e-9);
+    assert_abs_diff_eq!(to_middle.z / to_middle.length(), -Degrees::new(70.0).to_rad().cos(), epsilon = 1e-9);
 
     assert!(state.raise_eye(500.0));
     let raised = state.view();
@@ -1110,12 +1114,12 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
 fn an_eye_raised_level_with_the_center_looks_level() {
     let mut state = pitched(95.0);
     state.set_limits(CameraLimits { max_pitch: crate::camera::PitchLimit::Fixed(180.0), ..*state.limits() }).unwrap();
-    state.set_pitch(mln_style::math::deg2rad(95.0));
+    state.set_pitch(Degrees::new(95.0).to_rad().as_f64());
     let eye = state.view().eye_position();
     assert!(eye.z < 0.0, "{eye}");
     assert!(state.raise_eye(-eye.z));
-    assert_abs_diff_eq!(state.view().pitch(), mln_style::math::deg2rad(90.0), epsilon = 1e-12);
-    let zoom = 5.0 + (1.0 / mln_style::math::deg2rad(95.0).sin()).log2();
+    assert_abs_diff_eq!(state.view().pitch(), std::f64::consts::FRAC_PI_2, epsilon = 1e-12);
+    let zoom = 5.0 + (1.0 / Degrees::new(95.0).to_rad().sin()).log2();
     assert_abs_diff_eq!(state.view().zoom(), zoom, epsilon = 1e-12);
 }
 
@@ -1214,7 +1218,7 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
             zoom: 14.0,
             pitch,
             bearing,
-            fov: mln_style::math::rad2deg(DEFAULT_FOV),
+            fov: DEFAULT_FOV_DEGREES,
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
@@ -1248,11 +1252,12 @@ fn the_globe_eye_and_near_plane_are_the_cameras() {
     let view = state.view();
     let radius = view.globe_radius();
     let distance = view.camera_to_center_distance() / radius;
-    let pitch = mln_style::math::deg2rad(70.0);
+    let pitch = Degrees::new(70.0).to_rad();
     // Looking north, the eye is south of the center, on its meridian.
     let (south, up) = (pitch.sin() * distance, 1.0 + 1500.0 / GLOBE_RADIUS + pitch.cos() * distance);
     let center = view.center(mln_style::geo::WrapMode::Unwrapped);
-    let under = LatLng::new(center.latitude() - mln_style::math::rad2deg(south.atan2(up)), center.longitude()).unwrap();
+    let under =
+        LatLng::new(center.latitude() - Radians::new(south.atan2(up)).to_deg().as_f64(), center.longitude()).unwrap();
     let expected = MERCATOR.world_from_lat_lng(&under);
     let eye = view.eye_position();
     assert_abs_diff_eq!(eye.truncate(), DVec2::new(expected.x, expected.y), epsilon = 1e-12);
@@ -1481,7 +1486,7 @@ fn padding_far_up_the_map_keeps_the_far_plane() {
 fn far_plane_extends_for_negative_content_elevation_preserving_near_and_terrain_fog() {
     for pitch in [0.0, 60.0] {
         let state = MapView {
-            camera: Camera { zoom: 16.0, pitch, fov: mln_style::math::rad2deg(DEFAULT_FOV), ..Camera::default() },
+            camera: Camera { zoom: 16.0, pitch, fov: DEFAULT_FOV_DEGREES, ..Camera::default() },
             extent: LogicalExtent::new(Size::new(512, 512), 1.0),
             viewport: Viewport::default(),
             projection: ViewProjection::mercator(),

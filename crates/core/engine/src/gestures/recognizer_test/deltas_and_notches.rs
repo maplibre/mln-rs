@@ -388,7 +388,7 @@ fn twist(rig: &mut Rig, degrees: f64) {
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
     rig.down(2, PointerKind::Touch, 500.0, 300.0);
     for i in 1..=10 {
-        let angle = -(f64::from(i) / 10.0 * degrees).to_radians();
+        let angle = -Degrees::new(f64::from(i) / 10.0 * degrees).to_rad();
         let (dx, dy) = (angle.cos() * 100.0, angle.sin() * 100.0);
         rig.now += 16.0;
         rig.to(1, 400.0 - dx, 300.0 - dy);
@@ -921,7 +921,7 @@ fn mixed_anchor_pinch_without_pan_applies_focal_before_center() {
     let v0 = p2 - p1;
     let v1 = p2 - p1_next;
     let scale = v1.length() / v0.length();
-    let bearing = -(v0.x * v1.y - v0.y * v1.x).atan2(v0.dot(v1)).to_degrees();
+    let bearing = -Radians::new((v0.x * v1.y - v0.y * v1.x).atan2(v0.dot(v1))).to_deg().as_f64();
 
     // Expected: focal rotation runs before center zoom.
     let mut expected = Rig::with(&options);

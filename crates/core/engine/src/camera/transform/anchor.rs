@@ -207,7 +207,7 @@ impl Transform {
         let unit = anchor_reach_unit(view);
         let (wx, wy) = (frame.cos_p * u, v);
         let w_len = wx.hypot(wy);
-        let max_v = frame.d * (max_mercator_horizon_angle() - view.pitch().abs()).tan() * 0.95;
+        let max_v = frame.d * (max_mercator_horizon_angle() - view.pose().pitch.abs()).tan() * 0.95;
         let (r_exact, r_max) = if v > 0.0 {
             if max_v <= 0.0 {
                 return None;

@@ -267,32 +267,32 @@ fn pinch_holds_its_anchor_while_pitch_stretches_past_a_flat_map(#[values(100.0, 
     assert_abs_diff_eq!(held.longitude(), grabbed.longitude(), epsilon = 1e-6);
 }
 
-#[test]
-fn locked_bearing_rubber_bands_and_springs_back_to_lock() {
+#[rstest::rstest]
+#[case::north(BearingLimit::NORTH_UP, 0.0)]
+#[case::east_below_zoom(BearingLimit::LockedBelow { min_zoom: 5.5, bearing: 90.0 }, 90.0)]
+fn locked_bearing_rubber_bands_and_springs_back_to_lock(#[case] lock: BearingLimit, #[case] bearing: f64) {
     let mut transform = sized(512, 512);
-    limit(&mut transform, |limits| limits.bearing = BearingLimit::NORTH_UP).unwrap();
+    limit(&mut transform, |limits| limits.bearing = lock).unwrap();
     transform.jump_to(&CameraOptions { zoom: Some(4.0), bearing: Some(0.0), ..Default::default() });
     let start = start_clock(&mut transform);
 
-    // Twisting against north-up resists inside (0°, 15°).
     transform
         .apply_camera_delta(&CameraDelta { bearing: Some(25.0), phase: GesturePhase::Begin, ..Default::default() })
         .unwrap();
-    let twisted = bearing_degrees(&transform);
+    let twisted = bearing_degrees(&transform) - bearing;
     assert!(twisted > 3.0 && twisted < 15.0, "expected rubber-banded bearing, got {twisted}");
 
-    // Twisting back across zero enters negative overscroll smoothly.
+    // Twisting back across the lock enters negative overscroll smoothly.
     transform
         .apply_camera_delta(&CameraDelta { bearing: Some(-40.0), phase: GesturePhase::Update, ..Default::default() })
         .unwrap();
-    let reversed = bearing_degrees(&transform);
+    let reversed = bearing_degrees(&transform) - bearing;
     assert!(reversed < -2.0 && reversed > -15.0, "expected negative rubber-band, got {reversed}");
 
-    // Release springs cleanly back to 0°.
     transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
     assert!(transform.in_transition());
     run_to_end(&mut transform, start);
-    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), bearing, epsilon = 1e-5);
     assert!(!transform.in_transition());
 }
 
@@ -1354,7 +1354,7 @@ fn finished_pitch_spring_clamps_against_concurrent_zoom_glide_ceiling() {
     transform
         .apply_camera_delta(&CameraDelta { phase: GesturePhase::Begin, pitch: Some(5.0), ..Default::default() })
         .unwrap();
-    assert!(transform.view().pitch().to_degrees() > 60.0);
+    assert!(pitch_degrees(&transform) > 60.0);
 
     let mut momentum = CameraMomentum::default();
     momentum.zoom.glide = Some(MomentumGlide {
@@ -1372,7 +1372,7 @@ fn finished_pitch_spring_clamps_against_concurrent_zoom_glide_ceiling() {
     // suppress clamping against the lowered zoom ceiling.
     transform.update_transitions(Some(start + Duration::from_secs(5)));
     let legal_max = transform.state().limits().max_pitch_at(transform.view().apparent_zoom().as_f64());
-    let landed_pitch = transform.view().pitch().to_degrees();
+    let landed_pitch = pitch_degrees(&transform);
     assert!(
         landed_pitch <= legal_max + 1e-4,
         "pitch {landed_pitch} exceeded landed max pitch {legal_max} at zoom {}",

@@ -4,25 +4,26 @@
 
 use glam::{DMat4, DQuat, DVec3};
 
+use crate::camera::Radians;
 use crate::geo::world_size;
 
 /// The rotation of a camera with these angles, in radians: it turns `bearing`
 /// clockwise about the up axis, tilts `pitch` toward the horizon, then rolls.
-pub(crate) fn orientation_from_roll_pitch_bearing(roll: f64, pitch: f64, bearing: f64) -> DQuat {
-    DQuat::from_axis_angle(DVec3::Z, bearing)
-        * DQuat::from_axis_angle(DVec3::X, -pitch)
-        * DQuat::from_axis_angle(DVec3::Z, roll)
+pub(crate) fn orientation_from_roll_pitch_bearing(roll: Radians, pitch: Radians, bearing: Radians) -> DQuat {
+    DQuat::from_axis_angle(DVec3::Z, bearing.as_f64())
+        * DQuat::from_axis_angle(DVec3::X, -pitch.as_f64())
+        * DQuat::from_axis_angle(DVec3::Z, roll.as_f64())
 }
 
 /// The roll, pitch and bearing of a camera that looks along `forward` with
 /// `right` and `up` at its sides, in radians. A camera looking straight down
 /// has no roll: its bearing takes it.
-fn roll_pitch_bearing(forward: DVec3, right: DVec3, up: DVec3) -> (f64, f64, f64) {
+fn roll_pitch_bearing(forward: DVec3, right: DVec3, up: DVec3) -> (Radians, Radians, Radians) {
     let f01 = forward.truncate().length();
     let pitch = f01.atan2(-forward.z);
     let (bearing, roll) =
         if f01 > 1.0e-3 { (forward.x.atan2(-forward.y), -right.z.atan2(up.z)) } else { (right.y.atan2(right.x), 0.0) };
-    (roll, pitch, bearing)
+    (Radians::new(roll), Radians::new(pitch), Radians::new(bearing))
 }
 
 /// A camera's position, in Web Mercator units where the world is 1 wide
@@ -42,7 +43,7 @@ impl Default for CameraPose {
 
 impl CameraPose {
     /// A pose at `position` with the orientation of these angles, in radians.
-    pub(crate) fn from_angles(position: DVec3, roll: f64, pitch: f64, bearing: f64) -> Self {
+    pub(crate) fn from_angles(position: DVec3, roll: Radians, pitch: Radians, bearing: Radians) -> Self {
         CameraPose { position, orientation: orientation_from_roll_pitch_bearing(roll, pitch, bearing) }
     }
 
@@ -72,7 +73,7 @@ impl CameraPose {
     }
 
     /// The camera's orientation as `(roll, pitch, bearing)`, in radians.
-    pub(crate) fn orientation_angles(&self) -> (f64, f64, f64) {
+    pub(crate) fn orientation_angles(&self) -> (Radians, Radians, Radians) {
         roll_pitch_bearing(self.forward(), self.right(), self.up())
     }
 

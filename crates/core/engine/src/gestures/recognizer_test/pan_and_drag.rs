@@ -206,7 +206,7 @@ fn turning_near_north_settles_on_north() {
         rig.down(1, PointerKind::Touch, 300.0, 300.0);
         rig.down(2, PointerKind::Touch, 500.0, 300.0);
         for i in 1..=10 {
-            let angle = -(f64::from(i) / 10.0 * degrees).to_radians();
+            let angle = -Degrees::new(f64::from(i) / 10.0 * degrees).to_rad();
             let (dx, dy) = (angle.cos() * 100.0, angle.sin() * 100.0);
             rig.now += 16.0;
             rig.to(1, 400.0 - dx, 300.0 - dy);
@@ -590,15 +590,15 @@ fn a_drag_on_the_globe_changes_how_it_holds_without_a_jump() {
             let before = rig.input.camera.view().center(WrapMode::Unwrapped);
             let radius = 512.0 * rig.zoom().exp2()
                 / std::f64::consts::TAU
-                / before.latitude().to_radians().cos().max(85.051_129f64.to_radians().cos());
+                / Degrees::new(before.latitude()).to_rad().cos().max(Degrees::new(85.051_129).to_rad().cos());
             rig.to(1, at.x, at.y);
             let after = rig.input.camera.view().center(WrapMode::Unwrapped);
             if after == before {
                 continue;
             }
-            let (a, b) = (before.latitude().to_radians(), after.latitude().to_radians());
+            let (a, b) = (Degrees::new(before.latitude()).to_rad(), Degrees::new(after.latitude()).to_rad());
             let turn = (a.sin() * b.sin()
-                + a.cos() * b.cos() * (after.longitude() - before.longitude()).to_radians().cos())
+                + a.cos() * b.cos() * Degrees::new(after.longitude() - before.longitude()).to_rad().cos())
             .clamp(-1.0, 1.0)
             .acos();
             fastest = fastest.max(turn * radius / distance(*at, last));

@@ -1,7 +1,9 @@
 //! The camera's limits: its pitch, field of view and zoom.
 
-pub(crate) const PITCH_MIN: f64 = 0.0;
-pub(crate) const PITCH_MAX: f64 = std::f64::consts::PI;
+use super::Radians;
+
+pub(crate) const PITCH_MIN: Radians = Radians::ZERO;
+pub(crate) const PITCH_MAX: Radians = Radians::PI;
 /// This fov value is somewhat arbitrary. The altitude of the camera used
 /// to be defined as 1.5 screen heights above the ground, which was an
 /// arbitrary choice. This is the fov equivalent to that value calculated
