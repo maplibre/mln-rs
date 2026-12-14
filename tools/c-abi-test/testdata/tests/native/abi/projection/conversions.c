@@ -107,7 +107,10 @@ static void explicit_view_keeps_its_centers_world_copy(void) {
   mln_map_view shifted = snapshot.view;
   shifted.camera.center.latitude = 10.0;
   shifted.camera.center.longitude = 190.0;
-  const mln_screen_point mid = {.x = 128.0, .y = 128.0};
+  const mln_screen_point mid = {
+    .x = shifted.extent.width / 2.0,
+    .y = shifted.extent.height / 2.0,
+  };
   mln_lat_lng unwrapped = {0};
   MLN_TEST_OK(mln_map_lat_lngs_for_pixels(
     map, &shifted, &mid, 1, false, &unwrapped, NULL
