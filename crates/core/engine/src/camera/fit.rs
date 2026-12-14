@@ -122,8 +122,11 @@ fn camera_for_world_points(
         let samples: Vec<DVec4> = points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect();
         // A homogeneous pixel's w is its depth from the camera, in pixels at
         // the zoom, which scaling the map about its center moves linearly
-        // too. The view draws no ground past the far plane, and the far
-        // plane's depth in pixels at the zoom holds as the map scales.
+        // too. The view draws no ground past the far plane, whose depth in
+        // pixels at the zoom holds as the map scales, except where the
+        // camera comes within 100 m of sea level or terrain lies below it:
+        // there it grows with the zoom, so a fit that zooms out from there
+        // can leave a sample a little past it.
         let (far, deeper) = (view.far_z(), bulge[0].w.hypot(bulge[1].w));
         let reach = samples
             .iter()
