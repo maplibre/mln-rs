@@ -318,7 +318,7 @@ impl Keyframe {
 impl CameraFields {
     fn overlay(self, pose: &mut Pose, value: &Pose) {
         if self.contains(Self::CENTER) {
-            pose.focus = value.focus;
+            pose.center_point = value.center_point;
         }
         if self.contains(Self::ZOOM) {
             pose.scale = value.scale;

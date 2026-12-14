@@ -75,7 +75,7 @@ pub(crate) struct Pose {
     pub(crate) padding: EdgeInsets,
     /// World units from the middle of the world, retaining the unwrapped copy.
     /// Keeping the origin here preserves precision near the prime meridian.
-    pub(crate) focus: Point<f64>,
+    pub(crate) center_point: Point<f64>,
     /// The center's altitude, in meters. It holds through changes of the
     /// zoom and the center; the matrices derive its pixels.
     pub(crate) center_altitude: f64,
@@ -94,7 +94,7 @@ pub(crate) struct Pose {
 
 impl Pose {
     pub(crate) fn center(&self, world: &WorldMapping) -> LatLng {
-        world.unproject_from_center(&self.focus, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped)
+        world.unproject_from_center(&self.center_point, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped)
     }
 
     pub(crate) fn apparent_zoom(&self, projection: &ViewProjection) -> ApparentZoom {
@@ -141,7 +141,7 @@ impl ViewParams {
             projection: ViewProjection::mercator(),
             pose: Pose {
                 padding: EdgeInsets::default(),
-                focus: Point::new(0.0, 0.0),
+                center_point: Point::new(0.0, 0.0),
                 center_altitude: 0.0,
                 scale: 1.0,
                 bearing: 0.0,
@@ -447,7 +447,7 @@ impl View {
     /// the camera is in; a world that doesn't wrap has no copies.
     #[must_use]
     pub fn center(&self, wrap_mode: WrapMode) -> LatLng {
-        self.world().unproject_from_center(&self.params().pose.focus, 1.0 / TILE_SIZE_D, wrap_mode)
+        self.world().unproject_from_center(&self.params().pose.center_point, 1.0 / TILE_SIZE_D, wrap_mode)
     }
 
     /// Zoom in the units used for motion.
@@ -614,14 +614,14 @@ impl View {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn x(&self) -> f64 {
-        -self.params().pose.focus.x * world_size(self.scale())
+        -self.params().pose.center_point.x * world_size(self.scale())
     }
 
     /// The map's offset from the world's center along y.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn y(&self) -> f64 {
-        -self.params().pose.focus.y * world_size(self.scale())
+        -self.params().pose.center_point.y * world_size(self.scale())
     }
 
     /// How lng/lat maps to the world square: Mercator, or the registered
@@ -633,7 +633,7 @@ impl View {
 
     /// The center's place in the world square.
     pub(crate) fn center_world(&self) -> Point<f64> {
-        Point::new(0.5 + self.params().pose.focus.x, 0.5 + self.params().pose.focus.y)
+        Point::new(0.5 + self.params().pose.center_point.x, 0.5 + self.params().pose.center_point.y)
     }
 
     /// The center's longitude, unwrapped, which tiles follow into another
@@ -764,9 +764,9 @@ impl View {
             return CameraPose::default();
         }
         let world_size = world_size(self.scale());
-        let focus = self.params().pose.focus;
+        let point = self.params().pose.center_point;
         let center =
-            DVec3::new((0.5 + focus.x) * world_size, (0.5 + focus.y) * world_size, self.center_altitude_pixels());
+            DVec3::new((0.5 + point.x) * world_size, (0.5 + point.y) * world_size, self.center_altitude_pixels());
         // Orient the camera, then move it back from the center along its line
         // of sight.
         let mut camera =
@@ -1124,9 +1124,9 @@ impl View {
         // so that rasters at right angles draw crisp.
         if aligned {
             let world_size = world_size(self.scale());
-            let focus = params.pose.focus;
-            let dx = -(0.5 + focus.x) * world_size;
-            let dy = -(0.5 + focus.y) * world_size;
+            let point = params.pose.center_point;
+            let dx = -(0.5 + point.x) * world_size;
+            let dy = -(0.5 + point.y) * world_size;
 
             let x_shift = f64::from(params.size.width % 2) / 2.0;
             let y_shift = f64::from(params.size.height % 2) / 2.0;
@@ -1184,9 +1184,9 @@ impl View {
     /// The center of the map in the units that `coord` takes: world pixels
     /// over the tile size, at the scale.
     fn center_coordinate(&self) -> DVec3 {
-        let focus = self.params().pose.focus;
+        let point = self.params().pose.center_point;
         let scale = self.scale();
-        DVec3::new((0.5 + focus.x) * scale, (0.5 + focus.y) * scale, 0.0)
+        DVec3::new((0.5 + point.x) * scale, (0.5 + point.y) * scale, 0.0)
     }
 
     /// The matrix from world space in tiles to screen pixels, y down.

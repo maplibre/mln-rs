@@ -456,8 +456,8 @@ impl MapView {
         let projection = self.projection.clone();
         let world = projection.world();
         let scale = MercatorZoom::from_public(camera.zoom).to_scale();
-        let focus = world.project_from_center(&camera.center, 1.0 / mln_style::constants::TILE_SIZE_D);
-        if !(focus.x.is_finite() && focus.y.is_finite()) {
+        let center_point = world.project_from_center(&camera.center, 1.0 / mln_style::constants::TILE_SIZE_D);
+        if !(center_point.x.is_finite() && center_point.y.is_finite()) {
             return Err(Error::invalid_argument(format!(
                 "the projection \"{}\" has no place for the view's center",
                 world.name()
@@ -472,7 +472,7 @@ impl MapView {
             projection,
             pose: crate::camera::view::Pose {
                 padding: camera.padding,
-                focus,
+                center_point,
                 center_altitude: camera.center_altitude,
                 scale,
                 bearing: mln_style::math::deg2rad(camera.bearing),
