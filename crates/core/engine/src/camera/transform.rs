@@ -759,9 +759,6 @@ impl Transform {
     pub(crate) fn lat_lng_to_screen_coordinate(&self, lat_lng: &LatLng) -> ScreenCoordinate {
         self.view().lat_lng_to_screen_coordinate(lat_lng)
     }
-    pub(crate) fn world_to_screen_coordinate(&self, world: &Point<f64>) -> ScreenCoordinate {
-        self.view().world_to_pixel(world)
-    }
     pub(crate) fn screen_coordinate_to_lat_lng(
         &self,
         point: &ScreenCoordinate,

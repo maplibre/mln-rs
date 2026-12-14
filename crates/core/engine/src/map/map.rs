@@ -1543,30 +1543,32 @@ impl Map {
         options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
         self.camera_fitting(options, |transform, max_zoom| {
-            fit::camera_for_lat_lng_bounds(bounds, transform, &options.margin, max_zoom)
+            fit::camera_for_lat_lng_bounds(bounds, transform, &options.margin, options.center, max_zoom)
         })
     }
 
     /// The camera that fits every point of `lat_lngs` inside the visible
-    /// area less `options.margin`, their middle at the focal point, as
-    /// [`CameraFitOptions`] describes. The camera has every field that
-    /// decides what it shows: center, zoom, focus, bearing and pitch. Fails
-    /// with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
+    /// area less `options.margin`, with `options.center`, or else the middle
+    /// of where they draw, at the focal point, as [`CameraFitOptions`]
+    /// describes. On the globe, it fits the corners of their bounds and the
+    /// middles of its edges. The camera has every field that decides what it
+    /// shows: center, zoom, focus, bearing and pitch. Fails with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
     /// focus that isn't valid, a margin that leaves no room around the focal
-    /// point, and a center that has no `LatLng`.
+    /// point, and a middle that has no `LatLng`.
     ///
     /// On the flat map the points stand at sea level, and the center keeps
     /// its altitude. Over terrain, where the center will stand isn't known
     /// until the ground there draws, so the points fit as if they stood as
-    /// high as the center: the camera shows them inside the insets at that
+    /// high as the center: the camera shows them inside the frame at that
     /// height, whatever altitude it comes to. Points on higher ground can
-    /// show past the insets, and those on lower ground inside them.
+    /// show past the frame, and those on lower ground inside it.
     pub fn camera_for_lat_lngs(&self, lat_lngs: &[LatLng], options: &CameraFitOptions) -> Result<CameraOptions, Error> {
         if lat_lngs.is_empty() {
             return Ok(CameraOptions::default());
         }
         self.camera_fitting(options, |transform, max_zoom| {
-            fit::camera_for_lat_lngs(lat_lngs, transform, &options.margin, max_zoom)
+            fit::camera_for_lat_lngs(lat_lngs, transform, &options.margin, options.center, max_zoom)
         })
     }
 
@@ -1612,7 +1614,7 @@ impl Map {
         // orientation and refitting if the curve hasn't converged.
         let mut converged = false;
         let mut lowest = max_zoom;
-        for _ in 0..6 {
+        for _ in 0..16 {
             let fitted_zoom = fitted.zoom.unwrap_or_else(|| state.view().zoom());
             lowest = lowest.min(fitted_zoom);
             let center = fitted.center.unwrap_or_else(|| state.view().center(WrapMode::Unwrapped));

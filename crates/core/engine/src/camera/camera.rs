@@ -56,16 +56,27 @@ pub struct CameraOptions {
 /// How a camera fits an area in the map's view.
 ///
 /// The fit's frame is the visible area, the view less the viewport's
-/// padding, less `margin`. The area's middle draws at the focal point, the
-/// fitted camera's `focus` of the way across the visible area, and the
-/// frame's edge nearer the focal point limits the area's extent on each axis,
-/// so an area fitted off the frame's middle draws smaller.
+/// padding, less `margin`. The focal point, where the fitted camera's center
+/// draws, is the fitted camera's `focus` of the way across the visible area.
+/// Without `center`, the middle of the area as it draws goes at the focal
+/// point, and the frame's edge nearer the focal point limits the area's
+/// extent on each axis, so an area fitted off the frame's middle draws
+/// smaller. With `center`, that location goes at the focal point, and the
+/// area may reach any edge of the frame.
+///
+/// The fitted zoom is the highest that keeps the area inside the frame, no
+/// higher than `max_zoom`, within the map's zoom limits: an area that needs a
+/// lower zoom than the limits allow gets the lowest they do.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraFitOptions {
     /// The space to leave between the area and each edge of the visible area.
     pub margin: EdgeInsets,
     /// The fitted camera's focus. `None` keeps the map's.
     pub focus: Option<Focus>,
+    /// The fitted camera's center, which the area fits around, as a
+    /// navigation camera follows its location with the route ahead in view.
+    /// `None` centers the area.
+    pub center: Option<LatLng>,
     /// The rotation from north, in degrees clockwise. In a registered
     /// projection, the rotation is from the projection's y axis, which
     /// needn't point north. `None` keeps the map's.

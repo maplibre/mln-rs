@@ -1266,10 +1266,18 @@ impl View {
         if self.params().size.is_empty() {
             return ScreenCoordinate::new(0.0, 0.0);
         }
-        let world_size = world_size(self.scale());
-        let p = self.matrices().coord
-            * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
+        let p = self.world_to_homogeneous_pixel(world, 0.0);
         ScreenCoordinate::new(p.x / p.w, p.y / p.w)
+    }
+
+    /// The pixel, measured from the top left, of a place in the world square
+    /// `height` meters above sea level on the flat map, in homogeneous
+    /// coordinates: before the divide by w, which is negative behind the
+    /// camera. Zero while the size is empty.
+    pub(crate) fn world_to_homogeneous_pixel(&self, world: &Point<f64>, height: f64) -> DVec4 {
+        let world_size = world_size(self.scale());
+        self.matrices().coord
+            * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, height, 1.0)
     }
 
     /// Whether a place in the world square, at sea level on the flat map, is
@@ -1279,9 +1287,7 @@ impl View {
         if self.params().size.is_empty() {
             return false;
         }
-        let world_size = world_size(self.scale());
-        let p = self.matrices().coord
-            * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
+        let p = self.world_to_homogeneous_pixel(world, 0.0);
         let (width, height) = (f64::from(self.params().size.width), f64::from(self.params().size.height));
         p.w > 0.0 && (0.0..=width).contains(&(p.x / p.w)) && (0.0..=height).contains(&(p.y / p.w))
     }

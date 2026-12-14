@@ -42,78 +42,220 @@ fn set_padding(map: &mut Map, padding: EdgeInsets) {
     map.set_viewport_options(&ViewportOptions { padding: Some(padding), ..ViewportOptions::default() });
 }
 
-/// Asserts that `map`, moved to `camera`, draws the middle of `bounds` at
-/// its focal point and the rest inside the visible area less `margin`,
-/// reaching the frame's edge nearer the focal point on one axis.
-fn assert_framed(map: &mut Map, camera: &CameraOptions, bounds: &LatLngBounds, margin: &EdgeInsets) {
-    map.jump_to(camera);
+const MERCATOR: &str = "mercator";
+const GLOBE: &str = "vertical-perspective";
+
+/// A map in `projection` whose camera may tilt to 60° and turn freely, with
+/// a bottom sheet's padding.
+fn map_in(run_loop: &Queue<()>, projection: &str) -> Map {
+    let mut map = map(run_loop);
+    map.set_camera_settings(&CameraSettingsOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
+    map.load_style_json(&format!(
+        r#"{{"version":8,"projection":{{"type":"{projection}"}},"sources":{{}},"layers":[]}}"#
+    ));
+    map.process_events();
+    set_padding(&mut map, insets(0.0, 0.0, 200.0, 0.0));
+    map
+}
+
+/// The corners of `bounds` and the middles of its edges. On the flat map
+/// its edges draw straight, inside the box of its corners; on the globe, a
+/// fit keeps these inside its frame.
+fn outline(bounds: &LatLngBounds) -> [LatLng; 8] {
+    let (middle_latitude, middle_longitude) =
+        (f64::midpoint(bounds.south(), bounds.north()), f64::midpoint(bounds.west(), bounds.east()));
+    [
+        bounds.northwest(),
+        bounds.northeast(),
+        bounds.southeast(),
+        bounds.southwest(),
+        ll(bounds.north(), middle_longitude),
+        ll(bounds.south(), middle_longitude),
+        ll(middle_latitude, bounds.west()),
+        ll(middle_latitude, bounds.east()),
+    ]
+}
+
+/// Where `map` draws its center: its camera's focus of the way across the
+/// visible area.
+fn focal_point(map: &Map) -> ScreenCoordinate {
     let view = map.snapshot().view;
     let (padding, focus) = (view.viewport.padding, view.camera.focus);
-    let focal = ScreenCoordinate::new(
+    ScreenCoordinate::new(
         padding.left + focus.x * (512.0 - padding.left - padding.right),
         padding.top + focus.y * (512.0 - padding.top - padding.bottom),
-    );
-    let corners = [bounds.northwest(), bounds.northeast(), bounds.southeast(), bounds.southwest()];
-    let pixels = corners.map(|corner| map.pixel_for_lat_lng(&corner));
-    let (xs, ys) = (pixels.map(|pixel| pixel.x), pixels.map(|pixel| pixel.y));
-    let (left, right) = (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(0.0, f64::max));
-    let (top, bottom) = (ys.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(0.0, f64::max));
-    assert_abs_diff_eq!(f64::midpoint(left, right), focal.x, epsilon = 1e-6);
-    assert_abs_diff_eq!(f64::midpoint(top, bottom), focal.y, epsilon = 1e-6);
-    let room_x = f64::min(focal.x - padding.left - margin.left, 512.0 - padding.right - margin.right - focal.x);
-    let room_y = f64::min(focal.y - padding.top - margin.top, 512.0 - padding.bottom - margin.bottom - focal.y);
-    let (half_x, half_y) = ((right - left) / 2.0, (bottom - top) / 2.0);
-    assert!(half_x <= room_x + 1e-6 && half_y <= room_y + 1e-6, "{pixels:?} outside {room_x}, {room_y}");
-    assert!((half_x - room_x).abs() < 1e-6 || (half_y - room_y).abs() < 1e-6, "{pixels:?} touch no edge");
+    )
+}
+
+/// The middle of the box around `pixels`.
+fn middle(pixels: &[ScreenCoordinate]) -> ScreenCoordinate {
+    let (xs, ys) = (pixels.iter().map(|pixel| pixel.x), pixels.iter().map(|pixel| pixel.y));
+    let (left, right) = (xs.clone().fold(f64::INFINITY, f64::min), xs.fold(f64::NEG_INFINITY, f64::max));
+    let (top, bottom) = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
+    ScreenCoordinate::new(f64::midpoint(left, right), f64::midpoint(top, bottom))
+}
+
+/// Asserts that `map`, moved to `camera`, draws every place of `area` inside
+/// the visible area less `margin`, and that zoomed in any further it doesn't.
+/// Returns where it draws them at `camera`.
+fn assert_fills_the_frame(
+    map: &mut Map,
+    camera: &CameraOptions,
+    area: &[LatLng],
+    margin: &EdgeInsets,
+) -> Vec<ScreenCoordinate> {
+    let padding = map.snapshot().view.viewport.padding;
+    let (left, top) = (padding.left + margin.left, padding.top + margin.top);
+    let (right, bottom) = (512.0 - padding.right - margin.right, 512.0 - padding.bottom - margin.bottom);
+    let outside = |pixel: &ScreenCoordinate| {
+        [left - pixel.x, pixel.x - right, top - pixel.y, pixel.y - bottom].into_iter().fold(f64::NEG_INFINITY, f64::max)
+    };
+    map.jump_to(&CameraOptions { zoom: camera.zoom.map(|zoom| zoom + 1e-4), ..*camera });
+    let closer: Vec<_> = area.iter().map(|place| map.pixel_for_lat_lng(place)).collect();
+    assert!(closer.iter().any(|pixel| outside(pixel) > 1e-6), "{closer:?} inside {left}, {top}, {right}, {bottom}");
+    map.jump_to(camera);
+    let pixels: Vec<_> = area.iter().map(|place| map.pixel_for_lat_lng(place)).collect();
+    assert!(pixels.iter().all(|pixel| outside(pixel) <= 1e-6), "{pixels:?} outside {left}, {top}, {right}, {bottom}");
+    pixels
+}
+
+/// Asserts that `map`, moved to `camera`, fills the visible area less
+/// `margin` with `bounds` ([`assert_fills_the_frame`]), its middle at the
+/// focal point.
+fn assert_framed(map: &mut Map, camera: &CameraOptions, bounds: &LatLngBounds, margin: &EdgeInsets) {
+    let pixels = assert_fills_the_frame(map, camera, &outline(bounds), margin);
+    let (middle, focal) = (middle(&pixels), focal_point(map));
+    assert_abs_diff_eq!(middle.x, focal.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(middle.y, focal.y, epsilon = 1e-6);
 }
 
 /// The fitted camera has the focus of the options, or else the map's, and
 /// the area's middle draws at its focal point, in the visible area left by
 /// a bottom sheet's padding and the margin, off the frame's middle when the
-/// focus or the margin is.
+/// focus or the margin is, on the flat map, tilted and turned, and on the
+/// globe.
 #[rstest]
-#[case::the_map_s_focus(Focus::default(), None, insets(20.0, 20.0, 20.0, 20.0))]
-#[case::an_uneven_margin(Focus::default(), None, insets(0.0, 80.0, 30.0, 10.0))]
-#[case::the_map_s_focus_off_center(Focus::new(0.25, 0.5), None, insets(20.0, 20.0, 20.0, 20.0))]
-#[case::the_options_focus(Focus::default(), Some(Focus::new(0.5, 0.75)), insets(10.0, 0.0, 0.0, 0.0))]
+#[case::the_map_s_focus(MERCATOR, Focus::default(), None, insets(20.0, 20.0, 20.0, 20.0), 0.0, 0.0)]
+#[case::an_uneven_margin(MERCATOR, Focus::default(), None, insets(0.0, 80.0, 30.0, 10.0), 0.0, 0.0)]
+#[case::the_map_s_focus_off_center(MERCATOR, Focus::new(0.25, 0.5), None, insets(20.0, 20.0, 20.0, 20.0), 0.0, 0.0)]
+#[case::the_options_focus(
+    MERCATOR,
+    Focus::default(),
+    Some(Focus::new(0.5, 0.75)),
+    insets(10.0, 0.0, 0.0, 0.0),
+    0.0,
+    0.0
+)]
+#[case::tilted_and_turned(
+    MERCATOR,
+    Focus::default(),
+    Some(Focus::new(0.4, 0.7)),
+    insets(0.0, 30.0, 10.0, 0.0),
+    30.0,
+    50.0
+)]
+#[case::on_the_globe(GLOBE, Focus::default(), Some(Focus::new(0.4, 0.7)), insets(0.0, 30.0, 10.0, 0.0), 30.0, 0.0)]
+#[case::tilted_on_the_globe(
+    GLOBE,
+    Focus::default(),
+    Some(Focus::new(0.5, 0.6)),
+    insets(20.0, 20.0, 20.0, 20.0),
+    -20.0,
+    40.0
+)]
 fn a_fit_puts_the_area_s_middle_at_the_focal_point_inside_the_visible_area_and_margin(
+    #[case] projection: &str,
     #[case] map_focus: Focus,
     #[case] focus: Option<Focus>,
     #[case] margin: EdgeInsets,
+    #[case] bearing: f64,
+    #[case] pitch: f64,
 ) {
     let run_loop = Queue::<()>::new();
-    let mut map = map(&run_loop);
-    set_padding(&mut map, insets(0.0, 0.0, 200.0, 0.0));
+    let mut map = map_in(&run_loop, projection);
     map.jump_to(&CameraOptions { focus: Some(map_focus), ..Default::default() });
 
-    let camera = map.camera_for_lat_lng_bounds(&route(), &CameraFitOptions { margin, focus, ..Default::default() });
-    let camera = camera.unwrap();
+    let options = CameraFitOptions { margin, focus, bearing: Some(bearing), pitch: Some(pitch), ..Default::default() };
+    let camera = map.camera_for_lat_lng_bounds(&route(), &options).unwrap();
     assert_eq!(camera.focus, Some(focus.unwrap_or(map_focus)));
+    assert_abs_diff_eq!(camera.bearing.unwrap(), bearing, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.pitch.unwrap(), pitch, epsilon = 1e-9);
     assert_framed(&mut map, &camera, &route(), &margin);
 }
 
+/// A fit with a center, as a navigation camera follows its location with
+/// the route ahead in view, draws that location at the focal point and the
+/// area around it inside the visible area less the margin, at the highest
+/// zoom that keeps it there, on the flat map, tilted and turned, and on the
+/// globe.
+#[rstest]
+#[case::flat(MERCATOR, Focus::default(), EdgeInsets::default(), 0.0, 0.0)]
+#[case::low_in_the_margin(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 0.0, 0.0)]
+#[case::following(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 50.0)]
+#[case::on_the_globe(GLOBE, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 0.0)]
+#[case::following_on_the_globe(GLOBE, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), -20.0, 40.0)]
+fn a_fit_with_a_center_draws_it_at_the_focal_point_with_the_area_inside(
+    #[case] projection: &str,
+    #[case] focus: Focus,
+    #[case] margin: EdgeInsets,
+    #[case] bearing: f64,
+    #[case] pitch: f64,
+) {
+    let run_loop = Queue::<()>::new();
+    let mut map = map_in(&run_loop, projection);
+    let center = ll(35.5, -124.0);
+    let fit = CameraFitOptions {
+        margin,
+        focus: Some(focus),
+        center: Some(center),
+        bearing: Some(bearing),
+        pitch: Some(pitch),
+        ..Default::default()
+    };
+
+    map.fit_camera(&CameraFitArea::Bounds(route()), &CameraFitUpdate { fit, ..CameraFitUpdate::default() }).unwrap();
+    let camera = map.snapshot().view.camera;
+    assert_eq!(camera.focus, focus);
+    assert_abs_diff_eq!(camera.center.latitude(), center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.center.longitude(), center.longitude(), epsilon = 1e-9);
+    let (drawn, focal) = (map.pixel_for_lat_lng(&center), focal_point(&map));
+    assert_abs_diff_eq!(drawn.x, focal.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(drawn.y, focal.y, epsilon = 1e-6);
+    let fitted = CameraOptions::from(camera);
+    assert_fills_the_frame(&mut map, &fitted, &outline(&route()), &margin);
+}
+
 /// An empty area, a focus that isn't valid, and a margin that leaves the
-/// focal point no room in the visible area fit no camera, and a fit of them
-/// leaves the camera where it is.
+/// focal point no room in the visible area fit no camera, with a center or
+/// without, and a fit of them leaves the camera where it is.
 #[test]
 fn a_fit_of_no_area_or_into_no_room_fails() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     set_padding(&mut map, insets(0.0, 256.0, 0.0, 0.0));
     let crowded = CameraFitOptions { margin: insets(0.0, 0.0, 0.0, 256.0), ..CameraFitOptions::default() };
+    let crowded_around = CameraFitOptions { center: Some(ll(37.0, -120.0)), ..crowded };
     let on_the_edge = CameraFitOptions { focus: Some(Focus::new(0.0, 0.5)), ..CameraFitOptions::default() };
     let past_the_margin = CameraFitOptions {
         focus: Some(Focus::new(0.1, 0.5)),
         margin: insets(0.0, 30.0, 0.0, 0.0),
         ..CameraFitOptions::default()
     };
+    let past_the_margin_around = CameraFitOptions { center: Some(ll(37.0, -120.0)), ..past_the_margin };
     let outside = CameraFitOptions { focus: Some(Focus::new(0.5, 1.5)), ..CameraFitOptions::default() };
     let empty_geometry = CameraFitArea::Geometry(Geometry::GeometryCollection(GeometryCollection(Vec::new())));
     let before = map.snapshot().view.camera;
     for (area, options) in [
         (CameraFitArea::Bounds(route()), crowded),
+        (CameraFitArea::Bounds(route()), crowded_around),
         (CameraFitArea::Bounds(route()), on_the_edge),
         (CameraFitArea::Bounds(route()), past_the_margin),
+        (CameraFitArea::Bounds(route()), past_the_margin_around),
         (CameraFitArea::Bounds(route()), outside),
         (CameraFitArea::Coordinates(Vec::new()), CameraFitOptions::default()),
         (empty_geometry, CameraFitOptions::default()),
@@ -170,27 +312,51 @@ fn a_fit_sets_the_focus_bearing_and_pitch_it_fits_at() {
 }
 
 /// One point has no extent to fill the view with, so its fit stops at the
-/// maximum zoom of the options, or else of the map.
-#[test]
-fn a_fit_of_one_point_stops_at_the_maximum_zoom() {
+/// maximum zoom of the options, or else of the map, also with the point as
+/// its center.
+#[rstest]
+#[case::its_middle(None)]
+#[case::a_center_on_it(Some(ll(37.0, -120.0)))]
+fn a_fit_of_one_point_stops_at_the_maximum_zoom(#[case] center: Option<LatLng>) {
     let run_loop = Queue::<()>::new();
     let map = map(&run_loop);
     let point = [ll(37.0, -120.0)];
 
-    let unbounded = map.camera_for_lat_lngs(&point, &CameraFitOptions::default()).unwrap();
+    let unbounded = map.camera_for_lat_lngs(&point, &CameraFitOptions { center, ..Default::default() }).unwrap();
     assert_eq!(unbounded.zoom, Some(map.transform_state().limits().max_zoom));
 
-    let options = CameraFitOptions { max_zoom: Some(15.0), ..CameraFitOptions::default() };
+    let options = CameraFitOptions { center, max_zoom: Some(15.0), ..CameraFitOptions::default() };
     let capped = map.camera_for_lat_lngs(&point, &options).unwrap();
     assert_eq!(capped.zoom, Some(15.0));
-    let center = capped.center.unwrap();
-    assert_abs_diff_eq!(center.latitude(), 37.0, epsilon = 1e-9);
-    assert_abs_diff_eq!(center.longitude(), -120.0, epsilon = 1e-9);
+    let fitted = capped.center.unwrap();
+    assert_abs_diff_eq!(fitted.latitude(), 37.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(fitted.longitude(), -120.0, epsilon = 1e-9);
 
     // The map's limits still apply.
-    let below = CameraFitOptions { max_zoom: Some(-5.0), ..CameraFitOptions::default() };
+    let below = CameraFitOptions { center, max_zoom: Some(-5.0), ..CameraFitOptions::default() };
     let zoom = map.camera_for_lat_lngs(&point, &below).unwrap().zoom.unwrap();
     assert_eq!(zoom, map.transform_state().min_zoom());
+}
+
+/// An area that needs a lower zoom than the map's limits allow, whether it
+/// spans the world or lies far from the fit's center, gets the lowest zoom
+/// they do.
+#[rstest]
+#[case::its_middle(LatLngBounds::hull(ll(-60.0, -170.0), ll(70.0, 170.0)), None)]
+#[case::a_center_far_from_it(route(), Some(ll(-30.0, 100.0)))]
+fn a_fit_that_needs_a_zoom_below_the_limits_gets_the_lowest(
+    #[case] area: LatLngBounds,
+    #[case] center: Option<LatLng>,
+) {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    map.set_camera_settings(&CameraSettingsOptions { min_zoom: Some(5.0), ..Default::default() }).unwrap();
+
+    let camera = map.camera_for_lat_lng_bounds(&area, &CameraFitOptions { center, ..Default::default() }).unwrap();
+    assert_abs_diff_eq!(camera.zoom.unwrap(), 5.0, epsilon = 1e-9);
+    if let Some(center) = center {
+        assert_eq!(camera.center, Some(center));
+    }
 }
 
 /// A fit at a pitch outside the map's pitch limits is the fit at the nearest
@@ -534,7 +700,7 @@ fn camera_fit_clamps_pitch_and_bearing_at_fitted_zoom() {
     map.set_camera_settings(&CameraSettingsOptions {
         max_pitch: Some(crate::camera::PitchLimit::Curve {
             low_zoom: 7.2,
-            high_zoom: 8.5,
+            high_zoom: 9.0,
             low_pitch: 0.0,
             high_pitch: 60.0,
             curve: mln_style::expression::CubicBezierInterpolator::EASE_IN_OUT,
