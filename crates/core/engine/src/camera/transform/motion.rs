@@ -20,7 +20,7 @@ use crate::camera::{
     AnimationOptions, ApparentZoom, CameraOptions, CameraVelocity, Elevation, MercatorZoom, NotchSource,
     TransformState, TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
 };
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{Focus, ScreenCoordinate};
 use crate::log_target;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
 
@@ -285,7 +285,7 @@ pub(super) struct Keyframe {
     pub(super) roll: f64,
     pub(super) fov: f64,
     pub(super) center_altitude: f64,
-    pub(super) padding: Option<EdgeInsets>,
+    pub(super) focus: Focus,
 }
 
 impl Keyframe {
@@ -298,13 +298,13 @@ impl Keyframe {
             roll: view.roll(),
             fov: view.fov(),
             center_altitude: view.center_altitude(),
-            padding: Some(view.padding()),
+            focus: view.focus(),
         }
     }
 
     fn pose(&self, state: &TransformState) -> Pose {
         Pose {
-            padding: self.padding.unwrap_or_else(|| state.view().padding()),
+            focus: self.focus,
             fov: self.fov,
             bearing: self.bearing,
             roll: self.roll,
@@ -329,8 +329,8 @@ impl CameraFields {
         if self.contains(Self::PITCH) {
             pose.pitch = value.pitch;
         }
-        if self.contains(Self::PADDING) {
-            pose.padding = value.padding;
+        if self.contains(Self::FOCUS) {
+            pose.focus = value.focus;
         }
         if self.contains(Self::ALTITUDE) {
             pose.center_altitude = value.center_altitude;
@@ -694,7 +694,11 @@ impl Transform {
         }
         if path.anchor.is_some() || path.pivot.is_some() {
             fields |= CameraFields::CENTER;
+            // The focus only places the center that holding the anchor
+            // decides, so it goes on alone when a later command takes the
+            // center.
             coupled_fields = fields;
+            coupled_fields.remove(CameraFields::FOCUS);
         }
         if fields.is_empty() {
             path.duration = Duration::ZERO;
@@ -980,11 +984,6 @@ impl Transform {
     }
 
     #[must_use]
-    pub(crate) fn end_padding(&self) -> EdgeInsets {
-        self.path_end(CameraFields::PADDING).and_then(|k| k.padding).unwrap_or_else(|| self.view().padding())
-    }
-
-    #[must_use]
     pub(super) fn end_zoom(&self) -> MercatorZoom {
         self.path_end(CameraFields::ZOOM).map_or_else(|| self.view().mercator_zoom(), |k| k.zoom)
     }
@@ -993,11 +992,6 @@ impl Transform {
     pub(super) fn end_center(&self) -> LatLng {
         self.path_end(CameraFields::CENTER)
             .map_or_else(|| self.view().center(WrapMode::Unwrapped), |k| k.center.unwrapped())
-    }
-
-    #[must_use]
-    pub(crate) fn center_stops_padding(&self) -> bool {
-        self.tracks.iter().any(|t| (t.coupled_fields & t.fields).contains(CameraFields::CENTER | CameraFields::PADDING))
     }
 
     pub(super) fn cancel_elastic_transitions(&mut self) {

@@ -26,13 +26,13 @@ use crate::camera::transform::{
 };
 use crate::camera::{
     ApparentZoom, Camera, CameraDelta, CameraError, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraLimits,
-    CameraOptions, CameraSettingsOptions, CameraUpdate, Elevation, LogicalExtent, MercatorZoom, ProjectionResolver,
-    TileOptions, TransformState, ViewConverter, ViewProjection, Viewport, ViewportOptions, fit,
+    CameraOptions, CameraSettingsOptions, CameraUpdate, Elevation, LogicalExtent, MercatorZoom, PaddingKeep,
+    ProjectionResolver, TileOptions, TransformState, ViewConverter, ViewProjection, Viewport, ViewportOptions, fit,
 };
 use crate::context::Context;
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::Pool;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::ScreenCoordinate;
 use crate::map::events::{MapEvent, RenderFrameStatus};
 use crate::map::feature_state::FeatureStateStore;
 use crate::map::options::{MapOptions, UnusedStyleImagePolicy};
@@ -1542,32 +1542,18 @@ impl Map {
         bounds: &LatLngBounds,
         options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
-        self.camera_fitting(options, |transform, padding, max_zoom| {
-            fit::camera_for_lat_lng_bounds(bounds, transform, padding, &options.margin, max_zoom)
+        self.camera_fitting(options, |transform, max_zoom| {
+            fit::camera_for_lat_lng_bounds(bounds, transform, &options.margin, max_zoom)
         })
     }
 
-    /// The padding that the camera's running changes head for, which a fit
-    /// keeps unless it sets its own.
-    #[must_use]
-    pub fn end_padding(&self) -> EdgeInsets {
-        self.transform.end_padding()
-    }
-
-    /// Whether a camera change that sets the center stops the running change
-    /// of the padding, as an anchored change's center and padding go
-    /// together.
-    #[must_use]
-    pub fn center_stops_padding(&self) -> bool {
-        self.transform.center_stops_padding()
-    }
-
-    /// The camera that fits every point of `lat_lngs` inside the view inset
-    /// by the fitted camera's padding and `options.margin`. The camera has
-    /// every field that decides what it shows: center, zoom, padding,
-    /// bearing and pitch. Fails with
-    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a center that has no
-    /// `LatLng` (insets that push it to infinity).
+    /// The camera that fits every point of `lat_lngs` inside the visible
+    /// area less `options.margin`, their middle at the focal point, as
+    /// [`CameraFitOptions`] describes. The camera has every field that
+    /// decides what it shows: center, zoom, focus, bearing and pitch. Fails
+    /// with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
+    /// focus that isn't valid, a margin that leaves no room around the focal
+    /// point, and a center that has no `LatLng`.
     ///
     /// On the flat map the points stand at sea level, and the center keeps
     /// its altitude. Over terrain, where the center will stand isn't known
@@ -1579,23 +1565,25 @@ impl Map {
         if lat_lngs.is_empty() {
             return Ok(CameraOptions::default());
         }
-        self.camera_fitting(options, |transform, padding, max_zoom| {
-            fit::camera_for_lat_lngs(lat_lngs, transform, padding, &options.margin, max_zoom)
+        self.camera_fitting(options, |transform, max_zoom| {
+            fit::camera_for_lat_lngs(lat_lngs, transform, &options.margin, max_zoom)
         })
     }
 
     /// The camera with the center and zoom that `fit` fits on a copy of the
-    /// map's transform at `options`' bearing and pitch, given the fitted
-    /// camera's padding and the highest zoom the fit may choose, and with
-    /// that padding, bearing and pitch clamped to the map's limits at the
-    /// fitted zoom.
+    /// map's transform at `options`' focus, bearing and pitch, given the
+    /// highest zoom the fit may choose, and with that focus, and that bearing
+    /// and pitch clamped to the map's limits at the fitted zoom.
     fn camera_fitting(
         &self,
         options: &CameraFitOptions,
-        fit: impl Fn(&Transform, &EdgeInsets, f64) -> Result<CameraOptions, Error>,
+        fit: impl Fn(&Transform, f64) -> Result<CameraOptions, Error>,
     ) -> Result<CameraOptions, Error> {
-        let padding = options.padding.unwrap_or_else(|| self.end_padding());
         let state = self.transform.state();
+        let focus = options.focus.unwrap_or_else(|| state.view().focus());
+        if !focus.is_valid() {
+            return Err(Error::invalid_argument("camera fit focus must be within 0 and 1"));
+        }
         let domain = state.domain();
         let desired_pitch =
             domain.trial_pitch(options.pitch.map_or_else(|| state.view().pitch(), mln_style::math::deg2rad));
@@ -1606,6 +1594,7 @@ impl Map {
             if self.terrain_applies() {
                 copy.set_center_altitude(0.0);
             }
+            copy.set_focus(focus);
             copy.set_pitch(pitch_rad);
             copy.set_bearing_rad(bearing_rad);
             Transform::from_state(copy)
@@ -1615,7 +1604,7 @@ impl Map {
         let mut pitch = desired_pitch;
         let mut bearing = desired_bearing;
         let mut trial = make_transform(state.view().zoom(), pitch, bearing);
-        let mut fitted = fit(&trial, &padding, max_zoom)?;
+        let mut fitted = fit(&trial, max_zoom)?;
         // Flattening a pitched fit or locking bearing can lower the fitted
         // zoom, which in turn can tighten the dynamic pitch/bearing ceiling;
         // iterate monotonically until the fitted pose satisfies limits at its
@@ -1644,7 +1633,7 @@ impl Map {
                 break;
             }
             trial = make_transform(fitted_zoom, pitch, bearing);
-            fitted = fit(&trial, &padding, max_zoom)?;
+            fitted = fit(&trial, max_zoom)?;
         }
         if !converged {
             let floor = state.view().params().projection.ground_zoom(ApparentZoom::from_limit(state.limits().min_zoom));
@@ -1653,11 +1642,11 @@ impl Map {
             // If two geometries alternate at a projection boundary, a
             // fit at the lower zoom cannot cross back to the upper one.
             let zoom = lowest.min(fitted.zoom.unwrap_or_else(|| state.view().zoom()));
-            fitted = fit(&make_transform(zoom, pitch, bearing), &padding, zoom)?;
+            fitted = fit(&make_transform(zoom, pitch, bearing), zoom)?;
         }
 
         Ok(CameraOptions {
-            padding: Some(padding),
+            focus: Some(focus),
             bearing: Some(mln_style::math::rad2deg(bearing)),
             pitch: Some(mln_style::math::rad2deg(pitch)),
             ..fitted
@@ -1788,10 +1777,18 @@ impl Map {
 
     // MARK: - Map options
 
-    /// Sets how the map orients and projects its view, every setting at once.
+    /// Sets how the map orients and projects its view, every setting at
+    /// once. A change of the padding keeps the center.
     pub fn set_viewport(&mut self, viewport: &Viewport) {
+        self.set_viewport_keeping(viewport, PaddingKeep::Center);
+    }
+
+    /// [`set_viewport`](Self::set_viewport), with a change of the padding
+    /// keeping what `keep` says.
+    pub(crate) fn set_viewport_keeping(&mut self, viewport: &Viewport, keep: PaddingKeep) {
         let state = self.transform.state();
         let (orientation, frustum_offset) = (state.view().north_orientation(), state.view().frustum_offset());
+        self.transform.set_padding(&viewport.padding, keep);
         if viewport.north_orientation != orientation {
             self.transform.set_north_orientation(viewport.north_orientation);
         }

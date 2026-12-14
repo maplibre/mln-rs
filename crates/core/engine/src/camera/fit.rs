@@ -4,6 +4,7 @@ use glam::{DMat4, DVec3};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::Point;
+use mln_style::size::Size;
 
 use crate::camera::constraints::AxisRegimes;
 use crate::camera::map_view::ViewProjection;
@@ -11,9 +12,7 @@ use crate::camera::transform::anchor::FlatCameraFrame;
 use crate::camera::transform::{CameraFields, Transform};
 use crate::camera::view::max_mercator_horizon_angle;
 use crate::camera::view_converter::lat_lng_for_pixel;
-use crate::camera::{
-    CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveProjection, View, scale_zoom, zoom_scale,
-};
+use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveProjection, View, scale_zoom};
 use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::log_target;
 
@@ -26,35 +25,33 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
     planar_bounds(transform, unwrapped)
 }
 
-/// The center and zoom that fit `bounds` in `transform`'s view inset by
-/// `padding` and `margin`, at a zoom no higher than `max_zoom` or the
-/// transform's limit.
+/// The center and zoom that fit `bounds` in `transform`'s view as
+/// [`camera_for_lat_lngs`] fits points, at a zoom no higher than `max_zoom`
+/// or the transform's limit.
 pub(crate) fn camera_for_lat_lng_bounds(
     bounds: &LatLngBounds,
     transform: &Transform,
-    padding: &EdgeInsets,
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let view = transform.view();
     if view.is_globe() {
         let corners = [bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()];
-        return camera_for_lat_lngs(&corners, transform, padding, margin, max_zoom);
+        return camera_for_lat_lngs(&corners, transform, margin, max_zoom);
     }
     let samples = view.world().lng_lat_box_samples(bounds);
     let pixels: Vec<ScreenCoordinate> =
         samples.points.iter().map(|point| transform.world_to_screen_coordinate(point)).collect();
     let bulge = samples.bulge * world_size(view.scale());
-    camera_for_pixels(&pixels, bulge, transform, padding, margin, max_zoom)
+    camera_for_pixels(&pixels, bulge, transform, margin, max_zoom)
 }
 
 /// The center and zoom that fit `lat_lngs`, as `transform` shows them,
-/// inside the view inset by `padding` and `margin`, for a camera with
-/// `padding`, at a zoom no higher than `max_zoom` or the transform's limit.
+/// inside its visible area less `margin`, their middle at its focal point,
+/// at a zoom no higher than `max_zoom` or the transform's limit.
 pub(crate) fn camera_for_lat_lngs(
     lat_lngs: &[LatLng],
     transform: &Transform,
-    padding: &EdgeInsets,
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
@@ -62,50 +59,60 @@ pub(crate) fn camera_for_lat_lngs(
         return Ok(CameraOptions::default());
     }
     if transform.state().view().is_globe() {
-        camera_for_lat_lngs_on_globe(lat_lngs, transform, padding, margin, max_zoom)
+        camera_for_lat_lngs_on_globe(lat_lngs, transform, margin, max_zoom)
     } else {
-        camera_for_lat_lngs_on_screen(lat_lngs, transform, padding, margin, max_zoom)
+        camera_for_lat_lngs_on_screen(lat_lngs, transform, margin, max_zoom)
     }
 }
 
-/// `padding` and `margin` added together.
-fn total_insets(padding: &EdgeInsets, margin: &EdgeInsets) -> EdgeInsets {
-    EdgeInsets {
-        top: padding.top + margin.top,
-        left: padding.left + margin.left,
-        bottom: padding.bottom + margin.bottom,
-        right: padding.right + margin.right,
-    }
+/// How far `view`'s focal point is from each edge of its visible area less
+/// `margin`, or `None` where it isn't inside that frame: where the frame is
+/// empty or the focal point is on or past an edge of it.
+fn room(view: &View, margin: &EdgeInsets) -> Option<EdgeInsets> {
+    let Size { width, height } = view.size();
+    let (padding, focal) = (view.padding(), view.focal_point());
+    let room = EdgeInsets::new(
+        focal.y - padding.top - margin.top,
+        focal.x - padding.left - margin.left,
+        f64::from(height) - padding.bottom - margin.bottom - focal.y,
+        f64::from(width) - padding.right - margin.right - focal.x,
+    );
+    [room.top, room.left, room.bottom, room.right].iter().all(|side| *side > 0.0).then_some(room)
+}
+
+/// The room a fit has around `view`'s focal point ([`room`]). Fails with
+/// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where it has none.
+fn fit_room(view: &View, margin: &EdgeInsets) -> Result<EdgeInsets, Error> {
+    room(view, margin).ok_or_else(|| {
+        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
+    })
 }
 
 /// Fails as `Map::camera_for_lat_lngs` does.
 fn camera_for_lat_lngs_on_screen(
     lat_lngs: &[LatLng],
     transform: &Transform,
-    padding: &EdgeInsets,
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let pixels: Vec<ScreenCoordinate> =
         lat_lngs.iter().map(|lat_lng| transform.lat_lng_to_screen_coordinate(lat_lng)).collect();
-    camera_for_pixels(&pixels, 0.0, transform, padding, margin, max_zoom)
+    camera_for_pixels(&pixels, 0.0, transform, margin, max_zoom)
 }
 
 /// The center and zoom that fit every point of `pixels`, screen points (y
 /// down) of `transform`'s view, with `bulge` pixels around them, inside the
-/// view inset by `padding` and `margin`, for a camera with `padding`, at a
-/// zoom no higher than `max_zoom` or the transform's limit. Fails as
+/// visible area less `margin`, their middle at the focal point, at a zoom no
+/// higher than `max_zoom` or the transform's limit. Fails as
 /// `Map::camera_for_lat_lngs` does.
 fn camera_for_pixels(
     pixels: &[ScreenCoordinate],
     bulge: f64,
     transform: &Transform,
-    padding: &EdgeInsets,
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
-    let size = transform.state().view().size();
-    let insets = total_insets(padding, margin);
+    let room = fit_room(transform.view(), margin)?;
     // Calculate the bounds of the possibly rotated shape with respect to the viewport.
     let mut ne_pixel = ScreenCoordinate::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
@@ -123,18 +130,16 @@ fn camera_for_pixels(
     let width = ne_pixel.x - sw_pixel.x;
     let height = ne_pixel.y - sw_pixel.y;
 
-    // Calculate the zoom level.
+    // Calculate the zoom level. The area's middle goes at the focal point,
+    // so the frame's edge nearer it limits each axis.
     let mut min_scale = f64::INFINITY;
     if width > 0.0 || height > 0.0 {
-        let mut scale_x = f64::from(size.width) / width;
-        let mut scale_y = f64::from(size.height) / height;
-        scale_x -= (insets.left() + insets.right()) / width;
-        scale_y -= (insets.top() + insets.bottom()) / height;
+        let scale_x = 2.0 * room.left.min(room.right) / width;
+        let scale_y = 2.0 * room.top.min(room.bottom) / height;
         min_scale = mln_style::math::fmin(scale_x, scale_y);
     }
 
-    let current_zoom = transform.view().zoom();
-    let mut zoom = current_zoom;
+    let mut zoom = transform.view().zoom();
     if min_scale > 0.0 {
         zoom = transform
             .state()
@@ -142,20 +147,12 @@ fn camera_for_pixels(
             .zoom(transform.view().center_unwrapped().latitude(), false)
             .clamp_resting(f64::min(zoom + min_scale.log2(), max_zoom));
     } else {
-        tracing::error!(
-            target: log_target::GENERAL,
-            "Unable to calculate appropriate zoom level for bounds. Vertical or horizontal padding is greater than \
-             map's height or width."
-        );
+        tracing::error!(target: log_target::GENERAL, "Unable to calculate a zoom level that fits the area; keeping the zoom");
     }
 
-    // The camera centers inside its padding, so an uneven margin moves the
-    // area's center off the camera's by half the difference, at the new zoom.
-    let offset_scale = zoom_scale(current_zoom - zoom);
-    let center_pixel = ScreenCoordinate::new(
-        f64::midpoint(ne_pixel.x, sw_pixel.x) - (margin.left - margin.right) / 2.0 * offset_scale,
-        f64::midpoint(ne_pixel.y, sw_pixel.y) - (margin.top - margin.bottom) / 2.0 * offset_scale,
-    );
+    // The center draws at the focal point, where the area's middle goes.
+    let center_pixel =
+        ScreenCoordinate::new(f64::midpoint(ne_pixel.x, sw_pixel.x), f64::midpoint(ne_pixel.y, sw_pixel.y));
 
     Ok(CameraOptions {
         center: Some(transform.screen_coordinate_to_lat_lng(&center_pixel, WrapMode::Unwrapped)?),
@@ -209,39 +206,38 @@ fn keep_smallest_scale(smallest: &mut f64, candidate: Option<f64>) {
 
 /// The camera that fits `lat_lngs` on the globe: fit the flat world first,
 /// then scale the globe until every corner and edge midpoint of their
-/// bounds is inside the padded viewport at `transform`'s pitch and bearing.
-/// Fails as `Map::camera_for_lat_lngs` does.
+/// bounds is inside the visible area less `margin` at `transform`'s focus,
+/// pitch and bearing. Fails as `Map::camera_for_lat_lngs` does.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
     transform: &Transform,
-    padding: &EdgeInsets,
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let mut flat = Transform::from_state(transform.state().clone());
     flat.set_projection(ViewProjection::mercator());
     flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
-    let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding, margin, max_zoom)?;
+    let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, margin, max_zoom)?;
     let (Some(fit_center), Some(fit_zoom)) = (fit.center, fit.zoom) else {
         return Ok(fit);
     };
 
-    // Solve with the padding and pitch the returned camera is shown with.
+    // Solve with the focus and pitch the returned camera is shown with.
     let mut state = transform.state().clone();
     let mut pose = state.pose_at(fit_center, MercatorZoom::from_public(fit_zoom));
-    pose.padding = *padding;
     pose.roll = 0.0;
     state.commit_pose(pose, CameraFields::POSITION, AxisRegimes::POSITION, None);
     let matrix = state.view().globe_view_projection_matrix();
     let size = state.view().size();
     let width = f64::from(size.width);
     let height = f64::from(size.height);
-    // The samples must land inside the padding and the margin.
-    let insets = total_insets(padding, margin);
-    let left = insets.left() / width * 2.0 - 1.0;
-    let right = (width - insets.right()) / width * 2.0 - 1.0;
-    let top = insets.top() / height * -2.0 + 1.0;
-    let bottom = (height - insets.bottom()) / height * -2.0 + 1.0;
+    // The samples must land inside the frame, which holds the focal point,
+    // where the center draws.
+    let (room, focal) = (fit_room(state.view(), margin)?, state.view().focal_point());
+    let left = (focal.x - room.left) / width * 2.0 - 1.0;
+    let right = (focal.x + room.right) / width * 2.0 - 1.0;
+    let top = (focal.y - room.top) / height * -2.0 + 1.0;
+    let bottom = (focal.y + room.bottom) / height * -2.0 + 1.0;
 
     let mut bounds = LatLngBounds::empty();
     for lat_lng in lat_lngs {
@@ -268,17 +264,8 @@ fn camera_for_lat_lngs_on_globe(
     let mut smallest = f64::INFINITY;
     for sample in &samples {
         let vector = VerticalPerspectiveProjection::surface_vector(sample);
-        if left < 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, true, left));
-        }
-        if right > 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, true, right));
-        }
-        if top > 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, false, top));
-        }
-        if bottom < 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, false, bottom));
+        for (x_axis, target) in [(true, left), (true, right), (false, top), (false, bottom)] {
+            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, x_axis, target));
         }
     }
     if !smallest.is_finite() || smallest == 0.0 {
@@ -426,8 +413,9 @@ fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
 const BOX_MAX_GROUND_REACH: f64 = 4.0;
 
 /// Computes the target `(center, zoom)` that fits the screen-space box from
-/// `a` to `b` (logical pixels, y down) into the padded viewport of `view` at
-/// its current bearing, pitch, and roll, over `ground` when terrain is drawn.
+/// `a` to `b` (logical pixels, y down) into the visible area of `view`, its
+/// middle at the focal point, at its current bearing, pitch, and roll, over
+/// `ground` when terrain is drawn.
 ///
 /// Returns `None` for degenerate boxes (< 1 px) or boxes that cover no visible
 /// ground (such as a box drawn entirely in the sky above the horizon or off
@@ -449,16 +437,15 @@ pub(crate) fn camera_for_box(
         return None;
     }
 
-    let padding = view.padding();
-    let mut vw = f64::from(size.width) - padding.left - padding.right;
-    let mut vh = f64::from(size.height) - padding.top - padding.bottom;
-    if vw <= 0.0 || vh <= 0.0 {
-        vw = f64::from(size.width);
-        vh = f64::from(size.height);
-    }
+    // The box's middle goes at the focal point, so the visible area's edge
+    // nearer it limits each axis; without room around it, half the view does.
+    let half = room(view, &EdgeInsets::default())
+        .map_or((0.5 * f64::from(size.width), 0.5 * f64::from(size.height)), |room| {
+            (room.left.min(room.right), room.top.min(room.bottom))
+        });
 
     if view.is_globe() {
-        return camera_for_box_globe(view, ground, [x0, x1, y0, y1], (vw, vh));
+        return camera_for_box_globe(view, ground, [x0, x1, y0, y1], half);
     }
 
     let frame = FlatCameraFrame::from_view(view);
@@ -469,7 +456,7 @@ pub(crate) fn camera_for_box(
             return None;
         }
         let center = lat_lng_for_pixel(view, ground, &mid, WrapMode::Unwrapped).ok()?;
-        let zoom_delta = (vw / (x1 - x0)).min(vh / (y1 - y0)).log2();
+        let zoom_delta = (2.0 * half.0 / (x1 - x0)).min(2.0 * half.1 / (y1 - y0)).log2();
         return zoom_delta.is_finite().then_some((center, view.zoom() + zoom_delta));
     }
 
@@ -567,7 +554,7 @@ pub(crate) fn camera_for_box(
 
     let relative: Vec<(f64, f64, f64)> =
         ground_xy.into_iter().map(|(gx, gy)| (gx - gx_mid, gy - gy_mid, 0.0)).collect();
-    let fit_scale = perspective_box_scale(&relative, (0.5 * vw, 0.5 * vh), d, (sin_p, cos_p), (sin_psi, cos_psi))?;
+    let fit_scale = perspective_box_scale(&relative, half, d, (sin_p, cos_p), (sin_psi, cos_psi))?;
     Some((target_center, view.zoom() + fit_scale.log2()))
 }
 
@@ -594,7 +581,7 @@ fn clip_polygon_v_le(polygon: &[(f64, f64)], v_max: f64) -> Vec<(f64, f64)> {
 /// Scale factor `s = 2^delta_zoom` that fits every 3D point `(gx, gy, gz)`
 /// (relative to the target center in the unrolled camera ground basis, with
 /// `gz = 0` on a flat plane and `gz <= 0` for spherical depth on a globe)
-/// inside the actual padded viewport `|sx| <= half_w, |sy| <= half_h` at focal
+/// inside `|sx| <= half_w, |sy| <= half_h` of the focal point at focal
 /// length `d`, pitch `(sin_p, cos_p)`, and roll `(sin_psi, cos_psi)`.
 fn perspective_box_scale(
     points: &[(f64, f64, f64)],
@@ -605,7 +592,7 @@ fn perspective_box_scale(
 ) -> Option<f64> {
     let mut s = f64::INFINITY;
     for &(gx, gy, gz) in points {
-        // Screen offset `(sx, sy)` from padded center is
+        // Screen offset `(sx, sy)` from the focal point is
         // `(ax * s / (d + b * s), ay * s / (d + b * s))`, so each viewport
         // edge constraint is linear in `s`.
         let y_pitched = gy * cos_p + gz * sin_p;
@@ -627,12 +614,12 @@ fn perspective_box_scale(
 /// Globe path of [`camera_for_box`]: samples the box against the planet surface
 /// (including the planet disk when contained inside the box, plus limb
 /// intersections for edges straddling the horizon) and fits the resulting
-/// surface patch into the padded viewport.
+/// surface patch into `half` of the focal point on each axis.
 fn camera_for_box_globe(
     view: &View,
     ground: Option<&dyn Elevation>,
     [x0, x1, y0, y1]: [f64; 4],
-    (vw, vh): (f64, f64),
+    half: (f64, f64),
 ) -> Option<(LatLng, f64)> {
     let height = view.center_altitude();
     let sample_globe = |pt: ScreenCoordinate| -> Option<DVec3> {
@@ -803,7 +790,7 @@ fn camera_for_box_globe(
 
     let (sin_p, cos_p) = view.pitch().sin_cos();
     let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
-    let fit_scale = perspective_box_scale(&relative, (0.5 * vw, 0.5 * vh), d, (sin_p, cos_p), (sin_psi, cos_psi))?;
+    let fit_scale = perspective_box_scale(&relative, half, d, (sin_p, cos_p), (sin_psi, cos_psi))?;
     let zoom = view
         .params()
         .projection

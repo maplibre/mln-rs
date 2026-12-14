@@ -806,11 +806,6 @@ impl<'a> CameraDomain<'a> {
                 *field = fallback;
             }
         }
-        // Infinite insets are valid inputs. An interpolation through NaN
-        // keeps the insets of the previous frame.
-        if [pose.padding.top, pose.padding.left, pose.padding.bottom, pose.padding.right].into_iter().any(f64::is_nan) {
-            pose.padding = current.padding;
-        }
         let ground = pose.ground_zoom(self.projection);
         let pitch = match regimes.pitch {
             Regime::Resting => self.pitch(ground).clamp_resting(pose.pitch),

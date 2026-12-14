@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use crate::camera::constraints::{AxisRegimes, BearingLatch, Regime};
 use crate::camera::{
     AnimationOptions, CameraDetents, CameraLimits, CameraMomentum, CameraNotches, CameraOptions, CameraProjection,
-    CenterAndBearing, ConstrainMode, FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation,
+    CenterAndBearing, ConstrainMode, FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation, PaddingKeep,
     ProjectionResolver, TransformState, TransitionEnd, VerticalPerspectiveProjection, View, ViewProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -49,14 +49,6 @@ fn normalize_angle(angle: f64, anchor_angle: f64) -> f64 {
 
 fn lat_lng(lat: f64, lon: f64) -> LatLng {
     LatLng::saturating(lat, lon, WrapMode::Unwrapped)
-}
-
-fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<EdgeInsets> {
-    if [top, left, bottom, right].iter().any(|v| v.is_nan()) {
-        tracing::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
-        return None;
-    }
-    Some(EdgeInsets::new(top, left, bottom, right))
 }
 
 fn frame_unproject(world: &WorldMapping, p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
@@ -98,7 +90,7 @@ impl CameraFields {
     pub(crate) const POSITION: Self = Self(Self::CENTER.0 | Self::ZOOM.0);
     const BEARING: Self = Self(1 << 2);
     const PITCH: Self = Self(1 << 3);
-    const PADDING: Self = Self(1 << 4);
+    const FOCUS: Self = Self(1 << 4);
     const ALTITUDE: Self = Self(1 << 5);
     const ROLL: Self = Self(1 << 6);
     const FOV: Self = Self(1 << 7);
@@ -125,7 +117,7 @@ impl From<&CameraOptions> for CameraFields {
             (c.zoom.is_some(), Self::ZOOM),
             (c.bearing.is_some(), Self::BEARING),
             (c.pitch.is_some(), Self::PITCH),
-            (c.padding.is_some(), Self::PADDING),
+            (c.focus.is_some(), Self::FOCUS),
             (c.center_altitude.is_some(), Self::ALTITUDE),
             (c.roll.is_some(), Self::ROLL),
             (c.fov.is_some(), Self::FOV),
@@ -262,36 +254,74 @@ impl Transform {
     // MARK: - View & Camera
 
     /// Resizes the view, keeping the center. Running changes go on, and
-    /// those that hold a location under a pixel hold it where the resize
-    /// moved it. Under bounds that the new size makes move the center, the
-    /// running changes stop. Fails for an empty size.
+    /// those that hold a location under a pixel hold it where the focal
+    /// point's move put it. Under bounds that the new size makes move the
+    /// center, the running changes stop. Fails for an empty size.
     pub fn resize(&mut self, size: Size) -> Result<(), Error> {
         if size.is_empty() {
             return Err(Error::invalid_argument("failed to resize: size is empty"));
         }
-        if self.view().size() == size {
-            return Ok(());
+        if self.view().size() != size {
+            self.reframe(PaddingKeep::Center, |state| state.set_size(size));
         }
+        Ok(())
+    }
+
+    /// Sets the viewport's padding at once, keeping what `keep` says, as
+    /// [`reframe`](Self::reframe) does.
+    pub(crate) fn set_padding(&mut self, padding: &EdgeInsets, keep: PaddingKeep) {
+        if self.view().padding() != *padding {
+            self.reframe(keep, |state| state.set_padding(padding));
+        }
+    }
+
+    /// Changes the view's frame, its size or its padding, as `change` does.
+    /// Running changes go on along their own paths, and under bounds that
+    /// the new frame makes move the center, they stop.
+    ///
+    /// [`PaddingKeep::Center`] keeps the center's location, and a change
+    /// that holds a location under a pixel holds it where the focal point's
+    /// move put it. [`PaddingKeep::Picture`] keeps what the view shows, and
+    /// the pixels that changes hold: the location drawn at the new focal
+    /// point, at the center's altitude, becomes the center, unless the view
+    /// shows none there.
+    fn reframe(&mut self, keep: PaddingKeep, change: impl FnOnce(&mut TransformState)) {
         self.emit(TransformEvent::CameraWillChange(CameraChange::default()));
-        let held = self.held_locations();
-        let center_before = self.view().padding().center_in(self.view().size());
-        self.state.set_size(size);
+        let mut next = self.state.clone();
+        change(&mut next);
+        let (from, to) = (self.view().focal_point(), next.view().focal_point());
+        let (held, shown) = match keep {
+            PaddingKeep::Center => (self.held_locations(), None),
+            PaddingKeep::Picture => (Vec::new(), self.location_shown_at(&to)),
+        };
+        self.state = next;
+        if let Some(center) = shown {
+            self.state.commit_pose(self.state.pose_at_center(center), CameraFields::CENTER, self.regimes(), None);
+        }
         let mut camera = CameraOptions::default();
         self.state.plan_position(&mut camera, AxisRegimes::RESTING);
         if camera.center.is_some() && self.in_transition() {
             self.cancel_transitions();
         }
         self.state.commit_pose(self.view().params().pose, CameraFields::NONE, self.regimes(), None);
-        let center_after = self.view().padding().center_in(self.view().size());
-        let shift = ScreenCoordinate::new(center_after.x - center_before.x, center_after.y - center_before.y);
-        self.move_held_pixels(&held, shift);
+        self.move_held_pixels(&held, ScreenCoordinate::new(to.x - from.x, to.y - from.y));
         self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
-        Ok(())
+    }
+
+    /// The location that `pixel` shows on the plane at the center's
+    /// altitude, or `None` where it shows none, as in the sky or the space
+    /// around the globe.
+    fn location_shown_at(&self, pixel: &ScreenCoordinate) -> Option<LatLng> {
+        let (view, height) = (self.view(), self.view().center_altitude());
+        if !anchor::sees_plane(view, pixel, height) {
+            return None;
+        }
+        view.screen_coordinate_to_lat_lng_at(pixel, height, WrapMode::Unwrapped).ok()
     }
 
     #[must_use]
-    pub(crate) fn camera_options(&self, padding: Option<EdgeInsets>) -> CameraOptions {
-        self.state.camera_options(padding)
+    pub(crate) fn camera_options(&self) -> CameraOptions {
+        self.state.camera_options()
     }
 
     pub(crate) fn jump_to(&mut self, camera: &CameraOptions) -> CameraCommandId {
@@ -330,7 +360,7 @@ impl Transform {
         anchor: Option<ScreenCoordinate>,
         animation: &AnimationOptions,
     ) -> Result<(), Error> {
-        let view_center = self.view().padding().center_in(self.view().size());
+        let view_center = self.view().focal_point();
         let interactive_elastic = cmd.source != CameraChangeSource::Command
             && self.gesture.is_active()
             && animation.duration.is_none_or(|d| d.is_zero());

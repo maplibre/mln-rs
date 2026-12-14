@@ -1,4 +1,4 @@
-//! The map's geometry: the camera's screen coordinates, edge insets and
+//! The map's geometry: the camera's screen coordinates, edge insets, focus and
 //! orientation; the camera's frustum and the bounding volumes it culls
 //! (`bounding_volumes`); intersection tests, point math, and the Earth's size
 //! ([`constants`]). How lng/lat maps to the world square is
@@ -16,7 +16,6 @@ mod world_test;
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::{GroundFrame, LocalGroundFrame, WorldMapping};
 use mln_style::geometry::Point;
-use mln_style::size::Size;
 
 /// Logical pixels from the top left of the view, with x right and y down.
 pub type ScreenCoordinate = Point<f64>;
@@ -75,16 +74,6 @@ impl EdgeInsets {
     pub fn right(&self) -> f64 {
         self.right
     }
-
-    /// The center of the area these insets leave in a viewport of `size`, in
-    /// pixels from its top left.
-    #[must_use]
-    pub(crate) fn center_in(&self, size: Size) -> ScreenCoordinate {
-        Point::new(
-            (f64::from(size.width) - self.left() - self.right()) / 2.0 + self.left(),
-            (f64::from(size.height) - self.top() - self.bottom()) / 2.0 + self.top(),
-        )
-    }
 }
 
 impl std::ops::AddAssign for EdgeInsets {
@@ -101,6 +90,37 @@ impl std::ops::Add for EdgeInsets {
     fn add(mut self, o: EdgeInsets) -> EdgeInsets {
         self += o;
         self
+    }
+}
+
+/// A point in the visible area, the view less the viewport's padding, as a
+/// fraction of its size: `x` from its left edge (0) to its right (1), and `y`
+/// from its top (0) to its bottom (1). The default is its middle,
+/// (0.5, 0.5).
+///
+/// A valid focus is finite and within 0 to 1 on both axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Focus {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Focus {
+    #[must_use]
+    pub const fn new(x: f64, y: f64) -> Self {
+        Focus { x, y }
+    }
+
+    /// Whether both fractions are within 0 to 1, which NaN isn't.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (0.0..=1.0).contains(&self.x) && (0.0..=1.0).contains(&self.y)
+    }
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Focus::new(0.5, 0.5)
     }
 }
 

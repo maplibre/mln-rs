@@ -26,7 +26,7 @@ use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::{ApparentZoom, GroundZoom, MercatorZoom};
 pub use crate::geo::NorthOrientation;
-use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
+use crate::geo::{EdgeInsets, Focus, ScreenCoordinate, world_size};
 use crate::tile::UnwrappedTileID;
 
 /// The largest pitch the Mercator horizon is computed for, in radians. Past
@@ -72,7 +72,8 @@ fn modf_fraction(x: f64) -> f64 {
 /// clipping planes, and the matrices used to display it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pose {
-    pub(crate) padding: EdgeInsets,
+    /// Where the center draws in the visible area.
+    pub(crate) focus: Focus,
     /// World units from the middle of the world, retaining the unwrapped copy.
     /// Keeping the origin here preserves precision near the prime meridian.
     pub(crate) center_point: Point<f64>,
@@ -112,6 +113,8 @@ impl Pose {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ViewParams {
     pub(crate) size: Size,
+    /// The viewport's padding, which leaves the visible area.
+    pub(crate) padding: EdgeInsets,
     pub(crate) frustum_offset: EdgeInsets,
     pub(crate) north_orientation: NorthOrientation,
     /// Whether the center of the map the view comes from stands on its
@@ -134,13 +137,14 @@ impl ViewParams {
     pub(crate) fn new() -> Self {
         ViewParams {
             size: Size::default(),
+            padding: EdgeInsets::default(),
             frustum_offset: EdgeInsets::default(),
             north_orientation: NorthOrientation::Upwards,
             center_clamped_to_ground: true,
             camera_projection: CameraProjection::Perspective,
             projection: ViewProjection::mercator(),
             pose: Pose {
-                padding: EdgeInsets::default(),
+                focus: Focus::default(),
                 center_point: Point::new(0.0, 0.0),
                 center_altitude: 0.0,
                 scale: 1.0,
@@ -290,10 +294,17 @@ impl View {
         self.params().frustum_offset
     }
 
-    /// Insets from the view's edges. The camera centers within the rest.
+    /// The viewport's padding: insets from the view's edges that leave the
+    /// visible area.
     #[must_use]
     pub(crate) fn padding(&self) -> EdgeInsets {
-        self.params().pose.padding
+        self.params().padding
+    }
+
+    /// Where the center draws, as a fraction of the visible area.
+    #[must_use]
+    pub(crate) fn focus(&self) -> Focus {
+        self.params().pose.focus
     }
 
     #[must_use]
@@ -434,11 +445,21 @@ impl View {
         self.params().center_clamped_to_ground
     }
 
-    /// The center's offset from the middle of the view that the padding
-    /// makes, in pixels from the top left.
+    /// The focal point: the pixel, from the top left, where the center
+    /// draws, the focus's fraction of the way across the visible area.
+    pub(crate) fn focal_point(&self) -> ScreenCoordinate {
+        let Size { width, height } = self.size();
+        let (padding, focus) = (self.padding(), self.focus());
+        ScreenCoordinate::new(
+            padding.left + focus.x * (f64::from(width) - padding.left - padding.right),
+            padding.top + focus.y * (f64::from(height) - padding.top - padding.bottom),
+        )
+    }
+
+    /// The focal point's offset from the middle of the view, in pixels.
     pub(crate) fn center_offset(&self) -> ScreenCoordinate {
-        let padding = &self.params().pose.padding;
-        ScreenCoordinate::new(0.5 * (padding.left - padding.right), 0.5 * (padding.top - padding.bottom))
+        let (focal, size) = (self.focal_point(), self.size());
+        ScreenCoordinate::new(focal.x - 0.5 * f64::from(size.width), focal.y - 0.5 * f64::from(size.height))
     }
 
     // MARK: - Camera
@@ -725,7 +746,7 @@ impl View {
         Camera {
             center: self.center(WrapMode::Unwrapped),
             center_altitude: self.center_altitude(),
-            padding: self.params().pose.padding,
+            focus: self.focus(),
             zoom: self.zoom(),
             bearing: mln_style::math::rad2deg(self.params().pose.bearing),
             pitch: mln_style::math::rad2deg(self.params().pose.pitch),
@@ -742,6 +763,7 @@ impl View {
             camera: self.camera(),
             extent: LogicalExtent { size: self.params().size, scale_factor },
             viewport: Viewport {
+                padding: self.params().padding,
                 north_orientation: self.params().north_orientation,
                 center_clamped_to_ground: self.params().center_clamped_to_ground,
                 frustum_offset: self.params().frustum_offset,
@@ -1024,16 +1046,16 @@ impl View {
         self.fov_center_to_horizon() < self.tan_fov_above_center().atan()
     }
 
-    /// The tangent of the angle from the center of the view, with the
-    /// padding, to its edge farthest up the map, in units where 1 is a pixel
-    /// at the center of the map: to the top edge of an upright view, and to
-    /// its farthest corner as the view turns.
+    /// The tangent of the angle from the focal point to the view's edge
+    /// farthest up the map, in units where 1 is a pixel at the center of the
+    /// map: to the top edge of an upright view, and to its farthest corner as
+    /// the view turns.
     fn tan_fov_above_center(&self) -> f64 {
         let params = self.params();
         let half_width = 0.5 * f64::from(params.size.width);
         let half_height = 0.5 * f64::from(params.size.height);
         let offset = self.center_offset();
-        // The view's reach from its padded center to each edge, in pixels.
+        // The view's reach from its focal point to each edge, in pixels.
         let (left, right) = (half_width + offset.x, half_width - offset.x);
         let (top, bottom) = (half_height + offset.y - params.frustum_offset.top, half_height - offset.y);
         let up = self.up_the_map();
@@ -1041,13 +1063,13 @@ impl View {
         reach / half_height * (params.pose.fov / 2.0).tan()
     }
 
-    /// The angle from the center of the view, with the padding, up the map to
-    /// the horizon, where the map ends and the sky starts: at high pitch it is
-    /// below the top of the view. The sky draws the horizon
+    /// The angle from the focal point up the map to the horizon, where the
+    /// map ends and the sky starts: at high pitch it is below the top of the
+    /// view. The sky draws the horizon
     /// [`mercator_horizon`](Self::mercator_horizon) pixels up the map from the
-    /// center of the view without the padding, so the padding's offset up the
-    /// map moves it, but never past 89.25 degrees from straight down, nor below
-    /// the center.
+    /// middle of the view, so the focal point's offset up the map moves it,
+    /// but never past 89.25 degrees from straight down, nor below the
+    /// center.
     fn fov_center_to_horizon(&self) -> f64 {
         let camera_to_center = self.camera_to_center_distance();
         let horizon = self.mercator_horizon();
@@ -1088,8 +1110,8 @@ impl View {
         let world_to_camera = camera.world_to_camera(self.scale(), pixels_per_meter);
         let mut camera_to_clip = perspective(self.perspective_fov(), width / height, near_z, self.far_z());
 
-        // Move the focal point to the center of the padded view, from -1 to 1
-        // across it.
+        // The vanishing point moves to the focal point, from -1 to 1 across
+        // the view.
         camera_to_clip.z_axis.x = -offset.x * 2.0 / width;
         camera_to_clip.z_axis.y = offset.y * 2.0 / height;
 

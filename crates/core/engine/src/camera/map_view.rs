@@ -14,7 +14,7 @@ use crate::camera::camera_projection::CameraProjection;
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{ViewParams, scale_zoom, zoom_scale};
 use crate::camera::{VerticalPerspectiveProjection, constants};
-use crate::geo::{EdgeInsets, NorthOrientation};
+use crate::geo::{EdgeInsets, Focus, NorthOrientation};
 
 /// A camera with every member set: the camera that a map has, where
 /// [`CameraOptions`] is a change to one.
@@ -25,8 +25,10 @@ pub struct Camera {
     pub center: LatLng,
     /// The altitude of the center, in meters above sea level.
     pub center_altitude: f64,
-    /// Insets from the map's edges. The camera centers within the rest.
-    pub padding: EdgeInsets,
+    /// Where the center draws, as a fraction of the visible area, the view
+    /// less the viewport's [`padding`](Viewport::padding): the default, (0.5,
+    /// 0.5), is its middle.
+    pub focus: Focus,
     pub zoom: f64,
     /// The rotation from north, in degrees clockwise. In a registered
     /// projection, the rotation is from the projection's y axis, which
@@ -48,7 +50,7 @@ impl From<Camera> for CameraOptions {
         CameraOptions {
             center: Some(camera.center),
             center_altitude: Some(camera.center_altitude),
-            padding: Some(camera.padding),
+            focus: Some(camera.focus),
             anchor: None,
             zoom: Some(camera.zoom),
             bearing: Some(camera.bearing),
@@ -98,6 +100,13 @@ impl LogicalExtent {
 /// How a map orients and projects its view onto the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
+    /// Insets from the view's edges that leave the visible area: the part of
+    /// the view that the host's layout, such as its safe areas, bars, sheets
+    /// and keyboard, leaves the map. The camera's
+    /// [`focus`](Camera::focus) places the center in it, and fits and flights
+    /// size themselves to it. It isn't part of the camera: a change applies
+    /// at once, as a resize does.
+    pub padding: EdgeInsets,
     pub north_orientation: NorthOrientation,
     /// Insets that move the vanishing point off the center of the map.
     pub frustum_offset: EdgeInsets,
@@ -117,6 +126,7 @@ pub struct Viewport {
 impl Default for Viewport {
     fn default() -> Self {
         Viewport {
+            padding: EdgeInsets::default(),
             north_orientation: NorthOrientation::default(),
             frustum_offset: EdgeInsets::default(),
             center_clamped_to_ground: true,
@@ -446,9 +456,10 @@ impl MapView {
     ///
     /// `Err` for a view that no transform can show: a camera member that isn't
     /// finite, a center that the projection has no place for, a zoom, pitch or
-    /// field of view outside the limits of every map, a padding or frustum
-    /// offset below zero, an empty size, a scale factor that isn't positive,
-    /// or a camera projection whose parameters aren't finite.
+    /// field of view outside the limits of every map, a focus that isn't
+    /// valid, a padding or frustum offset below zero, an empty size, a scale
+    /// factor that isn't positive, or a camera projection whose parameters
+    /// aren't finite.
     pub fn to_state(&self) -> Result<TransformState, Error> {
         self.validate()?;
         let camera = &self.camera;
@@ -465,13 +476,14 @@ impl MapView {
         }
         let params = ViewParams {
             size: self.extent.size,
+            padding: viewport.padding,
             frustum_offset: viewport.frustum_offset,
             north_orientation: viewport.north_orientation,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
             camera_projection: viewport.camera_projection,
             projection,
             pose: crate::camera::view::Pose {
-                padding: camera.padding,
+                focus: camera.focus,
                 center_point,
                 center_altitude: camera.center_altitude,
                 scale,
@@ -523,7 +535,10 @@ impl MapView {
                 "view camera zoom, pitch and field of view must be within the limits of a map",
             ));
         }
-        if !valid_insets(&camera.padding) || !valid_insets(&self.viewport.frustum_offset) {
+        if !camera.focus.is_valid() {
+            return Err(Error::invalid_argument("view camera focus must be within 0 and 1"));
+        }
+        if !valid_insets(&self.viewport.padding) || !valid_insets(&self.viewport.frustum_offset) {
             return Err(Error::invalid_argument("view padding and frustum offset must be finite and at least 0"));
         }
         let extent = &self.extent;

@@ -1,6 +1,6 @@
-//! The cameras that fit an area in the map's view: which padding a fit
-//! keeps, how its margin, maximum zoom and pitch limits frame the area, and
-//! the area that a camera shows.
+//! The cameras that fit an area in the map's view: where the focal point
+//! puts the area, how its margin, maximum zoom and pitch limits frame it,
+//! and the area that a camera shows.
 
 use std::time::Duration;
 
@@ -9,13 +9,14 @@ use geo_types::{Geometry, GeometryCollection, LineString, MultiPoint, Point, Pol
 use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
+use rstest::rstest;
 
 use crate::camera::{
     AnimationOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraSettingsOptions,
-    CameraUpdate, CameraUpdateMode, LogicalExtent, TransitionOutcome,
+    CameraUpdate, CameraUpdateMode, LogicalExtent, ViewportOptions,
 };
 use crate::exec::queue::Queue;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, Focus, ScreenCoordinate};
 use crate::map::{Map, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 
@@ -37,73 +38,83 @@ fn route() -> LatLngBounds {
     LatLngBounds::hull(ll(35.0, -125.0), ll(39.0, -115.0))
 }
 
-/// Asserts that `map`, moved to `camera`, shows `bounds` inside the view inset
-/// by `frame`, touching at least one of its edges.
-fn assert_framed(map: &mut Map, camera: &CameraOptions, bounds: &LatLngBounds, frame: &EdgeInsets) {
+fn set_padding(map: &mut Map, padding: EdgeInsets) {
+    map.set_viewport_options(&ViewportOptions { padding: Some(padding), ..ViewportOptions::default() });
+}
+
+/// Asserts that `map`, moved to `camera`, draws the middle of `bounds` at
+/// its focal point and the rest inside the visible area less `margin`,
+/// reaching the frame's edge nearer the focal point on one axis.
+fn assert_framed(map: &mut Map, camera: &CameraOptions, bounds: &LatLngBounds, margin: &EdgeInsets) {
     map.jump_to(camera);
+    let view = map.snapshot().view;
+    let (padding, focus) = (view.viewport.padding, view.camera.focus);
+    let focal = ScreenCoordinate::new(
+        padding.left + focus.x * (512.0 - padding.left - padding.right),
+        padding.top + focus.y * (512.0 - padding.top - padding.bottom),
+    );
     let corners = [bounds.northwest(), bounds.northeast(), bounds.southeast(), bounds.southwest()];
     let pixels = corners.map(|corner| map.pixel_for_lat_lng(&corner));
-    let (left, top) = (frame.left(), frame.top());
-    let (right, bottom) = (512.0 - frame.right(), 512.0 - frame.bottom());
-    let inside = |pixel: &ScreenCoordinate| {
-        (left - 1e-6..=right + 1e-6).contains(&pixel.x) && (top - 1e-6..=bottom + 1e-6).contains(&pixel.y)
-    };
-    assert!(pixels.iter().all(inside), "{pixels:?} outside {frame:?}");
-    let touches = |value: f64, edge: f64| (value - edge).abs() < 1e-6;
-    let touching = pixels.iter().any(|pixel| {
-        touches(pixel.x, left) || touches(pixel.x, right) || touches(pixel.y, top) || touches(pixel.y, bottom)
-    });
-    assert!(touching, "{pixels:?} touch no edge of {frame:?}");
+    let (xs, ys) = (pixels.map(|pixel| pixel.x), pixels.map(|pixel| pixel.y));
+    let (left, right) = (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(0.0, f64::max));
+    let (top, bottom) = (ys.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(0.0, f64::max));
+    assert_abs_diff_eq!(f64::midpoint(left, right), focal.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(f64::midpoint(top, bottom), focal.y, epsilon = 1e-6);
+    let room_x = f64::min(focal.x - padding.left - margin.left, 512.0 - padding.right - margin.right - focal.x);
+    let room_y = f64::min(focal.y - padding.top - margin.top, 512.0 - padding.bottom - margin.bottom - focal.y);
+    let (half_x, half_y) = ((right - left) / 2.0, (bottom - top) / 2.0);
+    assert!(half_x <= room_x + 1e-6 && half_y <= room_y + 1e-6, "{pixels:?} outside {room_x}, {room_y}");
+    assert!((half_x - room_x).abs() < 1e-6 || (half_y - room_y).abs() < 1e-6, "{pixels:?} touch no edge");
 }
 
-/// A bottom sheet's 200 pixels of padding stay the camera's, and the area
-/// fits inside them and the margin.
-#[test]
-fn a_fit_keeps_the_padding_and_frames_the_area_inside_it_and_the_margin() {
+/// The fitted camera has the focus of the options, or else the map's, and
+/// the area's middle draws at its focal point, in the visible area left by
+/// a bottom sheet's padding and the margin, off the frame's middle when the
+/// focus or the margin is.
+#[rstest]
+#[case::the_map_s_focus(Focus::default(), None, insets(20.0, 20.0, 20.0, 20.0))]
+#[case::an_uneven_margin(Focus::default(), None, insets(0.0, 80.0, 30.0, 10.0))]
+#[case::the_map_s_focus_off_center(Focus::new(0.25, 0.5), None, insets(20.0, 20.0, 20.0, 20.0))]
+#[case::the_options_focus(Focus::default(), Some(Focus::new(0.5, 0.75)), insets(10.0, 0.0, 0.0, 0.0))]
+fn a_fit_puts_the_area_s_middle_at_the_focal_point_inside_the_visible_area_and_margin(
+    #[case] map_focus: Focus,
+    #[case] focus: Option<Focus>,
+    #[case] margin: EdgeInsets,
+) {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
-    let sheet = insets(200.0, 0.0, 0.0, 0.0);
-    map.jump_to(&CameraOptions { padding: Some(sheet), ..Default::default() });
+    set_padding(&mut map, insets(0.0, 0.0, 200.0, 0.0));
+    map.jump_to(&CameraOptions { focus: Some(map_focus), ..Default::default() });
 
-    for margin in [insets(20.0, 20.0, 20.0, 20.0), insets(0.0, 80.0, 30.0, 10.0)] {
-        let options = CameraFitOptions { margin, ..CameraFitOptions::default() };
-        let camera = map.camera_for_lat_lng_bounds(&route(), &options).unwrap();
-        assert_eq!(camera.padding, Some(sheet), "{margin:?}");
-        let frame = insets(sheet.top + margin.top, margin.left, margin.bottom, margin.right);
-        assert_framed(&mut map, &camera, &route(), &frame);
-    }
+    let camera = map.camera_for_lat_lng_bounds(&route(), &CameraFitOptions { margin, focus, ..Default::default() });
+    let camera = camera.unwrap();
+    assert_eq!(camera.focus, Some(focus.unwrap_or(map_focus)));
+    assert_framed(&mut map, &camera, &route(), &margin);
 }
 
-/// Padding in the options becomes the camera's, and the area fits inside it,
-/// whatever padding the map had.
-#[test]
-fn a_fit_with_padding_gives_the_camera_that_padding() {
-    let run_loop = Queue::<()>::new();
-    let mut map = map(&run_loop);
-    map.jump_to(&CameraOptions { padding: Some(insets(200.0, 0.0, 0.0, 0.0)), ..Default::default() });
-
-    let padding = insets(20.0, 30.0, 40.0, 50.0);
-    let options = CameraFitOptions { padding: Some(padding), ..CameraFitOptions::default() };
-    let camera = map.camera_for_lat_lng_bounds(&route(), &options).unwrap();
-    assert_eq!(camera.padding, Some(padding));
-    assert_framed(&mut map, &camera, &route(), &padding);
-}
-
-/// An empty area, and padding and margin that leave no room in the view,
-/// fit no camera, and a fit of them leaves the camera where it is.
+/// An empty area, a focus that isn't valid, and a margin that leaves the
+/// focal point no room in the visible area fit no camera, and a fit of them
+/// leaves the camera where it is.
 #[test]
 fn a_fit_of_no_area_or_into_no_room_fails() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
-    let crowded = CameraFitOptions {
-        padding: Some(insets(0.0, 256.0, 0.0, 0.0)),
-        margin: insets(0.0, 0.0, 0.0, 256.0),
+    set_padding(&mut map, insets(0.0, 256.0, 0.0, 0.0));
+    let crowded = CameraFitOptions { margin: insets(0.0, 0.0, 0.0, 256.0), ..CameraFitOptions::default() };
+    let on_the_edge = CameraFitOptions { focus: Some(Focus::new(0.0, 0.5)), ..CameraFitOptions::default() };
+    let past_the_margin = CameraFitOptions {
+        focus: Some(Focus::new(0.1, 0.5)),
+        margin: insets(0.0, 30.0, 0.0, 0.0),
         ..CameraFitOptions::default()
     };
+    let outside = CameraFitOptions { focus: Some(Focus::new(0.5, 1.5)), ..CameraFitOptions::default() };
     let empty_geometry = CameraFitArea::Geometry(Geometry::GeometryCollection(GeometryCollection(Vec::new())));
     let before = map.snapshot().view.camera;
     for (area, options) in [
         (CameraFitArea::Bounds(route()), crowded),
+        (CameraFitArea::Bounds(route()), on_the_edge),
+        (CameraFitArea::Bounds(route()), past_the_margin),
+        (CameraFitArea::Bounds(route()), outside),
         (CameraFitArea::Coordinates(Vec::new()), CameraFitOptions::default()),
         (empty_geometry, CameraFitOptions::default()),
     ] {
@@ -115,61 +126,32 @@ fn a_fit_of_no_area_or_into_no_room_fails() {
     }
 }
 
-/// A fit keeps the padding that a running animation heads for, and leaves
-/// the animations of the fields it keeps running. An anchored animation's
-/// padding goes with its center, which the fit takes, so the fit replaces
-/// the animation and carries the padding to its end itself.
-#[test]
-fn a_fit_keeps_the_padding_that_an_animation_ends_at() {
+/// A fit without a focus leaves the running changes of the focus alone,
+/// also one that goes with an anchored zoom, whose center the fit takes.
+#[rstest]
+#[case::an_ease(None)]
+#[case::an_anchored_zoom(Some(ScreenCoordinate::new(10.0, 10.0)))]
+fn a_fit_without_a_focus_leaves_a_running_change_of_the_focus_running(#[case] anchor: Option<ScreenCoordinate>) {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
-    let sheet = insets(100.0, 0.0, 0.0, 0.0);
-    let area = [ll(37.0, -120.0), ll(38.0, -119.0)];
-    let fit = CameraFitOptions { margin: insets(10.0, 0.0, 0.0, 0.0), ..CameraFitOptions::default() };
-    let sliding = CameraOptions { padding: Some(sheet), ..Default::default() };
-    let turning = CameraOptions { bearing: Some(90.0), pitch: Some(30.0), ..Default::default() };
-    let anchored = CameraOptions {
-        padding: Some(sheet),
-        zoom: Some(4.0),
-        anchor: Some(ScreenCoordinate::new(10.0, 10.0)),
-        ..Default::default()
-    };
-    // A flight couples only its center and zoom, so its padding keeps going.
-    let flying =
-        CameraOptions { center: Some(ll(10.0, 10.0)), zoom: Some(3.0), padding: Some(sheet), ..Default::default() };
-    for (camera, expected, replaced) in [
-        (sliding, sheet, false),
-        (flying, sheet, false),
-        (turning, EdgeInsets::default(), false),
-        (anchored, sheet, true),
-    ] {
-        let what = format!("{camera:?}");
-        let mode = if camera.center.is_some() { CameraUpdateMode::Fly } else { CameraUpdateMode::Ease };
-        let animation = AnimationOptions::new(Duration::from_secs(60));
-        let animating = map.update_camera(&CameraUpdate { mode, camera, animation, ..CameraUpdate::default() });
-        assert_eq!(map.camera_for_lat_lngs(&area, &fit).unwrap().padding, Some(expected), "{what}");
+    let focus = Focus::new(0.5, 0.75);
+    let zoom = anchor.map(|_| 4.0);
+    let camera = CameraOptions { focus: Some(focus), zoom, anchor, ..Default::default() };
+    let animation = AnimationOptions::new(Duration::from_secs(60));
+    let mode = CameraUpdateMode::Ease;
+    let sliding = map.update_camera(&CameraUpdate { mode, camera, animation, ..CameraUpdate::default() });
 
-        map.fit_camera(&CameraFitArea::Coordinates(area.to_vec()), &CameraFitUpdate { fit, ..Default::default() })
-            .unwrap();
-        let ended: Vec<_> =
-            map.drain_command_ends().filter(|end| end.command == animating).map(|end| end.end.outcome).collect();
-        if replaced {
-            assert_eq!(ended, [TransitionOutcome::Replaced], "{what}");
-            // The fit jumped, so the padding is already at the end.
-            assert_eq!(map.snapshot().view.camera.padding, sheet, "{what}");
-        } else {
-            assert_eq!(ended, [], "{what}");
-        }
-        map.cancel_transitions();
-        map.jump_to(&CameraOptions { padding: Some(EdgeInsets::default()), ..Default::default() });
-        map.drain_command_ends();
-    }
+    let area = CameraFitArea::Coordinates(vec![ll(37.0, -120.0), ll(38.0, -119.0)]);
+    map.fit_camera(&area, &CameraFitUpdate::default()).unwrap();
+    assert!(map.drain_command_ends().all(|end| end.command != sliding));
+    map.cancel_transitions();
+    assert!(map.drain_command_ends().any(|end| end.command == sliding));
 }
 
 /// The fitted camera sets every field that decides what it shows, so that
 /// moving to it later shows the same view.
 #[test]
-fn a_fit_sets_the_bearing_and_pitch_it_fits_at() {
+fn a_fit_sets_the_focus_bearing_and_pitch_it_fits_at() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     map.set_camera_settings(&CameraSettingsOptions {
@@ -178,12 +160,13 @@ fn a_fit_sets_the_bearing_and_pitch_it_fits_at() {
         ..Default::default()
     })
     .unwrap();
-    map.jump_to(&CameraOptions { bearing: Some(30.0), pitch: Some(10.0), ..Default::default() });
+    let focus = Focus::new(0.4, 0.7);
+    map.jump_to(&CameraOptions { focus: Some(focus), bearing: Some(30.0), pitch: Some(10.0), ..Default::default() });
 
     let camera = map.camera_for_lat_lng_bounds(&route(), &CameraFitOptions::default()).unwrap();
     assert_abs_diff_eq!(camera.bearing.unwrap(), 30.0, epsilon = 1e-9);
     assert_abs_diff_eq!(camera.pitch.unwrap(), 10.0, epsilon = 1e-9);
-    assert_eq!(camera.padding, Some(EdgeInsets::default()));
+    assert_eq!(camera.focus, Some(focus));
 }
 
 /// One point has no extent to fill the view with, so its fit stops at the

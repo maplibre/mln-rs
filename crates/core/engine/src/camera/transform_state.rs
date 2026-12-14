@@ -23,7 +23,7 @@ use crate::camera::view::{
     NorthOrientation, Pose, View, ViewParams, max_mercator_horizon_angle, scale_zoom, zoom_scale,
 };
 use crate::camera::{ApparentZoom, GroundZoom, MercatorZoom};
-use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
+use crate::geo::{EdgeInsets, Focus, ScreenCoordinate, world_size};
 
 fn center_world_box(world: &WorldMapping, bounds: Option<&LatLngBounds>) -> WorldBox {
     let valid = world.valid_world_box();
@@ -177,7 +177,7 @@ impl TransformState {
         }
         if let Some(desired) = &mut self.desired {
             let current = &self.view.params().pose;
-            // A turn or an inset change leaves the unraised eye's distance
+            // A turn or a focus change leaves the unraised eye's distance
             // and tilt intact. A new position supersedes the terrain correction.
             if params.pose.scale == current.scale
                 && params.pose.pitch == current.pitch
@@ -517,18 +517,18 @@ impl TransformState {
     pub(crate) fn set_center_clamped_to_ground(&mut self, clamped: bool) {
         self.edit(|p| p.center_clamped_to_ground = clamped);
     }
-    #[cfg(test)]
     pub(crate) fn set_padding(&mut self, padding: &EdgeInsets) {
-        self.edit(|p| p.pose.padding = *padding);
+        self.edit(|p| p.padding = *padding);
+    }
+    pub(crate) fn set_focus(&mut self, focus: Focus) {
+        if focus.is_valid() {
+            self.edit(|p| p.pose.focus = focus);
+        }
     }
 
     #[must_use]
-    pub(crate) fn camera_options(&self, padding: Option<EdgeInsets>) -> CameraOptions {
-        let mut camera = self.view.camera();
-        if let Some(padding) = padding {
-            camera.padding = padding;
-        }
-        CameraOptions::from(camera)
+    pub(crate) fn camera_options(&self) -> CameraOptions {
+        CameraOptions::from(self.view.camera())
     }
 
     // MARK: - Zoom & limits
