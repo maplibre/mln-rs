@@ -172,11 +172,6 @@ impl TransformState {
         Self { view: View::new(params), limits: *limits, center_world_box }
     }
 
-    /// The same view, under no limits.
-    pub(crate) fn unconstrained(&self) -> Self {
-        Self::from_parts(self.view.params().clone(), &CameraLimits::widest())
-    }
-
     #[must_use]
     pub fn view(&self) -> &View {
         &self.view
