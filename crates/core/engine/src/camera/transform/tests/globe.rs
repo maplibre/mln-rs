@@ -491,7 +491,7 @@ fn a_globe_fit_around_a_center_keeps_the_area_in_front_of_the_horizon() {
 
     let near_the_horizon = ll(0.0, 80.0);
     let zoom = fitted_zoom(near_the_horizon);
-    assert!(!at(zoom - 1e-4).is_location_occluded(&near_the_horizon));
+    assert!(!at(zoom).is_location_occluded(&near_the_horizon));
     assert!(at(zoom + 1e-4).is_location_occluded(&near_the_horizon));
 
     assert_abs_diff_eq!(transform.state().min_zoom(), fitted_zoom(ll(0.0, 120.0)), epsilon = 1e-9);

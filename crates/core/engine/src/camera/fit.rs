@@ -14,18 +14,27 @@ use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveP
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
-/// The most steps a fit without a center takes toward drawing the area's
-/// middle at the focal point. A view without perspective needs one.
+/// The most steps a fit takes toward a zoom that holds, and without a center
+/// toward drawing the area's middle at the focal point. A view without
+/// perspective needs one of each.
 const FIT_STEPS: usize = 16;
 
 /// How near to the focal point, in pixels, the area's middle draws when a
 /// fit without a center stops stepping.
 const FIT_TOLERANCE: f64 = 1e-6;
 
-/// How far short of 1 [`Drawn::reach`] may fall, from rounding, for a view
-/// to count as drawing every sample: a fitted zoom puts the sample that
-/// limits it exactly at the far plane or the planet's horizon.
-const REACH_TOLERANCE: f64 = 1e-9;
+/// The share of [`Drawn::reach`] that a fit stops short of it, so that
+/// rounding leaves the sample that limits the fit on the side the view draws.
+const REACH_MARGIN: f64 = 1e-9;
+
+/// How far past an edge of the frame, in pixels, a sample may draw. Rounding
+/// puts a sample that lies on an edge a hair to either side of it, as it does
+/// the center itself where the focal point is on the frame's edge.
+const EDGE_SLACK: f64 = 1e-7;
+
+/// How little, in zoom levels, a fit's zoom changes between two solves once
+/// it holds.
+const ZOOM_TOLERANCE: f64 = 1e-9;
 
 /// The bounds of the area `transform` shows; when `unwrapped` is true, corners
 /// are unwrapped toward the center so bounds can cross the antimeridian.
@@ -51,7 +60,7 @@ pub(crate) fn camera_for_lat_lng_bounds(
     let view = transform.view();
     if view.is_globe() {
         let (west, east, north, south) = (bounds.west(), bounds.east(), bounds.north(), bounds.south());
-        let middle = middle_of(bounds)?;
+        let middle = bounds.center();
         let samples = [
             LatLng::new(north, west)?,
             LatLng::new(north, east)?,
@@ -62,7 +71,7 @@ pub(crate) fn camera_for_lat_lng_bounds(
             LatLng::new(north, middle.longitude())?,
             LatLng::new(south, middle.longitude())?,
         ];
-        return camera_for_lat_lngs_on_globe(&samples, transform, margin, center, max_zoom);
+        return camera_for_lat_lngs_on_globe(&samples, middle, transform, margin, center, max_zoom);
     }
     let samples = view.world().lng_lat_box_samples(bounds);
     camera_for_world_points(&samples.points, samples.bulge, transform, margin, center, max_zoom)
@@ -85,10 +94,18 @@ pub(crate) fn camera_for_lat_lngs(
     if lat_lngs.is_empty() {
         return Ok(CameraOptions::default());
     }
-    if transform.view().is_globe() {
-        return camera_for_lat_lngs_on_globe(lat_lngs, transform, margin, center, max_zoom);
+    let view = transform.view();
+    if view.is_globe() {
+        // Where the points balance on the sphere, which the middle of their
+        // longitudes isn't for points more than half way around it.
+        let sum: DVec3 = lat_lngs.iter().map(VerticalPerspectiveProjection::surface_vector).sum();
+        let start = sum
+            .try_normalize()
+            .and_then(VerticalPerspectiveProjection::surface_vector_to_lat_lng)
+            .unwrap_or_else(|| view.center(WrapMode::Unwrapped));
+        return camera_for_lat_lngs_on_globe(lat_lngs, start, transform, margin, center, max_zoom);
     }
-    let world = transform.view().world();
+    let world = view.world();
     let points: Vec<Point<f64>> = lat_lngs.iter().map(|lat_lng| world.world_from_lat_lng(lat_lng)).collect();
     camera_for_world_points(&points, 0.0, transform, margin, center, max_zoom)
 }
@@ -125,8 +142,8 @@ fn camera_for_world_points(
         // too. The view draws no ground past the far plane, whose depth in
         // pixels at the zoom holds as the map scales, except where the
         // camera comes within 100 m of sea level or terrain lies below it:
-        // there it grows with the zoom, so a fit that zooms out from there
-        // can leave a sample a little past it.
+        // there it grows with the zoom, so `fit` solves again from the zoom
+        // this bound gives it.
         let (far, deeper) = (view.far_z(), bulge[0].w.hypot(bulge[1].w));
         let reach = samples
             .iter()
@@ -140,20 +157,16 @@ fn camera_for_world_points(
 }
 
 /// The camera that fits `lat_lngs` on the globe as [`camera_for_lat_lngs`]
-/// fits them, stepping without a center from the middle of their bounds.
+/// fits them, stepping without a center from `start`.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
+    start: LatLng,
     transform: &Transform,
     margin: &EdgeInsets,
     center: Option<LatLng>,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
-    let mut bounds = LatLngBounds::empty();
-    for lat_lng in lat_lngs {
-        bounds.extend(lat_lng);
-    }
-    let start = (middle_of(&bounds)?, transform.view().zoom());
-    fit(transform, margin, center, max_zoom, start, |view| {
+    fit(transform, margin, center, max_zoom, (start, transform.view().zoom()), |view| {
         let homogeneous_pixel = |lat_lng: &LatLng, height: f64| {
             let (_, clip) = VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(view, lat_lng, height);
             let Size { width, height } = view.size();
@@ -189,16 +202,6 @@ fn camera_for_lat_lngs_on_globe(
     })
 }
 
-/// The middle of `bounds` on the globe, the shorter way around between its
-/// edges.
-fn middle_of(bounds: &LatLngBounds) -> Result<LatLng, Error> {
-    let (west, east, north, south) = (bounds.west(), bounds.east(), bounds.north(), bounds.south());
-    LatLng::new(
-        north + VerticalPerspectiveProjection::difference_of_angles_degrees(north, south) * 0.5,
-        west + VerticalPerspectiveProjection::difference_of_angles_degrees(west, east) * 0.5,
-    )
-}
-
 /// Where an area that a camera fits draws in a view, in homogeneous pixels.
 struct Drawn {
     /// The center's.
@@ -221,7 +224,7 @@ impl Drawn {
     /// view draws every one of them: in front of the camera and within
     /// [`reach`](Self::reach).
     fn middle(&self) -> Option<ScreenCoordinate> {
-        let drawn = self.reach >= 1.0 - REACH_TOLERANCE && self.samples.iter().all(|sample| sample.w > 0.0);
+        let drawn = self.reach >= 1.0 && self.samples.iter().all(|sample| sample.w > 0.0);
         if !drawn {
             return None;
         }
@@ -278,18 +281,31 @@ fn fit(
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
-    let fitted_zoom = |center: LatLng, zoom: f64| {
-        let Some(scale) = scale_into(&draw(&view_at(center, zoom)), &frame) else {
-            tracing::error!(
-                target: log_target::GENERAL,
-                "Unable to calculate a zoom level that fits the area; keeping the zoom"
-            );
-            return zoom;
-        };
+    // One solve is exact where the limits hold as the map scales. Near the
+    // ground the far plane's depth doesn't (see `camera_for_world_points`),
+    // so the fit solves again from each zoom it finds until the zoom holds.
+    let fitted_zoom = |center: LatLng, from: f64| {
         // A fit on the globe uses the public zoom floor even where the globe
         // could pan to a higher latitude at a lower Mercator zoom.
         let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
-        state.domain().zoom(latitude, false).clamp_resting(f64::min(zoom + scale.log2(), max_zoom))
+        let limits = state.domain().zoom(latitude, false);
+        let mut zoom = from;
+        for _ in 0..FIT_STEPS {
+            let Some(scale) = scale_into(&draw(&view_at(center, zoom)), &frame) else {
+                tracing::error!(
+                    target: log_target::GENERAL,
+                    "Unable to calculate a zoom level that fits the area; keeping the zoom"
+                );
+                break;
+            };
+            let solved = limits.clamp_resting(f64::min(zoom + scale.log2(), max_zoom));
+            let holds = (solved - zoom).abs() <= ZOOM_TOLERANCE;
+            zoom = solved;
+            if holds {
+                break;
+            }
+        }
+        zoom
     };
     let camera =
         |center: LatLng, zoom: f64| CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
@@ -332,12 +348,13 @@ fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
     if !(center.is_finite() && center.w > 0.0) {
         return None;
     }
-    let mut scale = *reach;
+    let mut scale = *reach * (1.0 - REACH_MARGIN);
     // Each edge: the axis it crosses, where, and the side of it that is
     // inside, where `inside * (pixel - edge)` is positive.
     for (axis, edge, inside) in
         [(0, frame.left, 1.0), (0, frame.right, -1.0), (1, frame.top, 1.0), (1, frame.bottom, -1.0)]
     {
+        let edge = edge - inside * EDGE_SLACK;
         let room = inside * (center[axis] - edge * center.w);
         // The farthest toward the edge that the area strays from a sample.
         let stray = (bulge[0][axis] - edge * bulge[0].w).hypot(bulge[1][axis] - edge * bulge[1].w);
