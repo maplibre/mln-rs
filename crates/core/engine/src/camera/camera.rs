@@ -18,9 +18,9 @@ use crate::geo::{EdgeInsets, ScreenCoordinate};
 pub struct CameraOptions {
     /// Coordinate at the center of the map. Its longitude also picks the copy
     /// of the world that the camera is in, which the camera keeps outside
-    /// -180 to 180, unless the map's bounds pick the copy inside them or
+    /// -180 to 180, unless the map's bounds or
     /// [`ConstrainMode::WidthAndHeight`](crate::camera::ConstrainMode::WidthAndHeight)
-    /// keeps the camera in one copy.
+    /// constrain it.
     pub center: Option<LatLng>,
     /// Altitude of the center of the map, in meters above sea level, which
     /// terrain that clamps the center (the map's `center_clamped_to_ground`)

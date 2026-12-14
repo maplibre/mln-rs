@@ -825,8 +825,12 @@ impl Transform {
 
     fn clamp_physics_limits(&mut self) {
         let regimes = self.regimes();
-        if self.state.reproject(self.projection_at(self.view().zoom())) {
+        let (changed, shift) = self.state.reproject(self.projection_at(self.view().zoom()));
+        if changed {
             self.state.clamp_orientation(regimes, Some(self.bearing_latch));
+        }
+        if shift != 0.0 {
+            self.shift_tracks_longitude(shift);
         }
         self.latch_bearing_lock();
     }

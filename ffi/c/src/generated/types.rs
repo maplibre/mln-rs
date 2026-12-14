@@ -1136,8 +1136,7 @@ pub struct mln_camera_options {
     pub fields: mln_camera_option_fields,
     /** The center. Its longitude also picks the copy of the world that the
  camera is in, which the camera keeps outside -180 to 180, unless the
- map's bounds pick the copy inside them or
- MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT keeps the camera in one copy.*/
+ map's bounds or MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT constrain it.*/
     pub center: mln_lat_lng,
     /// The altitude of the center, in meters above sea level.
     pub center_altitude: f64,

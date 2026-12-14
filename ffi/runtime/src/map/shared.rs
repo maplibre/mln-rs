@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mln_engine::UpdateReader;
-use mln_engine::camera::{Elevation, FrameClock, LogicalExtent};
+use mln_engine::camera::{Elevation, FrameClock, LogicalExtent, ViewConverter};
 use mln_engine::exec::queue::PostEffect;
 use mln_engine::map::{MapMode, MapSnapshot};
 use mln_style::error::Error;
@@ -51,6 +51,9 @@ pub(super) struct PublishedState {
     pub(super) event_mask: EventMask,
     /// The ground the map draws (`mln_engine::map::Map::ground`).
     pub(super) ground: Option<Arc<dyn Elevation>>,
+    /// Converter for the map's published view and ground, built directly from
+    /// the map's live state without round-tripping through `MapView`.
+    pub(super) converter: ViewConverter,
 }
 
 impl Published {

@@ -897,11 +897,14 @@ mod tests {
         release(runtime);
     }
 
-    /// The map's conversions follow its camera, and a converter keeps the
-    /// view it was made for.
+    /// The map's live conversions follow its camera, work at the globe's
+    /// minimum zoom, and keep the camera's world copy on a globe, while a
+    /// converter keeps the view it was made for.
     #[test]
     fn the_maps_conversions_follow_its_camera() {
-        use crate::generated::types::{MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_UPDATE_MODE_JUMP, mln_camera_update};
+        use crate::generated::types::{
+            MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_UPDATE_MODE_JUMP, mln_camera_update,
+        };
 
         let runtime = create();
         let map = create_map(runtime, &options(1.0));
@@ -940,6 +943,41 @@ mod tests {
 
         assert_ne!(before, xy(map_pixel(10.0, 20.0)));
         assert_eq!(before, xy(pixel(converter, 10.0, 20.0)));
+
+        // On a globe at minimum zoom (50°N) and in copy +1 (190°), live map
+        // conversions succeed and unwrapped pixel lookup keeps 190°.
+        let globe_style = r#"{"version":8,"projection":{"type":"globe"},"sources":{},"layers":[]}"#;
+        let styled = Waiter::new();
+        // SAFETY: local arguments.
+        unsafe { mln_map_set_style(map, &style_text(globe_style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+        assert_eq!(styled.status(), MLN_STATUS_OK);
+        update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+        update.camera.center = mln_lat_lng { latitude: 50.0, longitude: 190.0 };
+        update.camera.zoom = 0.0;
+        let moved_globe = Waiter::new();
+        // SAFETY: local arguments.
+        unsafe {
+            camera::mln_map_update_camera(map, &raw const update, &raw const moved_globe.descriptor, NULL_DIAGNOSTIC);
+        }
+        assert_eq!(moved_globe.status(), MLN_STATUS_OK);
+
+        let globe_center = map_pixel(50.0, 190.0);
+        let mut globe_back = mln_lat_lng { latitude: 0.0, longitude: 0.0 };
+        // SAFETY: local input and output.
+        assert_eq!(
+            unsafe {
+                mln_map_lat_lngs_for_pixels(
+                    map,
+                    &raw const globe_center,
+                    1,
+                    false,
+                    &raw mut globe_back,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_relative_eq!(globe_back.longitude, 190.0, epsilon = 1e-5);
 
         crate::base::tests::dispose(converter);
         release_map(map);

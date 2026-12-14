@@ -14,6 +14,7 @@ use crate::map::map::Map;
 /// size, without a map: on the ground a renderer drew of a terrain
 /// ([`with_ground`](Self::with_ground)), or else on the flat map. It holds only
 /// a transform state and the ground, so it can move to another thread.
+#[derive(Clone)]
 pub struct ViewConverter {
     state: TransformState,
     ground: Option<Arc<dyn Elevation>>,

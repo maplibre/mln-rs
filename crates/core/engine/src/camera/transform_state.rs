@@ -198,29 +198,31 @@ impl TransformState {
     // MARK: - Projection
 
     pub fn set_projection(&mut self, projection: ViewProjection) {
-        if self.reproject(projection) {
+        if self.reproject(projection).0 {
             self.clamp_orientation(AxisRegimes::RESTING, None);
         }
     }
 
-    pub(crate) fn reproject(&mut self, projection: ViewProjection) -> bool {
+    pub(crate) fn reproject(&mut self, projection: ViewProjection) -> (bool, f64) {
         if projection == self.view.params().projection {
-            return false;
+            return (false, 0.0);
         }
-        let (center, zoom) = (self.view.center_unwrapped(), self.view.zoom());
-        if !self.project_focus(projection) {
-            return false;
+        let (mut center, zoom) = (self.view.center_unwrapped(), self.view.zoom());
+        let (changed, shift) = self.project_focus(projection, &mut center);
+        if !changed {
+            return (false, 0.0);
         }
         self.set_lat_lng_zoom(&center, zoom);
-        true
+        (true, shift)
     }
 
-    pub(crate) fn project_focus(&mut self, projection: ViewProjection) -> bool {
+    pub(crate) fn project_focus(&mut self, projection: ViewProjection, center: &mut UnwrappedLatLng) -> (bool, f64) {
         if projection == self.view.params().projection {
-            return false;
+            return (false, 0.0);
         }
         let world_changed = projection.world() != self.view.world();
         let leaves_globe = self.view.is_globe() && projection.globe_transition() == 0.0;
+        let was_walled = self.walled_in_one_copy();
         let focus = world_changed
             .then(|| projection.world().project_from_center(&self.view.center(WrapMode::Unwrapped), 1.0 / TILE_SIZE_D));
         self.update(|p| {
@@ -232,7 +234,13 @@ impl TransformState {
         if world_changed {
             self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
         }
-        world_changed || leaves_globe
+        let mut shift = 0.0;
+        if !was_walled && self.walled_in_one_copy() {
+            let before_lon = center.longitude();
+            *center = self.enter_single_copy(*center);
+            shift = center.longitude() - before_lon;
+        }
+        (world_changed || leaves_globe, shift)
     }
 
     // MARK: - Free camera
@@ -466,10 +474,8 @@ impl TransformState {
     pub fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         let (bounds_changed, constrain_changed) = self.set_limits_deferred(&limits)?;
         if bounds_changed || constrain_changed {
+            self.rebase_copy_for_limits();
             self.set_lat_lng_zoom(&self.view.center_unwrapped(), self.view.zoom());
-        }
-        if !bounds_changed && constrain_changed {
-            self.constrain_position(self.view.scale());
         }
         Ok(())
     }
@@ -612,6 +618,44 @@ impl TransformState {
         self.view.world().wraps() && !self.view.is_globe() && self.constrain_mode() == ConstrainMode::WidthAndHeight
     }
 
+    /// Keeps the visible meridian when a view enters a single-copy walled flat
+    /// mode ([`ConstrainMode::WidthAndHeight`] without explicit bounds) from
+    /// another world copy. Longitudes already in `[-180, 180]` stay untouched
+    /// so `+180°` stays on the east wall.
+    fn enter_single_copy(&self, center: UnwrappedLatLng) -> UnwrappedLatLng {
+        if self.walled_in_one_copy()
+            && self.limits.bounds.is_none()
+            && !(-constants::LONGITUDE_MAX..=constants::LONGITUDE_MAX).contains(&center.longitude())
+        {
+            UnwrappedLatLng::as_given(self.view.world().wrap(center.unwrapped()))
+        } else {
+            center
+        }
+    }
+
+    /// Re-expresses the center in the world copy the current limits apply to
+    /// (nearest copy of narrow bounds, or `[-180, 180)` when entering
+    /// [`ConstrainMode::WidthAndHeight`] without bounds from another copy),
+    /// returning the whole-turn longitude offset applied. Moves only by whole
+    /// turns so the visible map stays identical.
+    pub(crate) fn rebase_copy_for_limits(&mut self) -> f64 {
+        let current = self.view.center_unwrapped();
+        let copy = if self.limits.bounds.is_some() {
+            self.bounds_copy(&current.unwrapped())
+        } else {
+            self.enter_single_copy(current)
+        };
+        let shift = copy.longitude() - current.longitude();
+        if shift.abs() > 1e-9 {
+            let focus = self.view.world().project_from_center(&copy.unwrapped(), 1.0 / TILE_SIZE_D);
+            if focus.x.is_finite() && focus.y.is_finite() {
+                self.update(|p| p.pose.focus = focus);
+                return shift;
+            }
+        }
+        0.0
+    }
+
     /// Whether the camera may move from one copy of the world to another:
     /// where the world wraps and neither bounds nor walls keep it in one.
     #[must_use]
@@ -684,16 +728,10 @@ impl TransformState {
         self.set_position(&center, zoom, regimes);
     }
 
-    /// Where a move on the globe to `center` puts the camera: in the copy of
-    /// the world nearest the camera's, as the sphere names each location once.
     pub(crate) fn globe_position(&self, center: LatLng, regimes: AxisRegimes) -> (UnwrappedLatLng, f64) {
         let target =
             if regimes.pan == Regime::Resting { self.constrained_center(&center, self.view.zoom()) } else { center };
-        let mut target = UnwrappedLatLng::as_given(target);
-        if self.moves_between_copies() {
-            target.unwrap_for_shortest_path(&self.view.center_unwrapped());
-        }
-        (target, self.view.zoom_at_latitude(target.latitude()))
+        (UnwrappedLatLng::as_given(target), self.view.zoom_at_latitude(target.latitude()))
     }
 
     fn lat_lng_zoom_params(
@@ -720,8 +758,6 @@ impl TransformState {
             && let Some(bounds) = &self.limits.bounds
         {
             bounds.constrain(&lat_lng)
-        } else if !pan_elastic && self.walled_in_one_copy() {
-            world.wrap(lat_lng)
         } else {
             lat_lng
         };

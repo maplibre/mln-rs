@@ -42,7 +42,7 @@ pub(super) struct Path {
 }
 
 enum GroundPath {
-    Plane { world: WorldMapping, start: Point<f64>, end: Point<f64>, scale: f64 },
+    Plane { world: WorldMapping, start: Point<f64>, end: Point<f64>, scale: f64, lon_shift: f64 },
     Globe { latitude: f64, longitude: f64, anchored: bool },
     Turn { start: CenterAndBearing, end: CenterAndBearing },
 }
@@ -191,6 +191,22 @@ impl Path {
         self.flight.as_ref().map_or(t, |f| f.along(t))
     }
 
+    pub(super) fn shift_longitude(&mut self, delta: f64) {
+        let shift_ll = |ll: mln_style::geo::LatLng| {
+            mln_style::geo::LatLng::saturating(ll.latitude(), ll.longitude() + delta, WrapMode::Unwrapped)
+        };
+        self.from.center = UnwrappedLatLng::as_given(shift_ll(self.from.center.unwrapped()));
+        self.to.center = UnwrappedLatLng::as_given(shift_ll(self.to.center.unwrapped()));
+        match &mut self.ground {
+            GroundPath::Plane { lon_shift, .. } => *lon_shift += delta,
+            GroundPath::Globe { .. } => {}
+            GroundPath::Turn { start, end } => {
+                start.center = shift_ll(start.center);
+                end.center = shift_ll(end.center);
+            }
+        }
+    }
+
     pub(super) fn sample(&self, state: &TransformState, t: f64) -> Keyframe {
         if let GroundPath::Turn { start, end } = &self.ground {
             let camera = VerticalPerspectiveProjection::interpolate_camera(start, end, t);
@@ -237,9 +253,20 @@ impl Path {
                 };
                 (Some(c), z)
             }
-            GroundPath::Plane { world, start, end, scale } => {
-                (frame_unproject(world, &interpolate(start, end, along), *scale, WrapMode::Unwrapped), zoom)
-            }
+            GroundPath::Plane { world, start, end, scale, lon_shift } => (
+                frame_unproject(world, &interpolate(start, end, along), *scale, WrapMode::Unwrapped).map(|ll| {
+                    if *lon_shift == 0.0 {
+                        ll
+                    } else {
+                        mln_style::geo::LatLng::saturating(
+                            ll.latitude(),
+                            ll.longitude() + *lon_shift,
+                            WrapMode::Unwrapped,
+                        )
+                    }
+                }),
+                zoom,
+            ),
             GroundPath::Turn { .. } => (Some(b.center.unwrapped()), b.zoom),
         };
         let bearing = match self.flight.as_ref().and_then(|f| f.lock) {
@@ -543,14 +570,8 @@ impl Transform {
 
         let ground = if globe {
             GroundPath::Globe {
-                latitude: VerticalPerspectiveProjection::difference_of_angles_degrees(
-                    start_lat_lng.latitude(),
-                    lat_lng_end.latitude(),
-                ),
-                longitude: VerticalPerspectiveProjection::difference_of_angles_degrees(
-                    start_lat_lng.longitude(),
-                    lat_lng_end.longitude(),
-                ),
+                latitude: lat_lng_end.latitude() - start_lat_lng.latitude(),
+                longitude: lat_lng_end.longitude() - start_lat_lng.longitude(),
                 anchored: moves_around_anchor && travel == Travel::Ease,
             }
         } else {
@@ -560,6 +581,7 @@ impl Transform {
                 end: world.project(&lat_lng_end.unwrapped(), scale),
                 world: world.clone(),
                 scale,
+                lon_shift: 0.0,
             }
         };
         let mut path = Path {

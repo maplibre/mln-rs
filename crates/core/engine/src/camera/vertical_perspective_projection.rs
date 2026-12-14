@@ -571,11 +571,11 @@ impl VerticalPerspectiveProjection {
         } else {
             return None;
         };
-        Some(LatLng::saturating(
+        Some(view.lat_lng_near_center(&LatLng::saturating(
             (mln_style::math::rad2deg(lat)).clamp(-90.0, 90.0),
             mln_style::math::rad2deg(lng),
             WrapMode::Unwrapped,
-        ))
+        )))
     }
 
     /// After the zoom changed by `zoom_delta`, move the center so that
@@ -1013,11 +1013,7 @@ impl VerticalPerspectiveProjection {
         if gain.abs() * DRAG_HOLD_MAX_GAIN < 1.0 {
             return None;
         }
-        Some(LatLng::saturating(
-            held.latitude(),
-            center.longitude() + Self::difference_of_angles_degrees(center.longitude(), held.longitude()),
-            WrapMode::Unwrapped,
-        ))
+        Some(held)
     }
 
     /// The shorter signed way around from one angle to the other, in degrees.

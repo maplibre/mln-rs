@@ -374,7 +374,9 @@ fn flush_map(core: &mut RuntimeCore, id: MapId, created: Option<Resolver<Applied
     };
     // The renderer's ground changes the map's conversions, though not
     // always its state.
-    *published = Some(PublishedState { snapshot, zoom_range, event_mask: entry.mask, ground: entry.map.ground() });
+    let ground = entry.map.ground();
+    let converter = entry.map.view_converter();
+    *published = Some(PublishedState { snapshot, zoom_range, event_mask: entry.mask, ground, converter });
     drop(published);
 
     let mut style_outcome = None;

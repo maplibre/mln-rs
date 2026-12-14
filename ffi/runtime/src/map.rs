@@ -179,8 +179,13 @@ impl Map {
     /// Fails as [`snapshot`](Self::snapshot) does, and for `view` as
     /// [`MapView::to_state`](mln_engine::camera::MapView::to_state).
     pub fn view_converter(&self, view: Option<&MapView>) -> Result<ViewConverter, Error> {
-        let (snapshot_view, ground) = self.published(|state| (state.snapshot.view.clone(), state.ground.clone()))?;
-        Ok(ViewConverter::from_view(view.unwrap_or(&snapshot_view))?.with_ground(ground))
+        match view {
+            None => self.published(|state| state.converter.clone()),
+            Some(view) => {
+                let ground = self.published(|state| state.ground.clone())?;
+                Ok(ViewConverter::from_view(view)?.with_ground(ground))
+            }
+        }
     }
 
     /// What `read` takes from the map's last flush. Fails with

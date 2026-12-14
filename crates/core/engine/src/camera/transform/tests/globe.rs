@@ -14,7 +14,7 @@ use mln_style::math::deg2rad;
 
 use super::super::ProjectionForZoomFn;
 use super::*;
-use crate::camera::TileProjector;
+use crate::camera::{CameraDelta, GesturePhase, TileProjector};
 use crate::tile::UnwrappedTileID;
 
 #[test]
@@ -753,14 +753,100 @@ fn leaving_the_globe_constrains_the_camera() {
 
 #[test]
 fn zooming_off_the_globe_keeps_the_visible_longitude() {
-    let mut transform = globe(ll(0.0, 120.0), 2.0, 0.0, 0.0);
-    limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::WidthAndHeight).unwrap();
-    transform.set_projection_for_zoom(Some(Rc::new(|z| {
-        if z < 12.0 { ViewProjection::vertical_perspective() } else { ViewProjection::mercator() }
-    })));
-    transform.jump_to(&CameraOptions { center: Some(ll(0.0, -150.0)), ..Default::default() });
-    transform.jump_to(&CameraOptions { zoom: Some(14.0), ..Default::default() });
-    assert_abs_diff_eq!(-150.0, unwrapped_center(&transform).longitude(), epsilon = 1e-9);
+    let make = || {
+        let mut transform = globe(ll(0.0, 210.0), 10.0, 0.0, 0.0);
+        limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::WidthAndHeight).unwrap();
+        transform.set_projection_for_zoom(Some(Rc::new(|z| {
+            if z < 12.0 { ViewProjection::vertical_perspective() } else { ViewProjection::mercator() }
+        })));
+        transform
+    };
+
+    // Immediate jump off the globe from copy +1 (210° == -150°) keeps the visible meridian.
+    let mut jumped = make();
+    jumped.jump_to(&CameraOptions { zoom: Some(14.0), ..Default::default() });
+    assert_abs_diff_eq!(-150.0, unwrapped_center(&jumped).longitude(), epsilon = 1e-9);
+
+    // A center-and-zoom ease off the globe carries the whole-turn rebase into
+    // later flat frames and the endpoint.
+    let mut eased = make();
+    let start = start_clock(&mut eased);
+    eased.ease_to(
+        &CameraOptions { center: Some(ll(0.0, 220.0)), zoom: Some(14.0), ..Default::default() },
+        &linear_second(),
+    );
+    let mut prev = -150.0;
+    for frac in [0.6, 0.8] {
+        run_to(&mut eased, start, frac);
+        assert!(!eased.view().is_globe(), "frac {frac}");
+        let lon = unwrapped_center(&eased).longitude();
+        assert!(prev < lon && lon < -140.0, "frac {frac}: {lon} (prev {prev})");
+        prev = lon;
+    }
+    run_to_end(&mut eased, start);
+    assert_abs_diff_eq!(-140.0, unwrapped_center(&eased).longitude(), epsilon = 1e-6);
+
+    // An anchored zoom off the globe shifts the held coordinate with the rebase
+    // so neither the handoff frame nor later flat frames jump to the east wall.
+    let mut anchored = make();
+    let middle = anchored.lat_lng_to_screen_coordinate(&ll(0.0, 210.0));
+    let start = start_clock(&mut anchored);
+    anchored.ease_to(&CameraOptions { zoom: Some(14.0), anchor: Some(middle), ..Default::default() }, &linear_second());
+    for frac in [0.6, 0.8, 1.0] {
+        run_to(&mut anchored, start, frac);
+        assert!(!anchored.view().is_globe(), "frac {frac}");
+        assert_abs_diff_eq!(-150.0, unwrapped_center(&anchored).longitude(), epsilon = 1e-4);
+    }
+
+    // Switching projection directly mid-ease shifts the surviving path into copy 0.
+    let mut switched = make();
+    switched.set_projection_for_zoom(None);
+    let start = start_clock(&mut switched);
+    switched.ease_to(&CameraOptions { center: Some(ll(0.0, 220.0)), ..Default::default() }, &linear_second());
+    run_to(&mut switched, start, 0.25);
+    switched.set_projection(ViewProjection::mercator());
+    run_to(&mut switched, start, 0.75);
+    let mid = unwrapped_center(&switched).longitude();
+    assert!(-150.0 < mid && mid < -140.0, "mid: {mid}");
+    run_to_end(&mut switched, start);
+    assert_abs_diff_eq!(-140.0, unwrapped_center(&switched).longitude(), epsilon = 1e-6);
+
+    // An active latitude pan spring started on the globe at 210° stays at
+    // -150° after switching to walled Mercator instead of undoing the rebase.
+    let mut sprung = make();
+    sprung.set_projection_for_zoom(None);
+    limit(&mut sprung, |limits| limits.elasticity = crate::camera::CameraElasticity::default()).unwrap();
+    sprung.jump_to(&CameraOptions { center: Some(ll(85.0, 210.0)), zoom: Some(6.0), ..Default::default() });
+    let start = start_clock(&mut sprung);
+    sprung
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 200.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    sprung.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(sprung.in_transition());
+    sprung.set_projection(ViewProjection::mercator());
+    run_to(&mut sprung, start, 0.1);
+    assert_abs_diff_eq!(-150.0, unwrapped_center(&sprung).longitude(), epsilon = 1e-4);
+    run_to_end(&mut sprung, start);
+    assert_abs_diff_eq!(-150.0, unwrapped_center(&sprung).longitude(), epsilon = 1e-4);
+}
+
+/// On a bounded globe, an ease between two longitudes travels inside the bounds
+/// instead of crossing the antimeridian outside them.
+#[test]
+fn a_bounded_globe_ease_travels_inside_its_bounds() {
+    let mut transform = globe(ll(0.0, 160.0), 3.0, 0.0, 0.0);
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(-60.0, -170.0), ll(60.0, 170.0))))
+        .unwrap();
+    let start = start_clock(&mut transform);
+    transform.ease_to(&CameraOptions { center: Some(ll(0.0, -160.0)), ..Default::default() }, &linear_second());
+    run_to(&mut transform, start, 0.5);
+    assert_abs_diff_eq!(0.0, unwrapped_center(&transform).longitude(), epsilon = 1e-6);
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(-160.0, unwrapped_center(&transform).longitude(), epsilon = 1e-6);
 }
 
 // Bounds across the antimeridian keep a globe center past 180 degrees, which
@@ -781,10 +867,9 @@ fn globe_bounds_across_the_antimeridian() {
     assert!(transform.view().center(WrapMode::Unwrapped).longitude() < 240.0);
 }
 
-// The camera the platforms read carries the wrapped center, whichever copy of
-// it the globe keeps. Bounds across the antimeridian keep the center in their
-// own range, past 180 degrees: the camera reports it there, so jumping back to
-// the reported camera does not move the map, on either projection.
+// Bounds across the antimeridian keep the center in their own range, past 180
+// degrees: the camera reports it there, so jumping back to the reported camera
+// does not move the map, on either projection.
 #[test]
 fn camera_round_trips_inside_bounds_across_the_antimeridian() {
     for globe in [false, true] {
