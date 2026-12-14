@@ -89,14 +89,24 @@ pub(crate) fn camera_for_lat_lngs(
     if lat_lngs.is_empty() {
         return Ok(CameraOptions::default());
     }
-    if transform.view().is_globe() {
-        let mut bounds = LatLngBounds::empty();
-        for lat_lng in lat_lngs {
-            bounds.extend(lat_lng);
-        }
-        return camera_for_lat_lngs_on_globe(lat_lngs, bounds.center(), transform, margin, center, max_zoom);
+    let view = transform.view();
+    if view.is_globe() {
+        // The middle of the box around the points on the unit sphere looks at
+        // them from between the farthest apart, however they crowd and
+        // wherever the antimeridian is. Where no side of the planet holds
+        // them it is the planet's middle, and the fit starts from the view's
+        // center.
+        let (min, max) = lat_lngs
+            .iter()
+            .map(VerticalPerspectiveProjection::surface_vector)
+            .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(min, max), point| (min.min(point), max.max(point)));
+        let start = ((min + max) * 0.5)
+            .try_normalize()
+            .and_then(VerticalPerspectiveProjection::surface_vector_to_lat_lng)
+            .unwrap_or_else(|| view.center(WrapMode::Unwrapped));
+        return camera_for_lat_lngs_on_globe(lat_lngs, start, transform, margin, center, max_zoom);
     }
-    let world = transform.view().world();
+    let world = view.world();
     let points: Vec<Point<f64>> = lat_lngs.iter().map(|lat_lng| world.world_from_lat_lng(lat_lng)).collect();
     camera_for_world_points(&points, 0.0, transform, margin, center, max_zoom)
 }
@@ -122,14 +132,6 @@ fn camera_for_world_points(
     });
     let middle = Point::new(f64::midpoint(min.x, max.x), f64::midpoint(min.y, max.y));
     let start = view.world().lat_lng_from_world(&middle).unwrap_or_else(|_| view.center(WrapMode::Unwrapped));
-    // The view draws no ground past the far plane. Its depth in pixels at
-    // the zoom holds as the map scales while the camera is more than 100 m
-    // above the ground, and grows with the zoom nearer it. The fit keeps the
-    // area within the far plane of the lowest zoom, its nearest, which then
-    // holds at every zoom.
-    let state = transform.state();
-    let lowest = state.pose_at(start, MercatorZoom::from_public(state.min_zoom()));
-    let far = View::new(ViewParams { pose: lowest, ..view.params().clone() }).far_z();
     fit(transform, margin, center, max_zoom, (start, view.zoom()), |view| {
         let (place, height) = (view.center_world(), view.center_altitude());
         let center = view.world_to_homogeneous_pixel(&place, height);
@@ -138,8 +140,8 @@ fn camera_for_world_points(
         let samples: Vec<DVec4> = points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect();
         // A homogeneous pixel's w is its depth from the camera, in pixels at
         // the zoom, which scaling the map about its center moves linearly
-        // too.
-        let deeper = bulge[0].w.hypot(bulge[1].w);
+        // too. The view draws no ground past its far plane.
+        let (far, deeper) = (view.far_z(), bulge[0].w.hypot(bulge[1].w));
         let reach = samples
             .iter()
             .map(|sample| {
@@ -209,8 +211,9 @@ struct Drawn {
     bulge: [DVec4; 2],
     /// The most the map may scale about its center before a sample passes
     /// where the view stops drawing the ground, 0 or less where one is never
-    /// drawn: on the flat map the far plane, and on the globe the planet's
-    /// horizon. At 1 or more, the view draws every sample.
+    /// drawn: on the globe the planet's horizon, and on the flat map the
+    /// view's far plane, as far as it is at the view's zoom. At 1 or more,
+    /// the view draws every sample.
     reach: f64,
 }
 
@@ -276,18 +279,33 @@ fn fit(
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
-    let fitted_zoom = |center: LatLng, zoom: f64| {
-        let Some(scale) = scale_into(&draw(&view_at(center, zoom)), &frame) else {
+    let fitted_zoom = |center: LatLng, from: f64| {
+        // A fit on the globe uses the public zoom floor even where the globe
+        // could pan to a higher latitude at a lower Mercator zoom.
+        let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
+        let limits = state.domain().zoom(latitude, false);
+        let scaled = |from: f64, scale: f64| limits.clamp_resting(f64::min(from + scale.log2(), max_zoom));
+        // The zoom that fits the frame. Where the view there draws every
+        // sample, it is the fit's.
+        let Some(scale) = scale_into(&draw(&view_at(center, from)), &frame) else {
             tracing::error!(
                 target: log_target::GENERAL,
                 "Unable to calculate a zoom level that fits the area; keeping the zoom"
             );
-            return zoom;
+            return from;
         };
-        // A fit on the globe uses the public zoom floor even where the globe
-        // could pan to a higher latitude at a lower Mercator zoom.
-        let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
-        state.domain().zoom(latitude, false).clamp_resting(f64::min(zoom + scale.log2(), max_zoom))
+        let zoom = scaled(from, scale);
+        if draw(&view_at(center, zoom)).reach >= 1.0 {
+            return zoom;
+        }
+        // Where it doesn't, the fit keeps the samples within reach of the
+        // view at the lowest zoom, which holds at every zoom: the planet's
+        // horizon is as near at each, and the far plane is nearest at the
+        // lowest.
+        let lowest = scaled(f64::NEG_INFINITY, 1.0);
+        let drawn = draw(&view_at(center, lowest));
+        let scale = scale_into(&drawn, &frame).unwrap_or(0.0).min(drawn.reach * (1.0 - REACH_MARGIN));
+        scaled(lowest, scale.max(0.0))
     };
     let camera =
         |center: LatLng, zoom: f64| CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
@@ -319,18 +337,17 @@ fn fit(
 }
 
 /// How much to scale a view's map about its center for the area `drawn`
-/// there to draw inside `frame` and within [`Drawn::reach`]: infinity where
-/// nothing limits it, 0 where a sample is never inside or drawn, and `None`
-/// where the center doesn't draw in front of the camera. Scaling the map
-/// about its center moves a place's homogeneous pixel along the line from the
-/// center's through its own, so each edge of the frame limits the scale
-/// linearly.
+/// there to draw inside `frame`: infinity where nothing limits it, 0 where a
+/// sample is never inside, and `None` where the center doesn't draw in front
+/// of the camera. Scaling the map about its center moves a place's
+/// homogeneous pixel along the line from the center's through its own, so
+/// each edge of the frame limits the scale linearly.
 fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
-    let Drawn { center, samples, bulge, reach } = drawn;
+    let Drawn { center, samples, bulge, .. } = drawn;
     if !(center.is_finite() && center.w > 0.0) {
         return None;
     }
-    let mut scale = *reach * (1.0 - REACH_MARGIN);
+    let mut scale = f64::INFINITY;
     // Each edge: the axis it crosses, where, and the side of it that is
     // inside, where `inside * (pixel - edge)` is positive.
     for (axis, edge, inside) in

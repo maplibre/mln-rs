@@ -986,18 +986,33 @@ fn a_fit_around_a_center_on_the_edge_of_a_fractional_visible_area_fits() {
 }
 
 /// A fit on the globe shows points that one side of the planet holds,
-/// though most of them lie to one side of it.
-#[test]
-fn a_globe_fit_shows_points_that_one_side_of_the_planet_holds() {
+/// though most of them crowd at one end, or the middle of their latitudes
+/// and longitudes looks away from one.
+#[rstest]
+#[case::crowded_at_one_end(&[ll(0.0, 0.0), ll(0.0, 1.0), ll(0.0, 2.0), ll(0.0, 120.0)])]
+#[case::far_apart_across_latitudes(&[ll(-40.0, -75.0), ll(80.0, 75.0)])]
+fn a_globe_fit_shows_points_that_one_side_of_the_planet_holds(#[case] points: &[LatLng]) {
     let run_loop = Queue::<()>::new();
     let mut map = map_in(&run_loop, GLOBE);
-    let points = [ll(0.0, 0.0), ll(0.0, 1.0), ll(0.0, 2.0), ll(0.0, 120.0)];
 
-    let camera = map.camera_for_lat_lngs(&points, &CameraFitOptions::default()).unwrap();
+    let camera = map.camera_for_lat_lngs(points, &CameraFitOptions::default()).unwrap();
     map.jump_to(&camera);
     for point in points {
-        assert!(drawn(&map, &point).1, "{point:?} not drawn by {camera:?}");
+        assert!(drawn(&map, point).1, "{point:?} not drawn by {camera:?}");
     }
+}
+
+/// A fit under a center raised above the ground, whose far plane is farther
+/// the higher the zoom, fills the frame as one at sea level does.
+#[test]
+fn a_fit_under_a_raised_center_fills_the_frame() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    map.jump_to(&CameraOptions { center_altitude: Some(100.0), ..Default::default() });
+    let points = [ll(0.0, -0.0004), ll(0.0, 0.0004)];
+
+    let camera = map.camera_for_lat_lngs(&points, &CameraFitOptions::default()).unwrap();
+    assert_fills_the_frame(&mut map, &camera, &points, &EdgeInsets::default());
 }
 
 /// A fit on the globe of an area more than half way around the planet looks
@@ -1030,10 +1045,7 @@ fn a_globe_fit_keeps_every_point_inside_the_frame() {
     let points = [ll(-20.0, 30.0), ll(0.0, 30.0), ll(60.0, 30.0)];
 
     let camera = map.camera_for_lat_lngs(&points, &CameraFitOptions::default()).unwrap();
-    let pixels = assert_fills_the_frame(&mut map, &camera, &points, &EdgeInsets::default());
-    let (middle, focal) = (middle(&pixels), focal_point(&map));
-    assert_abs_diff_eq!(middle.x, focal.x, epsilon = 1e-6);
-    assert_abs_diff_eq!(middle.y, focal.y, epsilon = 1e-6);
+    assert_fills_the_frame(&mut map, &camera, &points, &EdgeInsets::default());
 }
 
 #[test]

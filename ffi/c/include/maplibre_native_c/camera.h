@@ -87,7 +87,10 @@ MLN_API mln_status mln_map_get_camera(
  * planet the camera sees, no higher than their `max_zoom`, and within the
  * map's zoom limits: an area that needs a lower zoom than the limits allow,
  * as on the globe one that no zoom shows whole, or one that reaches past a
- * `center` on the frame's edge, gets the lowest they do.
+ * `center` on the frame's edge, gets the lowest they do. Where the far plane
+ * would cut the area off at the zoom that fits the frame, the zoom keeps the
+ * area nearer than the far plane of the lowest zoom, where it is nearest,
+ * which can be lower than the highest zoom that draws the area.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the map's padding and the margin leave

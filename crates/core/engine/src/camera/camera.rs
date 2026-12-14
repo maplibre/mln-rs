@@ -72,7 +72,10 @@ pub struct CameraOptions {
 /// `max_zoom`, within the map's zoom limits: an area that needs a lower zoom
 /// than the limits allow, as on the globe one that no zoom shows whole, or
 /// one that reaches past a `center` on the frame's edge, gets the lowest
-/// they do.
+/// they do. Where the far plane would cut the area off at the zoom that fits
+/// the frame, the fit keeps the area nearer than the far plane of the lowest
+/// zoom, where it is nearest, which can be a lower zoom than the highest
+/// that draws the area.
 ///
 /// A fit fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where the
