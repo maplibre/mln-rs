@@ -61,17 +61,31 @@ pub struct CameraOptions {
 /// Without `center`, the middle of the area as it draws goes at the focal
 /// point, and the frame's edge nearer the focal point limits the area's
 /// extent on each axis, so an area fitted off the frame's middle draws
-/// smaller. With `center`, that location goes at the focal point, and the
-/// area may reach any edge of the frame.
+/// smaller. In perspective the fit steps the middle toward the focal point,
+/// and may stop a little way off it, or farther where no camera that draws
+/// the whole area brings it nearer. With `center`, that location goes at the
+/// focal point, and the area may reach any edge of the frame.
 ///
-/// The fitted zoom is the highest that keeps the area inside the frame, and
-/// on the globe on the side of the planet the camera sees, no higher than
+/// The fitted zoom is the highest that keeps the area inside the frame and
+/// where the view draws the ground, nearer than the far plane and on the
+/// globe on the side of the planet the camera sees, no higher than
 /// `max_zoom`, within the map's zoom limits: an area that needs a lower zoom
-/// than the limits allow, as on the globe one that no zoom shows whole, gets
-/// the lowest they do.
+/// than the limits allow, as on the globe one that no zoom shows whole, or
+/// one that reaches past a `center` on the frame's edge, gets the lowest
+/// they do.
+///
+/// A fit fails with
+/// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) where the
+/// frame is empty or the focal point is outside it, and without `center`
+/// also where the focal point is on the frame's edge, with no room around
+/// it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraFitOptions {
-    /// The space to leave between the area and each edge of the visible area.
+    /// The space to leave between the area and each edge of the visible
+    /// area. Without `center` the area is centered on the focal point, so
+    /// an uneven margin limits both sides of an axis by the edge nearer the
+    /// focal point. A fit meant to center the area in a frame off the
+    /// visible area's middle sets `focus` to the frame's middle.
     pub margin: EdgeInsets,
     /// The fitted camera's focus. `None` keeps the map's.
     pub focus: Option<Focus>,

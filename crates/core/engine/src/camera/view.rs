@@ -217,6 +217,15 @@ impl ScreenRect {
         }
     }
 
+    /// Whether `point` is inside this rectangle or on its edge: never for an
+    /// empty one.
+    pub(crate) fn contains(&self, point: ScreenCoordinate) -> bool {
+        self.left < self.right
+            && self.top < self.bottom
+            && (self.left..=self.right).contains(&point.x)
+            && (self.top..=self.bottom).contains(&point.y)
+    }
+
     /// The largest rectangle inside this one with `point` in its middle, its
     /// half extent on each axis how far the nearer edge is, or `None` where
     /// `point` isn't inside this one, off its edges.

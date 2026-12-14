@@ -191,24 +191,32 @@ fn a_fit_puts_the_area_s_middle_at_the_focal_point_inside_the_visible_area_and_m
 /// A fit with a center, as a navigation camera follows its location with
 /// the route ahead in view, draws that location at the focal point and the
 /// area around it inside the visible area less the margin, at the highest
-/// zoom that keeps it there, on the flat map, tilted and turned, and on the
-/// globe.
+/// zoom that keeps it there, on the flat map, tilted and turned, on the
+/// globe, and with the focal point on the frame's edge and the area ahead.
 #[rstest]
-#[case::flat(MERCATOR, Focus::default(), EdgeInsets::default(), 0.0, 0.0)]
-#[case::low_in_the_margin(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 0.0, 0.0)]
-#[case::following(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 50.0)]
-#[case::on_the_globe(GLOBE, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 0.0)]
-#[case::following_on_the_globe(GLOBE, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), -20.0, 40.0)]
+#[case::flat(MERCATOR, Focus::default(), EdgeInsets::default(), 0.0, 0.0, ll(35.5, -124.0))]
+#[case::low_in_the_margin(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 0.0, 0.0, ll(35.5, -124.0))]
+#[case::following(MERCATOR, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 50.0, ll(35.5, -124.0))]
+#[case::on_the_globe(GLOBE, Focus::new(0.5, 0.75), insets(40.0, 10.0, 0.0, 10.0), 30.0, 0.0, ll(35.5, -124.0))]
+#[case::following_on_the_globe(
+    GLOBE,
+    Focus::new(0.5, 0.75),
+    insets(40.0, 10.0, 0.0, 10.0),
+    -20.0,
+    40.0,
+    ll(35.5, -124.0)
+)]
+#[case::on_the_frame_s_edge(MERCATOR, Focus::new(0.5, 1.0), insets(40.0, 10.0, 0.0, 10.0), 0.0, 40.0, ll(34.0, -120.0))]
 fn a_fit_with_a_center_draws_it_at_the_focal_point_with_the_area_inside(
     #[case] projection: &str,
     #[case] focus: Focus,
     #[case] margin: EdgeInsets,
     #[case] bearing: f64,
     #[case] pitch: f64,
+    #[case] center: LatLng,
 ) {
     let run_loop = Queue::<()>::new();
     let mut map = map_in(&run_loop, projection);
-    let center = ll(35.5, -124.0);
     let fit = CameraFitOptions {
         margin,
         focus: Some(focus),
@@ -230,9 +238,10 @@ fn a_fit_with_a_center_draws_it_at_the_focal_point_with_the_area_inside(
     assert_fills_the_frame(&mut map, &fitted, &outline(&route()), &margin);
 }
 
-/// An empty area, a focus that isn't valid, and a margin that leaves the
-/// focal point no room in the visible area fit no camera, with a center or
-/// without, and a fit of them leaves the camera where it is.
+/// An empty area, a focus that isn't valid, and a margin that leaves no
+/// frame or the focal point outside it, with a center or without, or on its
+/// edge without, fit no camera, and a fit of them leaves the camera where it
+/// is.
 #[test]
 fn a_fit_of_no_area_or_into_no_room_fails() {
     let run_loop = Queue::<()>::new();
@@ -339,20 +348,23 @@ fn a_fit_of_one_point_stops_at_the_maximum_zoom(#[case] center: Option<LatLng>) 
 }
 
 /// An area that needs a lower zoom than the map's limits allow, whether it
-/// spans the world or lies far from the fit's center, gets the lowest zoom
-/// they do.
+/// spans the world, lies far from the fit's center, or reaches past a center
+/// on the frame's edge, gets the lowest zoom they do.
 #[rstest]
-#[case::its_middle(LatLngBounds::hull(ll(-60.0, -170.0), ll(70.0, 170.0)), None)]
-#[case::a_center_far_from_it(route(), Some(ll(-30.0, 100.0)))]
+#[case::its_middle(LatLngBounds::hull(ll(-60.0, -170.0), ll(70.0, 170.0)), None, Focus::default())]
+#[case::a_center_far_from_it(route(), Some(ll(-30.0, 100.0)), Focus::default())]
+#[case::past_a_center_on_the_frame_s_edge(route(), Some(ll(37.0, -120.0)), Focus::new(0.5, 1.0))]
 fn a_fit_that_needs_a_zoom_below_the_limits_gets_the_lowest(
     #[case] area: LatLngBounds,
     #[case] center: Option<LatLng>,
+    #[case] focus: Focus,
 ) {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     map.set_camera_settings(&CameraSettingsOptions { min_zoom: Some(5.0), ..Default::default() }).unwrap();
 
-    let camera = map.camera_for_lat_lng_bounds(&area, &CameraFitOptions { center, ..Default::default() }).unwrap();
+    let options = CameraFitOptions { center, focus: Some(focus), ..Default::default() };
+    let camera = map.camera_for_lat_lng_bounds(&area, &options).unwrap();
     assert_abs_diff_eq!(camera.zoom.unwrap(), 5.0, epsilon = 1e-9);
     if let Some(center) = center {
         assert_eq!(camera.center, Some(center));
@@ -829,6 +841,119 @@ fn bounds_predict_the_view_across_the_globe_transition() {
         assert_abs_diff_eq!(40.0, map.snapshot().view.camera.center.latitude(), epsilon = 1e-9);
         assert_eq!(predicted, map.lat_lng_bounds_for_camera(&CameraOptions::default()).unwrap());
     }
+}
+
+/// Where `map` draws `place`: its pixel, and whether the view draws the
+/// ground there, in front of the camera, nearer than the far plane, which a
+/// fit may put it on, and on the globe on the side of the planet the camera
+/// sees.
+fn drawn(map: &Map, place: &LatLng) -> (ScreenCoordinate, bool) {
+    let view = map.transform_state().view();
+    let (pixel, clip) = view.lat_lng_to_screen_coordinate_with_clip(place);
+    (pixel, clip.w > 0.0 && clip.z / clip.w <= 1.0 + 1e-9 && !view.is_location_occluded(place))
+}
+
+/// A map in `projection` whose camera may tilt to 85°.
+fn steep_map_in(run_loop: &Queue<()>, projection: &str) -> Map {
+    let mut map = map(run_loop);
+    map.set_camera_settings(&CameraSettingsOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(85.0)),
+        ..Default::default()
+    })
+    .unwrap();
+    map.load_style_json(&format!(
+        r#"{{"version":8,"projection":{{"type":"{projection}"}},"sources":{{}},"layers":[]}}"#
+    ));
+    map.process_events();
+    map
+}
+
+/// A tilted fit with a center low in the view, as a navigation camera
+/// follows its location, keeps the area nearer than the far plane, where the
+/// view stops drawing the ground, though the horizon is inside the frame.
+#[test]
+fn a_tilted_fit_keeps_the_area_nearer_than_the_far_plane() {
+    let run_loop = Queue::<()>::new();
+    let mut map = steep_map_in(&run_loop, MERCATOR);
+    let ahead = ll(1.0, 0.0);
+    let options = CameraFitOptions {
+        center: Some(ll(0.0, 0.0)),
+        focus: Some(Focus::new(0.5, 0.9)),
+        pitch: Some(60.0),
+        max_zoom: Some(16.0),
+        ..Default::default()
+    };
+
+    let camera = map.camera_for_lat_lngs(&[ahead], &options).unwrap();
+    let zoom = camera.zoom.unwrap();
+    map.jump_to(&camera);
+    assert!(drawn(&map, &ahead).1, "not drawn at {zoom}");
+    map.jump_to(&CameraOptions { zoom: Some(zoom + 1e-4), ..Default::default() });
+    assert!(!drawn(&map, &ahead).1, "drawn past {zoom}");
+}
+
+/// A fit without a center, with the flat map's horizon inside the frame,
+/// draws every point inside the frame and nearer than the far plane.
+#[test]
+fn a_fit_under_the_horizon_draws_every_point_inside_the_frame() {
+    let run_loop = Queue::<()>::new();
+    let mut map = steep_map_in(&run_loop, MERCATOR);
+    let points = [ll(30.0, 0.0), ll(45.0, 0.0)];
+
+    let camera =
+        map.camera_for_lat_lngs(&points, &CameraFitOptions { pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.jump_to(&camera);
+    for point in points {
+        let (pixel, drawn) = drawn(&map, &point);
+        assert!(drawn, "{point:?} not drawn by {camera:?}");
+        assert!([pixel.x, pixel.y].iter().all(|p| (-1e-6..=512.000_001).contains(p)), "{point:?} at {pixel:?}");
+    }
+}
+
+/// A tilted fit without a center that no zoom from the area's middle shows
+/// whole, as at the map's minimum zoom with some of the area behind the
+/// camera, or on the globe with some of it behind the planet, looks at the
+/// area's middle.
+#[rstest]
+#[case::at_the_minimum_zoom(MERCATOR, 6.0, LatLngBounds::hull(ll(-20.0, 0.0), ll(20.0, 40.0)), ll(0.0, 20.0))]
+#[case::behind_the_planet(GLOBE, 0.0, LatLngBounds::hull(ll(10.0, 0.0), ll(80.0, 0.0)), ll(45.0, 0.0))]
+fn a_tilted_fit_that_cannot_show_the_whole_area_looks_at_its_middle(
+    #[case] projection: &str,
+    #[case] min_zoom: f64,
+    #[case] area: LatLngBounds,
+    #[case] middle: LatLng,
+) {
+    let run_loop = Queue::<()>::new();
+    let mut map = steep_map_in(&run_loop, projection);
+    map.set_camera_settings(&CameraSettingsOptions { min_zoom: Some(min_zoom), ..Default::default() }).unwrap();
+
+    let options = CameraFitOptions { pitch: Some(60.0), ..Default::default() };
+    let camera = map.camera_for_lat_lng_bounds(&area, &options).unwrap();
+    assert_eq!(camera.zoom, Some(min_zoom));
+    assert_abs_diff_eq!(camera.center.unwrap().latitude(), middle.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.center.unwrap().longitude(), middle.longitude(), epsilon = 1e-9);
+}
+
+/// A fit on the globe keeps every point it is given inside the frame, not
+/// only the corners of their bounds.
+#[test]
+fn a_globe_fit_keeps_every_point_inside_the_frame() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    map.load_style_json(&format!(r#"{{"version":8,"projection":{{"type":"{GLOBE}"}},"sources":{{}},"layers":[]}}"#));
+    map.process_events();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        focus: Some(Focus::new(0.75, 0.5)),
+        ..Default::default()
+    });
+    let points = [ll(-20.0, 30.0), ll(0.0, 30.0), ll(60.0, 30.0)];
+
+    let camera = map.camera_for_lat_lngs(&points, &CameraFitOptions::default()).unwrap();
+    let pixels = assert_fills_the_frame(&mut map, &camera, &points, &EdgeInsets::default());
+    let (middle, focal) = (middle(&pixels), focal_point(&map));
+    assert_abs_diff_eq!(middle.x, focal.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(middle.y, focal.y, epsilon = 1e-6);
 }
 
 #[test]

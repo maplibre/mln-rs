@@ -6,7 +6,6 @@ use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
 
-use crate::camera::map_view::ViewProjection;
 use crate::camera::transform::Transform;
 use crate::camera::transform::anchor::{FlatCameraFrame, sees_plane};
 use crate::camera::view::{ScreenRect, ViewParams, max_mercator_horizon_angle};
@@ -15,13 +14,18 @@ use crate::camera::{CameraOptions, Elevation, MercatorZoom, VerticalPerspectiveP
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
-/// The most steps a fit without a center takes to draw the area's middle at
-/// the focal point. A view without perspective needs one.
+/// The most steps a fit without a center takes toward drawing the area's
+/// middle at the focal point. A view without perspective needs one.
 const FIT_STEPS: usize = 16;
 
-/// How near to the focal point, in pixels, a fit without a center draws the
-/// area's middle.
+/// How near to the focal point, in pixels, the area's middle draws when a
+/// fit without a center stops stepping.
 const FIT_TOLERANCE: f64 = 1e-6;
+
+/// How far short of 1 [`Drawn::reach`] may fall, from rounding, for a view
+/// to count as drawing every sample: a fitted zoom puts the sample that
+/// limits it exactly at the far plane or the planet's horizon.
+const REACH_TOLERANCE: f64 = 1e-9;
 
 /// The bounds of the area `transform` shows; when `unwrapped` is true, corners
 /// are unwrapped toward the center so bounds can cross the antimeridian.
@@ -35,7 +39,8 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
 /// The camera that fits `bounds` in `transform`'s view as
 /// [`camera_for_lat_lngs`] fits locations: on the flat map, its samples in
 /// the world square, grown by how far its edges curve between them; on the
-/// globe, its corners.
+/// globe, its corners and the middles of its edges, between which its edges
+/// bulge.
 pub(crate) fn camera_for_lat_lng_bounds(
     bounds: &LatLngBounds,
     transform: &Transform,
@@ -45,8 +50,19 @@ pub(crate) fn camera_for_lat_lng_bounds(
 ) -> Result<CameraOptions, Error> {
     let view = transform.view();
     if view.is_globe() {
-        let corners = [bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()];
-        return camera_for_lat_lngs(&corners, transform, margin, center, max_zoom);
+        let (west, east, north, south) = (bounds.west(), bounds.east(), bounds.north(), bounds.south());
+        let middle = middle_of(bounds)?;
+        let samples = [
+            LatLng::new(north, west)?,
+            LatLng::new(north, east)?,
+            LatLng::new(south, west)?,
+            LatLng::new(south, east)?,
+            LatLng::new(middle.latitude(), east)?,
+            LatLng::new(middle.latitude(), west)?,
+            LatLng::new(north, middle.longitude())?,
+            LatLng::new(south, middle.longitude())?,
+        ];
+        return camera_for_lat_lngs_on_globe(&samples, transform, margin, center, max_zoom);
     }
     let samples = view.world().lng_lat_box_samples(bounds);
     camera_for_world_points(&samples.points, samples.bulge, transform, margin, center, max_zoom)
@@ -55,10 +71,10 @@ pub(crate) fn camera_for_lat_lng_bounds(
 /// The center and zoom that fit `lat_lngs`, as `transform` shows them at its
 /// focus, bearing and pitch, inside its visible area less `margin`: with
 /// `center`, that location draws at the focal point, and otherwise the
-/// middle of where they draw does. The zoom is the highest that keeps them
-/// inside, and on the globe on the side of the planet the camera sees, no
-/// higher than `max_zoom`, within the transform's limits. Fails as [`fit`]
-/// does.
+/// middle of where they draw does, or as near it as [`fit`] steps. The zoom
+/// is the highest that keeps them inside and where the view draws the
+/// ground, no higher than `max_zoom`, within the transform's limits. Fails
+/// as [`fit`] does.
 pub(crate) fn camera_for_lat_lngs(
     lat_lngs: &[LatLng],
     transform: &Transform,
@@ -102,19 +118,26 @@ fn camera_for_world_points(
         let (place, height) = (view.center_world(), view.center_altitude());
         let center = view.world_to_homogeneous_pixel(&place, height);
         let across = |dx, dy| view.world_to_homogeneous_pixel(&Point::new(place.x + dx, place.y + dy), height) - center;
-        Drawn {
-            center,
-            samples: points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect(),
-            bulge: [across(bulge, 0.0), across(0.0, bulge)],
-            horizon: f64::INFINITY,
-        }
+        let bulge = [across(bulge, 0.0), across(0.0, bulge)];
+        let samples: Vec<DVec4> = points.iter().map(|point| view.world_to_homogeneous_pixel(point, 0.0)).collect();
+        // A homogeneous pixel's w is its depth from the camera, in pixels at
+        // the zoom, which scaling the map about its center moves linearly
+        // too. The view draws no ground past the far plane, and the far
+        // plane's depth in pixels at the zoom holds as the map scales.
+        let (far, deeper) = (view.far_z(), bulge[0].w.hypot(bulge[1].w));
+        let reach = samples
+            .iter()
+            .map(|sample| {
+                let approach = sample.w - center.w + deeper;
+                if approach > 0.0 { (far - center.w) / approach } else { f64::INFINITY }
+            })
+            .fold(f64::INFINITY, f64::min);
+        Drawn { center, samples, bulge, reach }
     })
 }
 
 /// The camera that fits `lat_lngs` on the globe as [`camera_for_lat_lngs`]
-/// fits them, keeping the corners and the middles of the edges of their
-/// bounds inside the frame. It starts from their fit on the flat, unpitched
-/// world, which finds them wherever they are on the planet.
+/// fits them, stepping without a center from the middle of their bounds.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
     transform: &Transform,
@@ -122,35 +145,12 @@ fn camera_for_lat_lngs_on_globe(
     center: Option<LatLng>,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
-    let mut flat = Transform::from_state(transform.state().clone());
-    flat.set_projection(ViewProjection::mercator());
-    flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
-    let start = camera_for_lat_lngs(lat_lngs, &flat, margin, center, max_zoom)?;
-    let (Some(start_center), Some(start_zoom)) = (start.center, start.zoom) else {
-        return Ok(start);
-    };
-
     let mut bounds = LatLngBounds::empty();
     for lat_lng in lat_lngs {
         bounds.extend(lat_lng);
     }
-    let west = bounds.west();
-    let east = bounds.east();
-    let north = bounds.north();
-    let south = bounds.south();
-    let mid_longitude = west + VerticalPerspectiveProjection::difference_of_angles_degrees(west, east) * 0.5;
-    let mid_latitude = north + VerticalPerspectiveProjection::difference_of_angles_degrees(north, south) * 0.5;
-    let samples = [
-        LatLng::new(north, west)?,
-        LatLng::new(north, east)?,
-        LatLng::new(south, west)?,
-        LatLng::new(south, east)?,
-        LatLng::new(mid_latitude, east)?,
-        LatLng::new(mid_latitude, west)?,
-        LatLng::new(north, mid_longitude)?,
-        LatLng::new(south, mid_longitude)?,
-    ];
-    fit(transform, margin, center, max_zoom, (start_center, start_zoom), |view| {
+    let start = (middle_of(&bounds)?, transform.view().zoom());
+    fit(transform, margin, center, max_zoom, start, |view| {
         let homogeneous_pixel = |lat_lng: &LatLng, height: f64| {
             let (_, clip) = VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(view, lat_lng, height);
             let Size { width, height } = view.size();
@@ -169,7 +169,7 @@ fn camera_for_lat_lngs_on_globe(
         let camera = view.globe_camera_position();
         let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
             * (1.0 + view.center_altitude() / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS);
-        let horizon = samples
+        let reach = lat_lngs
             .iter()
             .map(|sample| {
                 let up = VerticalPerspectiveProjection::surface_vector(sample);
@@ -179,11 +179,21 @@ fn camera_for_lat_lngs_on_globe(
             .fold(f64::INFINITY, f64::min);
         Drawn {
             center: homogeneous_pixel(&view.center(WrapMode::Unwrapped), view.center_altitude()),
-            samples: samples.iter().map(|sample| homogeneous_pixel(sample, 0.0)).collect(),
+            samples: lat_lngs.iter().map(|sample| homogeneous_pixel(sample, 0.0)).collect(),
             bulge: [DVec4::ZERO; 2],
-            horizon,
+            reach,
         }
     })
+}
+
+/// The middle of `bounds` on the globe, the shorter way around between its
+/// edges.
+fn middle_of(bounds: &LatLngBounds) -> Result<LatLng, Error> {
+    let (west, east, north, south) = (bounds.west(), bounds.east(), bounds.north(), bounds.south());
+    LatLng::new(
+        north + VerticalPerspectiveProjection::difference_of_angles_degrees(north, south) * 0.5,
+        west + VerticalPerspectiveProjection::difference_of_angles_degrees(west, east) * 0.5,
+    )
 }
 
 /// Where an area that a camera fits draws in a view, in homogeneous pixels.
@@ -196,21 +206,51 @@ struct Drawn {
     /// world, as what two perpendicular displacements of that length add to a
     /// homogeneous pixel.
     bulge: [DVec4; 2],
-    /// The most the map may scale about its center before a sample turns
-    /// behind the planet's horizon, 0 or less where one never faces the
-    /// camera: infinity on the flat map.
-    horizon: f64,
+    /// The most the map may scale about its center before a sample passes
+    /// where the view stops drawing the ground, 0 or less where one is never
+    /// drawn: on the flat map the far plane, and on the globe the planet's
+    /// horizon. At 1 or more, the view draws every sample.
+    reach: f64,
+}
+
+impl Drawn {
+    /// The middle of the pixels where the samples draw, or `None` unless the
+    /// view draws every one of them: in front of the camera and within
+    /// [`reach`](Self::reach).
+    fn middle(&self) -> Option<ScreenCoordinate> {
+        let drawn = self.reach >= 1.0 - REACH_TOLERANCE && self.samples.iter().all(|sample| sample.w > 0.0);
+        if !drawn {
+            return None;
+        }
+        let (mut min, mut max) = (DVec2::INFINITY, DVec2::NEG_INFINITY);
+        for sample in &self.samples {
+            let pixel = sample.truncate().truncate() / sample.w;
+            min = min.min(pixel);
+            max = max.max(pixel);
+        }
+        let middle = (min + max) * 0.5;
+        middle.is_finite().then(|| ScreenCoordinate::new(middle.x, middle.y))
+    }
 }
 
 /// The camera at `transform`'s focus, bearing and pitch that fits the
-/// samples `draw` gives for a view inside its visible area less `margin`:
-/// with `center`, that location draws at the focal point; without, the
-/// middle of where the samples draw does, which the fit steps toward from
-/// `start`'s center. The zoom is the highest that keeps every sample
-/// inside and in front of the horizon ([`Drawn::horizon`]), no higher than
-/// `max_zoom`, within the transform's limits. Fails where the visible area
-/// less `margin` leaves no room around the focal point, and where the
-/// middle has no location.
+/// samples `draw` gives for a view inside its visible area less `margin`,
+/// at the highest zoom that keeps every sample inside and within
+/// [`Drawn::reach`], no higher than `max_zoom`, within the transform's
+/// limits.
+///
+/// With `center`, that location draws at the focal point, and the area needs
+/// room only on the sides of it where it lies: a sample on a side of the
+/// focal point with none gets the lowest zoom. Without, the middle of where
+/// the samples draw goes at the focal point: the fit steps the center there
+/// from `start`'s, taking a step only from a view that draws every sample
+/// and keeping it only if it brings the middle nearer the focal point, and
+/// returns the nearest camera it found, which needn't draw the middle
+/// exactly there.
+///
+/// Fails with a center where the frame is empty or the focal point is
+/// outside it, and without where the frame leaves no room around the focal
+/// point.
 fn fit(
     transform: &Transform,
     margin: &EdgeInsets,
@@ -222,12 +262,16 @@ fn fit(
     let state = transform.state();
     let base = state.view();
     let (frame, focal) = (base.visible_area().inset(margin), base.focal_point());
-    // Without a center, the area's middle goes at the focal point, so the
-    // frame's edge nearer it limits each axis.
-    let centered = frame.centered_on(focal).ok_or_else(|| {
-        Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
-    })?;
-    let frame = if center.is_some() { frame } else { centered };
+    let frame = match center {
+        Some(_) => frame.contains(focal).then_some(frame).ok_or_else(|| {
+            Error::invalid_argument("camera fit margin must leave the focal point inside the visible area")
+        })?,
+        // The area's middle goes at the focal point, so the frame's edge
+        // nearer it limits each axis.
+        None => frame.centered_on(focal).ok_or_else(|| {
+            Error::invalid_argument("camera fit margin must leave room around the focal point in the visible area")
+        })?,
+    };
     let view_at = |center: LatLng, zoom: f64| {
         View::new(ViewParams { pose: state.pose_at(center, MercatorZoom::from_public(zoom)), ..base.params().clone() })
     };
@@ -244,40 +288,48 @@ fn fit(
         let latitude = if base.is_globe() { 0.0 } else { center.latitude() };
         state.domain().zoom(latitude, false).clamp_resting(f64::min(zoom + scale.log2(), max_zoom))
     };
+    let camera =
+        |center: LatLng, zoom: f64| CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
 
-    let mut position = center.unwrap_or(start.0);
-    let mut zoom = fitted_zoom(position, start.1);
-    if center.is_none() {
+    let Some(center) = center else {
         // Moving the center under the middle draws the middle at the focal
         // point at once without perspective; with it, the nearer part of the
         // area grows, so the fit steps until the middle stays put.
+        let (mut position, mut zoom) = (start.0, fitted_zoom(start.0, start.1));
+        let mut best = (camera(position, zoom), f64::INFINITY);
         for _ in 0..FIT_STEPS {
             let view = view_at(position, zoom);
-            let Some(middle) = middle(&draw(&view).samples) else { break };
-            let height = view.center_altitude();
-            if (middle.x - focal.x).hypot(middle.y - focal.y) <= FIT_TOLERANCE || !sees_plane(&view, &middle, height) {
+            let Some(middle) = draw(&view).middle() else { break };
+            let off = (middle.x - focal.x).hypot(middle.y - focal.y);
+            if off >= best.1 {
                 break;
             }
-            position = view.screen_coordinate_to_lat_lng_at(&middle, height, WrapMode::Unwrapped)?;
-            zoom = fitted_zoom(position, zoom);
+            best = (camera(position, zoom), off);
+            let height = view.center_altitude();
+            if off <= FIT_TOLERANCE || !sees_plane(&view, &middle, height) {
+                break;
+            }
+            let Ok(next) = view.screen_coordinate_to_lat_lng_at(&middle, height, WrapMode::Unwrapped) else { break };
+            (position, zoom) = (next, fitted_zoom(next, zoom));
         }
-    }
-    Ok(CameraOptions { center: Some(position), zoom: Some(zoom), ..Default::default() })
+        return Ok(best.0);
+    };
+    Ok(camera(center, fitted_zoom(center, start.1)))
 }
 
 /// How much to scale a view's map about its center for the area `drawn`
-/// there to draw inside `frame` and in front of the horizon: infinity where
-/// nothing limits it, 0 where a sample never faces the camera, and `None`
+/// there to draw inside `frame` and within [`Drawn::reach`]: infinity where
+/// nothing limits it, 0 where a sample is never inside or drawn, and `None`
 /// where the center doesn't draw in front of the camera. Scaling the map
 /// about its center moves a place's homogeneous pixel along the line from the
 /// center's through its own, so each edge of the frame limits the scale
 /// linearly.
 fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
-    let Drawn { center, samples, bulge, horizon } = drawn;
+    let Drawn { center, samples, bulge, reach } = drawn;
     if !(center.is_finite() && center.w > 0.0) {
         return None;
     }
-    let mut scale = *horizon;
+    let mut scale = *reach;
     // Each edge: the axis it crosses, where, and the side of it that is
     // inside, where `inside * (pixel - edge)` is positive.
     for (axis, edge, inside) in
@@ -297,19 +349,6 @@ fn scale_into(drawn: &Drawn, frame: &ScreenRect) -> Option<f64> {
         }
     }
     Some(scale.max(0.0))
-}
-
-/// The middle of the pixels where `samples`, homogeneous pixels, draw in
-/// front of the camera.
-fn middle(samples: &[DVec4]) -> Option<ScreenCoordinate> {
-    let (mut min, mut max) = (DVec2::INFINITY, DVec2::NEG_INFINITY);
-    for sample in samples.iter().filter(|sample| sample.w > 0.0) {
-        let pixel = sample.truncate().truncate() / sample.w;
-        min = min.min(pixel);
-        max = max.max(pixel);
-    }
-    (min.x <= max.x && min.y <= max.y)
-        .then(|| ScreenCoordinate::new(f64::midpoint(min.x, max.x), f64::midpoint(min.y, max.y)))
 }
 
 /// The bounds of the locations at the corners of `transform`'s view and the

@@ -534,16 +534,21 @@ typedef struct mln_camera_update {
  *
  * Without `center`, the middle of the area draws at the focal point, and on
  * each axis the frame's edge nearer the focal point limits the area, so an
- * area fitted off the frame's middle draws smaller. With `center`, that
- * location draws at the focal point, and the area may reach any edge of the
- * frame.
+ * area fitted off the frame's middle draws smaller. In perspective the fit
+ * steps the middle toward the focal point, and may stop a little way off it,
+ * or farther where no camera that draws the whole area brings it nearer.
+ * With `center`, that location draws at the focal point, and the area may
+ * reach any edge of the frame.
  */
 typedef struct mln_camera_fit_options {
   uint32_t size;
   mln_camera_fit_option_fields fields;
   /**
    * Space to leave between the area and each edge of the visible area, 0 by
-   * default.
+   * default. Without `center` the area is centered on the focal point, so an
+   * uneven margin limits both sides of an axis by the edge nearer the focal
+   * point. A fit meant to center the area in a frame off the visible area's
+   * middle sets `focus` to the frame's middle.
    */
   mln_edge_insets margin
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_MARGIN");

@@ -17,7 +17,7 @@ use crate::camera::view::Pose;
 use crate::camera::{
     AnimationOptions, CameraDetents, CameraLimits, CameraMomentum, CameraNotches, CameraOptions, CameraProjection,
     CenterAndBearing, ConstrainMode, FreeCameraOptions, GlobePanMode, MercatorZoom, NorthOrientation, PaddingKeep,
-    ProjectionResolver, TransformState, TransitionEnd, VerticalPerspectiveProjection, View, ViewProjection,
+    ProjectionResolver, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -671,7 +671,8 @@ impl Transform {
         self.state.set_frustum_offset(frustum_offset);
     }
 
-    pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
+    #[cfg(test)]
+    pub(crate) fn set_projection(&mut self, projection: crate::camera::ViewProjection) {
         self.set_projection_resolver(ProjectionResolver::Fixed(projection));
     }
 

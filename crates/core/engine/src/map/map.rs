@@ -1535,8 +1535,8 @@ impl Map {
     /// samples it, at the bearing, grown by how far its edges curve between
     /// samples, since the corners alone miss most of a box whose edges
     /// curve, as a polar cap's do in a polar projection; on the globe, its
-    /// corners, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits
-    /// them.
+    /// corners and the middles of its edges, between which its edges bulge,
+    /// as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits them.
     pub fn camera_for_lat_lng_bounds(
         &self,
         bounds: &LatLngBounds,
@@ -1550,12 +1550,11 @@ impl Map {
     /// The camera that fits every point of `lat_lngs` inside the visible
     /// area less `options.margin`, with `options.center`, or else the middle
     /// of where they draw, at the focal point, as [`CameraFitOptions`]
-    /// describes. On the globe, it fits the corners of their bounds and the
-    /// middles of its edges. The camera has every field that decides what it
-    /// shows: center, zoom, focus, bearing and pitch. Fails with
+    /// describes. The camera has every field that decides what it shows:
+    /// center, zoom, focus, bearing and pitch. Fails with
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
-    /// focus that isn't valid, a margin that leaves no room around the focal
-    /// point, and a middle that has no `LatLng`.
+    /// focus that isn't valid and for a margin that leaves the focal point no
+    /// room, as [`CameraFitOptions`] describes.
     ///
     /// On the flat map the points stand at sea level, and the center keeps
     /// its altitude. Over terrain, where the center will stand isn't known
