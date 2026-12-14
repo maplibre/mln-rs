@@ -406,7 +406,7 @@ struct View {
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
     gestures_deadline: Option<Instant>,
-    /// Keep wheel/pinch/tap zoom anchored at the camera's focal point (Follow mode).
+    /// Keep wheel/pinch/tap zoom anchored at the camera's center (Follow mode).
     center_anchored_zoom: bool,
     /// Whether the most recent `PointerDown` was a primary click/touch (vs right-click).
     last_pointer_primary: bool,
@@ -1431,7 +1431,7 @@ impl View {
     }
 }
 
-/// A discrete delta that zooms `levels` around the camera's focal point, as a
+/// A discrete delta that zooms `levels` around the camera's center, as a
 /// button or a key does.
 fn zoom_step(levels: f64) -> Input {
     Input::Delta {

@@ -121,7 +121,7 @@ pub struct WebMap {
     /// CSS pixels, and device pixels per CSS pixel.
     size: Size,
     pixel_ratio: f64,
-    /// Keep wheel/pinch/tap zoom anchored at the camera's focal point (Follow mode).
+    /// Keep wheel/pinch/tap zoom anchored at the camera's center (Follow mode).
     center_anchored_zoom: bool,
     /// The pointers that went down on the map and haven't lifted.
     pointers: Vec<u32>,
