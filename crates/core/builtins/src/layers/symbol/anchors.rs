@@ -167,7 +167,13 @@ fn resample(
                     }
                 }
             }
+            // In a deeply overscaled tile even a pixel can be smaller
+            // than the precision of the distance along the ancestor's line.
+            let previous = next;
             next += spacing;
+            if next == previous {
+                return resampled;
+            }
         }
         segment_start = segment_end;
     }

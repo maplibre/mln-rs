@@ -178,7 +178,7 @@ impl SymbolLayout {
             SymbolLayoutProperties::default_text_size(),
         );
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;
-        let symbol_spacing = self.tile_pixel_ratio * *layout.symbol_spacing.uniform();
+        let symbol_spacing = self.tile_pixel_ratio * layout.symbol_spacing.uniform().max(1.0);
         let text_max_angle = layout.text_max_angle.uniform().to_radians();
         let placement = *layout.symbol_placement.uniform();
         let text_placement = if values.text_rotation_alignment == TextRotationAlignmentType::Viewport {
@@ -477,12 +477,12 @@ mod tests {
 
     const ANCESTOR: (u8, u32, u32) = (14, 100, 200);
 
-    fn style() -> Style {
+    fn style(spacing: f32) -> Style {
         let icon = |placement: &str| {
             serde_json::json!({
                 "icon-image": "marker", "icon-allow-overlap": true, "icon-ignore-placement": true,
                 "text-field": ["get", "name"], "text-font": ["Test"], "text-allow-overlap": true,
-                "text-ignore-placement": true, "symbol-placement": placement, "symbol-spacing": 120,
+                "text-ignore-placement": true, "symbol-placement": placement, "symbol-spacing": spacing,
             })
         };
         let layer = |id: &str, placement: &str, kind: &str| {
@@ -568,8 +568,18 @@ mod tests {
     }
 
     #[test]
+    fn line_labels_treat_spacing_below_one_pixel_as_one_pixel() {
+        let data = ancestor();
+        let layout = |spacing| anchors(&style(spacing), "line", ANCESTOR, &data);
+        let minimum = layout(1.0);
+        assert_ne!(minimum, []);
+        assert_eq!(layout(-1.0), minimum);
+        assert_eq!(layout(0.001), minimum);
+    }
+
+    #[test]
     fn the_tiles_cut_from_a_tile_lay_out_its_labels_that_fall_in_them() {
-        let style = style();
+        let style = style(120.0);
         let data = ancestor();
         let ancestor = Arc::new(Ancestor::new(data.clone()));
         let (z, x, y) = ANCESTOR;
