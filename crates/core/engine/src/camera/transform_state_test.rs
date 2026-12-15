@@ -516,7 +516,6 @@ fn the_center_at_its_altitude_draws_at_the_center() {
                     camera: Camera {
                         center: LatLng::new(20.0, 10.0).unwrap(),
                         center_altitude,
-                        padding,
                         zoom,
                         pitch: 60.0,
                         bearing: 45.0,
@@ -524,7 +523,7 @@ fn the_center_at_its_altitude_draws_at_the_center() {
                         ..Camera::default()
                     },
                     extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-                    viewport: Viewport { camera_projection, ..Viewport::default() },
+                    viewport: Viewport { padding, camera_projection, ..Viewport::default() },
                     projection: ViewProjection::mercator(),
                 }
                 .to_state()
