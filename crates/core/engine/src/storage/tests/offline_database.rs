@@ -603,13 +603,26 @@ enum Claim {
 #[case::downloaded_again(Claim::Stores)]
 #[case::renewed(Claim::Renews)]
 #[case::merged_from_another_database(Claim::Merges)]
-fn copies_that_a_region_takes_from_the_ambient_cache_make_room_in_it(#[case] claim: Claim) {
+fn copies_that_a_region_takes_from_the_ambient_cache_make_room_in_it(
+    #[case] claim: Claim,
+    #[values(false, true)] tiles: bool,
+) {
+    // Two copies of a kind under `name`: tiles, or resources that are none.
+    let two = |name: &str| {
+        [0, 1].map(|x| {
+            if tiles {
+                tile(&format!("http://example.com/{name}/{{z}}/{{x}}/{{y}}"), x, 0, 1)
+            } else {
+                style(&format!("http://example.com/{name}/{x}"))
+            }
+        })
+    };
     let main = temp_path("main.db");
     let mut db = OfflineDatabase::new(&*main);
     // Two resources of 100 KB, and their pages.
     db.set_maximum_ambient_cache_size(2 * (100 * 1024 + 4096)).unwrap();
     let response = with_data(incompressible(100 * 1024));
-    let browsed = [style("http://example.com/browsed"), tile("http://example.com/browsed/{z}/{x}/{y}", 0, 0, 0)];
+    let browsed = two("browsed");
     for resource in &browsed {
         db.put(resource, &response);
     }
@@ -640,7 +653,7 @@ fn copies_that_a_region_takes_from_the_ambient_cache_make_room_in_it(#[case] cla
         }
     }
 
-    let ambient = [style("http://example.com/ambient"), tile("http://example.com/ambient/{z}/{x}/{y}", 0, 0, 0)];
+    let ambient = two("ambient");
     for resource in &ambient {
         db.put(resource, &response);
     }
