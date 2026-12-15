@@ -381,17 +381,6 @@ impl ParsingContext {
         self.errors.clear();
     }
 
-    /// How many errors parsing has recorded so far.
-    #[must_use]
-    pub(crate) fn error_count(&self) -> usize {
-        self.errors.len()
-    }
-
-    /// Drop the errors recorded since there were `count` of them.
-    pub(crate) fn truncate_errors(&mut self, count: usize) {
-        self.errors.truncate(count);
-    }
-
     /// Parse the given style-spec JSON value as an expression: a literal, or
     /// the form or function that `value[0]` names.
     fn parse_value(
@@ -466,7 +455,7 @@ impl ParsingContext {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Coerce));
             } else {
                 let t = expr.ty();
-                if self.check_type(&t).is_err() || !self.errors.is_empty() {
+                if self.check_type(&t).is_err() {
                     return None;
                 }
             }
