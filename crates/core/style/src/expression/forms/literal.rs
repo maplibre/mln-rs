@@ -105,15 +105,24 @@ impl Literal {
         if let Value::Image(image) = &self.value {
             return FeatureValue::String(image.id().to_owned());
         }
+        let value = to_feature_value(&self.value);
+        // An expression takes a bare array for a call, so `literal` holds a
+        // value that serializes as one. A projection definition does only as
+        // a transition between two projections.
         if self.ty.is_array()
             || matches!(
                 self.ty,
-                Type::Object | Type::VariableAnchorOffsetCollection | Type::NumberArray | Type::ColorArray
+                Type::Object
+                    | Type::VariableAnchorOffsetCollection
+                    | Type::NumberArray
+                    | Type::ColorArray
+                    | Type::Padding
             )
+            || (self.ty == Type::ProjectionDefinition && matches!(value, FeatureValue::Array(_)))
         {
-            FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), to_feature_value(&self.value)])
+            FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), value])
         } else {
-            to_feature_value(&self.value)
+            value
         }
     }
 }
