@@ -4,12 +4,6 @@
 #include "support/resources.h"
 #include "support/test_support.h"
 
-// A registration or completion may outlive the queue and retire on a worker.
-static void count_abandoned(void* user_data) {
-  atomic_fetch_add((atomic_int*)user_data, 1);
-  mln_test_pulse();
-}
-
 static void record_transform(
   void* user_data, mln_resource_kind kind, mln_buffer_view url,
   mln_resource_transform_request request
@@ -77,7 +71,9 @@ static void release_reports_each_abandoned_user_data_once(void) {
   atomic_int live = 0, retired = 0, queued_release = 0;
   atomic_int delivered = 0, pending = 0, unreleased = 0;
   mln_test_delivery_queue queue;
-  mln_test_delivery_queue_create_abandoning(&queue, count_abandoned);
+  mln_test_delivery_queue_create_abandoning(
+    &queue, mln_test_delivery_count_abandoned
+  );
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
 

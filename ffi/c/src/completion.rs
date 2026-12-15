@@ -1,5 +1,6 @@
-//! `mln_completion`: the callback that receives an asynchronous function's
-//! result, exactly once, with its `user_data` released after it.
+//! An accepted `mln_completion` delivers one result and then releases its
+//! `user_data`. If queue disposal prevents delivery, only the queue's
+//! native cleanup hook can free that data.
 //!
 //! A function checks its completion first ([`PendingCompletion::new`]) and
 //! accepts it only once the call succeeds, so a failed call never runs it and

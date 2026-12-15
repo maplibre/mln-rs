@@ -1,7 +1,6 @@
-//! Callback registrations: the host's function pointers, the `user_data` they
-//! take, and the `release_user_data` that frees it exactly once, after the
-//! last call. A registration that names a delivery queue runs its calls and
-//! its release from the queue's dispatch instead of on library threads.
+//! A registration and its queued calls share the host's `user_data`. Dispatch
+//! runs the normal release after the last call. If the queue closes first,
+//! the last owner runs the queue's native cleanup hook, if any.
 //!
 //! A registration is created unaccepted: dropping it then releases nothing,
 //! because the function that took it failed and the caller still owns its
