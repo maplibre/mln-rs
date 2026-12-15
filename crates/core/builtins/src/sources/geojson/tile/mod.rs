@@ -288,8 +288,11 @@ impl TileIndex {
 
 /// Cuts tile `x`, `y` at zoom `z` from `features`, whose positions are their
 /// places in the world square, without an index. `wrap` also gives it what
-/// lies past the antimeridian, and `clip` cuts away what lies past its
-/// buffer. The tile has no polygon whole beside a part of it, as an index's
+/// lies past the antimeridian. `clip` cuts away what lies past its buffer;
+/// without it, the tile also keeps what lies farther, up to the coordinates
+/// that its layers' vertices hold, which is about a tile past its edges. A
+/// vertex past those would move onto them one axis at a time, and bend its
+/// line. The tile has no polygon whole beside a part of it, as an index's
 /// tiles do.
 #[must_use]
 pub fn cut_tile(
@@ -308,15 +311,20 @@ pub fn cut_tile(
     if wrap {
         features = clip::wrap(features, buffer, options.line_metrics);
     }
-    if clip || options.line_metrics {
-        let (x, y) = (f64::from(x), f64::from(y));
-        let line_metrics = options.line_metrics;
-        let (x1, x2) = ((x - buffer) / z2, (x + 1.0 + buffer) / z2);
-        let (y1, y2) = ((y - buffer) / z2, (y + 1.0 + buffer) / z2);
-        let column = clip_axis::<X>(&features, x1, x2, -1.0, 2.0, NONE_WHOLE, line_metrics);
-        features = clip_axis::<Y>(&column, y1, y2, -1.0, 2.0, NONE_WHOLE, line_metrics).into_owned();
+    // How far past the tile's edges a vertex holds a coordinate, in tiles:
+    // half an `i16`'s range, as a vertex keeps a flag beside it.
+    let reach = f64::from(i16::MAX / 2) / f64::from(options.extent) - 1.0;
+    let pad = if clip || options.line_metrics { buffer } else { reach.max(buffer) };
+    let mut bbox = Bbox::EMPTY;
+    for feature in &features {
+        bbox.extend(feature.bbox);
     }
-    Tile::new(&features, TileId { z, x, y }, options.extent, tolerance, NONE_WHOLE, options.line_metrics).features
+    let line_metrics = options.line_metrics;
+    let (x1, x2) = ((f64::from(x) - pad) / z2, (f64::from(x) + 1.0 + pad) / z2);
+    let (y1, y2) = ((f64::from(y) - pad) / z2, (f64::from(y) + 1.0 + pad) / z2);
+    let column = clip_axis::<X>(&features, x1, x2, bbox.min.x, bbox.max.x, NONE_WHOLE, line_metrics);
+    let features = clip_axis::<Y>(&column, y1, y2, bbox.min.y, bbox.max.y, NONE_WHOLE, line_metrics);
+    Tile::new(&features, TileId { z, x, y }, options.extent, tolerance, NONE_WHOLE, line_metrics).features
 }
 
 #[cfg(test)]
