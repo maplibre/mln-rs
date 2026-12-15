@@ -106,21 +106,22 @@ impl Literal {
             return FeatureValue::String(image.id().to_owned());
         }
         let value = to_feature_value(&self.value);
+        let call = |name: &str, argument| FeatureValue::Array(vec![FeatureValue::String(name.to_owned()), argument]);
         // An expression takes a bare array for a call, so `literal` holds a
         // value that serializes as one. A projection definition does only as
         // a transition between two projections.
-        if self.ty.is_array()
+        if self.ty == Type::Padding {
+            // An array of numbers is a padding only where one is expected,
+            // so `to-padding` makes it one anywhere.
+            call("to-padding", call("literal", value))
+        } else if self.ty.is_array()
             || matches!(
                 self.ty,
-                Type::Object
-                    | Type::VariableAnchorOffsetCollection
-                    | Type::NumberArray
-                    | Type::ColorArray
-                    | Type::Padding
+                Type::Object | Type::VariableAnchorOffsetCollection | Type::NumberArray | Type::ColorArray
             )
             || (self.ty == Type::ProjectionDefinition && matches!(value, FeatureValue::Array(_)))
         {
-            FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), value])
+            call("literal", value)
         } else {
             value
         }
