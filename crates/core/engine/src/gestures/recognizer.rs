@@ -217,7 +217,9 @@ impl Pinch {
         }
 
         let pan = if self.panning { mid - last_mid } else { DVec2::ZERO };
-        let zoom = if self.zooming && last_dist > 0.0 { (distance / last_dist).log2() } else { 0.0 };
+        // Touches that meet have no distance to take a ratio of, on the step
+        // into the meeting or the one out of it.
+        let zoom = if self.zooming && distance > 0.0 && last_dist > 0.0 { (distance / last_dist).log2() } else { 0.0 };
         let bearing = if self.rotating { -angle(lb - la, vector) } else { 0.0 };
         self.last = points;
         if pan == DVec2::ZERO && zoom == 0.0 && bearing == 0.0 {
@@ -651,7 +653,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 self.delta(anchor.map(to_vec2), discrete, [pan.x, pan.y, zoom, bearing, pitch], now)
             }
             Input::DeltaEnd { fling } => self.delta_end(fling, now),
-            Input::DeltaCancel => self.delta_cancel(now),
+            Input::DeltaCancel => self.delta_cancel(),
             Input::DragDecision { id, drag_action } => self.drag_decision(id, drag_action),
             Input::ConfirmTap { id } => self.confirm_tap(id),
         }
@@ -1340,11 +1342,13 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         Release { speeds, anchors: [anchor; 4] }
     }
 
-    fn delta_cancel(&mut self, now: f64) -> bool {
+    /// Ends the deltas alone: a tap waiting to confirm isn't theirs to drop.
+    fn delta_cancel(&mut self) -> bool {
         if !matches!(self.mode, Mode::Idle) || self.deltas.is_none() {
             return false;
         }
-        self.finish(now, Finish::Cancel);
+        self.deltas = None;
+        self.cancel_phase();
         true
     }
 }
