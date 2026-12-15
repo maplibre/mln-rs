@@ -239,7 +239,6 @@ impl StyleLoader {
     /// Loads the style document `json`, parsed against `registry`, and
     /// cancels a URL load.
     pub(crate) fn load_json(&mut self, registry: &Arc<StyleRegistry>, json: &str) -> Vec<LoadEvent> {
-        self.last_error = None;
         let mut events = vec![LoadEvent::Loading];
         self.request = None;
         self.style_load = self.next_load();
@@ -532,7 +531,11 @@ impl StyleLoader {
             Err(error) => {
                 let message = format!("Failed to parse style: {error}");
                 tracing::error!(target: log_target::PARSE_STYLE, error = %error, "Failed to parse the style");
-                self.last_error = Some(error.clone());
+                // A document that fails to parse leaves a loaded style as it
+                // is, its error with it.
+                if !self.document_loaded {
+                    self.last_error = Some(error.clone());
+                }
                 events.push(LoadEvent::Failed(StyleLoadError::Parse(message)));
                 events.push(LoadEvent::ResourceError(error));
                 return;

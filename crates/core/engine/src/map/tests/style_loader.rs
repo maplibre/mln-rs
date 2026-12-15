@@ -222,6 +222,17 @@ fn a_still_image_fails_with_the_error_of_json_that_is_no_style() {
     assert_eq!("style must be an object", error.message);
 }
 
+/// JSON that is no style leaves the loaded style as it is, so a still image
+/// of it starts as before.
+#[test]
+fn a_still_image_starts_after_json_that_is_no_style_leaves_the_loaded_style() {
+    let (mut map, _run_loop) = static_map_with_style_response(|_| None);
+    map.load_style_json(REMOTE);
+    map.load_style_json("[]");
+    assert!(map.style_document_loaded());
+    map.request_still_image().expect("an image of the style that stays");
+}
+
 /// A still image waits for a style that is on its way, and starts again
 /// once a load that failed brings its style after all.
 #[test]
