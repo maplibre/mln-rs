@@ -97,7 +97,7 @@ impl RenderOrchestrator {
         };
         let mut layers = QueryLayers::default();
         for layer in render_layers {
-            layers.entry(layer.id().to_owned()).or_insert(layer);
+            layers.entry(layer.id()).or_insert(layer);
         }
 
         self.query_rendered_features_in(geometry, options, &layers)
@@ -199,7 +199,7 @@ impl RenderOrchestrator {
                 source.clone_into(&mut hit.source);
             }
             #[expect(clippy::iter_with_drain, reason = "the next layer reuses `hits`")]
-            results_by_layer.entry(id.clone()).or_default().extend(hits.drain(..).map(Found::from));
+            results_by_layer.entry((*id).to_owned()).or_default().extend(hits.drain(..).map(Found::from));
         }
     }
 
@@ -217,14 +217,14 @@ impl RenderOrchestrator {
                 continue;
             }
             if layer.base().evaluated_properties.entry().places() {
-                symbol_layers.insert(id.clone(), layer);
+                symbol_layers.insert(*id, layer);
             }
             let mode = QueryMode::for_layer(layer, elevation.is_some());
             let group = &mut groups[mode as usize];
-            group.layers.insert(id.clone(), layer);
+            group.layers.insert(*id, layer);
             let source_id = layer.base().style.base().source.as_str();
             if !source_id.is_empty() {
-                group.of_source.entry(source_id).or_default().insert(id.clone(), layer);
+                group.of_source.entry(source_id).or_default().insert(*id, layer);
             }
         }
 
