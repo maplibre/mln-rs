@@ -223,6 +223,18 @@ mod tests {
     }
 
     #[test]
+    fn resampling_stops_when_spacing_cannot_advance_the_distance() {
+        let line = vertical(1);
+        let seen = std::cell::Cell::new(false);
+        let keep = |_| {
+            assert!(!seen.replace(true), "repeated the same anchor");
+            true
+        };
+        let result = resample(&line, &LABEL, 4.0, f32::EPSILON, PI, line_length(&line), &keep);
+        assert_eq!(result.kept.len(), 1);
+    }
+
+    #[test]
     fn line_anchors_repeat_at_the_spacing_where_the_label_fits() {
         assert_eq!(line_anchors(&vertical(1), &LABEL, 3.0, PI, 1.0), vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]);
         // Labels longer than three quarters of the spacing keep a
