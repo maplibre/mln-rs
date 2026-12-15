@@ -1973,8 +1973,6 @@ MLN_API mln_status mln_map_remove_feature_state(
  * - An image that fails ends its demand with MLN_RENDER_RESULT_NO_UPDATE.
  *
  * Completes with:
- * - MLN_STATUS_INVALID_STATE for a continuous map, while another image is on
- *   its way, or when the map has no style loaded or on its way.
  * - MLN_STATUS_CANCELLED when the map is released before the image is done.
  * - MLN_STATUS_NATIVE_ERROR when the style or a resource that the image needs
  *   fails to load, or rendering the image fails on the GPU.

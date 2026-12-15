@@ -401,9 +401,12 @@ fn sprite_error(
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     file_source.set_response(Kind::SpriteImage, image);
     file_source.set_response(Kind::SpriteJSON, json);
-    let (map, event) = load_sprite(file_source, &default_sprite_path(), 1.0, &run_loop);
+    let (mut map, event) = load_sprite(file_source, &default_sprite_path(), 1.0, &run_loop);
     let MapEvent::SpriteError(Some(_), error) = event else { panic!("{event:?}") };
-    // A failed sprite stops failing still images only with the next load.
+    // A failed sprite stops failing still images only with the next style
+    // that loads: JSON that is none leaves the style, and its error.
+    assert_eq!(Some(&error), map.last_style_error());
+    map.load_style_json("[]");
     assert_eq!(Some(&error), map.last_style_error());
     error.to_string()
 }
