@@ -396,6 +396,9 @@ struct BakeState<'a> {
     vertices: Vec<ModelVertex>,
     indices: Vec<u16>,
     primitives: Vec<DecodedPrimitive>,
+    /// The triangle primitives of the scene's meshes read so far, whether or
+    /// not they yielded a triangle.
+    source_primitives: usize,
     images: Vec<&'a [u8]>,
     image_map: BTreeMap<usize, u32>,
 }
@@ -436,6 +439,7 @@ impl<'a> GltfDoc<'a, '_> {
             vertices: Vec::new(),
             indices: Vec::new(),
             primitives: Vec::new(),
+            source_primitives: 0,
             images: Vec::new(),
             image_map: BTreeMap::new(),
         };
@@ -537,6 +541,10 @@ impl<'a> GltfDoc<'a, '_> {
         if !matches!(mode, 4..=6) {
             return Ok(());
         }
+        // One that yields no triangles costs reading its accessors still, so
+        // it counts toward the cap as one that draws does.
+        state.source_primitives += 1;
+        check_caps(0, 0, state.source_primitives)?;
 
         let attrs = prim
             .get("attributes")
@@ -1675,6 +1683,36 @@ mod tests {
         let mut oob_bin = vec![0u8; 36];
         oob_bin.extend_from_slice(bytemuck::cast_slice(&[0u16, 1, 99]));
         assert!(parse_glb(&pack_glb(&oob_idx, &oob_bin)).is_err());
+    }
+
+    // A primitive that yields no triangles costs reading its accessors, which
+    // cost a file no bytes without a `bufferView`: such primitives count
+    // toward the model's cap as the ones that draw do.
+    #[test]
+    fn empty_triangle_primitives_count_toward_the_primitive_cap() {
+        let positions: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let bin: &[u8] = bytemuck::cast_slice(&positions);
+        // One triangle, and `empty` primitives of two points each.
+        let glb = |empty: usize| {
+            let mut primitives = vec![json!({ "attributes": { "POSITION": 1 } }); empty];
+            primitives.push(json!({ "attributes": { "POSITION": 0 } }));
+            let gltf = json!({
+                "asset": { "version": "2.0" },
+                "scene": 0,
+                "scenes": [{ "nodes": [0] }],
+                "nodes": [{ "mesh": 0 }],
+                "meshes": [{ "primitives": primitives }],
+                "buffers": [{ "byteLength": bin.len() }],
+                "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+                "accessors": [
+                    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+                    { "componentType": 5126, "count": 2, "type": "VEC3" }
+                ]
+            });
+            pack_glb(&gltf, bin)
+        };
+        assert!(parse_glb(&glb(MAX_MODEL_PRIMITIVES - 1)).is_ok_and(|decoded| decoded.primitives.len() == 1));
+        assert!(parse_glb(&glb(MAX_MODEL_PRIMITIVES)).is_err());
     }
 
     #[test]
