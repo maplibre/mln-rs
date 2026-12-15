@@ -1133,11 +1133,16 @@ impl VulkanGpu {
         self.submit_batch(Some(command_buffer))
     }
 
-    /// Drops `command_buffer`, recording, unsubmitted.
+    /// Discards an unsubmitted command buffer, whether or not recording ended.
     pub(crate) fn abandon_recording(&mut self, command_buffer: vk::CommandBuffer) {
-        // SAFETY: the command buffer is recording, not pending.
-        let _ = unsafe { self.vk().reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty()) };
-        self.free_command_buffers.push(command_buffer);
+        // SAFETY: the buffer belongs to this pool and was never submitted.
+        unsafe {
+            if self.vk().reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty()).is_ok() {
+                self.free_command_buffers.push(command_buffer);
+            } else {
+                self.vk().free_command_buffers(self.command_pool, &[command_buffer]);
+            }
+        }
     }
 
     /// The render pass that draws over `texture`, a color render target,
@@ -1240,7 +1245,14 @@ impl VulkanGpu {
         let fence = match submitted {
             Ok(fence) => fence,
             Err(error) => {
-                self.free_command_buffers.extend(command_buffers);
+                // A fence failure can leave buffers recording. A lost device
+                // can still have the submission pending, so leave those
+                // buffers with their pool until teardown.
+                if self.device.lost().is_none() {
+                    for buffer in command_buffers {
+                        self.abandon_recording(buffer);
+                    }
+                }
                 return Err(error);
             }
         };
