@@ -278,8 +278,9 @@ fn a_pinch_whose_touches_meet_keeps_zooming_and_glides_on_release() {
         rig.to(2, 400.0 + half, 300.0);
         rig.frame();
     }
-    // Two levels out from 200 px to 50, and log2(300 / 30) in from the first
-    // spread the fingers' distance measures; the steps into and out of the
+    // Each finger moves in turn: three levels out from 200 px to 25, where
+    // the first finger reaches the other, and log2(300 / 15) in from the
+    // 15 px that its first move apart opens. The steps into and out of the
     // meeting have no ratio to zoom by.
     let zoom = rig.zoom();
     assert_abs_diff_eq!(zoom, 12.0 - 2.0 + 10f64.log2(), epsilon = 1e-6);
