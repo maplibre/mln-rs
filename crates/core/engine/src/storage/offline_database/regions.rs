@@ -300,13 +300,45 @@ impl OfflineDatabase {
     ) -> DbResult<u64> {
         self.check_flags()?;
 
-        let mut size = self.put_internal(resource, response, false)?.1;
+        let (inserted, mut size) = self.put_internal(resource, response, false)?;
         if response.is_not_modified() {
             // A 304 keeps the stored data, so report the size it takes up.
             size = self.has_internal(resource)?.map_or(0, |(stored, _)| stored);
         }
+        // A row that the put added was never the ambient cache's.
+        if !inserted {
+            self.take_from_ambient_cache(resource)?;
+        }
         self.mark_used(region_id, resource)?;
         Ok(size)
+    }
+
+    /// Forgets the ambient cache's tracked size if `resource` is one of its
+    /// copies, for a region that is about to hold the copy: the next write
+    /// to the ambient cache then reads the size of what is left of it.
+    fn take_from_ambient_cache(&mut self, resource: &Resource) -> DbResult<()> {
+        if self.current_ambient_cache_size.is_none() {
+            return Ok(());
+        }
+        let ambient = match Stored::of(resource) {
+            Stored::Tile(t) => self.query_row(
+                "SELECT 1 FROM tiles \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ? \
+                 AND NOT EXISTS (SELECT 1 FROM region_tiles WHERE tile_id = tiles.id)",
+                params![t.url_template, t.pixel_ratio, t.x, t.y, t.z],
+                |_| Ok(()),
+            )?,
+            Stored::Resource { url, .. } => self.query_row(
+                "SELECT 1 FROM resources \
+                 WHERE url = ? AND NOT EXISTS (SELECT 1 FROM region_resources WHERE resource_id = resources.id)",
+                params![url],
+                |_| Ok(()),
+            )?,
+        };
+        if ambient.is_some() {
+            self.current_ambient_cache_size = None;
+        }
+        Ok(())
     }
 
     /// Adds `resource`, which the database holds, to the region.
@@ -334,6 +366,7 @@ impl OfflineDatabase {
             }
             self.with_transaction(Begin::Deferred, |this| {
                 for resource in resources {
+                    this.take_from_ambient_cache(resource)?;
                     this.mark_used(region_id, resource)?;
                 }
                 Ok(())

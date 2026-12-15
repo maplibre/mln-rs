@@ -589,6 +589,45 @@ fn region_resources_neither_count_toward_nor_leave_the_ambient_cache() {
     }
 }
 
+/// How a region comes to hold a copy that the ambient cache had.
+#[derive(Clone, Copy)]
+enum Claim {
+    Marks,
+    Stores,
+    Renews,
+}
+
+#[rstest::rstest]
+#[case::marked_as_used(Claim::Marks)]
+#[case::downloaded_again(Claim::Stores)]
+#[case::renewed(Claim::Renews)]
+fn copies_that_a_region_takes_from_the_ambient_cache_make_room_in_it(#[case] claim: Claim) {
+    let mut db = OfflineDatabase::new(":memory:");
+    // Two resources of 100 KB, and their pages.
+    db.set_maximum_ambient_cache_size(2 * (100 * 1024 + 4096)).unwrap();
+    let response = with_data(incompressible(100 * 1024));
+    let browsed = [style("http://example.com/browsed/0"), style("http://example.com/browsed/1")];
+    for resource in &browsed {
+        db.put(resource, &response);
+    }
+
+    let region = region(&mut db, &world());
+    let answers = |answer: &Response| browsed.clone().map(|resource| (resource, answer.clone()));
+    let status = &mut OfflineRegionStatus::default();
+    match claim {
+        Claim::Marks => db.mark_used_resources(region.id, &browsed),
+        Claim::Stores => db.put_region_resources(region.id, &answers(&response), status),
+        Claim::Renews => db.put_region_resources(region.id, &answers(&Response::not_modified()), status),
+    }
+
+    for url in ["http://example.com/ambient/0", "http://example.com/ambient/1"] {
+        db.put(&style(url), &response);
+    }
+    for url in ["browsed/0", "browsed/1", "ambient/0", "ambient/1"] {
+        assert!(db.get(&style(&format!("http://example.com/{url}"))).is_some(), "{url}");
+    }
+}
+
 #[test]
 fn a_response_larger_than_the_ambient_cache_is_not_stored() {
     for (maximum, size) in [(100 * 1024, 100 * 1024 + 4096), (0, 1024)] {
