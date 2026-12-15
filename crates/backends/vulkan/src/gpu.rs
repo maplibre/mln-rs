@@ -1231,6 +1231,30 @@ impl VulkanGpu {
             }
         }
         command_buffers.extend(recorded);
+        let submitted = self.submit_commands(&command_buffers);
+        // The batch consumes its semaphores even on failure. The surface
+        // can destroy them before the next submit.
+        self.waits.clear();
+        self.signals.clear();
+        self.timeline = false;
+        let fence = match submitted {
+            Ok(fence) => fence,
+            Err(error) => {
+                self.free_command_buffers.extend(command_buffers);
+                return Err(error);
+            }
+        };
+        let serial = self.next_serial;
+        self.in_flight.push_back(Submission { serial, fence, command_buffers });
+        self.next_serial = serial + 1;
+        // Saved off this thread once no new pipeline has come for a while,
+        // even if nothing is drawn after.
+        self.device.shared.schedule_pipeline_cache_save();
+        Ok(())
+    }
+
+    /// Ends and submits the batch, returning the fence that tracks it.
+    fn submit_commands(&mut self, command_buffers: &[vk::CommandBuffer]) -> Result<vk::Fence, GpuError> {
         let fence = match self.free_fences.pop() {
             // SAFETY: the fence's submission has finished.
             Some(fence) => unsafe { self.vk().reset_fences(&[fence]) }.map(|()| fence),
@@ -1252,7 +1276,7 @@ impl VulkanGpu {
             .wait_semaphore_values(&wait_values)
             .signal_semaphore_values(&signal_values);
         let mut submit_info = vk::SubmitInfo::default()
-            .command_buffers(&command_buffers)
+            .command_buffers(command_buffers)
             .wait_semaphores(&wait_semaphores)
             .wait_dst_stage_mask(&wait_stages)
             .signal_semaphores(&signal_semaphores);
@@ -1267,19 +1291,9 @@ impl VulkanGpu {
         });
         if let Err(error) = submitted {
             self.free_fences.push(fence);
-            self.free_command_buffers.extend(command_buffers);
             return Err(vk_error("submitting")(error));
         }
-        self.waits.clear();
-        self.signals.clear();
-        self.timeline = false;
-        let serial = self.next_serial;
-        self.in_flight.push_back(Submission { serial, fence, command_buffers });
-        self.next_serial = serial + 1;
-        // Saved off this thread once no new pipeline has come for a while,
-        // even if nothing is drawn after.
-        self.device.shared.schedule_pipeline_cache_save();
-        Ok(())
+        Ok(fence)
     }
 
     /// Blocks until the submit of `serial` has finished.
