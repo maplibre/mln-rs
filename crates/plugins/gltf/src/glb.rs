@@ -29,7 +29,8 @@ pub(crate) const MAX_NODE_DEPTH: usize = 128;
 pub(crate) const MAX_MODEL_VERTICES: usize = 200_000;
 /// Maximum baked triangle indices per model (200k triangles).
 pub(crate) const MAX_MODEL_INDICES: usize = 600_000;
-/// Maximum emitted draw primitives per model (after `u16` splitting).
+/// Maximum primitives per model: of those its scene's nodes reach, whatever
+/// they yield, and of the draw primitives it emits (after `u16` splitting).
 pub(crate) const MAX_MODEL_PRIMITIVES: usize = 256;
 /// Maximum distinct embedded images decoded per model.
 pub(crate) const MAX_MODEL_IMAGES: usize = 64;
@@ -396,8 +397,8 @@ struct BakeState<'a> {
     vertices: Vec<ModelVertex>,
     indices: Vec<u16>,
     primitives: Vec<DecodedPrimitive>,
-    /// The triangle primitives of the scene's meshes read so far, whether or
-    /// not they yielded a triangle.
+    /// The primitives of the scene's meshes reached so far, whatever they
+    /// yielded.
     source_primitives: usize,
     images: Vec<&'a [u8]>,
     image_map: BTreeMap<usize, u32>,
@@ -536,15 +537,16 @@ impl<'a> GltfDoc<'a, '_> {
         world: Mat4,
         state: &mut BakeState<'a>,
     ) -> Result<()> {
+        // A primitive that yields nothing still costs reaching it, once for
+        // each node that names its mesh, and reading its accessors if it is
+        // of triangles: it counts toward the cap as one that draws does.
+        state.source_primitives += 1;
+        check_caps(0, 0, state.source_primitives)?;
         // Mode defaults to 4 (TRIANGLES). Non-triangle modes (POINTS/LINES) are skipped.
         let mode = prim.get("mode").and_then(Value::as_u64).unwrap_or(4);
         if !matches!(mode, 4..=6) {
             return Ok(());
         }
-        // One that yields no triangles costs reading its accessors still, so
-        // it counts toward the cap as one that draws does.
-        state.source_primitives += 1;
-        check_caps(0, 0, state.source_primitives)?;
 
         let attrs = prim
             .get("attributes")
@@ -1685,16 +1687,16 @@ mod tests {
         assert!(parse_glb(&pack_glb(&oob_idx, &oob_bin)).is_err());
     }
 
-    // A primitive that yields no triangles costs reading its accessors, which
-    // cost a file no bytes without a `bufferView`: such primitives count
-    // toward the model's cap as the ones that draw do.
+    // A primitive that yields no triangles costs reaching it, and reading
+    // its accessors, which cost a file no bytes without a `bufferView`: such
+    // primitives count toward the model's cap as the ones that draw do.
     #[test]
-    fn empty_triangle_primitives_count_toward_the_primitive_cap() {
+    fn primitives_that_draw_nothing_count_toward_the_primitive_cap() {
         let positions: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let bin: &[u8] = bytemuck::cast_slice(&positions);
-        // One triangle, and `empty` primitives of two points each.
-        let glb = |empty: usize| {
-            let mut primitives = vec![json!({ "attributes": { "POSITION": 1 } }); empty];
+        // One triangle after `count` primitives that draw `nothing`.
+        let glb = |nothing: &Value, count: usize| {
+            let mut primitives = vec![nothing.clone(); count];
             primitives.push(json!({ "attributes": { "POSITION": 0 } }));
             let gltf = json!({
                 "asset": { "version": "2.0" },
@@ -1711,8 +1713,13 @@ mod tests {
             });
             pack_glb(&gltf, bin)
         };
-        assert!(parse_glb(&glb(MAX_MODEL_PRIMITIVES - 1)).is_ok_and(|decoded| decoded.primitives.len() == 1));
-        assert!(parse_glb(&glb(MAX_MODEL_PRIMITIVES)).is_err());
+        let triangles_of_two_points = json!({ "attributes": { "POSITION": 1 } });
+        let points = json!({ "mode": 0, "attributes": { "POSITION": 1 } });
+        for nothing in [&triangles_of_two_points, &points] {
+            let fits = glb(nothing, MAX_MODEL_PRIMITIVES - 1);
+            assert!(parse_glb(&fits).is_ok_and(|decoded| decoded.primitives.len() == 1), "{nothing}");
+            assert!(parse_glb(&glb(nothing, MAX_MODEL_PRIMITIVES)).is_err(), "{nothing}");
+        }
     }
 
     #[test]
