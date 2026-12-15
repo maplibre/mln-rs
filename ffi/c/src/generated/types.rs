@@ -2561,9 +2561,13 @@ pub struct mln_delivery_queue_options {
     /** Tells the caller when the empty queue gains calls. Dispatch the queue after
  each wake.*/
     pub wake: mln_wake,
-    /** Runs in place of a registration's release function when you dispose of
- the queue before that function can run. Null leaves that user data
- unreleased.*/
+    /** Frees the user data of an accepted registration whose release cannot
+ run because you disposed of the queue. Also covers an undelivered
+ completion, even one without a release function.
+
+ Runs once the last user is done, possibly on another thread after
+ disposal returns. Keep this function callable until then. Null leaves
+ that user data unreleased.*/
     pub release_abandoned_user_data: mln_user_data_release,
 }
 pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: mln_rendered_query_geometry_type = 1;

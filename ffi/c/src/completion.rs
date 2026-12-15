@@ -12,8 +12,8 @@ use std::sync::Arc;
 use mln_style::error::ErrorKind;
 
 use crate::buffer::{LentText, Strided};
-use crate::callback::{self, UserData};
-use crate::delivery::{Call, Hold, Queue};
+use crate::callback::{self, CallbackData, UserData};
+use crate::delivery::Queue;
 use crate::error::Error;
 use crate::generated::types::{
     MLN_STATUS_CANCELLED, MLN_STATUS_OK, mln_buffer_view, mln_completion, mln_completion_result,
@@ -102,19 +102,19 @@ type Callback = unsafe extern "C" fn(*mut c_void, *const mln_completion_result);
 
 struct Sink {
     callback: Callback,
-    user_data: UserData,
+    data: CallbackData,
     release: crate::generated::types::mln_user_data_release,
     queue: Option<Arc<Queue>>,
-    hold: Option<Hold>,
 }
 
 impl Sink {
     fn deliver<V: CompletionValue>(self, result: Result<V, Error>, generations: Generations) {
-        let Self { callback, user_data, release, queue, hold } = self;
+        let Self { callback, data, release, queue } = self;
         let run = move || {
             if process_exit::exiting() {
                 return;
             }
+            let user_data = data.take();
             invoke(callback, user_data, &result, generations);
             if let Some(release) = release
                 && !process_exit::exiting()
@@ -126,9 +126,9 @@ impl Sink {
         };
         match queue {
             None => run(),
-            // A released queue refuses the call, and reported the user data
-            // abandoned when it closed.
-            Some(queue) => drop(queue.push_last(Call::new(run), hold)),
+            Some(queue) => {
+                queue.push(run);
+            }
         }
     }
 }
@@ -189,8 +189,8 @@ impl PendingCompletion {
         let user_data = UserData::new(descriptor.user_data);
         // The result owns the user data, even without a release, so a queue
         // that never runs it reports the user data abandoned.
-        let hold = queue.as_ref().map(|queue| queue.hold(user_data)).transpose()?.flatten();
-        Ok(Self(Sink { callback, user_data, release: descriptor.release_user_data, queue, hold }))
+        let data = CallbackData::new(user_data, queue.as_ref().and_then(|queue| queue.abandon));
+        Ok(Self(Sink { callback, data, release: descriptor.release_user_data, queue }))
     }
 
     /// As [`Self::new`], for a command, which takes null when its caller
@@ -209,6 +209,7 @@ impl PendingCompletion {
 
     /// Commits to running the completion once.
     pub(crate) fn accept(self) -> Completion {
+        self.0.data.accept();
         Completion(Some(self.0))
     }
 }
@@ -445,8 +446,9 @@ pub(crate) mod tests {
         let log = Log::new();
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         drop(pending(&descriptor(log.pointer('1'), 0)));
-        drop(pending(&descriptor(log.pointer('2'), queue)));
+        let rejected = pending(&descriptor(log.pointer('2'), queue));
         crate::base::tests::dispose(queue);
+        drop(rejected);
         assert_eq!(log.take(), "");
     }
 
@@ -498,11 +500,9 @@ pub(crate) mod tests {
         let in_flight =
             pending(&mln_completion { release_user_data: None, ..descriptor(log.pointer('2'), queue) }).accept();
         crate::base::tests::dispose(queue);
-        let mut reports: Vec<char> = log.take().chars().collect();
-        reports.sort_unstable();
-        assert_eq!(reports.into_iter().collect::<String>(), "12aa");
+        assert_eq!(log.take(), "1a");
         drop(in_flight);
-        assert_eq!(log.take(), "");
+        assert_eq!(log.take(), "2a");
     }
 
     #[test]
