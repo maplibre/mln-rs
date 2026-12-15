@@ -264,6 +264,32 @@ fn lifting_a_finger_out_of_a_pinch_doesnt_fling_the_map() {
 }
 
 #[test]
+fn a_pinch_whose_touches_meet_keeps_zooming_and_glides_on_release() {
+    let mut rig = Rig::new();
+    rig.down(1, PointerKind::Touch, 300.0, 300.0);
+    rig.down(2, PointerKind::Touch, 500.0, 300.0);
+    // The fingers close from 200 px apart until they meet, then spread to
+    // 300 px apart. The rig's camera takes no invalid delta.
+    let closing = (0..4).rev().map(|i| 25.0 * f64::from(i));
+    let spreading = (1..=10).map(|i| 15.0 * f64::from(i));
+    for half in closing.chain(spreading) {
+        rig.now += 16.0;
+        rig.to(1, 400.0 - half, 300.0);
+        rig.to(2, 400.0 + half, 300.0);
+        rig.frame();
+    }
+    // Two levels out from 200 px to 50, and log2(300 / 30) in from the first
+    // spread the fingers' distance measures; the steps into and out of the
+    // meeting have no ratio to zoom by.
+    let zoom = rig.zoom();
+    assert_abs_diff_eq!(zoom, 12.0 - 2.0 + 10f64.log2(), epsilon = 1e-6);
+    rig.up(1, 250.0, 300.0);
+    rig.up(2, 550.0, 300.0);
+    rig.settle();
+    assert!(rig.zoom() > zoom + 0.1, "{zoom} -> {}", rig.zoom());
+}
+
+#[test]
 fn pan_and_zoom_turn_their_gestures_off() {
     let mut off = GestureOptions::default();
     off.axes.pan = false;
