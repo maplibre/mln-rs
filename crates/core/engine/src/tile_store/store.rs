@@ -436,8 +436,8 @@ impl TileStore {
         }
     }
 
-    /// Shifts the world-copy wraps of every source's rendered entries when
-    /// the camera's longitude wraps across the antimeridian.
+    /// Shifts the world-copy wraps of every source's rendered entries and
+    /// occluders when the camera's longitude wraps across the antimeridian.
     pub(crate) fn shift_rendered_wraps(&mut self, wrap_delta: i16) {
         for source in self.sources.values_mut() {
             source.shift_rendered_wraps(wrap_delta);

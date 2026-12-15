@@ -338,17 +338,21 @@ impl SourceTiles {
         Some(())
     }
 
-    /// Shifts the world-copy wraps of the rendered entries by `wrap_delta`
-    /// when the camera's longitude wraps across the antimeridian, so that the
-    /// cover's next update finds what it carries over from each under the
-    /// wrap the view now gives it. Canonical tiles in `self.tiles` are
-    /// wrap-free and stay untouched, and so do the occluders, which every
-    /// update of the cover makes anew.
+    /// Shifts the world-copy wraps of rendered entries and occluders by
+    /// `wrap_delta` when the camera's longitude wraps across the antimeridian.
+    /// Canonical tiles in `self.tiles` are wrap-free and stay untouched.
+    ///
+    /// The occluders move with the entries they are of: a source whose
+    /// origin gives no cover, as one whose data is loading, draws with both
+    /// as they were until its cover updates.
     ///
     /// The cover clamps root wraps tightly around the camera, so a wrap jump
     /// never overflows `i16` and shifting uniformly preserves sorted order.
     pub(crate) fn shift_rendered_wraps(&mut self, wrap_delta: i16) {
         self.rendered.map_keys_monotonic(|id| *id = id.shifted(wrap_delta));
+        for id in self.occluders.iter_mut().chain(&mut self.clip_occluders) {
+            *id = id.shifted(wrap_delta);
+        }
     }
 }
 
