@@ -810,6 +810,9 @@ impl OfflineDownload {
                     );
                 } else {
                     self.status.required_resource_count -= 1;
+                    if resource.kind == Kind::Tile {
+                        self.status.required_tile_count = self.status.required_tile_count.saturating_sub(1);
+                    }
                 }
                 if resource.kind == Kind::Source
                     && self.required_source_urls.remove(&resource.url)

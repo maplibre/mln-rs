@@ -34,9 +34,6 @@ pub(crate) fn error_retry_timeout(
     retry_after: Option<Timestamp>,
     now: Timestamp,
 ) -> Option<Duration> {
-    if !failed_request_reason.retries() {
-        return None;
-    }
     match (failed_request_reason, retry_after) {
         (Reason::Server | Reason::RateLimit, Some(retry_after)) => {
             Some(until(retry_after, now).max(MINIMUM_RETRY_AFTER))
@@ -46,7 +43,7 @@ pub(crate) fn error_retry_timeout(
         // Immediate exponential backoff.
         (Reason::Connection, _) => Some(backoff(failed_requests.saturating_sub(1))),
         (Reason::RateLimit, None) => Some(DEFAULT_RATE_LIMIT_TIMEOUT),
-        // The reasons without a retry, which returned above.
+        // The reasons without a retry: `Reason::retries` names the others.
         (Reason::NotFound | Reason::Other, _) => None,
     }
 }
