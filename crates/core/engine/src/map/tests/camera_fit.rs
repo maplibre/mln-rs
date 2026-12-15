@@ -1023,6 +1023,27 @@ fn a_steep_fit_centers_the_area_s_picture_under_the_horizon(#[case] roll: f64) {
     assert_abs_diff_eq!(farthest, view.sea_level_reach(), epsilon = 1e-6);
 }
 
+/// A steep fit whose focal point lies above the horizon leaves no room
+/// under the horizon for a spread-out area, so it returns a valid camera at
+/// the map's lowest zoom.
+#[test]
+fn a_steep_fit_with_the_focal_point_above_the_horizon_gets_the_lowest_zoom() {
+    let run_loop = Queue::<()>::new();
+    let mut map = steep_map_in(&run_loop, MERCATOR);
+    let points = [ll(0.0, 0.0), ll(1.0, 0.0)];
+
+    let camera = map
+        .camera_for_lat_lngs(
+            &points,
+            &CameraFitOptions { pitch: Some(85.0), focus: Some(Focus::new(0.5, 0.05)), ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(camera.zoom, Some(map.transform_state().min_zoom()));
+    map.jump_to(&camera);
+    assert_eq!(map.transform_state().view().sea_level_reach(), 0.0);
+    assert!(camera.center.unwrap().latitude().is_finite());
+}
+
 /// A fit around a center on the frame's edge fits a route that starts at
 /// the center as it fits the rest of the route: the center itself needs no
 /// room.
@@ -1093,6 +1114,31 @@ fn a_fit_over_a_center_under_sea_level_keeps_the_area_in_front_of_the_near_plane
     map.jump_to(&camera);
     let (_, clip) = map.transform_state().view().lat_lng_to_screen_coordinate_with_clip(&above);
     assert!(clip.w > 0.0 && clip.z >= -1e-6, "{clip:?} at {camera:?}");
+}
+
+/// A tilted fit over a center under sea level that the near plane stops
+/// short of filling the frame still keeps every point in front of the near
+/// plane and draws the middle of their picture at the focal point.
+#[test]
+fn a_tilted_fit_stopped_by_the_near_plane_centers_the_area_s_picture() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map_in(&run_loop, MERCATOR);
+    set_padding(&mut map, EdgeInsets::default());
+    map.jump_to(&CameraOptions { center_altitude: Some(-100.0), ..Default::default() });
+    let points = [ll(-3e-6, 0.0), ll(3e-6, 0.0)];
+
+    let camera =
+        map.camera_for_lat_lngs(&points, &CameraFitOptions { pitch: Some(60.0), ..Default::default() }).unwrap();
+    assert!(camera.zoom.unwrap() < map.transform_state().limits().max_zoom);
+    map.jump_to(&camera);
+    for point in &points {
+        let (_, clip) = map.transform_state().view().lat_lng_to_screen_coordinate_with_clip(point);
+        assert!(clip.w > 0.0 && clip.z >= -1e-6, "{clip:?} at {camera:?}");
+    }
+    let pixels = points.map(|place| map.pixel_for_lat_lng(&place));
+    let (middle, focal) = (middle(&pixels), focal_point(&map));
+    assert_abs_diff_eq!(middle.x, focal.x, epsilon = 1e-4);
+    assert_abs_diff_eq!(middle.y, focal.y, epsilon = 1e-4);
 }
 
 /// A tilted fit whose zoom lowers the pitch that the map's limits allow,

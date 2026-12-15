@@ -153,19 +153,20 @@ fn camera_for_world_points(
         center
     } else {
         let middle = middle()?;
-        center_of_picture(transform, margin, middle, max_zoom, draw).unwrap_or(middle)
+        center_of_picture(points, transform, margin, middle, max_zoom).unwrap_or(middle)
     };
     fit(transform, margin, center, max_zoom, draw)
 }
 
 /// The center of the camera at `transform`'s focus, bearing and pitch that
-/// draws the middle of the box around the samples `draw` gives of an area
-/// of the flat map at the focal point, at the highest zoom that keeps the
-/// box inside the visible area less `margin` and the samples under the
-/// horizon, no higher than `max_zoom` or the transform's highest. `None`
-/// where `middle`, the area's middle on the ground, is that center: looking
-/// straight down, where the camera draws the map to scale, and where the
-/// focal point has no room beside it in the frame or the center has no
+/// draws the middle of the box around `points` of the flat map's world
+/// square, at sea level, at the focal point, at the highest zoom that keeps
+/// the box inside the visible area less `margin` and the points in front of
+/// the near plane and under the horizon, no higher than `max_zoom` or the
+/// transform's highest. `None` where `middle`, the area's middle on the
+/// ground, is that center: looking straight down, where the camera draws
+/// the map to scale, and where the focal point has no room beside it in the
+/// frame, the horizon is at or below the focal point, or the center has no
 /// location.
 ///
 /// [`fit`] finds the zoom around this center: a little lower where the
@@ -178,15 +179,16 @@ fn camera_for_world_points(
 /// The cameras that draw the area with its middle at the focal point are
 /// one for each depth ([`Picture::middle`]), and the nearest of them that
 /// the frame allows is at a depth that the area's outermost samples give
-/// ([`Picture::depth`]). Where that one is past the highest zoom or draws the
-/// area over the horizon, the fit is the camera farther back that just
-/// isn't, between a depth that is too near and one that isn't.
+/// ([`Picture::depth`]). Where that one is past the highest zoom or puts a
+/// point behind the near plane or over the horizon, the fit is the camera
+/// farther back that just isn't, between a depth that is too near and one
+/// that isn't.
 fn center_of_picture(
+    points: &[Point<f64>],
     transform: &Transform,
     margin: &EdgeInsets,
     middle: LatLng,
     max_zoom: f64,
-    draw: impl Fn(&View) -> Drawn,
 ) -> Option<LatLng> {
     let state = transform.state();
     let base = state.view();
@@ -195,46 +197,69 @@ fn center_of_picture(
     }
     let focal = base.focal_point();
     let room = base.visible_area().inset(margin).centered_on(focal)?;
+    let reach = base.sea_level_reach();
+    if !reach.is_finite() || reach <= 0.0 {
+        return None;
+    }
     let view = from_afar(transform, middle);
-    let drawn = draw(&view);
+    let (place, height) = (view.center_world(), view.center_altitude());
+    let center_pixel = view.world_to_homogeneous_pixel(&place, height);
+    let near_ratio = 2.0 * base.near_z() / center_pixel.w;
+    if !near_ratio.is_finite() || near_ratio >= 1.0 {
+        return None;
+    }
     let about = |pixel: DVec4| DVec3::new(pixel.x - focal.x * pixel.w, pixel.y - focal.y * pixel.w, pixel.w);
-    let picture = Picture { samples: drawn.samples.iter().map(|sample| about(*sample - drawn.center)).collect() };
+    let picture = Picture {
+        samples: points.iter().map(|point| about(view.world_to_homogeneous_pixel(point, 0.0) - center_pixel)).collect(),
+    };
     // What moving the center the width of the world square along each of
     // its axes takes from every sample.
-    let (place, height) = (view.center_world(), view.center_altitude());
     let across = [DVec2::X, DVec2::Y].map(|step| {
-        about(view.world_to_homogeneous_pixel(&Point::new(place.x + step.x, place.y + step.y), height) - drawn.center)
+        about(view.world_to_homogeneous_pixel(&Point::new(place.x + step.x, place.y + step.y), height) - center_pixel)
     });
     let moved = DMat2::from_cols(across[0].truncate(), across[1].truncate()).inverse();
+    if !moved.is_finite() {
+        return None;
+    }
     // The view draws a sample while it is no farther up the map from the
     // focal point than sea level reaches: the camera's `reach * depth +
     // up . place` is at least what the sample that needs the most does.
-    let (up, reach) = (base.up_the_map() * DVec2::new(1.0, -1.0), base.sea_level_reach());
+    let up = base.up_the_map() * DVec2::new(1.0, -1.0);
     let past = |sample: DVec3| up.dot(sample.truncate()) - reach * sample.z;
     let horizon = picture.samples.iter().map(|sample| past(*sample)).fold(f64::NEG_INFINITY, f64::max);
+    // Every sample must stay at least twice the near plane in front of the
+    // camera: `sample.z + depth >= near_ratio * center`.
+    let nearest = picture.samples.iter().map(|sample| sample.z).fold(f64::INFINITY, f64::min);
     // A camera's center is as deep at every zoom, in pixels at that zoom.
-    let closest = drawn.center.w / state.domain().zoom(0.0, false).clamp_resting(max_zoom).exp2();
+    let closest = center_pixel.w / state.domain().zoom(0.0, false).clamp_resting(max_zoom).exp2();
     // How far the camera at a depth moves the center, and how much nearer
-    // the highest zoom and the horizon would let it stand.
+    // the highest zoom, the horizon and the near plane would let it stand.
     let camera = |depth: f64| {
         let place = DVec2::new(picture.middle(0, depth), picture.middle(1, depth));
         let offset = moved * place;
         let center = depth + across[0].z * offset.x + across[1].z * offset.y;
-        (offset, f64::min(center - closest, depth + (up.dot(place) - horizon) / reach))
+        let spare = (center - closest)
+            .min(depth + (up.dot(place) - horizon) / reach)
+            .min((depth + nearest - near_ratio * center) / (1.0 - near_ratio));
+        (offset, spare)
     };
 
     let depth = f64::max(picture.depth(0, 0.5 * room.width()), picture.depth(1, 0.5 * room.height()));
     let (mut offset, spare) = camera(depth);
     if spare < 0.0 {
-        // A camera far enough back is within both limits, as it draws the
+        // A camera far enough back is within every limit, as it draws the
         // area small at the focal point.
         let (mut near, mut back) = ((depth, spare), -spare);
         let mut far = loop {
-            let (at, spare) = camera(depth + back);
+            let next = depth + back;
+            if !next.is_finite() {
+                return None;
+            }
+            let (at, spare) = camera(next);
             let too_near = spare < 0.0;
             if !too_near {
                 offset = at;
-                break (depth + back, spare);
+                break (next, spare);
             }
             back *= 2.0;
         };
@@ -245,7 +270,7 @@ fn center_of_picture(
         // good and the steps close in faster than halving does.
         let mut last = None;
         loop {
-            let depth = (near.0 * far.1 - far.0 * near.1) / (far.1 - near.1);
+            let depth = near.0 + (far.0 - near.0) * (-near.1 / (far.1 - near.1));
             if !(near.0 < depth && depth < far.0) {
                 break;
             }
