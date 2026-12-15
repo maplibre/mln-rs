@@ -595,36 +595,57 @@ enum Claim {
     Marks,
     Stores,
     Renews,
+    Merges,
 }
 
 #[rstest::rstest]
 #[case::marked_as_used(Claim::Marks)]
 #[case::downloaded_again(Claim::Stores)]
 #[case::renewed(Claim::Renews)]
+#[case::merged_from_another_database(Claim::Merges)]
 fn copies_that_a_region_takes_from_the_ambient_cache_make_room_in_it(#[case] claim: Claim) {
-    let mut db = OfflineDatabase::new(":memory:");
+    let main = temp_path("main.db");
+    let mut db = OfflineDatabase::new(&*main);
     // Two resources of 100 KB, and their pages.
     db.set_maximum_ambient_cache_size(2 * (100 * 1024 + 4096)).unwrap();
     let response = with_data(incompressible(100 * 1024));
-    let browsed = [style("http://example.com/browsed/0"), style("http://example.com/browsed/1")];
+    let browsed = [style("http://example.com/browsed"), tile("http://example.com/browsed/{z}/{x}/{y}", 0, 0, 0)];
     for resource in &browsed {
         db.put(resource, &response);
     }
 
-    let region = region(&mut db, &world());
     let answers = |answer: &Response| browsed.clone().map(|resource| (resource, answer.clone()));
     let status = &mut OfflineRegionStatus::default();
     match claim {
-        Claim::Marks => db.mark_used_resources(region.id, &browsed),
-        Claim::Stores => db.put_region_resources(region.id, &answers(&response), status),
-        Claim::Renews => db.put_region_resources(region.id, &answers(&Response::not_modified()), status),
+        Claim::Marks => {
+            let region = region(&mut db, &world());
+            db.mark_used_resources(region.id, &browsed);
+        }
+        Claim::Stores => {
+            let region = region(&mut db, &world());
+            db.put_region_resources(region.id, &answers(&response), status);
+        }
+        Claim::Renews => {
+            let region = region(&mut db, &world());
+            db.put_region_resources(region.id, &answers(&Response::not_modified()), status);
+        }
+        Claim::Merges => {
+            let side = main.sibling("side.db");
+            {
+                let mut side = OfflineDatabase::new(&*side);
+                let region = region(&mut side, &world());
+                side.put_region_resources(region.id, &answers(&response), status);
+            }
+            db.merge_database(&side).unwrap();
+        }
     }
 
-    for url in ["http://example.com/ambient/0", "http://example.com/ambient/1"] {
-        db.put(&style(url), &response);
+    let ambient = [style("http://example.com/ambient"), tile("http://example.com/ambient/{z}/{x}/{y}", 0, 0, 0)];
+    for resource in &ambient {
+        db.put(resource, &response);
     }
-    for url in ["browsed/0", "browsed/1", "ambient/0", "ambient/1"] {
-        assert!(db.get(&style(&format!("http://example.com/{url}"))).is_some(), "{url}");
+    for resource in browsed.iter().chain(&ambient) {
+        assert!(db.get(resource).is_some(), "{}", resource.url);
     }
 }
 

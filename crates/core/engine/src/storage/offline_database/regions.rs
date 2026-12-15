@@ -150,6 +150,9 @@ impl OfflineDatabase {
                 exec(this.db()?, MERGE_SIDELOADED_DATABASE_SQL)?;
                 Ok(())
             })?;
+            // The merged regions hold whichever of their rows the ambient
+            // cache had.
+            self.current_ambient_cache_size = None;
 
             let sql = "SELECT DISTINCT r.id, r.definition, r.description FROM side.regions sr \
                        JOIN regions r ON sr.definition = r.definition AND sr.description IS r.description \
