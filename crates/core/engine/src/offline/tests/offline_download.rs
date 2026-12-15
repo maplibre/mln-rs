@@ -760,19 +760,22 @@ fn an_interrupted_download_resumes_and_counts_each_resource_once() {
     assert_eq!(256 + 8, status.completed_resource_count);
 }
 
-#[test]
-fn a_resource_that_is_not_found_is_reported_and_the_download_completes() {
+/// An error that the network doesn't retry skips its resource.
+#[rstest::rstest]
+#[case::not_found(Reason::NotFound)]
+#[case::forbidden(Reason::Other)]
+fn a_resource_that_fails_for_good_is_reported_and_the_download_completes(#[case] reason: Reason) {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, true);
     respond_to_full_style(&test);
-    test.respond(Kind::SpriteJSON, |_| not_found());
+    test.respond(Kind::SpriteJSON, move |_| Response::error(ResourceError::new(reason, "")));
 
     let errors = collect_errors();
     let status = run_until_inactive(&test, &download, Some(Rc::clone(&errors)));
     assert!(status.complete());
     assert!(!errors.borrow().is_empty());
-    assert!(errors.borrow().iter().all(|error| error.reason == Reason::NotFound));
+    assert!(errors.borrow().iter().all(|error| error.reason == reason));
 }
 
 /// The size the database stores `data` in.
