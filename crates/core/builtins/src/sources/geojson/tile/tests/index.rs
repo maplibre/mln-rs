@@ -239,3 +239,18 @@ fn cut_tile_keeps_the_direction_of_a_line_that_ends_far_from_the_tile(#[case] bu
     let slope = f64::from(end.y - start.y) / f64::from(end.x - start.x);
     assert_abs_diff_eq!(slope, 0.2, epsilon = 1e-3);
 }
+
+/// A tile keeps what its vertices' coordinates reach whole, which is
+/// farther before its edges than after them: two tiles before.
+#[rstest::rstest]
+#[case::within_reach(8.5, -12288)]
+#[case::past_reach(0.5, i16::MIN / 2)]
+fn cut_tile_keeps_an_unclipped_line_as_far_before_the_tile_as_its_vertices_reach(#[case] from: f64, #[case] x: i16) {
+    // Along the middle of tile 5/10/10, from column `from` to the tile's own.
+    let line = LineString::from(vec![(from / 32.0, 10.5 / 32.0), (10.5 / 32.0, 10.5 / 32.0)]);
+    let options = TileOptions { extent: 8192, ..TileOptions::default() };
+    let tile = cut_tile(&[Feature::new(line)], 5, 10, 10, &options, false, false);
+    let [feature] = &tile[..] else { panic!("{tile:?}") };
+    let Some(Geometry::LineString(line)) = &feature.geometry else { panic!("{feature:?}") };
+    assert_eq!(line.0[..], [Coord { x, y: 4096 }, Coord { x: 4096, y: 4096 }]);
+}

@@ -30,8 +30,9 @@ pub struct GeometryOptions {
     pub tolerance: f64,
     pub buffer: u32,
     /// Whether a tile's features are cut at its buffer. Without it, a tile
-    /// also keeps what lies past its buffer, up to about a tile past its
-    /// edges, which is also as far as a buffer reaches.
+    /// also keeps what lies past its buffer, up to about two tiles before
+    /// its edges and one after them, which is also as far as a buffer
+    /// reaches.
     pub clip: bool,
     pub wrap: bool,
 }
