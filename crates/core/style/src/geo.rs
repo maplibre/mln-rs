@@ -342,11 +342,17 @@ impl LatLngBounds {
         self.sw.wrapped().longitude() > self.ne.wrapped().longitude()
     }
 
+    /// Whether `point` lies between the bounds' edges, taking its longitude
+    /// as given rather than as any of its copies whole turns east or west.
     #[must_use]
     pub fn contains(&self, point: &LatLng) -> bool {
         self.contains_with_mode(point, WrapMode::Unwrapped)
     }
 
+    /// Whether `point` lies between the bounds' edges. With
+    /// [`WrapMode::Wrapped`], a point is inside when any of its copies whole
+    /// turns east or west is, so bounds a full turn wide or wider hold every
+    /// longitude.
     #[must_use]
     pub fn contains_with_mode(&self, point: &LatLng, wrap: WrapMode) -> bool {
         self.contains_latitude(point.latitude()) && self.contains_longitude(point.longitude(), wrap)
