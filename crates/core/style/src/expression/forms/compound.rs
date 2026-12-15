@@ -250,6 +250,11 @@ pub(crate) fn parse_compound_expression(name: &str, value: &Convertible<'_>, ctx
         return None;
     }
 
+    // The errors already recorded belong to the operands of enclosing forms
+    // that were parsed before this one, so a failed attempt discards only
+    // what it added.
+    let outer_errors = ctx.error_count();
+
     // Each failed overload parses its arguments, so two overloads of one arity
     // would make parsing a nested chain of them exponential in its depth.
     let mut overload_matched_arity = false;
@@ -264,7 +269,7 @@ pub(crate) fn parse_compound_expression(name: &str, value: &Convertible<'_>, ctx
 
             // First parse all the args, potentially coercing to the types
             // expected by this overload.
-            ctx.clear_errors();
+            ctx.truncate_errors(outer_errors);
             let mut arg_parse_failed = false;
             let mut args = Vec::with_capacity(length - 1);
 
@@ -298,7 +303,7 @@ pub(crate) fn parse_compound_expression(name: &str, value: &Convertible<'_>, ctx
 
     // No overload takes this many arguments. Parse the arguments without
     // expected types just for the error message
-    ctx.clear_errors();
+    ctx.truncate_errors(outer_errors);
     let mut args = Vec::with_capacity(length - 1);
 
     for i in 1..length {

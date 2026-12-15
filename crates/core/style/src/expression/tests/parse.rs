@@ -44,3 +44,17 @@ fn constant_expressions_fold_to_literals() {
         assert_eq!(expression.literal_value().is_some(), folds, "{document}");
     }
 }
+
+/// `at`, `index-of` and `slice` parse every operand before they fail, and an
+/// operand's error outlives a function call in a later one.
+#[test]
+fn an_operand_error_survives_a_function_call_in_a_later_operand() {
+    let unknown = r#"Unknown expression "nope". If you wanted a literal array, use ["literal", [...]]."#;
+    for (document, error) in [
+        (serde_json::json!(["at", "x", ["get", "a"]]), "Expected number but found string instead."),
+        (serde_json::json!(["index-of", ["nope"], ["get", "a"]]), unknown),
+        (serde_json::json!(["slice", ["nope"], ["get", "a"]]), unknown),
+    ] {
+        assert_eq!(parse_expression(&document).unwrap_err(), error, "{document}");
+    }
+}
