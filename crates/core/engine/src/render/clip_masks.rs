@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use glam::{Mat4, Vec3};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, CompileJob, DepthState, Draw, DynamicState,
-    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, ShaderId, ShaderKey,
     StencilClearMethod, StencilState, TargetFormats, VertexAttribute, VertexBufferBinding, VertexBufferLayout,
     VertexStep,
 };
@@ -321,7 +321,7 @@ impl ClipMasks {
         // where a tile meets finer ones, its coarser edge leaves a sliver
         // between the masks that only a neighbor's border covers.
         let passes = if self.globe { 2 } else { 1 };
-        let mut draws = 0;
+        let mut draws = 0u32;
         for pass in 0..passes {
             for (tile, stencil_ref) in masks {
                 let Some((slot, keys)) = self.masks.get(tile) else {
@@ -348,9 +348,7 @@ impl ClipMasks {
                 draws += 1;
             }
         }
-        let stats = context.rendering_stats();
-        stats.num_draw_calls += draws;
-        stats.total_draw_calls += draws;
+        context.rendering_stats().count_draws(draws);
         Ok(())
     }
 
@@ -391,9 +389,7 @@ impl ClipMasks {
             global_index: 0,
             dynamic: dynamic_state(&target),
         })?;
-        let stats = context.rendering_stats();
-        stats.num_draw_calls += 1;
-        stats.total_draw_calls += 1;
+        context.rendering_stats().count_draws(1);
         Ok(())
     }
 }
@@ -455,10 +451,9 @@ fn pipeline_key(shader: ShaderId, cull: CullFaceMode, targets: TargetFormats) ->
 /// The dynamic state of a draw into `target`, with a stencil reference of
 /// zero.
 fn dynamic_state(target: &DrawTarget) -> DynamicState {
-    let DrawTarget { size, scissor, .. } = *target;
     DynamicState {
         depth_range: DepthMode::disabled().range,
-        scissor: scissor.unwrap_or(Scissor { x: 0, y: 0, width: size.width, height: size.height }),
+        scissor: target.scissor,
         stencil_reference: 0,
         blend_constant: ColorMode::disabled().blend_color,
         line_width: 1.0,
