@@ -312,9 +312,10 @@ pub fn cut_tile(
         features = clip::wrap(features, buffer, options.line_metrics);
     }
     // How far past the tile's edges a vertex holds a coordinate, in tiles:
-    // half an `i16`'s range, as a vertex keeps a flag beside it.
+    // half an `i16`'s range, as a vertex keeps a flag beside it. A buffer
+    // wider than that is cut there too.
     let reach = f64::from(i16::MAX / 2) / f64::from(options.extent) - 1.0;
-    let pad = if clip || options.line_metrics { buffer } else { reach.max(buffer) };
+    let pad = if clip || options.line_metrics { buffer.min(reach) } else { reach };
     let mut bbox = Bbox::EMPTY;
     for feature in &features {
         bbox.extend(feature.bbox);
