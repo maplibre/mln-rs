@@ -158,6 +158,7 @@ export type WebLabHostEffect =
 
 /** What the map draws with, each a build of the module. */
 export type Backend = "webgpu" | "webgl2";
+export type Desync = "direct" | "blit" | null;
 
 /** The module's bindings (pkg/mln_web.js). */
 type Module = typeof import("./pkg/mln_web.js");
@@ -250,6 +251,8 @@ export interface Start {
   type: "start";
   module: WebAssembly.Module;
   canvas: OffscreenCanvas;
+  /** Experimental WebGL2 presentation for the main map. */
+  desync: Desync;
   /** Number of nested tile workers' Web Workers to start. */
   tileWorkers: number;
   /** CSS pixels. */

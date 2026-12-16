@@ -215,6 +215,7 @@ compiling.then(
         type: "start",
         module,
         canvas: offscreen,
+        desync: parsedUrl.desync,
         tileWorkers: count,
         width: size[0],
         height: size[1],

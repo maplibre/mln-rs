@@ -24,6 +24,7 @@ export function pageUrl({ server, workers, backend }, view) {
     // Match render-test's unconstrained camera limits (e.g. terrain/draped at z12, pitch 75°).
     fixedLimits: "true",
   });
+  if (view.desync) params.set("desync", view.desync);
   return `${server.origin}/index.html?${params}`;
 }
 

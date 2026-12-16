@@ -36,6 +36,13 @@ test("parseUrl reads defaults on an empty URL", () => {
   assert.equal(parsed.localIdeographs, true);
 });
 
+test("desynchronized presentation requires an explicit mode", () => {
+  assert.equal(parseUrl("", "").desync, null);
+  assert.equal(parseUrl("?desync", "").desync, null);
+  assert.equal(parseUrl("?desync=direct", "").desync, "direct");
+  assert.equal(parseUrl("?desync=blit", "").desync, "blit");
+});
+
 test("parseUrl and applyViewStateToUrl round-trip custom style URLs, tools, LOD, and camera extras", () => {
   const customStyle = "https://example.org/styles/outdoor.json?key=abc";
   const base = new URL("https://demo.example/?workers=2&backend=webgl2");

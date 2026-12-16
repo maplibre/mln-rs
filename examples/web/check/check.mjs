@@ -116,6 +116,7 @@ if (!existsSync(path.join(root, "index.html")))
 const fixtures = openFixtures(assets);
 const views = selectViews(options.filter, { suites, fixtures }).filter(
   (view) => {
+    if (view.desync && options.backend !== "webgl2") return false;
     // The pinch is the DevTools protocol's (interactions.mjs), which only
     // Chromium speaks.
     const runs =
@@ -124,6 +125,10 @@ const views = selectViews(options.filter, { suites, fixtures }).filter(
     return runs;
   },
 );
+if (!views.length)
+  throw new Error(
+    `no matching views for ${options.backend} in ${options.browser}`,
+  );
 const server = await startServer({
   root,
   views: [...views, inspectionView],

@@ -32,6 +32,8 @@
 
 #![cfg(target_arch = "wasm32")]
 
+#[cfg(feature = "webgl")]
+mod blit;
 #[cfg(feature = "gpu-check")]
 mod gpu_check;
 mod map;

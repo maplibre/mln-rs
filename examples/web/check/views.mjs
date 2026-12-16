@@ -20,6 +20,9 @@ const VIEWS = [
   { id: "runtime/real-world/norway", name: "real-world/norway" },
   { id: "runtime/real-world/uruguay", name: "real-world/uruguay" },
   { id: "runtime/real-world/chicago", name: "real-world/chicago" },
+  // The same map must reach the canvas through either WebGL2 presentation path.
+  { id: "runtime/real-world/chicago", name: "desync/direct", desync: "direct" },
+  { id: "runtime/real-world/chicago", name: "desync/blit", desync: "blit" },
   { id: "runtime/real-world/sanfrancisco", name: "real-world/sanfrancisco" },
   { id: "static/raster-rotation/45", name: "raster-rotation/45" },
   {
@@ -109,6 +112,7 @@ function view(
     id,
     name = id,
     interaction,
+    desync,
     edit = (style) => style,
     allowed = THRESHOLD,
     ...camera
@@ -159,5 +163,15 @@ function view(
   style.metadata = {
     test: { width, height, pixelRatio: ratio, allowed, maxPitch: 85 },
   };
-  return { id, name, interaction, style, width, height, ratio, allowed };
+  return {
+    id,
+    name,
+    interaction,
+    desync,
+    style,
+    width,
+    height,
+    ratio,
+    allowed,
+  };
 }

@@ -6,6 +6,7 @@ import type {
   Backend,
   Camera,
   CameraFull,
+  Desync,
   LabControl,
   ProjectionType,
   ToolState,
@@ -57,6 +58,7 @@ export interface ParsedUrl {
   hashCamera: Camera | null;
   queryCamera: QueryCamera;
   backend: Backend | null;
+  desync: Desync;
   workers: number | null;
   fixedViewport: { width: number; height: number } | null;
   ratio: number | null;
@@ -145,6 +147,7 @@ export function hashFromCamera([
 export function parseUrl(search: string, hash: string): ParsedUrl {
   const params = new URLSearchParams(search);
 
+  const desync = params.get("desync");
   const requestedBackend = params.get("backend");
   const backend: Backend | null =
     requestedBackend === "webgpu" || requestedBackend === "webgl2"
@@ -228,6 +231,7 @@ export function parseUrl(search: string, hash: string): ParsedUrl {
     hashCamera: cameraFromHash(hash),
     queryCamera,
     backend,
+    desync: desync === "direct" || desync === "blit" ? desync : null,
     workers,
     fixedViewport,
     ratio,

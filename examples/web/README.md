@@ -39,6 +39,7 @@ Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
 | `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                                |
 | `roll`, `fov`                            | camera roll (`-45` to `45` degrees) and vertical field of view (`20` to `70` degrees)                                             |
 | `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                           |
+| `desync=direct` or `blit`                | request lower latency with `backend=webgl2`, drawing directly or copying each finished frame to the canvas (experimental)         |
 | `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                                     |
 | `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                                   |
 | `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                                      |
@@ -53,6 +54,11 @@ Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
 | `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                                |
 | `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                          |
 | `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`)        |
+
+To compare drag latency, start with `?backend=webgl2`, then add `&desync=direct`
+or `&desync=blit`. Browsers may ignore the request. Direct drawing can expose a
+partially drawn map. The blit uses an extra color texture and a full-frame copy
+to shorten that window. Either mode can tear.
 
 The page draws a React + Tailwind v4 + Radix UI shell over the map: a top-left
 Dock that expands into a two-tab Sheet (`Showcases` driven by the shared Rust

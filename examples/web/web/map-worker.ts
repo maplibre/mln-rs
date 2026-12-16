@@ -379,6 +379,7 @@ function percentEncode(text: string): string {
 async function run({
   module,
   canvas,
+  desync,
   tileWorkers: tileWorkerCount,
   width,
   height,
@@ -521,6 +522,20 @@ async function run({
   }
   let map: WebMap;
   try {
+    // Only the first getContext call sets the canvas attributes. Direct
+    // drawing reuses this context. The blit has its own depth and stencil.
+    let blitContext: WebGL2RenderingContext | undefined;
+    if (webgl2 && desync) {
+      const gl = canvas.getContext("webgl2", {
+        desynchronized: true,
+        antialias: false,
+        depth: desync === "direct",
+        stencil: desync === "direct",
+      });
+      if (!gl)
+        throw new DOMException("WebGL2 unavailable", "NotSupportedError");
+      if (desync === "blit") blitContext = gl;
+    }
     map = await WebMap.create(
       canvas,
       width,
@@ -530,6 +545,7 @@ async function run({
       fallbackFontFaces,
       localIdeographs,
       capDrapeMemory,
+      blitContext,
     );
   } catch (error) {
     if (!stopToRestart(error)) throw error;

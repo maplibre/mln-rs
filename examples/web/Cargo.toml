@@ -27,7 +27,7 @@ crate-type = ["cdylib", "rlib"]
 # two. Each carries only its backend and its shaders.
 default = ["webgpu"]
 webgpu = ["mln_engine/webgpu", "dep:mln_webgpu"]
-webgl = ["mln_engine/gl", "dep:mln_gl"]
+webgl = ["mln_engine/gl", "dep:mln_gl", "dep:mln_gfx"]
 # Test-only hooks for `mise run web:check` (examples/web/check/check.mjs):
 # GPU conformance checks (src/gpu_check.rs) and `panic_for_check`.
 gpu-check = ["dep:mln_builtins", "mln_builtins/gpu-conformance", "dep:mln_gfx"]
@@ -49,7 +49,7 @@ tracing.workspace = true
 tracing-log.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["console"] }
+web-sys = { workspace = true, features = ["console", "WebGl2RenderingContext"] }
 
 [lints]
 workspace = true

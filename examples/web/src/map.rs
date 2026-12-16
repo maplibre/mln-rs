@@ -99,6 +99,8 @@ pub struct WebMap {
     // Dropped first, before `_context`, so the map tears down its GPU target
     // while the shared context is still alive.
     gestures: GestureRecognizer<Map>,
+    #[cfg(feature = "webgl")]
+    blit: Option<crate::blit::Blit>,
     _context: Context,
     handles: PluginHandles,
     /// The map finished loading its style and resources.
@@ -182,7 +184,8 @@ impl WebMap {
     /// WebGL2 context, each a whole frame at a time; callers can take the
     /// rendered frame from the canvas right after [`frame`](Self::frame)
     /// returns `true`. A browser gives a Web Worker only a few WebGL2
-    /// contexts.
+    /// contexts. With `blit_context`, the canvas's WebGL2 context, the map
+    /// draws to a texture and copies only the completed frame to the canvas.
     ///
     /// Rejects with an error named `NotSupportedError` when the browser's
     /// API can't draw the map.
@@ -199,6 +202,7 @@ impl WebMap {
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
         cap_drape_memory: Option<bool>,
+        blit_context: Option<web_sys::WebGl2RenderingContext>,
     ) -> Result<WebMap, JsValue> {
         shaper::set_loader(load_shaper);
         let options = ContextOptions {
@@ -239,16 +243,32 @@ impl WebMap {
         }));
         map.set_waker(Some(Arc::new(move || wake_host(wake_key))));
 
-        let surface = Surface::web_canvas(canvas.into(), None).map_err(js_error)?;
-        map.set_target_async(MapTarget::Surface { size, surface, device: None })
-            .await
-            .map_err(|error| not_supported(&error))?;
+        #[cfg(feature = "webgl")]
+        let mut blit = None;
+        let target = match blit_context {
+            #[cfg(feature = "webgl")]
+            Some(gl) => {
+                let (frame, target) = crate::blit::Blit::new(canvas, gl, LogicalExtent::new(size, pixel_ratio))
+                    .map_err(|error| not_supported(&error))?;
+                blit = Some(frame);
+                target
+            }
+            #[cfg(not(feature = "webgl"))]
+            Some(_) => return Err(not_supported(&"blitting requires WebGL2")),
+            None => {
+                let surface = Surface::web_canvas(canvas.into(), None).map_err(js_error)?;
+                MapTarget::Surface { size, surface, device: None }
+            }
+        };
+        map.set_target_async(target).await.map_err(|error| not_supported(&error))?;
 
         let mut lab = Lab::new();
         lab.sync_camera_settings(&map.snapshot().camera_settings);
 
         Ok(WebMap {
             gestures: GestureRecognizer::new(map),
+            #[cfg(feature = "webgl")]
+            blit,
             _context: context,
             handles,
             loaded: false,
@@ -585,6 +605,12 @@ impl WebMap {
             }
         }
         if drew {
+            #[cfg(feature = "webgl")]
+            if let Some(blit) = &mut self.blit {
+                let start = Instant::now();
+                blit.present(self.gestures.camera_mut()).map_err(render_error)?;
+                self.rendering[1] += start.elapsed().as_secs_f64() * 1000.0;
+            }
             let [rendering, submitting] = std::mem::take(&mut self.rendering);
             self.phases = [rendering, submitting, std::mem::take(&mut self.tasks)];
         }
@@ -1247,6 +1273,10 @@ impl WebMap {
     /// Sizes the map and canvas to the map's size and pixel ratio.
     fn resize_target(&mut self) -> Result<(), JsValue> {
         let extent = LogicalExtent { size: self.size, scale_factor: self.pixel_ratio };
+        #[cfg(feature = "webgl")]
+        if let Some(blit) = &mut self.blit {
+            return blit.resize(self.gestures.camera_mut(), extent).map_err(render_error);
+        }
         self.gestures.camera_mut().resize(extent).map_err(js_error)
     }
 }
