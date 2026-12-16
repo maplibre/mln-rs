@@ -68,6 +68,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         return half4(in.color * texel);
     }
     float r = length(in.uv);
-    float edge = max(0.01, max(props.shape.z, 0.5 * fwidth(r)));
+    float edge = max(0.01, max(props.shape.z, 0.5 * fwidth(in.uv.x)));
     return half4(in.color * (1.0 - smoothstep(1.0 - edge, 1.0, r)));
 }

@@ -14,6 +14,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         return in.color * texel;
     }
     let r = length(in.uv);
-    let edge = max(0.01, max(props.shape.z, 0.5 * fwidth(r)));
+    let edge = max(0.01, max(props.shape.z, 0.5 * fwidth(in.uv.x)));
     return in.color * (1.0 - smoothstep(1.0 - edge, 1.0, r));
 }

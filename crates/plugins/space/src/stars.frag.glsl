@@ -11,7 +11,7 @@ highp vec4 star_color() {
         return v_color * texel;
     }
     highp float r = length(v_uv);
-    highp float edge = max(0.01, max(props.shape.z, 0.5 * fwidth(r)));
+    highp float edge = max(0.01, max(props.shape.z, 0.5 * fwidth(v_uv.x)));
     return v_color * (1.0 - smoothstep(1.0 - edge, 1.0, r));
 }
 
