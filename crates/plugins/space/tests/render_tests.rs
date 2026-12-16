@@ -4,7 +4,7 @@ use mln_style::{PropertyEvaluationParameters, Style};
 use rstest::rstest;
 
 #[test]
-fn space_layers() {
+fn render_tests() {
     assert!(render_test::crate_tests_pass(
         env!("CARGO_MANIFEST_DIR"),
         env!("CARGO_TARGET_TMPDIR"),
