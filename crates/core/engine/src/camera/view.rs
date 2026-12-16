@@ -792,8 +792,8 @@ impl View {
 
     /// How far up the map the horizon can lie from the focal point, in
     /// pixels. Past 89.25 degrees of pitch it lies behind the focal point.
-    fn horizon_limit(&self) -> f64 {
-        self.camera_to_center_distance() * (max_mercator_horizon_angle() - self.upright_pitch_and_roll().0).tan()
+    fn horizon_limit(&self, distance: f64) -> f64 {
+        distance * (max_mercator_horizon_angle() - self.upright_pitch_and_roll().0).tan()
     }
 
     /// Signed distance up the map from the focal point to the viewport center.
@@ -807,7 +807,8 @@ impl View {
     #[must_use]
     pub(crate) fn mercator_horizon(&self) -> f64 {
         let pitch = self.upright_pitch_and_roll().0;
-        (self.camera_to_center_distance() * ((PI / 2.0 - pitch).tan() * 0.85)).min(self.horizon_limit())
+        let distance = self.camera_to_center_distance();
+        (distance * ((PI / 2.0 - pitch).tan() * 0.85)).min(self.horizon_limit(distance))
     }
 
     /// How far up the map from the viewport center the sky starts, in pixels.
@@ -815,7 +816,7 @@ impl View {
     /// the ground can no longer reach it.
     #[must_use]
     pub(crate) fn sky_horizon(&self) -> f64 {
-        self.mercator_horizon().min(self.horizon_limit() - self.focal_to_center_up())
+        self.mercator_horizon().min(self.horizon_limit(self.camera_to_center_distance()) - self.focal_to_center_up())
     }
 
     #[must_use]
@@ -1159,7 +1160,8 @@ impl View {
         if (horizon / camera_to_center).atan() <= min_horizon_angle {
             return min_horizon_angle;
         }
-        let reach = mln_style::math::clamp_f64(horizon + self.focal_to_center_up(), 0.0, self.horizon_limit());
+        let reach =
+            mln_style::math::clamp_f64(horizon + self.focal_to_center_up(), 0.0, self.horizon_limit(camera_to_center));
         (reach / camera_to_center).atan()
     }
 
