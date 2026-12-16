@@ -8,7 +8,7 @@ fn render_tests() {
     assert!(render_test::crate_tests_pass(
         env!("CARGO_MANIFEST_DIR"),
         env!("CARGO_TARGET_TMPDIR"),
-        "space_layers",
+        "render_tests_space",
         0,
         mln_space::register
     ));
