@@ -923,6 +923,44 @@ fn a_fallback_face_draws_local_glyphs_before_the_device() {
     assert_eq!(engine.loads(), 2);
 }
 
+/// The glyphs that fallback font faces drew go with them: other faces draw
+/// what they cover, and nothing of what only the faces before covered.
+#[test]
+fn other_fallback_faces_draw_local_glyphs_anew() {
+    let (fixture, _) = letter_fixture(&DeviceFonts::new(|_| None), LetterEngine::default());
+    fixture.respond(|resource| panic!("requested {}", resource.url));
+    let covering = |c: char, url: &str| {
+        let face = FontFace { font: face_type(url, "", &[]), ..FontFace::new("", url, vec![(c as u32, c as u32)]) };
+        Some(Arc::new(vec![face.with_data(FontData::new(Arc::new(b"font".to_vec())))]))
+    };
+
+    fixture.glyphs().set_font_faces(covering('中', "app://one.ttf"));
+    let answer = fixture.answered(dependencies(&['中', '文']));
+    assert!(glyph(&answer, '中').is_some() && glyph(&answer, '文').is_none());
+
+    fixture.glyphs().set_font_faces(covering('文', "app://two.ttf"));
+    let answer = fixture.answered(dependencies(&['中', '文']));
+    assert!(glyph(&answer, '中').is_none(), "the faces before drew it");
+    assert!(glyph(&answer, '文').is_some());
+}
+
+/// Equal font faces in a list of their own, as a style that loads again
+/// has, leave what the store loaded.
+#[test]
+fn equal_font_faces_keep_what_the_store_loaded() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    engine.report(&Ok(()));
+    fixture.answered(font_face_dependencies());
+    let (loads, requests) = (engine.loads(), fixture.requests());
+
+    let faces = fixture.glyphs().font_faces.as_deref().cloned();
+    fixture.glyphs().set_font_faces(faces.map(Arc::new));
+    fixture.answered(font_face_dependencies());
+
+    assert_eq!((engine.loads(), fixture.requests()), (loads, requests));
+}
+
 /// The device's fonts as three: one for Hebrew, one for Arabic and one for
 /// everything else but marks, which none has on its own.
 fn script_fonts(c: char) -> Option<&'static str> {

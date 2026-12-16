@@ -35,7 +35,7 @@ use crate::layer::group_by_layout::{LayerGroup, group_layers_with_transforms};
 use crate::layer::layer_resource::{DecodedImage, DecodedResource, ResourceDecodeBuilder};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
-use crate::text::glyph::FontFaces;
+use crate::text::glyph::{FontFaces, same_font_faces};
 use crate::tile::dem_data::DEMData;
 use crate::tile::{DataTileID, GeoJsonFeature, TileData, TileLayers};
 use crate::tile_store::contents::LayoutResult;
@@ -222,13 +222,7 @@ impl SourceStyle {
     /// Whether text laid out with `other` gets the glyphs that it gets with
     /// this style: from the same glyphs URL, and font faces that are equal.
     pub(crate) fn glyphs_as(&self, other: &SourceStyle) -> bool {
-        let same_faces = match (&self.font_faces, &other.font_faces) {
-            // A style that loads again has equal faces in a list of its own.
-            (Some(faces), Some(others)) => Arc::ptr_eq(faces, others) || faces == others,
-            (None, None) => true,
-            _ => false,
-        };
-        same_faces && self.glyph_url == other.glyph_url
+        same_font_faces(self.font_faces.as_ref(), other.font_faces.as_ref()) && self.glyph_url == other.glyph_url
     }
 
     /// Whether this style has these exact values.
