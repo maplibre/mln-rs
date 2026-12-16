@@ -2,8 +2,8 @@
 //! terrain.
 //!
 //! A layer without a source. It keeps a square grid of water around
-//! `runoff-center` ([`Sim`]), whose bed is the ground the map drew, rains on
-//! it where the style says, and draws the water standing on the terrain.
+//! `runoff-center`, whose bed is the ground the map drew, rains on it where
+//! the style says, and draws the water standing on the terrain.
 //! Without terrain the bed is flat and the water spreads out.
 //!
 //! The style rains by changing properties: each change of `runoff-burst`
