@@ -2949,6 +2949,7 @@ dependencies = [
 name = "mln-rs-example-common"
 version = "0.0.26"
 dependencies = [
+ "bytemuck",
  "geo-types",
  "mln-rs-builtins",
  "mln-rs-camera-scale",

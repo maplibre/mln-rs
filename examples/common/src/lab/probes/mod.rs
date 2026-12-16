@@ -6,6 +6,7 @@ mod landmarks;
 mod live_location;
 mod open_now;
 mod roof_gallery;
+mod runoff;
 mod starfield;
 mod street_names;
 mod true_width;
@@ -20,6 +21,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
         Box::new(landmarks::LandmarksProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(weather::WeatherProbe::default()),
+        Box::new(runoff::RunoffProbe::default()),
         Box::new(starfield::StarfieldProbe::default()),
         Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
@@ -43,7 +45,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 10);
+        assert_eq!(snapshot.showcases.len(), 11);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
@@ -111,6 +113,11 @@ mod tests {
         for json in weather.layers_json() {
             style.add_layer_json(&json, None).unwrap_or_else(|e| panic!("weather layer parses: {e}\n{json}"));
         }
+
+        // `runoff`: its water and the rain over it.
+        let runoff = runoff::RunoffProbe::default();
+        style.add_layer_json(&runoff.water_layer_json(), None).expect("runoff water layer parses");
+        style.add_layer_json(&runoff.rain_layer_json(), None).expect("runoff rain layer parses");
     }
 
     #[test]

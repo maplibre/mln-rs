@@ -15,6 +15,7 @@ publish = false
 name = "mln_example_common"
 
 [dependencies]
+bytemuck.workspace = true
 geo-types.workspace = true
 mln_builtins.workspace = true
 mln_camera_scale.workspace = true
