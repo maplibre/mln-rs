@@ -33,8 +33,8 @@ impl Default for StarfieldProbe {
         Self {
             backdrop: "midnight".into(),
             gradient: "none".into(),
-            angle: 35.0,
-            stop: 1.0,
+            angle: 15.0,
+            stop: 0.65,
             photo: 0.65,
             longitude: 140.0,
             latitude: -13.0,
@@ -52,7 +52,15 @@ impl Default for StarfieldProbe {
 }
 
 impl StarfieldProbe {
-    fn color(&self) -> &'static str {
+    fn start_color(&self) -> &'static str {
+        match self.gradient.as_str() {
+            "linear" => "#1a4a77",
+            "radial" => "#16345e",
+            _ => self.space_color(),
+        }
+    }
+
+    fn space_color(&self) -> &'static str {
         match self.backdrop.as_str() {
             "black" => "#000000",
             "clear" => "transparent",
@@ -122,9 +130,9 @@ impl StarfieldProbe {
                     "id": "space",
                     "type": "org.maplibre.backdrop",
                     "paint": {
-                        "backdrop-color": self.color(),
+                        "backdrop-color": self.start_color(),
                         "backdrop-gradient": self.gradient,
-                        "backdrop-gradient-color": "#563579",
+                        "backdrop-gradient-color": self.space_color(),
                         "backdrop-gradient-angle": self.angle,
                         "backdrop-gradient-stops": [0, self.stop],
                         "backdrop-image": PANORAMA,
@@ -185,7 +193,7 @@ impl Probe for StarfieldProbe {
             Control::slider("roll", "Sky roll", self.roll, -180.0, 180.0, 1.0, "°"),
             Control::segmented(
                 "backdrop",
-                "Backdrop",
+                "Space color",
                 &self.backdrop,
                 vec![
                     SegmentOption::new("midnight", "Midnight"),
@@ -269,13 +277,22 @@ impl Probe for StarfieldProbe {
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
         let (layer, property, value) = match (id, value) {
-            ("backdrop", ControlValue::String(v)) => {
-                self.backdrop = v;
-                ("space", "backdrop-color", json!(self.color()))
-            }
-            ("gradient", ControlValue::String(v)) => {
-                self.gradient = v;
-                ("space", "backdrop-gradient", json!(self.gradient))
+            ("backdrop" | "gradient", ControlValue::String(v)) => {
+                if id == "backdrop" {
+                    self.backdrop = v;
+                } else {
+                    self.gradient = v;
+                }
+                cx.edit_style(|style| {
+                    style.set_layer_property_json("space", "backdrop-gradient", &json!(self.gradient).to_string())?;
+                    style.set_layer_property_json("space", "backdrop-color", &json!(self.start_color()).to_string())?;
+                    style.set_layer_property_json(
+                        "space",
+                        "backdrop-gradient-color",
+                        &json!(self.space_color()).to_string(),
+                    )
+                });
+                return;
             }
             ("angle", ControlValue::Number(v)) => {
                 self.angle = v;
@@ -401,6 +418,8 @@ mod tests {
         assert_eq!(read("space", "backdrop-gradient"), r#""radial""#);
         assert_eq!(read("milky-way", "star-distribution"), r#""band""#);
         assert_eq!(read("milky-way", "star-density-image"), r#""""#);
-        assert_eq!(read("space", "backdrop-color"), r#""rgba(0,0,0,0)""#);
+        assert_eq!(read("space", "backdrop-gradient-color"), r#""rgba(0,0,0,0)""#);
+        lab.set_control("gradient", ControlValue::String("none".into()), &mut map);
+        assert_eq!(map.style().layer_property_json("space", "backdrop-color").unwrap().unwrap(), r#""rgba(0,0,0,0)""#);
     }
 }

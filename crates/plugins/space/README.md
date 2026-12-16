@@ -91,9 +91,42 @@ For example, these two layers use the demo's style images.
       "backdrop-image-opacity": 0.65,
       "backdrop-center": [140, -13],
       "backdrop-roll": 25,
-      "backdrop-color": "#07091e",
-      "backdrop-gradient": "radial",
-      "backdrop-gradient-color": "#563579"
+      "backdrop-color": "#07091e"
+    }
+  }
+]
+```
+
+## Twilight over a globe
+
+For a quieter map, fade the blue of the globe's sunlit rim into midnight and use
+a sparse layer of steady stars. This example needs no images. In **Night sky**,
+set **Panorama opacity**, **Milky Way density** and **Twinkle** to zero, choose
+**Linear** and set **Star density** to 800.
+
+```json
+[
+  {
+    "id": "stars",
+    "type": "org.maplibre.starfield",
+    "paint": {
+      "star-density": 800,
+      "star-size": 3.6,
+      "star-size-variation": 0.65,
+      "star-brightness-variation": 0.7,
+      "star-color": "#fff5e3",
+      "star-seed": 42
+    }
+  },
+  {
+    "id": "space",
+    "type": "org.maplibre.backdrop",
+    "paint": {
+      "backdrop-color": "#1a4a77",
+      "backdrop-gradient": "linear",
+      "backdrop-gradient-color": "#07091e",
+      "backdrop-gradient-angle": 15,
+      "backdrop-gradient-stops": [0, 0.65]
     }
   }
 ]
