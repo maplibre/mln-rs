@@ -196,8 +196,9 @@ pub(crate) struct SourceStyle {
     pub(crate) transforms: Arc<SourceTransforms>,
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     pub(crate) font_faces: Option<Arc<FontFaces>>,
-    /// Whether the style has a `glyphs` URL.
-    pub(crate) glyph_pbfs: bool,
+    /// The style's `glyphs` URL, which the layouts' glyph PBFs come from, or
+    /// "" without one.
+    pub(crate) glyph_url: String,
     /// The mapping of the map's world square, which the source's tiles
     /// divide and `within` and `distance` take their features to lng/lat
     /// through.
@@ -218,6 +219,18 @@ impl SourceStyle {
         })
     }
 
+    /// Whether text laid out with `other` gets the glyphs that it gets with
+    /// this style: from the same glyphs URL, and font faces that are equal.
+    pub(crate) fn glyphs_as(&self, other: &SourceStyle) -> bool {
+        let same_faces = match (&self.font_faces, &other.font_faces) {
+            // A style that loads again has equal faces in a list of its own.
+            (Some(faces), Some(others)) => Arc::ptr_eq(faces, others) || faces == others,
+            (None, None) => true,
+            _ => false,
+        };
+        same_faces && self.glyph_url == other.glyph_url
+    }
+
     /// Whether this style has these exact values.
     pub(crate) fn is(
         &self,
@@ -225,7 +238,7 @@ impl SourceStyle {
         transforms: &SourceTransforms,
         global_state: Option<&Arc<GlobalStateMap>>,
         font_faces: Option<&Arc<FontFaces>>,
-        glyph_pbfs: bool,
+        glyph_url: &str,
         world: &WorldMapping,
     ) -> bool {
         fn same<T: ?Sized>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
@@ -240,7 +253,7 @@ impl SourceStyle {
             && *self.transforms == *transforms
             && same(self.global_state.as_ref(), global_state)
             && same(self.font_faces.as_ref(), font_faces)
-            && self.glyph_pbfs == glyph_pbfs
+            && self.glyph_url == glyph_url
             && self.world == *world
     }
 }
@@ -456,7 +469,7 @@ fn layout(
         aux_tiles: &resolved_aux,
         global_state: style.global_state.as_ref(),
         font_faces: style.font_faces.as_ref(),
-        glyph_pbfs: style.glyph_pbfs,
+        glyph_pbfs: !style.glyph_url.is_empty(),
         world: &style.world,
         available_images: &available_images,
         params,

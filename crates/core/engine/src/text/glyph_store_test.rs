@@ -1200,6 +1200,57 @@ fn a_local_glyph_stands_in_for_a_range_that_failed_to_load() {
     assert_eq!(fixture.glyphs().take_recovered(), VecSet::from([range]));
 }
 
+/// Each request's answer: the fixture its URL names, or a failure.
+fn its_url(resource: &Resource) -> Response {
+    if resource.url == "missing" {
+        failure(Reason::NotFound)
+    } else {
+        data(Arc::new(crate::tests::testdata(&resource.url)))
+    }
+}
+
+/// A new glyphs URL's PBFs answer the waits after it. What the local fonts
+/// drew in place of the URL before, for a glyph its PBF lacked or a range
+/// that failed, goes with that URL's ranges.
+#[test]
+fn a_new_url_answers_with_its_own_glyphs() {
+    for (before, c) in [(FAKE_GLYPHS, 'A'), ("missing", 'a')] {
+        let fixture = Fixture::new(local(wide_glyphs()), ResponseType::Synchronous);
+        fixture.respond(|resource| Some(its_url(resource)));
+        fixture.glyphs().set_url(before);
+        let answer = fixture.answered(dependencies(&[c, 'E']));
+        assert_eq!(glyph(&answer, c).expect("a glyph").metrics.advance, 99, "{before}: the rasterizer's glyph");
+        let e_before = glyph(&answer, 'E');
+
+        fixture.glyphs().set_url(GLYPHS);
+        let answer = fixture.answered(dependencies(&[c, 'E']));
+        assert_ne!(glyph(&answer, c).expect("a glyph").metrics.advance, 99, "{before}: the new URL's glyph");
+        assert_ne!(glyph(&answer, 'E'), e_before, "{before}: the new URL's 'E'");
+        assert_eq!(fixture.ranges("requested"), [(test_stack(), pbf_range()), (test_stack(), pbf_range())], "{before}");
+        assert_eq!(fixture.glyphs().take_recovered(), VecSet::new(), "{before}: a new URL's range didn't fail");
+    }
+}
+
+/// A wait that began under one glyphs URL is answered with the glyphs of
+/// the URL set while it waited.
+#[test]
+fn a_wait_is_answered_from_the_url_set_while_it_waited() {
+    let fixture = Fixture::new(LocalGlyphs::default(), ResponseType::Asynchronous);
+    fixture.respond(|resource| Some(its_url(resource)));
+    fixture.glyphs().set_url(FAKE_GLYPHS);
+    fixture.request(dependencies(&['A']));
+    let revision = fixture.glyphs().revision();
+    fixture.glyphs().set_url(GLYPHS);
+    // The revision tells a tile that waits to resolve again.
+    assert_ne!(fixture.glyphs().revision(), revision);
+    fixture.store.answer();
+
+    let answer = fixture.next_answer();
+
+    assert!(glyph(&answer, 'A').is_some(), "the first URL's PBF has no 'A'");
+    assert_eq!(fixture.ranges("loaded"), [(test_stack(), pbf_range())]);
+}
+
 /// A device glyph is the glyph its font maps the character to, as a PBF's
 /// is, even where shaping the character alone splits it.
 #[test]

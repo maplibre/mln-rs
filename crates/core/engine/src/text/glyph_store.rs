@@ -389,9 +389,20 @@ impl GlyphStore {
         }
     }
 
+    /// Sets the URL that glyph PBFs load from. The PBF glyphs of another URL
+    /// go, with the requests for them and the local glyphs drawn where its
+    /// PBFs lacked one or failed, and waiting resolves look again.
     pub(crate) fn set_url(&mut self, url: &str) {
-        if self.glyph_url != url {
-            url.clone_into(&mut self.glyph_url);
+        if self.glyph_url == url {
+            return;
+        }
+        url.clone_into(&mut self.glyph_url);
+        self.revision += 1;
+        for entry in self.entries.values_mut() {
+            entry.ranges.retain(|range, _| range.font != GlyphFont::FontPBF);
+            entry.glyphs.retain(|id, _| id.font != GlyphFont::FontPBF);
+            entry.rasterized.clear();
+            entry.stand_ins.clear();
         }
     }
 
