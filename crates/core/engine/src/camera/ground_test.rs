@@ -402,7 +402,7 @@ fn a_globe_ray_meets_a_polar_cap_at_sea_level() {
             let on =
                 crate::camera::view_converter::lat_lng_for_pixel(&view, Some(&ground), &pixel, WrapMode::Unwrapped)
                     .unwrap();
-            let back = crate::camera::view_converter::pixel_for_lat_lng(&view, Some(&ground), &on);
+            let back = crate::camera::view_converter::pixel_for_lat_lng(&view, Some(&ground), &on).point;
             let off = DVec2::new(back.x - pixel.x, back.y - pixel.y).length();
             assert!(off < 0.01, "{pixel:?} shows {on:?}, which comes back {off} px off");
             on_cap += 1;
