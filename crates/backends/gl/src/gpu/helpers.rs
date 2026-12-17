@@ -2,6 +2,7 @@
 
 use std::ops::RangeInclusive;
 
+#[cfg(not(target_family = "wasm"))]
 use glow::HasContext;
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::depth_mode::DepthMode;
@@ -13,27 +14,26 @@ use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::DepthMaskType;
 
 use super::{AttributePointer, Geometry, OpenPass, Pipeline, Program};
-use crate::bytes::Bytes;
-use crate::enums;
 use crate::state::State;
-use crate::types::{BufferID, FramebufferID, Gl, ProgramID};
+use crate::types::{BufferID, FramebufferID, Gl, ProgramID, gl};
+use crate::{bytes, enums};
 
 /// The internal format, format and type, or `None` for a format OpenGL ES 3.0 lacks.
 pub(super) fn texture_format(format: TextureFormat) -> Option<(u32, u32, u32)> {
     Some(match format {
-        TextureFormat::R8Unorm => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
-        TextureFormat::R16Float => (glow::R16F, glow::RED, glow::HALF_FLOAT),
-        TextureFormat::R32Float => (glow::R32F, glow::RED, glow::FLOAT),
-        TextureFormat::Rgba8Unorm => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE),
-        TextureFormat::Rgba8UnormSrgb => (glow::SRGB8_ALPHA8, glow::RGBA, glow::UNSIGNED_BYTE),
-        TextureFormat::Rgb10a2Unorm => (glow::RGB10_A2, glow::RGBA, glow::UNSIGNED_INT_2_10_10_10_REV),
-        TextureFormat::Rgba16Float => (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT),
-        TextureFormat::Rgba32Float => (glow::RGBA32F, glow::RGBA, glow::FLOAT),
-        TextureFormat::Depth16Unorm => (glow::DEPTH_COMPONENT16, glow::DEPTH_COMPONENT, glow::UNSIGNED_SHORT),
-        TextureFormat::Depth32Float => (glow::DEPTH_COMPONENT32F, glow::DEPTH_COMPONENT, glow::FLOAT),
-        TextureFormat::Depth24PlusStencil8 => (glow::DEPTH24_STENCIL8, glow::DEPTH_STENCIL, glow::UNSIGNED_INT_24_8),
+        TextureFormat::R8Unorm => (gl::R8, gl::RED, gl::UNSIGNED_BYTE),
+        TextureFormat::R16Float => (gl::R16F, gl::RED, gl::HALF_FLOAT),
+        TextureFormat::R32Float => (gl::R32F, gl::RED, gl::FLOAT),
+        TextureFormat::Rgba8Unorm => (gl::RGBA8, gl::RGBA, gl::UNSIGNED_BYTE),
+        TextureFormat::Rgba8UnormSrgb => (gl::SRGB8_ALPHA8, gl::RGBA, gl::UNSIGNED_BYTE),
+        TextureFormat::Rgb10a2Unorm => (gl::RGB10_A2, gl::RGBA, gl::UNSIGNED_INT_2_10_10_10_REV),
+        TextureFormat::Rgba16Float => (gl::RGBA16F, gl::RGBA, gl::HALF_FLOAT),
+        TextureFormat::Rgba32Float => (gl::RGBA32F, gl::RGBA, gl::FLOAT),
+        TextureFormat::Depth16Unorm => (gl::DEPTH_COMPONENT16, gl::DEPTH_COMPONENT, gl::UNSIGNED_SHORT),
+        TextureFormat::Depth32Float => (gl::DEPTH_COMPONENT32F, gl::DEPTH_COMPONENT, gl::FLOAT),
+        TextureFormat::Depth24PlusStencil8 => (gl::DEPTH24_STENCIL8, gl::DEPTH_STENCIL, gl::UNSIGNED_INT_24_8),
         TextureFormat::Depth32FloatStencil8 => {
-            (glow::DEPTH32F_STENCIL8, glow::DEPTH_STENCIL, glow::FLOAT_32_UNSIGNED_INT_24_8_REV)
+            (gl::DEPTH32F_STENCIL8, gl::DEPTH_STENCIL, gl::FLOAT_32_UNSIGNED_INT_24_8_REV)
         }
         TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => return None,
     })
@@ -42,9 +42,9 @@ pub(super) fn texture_format(format: TextureFormat) -> Option<(u32, u32, u32)> {
 /// The GL buffer target a buffer of `usage` binds to.
 pub(super) fn buffer_target(usage: BufferUsage) -> u32 {
     match usage {
-        BufferUsage::Vertex => glow::ARRAY_BUFFER,
-        BufferUsage::Index => glow::ELEMENT_ARRAY_BUFFER,
-        BufferUsage::Uniform | BufferUsage::Storage => glow::UNIFORM_BUFFER,
+        BufferUsage::Vertex => gl::ARRAY_BUFFER,
+        BufferUsage::Index => gl::ELEMENT_ARRAY_BUFFER,
+        BufferUsage::Uniform | BufferUsage::Storage => gl::UNIFORM_BUFFER,
     }
 }
 
@@ -67,8 +67,8 @@ pub(super) fn discarded_attachments(
     keeps_loaded: bool,
 ) -> Vec<u32> {
     let (depth, stencil) = match framebuffer {
-        Some(_) => (glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT),
-        None => (glow::DEPTH, glow::STENCIL),
+        Some(_) => (gl::DEPTH_ATTACHMENT, gl::STENCIL_ATTACHMENT),
+        None => (gl::DEPTH, gl::STENCIL),
     };
     let discards = |loads: bool, store: StoreOp| store == StoreOp::Discard && !(keeps_loaded && loads);
     let depth = discards(matches!(attachment.depth, LoadOp::Load), attachment.depth_store).then_some(depth);
@@ -200,7 +200,7 @@ pub(super) fn delete_vertex_arrays(gl: &Gl, state: &mut State, geometry: &Geomet
 /// The error of a shader that failed to compile or link, as `message` says:
 /// [`GpuError::OutOfMemory`] where GL recorded that it ran out of memory.
 pub(super) fn build_error(gl: &Gl, message: String) -> GpuError {
-    if take_errors(gl).any(|error| error == glow::OUT_OF_MEMORY) {
+    if take_errors(gl).any(|error| error == gl::OUT_OF_MEMORY) {
         GpuError::OutOfMemory(message)
     } else {
         GpuError::Invalid(message)
@@ -212,16 +212,12 @@ pub(super) fn build_error(gl: &Gl, message: String) -> GpuError {
 /// context can report one on every call, so this stops after a handful.
 pub(super) fn take_errors(gl: &Gl) -> impl Iterator<Item = u32> + '_ {
     // SAFETY: no preconditions.
-    core::iter::from_fn(|| Some(unsafe { gl.get_error() }).filter(|&error| error != glow::NO_ERROR)).take(8)
+    core::iter::from_fn(|| Some(unsafe { gl.get_error() }).filter(|&error| error != gl::NO_ERROR)).take(8)
 }
 
 /// Reads `region` of the bound framebuffer, `height` pixels tall, as RGBA
 /// texels in rows from the top: GL's rows start at the bottom.
-pub(crate) fn read_pixels(
-    (gl, state, bytes): (&Gl, &mut State, Bytes<'_>),
-    height: u32,
-    region: TextureRegion,
-) -> Vec<u8> {
+pub(crate) fn read_pixels((gl, state): (&Gl, &mut State), height: u32, region: TextureRegion) -> Vec<u8> {
     let row = region.size.width as usize * 4;
     let mut pixels = vec![0u8; row * region.size.height as usize];
     if pixels.is_empty() {
@@ -232,7 +228,7 @@ pub(crate) fn read_pixels(
     let bottom = height - region.y - region.size.height;
     let rect = [region.x as i32, bottom as i32, region.size.width as i32, region.size.height as i32];
     // SAFETY: `pixels` holds the region's RGBA texels.
-    unsafe { bytes.read_pixels(rect, &mut pixels) };
+    unsafe { bytes::read_pixels(gl, rect, &mut pixels) };
     // GL's rows start at the bottom: copied out from the last, whole rows
     // at a time.
     let mut flipped = Vec::with_capacity(pixels.len());
@@ -246,7 +242,7 @@ pub(crate) fn read_pixels(
 mod tests {
     use mln_gfx::gpu::{DepthStencilAttachment, LoadOp, StoreOp, TextureId};
 
-    use super::discarded_attachments;
+    use super::{discarded_attachments, gl};
 
     /// The depth and stencil of the default framebuffer that a pass with
     /// `depth_stencil` discards, keeping what it loads where `keeps_loaded`.
@@ -259,9 +255,9 @@ mod tests {
         let cleared = DepthStencilAttachment::cleared(TextureId::default(), StoreOp::Discard);
         let loaded = DepthStencilAttachment { depth: LoadOp::Load, stencil: LoadOp::Load, ..cleared };
         let loads_depth = DepthStencilAttachment { stencil: LoadOp::Clear(0), ..loaded };
-        assert_eq!(discarded(cleared, true), [glow::DEPTH, glow::STENCIL]);
+        assert_eq!(discarded(cleared, true), [gl::DEPTH, gl::STENCIL]);
         assert_eq!(discarded(loaded, true), Vec::<u32>::new());
-        assert_eq!(discarded(loads_depth, true), [glow::STENCIL]);
-        assert_eq!(discarded(loaded, false), [glow::DEPTH, glow::STENCIL]);
+        assert_eq!(discarded(loads_depth, true), [gl::STENCIL]);
+        assert_eq!(discarded(loaded, false), [gl::DEPTH, gl::STENCIL]);
     }
 }

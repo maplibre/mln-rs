@@ -2,13 +2,13 @@
 
 use std::ops::Range;
 
+#[cfg(not(target_family = "wasm"))]
 use glow::HasContext;
 use mln_gfx::gpu::{BufferUsage, GpuError, Id, IdData};
 
-use crate::bytes::Bytes;
 use crate::shaders::shader_source::ElementArray;
 use crate::state::State;
-use crate::types::{BufferID, Gl};
+use crate::types::{BufferID, Gl, gl};
 
 /// A storage buffer's bytes. OpenGL ES 3.0 has no storage buffers, so a
 /// draw binds a window of the elements around the one at its global index
@@ -46,12 +46,12 @@ impl Elements {
 
     /// The GL buffer that holds the elements, of `element_size` bytes, in
     /// `windows`, uploaded where they changed. `gl`'s context is current,
-    /// `state` is its state, and `uploads` hands it the bytes. `spaced` is
+    /// `state` is its state. `spaced` is
     /// scratch for the elements spaced out, where the windows space them,
     /// which grows to the largest upload.
     pub(super) fn upload(
         &mut self,
-        (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
+        (gl, state): (&Gl, &mut State),
         spaced: &mut Vec<u8>,
         element_size: usize,
         windows: ElementArray,
@@ -105,14 +105,14 @@ impl Elements {
         // whose offset fits the size. Where its storage is replaced, the
         // cached bindings of it are forgotten.
         unsafe {
-            gl.bind_buffer(glow::UNIFORM_BUFFER, Some(object));
+            gl.bind_buffer(gl::UNIFORM_BUFFER, Some(object));
             if allocate {
                 state.forget_uniform_buffer(object);
-                gl.buffer_data_size(glow::UNIFORM_BUFFER, gl_size, glow::DYNAMIC_DRAW);
+                gl.buffer_data_size(gl::UNIFORM_BUFFER, gl_size, gl::DYNAMIC_DRAW);
                 self.capacity = size;
             }
             if !bytes.is_empty() {
-                uploads.buffer_sub_data(glow::UNIFORM_BUFFER, offset as i32, bytes);
+                gl.buffer_sub_data_u8_slice(gl::UNIFORM_BUFFER, offset as i32, bytes);
             }
         }
         self.object = Some(object);

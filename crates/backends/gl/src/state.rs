@@ -1,6 +1,7 @@
 // The GL state that the backend sets, each piece with the value it last set,
 // so that a call that sets it again reaches GL only when the value changes.
 
+#[cfg(not(target_family = "wasm"))]
 use glow::HasContext;
 use mln_gfx::Rgba;
 use mln_gfx::color_mode::{ColorMode, Mask};
@@ -15,7 +16,7 @@ use mln_gfx::types::{
 };
 
 use crate::enums;
-use crate::types::{BufferID, FramebufferID, Gl, ProgramID, SamplerID, TextureID, VertexArrayID};
+use crate::types::{BufferID, FramebufferID, Gl, ProgramID, SamplerID, TextureID, VertexArrayID, gl};
 
 /// A scissor box or a viewport: x, y, width, height, from the bottom left.
 pub(crate) type Rect = (i32, i32, i32, i32);
@@ -120,7 +121,7 @@ impl State {
     pub(crate) fn bind_framebuffer(&mut self, gl: &Gl, framebuffer: Option<FramebufferID>) {
         if changed(&mut self.framebuffer, framebuffer) {
             // SAFETY: the framebuffer is alive, or the default one.
-            unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, framebuffer) };
+            unsafe { gl.bind_framebuffer(gl::FRAMEBUFFER, framebuffer) };
         }
     }
 
@@ -137,7 +138,7 @@ impl State {
         self.active_texture(gl, unit);
         self.textures[unit as usize] = Cached::Known(texture);
         // SAFETY: the texture is alive, or none.
-        unsafe { gl.bind_texture(glow::TEXTURE_2D, texture) };
+        unsafe { gl.bind_texture(gl::TEXTURE_2D, texture) };
     }
 
     /// Makes `unit` the active texture unit, with `texture` bound to it, for
@@ -148,14 +149,14 @@ impl State {
             && changed(cached, texture)
         {
             // SAFETY: the texture is alive, or none.
-            unsafe { gl.bind_texture(glow::TEXTURE_2D, texture) };
+            unsafe { gl.bind_texture(gl::TEXTURE_2D, texture) };
         }
     }
 
     fn active_texture(&mut self, gl: &Gl, unit: u32) {
         if changed(&mut self.active_texture_unit, unit) {
             // SAFETY: `unit` is below MAX_ACTIVE_TEXTURE_UNITS, which GL ES 3.0 has.
-            unsafe { gl.active_texture(glow::TEXTURE0 + unit) };
+            unsafe { gl.active_texture(gl::TEXTURE0 + unit) };
         }
     }
 
@@ -203,7 +204,7 @@ impl State {
         let cached = &mut self.uniform_buffers[id];
         if changed(cached, (buffer, offset, size)) {
             // SAFETY: the range is inside the buffer, which is alive.
-            unsafe { gl.bind_buffer_range(glow::UNIFORM_BUFFER, id.index() as u32, Some(buffer), offset, size) };
+            unsafe { gl.bind_buffer_range(gl::UNIFORM_BUFFER, id.index() as u32, Some(buffer), offset, size) };
         }
     }
 
@@ -218,12 +219,12 @@ impl State {
 
     pub(crate) fn set_depth_mode(&mut self, gl: &Gl, depth: &DepthMode) {
         if depth.func == CompareFunction::Always && depth.mask != DepthMaskType::ReadWrite {
-            Self::capability(gl, &mut self.depth_test, glow::DEPTH_TEST, false);
+            Self::capability(gl, &mut self.depth_test, gl::DEPTH_TEST, false);
             // Depth-related state should not matter when the depth test is
             // disabled, but on Adreno 2xx GPUs it apparently does
             // (mapbox-gl-native#9164), so it is set all the same.
         } else {
-            Self::capability(gl, &mut self.depth_test, glow::DEPTH_TEST, true);
+            Self::capability(gl, &mut self.depth_test, gl::DEPTH_TEST, true);
         }
         if changed(&mut self.depth_func, depth.func) {
             // SAFETY: a depth function of GL ES 3.0.
@@ -252,10 +253,10 @@ impl State {
 
     pub(crate) fn set_stencil_mode(&mut self, gl: &Gl, stencil: &StencilMode) {
         if stencil.test == Test::Always && stencil.mask == 0 {
-            Self::capability(gl, &mut self.stencil_test, glow::STENCIL_TEST, false);
+            Self::capability(gl, &mut self.stencil_test, gl::STENCIL_TEST, false);
             return;
         }
-        Self::capability(gl, &mut self.stencil_test, glow::STENCIL_TEST, true);
+        Self::capability(gl, &mut self.stencil_test, gl::STENCIL_TEST, true);
         self.set_stencil_mask(gl, stencil.mask);
         if changed(&mut self.stencil_op, (stencil.fail, stencil.depth_fail, stencil.pass)) {
             // SAFETY: stencil operations of GL ES 3.0.
@@ -284,9 +285,9 @@ impl State {
 
     pub(crate) fn set_color_mode(&mut self, gl: &Gl, color: &ColorMode) {
         match color.blend_function {
-            mln_gfx::color_mode::BlendFunction::Replace => Self::capability(gl, &mut self.blend, glow::BLEND, false),
+            mln_gfx::color_mode::BlendFunction::Replace => Self::capability(gl, &mut self.blend, gl::BLEND, false),
             function => {
-                Self::capability(gl, &mut self.blend, glow::BLEND, true);
+                Self::capability(gl, &mut self.blend, gl::BLEND, true);
                 if changed(&mut self.blend_color, color.blend_color) {
                     let c = color.blend_color;
                     // SAFETY: no preconditions.
@@ -318,7 +319,7 @@ impl State {
     }
 
     pub(crate) fn set_cull_face_mode(&mut self, gl: &Gl, mode: CullFaceMode) {
-        Self::capability(gl, &mut self.cull_face, glow::CULL_FACE, mode.enabled);
+        Self::capability(gl, &mut self.cull_face, gl::CULL_FACE, mode.enabled);
         // These shouldn't need to be updated when face culling is disabled,
         // but we might end up having the same issues with Adreno 2xx GPUs as
         // noted in `set_depth_mode`.
@@ -342,10 +343,10 @@ impl State {
         unsafe {
             match rect {
                 Some((x, y, width, height)) => {
-                    gl.enable(glow::SCISSOR_TEST);
+                    gl.enable(gl::SCISSOR_TEST);
                     gl.scissor(x, y, width, height);
                 }
-                None => gl.disable(glow::SCISSOR_TEST),
+                None => gl.disable(gl::SCISSOR_TEST),
             }
         }
     }
@@ -367,14 +368,14 @@ impl State {
     pub(crate) fn set_pixel_store_pack_alignment(&mut self, gl: &Gl, alignment: i32) {
         if changed(&mut self.pixel_store_pack_alignment, alignment) {
             // SAFETY: an alignment GL defines.
-            unsafe { gl.pixel_store_i32(glow::PACK_ALIGNMENT, alignment) };
+            unsafe { gl.pixel_store_i32(gl::PACK_ALIGNMENT, alignment) };
         }
     }
 
     pub(crate) fn set_pixel_store_unpack_alignment(&mut self, gl: &Gl, alignment: i32) {
         if changed(&mut self.pixel_store_unpack_alignment, alignment) {
             // SAFETY: an alignment GL defines.
-            unsafe { gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, alignment) };
+            unsafe { gl.pixel_store_i32(gl::UNPACK_ALIGNMENT, alignment) };
         }
     }
 
@@ -383,7 +384,7 @@ impl State {
     pub(crate) fn clear(&mut self, gl: &Gl, color: Option<Rgba>, depth: Option<f32>, stencil: Option<i32>) {
         let mut mask = 0;
         if let Some(color) = color {
-            mask |= glow::COLOR_BUFFER_BIT;
+            mask |= gl::COLOR_BUFFER_BIT;
             if changed(&mut self.clear_color, color) {
                 // SAFETY: no preconditions.
                 unsafe { gl.clear_color(color.r, color.g, color.b, color.a) };
@@ -391,7 +392,7 @@ impl State {
             self.set_color_mask(gl, Mask { r: true, g: true, b: true, a: true });
         }
         if let Some(depth) = depth {
-            mask |= glow::DEPTH_BUFFER_BIT;
+            mask |= gl::DEPTH_BUFFER_BIT;
             if changed(&mut self.clear_depth, depth) {
                 // `glClearDepth` on desktop OpenGL, which has `glClearDepthf`
                 // only from 4.1, and `glClearDepthf` on OpenGL ES.
@@ -404,7 +405,7 @@ impl State {
             self.set_depth_range(gl, (0.0, 1.0));
         }
         if let Some(stencil) = stencil {
-            mask |= glow::STENCIL_BUFFER_BIT;
+            mask |= gl::STENCIL_BUFFER_BIT;
             if changed(&mut self.clear_stencil, stencil) {
                 // SAFETY: no preconditions.
                 unsafe { gl.clear_stencil(stencil) };

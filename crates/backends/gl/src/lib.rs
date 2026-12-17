@@ -1,6 +1,6 @@
-//! The OpenGL backend: a `mln_gfx::gpu::Gpu` on the `glow` bindings, which
-//! call OpenGL ES 3.0 or desktop OpenGL 3.3 natively and WebGL2 in a
-//! browser, with its shaders and the targets the renderer draws frames into.
+//! OpenGL ES 3.0 and desktop OpenGL 3.3 through glow, and WebGL2 through
+//! a command buffer read directly by the browser. They share shader
+//! generation, resource management and the cache of GL state.
 //!
 //! - A layer's per-drawable UBOs arrive as one buffer of every drawable's.
 //!   OpenGL ES 3.0 has no storage buffers to index in the shader, so a draw
@@ -25,9 +25,9 @@
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
-#![expect(unsafe_code, reason = "OpenGL through glow is the FFI here")]
+#![expect(unsafe_code, reason = "calls to the current GL context")]
 
-#[cfg(feature = "bench")]
+#[cfg(all(feature = "bench", not(target_family = "wasm")))]
 #[doc(hidden)]
 pub mod bench;
 mod bytes;
@@ -38,7 +38,12 @@ mod gpu;
 mod renderer_backend;
 mod shaders;
 mod state;
+#[cfg(not(target_family = "wasm"))]
 mod types;
+#[cfg(target_family = "wasm")]
+mod webgl;
+#[cfg(target_family = "wasm")]
+use webgl as types;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod borrowed_target;

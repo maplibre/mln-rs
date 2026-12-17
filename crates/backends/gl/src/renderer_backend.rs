@@ -2,11 +2,11 @@
 // `SurfaceTarget`, `CanvasTarget`, `BorrowedTarget`, `ExportedTarget`).
 
 use std::ops::{Deref, DerefMut};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
 use mln_gfx::renderer_backend;
 
-use crate::bytes::Bytes;
 use crate::gpu::GlGpu;
 use crate::state::State;
 use crate::types::Gl;
@@ -45,11 +45,11 @@ pub(crate) struct GlContext {
     // Dropped before the platform's context, which its functions belong to.
     // An `Arc` for the code that draws beside the backend with a library
     // that wants one (a window's overlay); it stays on the context's thread.
+    #[cfg(not(target_family = "wasm"))]
     gl: Arc<Gl>,
-    /// The context `gl` calls, for the calls that take a JS array.
     #[cfg(target_family = "wasm")]
-    webgl2: web_sys::WebGl2RenderingContext,
-    /// The browser's losses of `webgl2` before this was made.
+    gl: Gl,
+    /// The browser's losses of the context before this was made.
     #[cfg(target_family = "wasm")]
     losses: u32,
     state: State,
@@ -66,20 +66,15 @@ impl GlContext {
 
     #[cfg(target_family = "wasm")]
     pub(crate) fn new(webgl2: web_sys::WebGl2RenderingContext, platform: Box<dyn PlatformContext>) -> GlContext {
-        #[expect(
-            clippy::arc_with_non_send_sync,
-            reason = "the backend lives on the browser's one thread, and the `Arc` only shares the WebGL2 context among its objects"
-        )]
-        let gl = Arc::new(glow::Context::from_webgl2_context(webgl2.clone()));
         let losses = crate::canvas_target::losses(&webgl2);
-        GlContext { gl, webgl2, losses, state: State::default(), platform, depth: 0 }
+        GlContext { gl: Gl::new(webgl2), losses, state: State::default(), platform, depth: 0 }
     }
 
     /// Whether the browser lost the context since this was made: its GL
     /// objects are gone, even once the browser restores the context.
     #[cfg(target_family = "wasm")]
     pub(crate) fn lost(&self) -> bool {
-        self.webgl2.is_context_lost() || crate::canvas_target::losses(&self.webgl2) != self.losses
+        self.gl.raw.is_context_lost() || crate::canvas_target::losses(&self.gl.raw) != self.losses
     }
 
     /// The GL functions, which call the context while it is current.
@@ -89,36 +84,15 @@ impl GlContext {
 
     /// The GL functions, to share with code that draws on the context's
     /// thread.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn gl_shared(&self) -> &Arc<Gl> {
         &self.gl
-    }
-
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn webgl2(&self) -> &web_sys::WebGl2RenderingContext {
-        &self.webgl2
     }
 
     /// The GL functions, and the GL state last set on the context, which
     /// calls through them set.
     pub(crate) fn parts(&mut self) -> (&Gl, &mut State) {
         (&self.gl, &mut self.state)
-    }
-
-    /// What hands the context bytes of memory.
-    pub(crate) fn bytes(&self) -> Bytes<'_> {
-        #[cfg(not(target_family = "wasm"))]
-        return Bytes::new(&self.gl);
-        #[cfg(target_family = "wasm")]
-        Bytes::new(&self.webgl2)
-    }
-
-    /// [`parts`](Self::parts), with [`bytes`](Self::bytes).
-    pub(crate) fn parts_with_bytes(&mut self) -> (&Gl, &mut State, Bytes<'_>) {
-        #[cfg(not(target_family = "wasm"))]
-        let bytes = Bytes::new(&self.gl);
-        #[cfg(target_family = "wasm")]
-        let bytes = Bytes::new(&self.webgl2);
-        (&self.gl, &mut self.state, bytes)
     }
 
     /// Whether a host draws on the context between the backend's uses of
@@ -152,6 +126,8 @@ impl GlContext {
     pub(crate) fn done_current(&mut self) {
         self.depth -= 1;
         if self.depth == 0 {
+            #[cfg(target_family = "wasm")]
+            self.gl.submit();
             self.platform.done_current();
         }
     }
@@ -238,7 +214,7 @@ impl RendererBackend {
     }
 
     /// The backend's context.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn context(&self) -> &GlContext {
         self.gpu.context()
     }

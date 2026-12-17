@@ -5,8 +5,11 @@ mod helpers;
 
 use std::any::Any;
 use std::ops::{Deref, DerefMut, RangeInclusive};
-use std::sync::{Arc, Once};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::Arc;
+use std::sync::Once;
 
+#[cfg(not(target_family = "wasm"))]
 use glow::HasContext;
 use mln_gfx::Size;
 use mln_gfx::gpu::validation::{
@@ -30,10 +33,8 @@ use self::helpers::{
     discarded_attachments, set_state, take_errors, texture_format,
 };
 pub(crate) use self::helpers::{mesa_version, read_pixels};
-use crate::bytes::Bytes;
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
 use crate::enums::{self, AttributeFormat};
-use crate::log_target;
 use crate::renderer_backend::GlContext;
 use crate::shaders::declarations::{GLOBAL_INDEX, Stage, element_offset};
 use crate::shaders::shader_source::{ElementArray, compose, uniform_block};
@@ -41,8 +42,9 @@ use crate::state::State;
 #[cfg(not(target_family = "wasm"))]
 use crate::types::FenceID;
 use crate::types::{
-    BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
+    BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID, gl,
 };
+use crate::{bytes, log_target};
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -65,7 +67,7 @@ enum Object {
 
 impl Object {
     /// The GL texture, unless it is a framebuffer's attachment or a host WebGL
-    /// texture outside `glow`'s table.
+    /// texture outside the backend's object table.
     fn name(&self) -> Option<TextureID> {
         match *self {
             Object::Texture { name, .. } => Some(name),
@@ -210,11 +212,10 @@ impl Bindings {
     /// Binds the uniform blocks of `program` for a draw at `global_index`,
     /// uploading the storage buffers' `elements` they read, and with
     /// `textures`, the textures. `gl`'s context is current, with the state
-    /// `state`, `uploads` hands it the elements' bytes, and `spaced` is the
-    /// scratch [`Elements::upload`] spaces them out in.
+    /// `state`. `spaced` is scratch for [`Elements::upload`].
     fn bind(
         &self,
-        (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
+        (gl, state): (&Gl, &mut State),
         elements: &mut SlotMap<ElementsId, Elements>,
         spaced: &mut Vec<u8>,
         program: &mut Program,
@@ -228,7 +229,7 @@ impl Bindings {
                 BlockRange::Element { elements: key, first } => {
                     let of = of.elements.as_mut().ok_or(GpuError::UnknownId("shader"))?;
                     let elements = elements.get_mut(key).ok_or(GpuError::UnknownId("buffer"))?;
-                    let object = elements.upload((gl, state, uploads), spaced, of.size, of.windows)?;
+                    let object = elements.upload((gl, state), spaced, of.size, of.windows)?;
                     let window = of.windows.window(first + u64::from(global_index));
                     if let Some(offset) = &mut of.offset {
                         offset.set(gl, first as i64 - window as i64);
@@ -438,14 +439,13 @@ pub struct GlGpu {
     /// Driver-specific workarounds detected at context creation.
     quirks: GlQuirks,
     /// The time queries of each pass, where the context has them.
-    #[cfg(feature = "bench")]
+    #[cfg(all(feature = "bench", not(target_family = "wasm")))]
     timer: Option<crate::bench::Timer>,
 }
 
 impl GlGpu {
     /// A backend on a context of its own in `device`'s share group.
-    #[cfg(test)]
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn new(device: &crate::device::Device) -> Result<GlGpu, mln_gfx::Error> {
         let (gl, platform) = device.create_context()?;
         Ok(GlGpu::on(GlContext::new(gl, platform)))
@@ -455,25 +455,35 @@ impl GlGpu {
     pub(crate) fn on(mut context: GlContext) -> GlGpu {
         context.make_current();
         let gl = context.gl();
+        #[cfg(not(target_family = "wasm"))]
         let desktop = !gl.version().is_embedded;
+        #[cfg(target_family = "wasm")]
+        let desktop = false;
         // SAFETY: the context is current, and the parameters and the
         // capability are GL ES 3.0's or desktop OpenGL 3.0's.
         let (caps, max_anisotropy, line_widths, renderer, invalidates, quirks) = unsafe {
+            #[cfg(not(target_family = "wasm"))]
             if desktop {
                 // OpenGL ES encodes what it writes to an sRGB framebuffer as
                 // sRGB; desktop OpenGL only with this.
-                gl.enable(glow::FRAMEBUFFER_SRGB);
+                gl.enable(gl::FRAMEBUFFER_SRGB);
             }
-            let alignment = gl.get_parameter_i32(glow::UNIFORM_BUFFER_OFFSET_ALIGNMENT);
-            let max_texture_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE);
-            let extensions = gl.supported_extensions();
-            let has = |name: &str| extensions.contains(name) || extensions.contains(&format!("GL_{name}"));
-            let version = gl.version();
-            let invalidates = !desktop || (version.major, version.minor) >= (4, 3) || has("ARB_invalidate_subdata");
-            // Mesa's software rasterizers, also under zink, whose renderer
-            // names the Vulkan device it runs on.
-            let renderer = gl.get_parameter_string(glow::RENDERER);
-            let quirks = GlQuirks::from_driver(&renderer, &gl.version().vendor_info);
+            let alignment = gl.get_parameter_i32(gl::UNIFORM_BUFFER_OFFSET_ALIGNMENT);
+            let max_texture_size = gl.get_parameter_i32(gl::MAX_TEXTURE_SIZE);
+            let renderer = gl.get_parameter_string(gl::RENDERER);
+            #[cfg(not(target_family = "wasm"))]
+            let (has, invalidates, forward_compatible, quirks) = {
+                let extensions = gl.supported_extensions();
+                let has = |name: &str| extensions.contains(name) || extensions.contains(&format!("GL_{name}"));
+                let version = gl.version();
+                let invalidates = !desktop || (version.major, version.minor) >= (4, 3) || has("ARB_invalidate_subdata");
+                let forward_compatible = desktop
+                    && gl.get_parameter_i32(gl::CONTEXT_FLAGS) as u32 & gl::CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT != 0;
+                (has, invalidates, forward_compatible, GlQuirks::from_driver(&renderer, &version.vendor_info))
+            };
+            #[cfg(target_family = "wasm")]
+            let (has, invalidates, forward_compatible, quirks) =
+                (|name: &str| gl.extension(name), true, false, GlQuirks::from_driver(&renderer, ""));
             let max_anisotropy = if has("EXT_texture_filter_anisotropic") && !quirks.coarse_anisotropy {
                 gl.get_parameter_f32(MAX_TEXTURE_MAX_ANISOTROPY).max(1.0)
             } else {
@@ -483,10 +493,8 @@ impl GlGpu {
             let half_float_render_targets =
                 desktop || has("EXT_color_buffer_half_float") || has("EXT_color_buffer_float");
             let mut line_widths = [1.0; 2];
-            gl.get_parameter_f32_slice(glow::ALIASED_LINE_WIDTH_RANGE, &mut line_widths);
+            gl.get_parameter_f32_slice(gl::ALIASED_LINE_WIDTH_RANGE, &mut line_widths);
             // A forward-compatible desktop context draws no wide lines.
-            let forward_compatible = desktop
-                && gl.get_parameter_i32(glow::CONTEXT_FLAGS) as u32 & glow::CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT != 0;
             let max_line_width = if forward_compatible { 1.0 } else { line_widths[1].max(1.0) };
             let caps = Caps {
                 buffer_offset_alignment: alignment.max(1) as u32,
@@ -502,7 +510,7 @@ impl GlGpu {
             };
             (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer, invalidates, quirks)
         };
-        #[cfg(feature = "bench")]
+        #[cfg(all(feature = "bench", not(target_family = "wasm")))]
         let timer = crate::bench::Timer::new(gl, caps.cpu_rasterizer);
         context.done_current();
         GlGpu {
@@ -530,13 +538,13 @@ impl GlGpu {
             readbacks: SlotMap::with_key(),
             packed_storage_windows: cfg!(target_family = "wasm"),
             quirks,
-            #[cfg(feature = "bench")]
+            #[cfg(all(feature = "bench", not(target_family = "wasm")))]
             timer,
         }
     }
 
     /// Overrides packed `std140` storage windows for unit tests.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn set_packed_storage_windows(&mut self, packed: bool) {
         self.packed_storage_windows = packed;
     }
@@ -607,7 +615,7 @@ impl GlGpu {
             if cfg!(debug_assertions) {
                 // SAFETY: no preconditions.
                 let error = unsafe { gl.get_error() };
-                if error != glow::NO_ERROR {
+                if error != gl::NO_ERROR {
                     tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error in this frame");
                 }
             }
@@ -665,14 +673,13 @@ impl GlGpu {
     }
 
     /// How many framebuffers the `GlGpu` made and keeps.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn framebuffer_count(&self) -> usize {
         self.framebuffers.len()
     }
 
     /// An import of the GL texture of `texture`, which this backend made.
-    #[cfg(test)]
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn import_again(&mut self, texture: TextureId) -> Option<TextureId> {
         let entry = self.textures.get(texture)?;
         let desc = TextureDesc {
@@ -686,8 +693,7 @@ impl GlGpu {
     }
 
     /// Runs `f` with the context current, and forgets the GL state after.
-    #[cfg(test)]
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn with_gl<T>(&mut self, f: impl FnOnce(&Gl) -> T) -> T {
         self.current(|gpu| {
             let (gl, state) = gpu.context.parts();
@@ -705,7 +711,7 @@ impl GlGpu {
         // SAFETY: the caller's fence, in the share group, which the call
         // takes.
         self.current(|gpu| unsafe {
-            gpu.context.gl().wait_sync(fence, 0, glow::TIMEOUT_IGNORED);
+            gpu.context.gl().wait_sync(fence, 0, gl::TIMEOUT_IGNORED);
             gpu.context.gl().delete_sync(fence);
         });
     }
@@ -718,7 +724,7 @@ impl GlGpu {
         // SAFETY: the context is current; the flush sends the fence to the
         // GPU.
         self.current(|gpu| unsafe {
-            let fence = gpu.context.gl().fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0).map_err(GpuError::Invalid)?;
+            let fence = gpu.context.gl().fence_sync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0).map_err(GpuError::Invalid)?;
             gpu.context.gl().flush();
             Ok(fence)
         })
@@ -734,7 +740,7 @@ impl GlGpu {
     /// What the program of a shader of `key` reads, whose fragment shader
     /// defaults to highp if `highp_fragment`, as
     /// [`compile`](Self::compile)'s does. Its GL program is deleted.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_family = "wasm")))]
     pub(crate) fn program(&mut self, key: &ShaderKey, highp_fragment: bool) -> Result<Program, GpuError> {
         let program = self.current(|gpu| gpu.compile(key, highp_fragment))?;
         self.delete(|gl, state| delete_program(gl, state, program.object));
@@ -770,8 +776,8 @@ impl GlGpu {
                 compose(source, declared, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
                     .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
             let stage = match stage {
-                Stage::Vertex => glow::VERTEX_SHADER,
-                Stage::Fragment => glow::FRAGMENT_SHADER,
+                Stage::Vertex => gl::VERTEX_SHADER,
+                Stage::Fragment => gl::FRAGMENT_SHADER,
             };
             // GL makes no shader or program object only when it runs out of
             // memory or loses its context, which a later build may not.
@@ -835,13 +841,13 @@ impl GlGpu {
             // SAFETY: the program is alive and linked, and the indexes and
             // names asked about are the ones it reports or its sources declare.
             unsafe {
-                let block_count = gl.get_program_parameter_i32(object, glow::ACTIVE_UNIFORM_BLOCKS).max(0) as u32;
+                let block_count = gl.get_program_parameter_i32(object, gl::ACTIVE_UNIFORM_BLOCKS).max(0) as u32;
                 (0..block_count).try_for_each(|index| {
                     let block_name = gl.get_active_uniform_block_name(object, index);
                     let info = uniform_block(declared, &block_name, alignment, packed).ok_or_else(|| {
                         GpuError::Invalid(format!("{name}'s uniform block {block_name} has no buffer"))
                     })?;
-                    let size = gl.get_active_uniform_block_parameter_i32(object, index, glow::UNIFORM_BLOCK_DATA_SIZE);
+                    let size = gl.get_active_uniform_block_parameter_i32(object, index, gl::UNIFORM_BLOCK_DATA_SIZE);
                     gl.uniform_block_binding(object, index, info.id.index() as u32);
                     let elements = info.elements.map(|(size, windows)| {
                         let offset = windows
@@ -923,25 +929,19 @@ impl GlGpu {
         let color_object = color.and_then(|id| textures.get(id)).map(|texture| &texture.object);
         let depth_object = depth_stencil.and_then(|id| textures.get(id)).map(|texture| {
             let attachment =
-                if texture.format.has_stencil() { glow::DEPTH_STENCIL_ATTACHMENT } else { glow::DEPTH_ATTACHMENT };
+                if texture.format.has_stencil() { gl::DEPTH_STENCIL_ATTACHMENT } else { gl::DEPTH_ATTACHMENT };
             (attachment, &texture.object)
         });
         let attach = |context: &GlContext, attachment: u32, object: &Object| match object {
             Object::Texture { name, .. } => {
                 // SAFETY: the framebuffer is bound and the texture is alive.
                 unsafe {
-                    context.gl().framebuffer_texture_2d(
-                        glow::FRAMEBUFFER,
-                        attachment,
-                        glow::TEXTURE_2D,
-                        Some(*name),
-                        0,
-                    );
+                    context.gl().framebuffer_texture_2d(gl::FRAMEBUFFER, attachment, gl::TEXTURE_2D, Some(*name), 0);
                 }
             }
             #[cfg(target_family = "wasm")]
             Object::WebTexture(texture) => {
-                context.webgl2().framebuffer_texture_2d(
+                context.gl().immediate().framebuffer_texture_2d(
                     web_sys::WebGl2RenderingContext::FRAMEBUFFER,
                     attachment,
                     web_sys::WebGl2RenderingContext::TEXTURE_2D,
@@ -958,19 +958,19 @@ impl GlGpu {
             let framebuffer = gl.create_framebuffer().map_err(GpuError::Invalid)?;
             state.bind_framebuffer(gl, Some(framebuffer));
             if let Some(object) = color_object {
-                attach(context, glow::COLOR_ATTACHMENT0, object);
+                attach(context, gl::COLOR_ATTACHMENT0, object);
             } else {
                 // Desktop OpenGL 3.3 finds a framebuffer incomplete where a
                 // draw or read buffer has no attachment.
                 let gl = context.gl();
-                gl.draw_buffers(&[glow::NONE]);
-                gl.read_buffer(glow::NONE);
+                gl.draw_buffers(&[gl::NONE]);
+                gl.read_buffer(gl::NONE);
             }
             if let Some((attachment, object)) = depth_object {
                 attach(context, attachment, object);
             }
-            let status = context.gl().check_framebuffer_status(glow::FRAMEBUFFER);
-            if status != glow::FRAMEBUFFER_COMPLETE {
+            let status = context.gl().check_framebuffer_status(gl::FRAMEBUFFER);
+            if status != gl::FRAMEBUFFER_COMPLETE {
                 let (gl, state) = context.parts();
                 state.forget_framebuffer(framebuffer);
                 gl.delete_framebuffer(framebuffer);
@@ -1021,10 +1021,10 @@ impl GlGpu {
         // SAFETY: the new vertex array is bound, the buffers are alive and
         // the locations are the program's.
         unsafe {
-            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(entry.index_buffer));
+            gl.bind_buffer(gl::ELEMENT_ARRAY_BUFFER, Some(entry.index_buffer));
             for pointer in &pointers {
                 gl.enable_vertex_attrib_array(pointer.location);
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(pointer.buffer));
+                gl.bind_buffer(gl::ARRAY_BUFFER, Some(pointer.buffer));
                 gl.vertex_attrib_pointer_f32(
                     pointer.location,
                     pointer.format.components,
@@ -1097,7 +1097,7 @@ impl Gpu for GlGpu {
             unsafe {
                 let object = gpu.context.gl().create_buffer().map_err(GpuError::Invalid)?;
                 gpu.context.gl().bind_buffer(target, Some(object));
-                gpu.context.gl().buffer_data_size(target, gl_size, glow::DYNAMIC_DRAW);
+                gpu.context.gl().buffer_data_size(target, gl_size, gl::DYNAMIC_DRAW);
                 Ok::<_, GpuError>(object)
             }
         })?;
@@ -1131,7 +1131,7 @@ impl Gpu for GlGpu {
             // vertex array of calls outside draws takes an index buffer.
             unsafe {
                 gpu.context.gl().bind_buffer(target, Some(object));
-                gpu.context.bytes().buffer_sub_data(target, offset as i32, data);
+                gpu.context.gl().buffer_sub_data_u8_slice(target, offset as i32, data);
             }
         });
         Ok(())
@@ -1167,13 +1167,13 @@ impl Gpu for GlGpu {
             let gl = gpu.context.gl();
             // SAFETY: the buffer is alive and holds the bytes written.
             unsafe { gl.bind_buffer(target, Some(object)) };
-            gpu.context.webgl2().buffer_sub_data_with_f64_and_array_buffer_view(target, offset as f64, data);
+            gl.immediate().buffer_sub_data_with_f64_and_array_buffer_view(target, offset as f64, data);
             // Zeros over the rest of the last word, as the trait asks.
             let zeros = [0u8; 4];
             let tail = &zeros[..(end - offset - len) as usize];
             if !tail.is_empty() {
                 // SAFETY: as above, and the word is inside the buffer.
-                unsafe { gpu.context.bytes().buffer_sub_data(target, (offset + len) as i32, tail) };
+                unsafe { gl.buffer_sub_data_u8_slice(target, (offset + len) as i32, tail) };
             }
         });
         Ok(())
@@ -1195,12 +1195,17 @@ impl Gpu for GlGpu {
                 let object = gl.create_texture().map_err(GpuError::Invalid)?;
                 state.activate_texture(gl, 0, Some(object));
                 for level in 0..levels {
+                    let width = (desc.size.width >> level).max(1);
+                    let height = (desc.size.height >> level).max(1);
+                    #[cfg(target_family = "wasm")]
+                    gl.allocate_level(level, internal_format, width, height, format, kind);
+                    #[cfg(not(target_family = "wasm"))]
                     gl.tex_image_2d(
-                        glow::TEXTURE_2D,
+                        gl::TEXTURE_2D,
                         level as i32,
                         internal_format as i32,
-                        (desc.size.width >> level).max(1) as i32,
-                        (desc.size.height >> level).max(1) as i32,
+                        width as i32,
+                        height as i32,
                         0,
                         format,
                         kind,
@@ -1208,7 +1213,7 @@ impl Gpu for GlGpu {
                     );
                 }
                 // Its levels and no more, so that it is complete.
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, levels as i32 - 1);
+                gl.tex_parameter_i32(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, levels as i32 - 1);
                 Ok::<_, GpuError>(object)
             }
         })?;
@@ -1227,13 +1232,13 @@ impl Gpu for GlGpu {
         let format = entry.format;
         let (_, gl_format, kind) = texture_format(format).ok_or(GpuError::UnknownId("texture"))?;
         self.current(|gpu| {
-            let (gl, state, uploads) = gpu.context.parts_with_bytes();
+            let (gl, state) = gpu.context.parts();
             state.set_pixel_store_unpack_alignment(gl, 1);
             state.activate_texture(gl, 0, Some(object));
             let rect = [region.x as i32, region.y as i32, region.size.width as i32, region.size.height as i32];
             // SAFETY: the texture is alive, and `data` holds the region's
             // texels, which are inside it.
-            unsafe { uploads.tex_sub_image_2d(rect, gl_format, kind, data) };
+            unsafe { bytes::tex_sub_image_2d(gl, rect, gl_format, kind, data) };
         });
         Ok(())
     }
@@ -1268,7 +1273,7 @@ impl Gpu for GlGpu {
             use web_sys::WebGl2RenderingContext as Gl;
             let (gl, state) = gpu.context.parts();
             state.activate_texture(gl, 0, Some(object));
-            let webgl2 = gpu.context.webgl2();
+            let webgl2 = gl.immediate();
             // Texels already premultiplied stay as they are with the
             // premultiplication on: off, a browser would unpremultiply them.
             let unpack = [
@@ -1281,7 +1286,7 @@ impl Gpu for GlGpu {
                 webgl2.pixel_storei(name, value);
             }
             let written = webgl2.tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
-                glow::TEXTURE_2D,
+                gl::TEXTURE_2D,
                 0,
                 x as i32,
                 y as i32,
@@ -1313,7 +1318,7 @@ impl Gpu for GlGpu {
             let (gl, state) = gpu.context.parts();
             state.activate_texture(gl, 0, Some(object));
             // SAFETY: the texture is alive, and its levels are allocated.
-            unsafe { gl.generate_mipmap(glow::TEXTURE_2D) };
+            unsafe { gl.generate_mipmap(gl::TEXTURE_2D) };
         });
         Ok(())
     }
@@ -1327,22 +1332,18 @@ impl Gpu for GlGpu {
                 // or the anisotropy extension's, which the context has.
                 unsafe {
                     let sampler = gl.create_sampler().map_err(GpuError::Invalid)?;
-                    gl.sampler_parameter_i32(sampler, glow::TEXTURE_MIN_FILTER, min_filter);
-                    gl.sampler_parameter_i32(sampler, glow::TEXTURE_MAG_FILTER, enums::texture_filter(state.filter));
-                    gl.sampler_parameter_i32(sampler, glow::TEXTURE_WRAP_S, enums::texture_wrap(state.wrap_u));
-                    gl.sampler_parameter_i32(sampler, glow::TEXTURE_WRAP_T, enums::texture_wrap(state.wrap_v));
+                    gl.sampler_parameter_i32(sampler, gl::TEXTURE_MIN_FILTER, min_filter);
+                    gl.sampler_parameter_i32(sampler, gl::TEXTURE_MAG_FILTER, enums::texture_filter(state.filter));
+                    gl.sampler_parameter_i32(sampler, gl::TEXTURE_WRAP_S, enums::texture_wrap(state.wrap_u));
+                    gl.sampler_parameter_i32(sampler, gl::TEXTURE_WRAP_T, enums::texture_wrap(state.wrap_v));
                     if max_anisotropy > 1.0 {
                         gl.sampler_parameter_f32(sampler, TEXTURE_MAX_ANISOTROPY, max_anisotropy);
                     }
                     if let Some(compare) = state.compare {
+                        gl.sampler_parameter_i32(sampler, gl::TEXTURE_COMPARE_MODE, gl::COMPARE_REF_TO_TEXTURE as i32);
                         gl.sampler_parameter_i32(
                             sampler,
-                            glow::TEXTURE_COMPARE_MODE,
-                            glow::COMPARE_REF_TO_TEXTURE as i32,
-                        );
-                        gl.sampler_parameter_i32(
-                            sampler,
-                            glow::TEXTURE_COMPARE_FUNC,
+                            gl::TEXTURE_COMPARE_FUNC,
                             enums::compare_function(compare) as i32,
                         );
                     }
@@ -1351,10 +1352,10 @@ impl Gpu for GlGpu {
             };
             let mipmapped = state.uses_mipmaps();
             let min_filter = match (state.filter, mipmapped) {
-                (TextureFilterType::Nearest, false) => glow::NEAREST,
-                (TextureFilterType::Linear, false) => glow::LINEAR,
-                (TextureFilterType::Nearest, true) => glow::NEAREST_MIPMAP_LINEAR,
-                (TextureFilterType::Linear, true) => glow::LINEAR_MIPMAP_LINEAR,
+                (TextureFilterType::Nearest, false) => gl::NEAREST,
+                (TextureFilterType::Linear, false) => gl::LINEAR,
+                (TextureFilterType::Nearest, true) => gl::NEAREST_MIPMAP_LINEAR,
+                (TextureFilterType::Linear, true) => gl::LINEAR_MIPMAP_LINEAR,
             };
             let object = make(min_filter as i32, anisotropy)?;
             let unmipmapped = if mipmapped {
@@ -1587,7 +1588,7 @@ impl Gpu for GlGpu {
             textures,
             destroyed: Vec::new(),
         });
-        #[cfg(feature = "bench")]
+        #[cfg(all(feature = "bench", not(target_family = "wasm")))]
         if let Some(timer) = &mut self.timer {
             // The pass has the context current.
             timer.begin(self.context.gl());
@@ -1628,7 +1629,7 @@ impl Gpu for GlGpu {
         if rebind || bindings.elements && open.state.global_index != Some(draw.global_index) {
             let program = self.shaders.get_mut(pipeline.tags.shader).ok_or(GpuError::UnknownId("shader"))?;
             let (elements, spaced) = (&mut self.elements, &mut self.spaced);
-            bindings.bind(self.context.parts_with_bytes(), elements, spaced, program, draw.global_index, rebind)?;
+            bindings.bind(self.context.parts(), elements, spaced, program, draw.global_index, rebind)?;
         }
         let bases = draw.offsets();
         let mode = enums::draw_mode(pipeline.state.primitive);
@@ -1649,8 +1650,8 @@ impl Gpu for GlGpu {
         unsafe {
             match draw.instance_count {
                 0 => {}
-                1 => gl.draw_elements(mode, count, glow::UNSIGNED_SHORT, offset),
-                n => gl.draw_elements_instanced(mode, count, glow::UNSIGNED_SHORT, offset, n as i32),
+                1 => gl.draw_elements(mode, count, gl::UNSIGNED_SHORT, offset),
+                n => gl.draw_elements_instanced(mode, count, gl::UNSIGNED_SHORT, offset, n as i32),
             }
         }
         Ok(())
@@ -1662,9 +1663,10 @@ impl Gpu for GlGpu {
         let Some(open) = &self.pass else {
             return self.current(|gpu| {
                 let mut encoder = CustomLayerEncoder {
+                    #[cfg(not(target_family = "wasm"))]
                     gl: Arc::clone(gpu.context.gl_shared()),
                     #[cfg(target_arch = "wasm32")]
-                    webgl2: gpu.context.webgl2().clone(),
+                    webgl2: gpu.context.gl().raw.clone(),
                 };
                 let (gl, state) = gpu.context.parts();
                 lend_context(gl, state, || f(&mut encoder));
@@ -1676,19 +1678,13 @@ impl Gpu for GlGpu {
         let gpu = &mut *current;
         gpu.bind_pass();
         #[cfg(target_arch = "wasm32")]
-        let web_framebuffer = framebuffer.and_then(|_| {
-            use wasm_bindgen::JsCast as _;
-            let value =
-                gpu.context.webgl2().get_parameter(web_sys::WebGl2RenderingContext::FRAMEBUFFER_BINDING).ok()?;
-            value.dyn_into::<web_sys::WebGlFramebuffer>().ok()
-        });
+        let framebuffer = framebuffer.map(|id| gpu.context.gl().framebuffer(id));
         let mut lent = CustomLayerPass {
+            #[cfg(not(target_family = "wasm"))]
             gl: Arc::clone(gpu.context.gl_shared()),
             #[cfg(target_arch = "wasm32")]
-            webgl2: gpu.context.webgl2().clone(),
+            webgl2: gpu.context.gl().raw.clone(),
             framebuffer,
-            #[cfg(target_arch = "wasm32")]
-            web_framebuffer,
             size,
         };
         let (gl, state) = gpu.context.parts();
@@ -1703,7 +1699,7 @@ impl Gpu for GlGpu {
 
     fn end_pass(&mut self) -> Result<(), GpuError> {
         let pass = self.pass.take().ok_or_else(|| no_pass("the end of a pass"))?;
-        #[cfg(feature = "bench")]
+        #[cfg(all(feature = "bench", not(target_family = "wasm")))]
         if let Some(timer) = &mut self.timer {
             // The pass has the context current.
             timer.end(self.context.gl());
@@ -1714,12 +1710,14 @@ impl Gpu for GlGpu {
                 state.bind_framebuffer(gl, pass.framebuffer);
                 // SAFETY: the context is current and has the call, and the
                 // framebuffer bound has the attachments.
-                unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, &pass.discards) };
+                unsafe { gl.invalidate_framebuffer(gl::FRAMEBUFFER, &pass.discards) };
             });
         }
         for &(id, owned) in &pass.destroyed {
             self.delete_texture(id, owned);
         }
+        #[cfg(target_family = "wasm")]
+        self.context.gl().submit();
         // Ends `begin_pass`'s.
         self.context.done_current();
         Ok(())
@@ -1732,10 +1730,12 @@ impl Gpu for GlGpu {
         if self.pass.is_some() {
             return Err(open_pass("a flush"));
         }
-        #[cfg(feature = "bench")]
+        #[cfg(all(feature = "bench", not(target_family = "wasm")))]
         let has_timer = self.timer.is_some();
-        #[cfg(not(feature = "bench"))]
+        #[cfg(any(not(feature = "bench"), target_family = "wasm"))]
         let has_timer = false;
+        #[cfg(target_family = "wasm")]
+        self.context.gl().submit();
         if !wait && !has_timer {
             return Ok(());
         }
@@ -1744,7 +1744,7 @@ impl Gpu for GlGpu {
                 // SAFETY: the context is current.
                 unsafe { gpu.context.gl().finish() };
             }
-            #[cfg(feature = "bench")]
+            #[cfg(all(feature = "bench", not(target_family = "wasm")))]
             if let Some(timer) = &mut gpu.timer {
                 timer.collect(gpu.context.gl());
             }
@@ -1770,7 +1770,7 @@ impl Gpu for GlGpu {
         let rgba = self.current(|gpu| {
             let finish_before_readback = gpu.quirks.finish_before_readback;
             let framebuffer = gpu.framebuffer_of(Some(texture), None, "readback")?;
-            let (gl, state, bytes) = gpu.context.parts_with_bytes();
+            let (gl, state) = gpu.context.parts();
             state.bind_framebuffer(gl, framebuffer);
             if finish_before_readback {
                 // SAFETY: the context is current.
@@ -1785,12 +1785,12 @@ impl Gpu for GlGpu {
             for error in take_errors(gl) {
                 tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before a readback");
             }
-            let rgba = read_pixels((gl, state, bytes), height, region);
+            let rgba = read_pixels((gl, state), height, region);
             if let Some(error) = take_errors(gl).next() {
                 return Err(GpuError::Invalid(format!("reading the texture back failed (GL error {error:#x})")));
             }
             // Reading the pixels waited for the passes before it.
-            #[cfg(feature = "bench")]
+            #[cfg(all(feature = "bench", not(target_family = "wasm")))]
             if let Some(timer) = &mut gpu.timer {
                 timer.collect(gl);
             }
@@ -1830,7 +1830,7 @@ impl Drop for GlGpu {
         for (_, geometry) in self.geometries.drain() {
             delete_vertex_arrays(gl, state, &geometry);
         }
-        #[cfg(feature = "bench")]
+        #[cfg(all(feature = "bench", not(target_family = "wasm")))]
         if let Some(timer) = &mut self.timer {
             timer.destroy(gl);
         }

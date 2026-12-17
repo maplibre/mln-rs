@@ -1,6 +1,5 @@
-// glow names GL objects by a type per kind of object: an integer natively,
-// and a key to the browser's object on WebGL2.
-
+// Native GL functions, object names and constants.
+pub(crate) use glow as gl;
 use glow::HasContext;
 
 /// The GL functions of one context.

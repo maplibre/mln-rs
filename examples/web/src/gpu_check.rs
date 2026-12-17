@@ -2,8 +2,8 @@
 //! `mln_builtins`' conformance cases of writes from JS arrays
 //! (`conformance::host_writes`) and of writes while the instance's memory grows
 //! (`conformance::memory_growth`), on a `Gpu` of the map's backend made for
-//! the check alone, since the map's own is its render session's. The cases
-//! test how the backend takes bytes, not the map.
+//! the check alone. WebGL2 also checks that a host can draw in the
+//! middle of a pass and that queued draws keep their resources.
 
 use std::rc::Rc;
 
@@ -128,8 +128,26 @@ fn backend() -> impl Future<Output = Result<Backend, Error>> {
 fn webgl_backend() -> Result<Backend, Error> {
     use mln_gfx::Size;
     let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|error| Error::failed(format!("{error:?}")))?;
-    let (backend, _target) =
+    let (mut backend, _target) =
         mln_gl::CanvasTarget::with_backend(canvas, Size::new(1, 1), mln_gfx::PowerPreference::Default)?;
+    conformance::resources_in_use(&mut *backend.gpu()).map_err(|error| Error::failed(error.to_string()))?;
+    conformance::custom_layers(
+        &mut *backend.gpu(),
+        |encoder| assert!(encoder.is::<mln_gl::CustomLayerEncoder>()),
+        |pass| {
+            use web_sys::WebGl2RenderingContext as Gl;
+            let pass = pass.downcast_ref::<mln_gl::CustomLayerPass>().expect("a WebGL2 pass");
+            let gl = pass.webgl2();
+            let bound = gl.get_parameter(Gl::FRAMEBUFFER_BINDING).expect("framebuffer binding");
+            let framebuffer: &JsValue = pass.web_framebuffer().expect("offscreen framebuffer").as_ref();
+            assert_eq!(framebuffer, &bound);
+            assert!(gl.get_parameter(Gl::VERTEX_ARRAY_BINDING).expect("vertex array binding").is_null());
+            // The next draw must put the pass's framebuffer and viewport back.
+            gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
+            gl.viewport(0, 0, 0, 0);
+        },
+    )
+    .map_err(|error| Error::failed(error.to_string()))?;
     Ok(backend)
 }
 

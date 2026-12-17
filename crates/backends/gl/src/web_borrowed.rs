@@ -65,7 +65,7 @@ impl HostWebGlContext {
 
 impl PlatformContext for HostWebGlContext {
     fn make_current(&mut self) {
-        reset_untracked_webgl_state(&self.webgl2);
+        crate::webgl::reset_host_state(&self.webgl2);
     }
 
     fn done_current(&mut self) {}
@@ -77,24 +77,6 @@ impl PlatformContext for HostWebGlContext {
     fn shared_with_host(&self) -> bool {
         true
     }
-}
-
-/// Resets WebGL2 state that [`State`](crate::state::State) doesn't cache and a
-/// host sharing the context (such as Skiko/CanvasKit) may leave non-default.
-fn reset_untracked_webgl_state(gl: &WebGl2RenderingContext) {
-    gl.bind_buffer(WebGl2RenderingContext::PIXEL_UNPACK_BUFFER, None);
-    gl.bind_buffer(WebGl2RenderingContext::PIXEL_PACK_BUFFER, None);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_IMAGE_HEIGHT, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_IMAGES, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
-    gl.disable(WebGl2RenderingContext::POLYGON_OFFSET_FILL);
-    gl.disable(WebGl2RenderingContext::RASTERIZER_DISCARD);
-    gl.disable(WebGl2RenderingContext::SAMPLE_COVERAGE);
-    gl.disable(WebGl2RenderingContext::SAMPLE_ALPHA_TO_COVERAGE);
 }
 
 /// A host `WebGLTexture` handle that stays on the browser's single thread.
