@@ -428,22 +428,33 @@ fn section_runs(text: &TaggedString) -> impl Iterator<Item = (Range<usize>, Sect
 }
 
 /// The runs of `text`, before font faces or device fonts shape it, laid out
-/// vertically: its sections, with shaped sections split where `upright`, which
-/// says which characters stand upright, changes.
+/// vertically: its sections, with font-face sections split where `upright`,
+/// which says which characters stand upright, changes, and device-font
+/// (`GlyphFont::SYSTEM`) sections standing upright only for characters with
+/// upright vertical orientation (such as promoted CJK clusters), keeping
+/// complex horizontal scripts sideways.
 pub(super) fn vertical_runs(
     text: &TaggedString,
     upright: &[bool],
 ) -> Vec<(Range<usize>, SectionIndex, TextOrientation)> {
     let mut runs: Vec<(Range<usize>, SectionIndex, TextOrientation)> = Vec::new();
+    let chars = text.text();
     for (range, section_index) in section_runs(text) {
-        let section = &text.sections()[usize::from(section_index)];
-        let splits = section.options().is_some_and(|options| options.font != GlyphFont::FontPBF);
+        let font = text.sections()[usize::from(section_index)].options().map(|options| options.font);
+        let mut system_upright = false;
         for i in range {
-            let orientation = if splits && upright.get(i).copied().unwrap_or(false) {
-                TextOrientation::Upright
-            } else {
-                TextOrientation::Horizontal
+            let is_upright = match font {
+                Some(GlyphFont::SYSTEM) => {
+                    let c = chars[i];
+                    if !(i18n::is_variation_selector(c) || i18n::extends_previous(c)) {
+                        system_upright = i18n::has_upright_vertical_orientation(c);
+                    }
+                    system_upright && upright.get(i).copied().unwrap_or(false)
+                }
+                Some(font) if font != GlyphFont::FontPBF => upright.get(i).copied().unwrap_or(false),
+                _ => false,
             };
+            let orientation = if is_upright { TextOrientation::Upright } else { TextOrientation::Horizontal };
             match runs.last_mut() {
                 Some((run, index, run_orientation))
                     if *index == section_index && *run_orientation == orientation && run.end == i =>
@@ -511,18 +522,22 @@ mod tests {
         text.add_text_section(&['東', '京'], pbf.clone());
         text.add_text_section(&['か', '\u{3099}'], system.clone());
         text.add_text_section(&['a'], pbf);
+        text.add_text_section(&['क', '\u{093F}'], system.clone());
         text.add_text_section(&['e', '\u{0301}'], system);
 
-        let upright = upright_characters(text.text(), false, |_| true);
-        let runs = vertical_runs(&text, &upright);
-        assert_eq!(
-            runs,
-            vec![
-                (0..2, 0, TextOrientation::Horizontal),
-                (2..4, 1, TextOrientation::Upright),
-                (4..5, 2, TextOrientation::Horizontal),
-                (5..7, 3, TextOrientation::Horizontal),
-            ]
-        );
+        for allow_vertical_placement in [false, true] {
+            let upright = upright_characters(text.text(), allow_vertical_placement, |_| true);
+            let runs = vertical_runs(&text, &upright);
+            assert_eq!(
+                runs,
+                vec![
+                    (0..2, 0, TextOrientation::Horizontal),
+                    (2..4, 1, TextOrientation::Upright),
+                    (4..5, 2, TextOrientation::Horizontal),
+                    (5..7, 3, TextOrientation::Horizontal),
+                    (7..9, 4, TextOrientation::Horizontal),
+                ]
+            );
+        }
     }
 }
