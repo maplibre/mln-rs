@@ -20,7 +20,6 @@ float4 main(Varyings input) : SV_Target {
     return props.color * props.opacity;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const BACKGROUND_PATTERN: HlslSource = HlslSource {
@@ -71,5 +70,4 @@ float4 main(Varyings input) : SV_Target {
     return lerp(color1, color2, props.mix) * props.opacity;
 }
 "],
-    draw_offsets: false,
 };

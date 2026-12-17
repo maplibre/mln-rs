@@ -18,7 +18,6 @@ float4 main(Varyings input) : SV_Target {
     return (float4)1.0;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const GLOBE_DEPTH: HlslSource = HlslSource {
@@ -35,7 +34,6 @@ float4 main(Varyings input) : SV_Target {
     return (float4)0.0;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const SKY: HlslSource = HlslSource {
@@ -94,7 +92,6 @@ float4 main(Varyings input) : SV_Target {
     return color * lerp(1.0, opacity, sky.sky_blend);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const ATMOSPHERE: HlslSource = HlslSource {
@@ -200,7 +197,6 @@ float4 main(Varyings input) : SV_Target {
     return float4(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const LAYER_COMPOSITE: HlslSource = HlslSource {
@@ -307,5 +303,4 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: false,
 };

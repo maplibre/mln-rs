@@ -874,7 +874,6 @@ pub(crate) fn program_desc_to_json(desc: &ProgramDesc<'_>) -> ProgramDescJson {
             shared: h.shared.to_owned(),
             vertex: h.vertex.to_owned(),
             fragment: h.fragment.to_owned(),
-            draw_offsets: h.draw_offsets,
         }),
         glsl: desc.glsl.map(glsl_source_to_json),
         glsl_es: desc.glsl_es.map(glsl_es_source_to_json),

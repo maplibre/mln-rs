@@ -217,7 +217,6 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };
 
 pub(crate) const HILLSHADE_PREPARE: HlslSource = HlslSource {
@@ -303,7 +302,6 @@ float4 main(Varyings input) : SV_Target {
         1.0), 0.0, 1.0);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const TERRAIN_HILLSHADE: HlslSource = HlslSource {
@@ -403,5 +401,4 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };

@@ -125,9 +125,6 @@ pub struct HlslSource {
     /// Ordered sections following the shared interface in each stage.
     pub vertex: &'static [&'static str],
     pub fragment: &'static [&'static str],
-    /// The vertex stage adds the draw's base vertex or first instance to
-    /// its zero-based system values.
-    pub draw_offsets: bool,
 }
 
 /// A program's GLSL, for naga's GLSL front end, which `mln_glsl` composes

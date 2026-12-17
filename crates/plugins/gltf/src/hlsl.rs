@@ -314,5 +314,4 @@ float4 main(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
 }
 #endif
 ",
-    draw_offsets: false,
 };

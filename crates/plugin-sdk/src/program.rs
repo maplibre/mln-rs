@@ -206,15 +206,15 @@ pub struct MslSource<'a> {
 /// use their declared names. Read per-draw storage at `[ubo_index]`.
 /// Matrices are column-major and transform a vector with `mul(matrix, v)`.
 /// A texture named `image` becomes `image_texture`, with `image_sampler`
-/// for sampled reads. The pixel stage returns a color with `SV_Target`.
+/// for sampled reads. If the vertex stage references `first_vertex` or
+/// `first_instance`, D3D12 declares and binds the draw's base vertex and
+/// first instance offsets automatically. The pixel stage returns a color
+/// with `SV_Target`.
 #[derive(Clone, Copy, Debug)]
 pub struct HlslSource<'a> {
     pub shared: &'a str,
     pub vertex: &'a str,
     pub fragment: &'a str,
-    /// Declare and bind `first_vertex` and `first_instance` in the vertex stage
-    /// to add to `SV_VertexID` and `SV_InstanceID`.
-    pub draw_offsets: bool,
 }
 
 /// Vulkan GLSL 450 shader source strings.

@@ -243,8 +243,13 @@ float ground_visibility(float4 clip, float view_height) {
 #endif
 ";
 
-/// HLSL `shadow_occluded(coord, bias)` for stages with a `shadow_map` comparison texture.
-pub const SHADOW_SAMPLE_HLSL: &str = r"
+/// Unconditional HLSL `shadow_occluded(coord, bias)` helper body (shared with
+/// `mln-engine`).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! shadow_sample_hlsl_body {
+    () => {
+        r"
 float shadow_occluded(float3 coord, float bias) {
     bool in_bounds = coord.x > 0.0 && coord.x < 1.0
         && coord.y > 0.0 && coord.y < 1.0
@@ -256,4 +261,11 @@ float shadow_occluded(float3 coord, float bias) {
     float lit = shadow_map_texture.SampleCmpLevelZero(shadow_map_sampler, uv, ref_z);
     return in_bounds ? (1.0 - lit) * border_fade : 0.0;
 }
-";
+"
+    };
+}
+
+/// HLSL `shadow_occluded(coord, bias)` fragment helper guarded by `#ifdef SHADOWS`.
+///
+/// Requires a `shadow_map` depth-compare texture binding declared for `Variants::Defined("SHADOWS")`.
+pub const SHADOW_SAMPLE_HLSL: &str = concat!("\n#ifdef SHADOWS", shadow_sample_hlsl_body!(), "#endif\n");

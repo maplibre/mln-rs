@@ -36,7 +36,7 @@ float3 shadow_coord_3d(
 }
 ";
 
-pub use mln_plugin::shaders::SHADOW_SAMPLE_HLSL as SHADOW_SAMPLE;
+pub const SHADOW_SAMPLE: &str = mln_plugin::shadow_sample_hlsl_body!();
 
 pub(crate) const GROUND_SHADOW: HlslSource = HlslSource {
     shared: r"
@@ -76,5 +76,4 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };

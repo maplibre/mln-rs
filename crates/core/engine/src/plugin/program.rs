@@ -690,7 +690,6 @@ pub fn create_program_static(desc: &ProgramDesc<'_>) -> Result<&'static Program>
             shared: leak_str(h.shared.to_owned()),
             vertex: leak_slice(vec![leak_str(h.vertex.to_owned())]),
             fragment: leak_slice(vec![leak_str(h.fragment.to_owned())]),
-            draw_offsets: h.draw_offsets,
         })));
     }
     if Sources::GLSL_ENABLED
@@ -799,8 +798,7 @@ mod tests {
         assert!(create_program_static(&desc).is_err());
 
         let mut desc = empty_program();
-        desc.hlsl =
-            Some(mln_plugin::HlslSource { shared: "", vertex: "void main() {}", fragment: "", draw_offsets: false });
+        desc.hlsl = Some(mln_plugin::HlslSource { shared: "", vertex: "void main() {}", fragment: "" });
         assert!(create_program_static(&desc).is_err());
 
         let mut desc = empty_program();

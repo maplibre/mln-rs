@@ -366,8 +366,6 @@ pub struct HlslSourceJson {
     pub shared: String,
     pub vertex: String,
     pub fragment: String,
-    #[serde(default)]
-    pub draw_offsets: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

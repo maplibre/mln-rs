@@ -21,7 +21,6 @@ float4 main(Varyings input) : SV_Target {
     return input.color;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const TERRAIN_PROBE: HlslSource = HlslSource {
@@ -50,7 +49,6 @@ float4 main(Varyings input) : SV_Target {
     return float4(bytes) / 255.0;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const DEPTH_COMPARE: HlslSource = HlslSource {
@@ -74,5 +72,4 @@ float4 main(Varyings input) : SV_Target {
     return float4(lit, lit, lit, 1.0);
 }
 "],
-    draw_offsets: false,
 };

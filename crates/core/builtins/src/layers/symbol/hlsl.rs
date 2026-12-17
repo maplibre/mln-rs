@@ -148,8 +148,6 @@ Varyings main(VertexInput input) {
     }
 #endif
     float2 posOffset = a_offset * max(a_minFontScale, fontScale) / 32.0 + a_pxoffset / 16.0;
-    // Write `output.position` once: Intel HD 4000/4600 ANGLE drivers miscompile
-    // multiple assignments to `output.position`.
     float4 pos = mul(drawableVector[ubo_index].coord_matrix, float4(projected_pos.xy / projected_pos.w + mul(rotation_matrix, posOffset) * projectionScaling, z, 1.0));
     if (pitch_with_map != 0) {
         pos = projectTileWithElevation(pos.xy, pos.z);
@@ -180,7 +178,6 @@ float4 main(Varyings input) : SV_Target {
     return texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const SYMBOL_SDF: HlslSource = HlslSource {
@@ -340,8 +337,6 @@ Varyings main(VertexInput input, uint instance_id : SV_InstanceID) {
     }
 #endif
     float2 pos_rot = a_offset / 32.0 * fontScale + a_pxoffset;
-    // Write `output.position` once: Intel HD 4000/4600 ANGLE drivers miscompile
-    // multiple assignments to `output.position`.
     float4 pos = mul(drawableVector[ubo_index].coord_matrix, float4(projected_pos.xy / projected_pos.w + mul(rotation_matrix, pos_rot) * projectionScaling, z, 1.0));
     if (pitch_with_map != 0) {
         pos = projectTileWithElevation(pos.xy, pos.z);
@@ -427,7 +422,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: true,
 };
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
@@ -589,8 +583,6 @@ Varyings main(VertexInput input, uint instance_id : SV_InstanceID) {
     }
 #endif
     float2 pos_rot = a_offset / 32.0 * fontScale;
-    // Write `output.position` once: Intel HD 4000/4600 ANGLE drivers miscompile
-    // multiple assignments to `output.position`.
     float4 pos = mul(drawableVector[ubo_index].coord_matrix, float4(projected_pos.xy / projected_pos.w + mul(rotation_matrix, pos_rot) * projectionScaling, z, 1.0));
     if (pitch_with_map != 0) {
         pos = projectTileWithElevation(pos.xy, pos.z);
@@ -688,5 +680,4 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: true,
 };

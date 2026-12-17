@@ -83,5 +83,4 @@ float4 main(Varyings input) : SV_Target {
     return props.opacity * lerp(color_l, color_r, t);
 }
 "],
-    draw_offsets: false,
 };

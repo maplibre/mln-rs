@@ -20,9 +20,8 @@ pub(crate) const BACKDROP: Sources = Sources {
     #[cfg(windows)]
     hlsl: mln_plugin::HlslSource {
         shared: include_str!("backdrop.shared.hlsl"),
-        vertex: include_str!("backdrop.vertex.hlsl"),
-        fragment: include_str!("backdrop.fragment.hlsl"),
-        draw_offsets: false,
+        vertex: include_str!("backdrop.vert.hlsl"),
+        fragment: include_str!("backdrop.frag.hlsl"),
     },
     wgsl_vertex: include_str!("backdrop.vert.wgsl"),
     wgsl_fragment: include_str!("backdrop.frag.wgsl"),
@@ -35,9 +34,8 @@ pub(crate) const STARS: Sources = Sources {
     #[cfg(windows)]
     hlsl: mln_plugin::HlslSource {
         shared: include_str!("stars.shared.hlsl"),
-        vertex: include_str!("stars.vertex.hlsl"),
-        fragment: include_str!("stars.fragment.hlsl"),
-        draw_offsets: false,
+        vertex: include_str!("stars.vert.hlsl"),
+        fragment: include_str!("stars.frag.hlsl"),
     },
     wgsl_vertex: include_str!("stars.vert.wgsl"),
     wgsl_fragment: include_str!("stars.frag.wgsl"),

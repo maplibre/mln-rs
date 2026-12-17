@@ -79,5 +79,4 @@ float4 main(Varyings input) : SV_Target {
     return float4(lerp(high_vec, low_vec, rgb) * alpha, alpha);
 }
 "],
-    draw_offsets: false,
 };

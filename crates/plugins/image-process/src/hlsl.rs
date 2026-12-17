@@ -262,5 +262,4 @@ float4 main(Varyings input) : SV_Target {
     return c;
 }
 ",
-    draw_offsets: false,
 };

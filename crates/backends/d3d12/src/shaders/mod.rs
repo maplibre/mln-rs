@@ -63,10 +63,10 @@ impl ShaderCompiler {
     }
 
     /// The work of [`compile`](Self::compile) for `key`, for another thread
-    /// to run: it compiles with a DXC compiler of its own, since a DXC
-    /// compiler stays on the thread that made it, and only where no other
-    /// compile of `key` came first. `None` when `key` is already compiled in
-    /// this process.
+    /// to run: it loads a DXC compiler of its own only on a disk-cache miss,
+    /// since a DXC compiler stays on the thread that made it, and only where
+    /// no other compile of `key` came first. `None` when `key` is already
+    /// compiled in this process.
     pub(crate) fn prepare(&self, key: &ShaderKey) -> Option<CompileJob> {
         let source = key.program().sources.hlsl?;
         if PROGRAMS.contains(key) {
@@ -74,11 +74,15 @@ impl ShaderCompiler {
         }
         let key = key.clone();
         let cache = self.cache.clone();
+        let dxc_versions = self.dxc.versions().to_vec();
         Some(Box::new(move || {
             // A compile that fails or panics here fails as the shader's
             // compile again, on the thread that makes it.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                compile_once(&key, || ShaderCompiler { dxc: Dxc::load()?, cache }.compile_uncached(&key, source))
+                compile_once(&key, || {
+                    let mut dxc = DxcProvider::Lazy(None);
+                    compile_program(&key, source, &dxc_versions, cache.as_ref(), &mut dxc)
+                })
             }))
             .is_err()
             {
@@ -92,16 +96,8 @@ impl ShaderCompiler {
     }
 
     fn compile_uncached(&self, key: &ShaderKey, source: &HlslSource) -> Result<CompiledProgram, String> {
-        let program = key.program();
-        let compile = |stage| {
-            let hlsl = hlsl::compose(key, stage, source)?;
-            self.dxc
-                .compile(stage, &hlsl, EntryPoint::Program, self.cache.as_ref())
-                .map_err(|error| format!("{} {stage:?}: {error}", program.name))
-        };
-        let vertex = compile(Stage::Vertex)?;
-        let fragment = compile(Stage::Fragment)?;
-        Ok(CompiledProgram { name: program.name, program, vertex, fragment, reads_draw_offsets: source.draw_offsets })
+        let mut dxc = DxcProvider::Loaded(&self.dxc);
+        compile_program(key, source, self.dxc.versions(), self.cache.as_ref(), &mut dxc)
     }
 
     /// Compiles the HLSL `source` of a `stage`, whose entry point is
@@ -109,5 +105,96 @@ impl ShaderCompiler {
     /// as an overlay's, which bind through a root signature of the host's.
     pub fn compile_hlsl(&self, stage: Stage, source: &str, entry_point: &str) -> Result<Vec<u8>, GpuError> {
         self.dxc.compile(stage, source, EntryPoint::Host(entry_point), self.cache.as_ref()).map_err(GpuError::Invalid)
+    }
+}
+
+enum DxcProvider<'a> {
+    Loaded(&'a Dxc),
+    Lazy(Option<Dxc>),
+    #[cfg(test)]
+    Unavailable,
+}
+
+impl DxcProvider<'_> {
+    fn get(&mut self) -> Result<&Dxc, String> {
+        match self {
+            DxcProvider::Loaded(dxc) => Ok(dxc),
+            DxcProvider::Lazy(slot) => match slot {
+                Some(dxc) => Ok(dxc),
+                None => Ok(slot.insert(Dxc::load()?)),
+            },
+            #[cfg(test)]
+            DxcProvider::Unavailable => Err("DXC should not be invoked on a cache hit".to_owned()),
+        }
+    }
+}
+
+fn compile_program(
+    key: &ShaderKey,
+    source: &HlslSource,
+    dxc_versions: &[u8],
+    cache: Option<&DiskCache>,
+    dxc: &mut DxcProvider<'_>,
+) -> Result<CompiledProgram, String> {
+    let program = key.program();
+    let mut compile = |stage| {
+        let hlsl = hlsl::compose(key, stage, source)?;
+        if let Some(cache) = cache {
+            let (name, cache_key) = dxc::cache_entry(dxc_versions, stage, &hlsl, EntryPoint::Program);
+            if let Some(dxil) = cache.load(&name, &cache_key) {
+                return Ok(dxil);
+            }
+            let dxil = dxc
+                .get()?
+                .compile_stage(stage, &hlsl, EntryPoint::Program)
+                .map_err(|error| format!("{} {stage:?}: {error}", program.name))?;
+            cache.store(&name, &cache_key, &dxil);
+            return Ok(dxil);
+        }
+        dxc.get()?
+            .compile_stage(stage, &hlsl, EntryPoint::Program)
+            .map_err(|error| format!("{} {stage:?}: {error}", program.name))
+    };
+    let vertex = compile(Stage::Vertex)?;
+    let fragment = compile(Stage::Fragment)?;
+    Ok(CompiledProgram {
+        name: program.name,
+        program,
+        vertex,
+        fragment,
+        reads_draw_offsets: hlsl::uses_draw_offsets(source.vertex),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_builtins::layers::background::programs::BACKGROUND;
+    use mln_builtins::layers::fill::programs::FILL_OUTLINE_PULLED;
+    use mln_gfx::projection_variant::ProjectionVariant;
+
+    use super::*;
+
+    #[test]
+    fn primed_hlsl_disk_cache_hits_without_dxc() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let cache = DiskCache::at(dir.path().to_owned());
+        let compiler =
+            ShaderCompiler::new().unwrap_or_else(|error| panic!("{error}: put DXC's dxcompiler.dll on PATH"));
+
+        for (program, expect_offsets) in [(&BACKGROUND, false), (&FILL_OUTLINE_PULLED, true)] {
+            let key = program.variant_key([], ProjectionVariant::Mercator);
+            let source = program.sources.hlsl.expect("HLSL source");
+            let mut loaded = DxcProvider::Loaded(&compiler.dxc);
+            let compiled =
+                compile_program(&key, source, compiler.dxc.versions(), Some(&cache), &mut loaded).expect("compile");
+            assert_eq!(compiled.reads_draw_offsets, expect_offsets, "{}", program.name);
+
+            let mut unavailable = DxcProvider::Unavailable;
+            let cached = compile_program(&key, source, compiler.dxc.versions(), Some(&cache), &mut unavailable)
+                .expect("disk cache hit");
+            assert_eq!(cached.vertex, compiled.vertex, "{} vertex DXIL", program.name);
+            assert_eq!(cached.fragment, compiled.fragment, "{} fragment DXIL", program.name);
+            assert_eq!(cached.reads_draw_offsets, expect_offsets, "{} draw offsets", program.name);
+        }
     }
 }

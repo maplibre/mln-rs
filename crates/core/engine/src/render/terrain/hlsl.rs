@@ -138,7 +138,6 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };
 
 pub(crate) const TERRAIN_DEPTH: HlslSource = HlslSource {
@@ -171,5 +170,4 @@ float4 main(Varyings input) : SV_Target {
     return float4(bytes) / 255.0;
 }
 "],
-    draw_offsets: false,
 };

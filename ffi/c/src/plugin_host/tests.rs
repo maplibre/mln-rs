@@ -703,7 +703,6 @@ float4 main(Varyings input) : SV_Target {
 }
 "
         .into(),
-        draw_offsets: false,
     }
 }
 

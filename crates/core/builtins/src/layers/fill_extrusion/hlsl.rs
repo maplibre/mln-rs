@@ -361,7 +361,6 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_EXTRUSION_INSTANCED: HlslSource = HlslSource {
@@ -473,7 +472,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_EXTRUSION.fragment,
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_EXTRUSION_PULLED: HlslSource = HlslSource {
@@ -609,7 +607,6 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 ",
     ],
     fragment: FILL_EXTRUSION_INSTANCED.fragment,
-    draw_offsets: true,
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
@@ -843,7 +840,6 @@ float4 main(Varyings input) : SV_Target {
 }
 ",
     ],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: HlslSource = HlslSource {
@@ -1024,7 +1020,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_EXTRUSION_PATTERN.fragment,
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: HlslSource = HlslSource {
@@ -1116,5 +1111,4 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: false,
 };

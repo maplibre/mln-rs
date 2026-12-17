@@ -208,12 +208,10 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const CIRCLE_GRID: HlslSource = HlslSource {
     shared: CIRCLE.shared,
     vertex: &[GROUND_VISIBILITY, "float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
     fragment: CIRCLE.fragment,
-    draw_offsets: false,
 };

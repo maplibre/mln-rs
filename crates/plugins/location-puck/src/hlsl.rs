@@ -105,5 +105,4 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 ",
-    draw_offsets: false,
 };

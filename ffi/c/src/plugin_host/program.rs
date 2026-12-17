@@ -314,12 +314,7 @@ fn create_program_from_json(desc: &ProgramDescJson) -> Result<&'static Program, 
         properties: &properties,
         wgsl,
         msl,
-        hlsl: desc.hlsl.as_ref().map(|h| HlslSource {
-            shared: &h.shared,
-            vertex: &h.vertex,
-            fragment: &h.fragment,
-            draw_offsets: h.draw_offsets,
-        }),
+        hlsl: desc.hlsl.as_ref().map(|h| HlslSource { shared: &h.shared, vertex: &h.vertex, fragment: &h.fragment }),
         glsl,
         glsl_es,
     };

@@ -332,5 +332,4 @@ float4 main(Varyings input) : SV_Target {
     return out_color;
 }
 ",
-    draw_offsets: false,
 };

@@ -102,14 +102,12 @@ float4 main(Varyings input) : SV_Target {
     return float4(val, 1.0, 1.0, 1.0);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const HEATMAP_GRID: HlslSource = HlslSource {
     shared: HEATMAP.shared,
     vertex: &["float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
     fragment: HEATMAP.fragment,
-    draw_offsets: false,
 };
 
 pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
@@ -136,5 +134,4 @@ float4 main(Varyings input) : SV_Target {
     return color * ubo.opacity;
 }
 "],
-    draw_offsets: false,
 };

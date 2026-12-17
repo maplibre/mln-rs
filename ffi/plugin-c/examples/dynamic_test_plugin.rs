@@ -80,7 +80,6 @@ float4 main(Varyings input) : SV_Target {
     return input.color;
 }
 ",
-    draw_offsets: false,
 };
 
 const GLSL_VERTEX: &str = r"

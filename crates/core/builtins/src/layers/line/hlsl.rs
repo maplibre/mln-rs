@@ -156,7 +156,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const LINE_GRADIENT: HlslSource = HlslSource {
@@ -251,7 +250,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const LINE_PATTERN: HlslSource = HlslSource {
@@ -426,7 +424,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const LINE_SDF: HlslSource = HlslSource {
@@ -580,7 +577,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const LINE_GRADIENT_SDF: HlslSource = HlslSource {
@@ -726,5 +722,4 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };

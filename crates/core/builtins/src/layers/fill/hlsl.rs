@@ -112,7 +112,6 @@ float4 main(Varyings input) : SV_Target {
     return color * opacity;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_OUTLINE: HlslSource = HlslSource {
@@ -173,7 +172,6 @@ float4 main(Varyings input) : SV_Target {
     return color * (alpha * opacity);
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_PATTERN: HlslSource = HlslSource {
@@ -316,7 +314,6 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = HlslSource {
@@ -465,7 +462,6 @@ float4 main(Varyings input) : SV_Target {
     return fragColor;
 }
 "],
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = HlslSource {
@@ -505,7 +501,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_OUTLINE.fragment,
-    draw_offsets: false,
 };
 
 pub(crate) const FILL_OUTLINE_PULLED: HlslSource = HlslSource {
@@ -558,7 +553,6 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 ",
     ],
     fragment: FILL_OUTLINE_INSTANCED.fragment,
-    draw_offsets: true,
 };
 
 pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = HlslSource {
@@ -626,5 +620,4 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: FILL_OUTLINE_PATTERN.fragment,
-    draw_offsets: false,
 };
