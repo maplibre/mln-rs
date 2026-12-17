@@ -392,7 +392,13 @@ fn run_is_upright(run: &[char]) -> bool {
 pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut upright = if allow_vertical_placement {
         (0..text.len())
-            .map(|i| is_text(i) && !i18n::is_whitespace(text[i]) && !i18n::is_char_in_complex_shaping_script(text[i]))
+            .map(|i| {
+                let c = text[i];
+                is_text(i)
+                    && !i18n::is_whitespace(c)
+                    && !i18n::is_char_in_complex_shaping_script(c)
+                    && (i18n::char_in_supported_script(c) || i18n::has_upright_vertical_orientation(c))
+            })
             .collect()
     } else {
         upright_runs(text, &is_text, |_| false)
