@@ -398,7 +398,7 @@ pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text
         upright_runs(text, &is_text, |_| false)
     };
     for i in 1..text.len() {
-        if i18n::is_variation_selector(text[i]) {
+        if i18n::is_variation_selector(text[i]) || i18n::extends_previous(text[i]) {
             upright[i] = upright[i - 1];
         }
     }

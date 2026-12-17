@@ -587,6 +587,13 @@ pub fn is_variation_selector(chr: char) -> bool {
     matches!(chr, '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
+/// Whether `chr` is Unicode whitespace that allows or forces a line break
+/// (every `White_Space` character except non-breaking spaces).
+#[must_use]
+pub fn is_breaking_whitespace(chr: char) -> bool {
+    chr.is_whitespace() && !matches!(chr, '\u{A0}' | '\u{2007}' | '\u{202F}')
+}
+
 /// Whether `chr` is drawn on its own rather than in a run that the device's
 /// fonts shape: a space, dash, slash or parenthesis that a line may break
 /// beside, or CJK text, which may break between any two characters or stand
@@ -595,17 +602,18 @@ pub fn is_variation_selector(chr: char) -> bool {
 #[must_use]
 pub fn breaks_or_stands_upright(chr: char) -> bool {
     char_in_supported_script(chr)
-        && (matches!(
-            chr,
-            '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '&' | '(' | ')' | '+' | '-' | '/'
-                | '\u{85}' | '\u{AD}' | '\u{B7}' | '\u{200B}' | '\u{2010}' | '\u{2013}'
-                | '\u{2027}' | '\u{2028}' | '\u{2029}'
-                // CJK radicals through CJK Unified Ideographs, Yi, CJK
-                // Compatibility Ideographs, Vertical Forms, CJK Compatibility
-                // Forms, and Halfwidth and Fullwidth Forms.
-                | '\u{2E80}'..='\u{A4CF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE10}'..='\u{FE1F}'
-                | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}'
-        ) || has_upright_vertical_orientation(chr))
+        && (is_breaking_whitespace(chr)
+            || matches!(
+                chr,
+                '&' | '(' | ')' | '+' | '-' | '/' | '\u{AD}' | '\u{B7}' | '\u{200B}' | '\u{2010}' | '\u{2013}'
+                    | '\u{2027}'
+                    // CJK radicals through CJK Unified Ideographs, Yi, CJK
+                    // Compatibility Ideographs, Vertical Forms, CJK Compatibility
+                    // Forms, and Halfwidth and Fullwidth Forms.
+                    | '\u{2E80}'..='\u{A4CF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE10}'..='\u{FE1F}'
+                    | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}'
+            )
+            || has_upright_vertical_orientation(chr))
 }
 
 /// Whether `chr` is a Unicode combining mark.

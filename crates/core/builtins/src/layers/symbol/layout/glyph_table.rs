@@ -121,7 +121,8 @@ impl GlyphTypeTable {
             if target != GlyphFont::FontPBF
                 && i18n::is_mark(chars[i])
                 && types[i - 1] == GlyphFont::FontPBF
-                && !is_mark_barrier(chars[i - 1])
+                && !i18n::is_breaking_whitespace(chars[i - 1])
+                && chars[i - 1] != '\u{200B}'
                 && self.covers(target, chars[i - 1])
             {
                 let mut j = i - 1;
@@ -162,12 +163,6 @@ impl GlyphTypeTable {
         let index = self.spans.partition_point(|span| span.range.last < code_point);
         self.spans.get(index).is_some_and(|span| span.range.start <= code_point && span.font == font)
     }
-}
-
-/// Whether `c` separates lines or words so a combining mark after it has no
-/// base to attach to.
-fn is_mark_barrier(c: char) -> bool {
-    i18n::is_whitespace(c) || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 /// The glyph type tables of the font stacks that one layout's text uses, a
@@ -381,8 +376,22 @@ mod tests {
         ];
         assert_eq!(types.as_slice(), &expected);
 
-        // A mandatory separator before a stray mark is not absorbed into the shaped run.
+        // A mandatory separator or Unicode line-breaking space is not absorbed into the shaped run.
         assert_eq!(assign("\u{2028}\u{0301}").as_slice(), &[GlyphFont::FontPBF, GlyphFont::SYSTEM]);
+        assert_eq!(
+            assign("Foo\u{2009}Cafe\u{0301}").as_slice(),
+            &[
+                GlyphFont::FontPBF,
+                GlyphFont::FontPBF,
+                GlyphFont::FontPBF,
+                GlyphFont::FontPBF,
+                GlyphFont::SYSTEM,
+                GlyphFont::SYSTEM,
+                GlyphFont::SYSTEM,
+                GlyphFont::SYSTEM,
+                GlyphFont::SYSTEM,
+            ]
+        );
 
         // A combining mark on a CJK character attaches only to its base character.
         assert_eq!(
