@@ -81,23 +81,32 @@ impl Dem {
         if self.dim == 0 { 1 } else { self.dim + 4 }
     }
 
-    /// The height in meters of the bordered texel at `x`, `y`.
-    fn height(&self, x: u32, y: u32) -> f32 {
+    /// The bordered texel at `x`, `y`.
+    fn texel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.side() + x) * 4) as usize;
-        self.unpack.decode([self.texels[i], self.texels[i + 1], self.texels[i + 2], self.texels[i + 3]])
+        [self.texels[i], self.texels[i + 1], self.texels[i + 2], self.texels[i + 3]]
+    }
+
+    /// The largest value, in meters, that decoding `texel` passes through:
+    /// its channels' weighted sum, before or after the base.
+    fn widest(&self, texel: [u8; 4]) -> f32 {
+        let [r, g, b, _] = texel.map(f32::from);
+        let [w0, w1, w2, base] = self.unpack.weights_and_base();
+        let sum = r * w0 + g * w1 + b * w2;
+        sum.abs().max((sum + base).abs()) * self.unpack.scale
     }
 
     /// The height at `pos`, in tile units, of a tile that reads this DEM
-    /// through `coords`, by the CPU's rule, and the largest of the heights
-    /// it interpolates, both exaggerated.
+    /// through `coords`, by the CPU's rule, and the largest value that
+    /// decoding the texels it interpolates passes through, both exaggerated.
     fn sample(&self, coords: DemCoords, pos: [f32; 2]) -> (f32, f32) {
-        let largest = Cell::new(0.0_f32);
+        let widest = Cell::new(0.0_f32);
         let height = dem::sample(self.dim, coords, pos.map(|p| p / EXTENT), |x, y| {
-            let height = self.height(x, y);
-            largest.set(largest.get().max(height.abs()));
-            height
+            let texel = self.texel(x, y);
+            widest.set(widest.get().max(self.widest(texel)));
+            self.unpack.decode(texel)
         });
-        (height * self.exaggeration, largest.get() * self.exaggeration)
+        (height * self.exaggeration, widest.get() * self.exaggeration)
     }
 }
 
@@ -131,7 +140,9 @@ fn axis(dim: u32, scale: f32, offset: f32) -> Vec<f32> {
 
 /// Checks that the terrain's height rule on `gpu` reads the heights that
 /// `mln_engine::tile::dem` reads on the CPU, to within 1 mm and 4 ulp of the
-/// largest height interpolated.
+/// largest value that decoding the texels interpolated passes through: a
+/// shader compiler may interpolate the texels' weighted sums, and add the base
+/// to the result.
 ///
 /// The probes read Mapbox, Terrarium and custom DEMs, each with its lowest
 /// and highest heights next to ordinary ones and border texels unlike the
@@ -175,8 +186,8 @@ pub fn terrain_heights(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         for probes in probes.chunks(MAX_PROBES) {
             let heights = probe(gpu, shader, dem, probes)?;
             for (&(coords, pos), height) in probes.iter().zip(heights) {
-                let (expected, largest) = dem.sample(coords, pos);
-                let ulp = f32::from_bits(largest.to_bits() + 1) - largest;
+                let (expected, widest) = dem.sample(coords, pos);
+                let ulp = f32::from_bits(widest.to_bits() + 1) - widest;
                 let tolerance = 1e-3 + 4.0 * f64::from(ulp);
                 let off = (f64::from(height) - f64::from(expected)).abs();
                 if off.is_nan() || off > tolerance {
