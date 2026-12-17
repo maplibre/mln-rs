@@ -164,10 +164,10 @@ impl GlyphTypeTable {
     }
 }
 
-/// Whether `c` is a non-CJK word letter or digit that belongs to a shaped word
-/// without introducing a UAX #14 line-break opportunity.
+/// Whether `c` is a non-CJK word letter, digit, or joiner that belongs to a
+/// shaped word without introducing a UAX #14 line-break opportunity.
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() && !i18n::breaks_or_stands_upright(c)
+    (c.is_alphanumeric() || matches!(c, '\u{200C}' | '\u{200D}')) && !i18n::breaks_or_stands_upright(c)
 }
 
 /// The glyph type tables of the font stacks that one layout's text uses, a
@@ -343,8 +343,9 @@ mod tests {
         assert!(assign("\u{1112}\u{1161}\u{11AB}").iter().all(|&f| f == GlyphFont::SYSTEM));
         assert_eq!(assign("\u{20000}").as_slice(), &[GlyphFont::SYSTEM]);
 
-        // Multiple separately marked clusters in one word stay in one shaped run.
+        // Multiple separately marked clusters or joiners in one word stay in one shaped run.
         assert!(assign("عَرَبي").iter().all(|&f| f == GlyphFont::SYSTEM));
+        assert!(assign("ب\u{200D}ب\u{0650}").iter().all(|&f| f == GlyphFont::SYSTEM));
 
         // A Thai cluster's mark does not promote adjacent Latin text to system shaping.
         assert_eq!(
