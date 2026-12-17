@@ -39,7 +39,7 @@ use mln_style::types::{
 };
 use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 
-use self::glyph_table::GlyphTypeTables;
+use self::glyph_table::{GlyphTypeTables, assign_glyph_types};
 use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{CameraFilter, SortKeyRange, SymbolBucket};
@@ -440,9 +440,9 @@ impl SymbolLayout {
                         font => font,
                     };
 
+                    let char_types = assign_glyph_types(&chars, type_of);
                     let mut sub_string: Vec<char> = Vec::new();
-                    // An empty string's first character is the terminating NUL.
-                    let mut sub_string_type = type_of(chars.first().copied().unwrap_or('\0'), GlyphFont::FontPBF);
+                    let mut sub_string_type = char_types.first().copied().unwrap_or(GlyphFont::FontPBF);
 
                     let mut add_sub_string =
                         |sub_string: &mut Vec<char>,
@@ -477,8 +477,7 @@ impl SymbolLayout {
                             }
                         };
 
-                    for ch in chars {
-                        let ch_type = type_of(ch, sub_string_type);
+                    for (ch, ch_type) in chars.into_iter().zip(char_types) {
                         if ch_type != sub_string_type {
                             add_sub_string(&mut sub_string, sub_string_type, false, &mut formatted_text);
                             sub_string.clear();
