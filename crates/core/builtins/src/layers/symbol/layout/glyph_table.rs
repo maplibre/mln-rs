@@ -97,56 +97,77 @@ impl GlyphTypeTable {
         };
         if font == GlyphFont::SYSTEM && i18n::breaks_or_stands_upright(c) { GlyphFont::FontPBF } else { font }
     }
+
+    /// Assigns each character of `chars` its glyph font, demoting PBF-safe
+    /// system-font characters when `upright` vertical layout needs them one at
+    /// a time, and promoting any `FontPBF` word containing a combining mark
+    /// that resolved to a shaped font (when that font covers the base) so the
+    /// mark shapes with its base and word instead of splitting off.
+    pub(super) fn assign(&self, chars: &[char], upright: bool) -> SmallVec<[GlyphFont; 32]> {
+        let mut previous = GlyphFont::FontPBF;
+        let mut types: SmallVec<[GlyphFont; 32]> = chars
+            .iter()
+            .map(|&ch| {
+                let font = match self.get(ch, previous) {
+                    GlyphFont::SYSTEM if upright && i18n::char_in_supported_script(ch) => GlyphFont::FontPBF,
+                    font => font,
+                };
+                previous = font;
+                font
+            })
+            .collect();
+        for i in 1..chars.len() {
+            let target = types[i];
+            if target != GlyphFont::FontPBF
+                && i18n::is_mark(chars[i])
+                && types[i - 1] == GlyphFont::FontPBF
+                && !is_mark_barrier(chars[i - 1])
+                && self.covers(target, chars[i - 1])
+            {
+                let mut j = i - 1;
+                types[j] = target;
+                if !i18n::breaks_or_stands_upright(chars[j]) {
+                    while j > 0
+                        && types[j - 1] == GlyphFont::FontPBF
+                        && !i18n::breaks_or_stands_upright(chars[j - 1])
+                        && self.covers(target, chars[j - 1])
+                    {
+                        j -= 1;
+                        types[j] = target;
+                    }
+                    let mut k = i + 1;
+                    while k < chars.len()
+                        && !i18n::breaks_or_stands_upright(chars[k])
+                        && ((types[k] == GlyphFont::FontPBF && self.covers(target, chars[k]))
+                            || (types[k] == target
+                                && (i18n::extends_previous(chars[k]) || i18n::is_variation_selector(chars[k]))))
+                    {
+                        types[k] = target;
+                        k += 1;
+                    }
+                }
+            }
+        }
+        types
+    }
+
+    /// Whether `font` covers `c`: always true for `GlyphFont::SYSTEM` (which
+    /// chooses a device font per cluster), else whether a span of `font`
+    /// contains `c`.
+    fn covers(&self, font: GlyphFont, c: char) -> bool {
+        if font == GlyphFont::SYSTEM {
+            return true;
+        }
+        let code_point = u32::from(c);
+        let index = self.spans.partition_point(|span| span.range.last < code_point);
+        self.spans.get(index).is_some_and(|span| span.range.start <= code_point && span.font == font)
+    }
 }
 
 /// Whether `c` separates lines or words so a combining mark after it has no
 /// base to attach to.
 fn is_mark_barrier(c: char) -> bool {
     i18n::is_whitespace(c) || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
-}
-
-/// Assigns each character of `chars` its glyph font using `type_of`, and
-/// promotes any `FontPBF` word containing a combining mark that resolved to
-/// `GlyphFont::SYSTEM` so the mark shapes with its base and word instead of
-/// splitting off into an isolated dotted circle.
-pub(super) fn assign_glyph_types(
-    chars: &[char],
-    type_of: impl Fn(char, GlyphFont) -> GlyphFont,
-) -> SmallVec<[GlyphFont; 32]> {
-    let mut previous = GlyphFont::FontPBF;
-    let mut types: SmallVec<[GlyphFont; 32]> = chars
-        .iter()
-        .map(|&ch| {
-            let font = type_of(ch, previous);
-            previous = font;
-            font
-        })
-        .collect();
-    for i in 1..chars.len() {
-        if types[i] == GlyphFont::SYSTEM
-            && i18n::is_mark(chars[i])
-            && types[i - 1] == GlyphFont::FontPBF
-            && !is_mark_barrier(chars[i - 1])
-        {
-            let mut j = i - 1;
-            types[j] = GlyphFont::SYSTEM;
-            if !i18n::breaks_or_stands_upright(chars[j]) {
-                while j > 0 && types[j - 1] == GlyphFont::FontPBF && !i18n::breaks_or_stands_upright(chars[j - 1]) {
-                    j -= 1;
-                    types[j] = GlyphFont::SYSTEM;
-                }
-                let mut k = i + 1;
-                while k < chars.len() && i18n::is_mark(chars[k]) {
-                    k += 1;
-                }
-                while k < chars.len() && types[k] == GlyphFont::FontPBF && !i18n::breaks_or_stands_upright(chars[k]) {
-                    types[k] = GlyphFont::SYSTEM;
-                    k += 1;
-                }
-            }
-        }
-    }
-    types
 }
 
 /// The glyph type tables of the font stacks that one layout's text uses, a
@@ -184,7 +205,7 @@ mod tests {
     use mln_engine::text::glyph::{FontFace, FontFaces, GlyphFont};
     use mln_style::i18n::char_in_supported_script;
 
-    use super::{GlyphTypeTable, assign_glyph_types};
+    use super::GlyphTypeTable;
 
     /// The faces' rule, read off them for each character.
     fn scan(c: char, stack: &[String], faces: &FontFaces, glyph_pbfs: bool, previous: GlyphFont) -> GlyphFont {
@@ -310,7 +331,7 @@ mod tests {
         let table = GlyphTypeTable::new(&["Open Sans".to_owned()], &faces, true);
         let assign = |s: &str| {
             let chars: Vec<char> = s.chars().collect();
-            assign_glyph_types(&chars, |c, prev| table.get(c, prev))
+            table.assign(&chars, false)
         };
 
         // Precomposed Hangul and upright CJK stay on PBFs.
@@ -321,6 +342,9 @@ mod tests {
         assert!(assign("ວຽງຈັນ").iter().all(|&f| f == GlyphFont::SYSTEM));
         assert!(assign("\u{1112}\u{1161}\u{11AB}").iter().all(|&f| f == GlyphFont::SYSTEM));
         assert_eq!(assign("\u{20000}").as_slice(), &[GlyphFont::SYSTEM]);
+
+        // Multiple separately marked clusters in one word stay in one shaped run.
+        assert!(assign("عَرَبي").iter().all(|&f| f == GlyphFont::SYSTEM));
 
         // A Thai cluster's mark does not promote adjacent Latin text to system shaping.
         assert_eq!(
@@ -365,5 +389,12 @@ mod tests {
             assign("東京か\u{3099}a").as_slice(),
             &[GlyphFont::FontPBF, GlyphFont::FontPBF, GlyphFont::SYSTEM, GlyphFont::SYSTEM, GlyphFont::FontPBF]
         );
+
+        // An explicit unnamed fallback face also promotes the word when it covers the base.
+        let fallback = GlyphFont::face(NonZeroU16::new(1).unwrap());
+        let fallback_faces: FontFaces = vec![face("", 1, &[(0x0000, 0xFFFF)])];
+        let fallback_table = GlyphTypeTable::new(&["Open Sans".to_owned()], &fallback_faces, true);
+        let chars: Vec<char> = "Cafe\u{0301}".chars().collect();
+        assert!(fallback_table.assign(&chars, false).iter().all(|&f| f == fallback));
     }
 }

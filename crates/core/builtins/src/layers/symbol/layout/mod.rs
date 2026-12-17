@@ -39,7 +39,7 @@ use mln_style::types::{
 };
 use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 
-use self::glyph_table::{GlyphTypeTables, assign_glyph_types};
+use self::glyph_table::GlyphTypeTables;
 use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{CameraFilter, SortKeyRange, SymbolBucket};
@@ -435,12 +435,7 @@ impl SymbolLayout {
                     let section_scale = section.font_scale.unwrap_or(1.0);
                     let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
                     let glyph_types = glyph_type_tables.get(section_font_stack);
-                    let type_of = |c: char, previous: GlyphFont| match glyph_types.get(c, previous) {
-                        GlyphFont::SYSTEM if upright && i18n::char_in_supported_script(c) => GlyphFont::FontPBF,
-                        font => font,
-                    };
-
-                    let char_types = assign_glyph_types(&chars, type_of);
+                    let char_types = glyph_types.assign(&chars, upright);
                     let mut sub_string: Vec<char> = Vec::new();
                     let mut sub_string_type = char_types.first().copied().unwrap_or(GlyphFont::FontPBF);
 
