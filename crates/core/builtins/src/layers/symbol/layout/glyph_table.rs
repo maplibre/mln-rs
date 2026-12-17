@@ -127,10 +127,10 @@ impl GlyphTypeTable {
             {
                 let mut j = i - 1;
                 types[j] = target;
-                if !i18n::breaks_or_stands_upright(chars[j]) {
+                if is_word_char(chars[j]) {
                     while j > 0
                         && types[j - 1] == GlyphFont::FontPBF
-                        && !i18n::breaks_or_stands_upright(chars[j - 1])
+                        && is_word_char(chars[j - 1])
                         && self.covers(target, chars[j - 1])
                     {
                         j -= 1;
@@ -138,8 +138,7 @@ impl GlyphTypeTable {
                     }
                     let mut k = i + 1;
                     while k < chars.len()
-                        && !i18n::breaks_or_stands_upright(chars[k])
-                        && ((types[k] == GlyphFont::FontPBF && self.covers(target, chars[k]))
+                        && ((types[k] == GlyphFont::FontPBF && is_word_char(chars[k]) && self.covers(target, chars[k]))
                             || (types[k] == target
                                 && (i18n::extends_previous(chars[k]) || i18n::is_variation_selector(chars[k]))))
                     {
@@ -163,6 +162,12 @@ impl GlyphTypeTable {
         let index = self.spans.partition_point(|span| span.range.last < code_point);
         self.spans.get(index).is_some_and(|span| span.range.start <= code_point && span.font == font)
     }
+}
+
+/// Whether `c` is a non-CJK word letter or digit that belongs to a shaped word
+/// without introducing a UAX #14 line-break opportunity.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() && !i18n::breaks_or_stands_upright(c)
 }
 
 /// The glyph type tables of the font stacks that one layout's text uses, a
@@ -376,22 +381,24 @@ mod tests {
         ];
         assert_eq!(types.as_slice(), &expected);
 
-        // A mandatory separator or Unicode line-breaking space is not absorbed into the shaped run.
+        // A mandatory separator, Unicode space, or punctuation (e.g. em dash) is not absorbed into the shaped run.
         assert_eq!(assign("\u{2028}\u{0301}").as_slice(), &[GlyphFont::FontPBF, GlyphFont::SYSTEM]);
-        assert_eq!(
-            assign("Foo\u{2009}Cafe\u{0301}").as_slice(),
-            &[
-                GlyphFont::FontPBF,
-                GlyphFont::FontPBF,
-                GlyphFont::FontPBF,
-                GlyphFont::FontPBF,
-                GlyphFont::SYSTEM,
-                GlyphFont::SYSTEM,
-                GlyphFont::SYSTEM,
-                GlyphFont::SYSTEM,
-                GlyphFont::SYSTEM,
-            ]
-        );
+        for sep in ['\u{2009}', '\u{2014}'] {
+            assert_eq!(
+                assign(&format!("Foo{sep}Cafe\u{0301}")).as_slice(),
+                &[
+                    GlyphFont::FontPBF,
+                    GlyphFont::FontPBF,
+                    GlyphFont::FontPBF,
+                    GlyphFont::FontPBF,
+                    GlyphFont::SYSTEM,
+                    GlyphFont::SYSTEM,
+                    GlyphFont::SYSTEM,
+                    GlyphFont::SYSTEM,
+                    GlyphFont::SYSTEM,
+                ]
+            );
+        }
 
         // A combining mark on a CJK character attaches only to its base character.
         assert_eq!(
