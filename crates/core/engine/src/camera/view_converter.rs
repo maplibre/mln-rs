@@ -208,11 +208,11 @@ impl ViewConverter {
         self.view.bearing_for_heading_at(lat_lng, heading_deg)
     }
 
-    /// Whether the globe hides `lat_lng` from the camera; a Mercator view
-    /// hides nothing.
+    /// Whether the globe hides `lat_lng`, standing on the projection's
+    /// ground, from the camera; a Mercator view hides nothing.
     #[must_use]
     pub fn is_location_occluded(&self, lat_lng: &LatLng) -> bool {
-        self.view.is_location_occluded(lat_lng)
+        self.pixel_for_lat_lng(lat_lng).occluded
     }
 
     /// The location under `pixel`: on the projection's ground, or on the
@@ -321,7 +321,7 @@ pub(crate) fn pixel_for_lat_lng(view: &View, ground: Option<&dyn Elevation>, lat
     let lat_lng = view.lat_lng_near_center(lat_lng);
     let height = ground.map_or(0.0, |g| view.drawn_height_at(&lat_lng, g).unwrap_or_else(|| view.center_altitude()));
     let (point, camera_distance) = view.lat_lng_to_screen_coordinate_and_depth_at(&lat_lng, height);
-    ProjectedLocation { point, camera_distance, occluded: view.is_location_occluded(&lat_lng) }
+    ProjectedLocation { point, camera_distance, occluded: view.is_location_occluded_at(&lat_lng, height) }
 }
 
 /// The location under `pixel` (y down) in `view`: on `ground`

@@ -1407,11 +1407,19 @@ impl View {
     /// hides nothing.
     #[must_use]
     pub(crate) fn is_location_occluded(&self, lat_lng: &LatLng) -> bool {
+        self.is_location_occluded_at(lat_lng, 0.0)
+    }
+
+    /// Whether the globe hides a location `height` meters above sea level
+    /// from the camera: its horizon hides a location on the surface, and only
+    /// the planet itself hides a raised one, which can draw past the horizon.
+    /// A Mercator view hides nothing.
+    #[must_use]
+    pub(crate) fn is_location_occluded_at(&self, lat_lng: &LatLng, height: f64) -> bool {
         if self.params().size.is_empty() || !self.is_globe() {
             return false;
         }
-        let surface = VerticalPerspectiveProjection::surface_vector(lat_lng);
-        self.globe_clipping_plane().dot(surface.extend(1.0)) < 0.0
+        VerticalPerspectiveProjection::hides(self, lat_lng, height)
     }
 
     /// The tile coordinate under a screen point (y down) at `at_zoom`.
