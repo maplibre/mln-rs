@@ -21,8 +21,8 @@
 //! that far below the extrusion's height, and the walls' tops meet them.
 //!
 //! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
-//! pass each fragment its surface's height above the ground, which its color
-//! darkens by. The ground occlusion's instances are the walls': each draws a
+//! use each fragment's height above the ground to attenuate ambient light.
+//! The ground occlusion's instances are the walls': each draws a
 //! quad on the ground around its wall, whose fragments are as dark as they
 //! are near the wall, into the layer's target, where the darkest stays, and
 //! again onto the frame, which darkens by what the target holds there.
@@ -38,9 +38,7 @@ macro_rules! wall_occlusion {
     () => {
         r"
 #ifdef WALL_OCCLUSION
-// How much of its color a wall keeps `height` meters above the ground: the
-// less the nearer the ground, and all of it from the wall occlusion's radius
-// up.
+// The fraction of ambient light reaching the wall at this height in meters.
 fn wall_occlusion(height: f32) -> f32 {
     let nearness = 1.0 - clamp(height / props.wall_occlusion_radius, 0.0, 1.0);
     return 1.0 - props.wall_occlusion_intensity * nearness * sqrt(nearness);
@@ -67,7 +65,9 @@ struct FragmentInput {
     @location(5) wall_height: f32,
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     @location(6) shadow_lighting: vec4<f32>,
+#endif
     @location(7) shadow_coord: vec4<f32>,
 #endif
 };
@@ -115,15 +115,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     if (in.shadow_coord.w > 0.0) {
         let shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - in.shadow_coord.w);
         let shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, shadow_bias);
+#ifdef WALL_OCCLUSION
+        lighting.x *= 1.0 - shadow_weight;
+#else
         lighting = mix(lighting, in.shadow_lighting, shadow_weight);
+#endif
     }
 #endif
-    let color = mix(color_a, color_b, props.fade) * lighting;
 #ifdef WALL_OCCLUSION
-    return vec4<f32>(color.rgb * wall_occlusion(in.wall_height), color.a);
-#else
-    return color;
+    let lit = lit_color(vec3<f32>(1.0), lighting.z, lighting.x, lighting.y, wall_occlusion(in.wall_height));
+    lighting = vec4<f32>(lit, 1.0) * lighting.w;
 #endif
+    return mix(color_a, color_b, props.fade) * lighting;
 }
 "
 );
@@ -141,12 +144,18 @@ struct FragmentInput {
     @location(1) elevation: f32,
     @location(2) @interpolate(flat) run: vec3<f32>,
     @location(3) light: vec3<f32>,
+#else
+#ifdef WALL_OCCLUSION
+    @location(3) light: vec3<f32>,
+#endif
 #endif
 #ifdef WALL_OCCLUSION
     @location(4) wall_height: f32,
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     @location(5) shadow_color: vec4<f32>,
+#endif
     @location(6) shadow_coord: vec4<f32>,
 #endif
 };
@@ -197,32 +206,35 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, shadow_bias);
     }
 #endif
+#ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
-    // A roof with a color of its own, which its vertices lit.
+    let base_color = elevation_color(in.elevation, in.run);
+#else
+    let base_color = in.color;
+#endif
+    var light = in.light.xy;
+#ifdef SHADOWS
+    light.x *= 1.0 - shadow_weight;
+#endif
+    let color = shade(base_color, light, in.light.z, wall_occlusion(in.wall_height));
+#else
     var color = in.color;
+#ifdef SHADOWS
+    color = mix(color, in.shadow_color, shadow_weight);
+#endif
+#ifdef ELEVATION_COLOR
+    // A roof with a color of its own was already lit at the vertices.
     if (color.a <= 0.0) {
 #ifdef SHADOWS
         let light_xy = vec2<f32>(in.light.x * (1.0 - shadow_weight), in.light.y);
 #else
         let light_xy = in.light.xy;
 #endif
-        color = shade(elevation_color(in.elevation, in.run), light_xy, in.light.z);
-    } else {
-#ifdef SHADOWS
-        color = mix(color, in.shadow_color, shadow_weight);
-#endif
+        color = shade(elevation_color(in.elevation, in.run), light_xy, in.light.z, 1.0);
     }
-#else
-    var color = in.color;
-#ifdef SHADOWS
-    color = mix(color, in.shadow_color, shadow_weight);
 #endif
 #endif
-#ifdef WALL_OCCLUSION
-    return vec4<f32>(color.rgb * wall_occlusion(in.wall_height), color.a);
-#else
     return color;
-#endif
 }
 "
 );
@@ -230,22 +242,23 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 /// Shading shared by solid surfaces, elevation colors and patterns.
 const SHADING: &str = r"
 // Only the increase above the implicit ambient level comes from the sun.
-fn lit_color(base: vec3<f32>, peak: f32, facing: f32, gradient: f32) -> vec3<f32> {
+// The implicit light's minimum color is part of the ambient contribution.
+fn lit_color(base: vec3<f32>, peak: f32, facing: f32, gradient: f32, ambient_visibility: f32) -> vec3<f32> {
     let low = 1.0 - props.light_intensity;
+    let direct = (peak - low) * facing;
     if (props.ambient_light.w > 0.0) {
-        let direct = (peak - low) * facing;
-        let lighting = props.ambient_light.rgb + direct * props.light_color;
+        let lighting = props.ambient_light.rgb * ambient_visibility + direct * props.light_color;
         return saturate(base * lighting * gradient);
     }
-    let directional = mix(low, peak, facing) * gradient;
-    let minimum = 0.3 * (1.0 - props.light_color);
-    return clamp(base * directional * props.light_color, minimum, vec3<f32>(1.0));
+    let implicit_light = (low * ambient_visibility + direct) * gradient;
+    let minimum = 0.3 * ambient_visibility * (1.0 - props.light_color);
+    return clamp(base * implicit_light * props.light_color, minimum, vec3<f32>(1.0));
 }
 
-fn shade(color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
+fn shade(color: vec4<f32>, light: vec2<f32>, opacity: f32, ambient_visibility: f32) -> vec4<f32> {
     let luminance = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let peak = max(1.0 - luminance + props.light_intensity, 1.0);
-    let lit = lit_color(color.rgb + 0.03, peak, light.x, light.y);
+    let lit = lit_color(color.rgb + 0.03, peak, light.x, light.y, ambient_visibility);
     return vec4<f32>(lit, 1.0) * opacity;
 }
 ";
@@ -324,12 +337,18 @@ struct VertexOutput {
     @location(1) elevation: f32,
     @location(2) @interpolate(flat) run: vec3<f32>,
     @location(3) light: vec3<f32>,
+#else
+#ifdef WALL_OCCLUSION
+    @location(3) light: vec3<f32>,
+#endif
 #endif
 #ifdef WALL_OCCLUSION
     @location(4) wall_height: f32,
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     @location(5) shadow_color: vec4<f32>,
+#endif
     @location(6) shadow_coord: vec4<f32>,
 #endif
 };
@@ -353,8 +372,7 @@ fn light_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heightV
 
 // Sets the output's color of a surface facing `normal` in the light
 // `lightPosition`, at `t` of a wall, `elevation` meters above the ground, at
-// `opacity`: lit from `color`, or in the variants that color by elevation,
-// what the fragment stage lights the color of its run at its elevation with.
+// `opacity`. Elevation colors and wall occlusion need per-fragment lighting.
 fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f32>, lightPosition: vec3<f32>,
              t: f32, baseValue: f32, heightValue: f32, opacity: f32, elevation: f32, colorT: f32,
              pos: vec2<f32>, worldZ: f32, drawable: FillExtrusionDrawableUBO, projection: ProjectionUBO) {
@@ -365,13 +383,20 @@ fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f3
     (*out).run = vec3<f32>(color.xy, colorT);
     (*out).light = vec3<f32>(light, opacity);
 #else
-    (*out).color = shade(color, light, opacity);
+#ifdef WALL_OCCLUSION
+    (*out).color = color;
+    (*out).light = vec3<f32>(light, opacity);
+#else
+    (*out).color = shade(color, light, opacity, 1.0);
+#endif
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
     (*out).shadow_color = vec4<f32>(0.0);
 #else
-    (*out).shadow_color = shade(color, vec2<f32>(0.0, light.y), opacity);
+    (*out).shadow_color = shade(color, vec2<f32>(0.0, light.y), opacity, 1.0);
+#endif
 #endif
     (*out).shadow_coord = extrusion_shadow_coord(pos, worldZ, normal, light.x, drawable, projection);
 #endif
@@ -401,7 +426,9 @@ struct VertexOutput {
     @location(5) wall_height: f32,
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     @location(6) shadow_lighting: vec4<f32>,
+#endif
     @location(7) shadow_coord: vec4<f32>,
 #endif
 };
@@ -422,8 +449,12 @@ fn lighting_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heig
         gradient = (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
     }
 
-    let lit = lit_color(vec3<f32>(1.0), peak, facing, gradient);
+#ifdef WALL_OCCLUSION
+    return vec4<f32>(facing, gradient, peak, opacity);
+#else
+    let lit = lit_color(vec3<f32>(1.0), peak, facing, gradient, 1.0);
     return vec4<f32>(lit, 1.0) * opacity;
+#endif
 }
 
 // Sets the output's pattern positions and data-driven patterns for the point
@@ -731,13 +762,15 @@ fn main(in: VertexInput) -> VertexOutput {
     out.wall_height = 1.0e9;
 #endif
 #ifdef ELEVATION_COLOR
+#ifndef WALL_OCCLUSION
     if (roofed) {
         let roof_light = light_of(normal, light, 1.0, baseValue, heightValue);
-        out.color = shade(roofColor, roof_light, opacity);
+        out.color = shade(roofColor, roof_light, opacity, 1.0);
 #ifdef SHADOWS
-        out.shadow_color = shade(roofColor, vec2<f32>(0.0, roof_light.y), opacity);
+        out.shadow_color = shade(roofColor, vec2<f32>(0.0, roof_light.y), opacity, 1.0);
 #endif
     }
+#endif
 #endif
     return out;
 }
@@ -927,7 +960,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.wall_height = 1.0e9;
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     out.shadow_lighting = lighting_of(normal, vec3<f32>(0.0), 1.0, baseValue, heightValue, opacity);
+#endif
     out.shadow_coord = extrusion_shadow_coord(vec2<f32>(in.pos), heightZ, normal, clamp(dot(normal, light), 0.0, 1.0), drawable, projection);
 #endif
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
@@ -968,7 +1003,9 @@ fn main(in: VertexInput) -> VertexOutput {
     let light = light_at(at, projection);
     out.lighting = lighting_of(normal, light, t, baseValue, heightValue, opacity);
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
     out.shadow_lighting = lighting_of(normal, vec3<f32>(0.0), t, baseValue, heightValue, opacity);
+#endif
     out.shadow_coord = extrusion_shadow_coord(at, z, normal, clamp(dot(normal, light), 0.0, 1.0), drawable, projection);
 #endif
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));

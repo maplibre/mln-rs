@@ -2,8 +2,7 @@
 //! programs.
 //!
 //! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
-//! pass each fragment its surface's height above the ground, which its color
-//! darkens by.
+//! use each fragment's height above the ground to attenuate ambient light.
 
 use mln_engine::draw::shadow::glsl::{shadow_project, shadow_sample};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
@@ -159,9 +158,7 @@ MLN_LOC(",
             $location,
             r") in highp float v_wall_height;
 
-// How much of its color a wall keeps `height` meters above the ground: the
-// less the nearer the ground, and all of it from the wall occlusion's radius
-// up.
+// The fraction of ambient light reaching the wall at this height in meters.
 highp float wall_occlusion(highp float height) {
     highp float nearness = 1.0 - clamp(height / props.wall_occlusion_radius, 0.0, 1.0);
     return 1.0 - props.wall_occlusion_intensity * nearness * sqrt(nearness);
@@ -177,23 +174,24 @@ macro_rules! shading {
     () => {
         r"
 // Only the increase above the implicit ambient level comes from the sun.
-highp vec3 lit_color(highp vec3 base, highp float peak, highp float facing, highp float gradient) {
+// The implicit light's minimum color is part of the ambient contribution.
+highp vec3 lit_color(highp vec3 base, highp float peak, highp float facing, highp float gradient, highp float ambient_visibility) {
     highp float low = 1.0 - props.light_intensity;
     highp vec3 sun = props.light_color;
+    highp float direct = (peak - low) * facing;
     if (props.ambient_light.w > 0.0) {
-        highp float direct = (peak - low) * facing;
-        highp vec3 lighting = props.ambient_light.rgb + direct * sun;
+        highp vec3 lighting = props.ambient_light.rgb * ambient_visibility + direct * sun;
         return clamp(base * lighting * gradient, vec3(0.0), vec3(1.0));
     }
-    highp float directional = mix(low, peak, facing) * gradient;
-    highp vec3 minimum = 0.3 * (1.0 - sun);
-    return clamp(base * directional * sun, minimum, vec3(1.0));
+    highp float implicit_light = (low * ambient_visibility + direct) * gradient;
+    highp vec3 minimum = 0.3 * ambient_visibility * (1.0 - sun);
+    return clamp(base * implicit_light * sun, minimum, vec3(1.0));
 }
 
-highp vec4 shade(highp vec4 color, highp vec2 light, highp float opacity) {
+highp vec4 shade(highp vec4 color, highp vec2 light, highp float opacity, highp float ambient_visibility) {
     highp float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
     highp float peak = max(1.0 - luminance + props.light_intensity, 1.0);
-    highp vec3 lit = lit_color(color.rgb + 0.03, peak, light.x, light.y);
+    highp vec3 lit = lit_color(color.rgb + 0.03, peak, light.x, light.y, ambient_visibility);
     return vec4(lit, 1.0) * opacity;
 }
 "
@@ -201,9 +199,8 @@ highp vec4 shade(highp vec4 color, highp vec2 light, highp float opacity) {
 }
 
 /// The plain roofs' and walls' vertex outputs, their lighting, and
-/// `set_plain_color`, which sets them. The variants that color by elevation
-/// pass the fragment stage what it lights the color of its run at its
-/// elevation with.
+/// `set_plain_color`, which sets them. Elevation colors and wall occlusion
+/// need per-fragment lighting.
 macro_rules! plain_vertex {
     () => {
         concat!(
@@ -214,10 +211,14 @@ MLN_LOC(0) out vec4 v_color;
 #ifdef ELEVATION_COLOR
 MLN_LOC(1) out highp float v_elevation;
 MLN_LOC(2) flat out highp vec3 v_run;
+#endif
+#if defined(ELEVATION_COLOR) || defined(WALL_OCCLUSION)
 MLN_LOC(3) out highp vec3 v_light;
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 MLN_LOC(5) out vec4 v_shadow_color;
+#endif
 MLN_LOC(6) out highp vec4 v_shadow_coord;
 #endif
 ",
@@ -270,14 +271,19 @@ void set_plain_color(vec4 color, vec3 normal, vec2 light, float opacity, float e
     v_elevation = elevation;
     v_run = vec3(color.xy, color_t);
     v_light = vec3(light, opacity);
+#elif defined(WALL_OCCLUSION)
+    v_color = color;
+    v_light = vec3(light, opacity);
 #else
-    v_color = shade(color, light, opacity);
+    v_color = shade(color, light, opacity, 1.0);
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
     v_shadow_color = vec4(0.0);
 #else
-    v_shadow_color = shade(color, vec2(0.0, light.y), opacity);
+    v_shadow_color = shade(color, vec2(0.0, light.y), opacity, 1.0);
+#endif
 #endif
     v_shadow_coord = extrusion_shadow_coord(pos, world_z, normal, light.x);
 #endif
@@ -292,15 +298,17 @@ void set_plain_color(vec4 color, vec3 normal, vec2 light, float opacity, float e
 /// its extrusion's run of colors ([`super::elevation`]) and light it, but
 /// for a roof with a color of its own.
 const PLAIN_FRAGMENT: &str = concat!(
+    shading!(),
     r"
 MLN_LOC(0) in vec4 v_color;
 #ifdef ELEVATION_COLOR
 MLN_LOC(1) in highp float v_elevation;
 MLN_LOC(2) flat in highp vec3 v_run;
+#endif
+#if defined(ELEVATION_COLOR) || defined(WALL_OCCLUSION)
 MLN_LOC(3) in highp vec3 v_light;
-",
-    shading!(),
-    r"
+#endif
+#ifdef ELEVATION_COLOR
 // The texel `index` of the runs, whose rows follow on from each other.
 highp vec4 elevation_texel(highp uint index) {
     highp uint width = uint(textureSize(u_elevation_colors, 0).x);
@@ -334,7 +342,9 @@ highp vec4 elevation_color(highp float elevation, highp vec3 run) {
 }
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 MLN_LOC(5) in vec4 v_shadow_color;
+#endif
 MLN_LOC(6) in highp vec4 v_shadow_coord;
 #endif
 ",
@@ -349,29 +359,33 @@ void main() {
         shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, shadow_bias);
     }
 #endif
+#ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
-    // A roof with a color of its own, which its vertices lit.
+    highp vec4 base_color = elevation_color(v_elevation, v_run);
+#else
+    highp vec4 base_color = v_color;
+#endif
+    highp vec2 light = v_light.xy;
+#ifdef SHADOWS
+    light.x *= 1.0 - shadow_weight;
+#endif
+    highp vec4 color = shade(base_color, light, v_light.z, wall_occlusion(v_wall_height));
+#else
     highp vec4 color = v_color;
+#ifdef SHADOWS
+    color = mix(color, v_shadow_color, shadow_weight);
+#endif
+#ifdef ELEVATION_COLOR
+    // A roof with a color of its own was already lit at the vertices.
     if (color.a <= 0.0) {
 #ifdef SHADOWS
         highp vec2 light_xy = vec2(v_light.x * (1.0 - shadow_weight), v_light.y);
 #else
         highp vec2 light_xy = v_light.xy;
 #endif
-        color = shade(elevation_color(v_elevation, v_run), light_xy, v_light.z);
-    } else {
-#ifdef SHADOWS
-        color = mix(color, v_shadow_color, shadow_weight);
-#endif
+        color = shade(elevation_color(v_elevation, v_run), light_xy, v_light.z, 1.0);
     }
-#else
-    highp vec4 color = v_color;
-#ifdef SHADOWS
-    color = mix(color, v_shadow_color, shadow_weight);
 #endif
-#endif
-#ifdef WALL_OCCLUSION
-    color.rgb *= wall_occlusion(v_wall_height);
 #endif
     fragColor = color;
 }
@@ -456,11 +470,11 @@ void main() {
 
     vec2 light = light_of(normal, light_at(vec2(a_pos)), t, base, height);
     set_plain_color(color, normal, light, opacity, z - ele, MLN_ELEM(drawableVector).color_t, vec2(a_pos), z);
-#if defined(ELEVATION_COLOR)
+#if defined(ELEVATION_COLOR) && !defined(WALL_OCCLUSION)
     if (roofed) {
-        v_color = shade(roof_color, light, opacity);
+        v_color = shade(roof_color, light, opacity, 1.0);
 #ifdef SHADOWS
-        v_shadow_color = shade(roof_color, vec2(0.0, light.y), opacity);
+        v_shadow_color = shade(roof_color, vec2(0.0, light.y), opacity, 1.0);
 #endif
     }
 #endif
@@ -669,10 +683,13 @@ MLN_LOC(3) flat in highp vec4 v_pattern_from;
 MLN_LOC(4) flat in highp vec4 v_pattern_to;
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 MLN_LOC(6) in vec4 v_shadow_lighting;
+#endif
 MLN_LOC(7) in highp vec4 v_shadow_coord;
 #endif
 ",
+    shading!(),
     wall_occlusion!("5"),
     shadow_sample!(),
     r"
@@ -715,13 +732,18 @@ void main() {
     if (v_shadow_coord.w > 0.0) {
         highp float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - v_shadow_coord.w);
         highp float shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, shadow_bias);
+#ifdef WALL_OCCLUSION
+        lighting.x *= 1.0 - shadow_weight;
+#else
         lighting = mix(lighting, v_shadow_lighting, shadow_weight);
+#endif
     }
 #endif
-    highp vec4 color = mix(color1, color2, props.fade) * lighting;
 #ifdef WALL_OCCLUSION
-    color.rgb *= wall_occlusion(v_wall_height);
+    highp vec3 lit = lit_color(vec3(1.0), lighting.z, lighting.x, lighting.y, wall_occlusion(v_wall_height));
+    lighting = vec4(lit, 1.0) * lighting.w;
 #endif
+    highp vec4 color = mix(color1, color2, props.fade) * lighting;
     fragColor = color;
 }
 "
@@ -745,7 +767,9 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 MLN_LOC(6) out vec4 v_shadow_lighting;
+#endif
 MLN_LOC(7) out highp vec4 v_shadow_coord;
 #endif
 ",
@@ -846,9 +870,15 @@ void main() {
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 
-    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient), 1.0) * opacity;
+#ifdef WALL_OCCLUSION
+    v_lighting = vec4(ndotl, gradient, peak, opacity);
+#else
+    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient, 1.0), 1.0) * opacity;
 #ifdef SHADOWS
-    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient), 1.0) * opacity;
+    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient, 1.0), 1.0) * opacity;
+#endif
+#endif
+#ifdef SHADOWS
     highp float bias_m = props.shadow_params.y;
     highp vec2 biased_pos = pos - normal.xy * (bias_m * MLN_ELEM(drawableVector).shadow_globe.w);
     highp float biased_z = z + normal.z * bias_m;
@@ -895,7 +925,9 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
 #ifdef SHADOWS
+#ifndef WALL_OCCLUSION
 MLN_LOC(6) out vec4 v_shadow_lighting;
+#endif
 MLN_LOC(7) out highp vec4 v_shadow_coord;
 #endif
 ",
@@ -1024,9 +1056,15 @@ void main() {
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 
-    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient), 1.0) * opacity;
+#ifdef WALL_OCCLUSION
+    v_lighting = vec4(ndotl, gradient, peak, opacity);
+#else
+    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient, 1.0), 1.0) * opacity;
 #ifdef SHADOWS
-    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient), 1.0) * opacity;
+    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient, 1.0), 1.0) * opacity;
+#endif
+#endif
+#ifdef SHADOWS
     highp float bias_m = props.shadow_params.y;
     highp vec2 biased_pos = at - normal.xy * (bias_m * MLN_ELEM(drawableVector).shadow_globe.w);
     highp float biased_z = z + normal.z * bias_m;
