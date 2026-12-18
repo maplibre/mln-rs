@@ -592,7 +592,7 @@ mod tests {
             vec![
                 Alias { name: "serif".to_owned(), to: "noto serif".to_owned(), weight: None },
                 Alias { name: "harmonyos-sans-bold".to_owned(), to: "harmonyos sans".to_owned(), weight: Some(900) },
-                Alias { name: "display-heavy".to_owned(), to: "display sans".to_owned(), weight: Some(900) },
+                Alias { name: "display-accent".to_owned(), to: "display sans".to_owned(), weight: Some(900) },
                 Alias { name: "arial".to_owned(), to: "sans-serif".to_owned(), weight: None },
                 Alias { name: "sans-serif-black".to_owned(), to: "sans-serif".to_owned(), weight: Some(900) },
             ],
@@ -631,11 +631,11 @@ mod tests {
 
         // An alias whose name has no weight word still passes its fixed weight
         // through to drawing for variable faces.
-        let heavy_alias = font_name::parse("display-heavy");
-        assert_eq!(heavy_alias.weight, 400);
-        let (target, weight) = resolved_name(&finder, "display-heavy", &heavy_alias);
+        let accent_alias = font_name::parse("display-accent");
+        assert_eq!(accent_alias.weight, 400);
+        let (target, weight) = resolved_name(&finder, "display-accent", &accent_alias);
         assert_eq!((target, weight), ("display sans", 900));
-        let found = named_fonts(&mut finder, "display-heavy", &heavy_alias);
+        let found = named_fonts(&mut finder, "display-accent", &accent_alias);
         assert_eq!(found.first().map(|(_, s)| s), Some(&sans_vf));
         assert_eq!(sans_vf.drawn_weight('a', weight), Some(900));
 
