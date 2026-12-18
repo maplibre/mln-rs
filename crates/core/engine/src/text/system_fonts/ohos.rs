@@ -117,32 +117,35 @@ struct FaceHint<'a> {
 }
 
 /// Picks the face index in `faces` matching `hint`, from most specific
-/// (PostScript name, full name, family + subfamily) to least (family only).
+/// (PostScript name, full name, legacy or typographic family + subfamily) to
+/// least (legacy or typographic family only).
 fn match_face(faces: &[FaceNames], hint: &FaceHint<'_>) -> u32 {
+    let eq = |field: &Option<String>, expected: &str| {
+        field.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(expected))
+    };
     let find = |predicate: &dyn Fn(&FaceNames) -> bool| -> Option<u32> {
         let index = faces.iter().position(predicate)?;
         u32::try_from(index).ok()
     };
     if let Some(postscript) = hint.postscript
-        && let Some(index) =
-            find(&|face| face.postscript.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(postscript)))
+        && let Some(index) = find(&|face| eq(&face.postscript, postscript))
     {
         return index;
     }
     if let Some(full) = hint.full
-        && let Some(index) = find(&|face| face.full.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(full)))
+        && let Some(index) = find(&|face| eq(&face.full, full))
     {
         return index;
     }
     if let Some(subfamily) = hint.subfamily
         && let Some(index) = find(&|face| {
-            face.family.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(hint.family))
-                && face.subfamily.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(subfamily))
+            (eq(&face.legacy_family, hint.family) && eq(&face.legacy_subfamily, subfamily))
+                || (eq(&face.family, hint.family) && eq(&face.subfamily, subfamily))
         })
     {
         return index;
     }
-    find(&|face| face.family.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(hint.family))).unwrap_or(0)
+    find(&|face| eq(&face.legacy_family, hint.family) || eq(&face.family, hint.family)).unwrap_or(0)
 }
 
 /// The face of the font file at `path` matching `hint`: `0` for single-face
@@ -223,25 +226,16 @@ struct Descriptor {
     symbolic: bool,
 }
 
-/// `OH_Drawing_String`, a font's full name, which this only hands back.
-#[repr(C)]
-struct DrawingString {
-    data: *mut u8,
-    len: u32,
-}
-
 /// The functions of the native drawing library that this uses.
 struct NativeDrawing {
     config_info: unsafe extern "C" fn(*mut c_int) -> *mut ConfigInfo,
     destroy_config_info: unsafe extern "C" fn(*mut ConfigInfo),
     full_names: unsafe extern "C" fn(c_int) -> *mut c_void,
     array_size: unsafe extern "C" fn(*mut c_void) -> usize,
-    full_name_at: unsafe extern "C" fn(*mut c_void, usize) -> *const DrawingString,
+    full_name_at: unsafe extern "C" fn(*mut c_void, usize) -> *const c_void,
     destroy_full_names: unsafe extern "C" fn(*mut c_void),
-    descriptor: unsafe extern "C" fn(*const DrawingString, c_int) -> *mut Descriptor,
+    descriptor: unsafe extern "C" fn(*const c_void, c_int) -> *mut Descriptor,
     destroy_descriptor: unsafe extern "C" fn(*mut Descriptor),
-    // Last, so that the functions above stay loaded while they are used.
-    _library: Library,
 }
 
 /// The text of a C string the library owns, or `None` for a null one.
@@ -276,13 +270,21 @@ impl NativeDrawing {
     /// The library's functions, or `None` before API 14 or where the
     /// library can't be loaded.
     fn load() -> Option<NativeDrawing> {
-        // SAFETY: the system's library, which apps load; its initializers
-        // have no requirements of the process.
-        let library = unsafe { Library::new("libnative_drawing.so") }.ok()?;
+        // Store the opened library for the process lifetime before resolving
+        // symbols, so even a partial lookup (such as on API 12–13) never calls
+        // `dlclose` on `libnative_drawing.so`.
+        static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+        let library = LIBRARY
+            .get_or_init(|| {
+                // SAFETY: the system's library, which apps load; its initializers
+                // have no requirements of the process.
+                unsafe { Library::new("libnative_drawing.so") }.ok()
+            })
+            .as_ref()?;
         macro_rules! symbol {
             ($name:literal) => {
                 // SAFETY: the signature is that of the function in the SDK's
-                // header.
+                // header, and `LIBRARY` keeps the DSO loaded for `'static`.
                 *unsafe { library.get(concat!($name, "\0").as_bytes()) }.ok()?
             };
         }
@@ -295,7 +297,6 @@ impl NativeDrawing {
             destroy_full_names: symbol!("OH_Drawing_DestroySystemFontFullNames"),
             descriptor: symbol!("OH_Drawing_GetFontDescriptorByFullName"),
             destroy_descriptor: symbol!("OH_Drawing_DestroyFontDescriptor"),
-            _library: library,
         })
     }
 
@@ -504,16 +505,39 @@ mod tests {
 
     #[test]
     fn collection_faces_disambiguate_weights_within_one_family() {
-        let face_names = |ps: &str, full: &str, family: &str, sub: &str| FaceNames {
+        let face_names = |ps: &str, full: &str, legacy_fam: &str, legacy_sub: &str, fam: &str, sub: &str| FaceNames {
             postscript: Some(ps.to_owned()),
             full: Some(full.to_owned()),
-            family: Some(family.to_owned()),
+            legacy_family: Some(legacy_fam.to_owned()),
+            legacy_subfamily: Some(legacy_sub.to_owned()),
+            family: Some(fam.to_owned()),
             subfamily: Some(sub.to_owned()),
         };
         let faces = [
-            face_names("NotoSansCJKjp-Regular", "Noto Sans CJK JP Regular", "Noto Sans CJK JP", "Regular"),
-            face_names("NotoSansCJKjp-Bold", "Noto Sans CJK JP Bold", "Noto Sans CJK JP", "Bold"),
-            face_names("NotoSansCJKkr-Regular", "Noto Sans CJK KR Regular", "Noto Sans CJK KR", "Regular"),
+            face_names(
+                "NotoSansCJKjp-Regular",
+                "Noto Sans CJK JP Regular",
+                "Noto Sans CJK JP",
+                "Regular",
+                "Noto Sans CJK JP",
+                "Regular",
+            ),
+            face_names(
+                "NotoSansCJKjp-Bold",
+                "Noto Sans CJK JP Bold",
+                "Noto Sans CJK JP Bold",
+                "Regular",
+                "Noto Sans CJK JP",
+                "Bold",
+            ),
+            face_names(
+                "NotoSansCJKkr-Regular",
+                "Noto Sans CJK KR Regular",
+                "Noto Sans CJK KR",
+                "Regular",
+                "Noto Sans CJK KR",
+                "Regular",
+            ),
         ];
         assert_eq!(
             match_face(
@@ -539,6 +563,15 @@ mod tests {
             ),
             1
         );
+        // Legacy IDs 1+2 (what OpenHarmony's descriptor parser populates)
+        // match even when typographic IDs 16+17 differ.
+        assert_eq!(
+            match_face(
+                &faces,
+                &FaceHint { postscript: None, full: None, family: "Noto Sans CJK JP Bold", subfamily: Some("Regular") },
+            ),
+            1
+        );
         assert_eq!(
             match_face(
                 &faces,
@@ -547,7 +580,7 @@ mod tests {
             1
         );
         assert_eq!(
-            match_face(&faces, &FaceHint { postscript: None, full: None, family: "Noto Sans CJK KR", subfamily: None },),
+            match_face(&faces, &FaceHint { postscript: None, full: None, family: "Noto Sans CJK KR", subfamily: None }),
             2
         );
     }

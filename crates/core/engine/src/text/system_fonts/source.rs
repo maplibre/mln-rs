@@ -24,7 +24,7 @@ use crate::text::system_fonts::sfnt::{self, Table};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
     /// Face `index` of the font file at `path`.
-    #[cfg_attr(target_vendor = "apple", expect(dead_code, reason = "CoreText's fonts come as tables"))]
+    #[cfg_attr(all(target_vendor = "apple", not(test)), expect(dead_code, reason = "CoreText's fonts come as tables"))]
     File { path: PathBuf, index: u32 },
     /// A font that CoreText holds.
     #[cfg(target_vendor = "apple")]
@@ -59,7 +59,7 @@ impl Source {
 
     /// The font's family name, from its `name` table.
     #[cfg_attr(
-        not(any(target_os = "android", target_env = "ohos")),
+        not(any(target_os = "android", target_env = "ohos", all(test, not(target_vendor = "apple")))),
         expect(dead_code, reason = "the other matchers name the family")
     )]
     pub(crate) fn family_name(&self) -> Option<String> {
@@ -76,11 +76,17 @@ pub(crate) fn family_name(tables: &[Table]) -> Option<String> {
 
 /// Identifying names read from a font face's `name` table, used to match a
 /// descriptor to its face inside a font collection.
+///
+/// Both the legacy family/subfamily pair (name IDs 1 and 2, which
+/// `OpenHarmony`'s descriptor parser populates) and the typographic pair (name
+/// IDs 16 and 17) are retained.
 #[cfg(any(target_env = "ohos", test))]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct FaceNames {
     pub(crate) postscript: Option<String>,
     pub(crate) full: Option<String>,
+    pub(crate) legacy_family: Option<String>,
+    pub(crate) legacy_subfamily: Option<String>,
     pub(crate) family: Option<String>,
     pub(crate) subfamily: Option<String>,
 }
@@ -94,9 +100,10 @@ pub(crate) fn face_names(tables: &[Table]) -> FaceNames {
     FaceNames {
         postscript: name_string(&name, NameId::POSTSCRIPT_NAME),
         full: name_string(&name, NameId::FULL_NAME),
-        family: name_string(&name, NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| name_string(&name, NameId::FAMILY_NAME)),
-        subfamily: name_string(&name, NameId::TYPOGRAPHIC_SUBFAMILY_NAME)
-            .or_else(|| name_string(&name, NameId::SUBFAMILY_NAME)),
+        legacy_family: name_string(&name, NameId::FAMILY_NAME),
+        legacy_subfamily: name_string(&name, NameId::SUBFAMILY_NAME),
+        family: name_string(&name, NameId::TYPOGRAPHIC_FAMILY_NAME),
+        subfamily: name_string(&name, NameId::TYPOGRAPHIC_SUBFAMILY_NAME),
     }
 }
 
@@ -272,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn face_names_prefer_typographic_family_and_subfamily() {
+    fn face_names_keep_legacy_and_typographic_pairs() {
         let table = name(&[
             (1, "Noto Sans CJK JP Bold"),
             (2, "Regular"),
@@ -286,6 +293,8 @@ mod tests {
             FaceNames {
                 postscript: Some("NotoSansCJKjp-Bold".to_owned()),
                 full: Some("Noto Sans CJK JP Bold".to_owned()),
+                legacy_family: Some("Noto Sans CJK JP Bold".to_owned()),
+                legacy_subfamily: Some("Regular".to_owned()),
                 family: Some("Noto Sans CJK JP".to_owned()),
                 subfamily: Some("Bold".to_owned()),
             }
