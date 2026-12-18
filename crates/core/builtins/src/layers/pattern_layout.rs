@@ -332,8 +332,9 @@ impl PatternLayoutSpec for LineLayoutSpec {
         tessellator: &mut Tessellator,
     ) {
         bucket.add_geometry(geometry, feature, cx.canonical(), cx.world(), tessellator);
-        let length = bucket.vertices.len();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        if let Some(length) = bucket.finish_feature() {
+            cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        }
     }
     fn finish(bucket: LineBucket) -> Option<LineBucket> {
         bucket.has_data().then_some(bucket)

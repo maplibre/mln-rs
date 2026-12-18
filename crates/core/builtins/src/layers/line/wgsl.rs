@@ -117,30 +117,30 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack attributes using helper functions
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 #ifdef HAS_UNIFORM_u_floorwidth
     let floorwidth = props.floorwidth;
 #else
-    let floorwidth = unpack_mix_float(in.floorwidth, drawable.floorwidth_t);
+    let floorwidth = row_number(in.feature, drawable.row_layout, 24u, drawable.floorwidth_t);
     out.v_floorwidth = floorwidth;
 #endif
 
@@ -158,15 +158,16 @@ fn main(in: VertexInput) -> VertexOutput {
     // Calculate texture coordinates
     var patternscale_a = drawable.patternscale_a;
     var patternscale_b = drawable.patternscale_b;
-    var tex_y_a = drawable.tex_y_a;
+    var tex_y_a = drawable.tex_y_a_or_atlas_height;
     var tex_y_b = drawable.tex_y_b;
 #ifndef HAS_UNIFORM_u_dasharray
-    // The dash attribute: the pattern's middle row, row span and length.
-    patternscale_a = vec2<f32>(drawable.patternscale_a.x / in.dasharray.z, -in.dasharray.y / 2.0 / drawable.atlas_height);
-    patternscale_b = vec2<f32>(drawable.patternscale_b.x / in.dasharray.z, patternscale_a.y);
-    tex_y_a = (in.dasharray.x + 0.5) / drawable.atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    let dash = row_quad(in.feature * (drawable.row_layout & 15u));
+    patternscale_a = vec2<f32>(drawable.patternscale_a.x / dash.z, -dash.y / 2.0 / drawable.tex_y_a_or_atlas_height);
+    patternscale_b = vec2<f32>(drawable.patternscale_b.x / dash.z, patternscale_a.y);
+    tex_y_a = (dash.x + 0.5) / drawable.tex_y_a_or_atlas_height;
     tex_y_b = tex_y_a;
-    out.v_dash_width = in.dasharray.z;
+    out.v_dash_width = dash.z;
 #endif
     let tex_a = vec2<f32>(
         v_linesofar * patternscale_a.x / floorwidth,
@@ -323,25 +324,25 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack attributes using helper functions
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
     let halfwidth = width / 2.0;
@@ -477,33 +478,33 @@ fn main(in: VertexInput) -> VertexOutput {
     let v_normal = vec2<f32>(normal.x, normal.y * 2.0 - 1.0);
 
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth * 0.5;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) * 0.5;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) * 0.5;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
     // The floor width comes from the width's attribute.
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
-    out.v_floorwidth = unpack_mix_float(in.width, drawable.floorwidth_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
+    out.v_floorwidth = row_number(in.feature, drawable.row_layout, 20u, drawable.floorwidth_t);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_from
-    out.v_pattern_from = vec4<f32>(in.pattern_from);
+    out.v_pattern_from = row_block(in.feature, drawable.row_layout, 28u);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_to
-    out.v_pattern_to = vec4<f32>(in.pattern_to);
+    out.v_pattern_to = row_block(in.feature, drawable.row_layout, 28u);
 #endif
 
     let halfwidth = width * 0.5;
@@ -731,33 +732,33 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack attributes using helper functions
 #ifndef HAS_UNIFORM_u_color
-    out.v_color = unpack_mix_color(in.color, drawable.color_t);
+    out.v_color = row_color(in.feature, drawable.row_layout, 28u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 #ifdef HAS_UNIFORM_u_floorwidth
     let floorwidth = props.floorwidth;
 #else
-    let floorwidth = unpack_mix_float(in.floorwidth, drawable.floorwidth_t);
+    let floorwidth = row_number(in.feature, drawable.row_layout, 24u, drawable.floorwidth_t);
     out.v_floorwidth = floorwidth;
 #endif
 
@@ -775,15 +776,16 @@ fn main(in: VertexInput) -> VertexOutput {
     // Calculate texture coordinates
     var patternscale_a = drawable.patternscale_a;
     var patternscale_b = drawable.patternscale_b;
-    var tex_y_a = drawable.tex_y_a;
+    var tex_y_a = drawable.tex_y_a_or_atlas_height;
     var tex_y_b = drawable.tex_y_b;
 #ifndef HAS_UNIFORM_u_dasharray
-    // The dash attribute: the pattern's middle row, row span and length.
-    patternscale_a = vec2<f32>(drawable.patternscale_a.x / in.dasharray.z, -in.dasharray.y / 2.0 / drawable.atlas_height);
-    patternscale_b = vec2<f32>(drawable.patternscale_b.x / in.dasharray.z, patternscale_a.y);
-    tex_y_a = (in.dasharray.x + 0.5) / drawable.atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    let dash = row_quad(in.feature * (drawable.row_layout & 15u));
+    patternscale_a = vec2<f32>(drawable.patternscale_a.x / dash.z, -dash.y / 2.0 / drawable.tex_y_a_or_atlas_height);
+    patternscale_b = vec2<f32>(drawable.patternscale_b.x / dash.z, patternscale_a.y);
+    tex_y_a = (dash.x + 0.5) / drawable.tex_y_a_or_atlas_height;
     tex_y_b = tex_y_a;
-    out.v_dash_width = in.dasharray.z;
+    out.v_dash_width = dash.z;
 #endif
     let tex_a = vec2<f32>(
         v_linesofar * patternscale_a.x / floorwidth,
@@ -940,29 +942,29 @@ fn main(in: VertexInput) -> VertexOutput {
     normal.y = normal.y * 2.0 - 1.0;
 
 #ifndef HAS_UNIFORM_u_color
-    out.v_color = unpack_mix_color(in.color, drawable.color_t);
+    out.v_color = row_color(in.feature, drawable.row_layout, 28u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
     let halfwidth = width * 0.5;

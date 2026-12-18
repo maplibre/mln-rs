@@ -2,10 +2,12 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::rows::{FeatureRowVertex, FeatureRows};
 use mln_engine::draw::{
     Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures, Uniforms,
-    VertexBinding, refresh_paint_attributes,
+    VertexBinding,
 };
+use mln_engine::layer::binders::PaintBinders;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
@@ -13,9 +15,9 @@ use mln_engine::layer::{
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, Variants};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
@@ -46,6 +48,8 @@ use crate::layers::shader_tile_clip;
 use crate::log_target;
 
 /// The slots of the programs' textures that the draws bind.
+const ROW_TEXTURE: TextureSlot = programs::LINE.texture_slot("feature_rows");
+const ROW_BUFFER: VerticesBinding = programs::LINE_BUFFER.vertices_binding("featureRows");
 const DASH_SLOT: TextureSlot = programs::LINE_GRADIENT_SDF.texture_slot("image_dash");
 const IMAGE_SLOT: TextureSlot = programs::LINE_PATTERN.texture_slot("image");
 
@@ -66,6 +70,8 @@ enum LineType {
 pub(crate) struct LineTile {
     /// The lines' mesh.
     mesh: Mesh,
+    rows: Option<FeatureRows>,
+    row_layout: u32,
     /// Gives the mesh of a pattern the texture of the tile's icon atlas
     /// before each frame draws it.
     atlases: Option<AtlasBinding>,
@@ -107,9 +113,8 @@ impl LineBlocks {
 struct SdfPatterns {
     patternscale_a: [f32; 2],
     patternscale_b: [f32; 2],
-    tex_y_a: f32,
+    tex_y_a_or_atlas_height: f32,
     tex_y_b: f32,
-    atlas_height: f32,
     sdfgamma: f32,
 }
 
@@ -328,8 +333,14 @@ impl Layer for RenderLineLayer {
         let has_dasharray =
             !has_pattern && (!paint.line_dasharray.is_constant() || !paint.line_dasharray.faded().from.is_empty());
         let has_gradient = !transitioning.line_gradient.value().is_undefined();
-        let (_, program) = line_program(has_dasharray, has_pattern, has_gradient);
-        let key = line_key(&mut cx.res, program, LineBinders::uniforms(paint), cx.projection);
+        let (_, program) = line_program(has_dasharray, has_pattern, has_gradient, cx.res.caps().binds_vertex_buffers);
+        let key = line_key(
+            &mut cx.res,
+            program,
+            LineBinders::uniforms(paint),
+            LineBinders::source_rows_for(paint),
+            cx.projection,
+        );
         cx.add(key);
         if !shader_tile_clip(cx.res.caps(), cx.projection) {
             cx.add_clip_masks();
@@ -386,16 +397,18 @@ impl Layer for RenderLineLayer {
             let Some(binders) = bucket.paint_property_binders.get(&cx.base.style.base().id) else {
                 continue;
             };
-            let evaluated = &render_data.layer.paint;
 
             let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
                 continue;
             };
             let res = &mut cx.res;
             cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
-            refresh_paint_attributes(&cached.mesh, res, changes, |res| {
-                binders.bind_paint(res, render_data.geometry(), evaluated).vertices
-            });
+            if changes.paint
+                && binders.depends_on_feature_state()
+                && let Some(rows) = &cached.rows
+            {
+                rows.update(res, &binders.interleaved_vertex_buffer);
+            }
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
             if let Some((blocks, projection)) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
                 // The draws draw in the order their meshes were made.
@@ -502,17 +515,22 @@ impl Layer for RenderLineLayer {
 
 /// The line type and program of a layer's lines, dashed with
 /// `has_dasharray`, with `has_pattern` and with `has_gradient`.
-fn line_program(has_dasharray: bool, has_pattern: bool, has_gradient: bool) -> (LineType, &'static Program) {
+fn line_program(
+    has_dasharray: bool,
+    has_pattern: bool,
+    has_gradient: bool,
+    buffer: bool,
+) -> (LineType, &'static Program) {
     if has_dasharray && has_gradient {
-        (LineType::GradientSdf, &programs::LINE_GRADIENT_SDF)
+        (LineType::GradientSdf, if buffer { &programs::LINE_GRADIENT_SDF_BUFFER } else { &programs::LINE_GRADIENT_SDF })
     } else if has_dasharray {
-        (LineType::Sdf, &programs::LINE_SDF)
+        (LineType::Sdf, if buffer { &programs::LINE_SDF_BUFFER } else { &programs::LINE_SDF })
     } else if has_pattern {
-        (LineType::Pattern, &programs::LINE_PATTERN)
+        (LineType::Pattern, if buffer { &programs::LINE_PATTERN_BUFFER } else { &programs::LINE_PATTERN })
     } else if has_gradient {
-        (LineType::Gradient, &programs::LINE_GRADIENT)
+        (LineType::Gradient, if buffer { &programs::LINE_GRADIENT_BUFFER } else { &programs::LINE_GRADIENT })
     } else {
-        (LineType::Simple, &programs::LINE)
+        (LineType::Simple, if buffer { &programs::LINE_BUFFER } else { &programs::LINE })
     }
 }
 
@@ -522,9 +540,13 @@ fn line_key(
     res: &mut Resources<'_>,
     program: &'static Program,
     uniforms: Uniforms,
+    source_only: bool,
     projection: ProjectionVariant,
 ) -> ShaderKey {
-    let key = res.shader_key(program, uniforms, projection);
+    let mut key = res.shader_key(program, uniforms, projection);
+    if source_only && key.includes(Variants::PerVertex) {
+        key = key.with_define(programs::SOURCE_ROWS);
+    }
     if shader_tile_clip(res.caps(), projection) { key.with_define(programs::TILE_CLIP) } else { key }
 }
 
@@ -548,7 +570,7 @@ impl RenderLineLayer {
     ) -> Option<LineTile> {
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
-        let paint = binders.bind_paint(res, geometry, evaluated);
+        let paint = binders.paint(evaluated, None);
 
         // A pattern disables the dash array.
         let has_pattern = !cx.values.transitioning.line_pattern.is_undefined();
@@ -562,7 +584,8 @@ impl RenderLineLayer {
             None
         };
         let has_gradient = !cx.values.transitioning.line_gradient.value().is_undefined();
-        let (line_type, program) = line_program(has_dasharray, has_pattern, has_gradient);
+        let (line_type, program) =
+            line_program(has_dasharray, has_pattern, has_gradient, res.caps().binds_vertex_buffers);
 
         let mut textures = Textures::default();
         let mut atlases = None;
@@ -579,9 +602,8 @@ impl RenderLineLayer {
             LineType::Gradient => textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?),
             LineType::Simple => {}
         }
-        let shader = line_key(res, program, paint.uniforms, cx.base.projection_variant);
+        let shader = line_key(res, program, paint.uniforms, binders.source_rows(), cx.base.projection_variant);
         if let Some(atlases) = &atlases {
-            // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);
         }
 
@@ -590,11 +612,21 @@ impl RenderLineLayer {
         // whose progress it moved.
         let progress = if gradient { Some(bucket_vertices(geometry, &bucket.progress)?) } else { None };
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-        let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
+        let mut vertices: Vec<_> = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
             .into_iter()
             .chain(progress.as_ref().map(VertexBinding::of::<LineProgressVertex>))
-            .chain(paint.vertices)
             .collect();
+        let rows = if shader.includes(Variants::PerVertex) {
+            vertices.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
+            Some(FeatureRows::upload(
+                res,
+                geometry,
+                &binders.interleaved_vertex_buffer,
+                binders.depends_on_feature_state(),
+            )?)
+        } else {
+            None
+        };
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
         let color_mode =
             if passes == Passes::only(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
@@ -611,7 +643,19 @@ impl RenderLineLayer {
             textures,
         });
         let color_ramp_version = gradient.then_some(self.color_ramp_version);
-        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp_version })
+        if let Some(rows) = &rows {
+            rows.bind(res, &mesh, ROW_BUFFER, ROW_TEXTURE);
+        }
+        Some(LineTile {
+            mesh,
+            rows,
+            row_layout: binders.row_layout(has_pattern),
+            atlases,
+            line_type,
+            passes,
+            dash_cap: dash_pattern_cap(bucket),
+            color_ramp_version,
+        })
     }
 
     /// The texture of the color ramp of `values` for the clipped lines of
@@ -702,7 +746,7 @@ impl RenderLineLayer {
                 gapwidth_t: binders.line_gap_width.interpolation_factor(zoom),
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
-                pad1: 0.0,
+                row_layout: cached.row_layout,
             }),
             LineType::Gradient => LineBlocks::Gradient(LineGradientDrawableUBO {
                 matrix,
@@ -713,7 +757,7 @@ impl RenderLineLayer {
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
                 ramp_height,
-                pad1: 0.0,
+                row_layout: cached.row_layout,
             }),
             LineType::Pattern => {
                 let texture_size =
@@ -729,7 +773,7 @@ impl RenderLineLayer {
                     pattern_from_t: binders.line_pattern.interpolation_factor(zoom).0,
                     pattern_to_t: binders.line_pattern.interpolation_factor(zoom).1,
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
-                    pad1: 0.0,
+                    row_layout: cached.row_layout,
                     pad2: 0.0,
                     pad3: 0.0,
                 };
@@ -764,9 +808,8 @@ impl RenderLineLayer {
                     SdfPatterns {
                         patternscale_a: [tile_ratio(crossfade.from_scale), 0.0],
                         patternscale_b: [tile_ratio(crossfade.to_scale), 0.0],
-                        tex_y_a: 0.0,
                         tex_y_b: 0.0,
-                        atlas_height: atlas_size.height as f32,
+                        tex_y_a_or_atlas_height: atlas_size.height as f32,
                         sdfgamma: atlas_size.width as f32 / (min_scale * 256.0 * frame.pixel_ratio) / 2.0,
                     }
                 } else {
@@ -782,9 +825,8 @@ impl RenderLineLayer {
                     SdfPatterns {
                         patternscale_a: [tile_ratio(width_a), -pos_a.height / 2.0],
                         patternscale_b: [tile_ratio(width_b), -pos_b.height / 2.0],
-                        tex_y_a: pos_a.y,
+                        tex_y_a_or_atlas_height: pos_a.y,
                         tex_y_b: pos_b.y,
-                        atlas_height: 0.0,
                         sdfgamma: dash_pattern.size().width as f32 / (min_width * 256.0 * frame.pixel_ratio) / 2.0,
                     }
                 };
@@ -793,7 +835,7 @@ impl RenderLineLayer {
                     matrix,
                     patternscale_a: sdf.patternscale_a,
                     patternscale_b: sdf.patternscale_b,
-                    tex_y_a: sdf.tex_y_a,
+                    tex_y_a_or_atlas_height: sdf.tex_y_a_or_atlas_height,
                     tex_y_b: sdf.tex_y_b,
                     ratio,
                     color_t: binders.line_color.interpolation_factor(zoom),
@@ -803,7 +845,7 @@ impl RenderLineLayer {
                     offset_t: binders.line_offset.interpolation_factor(zoom),
                     width_t: binders.line_width.interpolation_factor(zoom),
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
-                    atlas_height: sdf.atlas_height,
+                    row_layout: cached.row_layout,
                     ramp_height,
                 };
                 let tile_props = LineSDFTilePropsUBO { sdfgamma: sdf.sdfgamma, mix: crossfade.t, pad1: 0.0, pad2: 0.0 };
