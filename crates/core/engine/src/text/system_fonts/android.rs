@@ -18,14 +18,13 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use jni::errors::Error as JniError;
 use jni::objects::{JObject, JString, JValue};
 use jni::{Env, EnvUnowned, Outcome, jni_sig, jni_str};
 use libloading::Library;
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 
 use crate::text::system_fonts::source::Source;
 use crate::text::system_fonts::{Finder, Query};

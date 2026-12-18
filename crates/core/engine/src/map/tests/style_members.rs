@@ -11,7 +11,7 @@ use mln_style::expression::functions::{RegisterError, register_builtin_functions
 use mln_style::layer::{Layer as StyleLayer, LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 use mln_style::member::Member;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, UpdateCx};
 use crate::map::{Map, MapMode, MapOptions};

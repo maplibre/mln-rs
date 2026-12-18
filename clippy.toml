@@ -38,8 +38,8 @@ doc-valid-idents = [
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "use mln_style::hash::HashMap, or mln_gfx::util_hash::HashMap in gfx and the backends" },
   { path = "std::collections::HashSet", reason = "use mln_style::hash::HashSet, or mln_gfx::util_hash::HashSet in gfx and the backends" },
-  { path = "std::sync::Condvar", reason = "use parking_lot::Condvar" },
-  { path = "std::sync::Mutex", reason = "use parking_lot::Mutex, which doesn't poison" },
-  { path = "std::sync::RwLock", reason = "use parking_lot::RwLock, which doesn't poison" },
-  { path = "std::cell::RefCell", reason = "give state one owner instead of borrowing it from a RefCell; use Cell or parking_lot::Mutex for shared interior mutability" },
+  { path = "std::sync::Condvar", reason = "use mln_style::sync::Condvar (or parking_lot::Condvar in crates that don't depend on mln_style)" },
+  { path = "std::sync::Mutex", reason = "use mln_style::sync::Mutex (or parking_lot::Mutex in crates that don't depend on mln_style), which doesn't poison" },
+  { path = "std::sync::RwLock", reason = "use mln_style::sync::RwLock (or parking_lot::RwLock in crates that don't depend on mln_style), which doesn't poison" },
+  { path = "std::cell::RefCell", reason = "give state one owner instead of borrowing it from a RefCell; use Cell or mln_style::sync::Mutex for shared interior mutability" },
 ]

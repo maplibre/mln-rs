@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::exec::event_queue::Waker;
 use crate::render::update_parameters::{StillImageId, UpdateParameters};

@@ -3,14 +3,15 @@
 
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use parking_lot::Mutex;
 use tracing::Level;
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{Layer, Registry};
+
+use crate::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LogMessage {

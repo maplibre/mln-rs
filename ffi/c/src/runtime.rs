@@ -9,7 +9,7 @@ use ::mln_runtime::{
 };
 use mln_engine::storage::network_status::Status;
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::callback::Registration;
 use crate::completion::{self, Generations, PendingCompletion};

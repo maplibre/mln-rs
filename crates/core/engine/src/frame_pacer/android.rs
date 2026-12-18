@@ -26,12 +26,12 @@ pub(crate) mod choreographer {
     use core::cell::Cell;
     use core::ffi::{c_int, c_long, c_void};
     use std::collections::BTreeMap;
-    use std::sync::{Arc, OnceLock, mpsc};
+    use std::sync::{Arc, mpsc};
     use std::thread::{self, ThreadId};
     use std::time::Duration;
 
     use mln_style::error::Error;
-    use parking_lot::{Condvar, Mutex};
+    use mln_style::sync::{Condvar, Mutex, OnceLock};
 
     use crate::frame_pacer::{Limit, VsyncSource, Vsyncs, catch_callback};
 

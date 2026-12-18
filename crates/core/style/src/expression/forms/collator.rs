@@ -1,5 +1,3 @@
-use std::sync::OnceLock;
-
 use crate::conversion::Convertible;
 use crate::expression::locale::collator::Collator;
 use crate::expression::parse::{ParseResult, ParsingContext};
@@ -7,6 +5,7 @@ use crate::expression::type_::Type;
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
 use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::sync::OnceLock;
 
 /// `["collator", options]`. Collators count as feature-dependent, so the
 /// parser never folds one into a literal; one whose options are literals is
@@ -23,9 +22,8 @@ pub(crate) struct CollatorExpression {
 }
 
 mod constant_cache {
-    use std::sync::OnceLock;
-
     use crate::expression::EvaluationResult;
+    use crate::sync::OnceLock;
 
     #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
     pub(super) fn write(cache: &Option<OnceLock<EvaluationResult>>, w: &mut mln_wire::Writer<'_>) {

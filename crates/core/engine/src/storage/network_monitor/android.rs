@@ -17,14 +17,14 @@ use std::ffi::c_void;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use jni::errors::Error as JniError;
 use jni::objects::{Global, JClass, JObject, JString, JValue};
 use jni::sys::{JNIEnv, jobject};
 use jni::{Env, EnvUnowned, NativeMethod, jni_sig, jni_str};
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 
 use crate::exec::panic;
 use crate::log_target;

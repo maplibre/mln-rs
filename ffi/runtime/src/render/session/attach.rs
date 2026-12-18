@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use mln_engine::camera::LogicalExtent;
 use mln_engine::target::RingState;
 use mln_style::error::Error;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::RenderSessionState;
 use super::shared::{SessionId, SessionShared, SessionState};
@@ -34,7 +34,7 @@ pub(crate) fn attach(
     let (plan, lease) = plan.map_surface(SentSurface::new).lease_devices();
     let driver_armed = Arc::new(AtomicBool::new(true));
     let scale_factor = map.scale_factor();
-    let thread = std::sync::OnceLock::new();
+    let thread = mln_style::sync::OnceLock::new();
     if options.driver == Driver::CoreWorker {
         let _ = thread.set(map.runtime_thread());
     }

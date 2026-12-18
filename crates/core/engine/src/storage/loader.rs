@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::exec::pool::Pool;
 use crate::storage::asset_file_source::AssetFileSource;

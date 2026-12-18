@@ -26,7 +26,7 @@ fn style_response() -> Response {
 #[test]
 fn a_provider_serves_a_scheme_the_library_cant_load() {
     let runtime = runtime();
-    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let seen = Arc::new(mln_style::sync::Mutex::new(Vec::new()));
     let record = Arc::clone(&seen);
     wait(|r| {
         runtime.set_resource_provider(
@@ -60,7 +60,7 @@ fn a_provider_answers_later_from_another_thread() {
 /// does.
 struct Lingering {
     requests: std::sync::mpsc::Sender<ResourceRequest>,
-    gate: parking_lot::Mutex<std::sync::mpsc::Receiver<()>>,
+    gate: mln_style::sync::Mutex<std::sync::mpsc::Receiver<()>>,
     dropped: Arc<AtomicBool>,
 }
 
@@ -83,7 +83,7 @@ fn a_replacement_completes_after_the_call_to_the_provider_it_replaces() {
     let (requests, received) = channel();
     let (open, gate) = channel();
     let dropped = Arc::new(AtomicBool::new(false));
-    let provider = Lingering { requests, gate: parking_lot::Mutex::new(gate), dropped: Arc::clone(&dropped) };
+    let provider = Lingering { requests, gate: mln_style::sync::Mutex::new(gate), dropped: Arc::clone(&dropped) };
     wait(|r| runtime.set_resource_provider(provider, r));
     let map = map(&runtime);
     let style = start(|r| map.set_style_url("custom://lingering", r));
@@ -381,7 +381,7 @@ fn a_runtime_without_maps_runs_cache_and_offline_calls_and_releases() {
 /// gate opens.
 struct Gate {
     entered: std::sync::mpsc::Sender<()>,
-    gate: parking_lot::Mutex<std::sync::mpsc::Receiver<()>>,
+    gate: mln_style::sync::Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl ResourceProvider for Gate {
@@ -409,7 +409,7 @@ fn an_offline_operation_sent_before_a_release_completes_first() {
     // provider is dropped there.
     let (open, gate) = channel::<()>();
     let (entered, parked) = channel::<()>();
-    wait(|r| runtime.set_resource_provider(Gate { entered, gate: parking_lot::Mutex::new(gate) }, r));
+    wait(|r| runtime.set_resource_provider(Gate { entered, gate: mln_style::sync::Mutex::new(gate) }, r));
     let cleared = start(|r| runtime.clear_resource_provider(r));
     parked.recv().unwrap();
     let (record, order) = channel();

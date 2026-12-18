@@ -2,9 +2,8 @@
 //! it logs.
 
 use std::fmt::{self, Write as _};
-use std::sync::OnceLock;
 
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, SubscriberExt as _};

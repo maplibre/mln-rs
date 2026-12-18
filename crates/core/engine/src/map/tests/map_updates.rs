@@ -11,7 +11,7 @@ use mln_style::size::Size;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::camera::CameraOptions;
 use crate::exec::queue::Queue;

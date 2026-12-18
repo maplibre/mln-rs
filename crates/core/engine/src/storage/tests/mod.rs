@@ -20,9 +20,9 @@ mod online_file_source;
 mod pmtiles_file_source;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Once, mpsc};
+use std::sync::{Arc, mpsc};
 
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, Once};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};

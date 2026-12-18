@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::network::{Answers, Network, Reply};
 use crate::storage::chrono::{Timestamp, now, rfc1123};

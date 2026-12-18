@@ -88,6 +88,7 @@ pub mod sprite;
 pub mod string;
 mod style;
 pub mod subdivision_granularity;
+pub mod sync;
 pub mod terrain;
 pub mod tile_id;
 pub mod tileset;

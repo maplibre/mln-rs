@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 
 use httpmock::MockServer;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::watch;
 use crate::storage::chrono::{Timestamp, now, rfc1123};

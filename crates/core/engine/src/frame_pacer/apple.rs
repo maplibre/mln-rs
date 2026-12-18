@@ -23,6 +23,7 @@ pub(crate) mod display_link {
     #[cfg(not(target_os = "macos"))]
     use block2::RcBlock;
     use mln_style::error::Error;
+    use mln_style::sync::Mutex;
     #[cfg(not(target_os = "macos"))]
     use objc2::rc::Weak as ObjcWeak;
     use objc2::rc::{Retained, autoreleasepool};
@@ -40,7 +41,6 @@ pub(crate) mod display_link {
         NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
     };
     use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAFrameRateRangeDefault};
-    use parking_lot::Mutex;
 
     use crate::exec::thread::{Priority, set_current_priority};
     use crate::frame_pacer::{Limit, VsyncSource, Vsyncs};
@@ -75,7 +75,7 @@ pub(crate) mod display_link {
 
     /// Notified when a display link in [`LINKS`] resumes.
     #[cfg(any(test, feature = "testing"))]
-    static RESUMED: parking_lot::Condvar = parking_lot::Condvar::new();
+    static RESUMED: mln_style::sync::Condvar = mln_style::sync::Condvar::new();
 
     /// The pacers' display links, by the thread that made each pacer, which
     /// is a test's.

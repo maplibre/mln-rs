@@ -12,7 +12,7 @@ use mln_engine::map::MapMode;
 use mln_runtime::{AttachOptions, BackendType, Map, MapOptions, RenderTarget, Runtime};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::support::lends::{self, LendingHost, PrerenderParameters, RenderParameters, runtime};
 use crate::support::{device_of, map_with, pixel, wait};
@@ -362,11 +362,10 @@ mod vulkan {
 #[cfg(all(has_gl_device, unix))]
 #[expect(unsafe_code, reason = "the host draws through glow")]
 mod gl {
-    use std::sync::OnceLock;
-
     use glow::HasContext as _;
     use khronos_egl as egl;
     use mln_runtime::Map;
+    use mln_style::sync::OnceLock;
 
     use super::{
         Arc, BackendType, Calls, LendingHost, Mutex, Ordering, PrerenderParameters, RenderParameters, check, lends,

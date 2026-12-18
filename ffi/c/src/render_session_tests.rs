@@ -1,7 +1,7 @@
 use core::ffi::c_void;
 use std::sync::mpsc;
 
-use parking_lot::Condvar;
+use mln_style::sync::Condvar;
 
 use super::*;
 use crate::completion::tests::discard_warnings;
@@ -401,7 +401,7 @@ mod driver_tests {
     use core::ffi::c_void;
 
     use mln_style::size::Size;
-    use parking_lot::Condvar;
+    use mln_style::sync::Condvar;
 
     use super::super::*;
     use super::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};

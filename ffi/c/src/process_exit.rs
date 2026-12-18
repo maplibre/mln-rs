@@ -35,7 +35,7 @@ pub(crate) fn watch() {
         extern "C" fn mark_exiting() {
             EXITING.store(true, Ordering::Release);
         }
-        static WATCH: std::sync::Once = std::sync::Once::new();
+        static WATCH: mln_style::sync::Once = mln_style::sync::Once::new();
         // If the registration fails, callbacks keep running through exit.
         // SAFETY: registers a function that only stores to an atomic.
         WATCH.call_once(|| unsafe {

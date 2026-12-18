@@ -10,7 +10,7 @@ use mln_style::expression::{Dependency, EvaluationContext, EvaluationResult, Exp
 use mln_style::layer::{LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 use mln_style::property::stage::{PropertySet, Stage, Transitionable};
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::{TestRenderer, update_parameters};
 use crate::RegistryBuilder;

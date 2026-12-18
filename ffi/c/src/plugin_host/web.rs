@@ -8,7 +8,7 @@ mod inner {
 
     use js_sys::{Function, Object, Reflect, Uint8Array};
     use mln_plugin_abi::{ABI_VERSION, GuestOp, raw};
-    use parking_lot::Mutex;
+    use mln_style::sync::Mutex;
     use wasm_bindgen::JsCast as _;
     use wasm_bindgen::prelude::*;
 

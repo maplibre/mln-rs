@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::storage::response::Response;
 

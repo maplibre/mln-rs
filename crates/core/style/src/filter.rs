@@ -1,5 +1,5 @@
 use std::hash::Hasher;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::conversion::{Convertible, Error};
 use crate::expression::{
@@ -8,6 +8,7 @@ use crate::expression::{
 };
 use crate::feature::Value;
 use crate::property::function::{conversion_errors, get, literal, matchable, number, op};
+use crate::sync::OnceLock;
 use crate::wire::optional_expression;
 
 #[derive(Clone, Debug, Default, mln_wire::Wire)]

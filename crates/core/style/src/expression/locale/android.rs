@@ -19,17 +19,17 @@
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use jni::errors::Error as JniError;
 use jni::objects::{Global, JObject, JObjectArray, JString, JValue};
 use jni::strings::{JNIStr, JNIString};
 use jni::{Env, jni_sig, jni_str};
-use parking_lot::Mutex;
 
 use super::keywords::CollationKeywords;
 use super::{FractionDigits, Sensitivity, Style, Unit, default_locale_override};
 use crate::hash::HashSet;
+use crate::sync::{Mutex, OnceLock};
 
 /// The first API level with `android.icu.number.NumberFormatter`.
 const NUMBER_FORMATTER_LEVEL: i32 = 30;

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::{answer, fixture, temp_path};
 use crate::storage::asset_file_source::{AssetFileSource, android_asset_name};

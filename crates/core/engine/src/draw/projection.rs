@@ -9,8 +9,8 @@ use glam::{DMat4, DVec2, DVec3, Vec2};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
+use mln_style::sync::Mutex;
 use mln_style::types::TranslateAnchorType;
-use parking_lot::Mutex;
 
 pub use crate::camera::ProjectionData;
 use crate::camera::{ClipDepthRange, View};

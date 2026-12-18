@@ -76,7 +76,7 @@ fn run_job(job: CompileJob) {
 pub(crate) fn run_now(jobs: Vec<CompileJob>) {
     #[cfg(not(target_family = "wasm"))]
     if jobs.len() > 1 {
-        static HELPERS: std::sync::LazyLock<Pool> = std::sync::LazyLock::new(|| {
+        static HELPERS: mln_style::sync::LazyLock<Pool> = mln_style::sync::LazyLock::new(|| {
             let parallel = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
             // The render thread waits on these helpers before the frame's
             // passes, so they share its display priority.

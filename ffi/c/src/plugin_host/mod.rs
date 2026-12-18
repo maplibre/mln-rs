@@ -24,7 +24,7 @@ use core::mem::MaybeUninit;
 use core::ops::Deref;
 use std::any::Any;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, Weak};
 
 use mln_engine::MapMode;
 use mln_engine::camera::View;
@@ -47,10 +47,10 @@ use mln_style::error::ErrorKind;
 use mln_style::expression::functions::DynamicOverload;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::member::{ErasedMember, Place};
+use mln_style::sync::{LazyLock, Mutex};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
 use mln_style::types::TranslateAnchorType;
-use parking_lot::Mutex;
 
 use crate::callback::{Ownership, UserData};
 use crate::error::Error;

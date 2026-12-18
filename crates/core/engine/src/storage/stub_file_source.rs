@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 
 use mln_style::collections::VecMap;
 use mln_style::hash::HashMap;
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex};
 
 use crate::exec::queue::Queue;
 use crate::storage::file_source::FileSource;

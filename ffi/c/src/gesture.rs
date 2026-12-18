@@ -14,7 +14,7 @@ use mln_engine::gestures::{
     GestureEvent, GestureMetrics, GestureOptions, GestureRecognizer, Input, Modes, NextTick, PinchOptions,
     PointerFlags, PointerKind, TapDragOptions, TapZoomOptions,
 };
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::error::Error;

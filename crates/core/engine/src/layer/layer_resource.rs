@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_style::error::Error;
 use mln_style::layer::dynamic::UrlOrigin;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::layer::dynamic::DynamicLayerType;
 use crate::storage::constants::{ASSET_PROTOCOL, FILE_PROTOCOL, MBTILES_PROTOCOL, PMTILES_PROTOCOL};

@@ -132,7 +132,7 @@ fn background(shader: ShaderId, targets: TargetFormats) -> PipelineDesc<'static>
 /// The background shader's layout of its vertex buffer, which every
 /// pipeline of it here reads.
 fn background_layouts() -> &'static [VertexBufferLayout] {
-    static LAYOUTS: std::sync::OnceLock<[VertexBufferLayout; 1]> = std::sync::OnceLock::new();
+    static LAYOUTS: mln_style::sync::OnceLock<[VertexBufferLayout; 1]> = mln_style::sync::OnceLock::new();
     LAYOUTS.get_or_init(|| [position_layout(&BACKGROUND)])
 }
 

@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use mln_style::hash::{HashMap, RandomState};
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::text::glyph::{Glyph, GlyphID};
 

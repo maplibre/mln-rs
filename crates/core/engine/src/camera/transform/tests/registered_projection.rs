@@ -9,7 +9,7 @@ use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, MERCATOR, TileMatri
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::range::Range;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 use rstest::rstest;
 
 use super::super::Transform;

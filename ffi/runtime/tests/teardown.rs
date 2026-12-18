@@ -10,7 +10,7 @@ use httpmock::MockServer;
 use mln_engine::storage::resource_transform::Transformed;
 use mln_runtime::{AttachOptions, Map, Reply, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::support::{Count, EMPTY_STYLE, map, offscreen, start, wait};
 

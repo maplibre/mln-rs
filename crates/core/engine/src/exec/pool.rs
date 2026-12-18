@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::ThreadId;
 
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::exec::thread::{Joined, Priority};

@@ -15,8 +15,8 @@ use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::for_each_point;
+use mln_style::sync::Mutex;
 use mln_style::unitbezier::UnitBezier;
-use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::callback::{Claim, Ownership, Registration};

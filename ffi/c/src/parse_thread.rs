@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::sync::mpsc;
 
 #[cfg(not(target_family = "wasm"))]
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::error::Error;
 

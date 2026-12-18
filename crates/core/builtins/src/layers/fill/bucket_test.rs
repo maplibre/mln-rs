@@ -17,8 +17,8 @@ use mln_style::layers::fill_layer_properties::FillPaintProperties;
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
-use parking_lot::Mutex;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{Layer, Registry};
 

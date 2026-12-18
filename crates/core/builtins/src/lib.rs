@@ -8,10 +8,11 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_engine::{Registry, RegistryBuilder, register_builtin_projections};
 use mln_style::expression::functions::{RegisterError, register_builtin_functions};
+use mln_style::sync::LazyLock;
 
 #[cfg(feature = "bench")]
 #[doc(hidden)]

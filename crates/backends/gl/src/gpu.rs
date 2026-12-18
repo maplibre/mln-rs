@@ -5,7 +5,8 @@ mod helpers;
 
 use std::any::Any;
 use std::ops::{Deref, DerefMut, RangeInclusive};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use glow::HasContext;
 use mln_gfx::Size;
@@ -331,8 +332,10 @@ struct OpenPass {
 /// `GlGpu` logs it at its first pass or flush: the first time it draws or
 /// waits on the GPU.
 fn log_gpu_identifier(renderer: &str) {
-    static LOGGED: Once = Once::new();
-    LOGGED.call_once(|| tracing::info!(target: log_target::GENERAL, renderer, "GPU identified"));
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        tracing::info!(target: log_target::GENERAL, renderer, "GPU identified");
+    }
 }
 
 /// Driver-specific workarounds derived once from `GL_RENDERER` and

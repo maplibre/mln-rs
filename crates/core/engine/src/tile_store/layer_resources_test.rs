@@ -9,7 +9,7 @@ use mln_style::layer::dynamic::{
     DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse, UrlOrigin,
 };
 use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::{LayerResourceStore, LoadCx};
 use crate::exec::pool::Pool;

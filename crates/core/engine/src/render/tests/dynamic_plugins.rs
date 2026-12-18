@@ -14,8 +14,8 @@ use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature, 
 use mln_style::layer::dynamic::{DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType};
 use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
 use mln_style::size::Size;
+use mln_style::sync::Mutex;
 use mln_style::time::Instant;
-use parking_lot::Mutex;
 
 use super::{TestRenderer, still, update_parameters};
 use crate::RegistryBuilder;

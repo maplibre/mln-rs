@@ -1,8 +1,8 @@
 // Render sessions that a frame pacer demands frames of: a fake display that
 // the tests refresh, and the platform's display where it has a pacer.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android"))]
@@ -12,7 +12,7 @@ use mln_runtime::{
     AttachOptions, DemandMode, DemandOrigin, ErrorKind, FrameDemand, FrameDisposition, FrameResult, LogicalExtent, Map,
 };
 use mln_style::size::Size;
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex, OnceLock};
 
 use crate::support::{Count, Session, map, offscreen, runtime, solid_style, start, until, wait};
 

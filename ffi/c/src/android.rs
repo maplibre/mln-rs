@@ -134,7 +134,7 @@ mod window {
 mod tests {
     use core::ffi::{c_int, c_void};
 
-    use parking_lot::{Condvar, Mutex};
+    use mln_style::sync::{Condvar, Mutex};
 
     use crate::acquired_frame::{
         mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_acquire_frame, texture_of,

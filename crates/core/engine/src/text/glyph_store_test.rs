@@ -15,7 +15,7 @@ use mln_style::bitmap::AlphaImage;
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::i18n;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::{GlyphStore, GlyphWait, ResolvedGlyphs};
 use crate::exec::pool::{Pool, TaskGroup};

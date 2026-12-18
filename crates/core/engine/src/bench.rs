@@ -16,9 +16,9 @@ use mln_style::constants::EXTENT;
 use mln_style::error::Error;
 use mln_style::layer::{ErasedLayerStyle, LayerStyle};
 use mln_style::property::evaluation::PropertyEvaluationParameters;
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::VisibilityType;
-use parking_lot::Mutex;
 
 use crate::Registry;
 use crate::camera::View;
@@ -130,7 +130,7 @@ impl TileLayout {
                 font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
                 glyph_url: style.glyph_url().to_owned(),
                 world: style.world(),
-                layer_groups: std::sync::OnceLock::new(),
+                layer_groups: mln_style::sync::OnceLock::new(),
             }),
             available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
             params: LayoutParams {

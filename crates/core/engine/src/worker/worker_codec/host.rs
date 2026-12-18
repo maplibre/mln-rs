@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use super::envelope::{self, Encoded};
 use super::worker_side::WorkerCodec;

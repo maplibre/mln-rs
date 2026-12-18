@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::exec::queue::Queue;
 use crate::log_target;

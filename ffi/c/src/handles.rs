@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use mln_style::error::ErrorKind;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::error::Error;
 

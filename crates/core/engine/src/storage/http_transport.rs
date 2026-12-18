@@ -32,7 +32,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[cfg(not(any(target_family = "wasm", target_vendor = "apple")))]
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex};
 
 use crate::log_target;
 #[cfg(not(target_family = "wasm"))]

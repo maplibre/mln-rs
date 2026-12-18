@@ -4,10 +4,11 @@
 //! demands frames, and `mln_runtime::frame_pacer`'s each platform's source.
 
 use core::ffi::c_void;
-use std::sync::{OnceLock, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use ::mln_runtime::frame_pacer::{VsyncSource, Vsyncs};
+use mln_style::sync::OnceLock;
 
 use super::tests::{attach_options, demand, frame_wakes, offscreen_target, rendered_map, sized, wait_for_frame_wake};
 use super::*;

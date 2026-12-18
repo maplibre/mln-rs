@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::thread::JoinHandle;
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 /// The stack size of every thread mln-rs starts. Parsing and evaluating
 /// style JSON, filters and expressions recurses once per nesting level, so

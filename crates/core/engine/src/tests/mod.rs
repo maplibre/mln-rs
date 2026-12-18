@@ -27,8 +27,8 @@ pub(crate) use crate::draw::fake_gpu;
 /// specification's expression functions, the tests' layer types and source
 /// types, and the built-in projections.
 pub(crate) fn registry() -> std::sync::Arc<crate::Registry> {
-    static REGISTRY: std::sync::LazyLock<std::sync::Arc<crate::Registry>> =
-        std::sync::LazyLock::new(|| registry_builder().build());
+    static REGISTRY: mln_style::sync::LazyLock<std::sync::Arc<crate::Registry>> =
+        mln_style::sync::LazyLock::new(|| registry_builder().build());
     std::sync::Arc::clone(&REGISTRY)
 }
 
@@ -474,7 +474,7 @@ pub(crate) fn style(
         font_faces: None,
         glyph_url: "glyphs/{fontstack}/{range}.pbf".to_owned(),
         world: mln_style::crs::WorldMapping::default(),
-        layer_groups: std::sync::OnceLock::new(),
+        layer_groups: mln_style::sync::OnceLock::new(),
     })
 }
 

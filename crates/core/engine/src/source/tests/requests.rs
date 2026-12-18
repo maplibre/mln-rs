@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
+use mln_style::sync::Mutex;
 use mln_style::tileset::PartialTileset;
-use parking_lot::Mutex;
 use rstest::rstest;
 
 use super::{SourceTest, Tiled, requested_tiles, tiles_tileset};

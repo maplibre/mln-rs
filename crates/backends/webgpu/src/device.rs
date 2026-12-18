@@ -1,9 +1,10 @@
 //! Browser WebGPU device, limits, canvas format, and renderer backend.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mln_gfx::gpu::TextureFormat;
 use mln_gfx::{Error, renderer_backend};
+use mln_style::sync::OnceLock;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen_futures::JsFuture;
 

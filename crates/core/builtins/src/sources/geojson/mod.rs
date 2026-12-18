@@ -37,9 +37,9 @@ use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, features_to_world};
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
-use parking_lot::Mutex;
 
 /// The `tracing` targets of this module's events, which name the event that
 /// `mln_c` reports them under (`mln_c::logging`).

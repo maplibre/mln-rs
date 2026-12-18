@@ -1,7 +1,8 @@
 //! A font face that the map shapes text with and draws glyphs from.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use mln_style::sync::OnceLock;
 use skrifa::{Font, GlyphId, HintOptions, ScalerFont};
 
 use crate::text::glyph::{FontData, Glyph, GlyphID};

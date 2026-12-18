@@ -15,10 +15,10 @@ use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_style::source::convert_source;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::sync::Mutex;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, HostTransitionSettings, Layer, MapProjection, Source, Style, StyleLoadError, StyleRegistry};
-use parking_lot::Mutex;
 
 use crate::camera::constraints::AxisRegimes;
 use crate::camera::transform::{

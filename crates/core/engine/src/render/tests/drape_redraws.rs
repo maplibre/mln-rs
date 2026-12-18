@@ -14,10 +14,10 @@ use mln_style::feature::FeatureState;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::sources::GeoJSONOptions;
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
 use mln_style::{Edit, MapProjection, Style};
-use parking_lot::Mutex;
 
 use super::{TestRenderer, still, style_with_registry, update_parameters};
 use crate::camera::transform::Transform;

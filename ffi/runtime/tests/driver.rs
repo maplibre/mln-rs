@@ -4,8 +4,8 @@
 #![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
@@ -14,6 +14,7 @@ use mln_runtime::{
     Wake,
 };
 use mln_style::size::Size;
+use mln_style::sync::OnceLock;
 
 use crate::support::{
     Count, create_map, device_of, lends, map_with, runtime, solid_map, solid_style, start, until, wait,

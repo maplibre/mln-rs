@@ -9,7 +9,7 @@ use mln_style::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use mln_style::feature::{Identifier, Value};
 use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};

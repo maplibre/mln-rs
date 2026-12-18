@@ -411,8 +411,8 @@ mod vulkan {
     /// A host's lock on a queue that it shares with sessions.
     #[derive(Default)]
     struct HostQueueLock {
-        locked: parking_lot::Mutex<bool>,
-        unlocked: parking_lot::Condvar,
+        locked: mln_style::sync::Mutex<bool>,
+        unlocked: mln_style::sync::Condvar,
     }
 
     impl mln_vulkan::QueueLock for HostQueueLock {
@@ -1451,7 +1451,7 @@ fn no_frame_is_acquired_while_a_release_of_the_ring_is_on_its_way() {
     // The frame wake runs on the session's thread: blocking it holds the
     // release back.
     let (block, blocked) = mpsc::channel::<mpsc::Receiver<()>>();
-    let blocked = parking_lot::Mutex::new(blocked);
+    let blocked = mln_style::sync::Mutex::new(blocked);
     let (entered, held) = mpsc::channel();
     let frame_wake: mln_runtime::Wake = Arc::new(move || {
         let unblock = blocked.lock().try_recv();

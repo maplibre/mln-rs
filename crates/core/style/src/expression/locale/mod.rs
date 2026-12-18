@@ -32,7 +32,7 @@
 //!   unless the limits override them. With a unit, it takes the locale's
 //!   short pattern for the unit, as `Intl.NumberFormat` does by default.
 
-use std::sync::OnceLock;
+use crate::sync::OnceLock;
 
 #[cfg(target_os = "android")]
 mod android;

@@ -8,13 +8,14 @@ mod offline;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use mln_style::error::Error;
-pub use offline::Offline;
 #[cfg(target_family = "wasm")]
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
+use mln_style::sync::OnceLock;
+pub use offline::Offline;
 
 use crate::Registry;
 use crate::exec::pool::Pool;

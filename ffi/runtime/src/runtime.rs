@@ -2,8 +2,8 @@
 //! backed by a passive [`mln_engine::Context`].
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::thread::ThreadId;
 
 pub use mln_engine::ContextOptions as RuntimeOptions;
@@ -20,8 +20,8 @@ use mln_engine::target::RendererFactory;
 use mln_engine::text::local_fonts::LocalGlyphs;
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
+use mln_style::sync::{Mutex, OnceLock};
 use mln_style::time::Instant;
-use parking_lot::Mutex;
 
 use self::burst::{BurstCounter, BurstTicket};
 use crate::completion::{Reply, Resolver};

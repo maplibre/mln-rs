@@ -6,12 +6,13 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use jni::errors::Error as JniError;
 use jni::objects::{Global, JObject};
 use jni::{EnvUnowned, Outcome, jni_sig, jni_str};
 use mln_style::error::Error;
+use mln_style::sync::OnceLock;
 
 use crate::storage::local_file_request::read_range;
 use crate::storage::response::{Reason, ResourceError, Response};

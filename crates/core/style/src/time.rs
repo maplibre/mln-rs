@@ -4,9 +4,9 @@
 // re-exports std::time everywhere else. Every crate reads the clocks through
 // here.
 
-use std::sync::LazyLock;
-
 pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
+
+use crate::sync::LazyLock;
 
 /// Process-wide origin for signed-nanosecond timestamps shared between the
 /// host clock (`clock_now_ns` / `Map::time_point_ns`) and plugin frame clocks

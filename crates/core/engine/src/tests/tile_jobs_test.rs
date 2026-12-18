@@ -19,8 +19,8 @@ use mln_style::image::StyleImage;
 use mln_style::layer::SourceKind;
 use mln_style::size::Size;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
-use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::draw::dynamic_texture::DynamicTextureBinId;

@@ -107,14 +107,8 @@ mln_gfx.workspace = true
 mln_gl = { workspace = true, optional = true }
 mln_plugin.workspace = true
 mln_style.workspace = true
-mln_wire = { workspace = true, features = [
-  "geo-types",
-  "glam",
-  "js",
-  "parking_lot",
-] }
+mln_wire = { workspace = true, features = ["geo-types", "glam", "js"] }
 mlt-core = { workspace = true, optional = true }
-parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true
 png.workspace = true

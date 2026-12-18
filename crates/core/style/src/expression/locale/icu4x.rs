@@ -9,7 +9,6 @@
 //! every compound unit.
 
 use std::cmp::Ordering;
-use std::sync::OnceLock;
 
 use fixed_decimal::{Decimal, FloatPrecision, Sign};
 use icu_collator::options::{CaseLevel, CollatorOptions, Strength};
@@ -39,6 +38,7 @@ use icu_provider::prelude::*;
 use writeable::Writeable;
 
 use super::{FractionDigits, Sensitivity, Style, Unit, default_locale_override};
+use crate::sync::OnceLock;
 
 /// The POSIX locale category whose environment variable names the default
 /// locale of an expression.

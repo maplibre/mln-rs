@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mln_style::error::Error;
-use parking_lot::{Mutex, RwLock};
+use mln_style::sync::{Mutex, RwLock};
 
 use crate::storage::resource::Kind;
 use crate::storage::resource_transform::HttpHeaders;

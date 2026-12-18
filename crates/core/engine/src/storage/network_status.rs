@@ -2,12 +2,12 @@
 //! operating system's network reachability monitor.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mln_style::collections::VecMap;
+use mln_style::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use mln_style::time::Instant;
-use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::exec::{panic, thread};
 use crate::log_target;

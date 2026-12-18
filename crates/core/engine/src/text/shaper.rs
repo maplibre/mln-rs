@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 use smallvec::SmallVec;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 

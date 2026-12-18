@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use block2::DynBlock;
 use mln_style::hash::HashMap;
+use mln_style::sync::Mutex;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
@@ -34,7 +35,6 @@ use objc2_foundation::{
     NSURLSessionDataTask, NSURLSessionDelegate, NSURLSessionResponseDisposition, NSURLSessionTask,
     NSURLSessionTaskDelegate,
 };
-use parking_lot::Mutex;
 
 use crate::exec::panic;
 use crate::log_target;

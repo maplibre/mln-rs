@@ -10,7 +10,7 @@ use ::mln_runtime::{
     NativeTexture, SyncKind,
 };
 use mln_style::error::ErrorKind;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::error::Error;
 #[cfg(all(target_family = "wasm", feature = "gl"))]

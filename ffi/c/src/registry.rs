@@ -3,13 +3,13 @@
 //! modules.
 
 use std::any::Any;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_builtins::register_builtins;
 use mln_engine::{Registry, RegistryBuilder};
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::RegisterError;
-use parking_lot::Mutex;
+use mln_style::sync::{LazyLock, Mutex};
 
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_plugin_module, mln_registry, mln_registry_builder, mln_status};

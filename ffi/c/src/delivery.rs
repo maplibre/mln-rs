@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mln_style::error::ErrorKind;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::callback::Wake;
 use crate::error::Error;

@@ -56,7 +56,7 @@ lacks '^icu_' -p mln-rs-web --edges normal
 lacks '^tracing-subscriber ' -p mln-rs-web --edges normal
 for backend in webgpu gl; do
     cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$backend"
-    lacks '^(rusqlite|icu_) ' -p mln-rs-c --no-default-features --features "$backend" --edges normal
+    lacks '^(rusqlite|icu_|parking_lot|lock_api) ' -p mln-rs-c --no-default-features --features "$backend" --edges normal
     lacks '^cc ' -p mln-rs-c --no-default-features --features "$backend" --edges normal,build
 done
 lacks '^(mln-rs-gl|glow|mln-rs-wgpu|wgpu) ' -p mln-rs-c --no-default-features --features webgpu --edges normal

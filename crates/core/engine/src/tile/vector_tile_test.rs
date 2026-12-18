@@ -4,10 +4,11 @@
 // tiles.
 
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_style::feature::{GeometryTileFeature, Identifier};
 use mln_style::geometry::FeatureType;
+use mln_style::sync::LazyLock;
 use proptest::prelude::*;
 
 #[cfg(feature = "mlt")]

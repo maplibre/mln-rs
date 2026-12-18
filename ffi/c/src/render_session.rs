@@ -15,7 +15,7 @@ use ::mln_runtime::{
 };
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::callback::Wake;

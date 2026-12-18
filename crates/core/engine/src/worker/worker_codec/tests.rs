@@ -87,7 +87,7 @@ fn style_in(layers: &[Arc<dyn ErasedEvaluatedLayer>], world: WorldMapping) -> Ar
         font_faces: None,
         glyph_url: "glyphs/{fontstack}/{range}.pbf".to_owned(),
         world,
-        layer_groups: std::sync::OnceLock::new(),
+        layer_groups: mln_style::sync::OnceLock::new(),
     })
 }
 
@@ -724,7 +724,7 @@ fn a_missing_layer_type_fails_its_job() {
 /// id, which the map side reads before the body.
 #[test]
 fn an_undecodable_body_fails_its_job() {
-    let replies = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let replies = Arc::new(mln_style::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&replies);
     let host = TileWorkerHost::new(crate::tests::registry(), move |reply| sink.lock().push(reply));
     let mut request = Vec::new();
@@ -758,7 +758,7 @@ fn evicted_data_needs_sending_again() {
     let style = style(&layers(&[FILL]));
     let full_load = |load| DataInput::Full { key: key(load), data: Some(data.clone()) };
     for (budget, first_evicted) in [(0, true), (size * 3 / 2, true), (size * 2, false)] {
-        let replies = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let replies = Arc::new(mln_style::sync::Mutex::new(Vec::new()));
         let sink = Arc::clone(&replies);
         let registry = crate::tests::registry();
         let mut map = MapCodec::new(Arc::clone(&registry));

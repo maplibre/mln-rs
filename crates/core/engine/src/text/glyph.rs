@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mln_style::bitmap::AlphaImage;
 use mln_style::collections::VecMap;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::text::atlas::RectU16;
 use crate::text::font_stack::FontStack;

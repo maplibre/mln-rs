@@ -9,11 +9,11 @@
 //! view's window is on. A host with a source of its own gives it to
 //! [`FramePacer::with_source`].
 
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 
 #[cfg_attr(target_os = "android", expect(unsafe_code, reason = "the choreographer and its looper are the FFI here"))]
 mod android;

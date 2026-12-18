@@ -1,7 +1,7 @@
 //! The map's camera: commands, animations, gestures, momentum, and terrain rules.
 
 use std::f64::consts::PI;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use mln_style::crs::WorldMapping;
@@ -9,8 +9,8 @@ use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
+use mln_style::sync::{LazyLock, Mutex};
 use mln_style::time::Instant;
-use parking_lot::Mutex;
 
 use crate::camera::constraints::{AxisRegimes, BearingLatch, Regime};
 use crate::camera::view::Pose;

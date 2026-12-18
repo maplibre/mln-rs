@@ -8,7 +8,7 @@ use mln_engine::map::MapEvent;
 use mln_runtime::{
     ErrorKind, EventMask, EventSource, EventType, MapOptions, Reply, ResourceRequest, RuntimeEvent, RuntimeEventKind,
 };
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::support::{EMPTY_STYLE, EventLog, map, map_options, map_with, runtime, start, wait, wait_err};
 

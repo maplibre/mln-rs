@@ -14,9 +14,9 @@ use mln_style::feature::{
 };
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::{Reader, Wire, Writer, shared};
-use parking_lot::Mutex;
 
 use crate::tile::TileError;
 use crate::tile::tile_data::{TileData, TileLayer};

@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::exec::panic;
 use crate::log_target;

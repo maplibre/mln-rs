@@ -7,7 +7,7 @@ use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_runtime::{ErrorKind, LogicalExtent, MapOptions, Reply, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::support::{EMPTY_STYLE, TempDir, create_map, map, map_options, map_with, runtime, start, wait, wait_err};
 

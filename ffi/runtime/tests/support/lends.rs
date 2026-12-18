@@ -5,7 +5,7 @@
 //! host.
 
 use std::any::Any;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_engine::camera::FrameTransform;
 use mln_engine::draw::{AfterGpu, Draws, GpuEnd, LendAt, Lent};
@@ -13,6 +13,7 @@ use mln_engine::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, N
 use mln_engine::{Registry, RegistryBuilder};
 use mln_runtime::{Applied, Error, Map, Reply, RuntimeOptions};
 use mln_style::layer::{Layer as StyleLayer, LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
+use mln_style::sync::LazyLock;
 
 use super::TestRuntime;
 

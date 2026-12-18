@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use geo_index::rtree::sort::HilbertSort;
 use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
@@ -23,6 +23,7 @@ use mln_style::feature::{
 use mln_style::geo::WrapMode;
 use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
+use mln_style::sync::OnceLock;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak as SyncWeak};
 
 use mln_gfx::gpu::Gpu;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::log_target;
 
@@ -212,7 +212,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use parking_lot::Mutex;
+    use mln_style::sync::Mutex;
 
     use super::{AfterGpu, AfterGpuQueue, GpuEnd};
 

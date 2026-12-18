@@ -385,7 +385,8 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
     /// Where the resolved patterns are, or none.
     #[must_use]
     pub fn pattern_positions(&self) -> &'a ImagePositions {
-        static NONE: std::sync::LazyLock<ImagePositions> = std::sync::LazyLock::new(ImagePositions::default);
+        static NONE: mln_style::sync::LazyLock<ImagePositions> =
+            mln_style::sync::LazyLock::new(ImagePositions::default);
         self.resolved.map_or(&NONE, |resolved| &resolved.patterns)
     }
 

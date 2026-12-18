@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use block2::RcBlock;
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex};
 
 use crate::exec::panic;
 use crate::log_target;

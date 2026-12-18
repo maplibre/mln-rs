@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 use wasm_bindgen::prelude::*;
 
 use super::{frames, pump};

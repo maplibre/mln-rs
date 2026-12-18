@@ -524,7 +524,7 @@ impl Map {
 
         #[cfg(not(target_family = "wasm"))]
         {
-            use parking_lot::{Condvar, Mutex};
+            use mln_style::sync::{Condvar, Mutex};
 
             struct RestoreWaker<'a> {
                 map: &'a mut Map,

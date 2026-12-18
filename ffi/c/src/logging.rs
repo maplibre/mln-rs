@@ -21,9 +21,9 @@ use core::cell::Cell;
 use core::fmt;
 use core::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Once, mpsc};
+use std::sync::{Arc, mpsc};
 
-use parking_lot::{Mutex, RwLock};
+use mln_style::sync::{Mutex, Once, RwLock};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record as SpanRecord};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -482,7 +482,7 @@ pub(crate) mod tests {
     use core::ffi::c_void;
     use std::thread::ThreadId;
 
-    use parking_lot::{Condvar, MutexGuard};
+    use mln_style::sync::{Condvar, MutexGuard};
 
     use super::*;
     use crate::generated::types::{

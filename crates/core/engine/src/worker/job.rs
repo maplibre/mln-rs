@@ -10,8 +10,8 @@
 //! its image.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use mln_style::collections::VecSet;
@@ -19,12 +19,12 @@ use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
+use mln_style::sync::{Mutex, OnceLock};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
 use mln_style::time::Instant;
 use mln_wire::payload::{self, Payload, shared_bytes};
 use mln_wire::shared;
-use parking_lot::Mutex;
 
 use crate::Registry;
 use crate::exec::panic;

@@ -21,9 +21,9 @@ use mln_runtime::{
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
+use mln_style::sync::Mutex;
 use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
-use parking_lot::Mutex;
 
 use crate::support::lends::{self, LendingHost};
 use crate::support::{

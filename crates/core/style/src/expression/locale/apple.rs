@@ -21,7 +21,6 @@
 #![expect(unsafe_code, reason = "Foundation through objc2 is the FFI here")]
 
 use std::cmp::Ordering;
-use std::sync::OnceLock;
 
 use objc2::AnyThread;
 use objc2::rc::{Retained, autoreleasepool};
@@ -36,6 +35,7 @@ use objc2_foundation::{
 use super::keywords::CollationKeywords;
 use super::{FractionDigits, Sensitivity, Style, Unit, default_locale_override};
 use crate::hash::HashSet;
+use crate::sync::OnceLock;
 
 /// The language of an ICU locale identifier or a language tag.
 fn language_of(identifier: &str) -> &str {

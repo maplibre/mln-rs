@@ -127,7 +127,7 @@ impl Routes {
 /// A request that the host holds a handle to, until it answers or releases
 /// it.
 struct RequestObject {
-    request: parking_lot::Mutex<Option<ResourceRequest>>,
+    request: mln_style::sync::Mutex<Option<ResourceRequest>>,
     /// Whether the request took a cancel callback, which it takes once.
     cancel_registered: AtomicBool,
 }
@@ -275,7 +275,7 @@ impl ResourceProvider for HostProvider {
     fn request(&self, request: ResourceRequest) {
         let info = RequestInfo::new(request.resource());
         let object = Arc::new(RequestObject {
-            request: parking_lot::Mutex::new(Some(request)),
+            request: mln_style::sync::Mutex::new(Some(request)),
             cancel_registered: AtomicBool::new(false),
         });
         // A full table drops the request, which fails it.

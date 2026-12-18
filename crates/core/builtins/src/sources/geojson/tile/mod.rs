@@ -28,8 +28,8 @@ use geometry::{Bbox, Feature, X, Y};
 use mln_engine::tile::FeatureParts;
 use mln_engine::tile::cut::WHOLE_POLYGON_TILES;
 use mln_style::hash::HashMap;
+use mln_style::sync::{Mutex, RwLock};
 use output::Tile;
-use parking_lot::{Mutex, RwLock};
 
 use crate::sources::geojson::TileFeatures;
 

@@ -1,5 +1,3 @@
-use std::sync::Once;
-
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
     PaintPropertyBinderBase, PopulateContext,
@@ -19,6 +17,7 @@ use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::sync::Once;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
 

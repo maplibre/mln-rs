@@ -5,11 +5,12 @@
 
 use std::convert::Infallible;
 use std::marker::PhantomData;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, ValueRef};
 use mln_style::geometry::FeatureType;
 use mln_style::sources::tileset::PromoteId;
+use mln_style::sync::Once;
 
 use crate::log_target;
 use crate::tile::TileError;

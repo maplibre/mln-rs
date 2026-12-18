@@ -1,7 +1,7 @@
 //! Shared cross-thread map state, published snapshots, and handle lifecycle.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use mln_engine::UpdateReader;
 use mln_engine::camera::{Elevation, FrameClock, LogicalExtent, MapView, ViewConverter};
@@ -9,8 +9,8 @@ use mln_engine::exec::queue::PostEffect;
 use mln_engine::map::{MapMode, MapSnapshot};
 use mln_style::error::Error;
 use mln_style::size::Size;
+use mln_style::sync::{Mutex, OnceLock};
 use mln_style::time::Instant;
-use parking_lot::Mutex;
 
 use super::actor::{SessionLink, TargetSlot, apply_command, remove, run_command, sample_frame, unbind};
 use super::{Applied, MapId, MapOptions};

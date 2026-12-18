@@ -19,8 +19,8 @@ use mln_style::layer::{Layer, LayerStyle};
 use mln_style::layers::{Fill, Raster};
 use mln_style::size::Size;
 use mln_style::sources::{raster_source, vector_source};
+use mln_style::sync::Mutex;
 use mln_style::tileset::PartialTileset;
-use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode};

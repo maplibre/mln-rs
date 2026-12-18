@@ -49,7 +49,6 @@ mln_engine = { workspace = true, features = ["mlt"] }
 # The runtime that the C API's maps and render sessions run on.
 mln_runtime.workspace = true
 mln_style.workspace = true
-parking_lot.workspace = true
 # The windows that window targets name, as the runtime takes them.
 raw-window-handle.workspace = true
 serde_json.workspace = true

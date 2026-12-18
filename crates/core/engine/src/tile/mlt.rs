@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
@@ -18,6 +18,7 @@ use mln_style::feature::{
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
+use mln_style::sync::OnceLock;
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
 use crate::log_target;

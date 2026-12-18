@@ -11,7 +11,7 @@ use mln_runtime::{
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex};
 
 pub(crate) mod lends;
 

@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 use mln_style::size::Size;
+use mln_style::sync::Mutex;
 use mln_style::time::Instant;
 use mln_style::types::VisibilityType;
 use mln_style::{Edit, Layer as StyleLayer, Style};
-use parking_lot::Mutex;
 
 use super::{TestRenderer, update_parameters};
 use crate::RegistryBuilder;

@@ -28,7 +28,7 @@
 //! and a CoreText font's tables are copied into a file then, but for
 //! outlines in Apple's `hvgl` format, which CoreText draws.
 
-use std::sync::OnceLock;
+use mln_style::sync::OnceLock;
 
 use crate::text::glyph::FontFace;
 
@@ -115,7 +115,7 @@ pub(crate) struct Query<'a> {
 pub(crate) struct System {
     /// The platform's font matcher and the fonts found with it, if it has
     /// one. One lock, so that a lookup and what it finds stay together.
-    pub(crate) fonts: Option<parking_lot::Mutex<glyphs::Fonts>>,
+    pub(crate) fonts: Option<mln_style::sync::Mutex<glyphs::Fonts>>,
     /// The user's preferred languages, most preferred first.
     pub(crate) preferred: Vec<String>,
 }
@@ -125,7 +125,7 @@ pub(crate) struct System {
 pub(crate) fn system() -> &'static System {
     static SYSTEM: OnceLock<System> = OnceLock::new();
     SYSTEM.get_or_init(|| System {
-        fonts: Finder::new().map(|finder| parking_lot::Mutex::new(glyphs::Fonts::new(finder))),
+        fonts: Finder::new().map(|finder| mln_style::sync::Mutex::new(glyphs::Fonts::new(finder))),
         preferred: languages::preferred(),
     })
 }

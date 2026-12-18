@@ -9,7 +9,7 @@
 
 mod reproject;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use geojson::GeoJson;
 pub use reproject::features_to_world;
@@ -21,6 +21,7 @@ use crate::filter::Filter;
 use crate::layer::SourceKind;
 use crate::range::Range;
 use crate::source::{JsonObject, Source, SourceData, SourceTypeInfo, StyleSourceType};
+use crate::sync::OnceLock;
 use crate::{Edit, constants};
 
 /// A `clusterProperties` member: its map expression, then its reduce

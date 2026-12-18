@@ -26,15 +26,15 @@
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use jni::errors::Error as JniError;
 use jni::objects::{Global, JByteBuffer, JClass, JObject, JString, JValue, JValueOwned};
 use jni::sys::{JNIEnv, jobject};
 use jni::{Env, EnvUnowned, NativeMethod, jni_sig, jni_str};
-use parking_lot::{Condvar, Mutex};
+use mln_style::sync::{Condvar, Mutex, OnceLock};
 
 use crate::exec::panic;
 use crate::log_target;

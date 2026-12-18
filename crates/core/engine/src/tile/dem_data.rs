@@ -2,11 +2,12 @@
 // from the workers, so it is Send, and textures live on the render thread. A
 // backfill copies the image first if anything else holds it.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
+use mln_style::sync::OnceLock;
 use mln_style::tileset::RasterEncoding;
 
 use crate::tile::dem::DemUnpack;

@@ -13,10 +13,10 @@ use mln_style::range::Range;
 use mln_style::source::{
     CustomSourceData, CustomSourceParser, CustomStyleSourceType, ErasedStyleSourceType, SourceTypeInfo,
 };
+use mln_style::sync::Mutex;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
 use mln_style::{Edit, Source, Style, constants};
-use parking_lot::Mutex;
 
 use super::erased::ErasedSourceType;
 use super::{

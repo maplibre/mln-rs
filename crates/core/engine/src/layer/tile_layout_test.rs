@@ -51,11 +51,11 @@ fn params() -> LayoutParams {
 }
 
 /// Web Mercator's world, which the tests' tiles divide.
-static MERCATOR: std::sync::LazyLock<WorldMapping> = std::sync::LazyLock::new(WorldMapping::default);
+static MERCATOR: mln_style::sync::LazyLock<WorldMapping> = mln_style::sync::LazyLock::new(WorldMapping::default);
 
 fn input<'a>(data: &'a TileData, groups: &'a [LayerGroup], available: &'a VecSet<String>) -> LayoutInput<'a> {
-    static EMPTY_TRANSFORMS: std::sync::LazyLock<crate::layer::feature_transform::SourceTransforms> =
-        std::sync::LazyLock::new(crate::layer::feature_transform::SourceTransforms::default);
+    static EMPTY_TRANSFORMS: mln_style::sync::LazyLock<crate::layer::feature_transform::SourceTransforms> =
+        mln_style::sync::LazyLock::new(crate::layer::feature_transform::SourceTransforms::default);
     LayoutInput {
         id: OverscaledTileID::from_zxy(0, 0, 0),
         primary_source: SourceKey(1),

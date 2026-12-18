@@ -61,8 +61,8 @@ use std::sync::Arc;
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
+use mln_style::sync::Mutex;
 use mln_style::{i18n, sort};
-use parking_lot::Mutex;
 
 use crate::exec::pool::TaskGroup;
 use crate::log_target;

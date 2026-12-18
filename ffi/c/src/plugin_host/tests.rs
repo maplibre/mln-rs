@@ -31,7 +31,7 @@ use mln_plugin_abi::wire::{
     WireVertexAttribute, WireVertexBinding,
 };
 use mln_plugin_abi::{decode_wire, encode_wire};
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::diagnostic::tests::message as diagnostic_message;
 use crate::generated::types::{

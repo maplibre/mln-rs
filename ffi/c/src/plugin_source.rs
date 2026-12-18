@@ -480,7 +480,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tiles(
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use parking_lot::{Condvar, Mutex};
+    use mln_style::sync::{Condvar, Mutex};
 
     use super::*;
     use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch};

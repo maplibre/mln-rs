@@ -287,7 +287,7 @@ impl Drop for Completion {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use parking_lot::Mutex;
+    use mln_style::sync::Mutex;
 
     use super::*;
     use crate::delivery::mln_delivery_queue_dispatch;

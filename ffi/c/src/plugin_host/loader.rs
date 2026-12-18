@@ -18,14 +18,13 @@ use crate::{abi, buffer, diagnostic, registry};
 mod native_loader {
     use std::ffi::CString;
     use std::path::{Path, PathBuf};
-    use std::sync::LazyLock;
 
     use libloading::Library;
     use mln_plugin_abi::DEFAULT_SYMBOL;
     use mln_plugin_abi::raw::PluginEntryFn;
     use mln_style::error::ErrorKind;
     use mln_style::hash::HashMap;
-    use parking_lot::Mutex;
+    use mln_style::sync::{LazyLock, Mutex};
 
     use crate::error::Error;
 

@@ -112,7 +112,7 @@ fn ohos(width: u32, height: u32, window: *mut c_void) -> mln_render_target {
 fn an_ohos_window_target_holds_its_window_and_presents_on_each_backend() {
     use std::os::fd::FromRawFd as _;
 
-    use parking_lot::{Condvar, Mutex};
+    use mln_style::sync::{Condvar, Mutex};
 
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_CAPABILITY_PRESENTATION,

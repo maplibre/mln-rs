@@ -2,7 +2,7 @@
 //! and convert between the screen and the map.
 
 use std::f64::consts::PI;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
@@ -16,6 +16,7 @@ use mln_style::geo::{LatLng, UnwrappedLatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 use mln_style::size::Size;
+use mln_style::sync::OnceLock;
 
 use crate::camera::camera::FreeCameraOptions;
 use crate::camera::camera_pose::CameraPose;

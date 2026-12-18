@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use mln_style::geo::{LatLng, LatLngBounds};
+use mln_style::sync::Mutex;
 use mln_style::tileset::Scheme;
-use parking_lot::Mutex;
 
 use crate::offline::offline_download::OfflineDownload;
 use crate::storage::chrono::{Timestamp, now};

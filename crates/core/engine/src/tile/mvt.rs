@@ -12,7 +12,7 @@ use std::cell::OnceCell;
 #[cfg(test)]
 use std::collections::BTreeSet;
 use std::ops::{Deref, Range};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
 use mln_style::constants::EXTENT;
@@ -20,6 +20,7 @@ use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value, Val
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
+use mln_style::sync::OnceLock;
 
 use crate::tile::TileError;
 use crate::tile::geometry_tile_data::fixup_polygons;

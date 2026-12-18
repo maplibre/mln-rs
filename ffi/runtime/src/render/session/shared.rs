@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::thread::ThreadId;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use mln_engine::exec::queue::PostEffect;
 use mln_engine::target::{DemandMode, DemandOrigin, FrameResult, RingState, TargetKind};
 use mln_style::error::Error;
 use mln_style::size::Size;
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 
 use super::{DemandGuard, RenderSessionState};
 use crate::completion::Resolver;
@@ -357,7 +357,7 @@ impl SessionShared {
 
     /// No driver will drain these tasks. A queued demand holds the session
     /// alive and locks its state on drop, so close the queue after unlocking.
-    fn end_without_driver(&self, mut state: parking_lot::MutexGuard<'_, SessionState>, lost: impl Fn() -> Error) {
+    fn end_without_driver(&self, mut state: mln_style::sync::MutexGuard<'_, SessionState>, lost: impl Fn() -> Error) {
         let waiters = state.take_waiters();
         let map = state.map.take();
         let wakes = state.take_wakes(self.driver);
@@ -508,7 +508,7 @@ impl SessionShared {
 
     /// Starts a detach on the session's worker, after the work sent before.
     /// The state is locked, and the session usable or failed.
-    pub(super) fn start_detach(&self, mut state: parking_lot::MutexGuard<'_, SessionState>) {
+    pub(super) fn start_detach(&self, mut state: mln_style::sync::MutexGuard<'_, SessionState>) {
         if self.thread.get().is_none() {
             state.lifecycle = RenderSessionState::Detached;
             return self

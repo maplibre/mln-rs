@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 use pmtiles::{Compression, Directory, Header, PmtError, TileCoord, TileId, TileType};
 use serde_json::{Value as Json, json};
 

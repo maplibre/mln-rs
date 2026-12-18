@@ -26,10 +26,10 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, Weak, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use mln_style::sync::{Mutex, OnceLock};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::unversioned::resolver::{DefaultResolver, Resolver};
 #[cfg(target_os = "windows")]
@@ -702,7 +702,8 @@ mod tests {
     fn dropping_the_transport_returns_while_a_connect_hangs() {
         const HANGING: SocketAddr =
             SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 80);
-        static ATTEMPTS: std::sync::LazyLock<Arc<Mutex<Vec<SocketAddr>>>> = std::sync::LazyLock::new(Arc::default);
+        static ATTEMPTS: mln_style::sync::LazyLock<Arc<Mutex<Vec<SocketAddr>>>> =
+            mln_style::sync::LazyLock::new(Arc::default);
         let transport = Transport::with_client(&Arc::from(USER_AGENT), |user_agent| {
             Client::with_parts(
                 user_agent,

@@ -10,7 +10,7 @@ use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::resource::Kind;
 use mln_engine::storage::resource_transform::{FinishedCallback, TransformResult, Transformed};
 use mln_engine::storage::response::Reason;
-use parking_lot::Mutex;
+use mln_style::sync::Mutex;
 
 use crate::buffer::{self, LentText};
 use crate::callback::Registration;

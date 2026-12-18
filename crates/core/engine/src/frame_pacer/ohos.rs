@@ -15,7 +15,7 @@ pub(super) mod native_vsync {
     use std::time::Duration;
 
     use mln_style::error::Error;
-    use parking_lot::Mutex;
+    use mln_style::sync::Mutex;
 
     use crate::frame_pacer::{Limit, VsyncSource, Vsyncs, catch_callback};
 

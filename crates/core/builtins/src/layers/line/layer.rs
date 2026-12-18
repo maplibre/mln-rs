@@ -1,5 +1,4 @@
 use std::rc::Rc;
-use std::sync::Once;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
@@ -28,6 +27,7 @@ use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::property::stage::PossiblyEvaluated;
+use mln_style::sync::Once;
 use mln_style::types::{LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;

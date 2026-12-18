@@ -3,11 +3,12 @@
 // state.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_style::collections::VecMap;
 use mln_style::feature::FeatureState;
 use mln_style::hash::HashMap;
+use mln_style::sync::LazyLock;
 
 use crate::layer::bucket::{FeatureStates, LayerFeatureStates};
 use crate::layer::layer_drawing::ChangedBuckets;
