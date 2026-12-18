@@ -3,7 +3,7 @@
 // builds the bucket.
 
 use mln_engine::MapMode;
-use mln_engine::draw::rows::{FeatureRowVertex, ROW_ALIGNMENT};
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::StyleValue as _;
 use mln_style::constants::EXTENT;
@@ -72,12 +72,7 @@ impl Layout<Circle> for CircleLayout {
         let mut bucket = CircleBucket { paint_property_binders: cx.binders(), ..CircleBucket::default() };
         let mode = cx.mode();
 
-        let mut has_rows = false;
-        for binders in bucket.paint_property_binders.values_mut() {
-            let rows = &mut binders.interleaved_vertex_buffer;
-            rows.extend_vertex_format(0, ROW_ALIGNMENT);
-            has_rows |= rows.stride != 0;
-        }
+        let has_rows = bucket.paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
         let mut row = 0;
         for circle_feature in &self.features {
             let i = circle_feature.i;

@@ -4,13 +4,16 @@ use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
 use mln_gfx::gfx_types::AttributeDataType::UInt;
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
 use crate::layers::point_grid::EXTRUDE;
+
+const ROW_DEFINES: &[&str] = &["SOURCE_ROWS"];
+pub(crate) const SOURCE_ROWS: Define = CIRCLE.define("SOURCE_ROWS");
 
 const CIRCLE_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::storage::<CircleDrawableUBO>("drawableVector", Stages::Vertex),
@@ -49,8 +52,9 @@ pub static CIRCLE: Program = Program {
     instance_attributes: &[],
     textures: CIRCLE_TEXTURES,
     properties: CIRCLE_PROPERTIES,
-    defines: &[],
+    defines: ROW_DEFINES,
     sources: Sources::NONE
+        .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE)
         .msl(&msl::CIRCLE)
         .hlsl(&hlsl::CIRCLE)
@@ -72,8 +76,9 @@ pub static CIRCLE_GRID: Program = Program {
     instance_attributes: CIRCLE_ATTRIBUTES,
     textures: CIRCLE_TEXTURES,
     properties: CIRCLE_PROPERTIES,
-    defines: &[],
+    defines: ROW_DEFINES,
     sources: Sources::NONE
+        .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE_GRID)
         .msl(&msl::CIRCLE_GRID)
         .hlsl(&hlsl::CIRCLE_GRID)
@@ -88,6 +93,7 @@ pub static CIRCLE_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
     sources: Sources::NONE
+        .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE_BUFFER)
         .msl(&msl::CIRCLE_BUFFER)
         .hlsl(&hlsl::CIRCLE_BUFFER)
@@ -102,6 +108,7 @@ pub static CIRCLE_GRID_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
     sources: Sources::NONE
+        .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE_GRID_BUFFER)
         .msl(&msl::CIRCLE_GRID_BUFFER)
         .hlsl(&hlsl::CIRCLE_GRID_BUFFER)

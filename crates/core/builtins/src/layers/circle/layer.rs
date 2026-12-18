@@ -8,8 +8,10 @@ use mln_engine::layer::{
     QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_gfx::shaders::program::Variants;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
@@ -54,6 +56,10 @@ fn viewport_geometry(
 
 const ROW_TEXTURE: TextureSlot = programs::CIRCLE.texture_slot("feature_rows");
 const ROW_BUFFER: VerticesBinding = programs::CIRCLE_BUFFER.vertices_binding("featureRows");
+
+fn row_shader(key: ShaderKey, source_only: bool) -> ShaderKey {
+    if source_only && key.includes(Variants::PerVertex) { key.with_define(programs::SOURCE_ROWS) } else { key }
+}
 
 /// The quad and its optional grid share the same data, including updates
 /// to the paint of features whose state has changed.
@@ -193,7 +199,7 @@ impl Layer for RenderCircleLayer {
         let uniforms = CircleBinders::uniforms(&cx.values.evaluated.paint);
         let program = if cx.res.caps().binds_vertex_buffers { &programs::CIRCLE_BUFFER } else { &programs::CIRCLE };
         let key = cx.res.shader_key(program, uniforms, cx.projection);
-        cx.add(key);
+        cx.add(row_shader(key, CircleBinders::source_rows_for(&cx.values.evaluated.paint)));
     }
 
     /// The draw of a tile's circles.
@@ -216,9 +222,9 @@ impl Layer for RenderCircleLayer {
         let res = &mut cx.res;
         let program = if res.caps().binds_vertex_buffers { &programs::CIRCLE_BUFFER } else { &programs::CIRCLE };
         let uniforms = binders.paint(&cx.values.evaluated.paint, None).uniforms;
-        let shader = res.shader_key(program, uniforms, cx.base.projection_variant);
+        let shader = row_shader(res.shader_key(program, uniforms, cx.base.projection_variant), binders.source_rows());
         let mut bindings = vec![VertexBinding::of::<CircleLayoutVertex>(&vertices)];
-        let rows = if shader.includes(mln_gfx::shaders::program::Variants::PerVertex) {
+        let rows = if shader.includes(Variants::PerVertex) {
             bindings.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
             Some(FeatureRows::upload(
                 res,
@@ -324,7 +330,7 @@ impl Layer for RenderCircleLayer {
                 } else {
                     &programs::CIRCLE_GRID
                 };
-                let shader = res.shader_key(program, uniforms, projection_variant);
+                let shader = row_shader(res.shader_key(program, uniforms, projection_variant), binders.source_rows());
                 let mesh = res.mesh(MeshDesc {
                     shader,
                     color_mode: ColorMode::alpha_blended(),

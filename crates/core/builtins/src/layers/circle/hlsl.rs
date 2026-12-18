@@ -20,14 +20,31 @@ float4 row_quad(ROWS rows, uint i) {
 ";
 
 const VERTEX: &str = r"
-float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift) {
-    uint pair_index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
-    return row_quad(rows, pair_index >> 1u);
+float4 row_block(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    uint index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+#ifdef SOURCE_ROWS
+    return row_quad(rows, index >> 2u);
+#else
+    return row_quad(rows, index >> 1u);
+#endif
 }
 
-float2 row_number(ROWS rows, uint feature, uint packed_layout, uint shift) {
-    float4 quad = row_color(rows, feature, packed_layout, shift);
-    return ((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw;
+float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
+    float4 quad = row_block(rows, feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return decode_color(((packed_layout >> shift) & 2u) == 0u ? quad.xy : quad.zw);
+#else
+    return unpack_mix_color(quad, t);
+#endif
+}
+
+float row_number(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
+    float4 quad = row_block(rows, feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return quad[(packed_layout >> shift) & 3u];
+#else
+    return unpack_mix_float(((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw, t);
+#endif
 }
 
 Varyings main(VertexInput input) {
@@ -35,13 +52,13 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_radius)
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u), drawableVector[ubo_index].radius_t);
+    float radius = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].radius_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_stroke_width)
     float stroke_width = props.stroke_width;
 #else
-    float stroke_width = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u), drawableVector[ubo_index].stroke_width_t);
+    float stroke_width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].stroke_width_t);
 #endif
 
     float2 pos = float2(input.a_pos);
@@ -119,7 +136,7 @@ Varyings main(VertexInput input) {
     output.extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u), drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -127,15 +144,15 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    output.blur = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u), drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u), drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    output.stroke_color = unpack_mix_color(row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u), drawableVector[ubo_index].stroke_color_t);
+    output.stroke_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -143,7 +160,7 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    output.stroke_opacity = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u), drawableVector[ubo_index].stroke_opacity_t);
+    output.stroke_opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u, drawableVector[ubo_index].stroke_opacity_t);
 #endif
     return output;
 }

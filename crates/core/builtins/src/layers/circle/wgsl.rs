@@ -30,14 +30,31 @@ macro_rules! circle_vertex {
             "#ifdef MLN_PER_VERTEX\n",
             $rows!(),
             r"
-fn row_color(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
-    let pair_index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
-    return row_quad(pair_index >> 1u);
+fn row_block(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
+    let index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+#ifdef SOURCE_ROWS
+    return row_quad(index >> 2u);
+#else
+    return row_quad(index >> 1u);
+#endif
 }
 
-fn row_number(feature: u32, packed_layout: u32, shift: u32) -> vec2<f32> {
-    let quad = row_color(feature, packed_layout, shift);
-    return select(quad.xy, quad.zw, ((packed_layout >> shift) & 1u) != 0u);
+fn row_color(feature: u32, packed_layout: u32, shift: u32, t: f32) -> vec4<f32> {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return decode_color(select(quad.xy, quad.zw, ((packed_layout >> shift) & 2u) != 0u));
+#else
+    return unpack_mix_color(quad, t);
+#endif
+}
+
+fn row_number(feature: u32, packed_layout: u32, shift: u32, t: f32) -> f32 {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return quad[(packed_layout >> shift) & 3u];
+#else
+    return unpack_mix_float(select(quad.xy, quad.zw, ((packed_layout >> shift) & 1u) != 0u), t);
+#endif
 }
 #endif
 
@@ -90,31 +107,31 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(row_number(in.feature, drawable.row_layout, 20u), drawable.radius_t);
+    let radius = row_number(in.feature, drawable.row_layout, 20u, drawable.radius_t);
     out.radius = radius;
 #endif
 
 #ifdef HAS_UNIFORM_u_stroke_width
     let stroke_width = props.stroke_width;
 #else
-    let stroke_width = unpack_mix_float(row_number(in.feature, drawable.row_layout, 28u), drawable.stroke_width_t);
+    let stroke_width = row_number(in.feature, drawable.row_layout, 28u, drawable.stroke_width_t);
     out.stroke_width = stroke_width;
 #endif
 
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(row_color(in.feature, drawable.row_layout, 4u), drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.blur = unpack_mix_float(row_number(in.feature, drawable.row_layout, 12u), drawable.blur_t);
+    out.blur = row_number(in.feature, drawable.row_layout, 12u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(row_number(in.feature, drawable.row_layout, 16u), drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 16u, drawable.opacity_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_color
-    out.stroke_color = unpack_mix_color(row_color(in.feature, drawable.row_layout, 8u), drawable.stroke_color_t);
+    out.stroke_color = row_color(in.feature, drawable.row_layout, 8u, drawable.stroke_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_opacity
-    out.stroke_opacity = unpack_mix_float(row_number(in.feature, drawable.row_layout, 24u), drawable.stroke_opacity_t);
+    out.stroke_opacity = row_number(in.feature, drawable.row_layout, 24u, drawable.stroke_opacity_t);
 #endif
 
     let radius_with_stroke = radius + stroke_width;

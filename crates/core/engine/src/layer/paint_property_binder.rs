@@ -342,12 +342,6 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         PaintPropertyBinder { kind, statistics: PaintPropertyStatistics::default() }
     }
 
-    /// The size in bytes of the zoom-interpolated vertex: `2 * DIMENSIONS`
-    /// floats.
-    fn zoom_interpolated_size() -> usize {
-        2 * T::DIMENSIONS * 4
-    }
-
     /// Adds the binder's zoom-interpolated vertex to the vertex format. The
     /// constant binder has no vertex data and does nothing.
     ///
@@ -359,12 +353,21 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// which is 0 for a source function, so the unused floats must be there
     /// and finite.
     pub(crate) fn set_interleaved_buffer(&mut self, buffer: &mut InterleavedVertexBuffer) {
-        let vertex_data = match &mut self.kind {
+        self.set_row_field(buffer, false);
+    }
+
+    /// Places a property in a feature row. A source-only row omits the
+    /// unused second zoom stop of every field.
+    pub fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, source_only: bool) {
+        let (vertex_data, stops) = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { vertex_data, .. }
-            | PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => vertex_data,
+            PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => {
+                (vertex_data, if source_only { 1 } else { 2 })
+            }
+            PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (vertex_data, 2),
         };
-        let new_vertex_offset = buffer.extend_vertex_format(Self::zoom_interpolated_size(), align_of::<f32>());
+        let size = stops * T::DIMENSIONS * size_of::<f32>();
+        let new_vertex_offset = buffer.extend_vertex_format(size, align_of::<f32>());
         if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
             *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
         }
@@ -374,7 +377,9 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
 
-    pub(crate) fn is_interpolated(&self) -> bool {
+    /// Whether the binder interpolates values at two zoom stops.
+    #[must_use]
+    pub fn is_interpolated(&self) -> bool {
         matches!(self.kind, PaintPropertyBinderKind::CompositeFunction { .. })
     }
 
@@ -1070,9 +1075,31 @@ impl<P: PaintBinders> LayerBinders<P> {
 /// struct with one binder per property, each with the names of the attributes
 /// a program reads its values from (fields in the interleaved vertex order),
 /// and the shared `InterleavedVertexBuffer`, and its [`PaintBinders`].
+/// Use `[rows]` for numeric and color fields indexed by feature. A layer
+/// with no composite expression then stores just one stop per field.
 #[macro_export]
 macro_rules! paint_property_binders {
+    (@layout $result:ident, [$($field:ident),+]) => {
+        $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
+            &mut $result.$field, &mut $result.interleaved_vertex_buffer);)+
+    };
+    (@layout $result:ident, [$($field:ident),+], rows) => {
+        let source_only = $result.source_rows();
+        $($result.$field.set_row_field(&mut $result.interleaved_vertex_buffer, source_only);)+
+        $result.interleaved_vertex_buffer.extend_vertex_format(0, $crate::draw::rows::ROW_ALIGNMENT);
+    };
+    (@methods $props:path, [$($field:ident),+]) => {};
+    (@methods $props:path, [$($field:ident),+], rows) => {
+        pub(crate) fn source_rows(&self) -> bool {
+            $(!self.$field.is_interpolated()) && +
+        }
+
+        pub(crate) fn source_rows_for(paint: &$props) -> bool {
+            $(paint.$field.expression().is_none_or(|expression| expression.is_zoom_constant())) && +
+        }
+    };
     (
+        $([$format:ident])?
         $(#[$meta:meta])*
         pub struct $name:ident for $props:path {
             $($field:ident: $binder:ty => [$($attribute:expr),+]),+ $(,)?
@@ -1094,8 +1121,7 @@ macro_rules! paint_property_binders {
                     interleaved_vertex_buffer: Default::default(),
                     $($field: <$binder>::create(&properties.$field, z),)+
                 };
-                $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
-                    &mut result.$field, &mut result.interleaved_vertex_buffer);)+
+                $crate::paint_property_binders!(@layout result, [$($field),+] $(, $format)?);
                 result
             }
 
@@ -1141,6 +1167,8 @@ macro_rules! paint_property_binders {
         }
 
         impl $name {
+            $crate::paint_property_binders!(@methods $props, [$($field),+] $(, $format)?);
+
             /// The properties of `evaluated` that a program reads from
             /// uniforms where every data-driven one has values per vertex,
             /// as [`paint`](Self::paint) finds them of a bucket with

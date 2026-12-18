@@ -13,8 +13,9 @@ use mln_style::property::stage::PossiblyEvaluated;
 use crate::layers::segments::SegmentBase;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct CircleBinders for CirclePaintProperties<PossiblyEvaluated> {
-        // Colors occupy whole texels and must precede the half-texel numbers.
+        // Colors come first so neither of their two components can straddle a texel.
         circle_color: PaintPropertyBinder<Color> => ["color"],
         circle_stroke_color: PaintPropertyBinder<Color> => ["stroke_color"],
         circle_blur: PaintPropertyBinder<f32> => ["blur"],
@@ -94,12 +95,14 @@ impl Bucket for CircleBucket {
 }
 
 impl CircleBinders {
-    /// Stride and field offsets in pairs of floats. Even with every
-    /// property data-driven a row needs only ten pairs including padding.
+    /// Stride and offsets in units of one scalar property. Seven data-driven
+    /// fields plus padding need at most twelve units with one stop and ten with two.
     pub(crate) fn row_layout(&self) -> u32 {
         let rows = &self.interleaved_vertex_buffer;
-        let offset = |binder: &dyn PaintPropertyBinderBase| binder.attribute(rows, 0).map_or(0, |(_, bytes)| bytes / 8);
-        (rows.stride / 8) as u32
+        let unit = if self.source_rows() { 4 } else { 8 };
+        let offset =
+            |binder: &dyn PaintPropertyBinderBase| binder.attribute(rows, 0).map_or(0, |(_, bytes)| bytes / unit);
+        (rows.stride / unit as usize) as u32
             | offset(&self.circle_color) << 4
             | offset(&self.circle_stroke_color) << 8
             | offset(&self.circle_blur) << 12

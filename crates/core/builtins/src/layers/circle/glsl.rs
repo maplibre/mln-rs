@@ -46,7 +46,7 @@ macro_rules! circle_vertex {
             $rows!(),
             r"
 
-highp uint row_pair(highp uint feature, highp uint packed_layout, highp uint shift) {
+highp uint row_index(highp uint feature, highp uint packed_layout, highp uint shift) {
     return feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
 }
 
@@ -54,8 +54,15 @@ highp vec2 row_half(highp vec4 quad, highp uint pair_index) {
     return (pair_index & 1u) == 0u ? quad.xy : quad.zw;
 }
 
-#define row_color(f, l, s) ROW_QUAD((row_pair(f, l, s) >> 1u))
-#define row_number(f, l, s) row_half(row_color(f, l, s), row_pair(f, l, s))
+#ifdef SOURCE_ROWS
+#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 2u))
+#define row_color(f, l, s, t) decode_color(row_half(row_block(f, l, s), (l) >> ((s) + 1u)))
+#define row_number(f, l, s, t) row_block(f, l, s)[((l) >> (s)) & 3u]
+#else
+#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 1u))
+#define row_color(f, l, s, t) unpack_mix_color(row_block(f, l, s), t)
+#define row_number(f, l, s, t) unpack_mix_float(row_half(row_block(f, l, s), (l) >> (s)), t)
+#endif
 
 MLN_LOC(0) out mediump vec2 v_extrude;
 MLN_LOC(1) out lowp float v_antialiasblur;
@@ -98,14 +105,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u), MLN_ELEM(drawableVector).radius_t);
+    radius = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).radius_t);
 #endif
 
     mediump float stroke_width;
 #if defined(HAS_UNIFORM_u_stroke_width)
     stroke_width = props.stroke_width;
 #else
-    stroke_width = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 28u), MLN_ELEM(drawableVector).stroke_width_t);
+    stroke_width = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 28u, MLN_ELEM(drawableVector).stroke_width_t);
 #endif
 
     vec2 pos = vec2(a_pos);
@@ -191,7 +198,7 @@ void main() {
     v_extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u), MLN_ELEM(drawableVector).color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -199,15 +206,15 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    v_blur = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u), MLN_ELEM(drawableVector).blur_t);
+    v_blur = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u), MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    v_stroke_color = unpack_mix_color(row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u), MLN_ELEM(drawableVector).stroke_color_t);
+    v_stroke_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -215,7 +222,7 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    v_stroke_opacity = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u), MLN_ELEM(drawableVector).stroke_opacity_t);
+    v_stroke_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u, MLN_ELEM(drawableVector).stroke_opacity_t);
 #endif
 }
 ",
