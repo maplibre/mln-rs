@@ -221,8 +221,8 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
         let sigma = max(radius, 1.0) * scale / 3.0;
         var offset = (corner - sign(corner)) * 4.0;
-        let isLine = abs(corner.y) == 3.0;
-        if (isLine) { offset.y = sign(corner.y) * 4.0; }
+        let isLine = corner.y >= 3.0;
+        if (isLine) { offset = vec2<f32>(corner.x - sign(corner.x), corner.y - 5.0) * 2.0; }
         shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
         let ends = max(sign(vec2<f32>(corner.x, -corner.x)), vec2<f32>(0.0, 0.0)) * (length(delta) / sigma);
         out.edge = vec4<f32>(ends + vec2<f32>(offset.x, -offset.x), offset.y, density);

@@ -205,8 +205,8 @@ Varyings main(VertexInput input) {
 #endif
         float sigma = max(radius, 1.0) * scale / 3.0;
         float2 offset = (corner - sign(corner)) * 4.0;
-        bool isLine = abs(corner.y) == 3.0;
-        if (isLine) { offset.y = sign(corner.y) * 4.0; }
+        bool isLine = corner.y >= 3.0;
+        if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * 2.0; }
         shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * (length(delta) / sigma);
         output.edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);

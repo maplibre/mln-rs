@@ -31,7 +31,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 use mln_style::types::HeatmapGeometryModeType;
 
-use super::shape::{Corner, ShapeInstance, ShapeTemplate, integral_table};
+use super::shape::{Corner, Shape, ShapeInstance, ShapeTemplate, integral_table};
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
@@ -194,7 +194,7 @@ impl Layer for RenderHeatmapLayer {
                     [VertexBinding::of::<ShapeInstance>(&instances)].into_iter().chain(paint.vertices).collect(),
                 ),
                 indexes: template.indexes.clone(),
-                ranges: vec![ShapeTemplate::range(shapes)],
+                ranges: ShapeTemplate::ranges(shapes),
                 textures,
             });
             draws.shapes.push(ShapeDraw { mesh, heights: GroundHeights::default() });
@@ -264,6 +264,11 @@ impl RenderHeatmapLayer {
 
         let evaluated = &values.evaluated.paint;
         let intensity = *evaluated.heatmap_intensity.uniform();
+        let max_radius = |binders: &HeatmapBinders| {
+            binders.heatmap_radius.statistics.max().unwrap_or_else(|| {
+                evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
+            })
+        };
         for tile in render_tiles {
             let tile_id = tile.id();
 
@@ -292,7 +297,15 @@ impl RenderHeatmapLayer {
                         .set_paint(res, &VertexBinding::new(&buffer, size_of::<[f32; 3]>() as u32, vec![attribute]));
                 }
                 let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
-                target.push_at(&draw.mesh, tile_id, &projection, target_draw, drawable);
+                let grid = matches!(shapes.shape, Shape::Line)
+                    && needs_globe_grid(
+                        projection.projection_transition,
+                        drawable.globe_extrude_scale,
+                        max_radius(binders) * (4.0 / 3.0),
+                        2.0 * MAX_QUAD_SAG_PX,
+                    );
+                let range = usize::from(grid);
+                target.push_ranges_at(&draw.mesh, range..range + 1, tile_id, &projection, target_draw, drawable);
             }
             let Some(draw) = &mut draws.points else { continue };
             let Some(binders) = bucket.paint_property_binders.get(&base.style.base().id) else {
@@ -309,9 +322,6 @@ impl RenderHeatmapLayer {
             let centers = &bucket.centers;
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", centers);
             let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
-            let max_radius = binders.heatmap_radius.statistics.max().unwrap_or_else(|| {
-                evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-            });
             let max_weight = binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
                 evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
             });
@@ -323,7 +333,7 @@ impl RenderHeatmapLayer {
             let use_grid = needs_globe_grid(
                 projection.projection_transition,
                 drawable.globe_extrude_scale,
-                max_radius * scale,
+                max_radius(binders) * scale,
                 2.0 * MAX_QUAD_SAG_PX,
             );
             let projection_variant = base.projection_variant;

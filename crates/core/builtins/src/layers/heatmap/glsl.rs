@@ -232,8 +232,8 @@ void main() {
 #endif
         highp float sigma = max(radius, 1.0) * scale / 3.0;
         highp vec2 offset = (corner - sign(corner)) * 4.0;
-        bool isLine = abs(corner.y) == 3.0;
-        if (isLine) { offset.y = sign(corner.y) * 4.0; }
+        bool isLine = corner.y >= 3.0;
+        if (isLine) { offset = vec2(corner.x - sign(corner.x), corner.y - 5.0) * 2.0; }
         shift = (axis * offset.x + vec2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
         highp vec2 ends = max(sign(vec2(corner.x, -corner.x)), vec2(0.0, 0.0)) * (length(delta) / sigma);
         v_edge = vec4(ends + vec2(offset.x, -offset.x), offset.y, density);

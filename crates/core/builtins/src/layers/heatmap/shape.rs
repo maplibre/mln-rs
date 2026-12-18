@@ -205,25 +205,28 @@ pub(crate) struct Corner {
 }
 mln_engine::vertex_attributes!(Corner { corner => "corner": Short2 });
 
-/// X selects the start (−), end (+) or third vertex (0). Magnitude 2
-/// extends past the endpoint. Y selects the side: magnitude 0 for a fill,
-/// 1 and 2 for the inner and outer rows of a boundary strip, 3 for a line.
-/// Both half strips share the fill's endpoints so the rasterizer chooses
-/// the side even when the sample is exactly on an edge.
+/// X selects the start (−), end (+) or third vertex (0). A fill has
+/// Y = 0. Boundary strips use ±1 at the edge and ±2 at four sigma. They
+/// share the fill's endpoints so the rasterizer chooses the side even
+/// when the sample is exactly on an edge.
 #[rustfmt::skip]
-const CORNERS: [[i16;2];19] = [
+const POLYGON: [[i16;2];15] = [
     [-1,0], [1,0], [0,0],
     [-2,-1], [-1,-1], [1,-1], [2,-1], [-2,-2], [2,-2],
     [-2, 1], [-1, 1], [1, 1], [2, 1], [-2, 2], [2, 2],
-    [-2,-3], [2,-3], [2,3], [-2,3],
 ];
 #[rustfmt::skip]
-const TRIANGLES: [u16;33] = [
+const POLYGON_INDEXES: [u16;27] = [
     0, 1, 2,
     3, 4, 7,  4, 5, 7,   5, 8, 7,   5, 6, 8,
     9,10,13, 10,11,13,  11,14,13,  11,12,14,
-    15,16,17, 15,17,18,
 ];
+
+/// The line grid steps by two sigma across the strip (Y = 3..7) and
+/// past each endpoint. The source line is already subdivided lengthwise.
+/// Small kernels use only the four outer corners.
+const LINE_COLUMNS: [i16; 6] = [-3, -2, -1, 1, 2, 3];
+const LINE_ROWS: [i16; 5] = [3, 4, 5, 6, 7];
 
 pub(crate) struct ShapeTemplate {
     pub(crate) vertices: VertexBuffer,
@@ -231,24 +234,46 @@ pub(crate) struct ShapeTemplate {
 }
 
 impl ShapeTemplate {
-    pub(crate) const VERTEX_COUNT: usize = CORNERS.len();
+    pub(crate) const VERTEX_COUNT: usize = POLYGON.len() + LINE_COLUMNS.len() * LINE_ROWS.len();
 
     pub(crate) fn new(res: &mut Resources<'_>) -> Self {
-        Self { vertices: res.vertices(&CORNERS.map(|corner| Corner { corner })), indexes: res.indexes(&TRIANGLES) }
+        let mut vertices: Vec<_> = POLYGON.map(|corner| Corner { corner }).into();
+        for y in LINE_ROWS {
+            vertices.extend(LINE_COLUMNS.map(|x| Corner { corner: [x, y] }));
+        }
+        let mut indexes = POLYGON_INDEXES.to_vec();
+        let cols = LINE_COLUMNS.len() as u16;
+        let rows = LINE_ROWS.len() as u16;
+        let mut quad = |x, y, width, height| {
+            let a = POLYGON.len() as u16 + y * cols + x;
+            let b = a + height * cols;
+            indexes.extend([a, a + width, b + width, a, b + width, b]);
+        };
+        quad(0, 0, cols - 1, rows - 1);
+        for y in 0..rows - 1 {
+            for x in 0..cols - 1 {
+                quad(x, y, 1, 1);
+            }
+        }
+        Self { vertices: res.vertices(&vertices), indexes: res.indexes(&indexes) }
     }
 
-    pub(crate) fn range(bucket: &ShapeBucket) -> DrawRange {
-        let (first_index, index_count) = match bucket.shape {
-            Shape::Fill => (0, 3),
-            Shape::Boundary => (3, 24),
-            Shape::Line => (27, 6),
-        };
-        DrawRange {
+    pub(crate) fn ranges(bucket: &ShapeBucket) -> Vec<DrawRange> {
+        let range = |first_index, index_count| DrawRange {
             first_index,
             index_count,
             base_vertex: 0,
             first_instance: 0,
             instance_count: bucket.instances.len() as u32,
+        };
+        match bucket.shape {
+            Shape::Fill => vec![range(0, 3)],
+            Shape::Boundary => vec![range(3, 24)],
+            Shape::Line => {
+                let first = POLYGON_INDEXES.len() as u32;
+                let cells = (LINE_COLUMNS.len() - 1) * (LINE_ROWS.len() - 1);
+                vec![range(first, 6), range(first + 6, 6 * cells as u32)]
+            }
         }
     }
 }

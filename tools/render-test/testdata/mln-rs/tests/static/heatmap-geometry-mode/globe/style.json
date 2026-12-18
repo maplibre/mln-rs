@@ -7,7 +7,7 @@
       "description": "The line and polygon agree with integrating point kernels every two pixels on the sphere. The opposite side of the globe contributes no heat."
     }
   },
-  "zoom": 2,
+  "zoom": 1,
   "center": [
     0,
     0
@@ -22,31 +22,32 @@
           {
             "type": "Feature",
             "properties": {
-              "weight": 0.62
+              "weight": 0.62,
+              "radius": 24
             },
             "geometry": {
               "type": "Polygon",
               "coordinates": [
                 [
                   [
-                    -18.28125,
-                    12.5545635286
+                    -36.5625,
+                    24.5271348226
                   ],
                   [
-                    -18.28125,
-                    -8.4071681636
+                    -36.5625,
+                    -16.6361918784
                   ],
                   [
-                    -3.515625,
-                    -8.4071681636
+                    -7.03125,
+                    -16.6361918784
                   ],
                   [
-                    -3.515625,
-                    12.5545635286
+                    -7.03125,
+                    24.5271348226
                   ],
                   [
-                    -18.28125,
-                    12.5545635286
+                    -36.5625,
+                    24.5271348226
                   ]
                 ]
               ]
@@ -55,18 +56,19 @@
           {
             "type": "Feature",
             "properties": {
-              "weight": 0.56
+              "weight": 0.56,
+              "radius": 60
             },
             "geometry": {
               "type": "LineString",
               "coordinates": [
                 [
-                  -10.546875,
-                  -14.6048471551
+                  -21.09375,
+                  -28.304380683
                 ],
                 [
-                  17.578125,
-                  6.3152985383
+                  35.15625,
+                  12.5545635286
                 ]
               ]
             }
@@ -74,31 +76,32 @@
           {
             "type": "Feature",
             "properties": {
-              "weight": 1
+              "weight": 1,
+              "radius": 24
             },
             "geometry": {
               "type": "Polygon",
               "coordinates": [
                 [
                   [
-                    159.9609375,
-                    11.1784018737
+                    158.203125,
+                    21.9430455334
                   ],
                   [
-                    159.9609375,
-                    -9.7956775828
+                    158.203125,
+                    -19.3111433551
                   ],
                   [
-                    172.96875,
-                    -9.7956775828
+                    171.5625,
+                    -19.3111433551
                   ],
                   [
-                    172.96875,
-                    11.1784018737
+                    171.5625,
+                    21.9430455334
                   ],
                   [
-                    159.9609375,
-                    11.1784018737
+                    158.203125,
+                    21.9430455334
                   ]
                 ]
               ]
@@ -107,18 +110,19 @@
           {
             "type": "Feature",
             "properties": {
-              "weight": 1
+              "weight": 1,
+              "radius": 60
             },
             "geometry": {
               "type": "LineString",
               "coordinates": [
                 [
-                  159.609375,
-                  -14.6048471551
+                  157.5,
+                  -28.304380683
                 ],
                 [
-                  172.96875,
-                  -14.6048471551
+                  171.5625,
+                  -28.304380683
                 ]
               ]
             }
@@ -140,7 +144,10 @@
           "get",
           "weight"
         ],
-        "heatmap-radius": 24,
+        "heatmap-radius": [
+          "get",
+          "radius"
+        ],
         "heatmap-color": [
           "interpolate",
           [
