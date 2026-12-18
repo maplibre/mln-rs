@@ -228,20 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_font_has_the_character() {
-        for c in ['a', 'ä', 'Ж', 'α', 'א', 'ب', '中', 'あ', '한', 'ሀ'] {
-            for name in ["", "Open Sans Regular", "Noto Sans Bold"] {
-                let found = with_finder(|finder| pick(finder, name, c).into_iter().next());
-                let found = found.flatten();
-                println!("{c} for {name:?}: {found:?}");
-                if let Some((_, source)) = found {
-                    assert!(has_char(&source, c), "{c} for {name:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn a_name_gets_its_family_if_the_system_has_it() {
         with_finder(|finder| {
             // The family the platform picks for 'a' is one the system has.
@@ -275,12 +261,14 @@ mod tests {
 
     #[test]
     fn a_chosen_face_draws_its_character() {
-        for c in ['a', '中', '한'] {
-            let glyph = chosen_glyph(&["Open Sans Regular"], c);
-            println!("{c}: {:?}", glyph.as_ref().map(|glyph| glyph.metrics));
-            if let Some(glyph) = glyph {
-                assert!(glyph.metrics.advance > 0);
-                assert!(glyph.bitmap.data.iter().any(|&alpha| alpha > 0));
+        for c in ['a', 'ä', 'Ж', 'α', 'א', 'ب', '中', 'あ', '한', 'ሀ'] {
+            for name in ["", "Open Sans Regular", "Noto Sans Bold"] {
+                let glyph = chosen_glyph(&[name], c);
+                println!("{c} for {name:?}: {:?}", glyph.as_ref().map(|glyph| glyph.metrics));
+                if let Some(glyph) = glyph {
+                    assert!(glyph.metrics.advance > 0, "{c} for {name:?}");
+                    assert!(glyph.bitmap.data.iter().any(|&alpha| alpha > 0), "{c} for {name:?}");
+                }
             }
         }
     }
