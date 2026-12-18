@@ -56,6 +56,9 @@ pub(crate) struct RenderRasterLayer {
 struct ImageTexture {
     texture: Texture,
     opaque: bool,
+    /// Shared across layers (a dynamic image source); samplers are applied on
+    /// each layer's mesh rather than mutating the texture's default sampler.
+    shared: bool,
 }
 
 /// What the layer keeps of a tile: the draw of its image, and the image's
@@ -83,19 +86,25 @@ impl RenderRasterLayer {
         mipmapped: bool,
         res: &mut Resources<'_>,
         data: RasterTile<'_>,
-    ) -> ImageTexture {
+    ) -> Option<ImageTexture> {
         match previous {
             Some(previous) if previous.image == data.id() => {
-                res.set_sampler(&previous.texture.texture, sampler);
-                previous.texture
+                if !previous.texture.shared {
+                    res.set_sampler(&previous.texture.texture, sampler);
+                }
+                Some(previous.texture)
             }
             _ => {
+                if let Some(shared) = data.shared_texture() {
+                    return Some(ImageTexture { texture: shared.clone(), opaque: false, shared: true });
+                }
+                let image = data.image()?;
                 // Browser `ImageBitmap` tiles keep their pixels off the CPU,
                 // so we can't verify every alpha byte without a readback and
                 // treat them as translucent.
-                let opaque = data.image().pixels().is_some_and(opaque_image);
-                let texture = res.raster_texture(data.image(), sampler, mipmapped);
-                ImageTexture { texture, opaque }
+                let opaque = image.pixels().is_some_and(opaque_image);
+                let texture = res.raster_texture(image, sampler, mipmapped);
+                Some(ImageTexture { texture, opaque, shared: false })
             }
         }
     }
@@ -163,19 +172,23 @@ impl RenderRasterLayer {
         cx: &mut PrepareCx<'_, '_, Self>,
         parent: OverscaledTileID,
         image: RasterTile<'_>,
-    ) -> ImageTexture {
+    ) -> Option<ImageTexture> {
         if let Some(kept) = cx.tiles.get_mut(&parent).filter(|kept| kept.image == image.id()) {
-            return kept.texture.clone();
+            return Some(kept.texture.clone());
         }
         let mipmapped = matches!(image, RasterTile::Tile(_));
         let sampler = Self::sampler_state(cx.values, mipmapped);
-        let texture = self
-            .parent_textures
-            .entry(image.id())
-            .or_insert_with(|| Self::texture(None, sampler, mipmapped, &mut cx.res, image))
-            .clone();
-        cx.res.set_sampler(&texture.texture, sampler);
-        texture
+        let texture = if let Some(existing) = self.parent_textures.get(&image.id()) {
+            existing.clone()
+        } else {
+            let created = Self::texture(None, sampler, mipmapped, &mut cx.res, image)?;
+            self.parent_textures.insert(image.id(), created.clone());
+            created
+        };
+        if !texture.shared {
+            cx.res.set_sampler(&texture.texture, sampler);
+        }
+        Some(texture)
     }
 
     /// Gives the frame's draws of the layer of `values`, in `group`, what
@@ -366,8 +379,12 @@ impl Layer for RenderRasterLayer {
                 self.geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, tile.mask())
             }
         };
-        let texture = Self::texture(previous, sampler, mipmapped, res, data);
+        let texture = Self::texture(previous, sampler, mipmapped, res, data)?;
         let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture.texture, &texture.texture);
+        if texture.shared {
+            mesh.set_sampler(res, IMAGE0_SLOT, Some(sampler));
+            mesh.set_sampler(res, IMAGE1_SLOT, Some(sampler));
+        }
         Some(ImageDraw {
             mesh,
             image: data.id(),
@@ -393,16 +410,24 @@ impl Layer for RenderRasterLayer {
         let mut parent_images = Vec::new();
         for tile in render_tiles {
             let fade = tile.fade();
-            let parent = fade.and_then(TileFade::parent).map(|(id, data)| {
+            let parent = fade.and_then(TileFade::parent).and_then(|(id, data)| {
+                let texture = self.parent_texture(cx, id, data)?;
                 parent_images.push(data.id());
-                (id, data.id(), self.parent_texture(cx, id, data))
+                Some((id, data.id(), texture))
             });
             let Some(kept) = cx.tiles.get_mut(&tile.id()) else {
                 continue;
             };
             // Kept draws keep their textures, so a changed filter is applied
-            // to the textures themselves.
-            cx.res.set_sampler(&kept.texture.texture, Self::sampler_state(cx.values, kept.mipmapped));
+            // to the textures themselves (or on the mesh when shared across
+            // layers by a dynamic image source).
+            let sampler = Self::sampler_state(cx.values, kept.mipmapped);
+            if kept.texture.shared {
+                kept.mesh.set_sampler(&mut cx.res, IMAGE0_SLOT, Some(sampler));
+                kept.mesh.set_sampler(&mut cx.res, IMAGE1_SLOT, Some(sampler));
+            } else {
+                cx.res.set_sampler(&kept.texture.texture, sampler);
+            }
             let fade = fade.map_or(Fade::NONE, |fade| {
                 Fade::new(&tile.id(), parent.as_ref().map(|(id, ..)| id), fade.shown(duration))
             });

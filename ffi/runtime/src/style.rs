@@ -226,6 +226,29 @@ impl Map {
         self.command(reply, move |map| map.update_style_images(frames))
     }
 
+    /// Publishes the next frame of an image source without reloading or
+    /// editing the style.
+    pub fn update_image_source_frame(
+        &self,
+        source_id: impl Into<String>,
+        frame: mln_engine::image::ImageFrame,
+        reply: Reply<Applied>,
+    ) -> Result<(), Error> {
+        let source_id = source_id.into();
+        self.command(reply, move |map| map.update_image_source_frame(&source_id, frame))
+    }
+
+    /// Publishes frames for dynamic style images and image sources together in
+    /// one atomic update. A rejected call publishes none of them.
+    pub fn update_dynamic_frames(
+        &self,
+        style_images: Vec<(String, mln_engine::image::ImageFrame)>,
+        image_sources: Vec<(String, mln_engine::image::ImageFrame)>,
+        reply: Reply<Applied>,
+    ) -> Result<(), Error> {
+        self.command(reply, move |map| map.update_dynamic_frames(style_images, image_sources))
+    }
+
     /// Removes an image from the style. Completes with
     /// [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the style has no
     /// such image.

@@ -344,6 +344,57 @@ impl fmt::Debug for GpuImage {
 #[derive(Clone)]
 pub struct WeakGpuImage(Weak<dyn Any + Send + Sync>);
 
+/// An Android `AHardwareBuffer*` imported as a cross-API dynamic GPU image,
+/// consumable by both Vulkan and OpenGL ES backends without CPU readback.
+#[cfg(target_os = "android")]
+pub struct AndroidHardwareBufferImage {
+    buffer: usize,
+    size: Size,
+    sync_fd: parking_lot::Mutex<Option<std::os::fd::OwnedFd>>,
+    _owner: Arc<dyn Any + Send + Sync>,
+}
+
+#[cfg(target_os = "android")]
+impl GpuImageSource for AndroidHardwareBufferImage {}
+
+#[cfg(target_os = "android")]
+impl AndroidHardwareBufferImage {
+    /// Wraps a retained `AHardwareBuffer*` address (`buffer`) of `size`
+    /// (RGBA8888, top row first), keeping `owner` alive until every GPU copy
+    /// finishes or the frame drops.
+    #[must_use]
+    pub fn new(buffer: usize, size: Size, owner: Arc<dyn Any + Send + Sync>) -> Self {
+        Self { buffer, size, sync_fd: parking_lot::Mutex::new(None), _owner: owner }
+    }
+
+    /// Supplies a producer-ready Android sync fence fd to wait on before
+    /// copying from this buffer.
+    #[must_use]
+    pub fn with_sync_fd(self, fd: std::os::fd::OwnedFd) -> Self {
+        *self.sync_fd.lock() = Some(fd);
+        self
+    }
+
+    /// The underlying `AHardwareBuffer*` address.
+    #[must_use]
+    pub fn buffer(&self) -> usize {
+        self.buffer
+    }
+
+    /// Dimensions in pixels.
+    #[must_use]
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Consumes the producer-ready sync fence fd, if one was supplied and has
+    /// not yet been waited on.
+    #[must_use]
+    pub fn take_sync_fd(&self) -> Option<std::os::fd::OwnedFd> {
+        self.sync_fd.lock().take()
+    }
+}
+
 impl Default for WeakGpuImage {
     fn default() -> Self {
         Self(Weak::<()>::new())

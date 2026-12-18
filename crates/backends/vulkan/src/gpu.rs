@@ -1632,24 +1632,63 @@ impl Gpu for VulkanGpu {
         if self.pass.is_some() {
             return Err(open_pass("copying an image"));
         }
-        let src = source
-            .downcast_ref::<crate::VulkanImage>()
-            .ok_or_else(|| GpuError::Unsupported("expected a Vulkan image".into()))?;
         let dst = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
-        let (image, layout, aspect) = (dst.image.image(), dst.layout, dst.aspect);
-        if !dst.usage.sampled
-            || dst.format != TextureFormat::Rgba8Unorm
-            || src.device != self.device.ash_device().handle()
-            || image == src.image
-            || src.image == vk::Image::null()
-        {
-            return Err(GpuError::Invalid("incompatible Vulkan image".into()));
+        let (image, layout, aspect, dst_size, dst_ok) = (
+            dst.image.image(),
+            dst.layout,
+            dst.aspect,
+            dst.size,
+            dst.usage.sampled && dst.format == TextureFormat::Rgba8Unorm,
+        );
+        if !dst_ok {
+            return Err(GpuError::Invalid("incompatible Vulkan image destination".into()));
         }
+
+        // Resolve either a native VulkanImage or (on Android) a cross-API AHardwareBufferImage.
+        #[cfg(target_os = "android")]
+        let ahb_import: Option<(vk::Image, vk::DeviceMemory)>;
+        let (src_image, src_size, src_layout, src_is_foreign): (vk::Image, Size, vk::ImageLayout, bool);
+        let ready = if let Some(src) = source.downcast_ref::<crate::VulkanImage>() {
+            if src.device != self.device.ash_device().handle() || image == src.image || src.image == vk::Image::null() {
+                return Err(GpuError::Invalid("incompatible Vulkan image".into()));
+            }
+            #[cfg(target_os = "android")]
+            {
+                ahb_import = None;
+            }
+            src_image = src.image;
+            src_size = src.size;
+            src_layout = src.layout;
+            src_is_foreign = false;
+            src.ready.lock().take()
+        } else {
+            #[cfg(target_os = "android")]
+            if let Some(ahb) = source.downcast_ref::<mln_gfx::gpu::AndroidHardwareBufferImage>() {
+                for copy in regions {
+                    copy.validate(ahb.size(), dst_size)?;
+                }
+                if regions.is_empty() {
+                    return Ok(());
+                }
+                let (vk_img, vk_mem) = crate::image::import_android_hardware_buffer(&self.device, ahb)?;
+                ahb_import = Some((vk_img, vk_mem));
+                src_image = vk_img;
+                src_size = ahb.size();
+                src_layout = vk::ImageLayout::GENERAL;
+                src_is_foreign = true;
+                ahb.take_sync_fd().map(crate::image::VulkanReady::SyncFd)
+            } else {
+                return Err(GpuError::Unsupported("expected a Vulkan image or Android hardware buffer".into()));
+            }
+            #[cfg(not(target_os = "android"))]
+            return Err(GpuError::Unsupported("expected a Vulkan image".into()));
+        };
+
         let layer =
             vk::ImageSubresourceLayers { aspect_mask: aspect, mip_level: 0, base_array_layer: 0, layer_count: 1 };
         let mut copies = Vec::with_capacity(regions.len());
         for copy in regions {
-            copy.validate(src.size, dst.size)?;
+            copy.validate(src_size, dst_size)?;
             let r = copy.source;
             copies.push(
                 vk::ImageCopy::default()
@@ -1663,11 +1702,103 @@ impl Gpu for VulkanGpu {
         if copies.is_empty() {
             return Ok(());
         }
+
+        // Queue any producer-ready synchronization before the transfer copy.
+        let imported_sem = if let Some(ready) = ready {
+            match ready {
+                crate::image::VulkanReady::Semaphore { semaphore, value } => {
+                    if semaphore != vk::Semaphore::null() {
+                        self.timeline |= value.is_some();
+                        let stage = if src_is_foreign {
+                            vk::PipelineStageFlags::ALL_COMMANDS
+                        } else {
+                            vk::PipelineStageFlags::TRANSFER
+                        };
+                        self.waits.push((semaphore, value.unwrap_or(0), stage));
+                    }
+                    vk::Semaphore::null()
+                }
+                #[cfg(unix)]
+                crate::image::VulkanReady::SyncFd(fd) => {
+                    use std::os::fd::{FromRawFd as _, IntoRawFd as _, OwnedFd};
+                    let loader = self.device.shared.semaphore_fd().ok_or_else(|| {
+                        GpuError::Unsupported("the Vulkan device imports no sync file descriptors".into())
+                    })?;
+                    let vk_device = self.device.shared.device();
+                    // SAFETY: valid create info on `vk_device`.
+                    let sem = unsafe { vk_device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                        .map_err(vk_error("creating a sync-fd semaphore"))?;
+                    let raw = fd.into_raw_fd();
+                    let info = vk::ImportSemaphoreFdInfoKHR::default()
+                        .semaphore(sem)
+                        .flags(vk::SemaphoreImportFlags::TEMPORARY)
+                        .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+                        .fd(raw);
+                    // SAFETY: `sem` is new; Vulkan takes ownership of `raw` on success.
+                    if let Err(err) = unsafe { loader.import_semaphore_fd(&info) } {
+                        // SAFETY: import failed; we still own both `raw` and `sem`.
+                        unsafe {
+                            drop(OwnedFd::from_raw_fd(raw));
+                            vk_device.destroy_semaphore(sem, None);
+                        }
+                        return Err(vk_error("importing a sync file descriptor")(err));
+                    }
+                    let stage = if src_is_foreign {
+                        vk::PipelineStageFlags::ALL_COMMANDS
+                    } else {
+                        vk::PipelineStageFlags::TRANSFER
+                    };
+                    self.waits.push((sem, 0, stage));
+                    sem
+                }
+            }
+        } else {
+            vk::Semaphore::null()
+        };
+
         let uploads = self.uploads()?;
         let device = self.device.shared.device();
         let range = levels(aspect, 0, 1);
         let transfer = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
         let stages = (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER);
+        if src_is_foreign {
+            let from_family = if self.device.features().foreign_queue_family {
+                vk::QUEUE_FAMILY_FOREIGN_EXT
+            } else {
+                vk::QUEUE_FAMILY_EXTERNAL
+            };
+            let barrier = vk::ImageMemoryBarrier::default()
+                .image(src_image)
+                .subresource_range(range)
+                .old_layout(src_layout)
+                .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                .src_access_mask(vk::AccessFlags::empty())
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                .src_queue_family_index(from_family)
+                .dst_queue_family_index(self.device.shared.queue_family_index());
+            // SAFETY: acquiring the imported external image onto our graphics queue.
+            unsafe {
+                device.cmd_pipeline_barrier(
+                    uploads,
+                    vk::PipelineStageFlags::TOP_OF_PIPE,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[barrier],
+                );
+            }
+        } else if src_layout != vk::ImageLayout::TRANSFER_SRC_OPTIMAL {
+            transition_image(
+                device,
+                uploads,
+                src_image,
+                range,
+                (src_layout, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
+                (vk::AccessFlags::MEMORY_WRITE, vk::AccessFlags::TRANSFER_READ),
+                (vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER),
+            );
+        }
         transition_image(
             device,
             uploads,
@@ -1677,10 +1808,21 @@ impl Gpu for VulkanGpu {
             (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::TRANSFER_WRITE),
             stages,
         );
-        // SAFETY: the host guarantees the source layout, usage and lifetime.
-        // The destination is a distinct RGBA8 texture in transfer layout.
+        // SAFETY: the host guarantees the source usage and lifetime; both
+        // layouts are now transfer-optimal.
         unsafe {
-            device.cmd_copy_image(uploads, src.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, image, transfer, &copies);
+            device.cmd_copy_image(uploads, src_image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, image, transfer, &copies);
+        }
+        if !src_is_foreign && src_layout != vk::ImageLayout::TRANSFER_SRC_OPTIMAL {
+            transition_image(
+                device,
+                uploads,
+                src_image,
+                range,
+                (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, src_layout),
+                (vk::AccessFlags::TRANSFER_READ, vk::AccessFlags::empty()),
+                (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::BOTTOM_OF_PIPE),
+            );
         }
         transition_image(
             device,
@@ -1692,7 +1834,20 @@ impl Gpu for VulkanGpu {
             stages,
         );
         let lease = source.clone();
-        self.destroy_later(move |_| drop(lease));
+        self.destroy_later(move |dev| {
+            // SAFETY: this submission's fence has signaled (or the GPU is dropping).
+            unsafe {
+                if imported_sem != vk::Semaphore::null() {
+                    dev.destroy_semaphore(imported_sem, None);
+                }
+                #[cfg(target_os = "android")]
+                if let Some((img, mem)) = ahb_import {
+                    dev.destroy_image(img, None);
+                    dev.free_memory(mem, None);
+                }
+            }
+            drop(lease);
+        });
         Ok(())
     }
 

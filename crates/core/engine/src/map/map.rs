@@ -123,6 +123,7 @@ pub struct Map {
     /// The state of the sources' features, which each update carries.
     feature_state: FeatureStateStore,
     image_frames: Arc<crate::image::ImageFrames>,
+    image_source_frames: Arc<crate::image::ImageFrames>,
     /// Monotonic invalidation counters for `Dependency::HOST` expression
     /// functions, preserved across style reloads.
     host_expression_epochs: Arc<HostExpressionEpochs>,
@@ -292,6 +293,7 @@ impl Map {
             loader,
             feature_state: FeatureStateStore::default(),
             image_frames: Arc::default(),
+            image_source_frames: Arc::default(),
             host_expression_epochs: Arc::default(),
             camera_mutated: false,
             tile: TileSettings {
@@ -552,6 +554,7 @@ impl Map {
                     self.retain_tile_sources(&mut style);
                     self.style = style;
                     self.image_frames = Arc::default();
+                    self.image_source_frames = Arc::default();
                     self.font_faces = font_faces;
                     self.watch_sources();
                     // A style that loads takes every source's feature state
@@ -871,6 +874,7 @@ impl Map {
                 SubdivisionGranularitySetting::none()
             },
             image_frames: Arc::clone(&self.image_frames),
+            image_source_frames: Arc::clone(&self.image_source_frames),
             host_expression_epochs: Arc::clone(&self.host_expression_epochs),
         };
 
@@ -1160,6 +1164,19 @@ impl Map {
                 before.image(id).zip(self.style.image(id)).is_some_and(|(old, new)| Arc::ptr_eq(old, new))
             });
         }
+        if !self.image_source_frames.is_empty() && !Arc::ptr_eq(before.sources(), self.style.sources()) {
+            use mln_style::source::SourceData;
+            use mln_style::sources::ImageSourceType;
+
+            Arc::make_mut(&mut self.image_source_frames).retain(|id, _| {
+                before.source(id).zip(self.style.source(id)).is_some_and(|(old, new)| {
+                    Source::ptr_eq(old, new)
+                        || SourceData::<ImageSourceType>::recover(old)
+                            .zip(SourceData::<ImageSourceType>::recover(new))
+                            .is_some_and(|(old_data, new_data)| old_data.load == new_data.load)
+                })
+            });
+        }
         let new_projection = !Arc::ptr_eq(before.projection(), self.style.projection());
         if new_projection || !Arc::ptr_eq(before.sources(), self.style.sources()) {
             self.watch_sources();
@@ -1318,6 +1335,10 @@ impl Map {
     /// Publishes the next frame of a dynamic image and requests a render.
     /// The frame must match the registered size. A renderer that falls behind
     /// skips directly to the newest frame.
+    ///
+    /// GPU texture frames belong to the rendering device they were created on.
+    /// After a device change, target detach or device loss, a dynamic image
+    /// draws nothing until the host publishes a new frame for the new device.
     pub fn update_style_image(&mut self, id: &str, frame: crate::image::ImageFrame) -> Result<(), Error> {
         self.update_style_images([(id, frame)])
     }
@@ -1326,31 +1347,59 @@ impl Map {
     /// [`update_style_image`](Self::update_style_image) does for one. A
     /// renderer shows either all of them or none, and an error leaves every
     /// image as it was.
+    ///
+    /// GPU texture frames belong to the rendering device they were created on;
+    /// call [`clear_gpu_image_frames`](Self::clear_gpu_image_frames) when
+    /// detaching or losing a device so the map releases its references to old
+    /// textures immediately. After a device change, affected images draw
+    /// nothing until published again.
     pub fn update_style_images(
         &mut self,
         frames: impl IntoIterator<Item = (impl AsRef<str>, crate::image::ImageFrame)>,
     ) -> Result<(), Error> {
+        let none: [(&str, crate::image::ImageFrame); 0] = [];
+        self.update_dynamic_frames(frames, none)
+    }
+
+    /// Publishes the next frame of an image source without reloading or
+    /// editing the style, and requests a render. A renderer that falls behind
+    /// skips directly to the newest frame.
+    ///
+    /// GPU texture frames belong to the rendering device they were created on.
+    /// After a device change, target detach or device loss, an image source
+    /// without a static fallback draws nothing until the host publishes again
+    /// on the new device.
+    pub fn update_image_source_frame(&mut self, id: &str, frame: crate::image::ImageFrame) -> Result<(), Error> {
+        self.update_image_source_frames([(id, frame)])
+    }
+
+    /// Publishes the next frames of several image sources together, as
+    /// [`update_image_source_frame`](Self::update_image_source_frame) does for
+    /// one. A renderer shows either all of them or none, and an error leaves
+    /// every source as it was.
+    pub fn update_image_source_frames(
+        &mut self,
+        frames: impl IntoIterator<Item = (impl AsRef<str>, crate::image::ImageFrame)>,
+    ) -> Result<(), Error> {
+        let none: [(&str, crate::image::ImageFrame); 0] = [];
+        self.update_dynamic_frames(none, frames)
+    }
+
+    /// Publishes frames for dynamic style images and image sources together in
+    /// one atomic update. A renderer shows either all of them or none, and an
+    /// error leaves every image and source as it was.
+    pub fn update_dynamic_frames(
+        &mut self,
+        style_images: impl IntoIterator<Item = (impl AsRef<str>, crate::image::ImageFrame)>,
+        image_sources: impl IntoIterator<Item = (impl AsRef<str>, crate::image::ImageFrame)>,
+    ) -> Result<(), Error> {
         use mln_style::hash::HashSet;
+        use mln_style::source::SourceData;
+        use mln_style::sources::ImageSourceType;
 
         use crate::image::ImageFrame;
 
-        if !self.style_document_loaded() {
-            return Err(Error::invalid_state("style is not loaded"));
-        }
-        let frames: Vec<_> = frames.into_iter().collect();
-        let mut seen = HashSet::default();
-        for (id, frame) in &frames {
-            let id = id.as_ref();
-            if !seen.insert(id) {
-                return Err(Error::invalid_argument(format!("duplicate style image {id}")));
-            }
-            let image = self.style.image(id).ok_or_else(|| Error::not_found(format!("unknown image {id}")))?;
-            if !image.is_dynamic() {
-                return Err(Error::invalid_state(format!("style image {id} is static")));
-            }
-            if frame.size() != image.size() {
-                return Err(Error::invalid_argument(format!("frame dimensions differ from style image {id}")));
-            }
+        fn validate_frame(frame: &ImageFrame) -> Result<(), Error> {
             match frame {
                 ImageFrame::Pixels(pixels) => {
                     let expected = u64::from(pixels.size.width)
@@ -1362,21 +1411,81 @@ impl Map {
                 }
                 ImageFrame::Texture { region, .. } => {
                     let size = region.size;
-                    if region.x.checked_add(size.width).is_none() || region.y.checked_add(size.height).is_none() {
-                        return Err(Error::invalid_argument("frame region overflows"));
+                    if size.is_empty()
+                        || region.x.checked_add(size.width).is_none()
+                        || region.y.checked_add(size.height).is_none()
+                    {
+                        return Err(Error::invalid_argument("frame region is empty or overflows"));
                     }
                 }
             }
+            Ok(())
         }
-        if frames.is_empty() {
+
+        if !self.style_document_loaded() {
+            return Err(Error::invalid_state("style is not loaded"));
+        }
+        let style_images: Vec<_> = style_images.into_iter().collect();
+        let image_sources: Vec<_> = image_sources.into_iter().collect();
+        let mut seen_images = HashSet::default();
+        for (id, frame) in &style_images {
+            let id = id.as_ref();
+            if !seen_images.insert(id) {
+                return Err(Error::invalid_argument(format!("duplicate style image {id}")));
+            }
+            let image = self.style.image(id).ok_or_else(|| Error::not_found(format!("unknown image {id}")))?;
+            if !image.is_dynamic() {
+                return Err(Error::invalid_state(format!("style image {id} is static")));
+            }
+            if frame.size() != image.size() {
+                return Err(Error::invalid_argument(format!("frame dimensions differ from style image {id}")));
+            }
+            validate_frame(frame)?;
+        }
+        let mut seen_sources = HashSet::default();
+        for (id, frame) in &image_sources {
+            let id = id.as_ref();
+            if !seen_sources.insert(id) {
+                return Err(Error::invalid_argument(format!("duplicate image source {id}")));
+            }
+            let source =
+                self.style.source(id).ok_or_else(|| Error::not_found(format!("source \"{id}\" does not exist")))?;
+            if SourceData::<ImageSourceType>::recover(source).is_none() {
+                return Err(Error::invalid_argument(format!("source \"{id}\" is not an image source")));
+            }
+            validate_frame(frame)?;
+        }
+        if style_images.is_empty() && image_sources.is_empty() {
             return Ok(());
         }
-        let published = Arc::make_mut(&mut self.image_frames);
-        for (id, frame) in frames {
-            published.insert(id.as_ref().to_owned(), Arc::new(frame));
+        if !style_images.is_empty() {
+            let published = Arc::make_mut(&mut self.image_frames);
+            for (id, frame) in style_images {
+                published.insert(id.as_ref().to_owned(), Arc::new(frame));
+            }
+        }
+        if !image_sources.is_empty() {
+            let published = Arc::make_mut(&mut self.image_source_frames);
+            for (id, frame) in image_sources {
+                published.insert(id.as_ref().to_owned(), Arc::new(frame));
+            }
         }
         self.trigger_repaint();
         Ok(())
+    }
+
+    /// Releases every GPU-backed dynamic image and image-source frame held by
+    /// the map and its pending update slot, keeping CPU pixel frames intact.
+    /// Call this when detaching a render target or handling GPU device loss so
+    /// host texture release signals fire even while the map stays alive.
+    pub fn clear_gpu_image_frames(&mut self) {
+        if self.image_frames.values().any(|frame| frame.is_gpu()) {
+            Arc::make_mut(&mut self.image_frames).retain(|_, frame| !frame.is_gpu());
+        }
+        if self.image_source_frames.values().any(|frame| frame.is_gpu()) {
+            Arc::make_mut(&mut self.image_source_frames).retain(|_, frame| !frame.is_gpu());
+        }
+        self.updates.clear_gpu_frames();
     }
 
     /// Removes an image from the loaded style.

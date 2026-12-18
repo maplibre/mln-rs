@@ -531,6 +531,12 @@ enum Kind {
     Wgl(crate::wgl::Group),
 }
 
+struct SendFence(glow::NativeFence);
+
+// SAFETY: `GLsync` objects belong to the share group and may be transferred to
+// any thread with a context in that share group for deletion.
+unsafe impl Send for SendFence {}
+
 /// A GL share group that renderers on any thread render in: the library's,
 /// or the host's, or the one context that the library's renderers take
 /// turns in. Clones share it.
@@ -540,6 +546,7 @@ pub struct Device {
     /// Textures handed to [`crate::GlImage::owned`] whose final reference has
     /// dropped, waiting to be deleted on any context in this share group.
     retired_textures: Arc<Mutex<Vec<std::num::NonZeroU32>>>,
+    retired_fences: Arc<Mutex<Vec<SendFence>>>,
     /// What exports the group's shared images, found once, when first asked.
     #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
     exporter: Arc<OnceLock<Option<Arc<crate::exported_target::Exporter>>>>,
@@ -730,6 +737,7 @@ impl Device {
         Device {
             kind: Arc::new(kind),
             retired_textures: Arc::default(),
+            retired_fences: Arc::default(),
             #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
             exporter: Arc::default(),
         }
@@ -740,8 +748,14 @@ impl Device {
         self.retired_textures.lock().push(texture);
     }
 
-    /// Deletes every retired texture on `gl`, which must be current in this
-    /// device's share group.
+    /// Queues an unconsumed `GLsync` fence for deletion on the next active GL
+    /// context.
+    pub(crate) fn retire_fence(&self, fence: glow::NativeFence) {
+        self.retired_fences.lock().push(SendFence(fence));
+    }
+
+    /// Deletes every retired texture and fence on `gl`, which must be current
+    /// in this device's share group.
     pub(crate) fn drain_retired_textures(&self, gl: &glow::Context) {
         use glow::HasContext as _;
 
@@ -751,6 +765,58 @@ impl Device {
             // passed to `GlImage::owned` whose last reference has dropped.
             unsafe { gl.delete_texture(glow::NativeTexture(name)) };
         }
+        let fences = std::mem::take(&mut *self.retired_fences.lock());
+        for SendFence(fence) in fences {
+            // SAFETY: `gl` belongs to this device's share group and `fence` was
+            // handed to `GlImage::wait_fence` on a skipped frame.
+            unsafe { gl.delete_sync(fence) };
+        }
+    }
+
+    /// Allocates a renderable, single-sample `RGBA8` `GL_TEXTURE_2D` in this
+    /// device's share group for host writes and dynamic image publication.
+    pub fn allocate_texture(&self, size: mln_gfx::Size) -> Result<crate::AllocatedTexture, Error> {
+        use glow::HasContext as _;
+
+        if size.is_empty() {
+            return Err(Error::invalid_argument("OpenGL image dimensions must be positive"));
+        }
+        let (gl, mut platform) = self.create_context()?;
+        platform.make_current();
+        let result = (|| {
+            // SAFETY: `gl` is current in this share group.
+            let max_size = unsafe { gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) } as u32;
+            if size.width > max_size || size.height > max_size {
+                return Err(Error::invalid_argument("OpenGL image dimensions exceed MAX_TEXTURE_SIZE"));
+            }
+            // SAFETY: `gl` is current.
+            let tex = unsafe { gl.create_texture() }
+                .map_err(|e| Error::failed(format!("OpenGL could not allocate a texture: {e}")))?;
+            // SAFETY: `tex` is a freshly created `GL_TEXTURE_2D`.
+            unsafe {
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::RGBA8 as i32,
+                    size.width as i32,
+                    size.height as i32,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(None),
+                );
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                gl.flush();
+            }
+            Ok(crate::AllocatedTexture::new(self.clone(), tex.0, size))
+        })();
+        platform.done_current();
+        result
     }
 
     /// The EGL library and the display of the group.

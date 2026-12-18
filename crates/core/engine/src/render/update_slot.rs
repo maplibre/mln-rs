@@ -197,6 +197,29 @@ impl UpdateSlot {
     pub(crate) fn group_depth(&self) -> u32 {
         self.shared.state.lock().group_depth
     }
+
+    /// Drops GPU-backed dynamic image frames from any update currently retained
+    /// in the slot so host textures release promptly on target detach or loss,
+    /// without bumping generation or waking readers.
+    pub(crate) fn clear_gpu_frames(&self) {
+        let strip = |slot: &mut Option<Arc<UpdateParameters>>| {
+            let Some(params) = slot else { return };
+            let has_style_gpu = params.image_frames.values().any(|frame| frame.is_gpu());
+            let has_source_gpu = params.image_source_frames.values().any(|frame| frame.is_gpu());
+            if has_style_gpu || has_source_gpu {
+                let params = Arc::make_mut(params);
+                if has_style_gpu {
+                    Arc::make_mut(&mut params.image_frames).retain(|_, frame| !frame.is_gpu());
+                }
+                if has_source_gpu {
+                    Arc::make_mut(&mut params.image_source_frames).retain(|_, frame| !frame.is_gpu());
+                }
+            }
+        };
+        let mut state = self.shared.state.lock();
+        strip(&mut state.latest);
+        strip(&mut state.held);
+    }
 }
 
 impl Drop for UpdateSlot {

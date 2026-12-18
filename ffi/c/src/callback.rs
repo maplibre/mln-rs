@@ -216,6 +216,14 @@ impl Registration {
         self.ownership().claim()
     }
 
+    pub(crate) fn owned(&self) -> bool {
+        self.ownership().owned()
+    }
+
+    pub(crate) fn give_back(&self) {
+        self.ownership().give_back();
+    }
+
     /// Returns false when the queue has closed. A queued callback keeps its
     /// data alive even if it closes its own queue and discards its release.
     pub(crate) fn deliver(&self, call: impl FnOnce(UserData) + Send + 'static) -> bool {

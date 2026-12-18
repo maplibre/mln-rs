@@ -291,8 +291,20 @@ typedef struct mln_opaque_fd_frame {
 } mln_opaque_fd_frame;
 
 /**
- * A kind of texture that an acquired frame can have, which says what
- * mln_acquired_frame_get_texture() gets.
+ * The WebGPU texture of an engine-allocated mln_gpu_texture.
+ *
+ * Lifetimes:
+ * Don't release the handle.
+ */
+typedef struct mln_web_gpu_texture_frame {
+  /** The `GPUTexture`. */
+  mln_web_object texture MLN_BINDING("lifetime=owner");
+} mln_web_gpu_texture_frame;
+
+/**
+ * A kind of texture that an acquired frame or mln_gpu_texture can have, which
+ * says what mln_acquired_frame_get_texture() and mln_gpu_texture_get_handle()
+ * get.
  *
  * A borrowed ring's frame has the texture of its device's backend. An exported
  * ring's frame has the shared texture that mln_render_capabilities.export_kind
@@ -324,9 +336,12 @@ typedef enum mln_acquired_frame_texture_kind : uint32_t {
    * MLN_GPU_EXPORT_KIND_OPAQUE_FD.
    */
   MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD = 10u,
+  /** A browser WebGPU `GPUTexture`. */
+  MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GPU = 11u,
 } mln_acquired_frame_texture_kind;
 
-/** The texture of each kind that an acquired frame can have. */
+/** The texture of each kind that an acquired frame or mln_gpu_texture can have.
+ */
 typedef union mln_acquired_frame_texture_data {
   mln_metal_texture_frame metal MLN_BINDING(
     "variant=MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL;"
@@ -361,6 +376,9 @@ typedef union mln_acquired_frame_texture_data {
   mln_opaque_fd_frame opaque_fd MLN_BINDING(
     "variant=MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD;"
     "platforms=android,freebsd,linux,ohos"
+  );
+  mln_web_gpu_texture_frame web_gpu MLN_BINDING(
+    "variant=MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GPU;platforms=web"
   );
 } mln_acquired_frame_texture_data;
 
@@ -442,6 +460,82 @@ MLN_API mln_status mln_acquired_frame_get_info(
 MLN_BINDING("view_owner=frame")
 MLN_API mln_status mln_acquired_frame_get_texture(
   mln_acquired_frame frame, mln_acquired_frame_texture_kind kind,
+  mln_acquired_frame_texture* out_texture MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** The fields that mln_gpu_texture_options sets. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_gpu_texture_option_field : uint32_t {
+  MLN_GPU_TEXTURE_OPTION_EXPORT_KIND = 1U << 0U,
+  MLN_GPU_TEXTURE_OPTION_ANDROID_HARDWARE_BUFFER_USAGE = 1U << 1U,
+  MLN_GPU_TEXTURE_OPTION_DMA_BUF_FORMATS = 1U << 2U,
+} mln_gpu_texture_option_field;
+
+/** A set of mln_gpu_texture_option_field bits. */
+typedef uint32_t mln_gpu_texture_option_fields;
+
+/** Options for mln_gpu_texture_create(). */
+typedef struct mln_gpu_texture_options {
+  uint32_t size;
+  mln_gpu_texture_option_fields fields;
+  /**
+   * How to share the texture across APIs or processes, or
+   * MLN_GPU_EXPORT_KIND_NONE (the default) for a texture used on the device's
+   * own API.
+   */
+  mln_gpu_export_kind export_kind
+    MLN_BINDING("mask=fields;bit=MLN_GPU_TEXTURE_OPTION_EXPORT_KIND");
+  /**
+   * Extra `AHARDWAREBUFFER_USAGE_*` bits when `export_kind` is
+   * MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER.
+   */
+  uint64_t android_hardware_buffer_usage MLN_BINDING(
+    "mask=fields;bit=MLN_GPU_TEXTURE_OPTION_ANDROID_HARDWARE_BUFFER_USAGE"
+  );
+  /**
+   * Acceptable RGBA8 (`DRM_FORMAT_ABGR8888`) dmabuf modifiers when
+   * `export_kind` is MLN_GPU_EXPORT_KIND_DMA_BUF.
+   */
+  const mln_dma_buf_format* dma_buf_formats MLN_BINDING(
+    "length=dma_buf_format_count;mask=fields;bit=MLN_GPU_TEXTURE_OPTION_DMA_"
+    "BUF_FORMATS"
+  );
+  size_t dma_buf_format_count;
+} mln_gpu_texture_options;
+
+/**
+ * Allocates a writable premultiplied RGBA8 2D GPU texture on `device` (with
+ * row zero at the top) for publishing dynamic style images and image sources
+ * via mln_map_update_dynamic_images().
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `device` is invalid, `width` or `height`
+ *   is zero or exceeds device limits, or `options` is invalid.
+ * - MLN_STATUS_UNSUPPORTED when `device` does not support the requested
+ *   `export_kind`.
+ * - MLN_STATUS_NATIVE_ERROR when the graphics driver refuses the allocation.
+ */
+MLN_API mln_status mln_gpu_texture_create(
+  mln_gpu_device device, uint32_t width, uint32_t height,
+  const mln_gpu_texture_options* options MLN_BINDING("nullable=true"),
+  mln_gpu_texture* out_texture MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Gets a native or exported handle of `texture`, of the kind `kind`.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED when `texture` has no handle of `kind`.
+ *
+ * Lifetimes:
+ * The objects, handles, planes, and file descriptors in `out_texture` stay
+ * valid until you dispose of `texture`.
+ */
+MLN_API mln_status mln_gpu_texture_get_handle(
+  mln_gpu_texture texture, mln_acquired_frame_texture_kind kind,
   mln_acquired_frame_texture* out_texture MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

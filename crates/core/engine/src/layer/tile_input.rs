@@ -177,23 +177,35 @@ impl<'a> RasterTile<'a> {
         })
     }
 
-    /// The tile's image, which a texture uploads.
+    /// The tile's static or decoded raster image, which a layer uploads to its
+    /// own texture. Returns `None` for a dynamic image source whose texture is
+    /// already uploaded in place (see [`shared_texture`](Self::shared_texture)).
     #[must_use]
-    pub fn image(self) -> RasterImage {
+    pub fn image(self) -> Option<RasterImage> {
         match self {
-            RasterTile::Tile(raster) => raster.image.clone(),
-            RasterTile::Image(image) => RasterImage::Pixels(Arc::clone(&image.image)),
+            RasterTile::Tile(raster) => Some(raster.image.clone()),
+            RasterTile::Image(image) => image.static_image().map(|img| RasterImage::Pixels(Arc::clone(img))),
+        }
+    }
+
+    /// The shared GPU texture of a dynamic image source, once uploaded.
+    #[must_use]
+    pub fn shared_texture(self) -> Option<&'a crate::draw::store::Texture> {
+        match self {
+            RasterTile::Tile(_) => None,
+            RasterTile::Image(image) => image.shared_texture(),
         }
     }
 
     /// The tile's texels, where they are in memory: in the browser, a
     /// raster tile's stay in the bitmap the browser decoded
-    /// (`RasterImage::Bitmap`).
+    /// (`RasterImage::Bitmap`), and a GPU-backed dynamic image source keeps
+    /// its texels on the GPU.
     #[must_use]
     pub fn pixels(self) -> Option<&'a PremultipliedImage> {
         match self {
             RasterTile::Tile(raster) => raster.image.pixels(),
-            RasterTile::Image(image) => Some(&image.image),
+            RasterTile::Image(image) => image.pixels(),
         }
     }
 

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use mln_gfx::gpu::{Gpu, GpuError, TextureCopy, TextureFormat};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::geo::LatLng;
@@ -17,7 +18,10 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::{IndexBuffer, Indexes};
 use crate::draw::range::DrawRange;
+use crate::draw::store::Texture;
+use crate::draw::texture2d::texture_size;
 use crate::draw::vertices::VertexBuffer;
+use crate::image::ImageFrame;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::log_target;
 use crate::render::tile::{RenderTile, TileContent};
@@ -231,12 +235,20 @@ enum Mesh {
     Stored(ImageMesh),
 }
 
+/// What an image tile holds: static CPU pixels from the style, or a dynamic
+/// frame whose standalone GPU texture refreshes in place without changing tile
+/// identity.
+enum ImageTileContent {
+    Static(Arc<PremultipliedImage>),
+    Dynamic { frame: Arc<ImageFrame>, texture: Option<Texture>, dirty: bool },
+}
+
 /// What an image source shows in each of its tiles: its image, and the mesh
 /// of the unit square that the image's quad puts in the tile. The raster
 /// layers that draw the source share them.
 pub struct ImageTile {
     id: SimpleIdentity,
-    pub(crate) image: Arc<PremultipliedImage>,
+    content: ImageTileContent,
     mesh: Mesh,
     /// Counts the changes of the mesh, after which the layers build their
     /// draws of the image again.
@@ -249,17 +261,79 @@ pub struct ImageTile {
 }
 
 impl ImageTile {
-    /// The tile of `image`, which it shares, without a mesh.
+    /// The tile of a static `image`, which it shares, without a mesh.
     #[must_use]
     fn new(image: Arc<PremultipliedImage>) -> Self {
         ImageTile {
             id: SimpleIdentity::new(),
-            image,
+            content: ImageTileContent::Static(image),
             mesh: Mesh::None,
             generation: 0,
             bounds: [0; 4],
             quad: ImageQuad::TILE,
         }
+    }
+
+    /// The tile of a dynamic `frame`, refreshed in place across frame updates.
+    #[must_use]
+    fn new_dynamic(frame: Arc<ImageFrame>) -> Self {
+        ImageTile {
+            id: SimpleIdentity::new(),
+            content: ImageTileContent::Dynamic { frame, texture: None, dirty: true },
+            mesh: Mesh::None,
+            generation: 0,
+            bounds: [0; 4],
+            quad: ImageQuad::TILE,
+        }
+    }
+
+    /// The tile's static CPU pixels, if it isn't dynamic.
+    #[must_use]
+    pub(crate) fn static_image(&self) -> Option<&Arc<PremultipliedImage>> {
+        match &self.content {
+            ImageTileContent::Static(image) => Some(image),
+            ImageTileContent::Dynamic { .. } => None,
+        }
+    }
+
+    /// The tile's CPU pixels, when static or backed by a CPU pixel frame.
+    #[must_use]
+    pub(crate) fn pixels(&self) -> Option<&PremultipliedImage> {
+        match &self.content {
+            ImageTileContent::Static(image) => Some(image),
+            ImageTileContent::Dynamic { frame, .. } => match frame.as_ref() {
+                ImageFrame::Pixels(pixels) => Some(pixels),
+                ImageFrame::Texture { .. } => None,
+            },
+        }
+    }
+
+    /// The shared GPU texture for a dynamic image source tile, once uploaded.
+    #[must_use]
+    pub(crate) fn shared_texture(&self) -> Option<&Texture> {
+        match &self.content {
+            ImageTileContent::Static(_) => None,
+            ImageTileContent::Dynamic { texture, .. } => texture.as_ref(),
+        }
+    }
+
+    /// Replaces the frame of a dynamic tile in place, keeping its identity and
+    /// GPU texture handle. Returns whether the frame changed.
+    fn set_dynamic_frame(&mut self, next: Arc<ImageFrame>) -> bool {
+        if let ImageTileContent::Dynamic { frame, dirty, .. } = &mut self.content {
+            if Arc::ptr_eq(frame, &next) {
+                return false;
+            }
+            *frame = next;
+            *dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// Whether this tile holds a GPU-backed dynamic frame.
+    fn has_gpu_frame(&self) -> bool {
+        matches!(&self.content, ImageTileContent::Dynamic { frame, .. } if frame.is_gpu())
     }
 
     /// The tile's identity, by which the layers keep the image's texture.
@@ -300,9 +374,9 @@ impl ImageTile {
         }
     }
 
-    /// Moves the mesh into `context`'s stores, unless it is there or there
-    /// is none.
-    fn upload(&mut self, context: &mut Context) {
+    /// Moves the mesh into `context`'s stores and refreshes a dynamic frame's
+    /// standalone GPU texture in place.
+    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         self.mesh = match std::mem::replace(&mut self.mesh, Mesh::None) {
             Mesh::Data { vertices, indices } if !vertices.is_empty() => {
                 let range = DrawRange::indexes(indices.len());
@@ -311,6 +385,43 @@ impl ImageTile {
             }
             mesh => mesh,
         };
+        if let ImageTileContent::Dynamic { frame, texture, dirty } = &mut self.content
+            && (*dirty || texture.is_none())
+        {
+            let size = texture_size(frame.size());
+            if size.width.max(size.height) > context.caps().max_texture_size {
+                *dirty = false;
+                context.fail("Dynamic image source frame exceeds max texture size".to_owned());
+                return;
+            }
+            let tex = texture.get_or_insert_with(|| {
+                context.add_texture_with(|t| {
+                    t.set_size(size);
+                    t.set_format(TextureFormat::Rgba8Unorm);
+                })
+            });
+            *dirty = false;
+            let result = match frame.as_ref() {
+                ImageFrame::Pixels(pixels) => {
+                    context.upload_texture_data(gpu, tex, &pixels.data, texture_size(pixels.size))
+                }
+                ImageFrame::Texture { source, region } => {
+                    if let Some(mut handle) = context.texture_mut(tex) {
+                        handle.set_size(region.size);
+                        handle.set_format(TextureFormat::Rgba8Unorm);
+                    }
+                    context.create_texture(gpu, tex).and_then(|dest| {
+                        gpu.write_texture_from_gpu(dest, source, &[TextureCopy { source: *region, x: 0, y: 0 }])
+                    })
+                }
+            };
+            if let Err(error) = result {
+                context.fail(format!("Updating a dynamic image source failed: {error}"));
+                if !matches!(error, GpuError::Invalid(_) | GpuError::Unsupported(_)) {
+                    *dirty = true;
+                }
+            }
+        }
     }
 }
 
@@ -465,6 +576,8 @@ pub(crate) struct RenderImageSource {
     /// Cached result of `image_of(&base.style_source)`, updated only when
     /// `base.style_source` changes.
     source_image: Option<SourceImage>,
+    /// Latest dynamic frame published for this source without reloading it.
+    frame: Option<Arc<ImageFrame>>,
     /// Projection- and coordinate-dependent quad geometry, cached until either
     /// changes.
     cached_geometry: Option<Box<CachedImageGeometry>>,
@@ -487,6 +600,7 @@ impl RenderImageSource {
             base: RenderSourceBase::new(style_source),
             image_of,
             source_image,
+            frame: None,
             cached_geometry: None,
             tile: None,
             tile_ids: Vec::new(),
@@ -497,11 +611,43 @@ impl RenderImageSource {
         }
     }
 
+    /// Updates the dynamic frame bound to this source. Returns whether the
+    /// frame changed, so terrain drapes can redraw.
+    pub(crate) fn set_frame(&mut self, frame: Option<&Arc<ImageFrame>>) -> bool {
+        let same = match (&self.frame, frame) {
+            (None, None) => true,
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            _ => false,
+        };
+        if same {
+            return false;
+        }
+        self.frame = frame.cloned();
+        if let Some(next) = frame
+            && let Some(tile) = &mut self.tile
+        {
+            tile.set_dynamic_frame(Arc::clone(next));
+        }
+        true
+    }
+
+    /// Drops any GPU-backed dynamic frame held by this source on context loss.
+    pub(crate) fn clear_gpu_frames(&mut self) {
+        if self.frame.as_ref().is_some_and(|frame| frame.is_gpu()) {
+            self.frame = None;
+        }
+        if self.tile.as_ref().is_some_and(|tile| tile.has_gpu_frame()) {
+            self.tile = None;
+        }
+    }
+
     /// Whether the source's image has arrived. A source without an image
     /// (one made without a url) has nothing to load, so a still render of it
     /// finishes.
     fn loaded(&self) -> bool {
-        self.tile.is_some() || self.source_image.as_ref().is_none_or(|image| image.image.is_none())
+        self.tile.is_some()
+            || self.frame.is_some()
+            || self.source_image.as_ref().is_none_or(|image| image.image.is_none())
     }
 
     // A source that draws nowhere holds no frame back: the style tracks
@@ -525,10 +671,12 @@ impl RenderImageSource {
             return;
         };
         let coords = source_image.coordinates;
-        let Some(image) = source_image.image.as_ref().filter(|image| image.valid()) else {
+        let static_image = source_image.image.as_ref().filter(|image| image.valid());
+        if self.frame.is_none() && static_image.is_none() {
+            self.tile = None;
             self.base.enabled = false;
             return;
-        };
+        }
 
         let view = parameters.view;
         let world = view.world();
@@ -615,11 +763,25 @@ impl RenderImageSource {
             return;
         }
 
-        // A changed image gets a new tile, whose id tells the layers to make
-        // its texture.
-        let tile = match &mut self.tile {
-            Some(tile) if Arc::ptr_eq(&tile.image, image) => tile,
-            slot => slot.insert(Box::new(ImageTile::new(Arc::clone(image)))),
+        // A dynamic frame updates the existing dynamic tile in place (keeping
+        // its identity, mesh, and GPU texture). A changed static image gets a
+        // new tile whose id tells the layers to make its texture.
+        let tile = if let Some(frame) = &self.frame {
+            match &mut self.tile {
+                Some(tile) if matches!(tile.content, ImageTileContent::Dynamic { .. }) => {
+                    tile.set_dynamic_frame(Arc::clone(frame));
+                    tile
+                }
+                slot => slot.insert(Box::new(ImageTile::new_dynamic(Arc::clone(frame)))),
+            }
+        } else if let Some(image) = static_image {
+            match &mut self.tile {
+                Some(tile) if tile.static_image().is_some_and(|existing| Arc::ptr_eq(existing, image)) => tile,
+                slot => slot.insert(Box::new(ImageTile::new(Arc::clone(image)))),
+            }
+        } else {
+            self.base.enabled = false;
+            return;
         };
 
         // The globe bends the quad over the sphere with the tile mesh
@@ -668,9 +830,9 @@ impl RenderImageSource {
         self.order.clear();
     }
 
-    pub(crate) fn upload(&mut self, context: &mut Context) {
+    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         if let Some(tile) = &mut self.tile {
-            tile.upload(context);
+            tile.upload(gpu, context);
         }
     }
 

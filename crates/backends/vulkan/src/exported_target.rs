@@ -489,6 +489,15 @@ struct ExportedMemory {
 
 impl ExportedMemory {
     fn new(device: &Device, extent: vk::Extent2D, layout: &Layout) -> Result<ExportedMemory, Error> {
+        Self::new_with_usage(device, extent, layout, vk::ImageUsageFlags::empty())
+    }
+
+    fn new_with_usage(
+        device: &Device,
+        extent: vk::Extent2D,
+        layout: &Layout,
+        extra_usage: vk::ImageUsageFlags,
+    ) -> Result<ExportedMemory, Error> {
         fn native(what: &'static str) -> impl Fn(vk::Result) -> Error {
             move |e| Error::failed(format!("{what} failed: {e}"))
         }
@@ -520,7 +529,7 @@ impl ExportedMemory {
             } else {
                 vk::ImageTiling::OPTIMAL
             })
-            .usage(layout.usage())
+            .usage(layout.usage() | extra_usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED)
             .push_next(&mut external);
@@ -781,7 +790,7 @@ impl Drop for ExportedMemory {
 /// The memory type that `bits` allows for an exported image: local to the
 /// device, and for a linear dmabuf one the CPU maps too, so that a reader
 /// can map it.
-fn memory_type(bits: u32, types: &vk::PhysicalDeviceMemoryProperties, linear: bool) -> Option<u32> {
+pub(crate) fn memory_type(bits: u32, types: &vk::PhysicalDeviceMemoryProperties, linear: bool) -> Option<u32> {
     let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
     let mappable = vk::MemoryPropertyFlags::HOST_VISIBLE;
     let preferred: &[vk::MemoryPropertyFlags] = if linear { &[local | mappable, mappable, local] } else { &[local] };
@@ -793,6 +802,69 @@ fn memory_type(bits: u32, types: &vk::PhysicalDeviceMemoryProperties, linear: bo
                 .find(|&index| allowed(index) && types.memory_types[index as usize].property_flags.contains(*flags))
         })
         .or_else(|| (0..types.memory_type_count).find(|&index| allowed(index)))
+}
+
+/// Owned handles of an RGBA8 dynamic image allocated for cross-API export.
+pub(crate) struct DynamicExportedMemory {
+    pub(crate) image: vk::Image,
+    pub(crate) view: vk::ImageView,
+    pub(crate) memory: vk::DeviceMemory,
+    pub(crate) export: ExportedImage,
+    #[cfg(target_os = "android")]
+    pub(crate) buffer: Option<crate::android_hardware_buffer::HardwareBuffer>,
+}
+
+/// Allocates a single RGBA8 (`R8G8B8A8_UNORM`) 2D image with `TRANSFER_SRC`
+/// usage and exports its memory as `kind`.
+pub(crate) fn allocate_rgba8_dynamic(
+    device: &Device,
+    size: Size,
+    kind: ExportKind,
+    android_usage: u64,
+    dma_buf_formats: &[DmaBufFormat],
+) -> Result<DynamicExportedMemory, Error> {
+    if !device.export_kinds().contains(kind) {
+        return Err(Error::unsupported(format!("the Vulkan device exports no {kind:?}")));
+    }
+    let layout = match kind {
+        ExportKind::OpaqueFd => Layout::OpaqueFd,
+        ExportKind::DmaBuf => {
+            let formats: Vec<DmaBufFormat> = if dma_buf_formats.is_empty() {
+                vec![DmaBufFormat { fourcc: DRM_FORMAT_ABGR8888, modifier: DRM_FORMAT_MOD_LINEAR }]
+            } else {
+                dma_buf_formats.iter().copied().filter(|f| f.fourcc == DRM_FORMAT_ABGR8888).collect()
+            };
+            let choice = dma_buf_choice(device, &formats)
+                .ok_or_else(|| Error::unsupported("no RGBA8 (ABGR8888) dmabuf format is supported"))?;
+            dma_buf_layout(device, choice)
+        }
+        #[cfg(target_os = "android")]
+        ExportKind::AndroidHardwareBuffer => Layout::AndroidHardwareBuffer { usage: android_usage },
+        #[cfg(not(target_os = "android"))]
+        ExportKind::AndroidHardwareBuffer => {
+            let _ = android_usage;
+            return Err(Error::unsupported("Android hardware buffers are only supported on Android"));
+        }
+        ExportKind::DxgiSharedHandle | ExportKind::IoSurface => {
+            return Err(Error::unsupported(format!("Vulkan dynamic RGBA8 textures do not export {kind:?}")));
+        }
+    };
+    let extent = vk::Extent2D { width: size.width, height: size.height };
+    let mut mem = ExportedMemory::new_with_usage(device, extent, &layout, vk::ImageUsageFlags::TRANSFER_SRC)?;
+    let export = mem.export.take().ok_or_else(|| Error::failed("Vulkan exported no handle"))?;
+    #[cfg(target_os = "android")]
+    let buffer = mem._buffer.take();
+    let image = std::mem::replace(&mut mem.image, vk::Image::null());
+    let view = std::mem::replace(&mut mem.view, vk::ImageView::null());
+    let memory = std::mem::replace(&mut mem.memory, vk::DeviceMemory::null());
+    Ok(DynamicExportedMemory {
+        image,
+        view,
+        memory,
+        export,
+        #[cfg(target_os = "android")]
+        buffer,
+    })
 }
 
 /// The kind of `ring` that `device` shares its images in: the first of the

@@ -251,3 +251,73 @@ fn cached_geometry_updates_on_coordinate_and_projection_change() {
         assert_abs_diff_eq!(place[1], expected[1], epsilon = identity_tol);
     }
 }
+
+#[test]
+fn dynamic_image_source_refreshes_texture_in_place_without_changing_tile_identity() {
+    use std::sync::Arc;
+
+    use mln_gfx::gpu::{Gpu as _, TextureRegion};
+
+    use crate::draw::context::Context;
+    use crate::draw::fake_gpu::FakeGpu;
+    use crate::image::{GpuImage, GpuImageSource, ImageFrame};
+
+    struct StubImage;
+    impl GpuImageSource for StubImage {}
+
+    let test = view_in(WorldMapping::default());
+    let corners =
+        [[0.0, 60.0], [45.0, 60.0], [45.0, 30.0], [0.0, 30.0]].map(|[lng, lat]| LatLng::new(lat, lng).unwrap());
+    let source = image_source("overlay", corners);
+    let mut render_source = RenderImageSource::new(source.clone(), crate::tests::image_of(&source));
+
+    let mut gpu = FakeGpu::default();
+    let mut context = Context::new(*gpu.caps());
+    let transform = TransformParameters::new(test.transform.state().view());
+
+    let src1 = GpuImage::new(StubImage);
+    let weak1 = src1.downgrade();
+    let frame1 = Arc::new(ImageFrame::texture(src1, TextureRegion { x: 0, y: 0, size: mln_gfx::Size::new(4, 4) }));
+    assert!(render_source.set_frame(Some(&frame1)));
+    assert!(!render_source.set_frame(Some(&frame1)), "same frame must not mark dirty again");
+    render_source.update(source.clone(), true, &test.parameters(MapMode::Continuous, None));
+    render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    render_source.upload(&mut gpu, &mut context);
+
+    let (id1, stamp1, tex1) = {
+        let mut contents = Vec::new();
+        render_source.tile_contents(&mut contents);
+        match contents.first() {
+            Some(Some(TileContent::Image(tile))) => (tile.id(), tile.stamp(), tile.shared_texture().unwrap().clone()),
+            _ => panic!("expected an uploaded dynamic image tile"),
+        }
+    };
+
+    // Publishing a second GPU frame keeps the same tile identity, stamp, and
+    // texture handle, and drops the superseded GPU frame immediately.
+    let src2 = GpuImage::new(StubImage);
+    let weak2 = src2.downgrade();
+    let frame2 = Arc::new(ImageFrame::texture(src2, TextureRegion { x: 0, y: 0, size: mln_gfx::Size::new(8, 8) }));
+    drop(frame1);
+    assert!(render_source.set_frame(Some(&frame2)));
+    assert!(weak1.upgrade().is_none(), "superseded GPU frame must drop immediately");
+    render_source.update(source, true, &test.parameters(MapMode::Continuous, None));
+    render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    render_source.upload(&mut gpu, &mut context);
+
+    let (id2, stamp2, tex2) = {
+        let mut contents = Vec::new();
+        render_source.tile_contents(&mut contents);
+        match contents.first() {
+            Some(Some(TileContent::Image(tile))) => (tile.id(), tile.stamp(), tile.shared_texture().unwrap().clone()),
+            _ => panic!("expected an uploaded dynamic image tile"),
+        }
+    };
+    assert_eq!(id1, id2);
+    assert_eq!(stamp1, stamp2);
+    assert_eq!(tex1.key(), tex2.key());
+
+    drop(frame2);
+    render_source.clear_gpu_frames();
+    assert!(weak2.upgrade().is_none(), "clear_gpu_frames must release the dynamic GPU image");
+}

@@ -20,12 +20,12 @@ use crate::generated::types::{
     MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE,
     MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE, MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL,
     MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL,
-    MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL, mln_acquired_frame,
-    mln_acquired_frame_info, mln_acquired_frame_texture, mln_acquired_frame_texture_data,
-    mln_acquired_frame_texture_kind, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame, mln_diagnostic,
-    mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync, mln_io_surface_frame, mln_map,
-    mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame, mln_render_frame_result, mln_status,
-    mln_vulkan_texture_frame,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GPU, mln_acquired_frame, mln_acquired_frame_info, mln_acquired_frame_texture,
+    mln_acquired_frame_texture_data, mln_acquired_frame_texture_kind, mln_android_hardware_buffer_frame,
+    mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame,
+    mln_gpu_sync, mln_io_surface_frame, mln_map, mln_metal_texture_frame, mln_opaque_fd_frame,
+    mln_open_gl_texture_frame, mln_render_frame_result, mln_status, mln_vulkan_texture_frame,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, map, render_session};
@@ -276,7 +276,7 @@ pub(crate) fn c_sync(sync: GpuSync) -> mln_gpu_sync {
 ///
 /// Fails with [`ErrorKind::InvalidArgument`] for another negative value, or
 /// one that is no `int`.
-fn sync_file_descriptor(handle: u64) -> Result<Option<i32>, Error> {
+pub(crate) fn sync_file_descriptor(handle: u64) -> Result<Option<i32>, Error> {
     let fd = i32::try_from(handle as i64).ok().or_else(|| (handle == u64::from(u32::MAX)).then_some(-1));
     match fd {
         Some(-1) => Ok(None),
@@ -461,7 +461,7 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_texture(
     export!(out_diagnostic, non_null(out_texture), {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_texture) }?;
-        if !(MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL..=MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD).contains(&kind) {
+        if !(MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL..=MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GPU).contains(&kind) {
             return Err(Error::invalid_argument("kind is invalid"));
         }
         let data = with_live_frame(frame, |object, acquired| texture_data(object, frame_texture(acquired)?, kind))?;
@@ -626,6 +626,7 @@ fn texture_data(
                 depth_format,
             };
         }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GPU => return Err(different_backend()),
         _ => return Err(Error::invalid_argument("kind is invalid")),
     }
     Ok(data)

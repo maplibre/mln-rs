@@ -20,7 +20,9 @@ pub enum ImageFrame {
     ///
     /// Several frames can share one allocation with different regions.
     /// Publication validates the size. The renderer checks compatibility
-    /// with its device and the bounds of each copy when drawing.
+    /// with its device and the bounds of each copy when drawing; after a
+    /// device change, a frame from the old device draws nothing until the host
+    /// publishes again on the new device.
     Texture {
         source: GpuImage,
         region: TextureRegion,
@@ -38,6 +40,12 @@ impl ImageFrame {
     #[must_use]
     pub fn texture(source: impl Into<GpuImage>, region: TextureRegion) -> Self {
         Self::Texture { source: source.into(), region }
+    }
+
+    /// Whether this frame references a GPU texture on a specific device.
+    #[must_use]
+    pub fn is_gpu(&self) -> bool {
+        matches!(self, Self::Texture { .. })
     }
 
     pub(crate) fn size(&self) -> Size {

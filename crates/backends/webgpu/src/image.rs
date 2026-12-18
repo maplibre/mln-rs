@@ -1,5 +1,8 @@
 //! A browser `GPUTexture` imported as a dynamic style image source.
 
+use std::any::Any;
+use std::sync::Arc;
+
 use mln_gfx::gpu::{GpuImageSource, TextureFormat};
 use mln_gfx::{Error, Size};
 use wasm_bindgen::JsValue;
@@ -15,6 +18,7 @@ pub struct WebGpuImage {
     slot: u32,
     size: Size,
     owned: bool,
+    owner: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl GpuImageSource for WebGpuImage {}
@@ -33,7 +37,7 @@ impl WebGpuImage {
             return Err(Error::invalid_argument("invalid WebGPU image size"));
         }
         let slot = js::store(texture);
-        Ok(Self { device: device.clone(), slot, size, owned: false })
+        Ok(Self { device: device.clone(), slot, size, owned: false, owner: None })
     }
 
     /// Allocates a renderable RGBA8 texture on `device` for the producer to
@@ -54,7 +58,15 @@ impl WebGpuImage {
             texture_format_code(TextureFormat::Rgba8Unorm),
             usage,
         );
-        Ok(Self { device: device.clone(), slot, size, owned: true })
+        Ok(Self { device: device.clone(), slot, size, owned: true, owner: None })
+    }
+
+    /// Keeps `owner` alive until all copies of this image have been submitted
+    /// or the frame drops.
+    #[must_use]
+    pub fn with_owner(mut self, owner: Arc<dyn Any + Send + Sync>) -> Self {
+        self.owner = Some(owner);
+        self
     }
 
     /// The underlying browser `GPUTexture`.
