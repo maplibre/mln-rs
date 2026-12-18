@@ -1,50 +1,44 @@
-//! The fonts for a character from Android's font configuration,
-//! `/system/etc/fonts.xml`, on the versions without the platform's matcher
-//! (before API level 29): the system's fonts of the family asked for, by the
-//! family names in their files, then the fonts that the configuration puts
-//! first for the character.
+//! The fonts for a character from a font configuration that lists the
+//! system's font families, as Android's (`fonts.xml`, before API level 29)
+//! and `OpenHarmony`'s do: the system's fonts of the family asked for, by
+//! their family names, then the fonts that the configuration puts first for
+//! the character.
 //!
-//! The configuration lists families of the font files in `/system/fonts`.
-//! A lookup asks for one with a name, such as `serif`, by that name or an
-//! alias of it, and gets `sans-serif`, the first, for any other. The
+//! A lookup asks for a family with a name, such as `serif`, by that name or
+//! an alias of it, and gets the first named family for any other. The
 //! families without a name draw the characters that this family lacks: in
-//! the order listed, but for the families of the text's languages, which
-//! come first. A font of theirs may stand in for one named family alone, as
-//! Noto Serif CJK does for `serif`.
-//!
-//! The configuration is a file that any process can read, so the fonts are
-//! found outside an app too.
-
-use std::path::Path;
+//! the order listed, but for those for the character's script and then those
+//! of the text's languages, which come first. A font of theirs may stand in
+//! for one named family alone, as Noto Serif CJK does for `serif` on
+//! Android.
 
 use mln_style::hash::HashMap;
 use skrifa::GlyphId;
 use skrifa::raw::tables::cmap::{Cmap, CmapIterLimits};
 use skrifa::raw::{FontData as RawData, FontRead};
 
-use super::{SystemFont, of_family};
-use crate::log_target;
+use crate::text::shaper::unicode_script;
 use crate::text::system_fonts::languages::{self, Subtags};
 use crate::text::system_fonts::source::Source;
 use crate::text::system_fonts::{Query, sfnt};
-
-const CONFIGURATION: &str = "/system/etc/fonts.xml";
-
-/// Where the configuration's font files are.
-const FONT_DIRECTORY: &str = "/system/fonts";
 
 /// How many of the configuration's fonts for a character follow the fonts of
 /// the family asked for, so that a lookup reads them all.
 const MAX_PICKED_FONTS: usize = 4;
 
+/// How many of a family's fonts a lookup by family gives, so that a lookup
+/// reads the fonts picked for the character after them too.
+const MAX_FAMILY_FONTS: usize = 8;
+
 /// Fonts that draw the same scripts in the same design.
-struct Family {
+#[derive(Debug, PartialEq)]
+pub(crate) struct Family {
     /// The name that asks for it, such as `serif`; without one, it draws
     /// what the family asked for lacks.
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// The languages it is for, as BCP 47 tags: `ja`, `zh-Hant`, `und-Arab`.
-    languages: Vec<String>,
-    fonts: Vec<Font>,
+    pub(crate) languages: Vec<String>,
+    pub(crate) fonts: Vec<Font>,
 }
 
 impl Family {
@@ -61,29 +55,32 @@ impl Family {
     }
 }
 
-struct Font {
-    source: Source,
-    weight: u16,
-    italic: bool,
+#[derive(Debug, PartialEq)]
+pub(crate) struct Font {
+    pub(crate) source: Source,
+    pub(crate) weight: u16,
+    pub(crate) italic: bool,
     /// The named family that it draws the family's scripts for, and no
     /// other.
-    fallback_for: Option<String>,
+    pub(crate) fallback_for: Option<String>,
 }
 
 /// Another name for a named family, at a weight of it if it has one:
 /// `sans-serif-thin` is `sans-serif` at 100.
-struct Alias {
-    name: String,
-    to: String,
-    weight: Option<u16>,
+#[derive(Debug, PartialEq)]
+pub(crate) struct Alias {
+    pub(crate) name: String,
+    pub(crate) to: String,
+    pub(crate) weight: Option<u16>,
 }
 
 /// The system's fonts as its font configuration lists them.
 pub(crate) struct FontList {
-    families: Vec<Family>,
-    aliases: Vec<Alias>,
-    /// The fonts with the family names in their files, read the first time
-    /// a font is looked up by family.
+    pub(crate) families: Vec<Family>,
+    pub(crate) aliases: Vec<Alias>,
+    /// The system's fonts with their family names: those the platform
+    /// listed, else those of the families, by the names in their files, read
+    /// the first time a font is looked up by family.
     fonts: Option<Vec<SystemFont>>,
     /// The characters of each font that a lookup has read: `None` for a font
     /// that can't be read.
@@ -91,53 +88,12 @@ pub(crate) struct FontList {
 }
 
 impl FontList {
-    /// The device's font configuration, or `None` where it can't be read,
-    /// which logs a warning.
-    pub(crate) fn load() -> Option<FontList> {
-        let text = std::fs::read_to_string(CONFIGURATION)
-            .inspect_err(|error| {
-                tracing::warn!(target: log_target::GLYPH, path = CONFIGURATION, error = %error, "Couldn't read the system's font configuration");
-            })
-            .ok()?;
-        Self::parse(&text, Path::new(FONT_DIRECTORY))
-            .inspect_err(|error| {
-                tracing::warn!(target: log_target::GLYPH, path = CONFIGURATION, error = %error, "Couldn't parse the system's font configuration");
-            })
-            .ok()
-    }
-
-    /// The font configuration in `text`, whose font files are in
-    /// `directory`.
-    fn parse(text: &str, directory: &Path) -> Result<FontList, roxmltree::Error> {
-        let document = roxmltree::Document::parse(text)?;
-        let mut families = Vec::new();
-        let mut aliases = Vec::new();
-        for node in document.root_element().children() {
-            match node.tag_name().name() {
-                "family" => families.push(Family {
-                    name: node.attribute("name").map(str::to_ascii_lowercase),
-                    languages: node
-                        .attribute("lang")
-                        .unwrap_or_default()
-                        .split([' ', ','])
-                        .filter(|tag| !tag.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                    fonts: node.children().filter_map(|font| parse_font(font, directory)).collect(),
-                }),
-                "alias" => {
-                    if let (Some(name), Some(to)) = (node.attribute("name"), node.attribute("to")) {
-                        aliases.push(Alias {
-                            name: name.to_ascii_lowercase(),
-                            to: to.to_ascii_lowercase(),
-                            weight: node.attribute("weight").and_then(|weight| weight.parse().ok()),
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(FontList { families, aliases, fonts: None, coverage: HashMap::default() })
+    /// The `families` and `aliases` of a configuration, and the system's
+    /// `fonts` where the platform lists them, which a lookup by family finds.
+    /// Named families come first, the first of them for a name that names
+    /// none.
+    pub(crate) fn new(families: Vec<Family>, aliases: Vec<Alias>, fonts: Option<Vec<SystemFont>>) -> FontList {
+        FontList { families, aliases, fonts, coverage: HashMap::default() }
     }
 
     /// Reads the family names of the system's fonts, ahead of the first
@@ -169,9 +125,10 @@ impl FontList {
         candidates
     }
 
-    /// The system's fonts, with the family names in their files, read the
-    /// first time. A font that the configuration lists at several weights,
-    /// as it does a variable font, is listed once.
+    /// The system's fonts: those the platform listed, else those of the
+    /// families with the family names in their files, read the first time. A
+    /// font that the configuration lists at several weights, as it does a
+    /// variable font, is listed once.
     fn fonts(&mut self) -> &[SystemFont] {
         self.fonts.get_or_insert_with(|| {
             let mut fonts: Vec<SystemFont> = Vec::new();
@@ -193,32 +150,31 @@ impl FontList {
     }
 }
 
-/// The font of a `font` element, whose text names its file: `None` for any
-/// other node, or a font without a file.
-fn parse_font(node: roxmltree::Node<'_, '_>, directory: &Path) -> Option<Font> {
-    if !node.has_tag_name("font") {
-        return None;
+/// A system font, with its family name.
+#[derive(Debug)]
+pub(crate) struct SystemFont {
+    pub(crate) family: String,
+    pub(crate) weight: u16,
+    pub(crate) italic: bool,
+    pub(crate) source: Source,
+}
+
+/// The fonts of `fonts` whose family is `family`, of `query`'s style if the
+/// family has it, the weight closest to `query`'s first.
+pub(crate) fn of_family(fonts: &[SystemFont], family: &str, query: &Query<'_>) -> Vec<(String, Source)> {
+    let mut found: Vec<&SystemFont> = fonts.iter().filter(|font| font.family.eq_ignore_ascii_case(family)).collect();
+    if found.iter().any(|font| font.italic == query.italic) {
+        found.retain(|font| font.italic == query.italic);
     }
-    // The file's name comes before the elements that set a variable font's
-    // axes.
-    let file: String = node.children().filter(roxmltree::Node::is_text).filter_map(|text| text.text()).collect();
-    let file = file.trim();
-    if file.is_empty() {
-        return None;
-    }
-    let index = node.attribute("index").and_then(|index| index.parse().ok()).unwrap_or(0);
-    Some(Font {
-        source: Source::File { path: directory.join(file), index },
-        weight: node.attribute("weight").and_then(|weight| weight.parse().ok()).unwrap_or(400),
-        italic: node.attribute("style") == Some("italic"),
-        fallback_for: node.attribute("fallbackFor").map(str::to_ascii_lowercase),
-    })
+    found.sort_by_key(|font| font.weight.abs_diff(query.weight));
+    found.into_iter().take(MAX_FAMILY_FONTS).map(|font| (font.family.clone(), font.source.clone())).collect()
 }
 
 /// The fonts of `families` that draw text for `query`, best first, whatever
-/// characters they have: of the family asked for, then of `sans-serif`,
-/// then of the families without a name, those of the text's languages
-/// first.
+/// characters they have: of the family asked for, then of the first named
+/// family, then of the families without a name: those for the script of
+/// `query`'s character first, whose fonts shape it, then those of the text's
+/// languages.
 fn ordered<'a>(families: &'a [Family], aliases: &[Alias], query: &Query<'_>) -> Vec<&'a Font> {
     let asked = query.family.map(str::to_ascii_lowercase);
     let alias = aliases.iter().find(|alias| Some(&alias.name) == asked.as_ref());
@@ -234,15 +190,21 @@ fn ordered<'a>(families: &'a [Family], aliases: &[Alias], query: &Query<'_>) -> 
         .filter(|(index, family)| *index != primary && (*index == 0 || family.name.is_none()))
         .map(|(_, family)| family)
         .collect();
+    // A family for the character's script draws it with that script's
+    // shaping rules, which a font that merely maps it, such as a
+    // pan-Unicode sans serif listed earlier, may lack.
+    let probe_script = unicode_script(query.probe);
+    let probe_script = std::str::from_utf8(&probe_script).unwrap_or_default();
     // The families that write the scripts of the text's languages, as their
     // readers expect ideographs drawn, in the order of the languages.
     let scripts: Vec<&str> = languages::ideographic(query.languages).map(|(_, script)| script).collect();
     let preference = |family: &&Family| {
-        let written_in = |script: &&str| family.languages.iter().any(|language| writes(language, script));
-        scripts.iter().position(written_in).unwrap_or(scripts.len())
+        let written_in = |script: &str| family.languages.iter().any(|language| writes(language, script));
+        let for_probe = written_in(probe_script);
+        (!for_probe, scripts.iter().position(|script| written_in(script)).unwrap_or(scripts.len()))
     };
-    // A stable sort: families that the languages prefer alike stay in the
-    // configuration's order.
+    // A stable sort: families that rank alike stay in the configuration's
+    // order.
     fallbacks.sort_by_key(preference);
     families
         .get(primary)
@@ -299,62 +261,61 @@ impl Coverage {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::Path;
+pub(crate) mod tests {
+    use std::path::PathBuf;
 
-    use super::{Coverage, FontList, ordered, writes};
+    use super::{Alias, Coverage, Family, Font, FontList, SystemFont, of_family, ordered, writes};
     use crate::text::system_fonts::Query;
     use crate::text::system_fonts::source::Source;
 
-    /// A font configuration as Android 9 writes it, with a font file's name
-    /// ahead of its axes, and two languages for one family.
-    const CONFIGURATION: &str = r#"<?xml version="1.0" encoding="utf-8"?>
-<!-- A comment. -->
-<familyset version="23">
-    <family name="sans-serif">
-        <font weight="400" style="normal">Sans-Regular.ttf</font>
-        <font weight="400" style="italic">Sans-Italic.ttf</font>
-        <font weight="900" style="normal">Sans-Black.ttf</font>
-        <font weight="700" style="normal">Sans-Bold.ttf</font>
-    </family>
-    <alias name="sans-serif-black" to="sans-serif" weight="900" />
-    <alias name="arial" to="sans-serif" />
-    <family name="serif">
-        <font weight="400" style="normal">Serif-Regular.ttf</font>
-    </family>
-    <family lang="und-Khmr" variant="elegant">
-        <font weight="400" style="normal">Khmer-VF.ttf
-            <axis tag="wdth" stylevalue="100.0" />
-            <axis tag="wght" stylevalue="90.0" />
-        </font>
-        <font weight="700" style="normal">Khmer-VF.ttf
-            <axis tag="wdth" stylevalue="100.0" />
-            <axis tag="wght" stylevalue="151.0" />
-        </font>
-    </family>
-    <family lang="zh-Hans">
-        <font weight="400" style="normal" index="2">CJK.ttc</font>
-        <font weight="400" style="normal" index="2" fallbackFor="serif">SerifCJK.ttc</font>
-    </family>
-    <family lang="zh-Hant zh-Bopo">
-        <font weight="400" style="normal" index="3">CJK.ttc</font>
-    </family>
-    <family lang="ja">
-        <font weight="400" style="normal" index="0">CJK.ttc</font>
-    </family>
-</familyset>"#;
+    fn font(file: &str, index: u32, weight: u16, italic: bool) -> Font {
+        let source = Source::File { path: PathBuf::from("/fonts").join(file), index };
+        Font { source, weight, italic, fallback_for: None }
+    }
 
-    fn list() -> FontList {
-        FontList::parse(CONFIGURATION, Path::new("/fonts")).unwrap()
+    fn family(name: Option<&str>, languages: &[&str], fonts: Vec<Font>) -> Family {
+        let languages = languages.iter().map(|tag| (*tag).to_owned()).collect();
+        Family { name: name.map(str::to_owned), languages, fonts }
+    }
+
+    /// A configuration's families: `sans-serif` with four styles, `serif`,
+    /// a variable font listed at two weights, two languages for one family,
+    /// and a font that stands in for `serif` alone.
+    pub(crate) fn sample_families() -> Vec<Family> {
+        let serif_cjk = Font { fallback_for: Some("serif".to_owned()), ..font("SerifCJK.ttc", 2, 400, false) };
+        vec![
+            family(
+                Some("sans-serif"),
+                &[],
+                vec![
+                    font("Sans-Regular.ttf", 0, 400, false),
+                    font("Sans-Italic.ttf", 0, 400, true),
+                    font("Sans-Black.ttf", 0, 900, false),
+                    font("Sans-Bold.ttf", 0, 700, false),
+                ],
+            ),
+            family(Some("serif"), &[], vec![font("Serif-Regular.ttf", 0, 400, false)]),
+            family(None, &["und-Khmr"], vec![font("Khmer-VF.ttf", 0, 400, false), font("Khmer-VF.ttf", 0, 700, false)]),
+            family(None, &["zh-Hans"], vec![font("CJK.ttc", 2, 400, false), serif_cjk]),
+            family(None, &["zh-Hant", "zh-Bopo"], vec![font("CJK.ttc", 3, 400, false)]),
+            family(None, &["ja"], vec![font("CJK.ttc", 0, 400, false)]),
+        ]
+    }
+
+    pub(crate) fn sample_aliases() -> Vec<Alias> {
+        vec![
+            Alias { name: "sans-serif-black".to_owned(), to: "sans-serif".to_owned(), weight: Some(900) },
+            Alias { name: "arial".to_owned(), to: "sans-serif".to_owned(), weight: None },
+        ]
     }
 
     fn query<'a>(family: Option<&'a str>, languages: &'a [String], weight: u16, italic: bool) -> Query<'a> {
         Query { name: None, family, probe: 'a', languages, weight, italic }
     }
 
-    /// The files and faces of the fonts for `query`, in order.
-    fn order(list: &FontList, query: &Query<'_>) -> Vec<String> {
-        ordered(&list.families, &list.aliases, query)
+    /// The files and faces of the sample's fonts for `query`, in order.
+    fn order(query: &Query<'_>) -> Vec<String> {
+        ordered(&sample_families(), &sample_aliases(), query)
             .into_iter()
             .map(|font| {
                 let Source::File { path, index } = &font.source;
@@ -365,24 +326,22 @@ mod tests {
     }
 
     #[test]
-    fn a_lookup_tries_sans_serif_then_the_unnamed_families_in_order() {
-        let list = list();
+    fn a_lookup_tries_the_first_named_family_then_the_unnamed_families_in_order() {
         let expected = ["Sans-Regular.ttf", "Khmer-VF.ttf", "CJK.ttc#2", "CJK.ttc#3", "CJK.ttc"];
-        assert_eq!(order(&list, &query(None, &[], 400, false)), expected);
-        assert_eq!(order(&list, &query(Some("Open Sans"), &[], 400, false)), expected);
+        assert_eq!(order(&query(None, &[], 400, false)), expected);
+        assert_eq!(order(&query(Some("Open Sans"), &[], 400, false)), expected);
     }
 
     #[test]
     fn a_named_family_comes_first_with_the_fonts_that_stand_in_for_it() {
         let expected =
             ["Serif-Regular.ttf", "Sans-Regular.ttf", "Khmer-VF.ttf", "SerifCJK.ttc#2", "CJK.ttc#3", "CJK.ttc"];
-        assert_eq!(order(&list(), &query(Some("Serif"), &[], 400, false)), expected);
+        assert_eq!(order(&query(Some("Serif"), &[], 400, false)), expected);
     }
 
     #[test]
     fn a_family_gives_its_font_closest_to_the_style_and_weight() {
-        let list = list();
-        let first = |query: &Query<'_>| order(&list, query).swap_remove(0);
+        let first = |query: &Query<'_>| order(query).swap_remove(0);
         assert_eq!(first(&query(None, &[], 700, false)), "Sans-Bold.ttf");
         assert_eq!(first(&query(None, &[], 700, true)), "Sans-Italic.ttf");
         // Of two fonts as close, the first listed.
@@ -395,7 +354,29 @@ mod tests {
     fn the_families_of_the_texts_languages_come_before_the_others() {
         let languages = ["en-US".to_owned(), "ja-JP".to_owned(), "zh-TW".to_owned()];
         let expected = ["Sans-Regular.ttf", "CJK.ttc", "CJK.ttc#3", "Khmer-VF.ttf", "CJK.ttc#2"];
-        assert_eq!(order(&list(), &query(None, &languages, 400, false)), expected);
+        assert_eq!(order(&query(None, &languages, 400, false)), expected);
+    }
+
+    #[test]
+    fn the_families_for_the_characters_script_come_first() {
+        let families = vec![
+            family(Some("sans-serif"), &[], vec![font("Sans.ttf", 0, 400, false)]),
+            family(None, &[], vec![font("NotoSans.ttf", 0, 400, false)]),
+            family(None, &["und-Arab"], vec![font("Arabic.ttf", 0, 400, false)]),
+            family(None, &["und-Deva"], vec![font("Devanagari.ttf", 0, 400, false)]),
+        ];
+        let files = |probe: char| -> Vec<String> {
+            let query = Query { probe, ..query(None, &[], 400, false) };
+            ordered(&families, &[], &query)
+                .into_iter()
+                .map(|font| {
+                    let Source::File { path, .. } = &font.source;
+                    path.file_name().unwrap().to_string_lossy().into_owned()
+                })
+                .collect()
+        };
+        assert_eq!(files('\u{0915}'), ["Sans.ttf", "Devanagari.ttf", "NotoSans.ttf", "Arabic.ttf"]);
+        assert_eq!(files('a'), ["Sans.ttf", "NotoSans.ttf", "Arabic.ttf", "Devanagari.ttf"]);
     }
 
     #[test]
@@ -406,6 +387,36 @@ mod tests {
         assert!(writes("ko", "Kore"));
         assert!(!writes("zh-Bopo", "Hant"));
         assert!(!writes("ja-Latn", "Jpan"));
+    }
+
+    #[test]
+    fn a_family_lists_its_fonts_of_the_style_asked_for_the_closest_weight_first() {
+        let font = |family: &str, weight, italic, path: &str| SystemFont {
+            family: family.to_owned(),
+            weight,
+            italic,
+            source: Source::File { path: PathBuf::from(path), index: 0 },
+        };
+        let fonts = [
+            font("Noto Serif", 400, false, "regular"),
+            font("Noto Serif", 700, true, "bold italic"),
+            font("Roboto", 700, false, "roboto"),
+            font("Noto Serif", 700, false, "bold"),
+        ];
+        let paths = |fonts: &[SystemFont], query: &Query<'_>| -> Vec<PathBuf> {
+            of_family(fonts, "noto serif", query)
+                .into_iter()
+                .map(|(_, source)| {
+                    let Source::File { path, .. } = source;
+                    path
+                })
+                .collect()
+        };
+        let query = query(Some("noto serif"), &[], 700, false);
+        assert_eq!(paths(&fonts, &query), ["bold", "regular"].map(PathBuf::from));
+        // Of a family without the style, any.
+        let query = Query { italic: true, weight: 400, ..query };
+        assert_eq!(paths(&fonts[..1], &query), ["regular"].map(PathBuf::from));
     }
 
     #[test]
@@ -421,17 +432,10 @@ mod tests {
         assert!(!Coverage::of(Vec::new()).has('a'));
     }
 
-    /// The fonts of the device's own configuration, which the versions
-    /// before API level 29 find their fonts in, and the later ones still
-    /// have: each font found for a character has it, and the family of
-    /// Latin's font is found by its name.
-    #[test]
-    fn the_devices_configuration_gives_fonts_that_have_the_character() {
-        let needed = super::super::tests::api_level() < 29;
-        let Some(mut list) = FontList::load() else {
-            assert!(!needed, "Android has the configuration before API level 29");
-            return;
-        };
+    /// Checks a device's font list: the fonts it gives for a few scripts
+    /// have their characters, and a family it gives for Latin is found by
+    /// its name. It has one for Latin if `needed`.
+    pub(crate) fn device_fonts_have_their_characters(list: &mut FontList, needed: bool) {
         let japanese = ["ja".to_owned()];
         for (c, languages) in [('a', &[][..]), ('ب', &[]), ('\u{0915}', &[]), ('\u{1780}', &[]), ('中', &japanese)] {
             let found = list.candidates(&Query { probe: c, ..query(None, languages, 400, false) });

@@ -16,8 +16,9 @@
 //!
 //! It asks the platform's font matcher, for the user's preferred languages:
 //! fontconfig on Linux and the BSDs, `AFontMatcher` on Android, or the
-//! system's font configuration before Android 10, CoreText on Apple's
-//! platforms and DirectWrite on Windows. Without one, such as on a Linux
+//! system's font configuration before Android 10, the font configuration of
+//! `OpenHarmony`'s native drawing library, CoreText on Apple's platforms and
+//! DirectWrite on Windows. Without one, such as on a Linux
 //! system without fontconfig, it finds no fonts. The browser build finds
 //! none either: the browser draws local glyphs itself
 //! (`BrowserGlyphRasterizer`).
@@ -49,8 +50,12 @@ pub mod android;
 pub(crate) mod apple;
 #[cfg(windows)]
 mod directwrite;
-#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+#[cfg(any(target_os = "android", target_env = "ohos"))]
+mod font_list;
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_env = "ohos"))))]
 mod fontconfig;
+#[cfg(target_env = "ohos")]
+mod ohos;
 
 #[cfg(not(target_family = "wasm"))]
 pub use glyphs::SystemFonts;
@@ -69,7 +74,11 @@ pub fn prefetch() {
                     Finder::Android(matcher) => matcher.prepare(),
                     Finder::AndroidFontList(list) => list.prepare(),
                 }
-                #[cfg(not(target_os = "android"))]
+                #[cfg(target_env = "ohos")]
+                match &mut fonts.lock().finder {
+                    Finder::OpenHarmony(list) => list.prepare(),
+                }
+                #[cfg(not(any(target_os = "android", target_env = "ohos")))]
                 let _ = fonts;
             }
         });
@@ -141,8 +150,11 @@ pub(crate) enum Finder {
     Android(android::FontMatcher),
     /// Android before API level 29, which has no font matcher.
     #[cfg(target_os = "android")]
-    AndroidFontList(android::FontList),
-    #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+    AndroidFontList(font_list::FontList),
+    /// `OpenHarmony`'s font configuration.
+    #[cfg(target_env = "ohos")]
+    OpenHarmony(font_list::FontList),
+    #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_env = "ohos"))))]
     Fontconfig(fontconfig::Fontconfig),
 }
 
@@ -156,7 +168,9 @@ impl Finder {
         return directwrite::DirectWrite::new().map(Finder::DirectWrite);
         #[cfg(target_os = "android")]
         return android::finder();
-        #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+        #[cfg(target_env = "ohos")]
+        return ohos::load().map(Finder::OpenHarmony);
+        #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_env = "ohos"))))]
         return fontconfig::Fontconfig::new().map(Finder::Fontconfig);
         #[expect(unreachable_code, reason = "a platform without a matcher reaches it")]
         None
@@ -174,7 +188,9 @@ impl Finder {
             Finder::Android(matcher) => matcher.candidates(query),
             #[cfg(target_os = "android")]
             Finder::AndroidFontList(list) => list.candidates(query),
-            #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+            #[cfg(target_env = "ohos")]
+            Finder::OpenHarmony(list) => list.candidates(query),
+            #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_env = "ohos"))))]
             Finder::Fontconfig(fontconfig) => fontconfig.candidates(query),
         }
     }

@@ -58,7 +58,10 @@ impl Source {
     }
 
     /// The font's family name, from its `name` table.
-    #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "the other matchers name the family"))]
+    #[cfg_attr(
+        not(any(target_os = "android", target_env = "ohos")),
+        expect(dead_code, reason = "the other matchers name the family")
+    )]
     pub(crate) fn family_name(&self) -> Option<String> {
         family_name(&self.tables(&[*b"name"])?)
     }
@@ -66,7 +69,7 @@ impl Source {
 
 /// The family name in `tables`' `name` table: the typographic family, where
 /// the font has one, else the family.
-fn family_name(tables: &[Table]) -> Option<String> {
+pub(crate) fn family_name(tables: &[Table]) -> Option<String> {
     let data = tables.iter().find(|(tag, _)| tag == b"name").map(|(_, data)| RawData::new(data))?;
     let name = Name::read(data).ok()?;
     let find = |id: NameId| {
