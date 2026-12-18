@@ -102,7 +102,7 @@ extern "C" {
 // NOLINTBEGIN(modernize-use-using,modernize-use-trailing-return-type)
 
 /** Current Plugin ABI version passed in `mln_plugin_host.abi_version`. */
-#define MLN_PLUGIN_ABI_VERSION 1u
+#define MLN_PLUGIN_ABI_VERSION 2u
 
 /** Default exported entry symbol for dynamically loaded native plugins. */
 #define MLN_PLUGIN_DEFAULT_SYMBOL "mln_plugin_entry"

@@ -17,30 +17,25 @@ float2 wall_normal(uint bits, float2 own) {
 ";
 
 const SHADE: &str = r"
-// The color of a surface of `color` in the directional light `light`
-// (`light_of`), at `opacity`.
+// Only the increase above the implicit ambient level comes from the sun.
+float3 lit_color(float3 base, float peak, float facing, float gradient) {
+    float low = 1.0 - props.light_intensity;
+    float3 sun = props.light_color;
+    if (props.ambient_light.w > 0.0) {
+        float direct = (peak - low) * facing;
+        float3 lighting = props.ambient_light.rgb + direct * sun;
+        return clamp(base * lighting * gradient, (float3)0.0, (float3)1.0);
+    }
+    float directional = lerp(low, peak, facing) * gradient;
+    float3 minimum = 0.3 * (1.0 - sun);
+    return clamp(base * directional * sun, minimum, (float3)1.0);
+}
+
 float4 shade(float4 color, float2 light, float opacity) {
-    // Relative luminance (how dark/bright is the surface color?)
     float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    float4 vcolor = float4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    color += float4(0.03, 0.03, 0.03, 1.0);
-
-    // Adjust directional so that the range of values for highlight/shading is
-    // narrower with lower light intensity and with lighter/brighter surface colors
-    float minDirectional = 1.0 - props.light_intensity;
-    float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    float directional = lerp(minDirectional, maxDirectional, light.x) * light.y;
-
-    // Assign final color based on surface + ambient light color, diffuse light directional,
-    // and light color with lower bounds adjusted to hue of light so that shading is tinted
-    // with the complementary (opposite) color to the light color
-    float3 light_color = props.light_color;
-    float3 minLight = lerp((float3)0.0, (float3)0.3, 1.0 - light_color.rgb);
-    vcolor += float4(clamp(color.rgb * directional * light_color.rgb, minLight, (float3)1.0), 0.0);
-    return vcolor * opacity;
+    float peak = max(1.0 - luminance + props.light_intensity, 1.0);
+    float3 lit = lit_color(color.rgb + 0.03, peak, light.x, light.y);
+    return float4(lit, 1.0) * opacity;
 }
 ";
 
@@ -637,6 +632,7 @@ struct Varyings {
     vertex: &[
         HLSL_PATTERN_POS,
         LIGHT_AT,
+        SHADE,
         r"
 #ifdef SHADOWS
 ",
@@ -740,28 +736,19 @@ Varyings main(VertexInput input) {
 
     float2 pos = float2(input.a_pos); // extrusion top
 
-    float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
     float ndotl = clamp(dot(normal, light_at(pos)), 0.0, 1.0);
-    float directional = lerp((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         float fMin = lerp(0.7, 0.98, 1.0 - props.light_intensity);
         float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    float3 min_light = lerp((float3)0.0, (float3)0.3, 1.0 - props.light_color);
-    lighting.rgb += clamp(directional * props.light_color, min_light, (float3)1.0);
-    lighting *= opacity;
-
-    output.lighting = lighting;
+    output.lighting = float4(lit_color((float3)1.0, peak, ndotl, gradient), 1.0) * opacity;
 #ifdef SHADOWS
-    float4 shadow_lighting = float4(0.0, 0.0, 0.0, 1.0);
-    float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    shadow_lighting.rgb += clamp(shadow_directional * props.light_color, min_light, (float3)1.0);
-    output.shadow_lighting = shadow_lighting * opacity;
+    output.shadow_lighting = float4(lit_color((float3)1.0, peak, 0.0, gradient), 1.0) * opacity;
     float bias_m = props.shadow_params.y;
     float2 biased_pos = pos - normal.xy * (bias_m * drawableVector[ubo_index].shadow_globe.w);
     float biased_z = z + normal.z * bias_m;
@@ -850,6 +837,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: HlslSource = HlslSource {
         HLSL_PATTERN_POS,
         WALL_NORMAL,
         LIGHT_AT,
+        SHADE,
         r"
 #ifdef SHADOWS
 ",
@@ -979,28 +967,19 @@ Varyings main(VertexInput input) {
 
     float2 pos = float2(edgedistance, z * drawableVector[ubo_index].height_factor); // extrusion side
 
-    float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
     float ndotl = clamp(dot(normal, light_at(at)), 0.0, 1.0);
-    float directional = lerp((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         float fMin = lerp(0.7, 0.98, 1.0 - props.light_intensity);
         float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    float3 min_light = lerp((float3)0.0, (float3)0.3, 1.0 - props.light_color);
-    lighting.rgb += clamp(directional * props.light_color, min_light, (float3)1.0);
-    lighting *= opacity;
-
-    output.lighting = lighting;
+    output.lighting = float4(lit_color((float3)1.0, peak, ndotl, gradient), 1.0) * opacity;
 #ifdef SHADOWS
-    float4 shadow_lighting = float4(0.0, 0.0, 0.0, 1.0);
-    float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    shadow_lighting.rgb += clamp(shadow_directional * props.light_color, min_light, (float3)1.0);
-    output.shadow_lighting = shadow_lighting * opacity;
+    output.shadow_lighting = float4(lit_color((float3)1.0, peak, 0.0, gradient), 1.0) * opacity;
     float bias_m = props.shadow_params.y;
     float2 biased_pos = at - normal.xy * (bias_m * drawableVector[ubo_index].shadow_globe.w);
     float biased_z = z + normal.z * bias_m;

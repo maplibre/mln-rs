@@ -227,28 +227,26 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 "
 );
 
-/// The shading of the plain shaders, which the vertex stages and the
-/// fragment stages of the variants that color by elevation read.
-const PLAIN_PRELUDE: &str = r"
-// The color of a surface of `in_color` in the directional light `light`
-// ([`light_of`]), at `opacity`.
-fn shade(in_color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
-    // The surface's own luminance, before the ambient light that keeps it
-    // from going black.
-    let luminance = dot(in_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let color = in_color + vec4<f32>(0.03, 0.03, 0.03, 1.0);
+/// Shading shared by solid surfaces, elevation colors and patterns.
+const SHADING: &str = r"
+// Only the increase above the implicit ambient level comes from the sun.
+fn lit_color(base: vec3<f32>, peak: f32, facing: f32, gradient: f32) -> vec3<f32> {
+    let low = 1.0 - props.light_intensity;
+    if (props.ambient_light.w > 0.0) {
+        let direct = (peak - low) * facing;
+        let lighting = props.ambient_light.rgb + direct * props.light_color;
+        return saturate(base * lighting * gradient);
+    }
+    let directional = mix(low, peak, facing) * gradient;
+    let minimum = 0.3 * (1.0 - props.light_color);
+    return clamp(base * directional * props.light_color, minimum, vec3<f32>(1.0));
+}
 
-    let minDirectional = 1.0 - props.light_intensity;
-    let maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    let directional = mix(minDirectional, maxDirectional, light.x) * light.y;
-
-    let lightColor = props.light_color;
-    let minLight = mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor);
-    let lit = clamp(color.rgb * directional * lightColor, minLight, vec3<f32>(1.0));
-
-    var vcolor = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    vcolor += vec4<f32>(lit, 0.0);
-    return vcolor * opacity;
+fn shade(color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
+    let luminance = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let peak = max(1.0 - luminance + props.light_intensity, 1.0);
+    let lit = lit_color(color.rgb + 0.03, peak, light.x, light.y);
+    return vec4<f32>(lit, 1.0) * opacity;
 }
 ";
 
@@ -415,22 +413,17 @@ struct VertexOutput {
 // ([`light_at`]), at `t` (0 at the base, 1 at the top) of a wall, at
 // `opacity`.
 fn lighting_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
-    var lighting = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    var directional = clamp(dot(normal, light), 0.0, 1.0);
-    directional = mix(1.0 - props.light_intensity, max(0.5 + props.light_intensity, 1.0), directional);
-
+    let facing = clamp(dot(normal, light), 0.0, 1.0);
+    let peak = max(0.5 + props.light_intensity, 1.0);
+    var gradient = 1.0;
     if (normal.z == 0.0) {
         let gradientMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         let factor = clamp((t + max(baseValue, 0.0)) * sqrt(max(heightValue, 0.0) / 150.0), gradientMin, 1.0);
-        directional *= (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
+        gradient = (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
     }
 
-    let lightColor = props.light_color;
-    let lit = clamp(directional * lightColor,
-                    mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor),
-                    vec3<f32>(1.0));
-    lighting = vec4<f32>(lighting.rgb + lit, lighting.a);
-    return lighting * opacity;
+    let lit = lit_color(vec3<f32>(1.0), peak, facing, gradient);
+    return vec4<f32>(lit, 1.0) * opacity;
 }
 
 // Sets the output's pattern positions and data-driven patterns for the point
@@ -751,7 +744,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(PLAIN_PRELUDE),
+    prelude: Some(SHADING),
 };
 
 /// The instanced fill extrusion walls.
@@ -791,7 +784,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(PLAIN_PRELUDE),
+    prelude: Some(SHADING),
 };
 
 /// The pulled fill extrusion walls.
@@ -903,7 +896,7 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(PLAIN_PRELUDE),
+    prelude: Some(SHADING),
 };
 
 /// The fill extrusion pattern roofs.
@@ -943,7 +936,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#
     )),
     fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
-    prelude: None,
+    prelude: Some(SHADING),
 };
 
 /// The instanced fill extrusion pattern walls.
@@ -984,7 +977,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#
     )),
     fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
-    prelude: None,
+    prelude: Some(SHADING),
 };
 
 /// The ground's occlusion around the walls: an instance is a wall, as the

@@ -144,6 +144,26 @@ float wall_occlusion(const float height, device const FillExtrusionPropsUBO& pro
     };
 }
 
+macro_rules! surface_lighting {
+    () => {
+        r"
+// Only the increase above the implicit ambient level comes from the sun.
+float3 lit_color(const float3 base, const float peak, const float facing, const float gradient, device const FillExtrusionPropsUBO& props) {
+    const float low = 1.0 - props.light_intensity;
+    const float3 sun = float3(props.light_color);
+    if (props.ambient_light.w > 0.0) {
+        const float direct = (peak - low) * facing;
+        const float3 lighting = props.ambient_light.rgb + direct * sun;
+        return clamp(base * lighting * gradient, float3(0.0), float3(1.0));
+    }
+    const float directional = mix(low, peak, facing) * gradient;
+    const float3 minimum = 0.3 * (1.0 - sun);
+    return clamp(base * directional * sun, minimum, float3(1.0));
+}
+"
+    };
+}
+
 /// The plain roofs' and walls' lighting, their fragment stage and
 /// `plain_stage`, which sets a vertex's stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
@@ -152,6 +172,7 @@ macro_rules! plain_stage {
     () => {
         concat!(
             light_at!(),
+            surface_lighting!(),
             wall_occlusion!(),
             mln_engine::draw::shadow::msl::shadow_project!(),
             mln_engine::draw::shadow::msl::shadow_sample!(),
@@ -202,30 +223,11 @@ float2 light_of(const float3 normal, const float3 light, const float t, const fl
     return float2(directionalFraction, gradient);
 }
 
-// The color of a surface of `color` in the directional light `light`
-// (`light_of`), at `opacity`.
 float4 shade(float4 color, const float2 light, const float opacity, device const FillExtrusionPropsUBO& props) {
-    // Relative luminance (how dark/bright is the surface color?)
     const float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    float4 vcolor = float4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    color += min(float4(0.03, 0.03, 0.03, 1.0), float4(1.0));
-
-    // Adjust directional so that the range of values for highlight/shading is
-    // narrower with lower light intensity and with lighter/brighter surface colors
-    const float minDirectional = 1.0 - props.light_intensity;
-    const float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    const float directional = mix(minDirectional, maxDirectional, light.x) * light.y;
-
-    // Assign final color based on surface + ambient light color, diffuse light directional,
-    // and light color with lower bounds adjusted to hue of light so that shading is tinted
-    // with the complementary (opposite) color to the light color
-    const float3 light_color = float3(props.light_color);
-    const float3 minLight = mix(0.0, 0.3, 1.0 - light_color.rgb);
-    vcolor += float4(clamp(color.rgb * directional * light_color.rgb, minLight, 1.0), 0.0);
-    return vcolor * opacity;
+    const float peak = max(1.0 - luminance + props.light_intensity, 1.0);
+    const float3 lit = lit_color(color.rgb + 0.03, peak, light.x, light.y, props);
+    return float4(lit, 1.0) * opacity;
 }
 
 struct FragmentStage {
@@ -564,6 +566,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: MslSource = MslSource {
     source: concat!(
         pattern_pos!(),
         light_at!(),
+        surface_lighting!(),
         wall_occlusion!(),
         wall_normal!(),
         shadow_project!(),
@@ -692,26 +695,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 pos = float2(edgedistance, z * drawable.height_factor); // extrusion side
 
-    float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
     const float ndotl = clamp(dot(normal, light_at(at, projectionVector[uboIndex], props)), 0.0, 1.0);
-    float directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    const float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         const float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    const float3 min_light = mix(float3(0.0), float3(0.3), 1.0 - float3(props.light_color));
-    lighting.rgb += clamp(directional * float3(props.light_color), min_light, float3(1.0));
-    lighting *= opacity;
+    const float4 lighting = float4(lit_color(float3(1.0), peak, ndotl, gradient, props), 1.0) * opacity;
 #if defined(SHADOWS)
-    const float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    float4 shadow_lighting = float4(0.0, 0.0, 0.0, 1.0);
-    shadow_lighting.rgb += clamp(shadow_directional * float3(props.light_color), min_light, float3(1.0));
-    shadow_lighting *= opacity;
+    const float4 shadow_lighting = float4(lit_color(float3(1.0), peak, 0.0, gradient, props), 1.0) * opacity;
     const float bias_m = props.shadow_params.y;
     const float2 biased_pos = at - normal.xy * (bias_m * drawable.shadow_globe.w);
     const float biased_z = z + normal.z * bias_m;
@@ -810,6 +806,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN: MslSource = MslSource {
     source: concat!(
         pattern_pos!(),
         light_at!(),
+        surface_lighting!(),
         wall_occlusion!(),
         shadow_project!(),
         shadow_sample!(),
@@ -908,26 +905,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 pos = float2(vertx.pos); // extrusion top
 
-    float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
     const float ndotl = clamp(dot(normal, light_at(pos, projectionVector[uboIndex], props)), 0.0, 1.0);
-    float directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    const float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         const float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    const float3 min_light = mix(float3(0.0), float3(0.3), 1.0 - float3(props.light_color));
-    lighting.rgb += clamp(directional * float3(props.light_color), min_light, float3(1.0));
-    lighting *= opacity;
+    const float4 lighting = float4(lit_color(float3(1.0), peak, ndotl, gradient, props), 1.0) * opacity;
 #if defined(SHADOWS)
-    const float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    float4 shadow_lighting = float4(0.0, 0.0, 0.0, 1.0);
-    shadow_lighting.rgb += clamp(shadow_directional * float3(props.light_color), min_light, float3(1.0));
-    shadow_lighting *= opacity;
+    const float4 shadow_lighting = float4(lit_color(float3(1.0), peak, 0.0, gradient, props), 1.0) * opacity;
     const float bias_m = props.shadow_params.y;
     const float2 biased_pos = pos - normal.xy * (bias_m * drawable.shadow_globe.w);
     const float biased_z = z + normal.z * bias_m;

@@ -1706,6 +1706,10 @@ impl RenderFillExtrusionLayer {
             roof_height: evaluated
                 .fill_extrusion_roof_height
                 .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_roof_height()),
+            ambient_light: light.ambient().map_or([0.0; 4], |(color, intensity)| {
+                let [r, g, b, _] = color.to_premultiplied();
+                [r * intensity, g * intensity, b * intensity, 1.0]
+            }),
             light_color: FillExtrusionBucket::light_color(light),
             wall_occlusion_intensity: occlusion.wall_intensity,
             light_position: light_position(light, state),

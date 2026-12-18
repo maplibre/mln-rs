@@ -172,34 +172,29 @@ highp float wall_occlusion(highp float height) {
     };
 }
 
-/// The plain roofs' and walls' lighting, which both their stages read.
-macro_rules! plain_shading {
+/// Shading shared by solid surfaces, elevation colors and patterns.
+macro_rules! shading {
     () => {
         r"
-// The color of a surface of `color` in the directional light `light`
-// (`light_of`), at `opacity`.
+// Only the increase above the implicit ambient level comes from the sun.
+highp vec3 lit_color(highp vec3 base, highp float peak, highp float facing, highp float gradient) {
+    highp float low = 1.0 - props.light_intensity;
+    highp vec3 sun = props.light_color;
+    if (props.ambient_light.w > 0.0) {
+        highp float direct = (peak - low) * facing;
+        highp vec3 lighting = props.ambient_light.rgb + direct * sun;
+        return clamp(base * lighting * gradient, vec3(0.0), vec3(1.0));
+    }
+    highp float directional = mix(low, peak, facing) * gradient;
+    highp vec3 minimum = 0.3 * (1.0 - sun);
+    return clamp(base * directional * sun, minimum, vec3(1.0));
+}
+
 highp vec4 shade(highp vec4 color, highp vec2 light, highp float opacity) {
-    // Relative luminance (how dark/bright is the surface color?)
     highp float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    highp vec4 vcolor = vec4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    color += vec4(0.03, 0.03, 0.03, 1.0);
-
-    // Adjust directional so that the range of values for highlight/shading is
-    // narrower with lower light intensity and with lighter/brighter surface colors
-    highp float minDirectional = 1.0 - props.light_intensity;
-    highp float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    highp float directional = mix(minDirectional, maxDirectional, light.x) * light.y;
-
-    // Assign final color based on surface + ambient light color, diffuse light directional,
-    // and light color with lower bounds adjusted to hue of light so that shading is tinted
-    // with the complementary (opposite) color to the light color
-    highp vec3 light_color = props.light_color;
-    highp vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
-    vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
-    return vcolor * opacity;
+    highp float peak = max(1.0 - luminance + props.light_intensity, 1.0);
+    highp vec3 lit = lit_color(color.rgb + 0.03, peak, light.x, light.y);
+    return vec4(lit, 1.0) * opacity;
 }
 "
     };
@@ -227,7 +222,7 @@ MLN_LOC(6) out highp vec4 v_shadow_coord;
 #endif
 ",
             wall_height!("4"),
-            plain_shading!(),
+            shading!(),
             light_at!(),
             mln_engine::draw::shadow::glsl::shadow_project!(),
             r"
@@ -304,7 +299,7 @@ MLN_LOC(1) in highp float v_elevation;
 MLN_LOC(2) flat in highp vec3 v_run;
 MLN_LOC(3) in highp vec3 v_light;
 ",
-    plain_shading!(),
+    shading!(),
     r"
 // The texel `index` of the runs, whose rows follow on from each other.
 highp vec4 elevation_texel(highp uint index) {
@@ -756,6 +751,7 @@ MLN_LOC(7) out highp vec4 v_shadow_coord;
 ",
         wall_height!("5"),
         light_at!(),
+        shading!(),
         shadow_project!(),
         r"
 void main() {
@@ -840,28 +836,19 @@ void main() {
 
     vec2 pos = vec2(a_pos); // extrusion top
 
-    vec4 lighting = vec4(0.0, 0.0, 0.0, 1.0);
     float ndotl = clamp(dot(normal, light_at(pos)), 0.0, 1.0);
-    float directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    highp float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    vec3 min_light = mix(vec3(0.0), vec3(0.3), 1.0 - props.light_color);
-    lighting.rgb += clamp(directional * props.light_color, min_light, vec3(1.0));
-    lighting *= opacity;
-
-    v_lighting = lighting;
+    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient), 1.0) * opacity;
 #ifdef SHADOWS
-    vec4 shadow_lighting = vec4(0.0, 0.0, 0.0, 1.0);
-    float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    shadow_lighting.rgb += clamp(shadow_directional * props.light_color, min_light, vec3(1.0));
-    v_shadow_lighting = shadow_lighting * opacity;
+    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient), 1.0) * opacity;
     highp float bias_m = props.shadow_params.y;
     highp vec2 biased_pos = pos - normal.xy * (bias_m * MLN_ELEM(drawableVector).shadow_globe.w);
     highp float biased_z = z + normal.z * bias_m;
@@ -914,6 +901,7 @@ MLN_LOC(7) out highp vec4 v_shadow_coord;
 ",
         wall_height!("5"),
         light_at!(),
+        shading!(),
         shadow_project!(),
         r"
 void main() {
@@ -1026,28 +1014,19 @@ void main() {
 
     vec2 pos = vec2(edgedistance, z * MLN_ELEM(drawableVector).height_factor); // extrusion side
 
-    vec4 lighting = vec4(0.0, 0.0, 0.0, 1.0);
     float ndotl = clamp(dot(normal, light_at(at)), 0.0, 1.0);
-    float directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), ndotl);
+    highp float peak = max(0.5 + props.light_intensity, 1.0);
     float gradient = 1.0;
 
     if (normal.z == 0.0) {
         float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-        directional *= gradient;
     }
 
-    vec3 min_light = mix(vec3(0.0), vec3(0.3), 1.0 - props.light_color);
-    lighting.rgb += clamp(directional * props.light_color, min_light, vec3(1.0));
-    lighting *= opacity;
-
-    v_lighting = lighting;
+    v_lighting = vec4(lit_color(vec3(1.0), peak, ndotl, gradient), 1.0) * opacity;
 #ifdef SHADOWS
-    vec4 shadow_lighting = vec4(0.0, 0.0, 0.0, 1.0);
-    float shadow_directional = (1.0 - props.light_intensity) * gradient;
-    shadow_lighting.rgb += clamp(shadow_directional * props.light_color, min_light, vec3(1.0));
-    v_shadow_lighting = shadow_lighting * opacity;
+    v_shadow_lighting = vec4(lit_color(vec3(1.0), peak, 0.0, gradient), 1.0) * opacity;
     highp float bias_m = props.shadow_params.y;
     highp vec2 biased_pos = at - normal.xy * (bias_m * MLN_ELEM(drawableVector).shadow_globe.w);
     highp float biased_z = z + normal.z * bias_m;
