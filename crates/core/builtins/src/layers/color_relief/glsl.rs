@@ -36,10 +36,7 @@ precision highp float;
 
 MLN_LOC(0) in vec2 v_pos;
 
-
 float getElevationStop(int stop, int color_ramp_size) {
-    // Neighboring fragments can take different paths through the search,
-    // so this lookup cannot use implicit derivatives.
     float x = (float(stop) + 0.5) / float(color_ramp_size);
     return textureLod(u_elevation_stops, vec2(x, 0.5), 0.0).r;
 }
@@ -55,36 +52,19 @@ void main() {
     float el = texture(u_image, v_pos).r;
     int ramp_size = MLN_ELEM(tilePropsVector).color_ramp_size;
 
-    // Binary search to find surrounding elevation stops (l and r indices)
-    int r = ramp_size - 1;
+    // Keep every fragment in the search for the same number of steps.
+    // For an odd span the two halves overlap by one interval.
     int l = 0;
-    // The elevations at l and r, as the search reads them.
-    float el_l = 0.0;
-    float el_r = 0.0;
-
-    // Perform binary search
-    while (r - l > 1) {
-        int m = (r + l) / 2;
-        float el_m = getElevationStop(m, ramp_size);
-
-        if (el < el_m) {
-            r = m;
-            el_r = el_m;
-        } else {
-            l = m;
-            el_l = el_m;
-        }
+    int span = ramp_size - 1;
+    while (span > 1) {
+        int step_size = span / 2;
+        int m = l + step_size;
+        l = el < getElevationStop(m, ramp_size) ? l : m;
+        span -= step_size;
     }
-
-    // The search never reads the ramp's ends, so read an end that l or r
-    // still is.
-    if (l == 0) {
-        el_l = getElevationStop(0, ramp_size);
-    }
-    if (r == ramp_size - 1) {
-        el_r = getElevationStop(r, ramp_size);
-    }
-
+    int r = l + span;
+    float el_l = getElevationStop(l, ramp_size);
+    float el_r = getElevationStop(r, ramp_size);
     vec4 color_l = getColorStop(l, ramp_size);
     vec4 color_r = getColorStop(r, ramp_size);
 
