@@ -31,6 +31,9 @@ pub use self::schema::{
 pub enum LabEffect {
     /// Load a showcase-owned standalone style JSON.
     LoadStyleJson { json: String, dark: bool },
+    /// A showcase-owned style changed in place on the map; `json` is the
+    /// whole style as it now stands, for hosts that mirror it elsewhere.
+    StyleEdited { json: String },
     /// Load a named style from `examples/styles.json` (e.g. `"liberty-3d"`).
     LoadCatalogStyle(&'static str),
     /// Restore the user's selected catalog style after leaving a style-owning showcase.
