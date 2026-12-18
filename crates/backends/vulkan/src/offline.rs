@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use mln_gfx::gpu::{OnceCache, ShaderKey};
 use mln_gfx::shaders::program::PropertySet;
-use mln_gfx::shaders::spirv::{payload, variant};
+use mln_gfx::shaders::spirv::{payload, specializes_paint, variant};
 use spirv::{Capability, ExecutionModel, Op};
 
 static CACHE: OnceCache<ShaderKey, Stages> = OnceCache::new();
@@ -17,7 +17,7 @@ pub(crate) struct Stages {
 }
 
 pub(crate) fn load(key: &ShaderKey) -> Result<Arc<Stages>, String> {
-    let key = key.clone().with_uniforms(PropertySet::default());
+    let key = if specializes_paint(key) { key.clone().with_uniforms(PropertySet::default()) } else { key.clone() };
     CACHE.get_or_try_init(&key, || {
         let pack = key.program().sources.spirv.ok_or("missing Vulkan shader pack")?;
         unpack(&key, pack)
