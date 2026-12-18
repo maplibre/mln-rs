@@ -3,43 +3,11 @@
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
-use crate::layers::rows::msl::{buffer_rows, texture_rows};
-
 macro_rules! circle_source {
-    ($extrude:literal, $rows:ident) => {
+    ($extrude:literal) => {
         concat!(
             ground_visibility!(),
-            $rows!(),
             r"
-
-
-float4 row_block(ROWS rows, uint feature, uint packed_layout, uint shift) {
-    uint index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
-#ifdef SOURCE_ROWS
-    return row_quad(rows, index >> 2u);
-#else
-    return row_quad(rows, index >> 1u);
-#endif
-}
-
-float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
-    float4 quad = row_block(rows, feature, packed_layout, shift);
-#ifdef SOURCE_ROWS
-    return decode_color(((packed_layout >> shift) & 2u) == 0u ? quad.xy : quad.zw);
-#else
-    return unpack_mix_color(quad, t);
-#endif
-}
-
-float row_number(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
-    float4 quad = row_block(rows, feature, packed_layout, shift);
-#ifdef SOURCE_ROWS
-    return quad[(packed_layout >> shift) & 3u];
-#else
-    return unpack_mix_float(((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw, t);
-#endif
-}
-
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 extrude;
@@ -252,27 +220,13 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 pub(crate) const CIRCLE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;", texture_rows),
+    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;"),
     fast_math: true,
 };
 
 pub(crate) const CIRCLE_GRID: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = vertx.extrude;", texture_rows),
-    fast_math: true,
-};
-
-pub(crate) const CIRCLE_BUFFER: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;", buffer_rows),
-    fast_math: true,
-};
-
-pub(crate) const CIRCLE_GRID_BUFFER: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = vertx.extrude;", buffer_rows),
+    source: circle_source!("    const float2 extrude = vertx.extrude;"),
     fast_math: true,
 };

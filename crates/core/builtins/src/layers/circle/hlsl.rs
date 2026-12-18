@@ -1,38 +1,9 @@
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
-use crate::layers::rows::hlsl::{BUFFER_ROWS, TEXTURE_ROWS};
-
 const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
 
 const VERTEX: &str = r"
-float4 row_block(ROWS rows, uint feature, uint packed_layout, uint shift) {
-    uint index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
-#ifdef SOURCE_ROWS
-    return row_quad(rows, index >> 2u);
-#else
-    return row_quad(rows, index >> 1u);
-#endif
-}
-
-float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
-    float4 quad = row_block(rows, feature, packed_layout, shift);
-#ifdef SOURCE_ROWS
-    return decode_color(((packed_layout >> shift) & 2u) == 0u ? quad.xy : quad.zw);
-#else
-    return unpack_mix_color(quad, t);
-#endif
-}
-
-float row_number(ROWS rows, uint feature, uint packed_layout, uint shift, float t) {
-    float4 quad = row_block(rows, feature, packed_layout, shift);
-#ifdef SOURCE_ROWS
-    return quad[(packed_layout >> shift) & 3u];
-#else
-    return unpack_mix_float(((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw, t);
-#endif
-}
-
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if defined(HAS_UNIFORM_u_radius)
@@ -184,7 +155,7 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[TEXTURE_ROWS, GROUND_VISIBILITY, PACKED, VERTEX],
+    vertex: &[GROUND_VISIBILITY, PACKED, VERTEX],
     fragment: &[r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
@@ -241,24 +212,6 @@ float4 main(Varyings input) : SV_Target {
 
 pub(crate) const CIRCLE_GRID: HlslSource = HlslSource {
     shared: CIRCLE.shared,
-    vertex: &[
-        TEXTURE_ROWS,
-        GROUND_VISIBILITY,
-        "float2 extrusion(VertexInput input) { return input.a_extrude; }",
-        VERTEX,
-    ],
+    vertex: &[GROUND_VISIBILITY, "float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
     fragment: CIRCLE.fragment,
-};
-
-pub(crate) const CIRCLE_BUFFER: HlslSource =
-    HlslSource { vertex: &[BUFFER_ROWS, GROUND_VISIBILITY, PACKED, VERTEX], ..CIRCLE };
-
-pub(crate) const CIRCLE_GRID_BUFFER: HlslSource = HlslSource {
-    vertex: &[
-        BUFFER_ROWS,
-        GROUND_VISIBILITY,
-        "float2 extrusion(VertexInput input) { return input.a_extrude; }",
-        VERTEX,
-    ],
-    ..CIRCLE_GRID
 };

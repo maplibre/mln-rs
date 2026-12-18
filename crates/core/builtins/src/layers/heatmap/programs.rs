@@ -11,6 +11,7 @@ use mln_gfx::shaders::source::Sources;
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
 use crate::layers::point_grid::EXTRUDE;
+use crate::layers::rows;
 use crate::shaders::IMAGE;
 
 const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
@@ -43,6 +44,7 @@ pub static HEATMAP: Program = Program {
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP)
         .msl(&msl::HEATMAP)
         .hlsl(&hlsl::HEATMAP)
@@ -66,6 +68,7 @@ pub static HEATMAP_GRID: Program = Program {
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP_GRID)
         .msl(&msl::HEATMAP_GRID)
         .hlsl(&hlsl::HEATMAP_GRID)
@@ -106,6 +109,7 @@ pub static HEATMAP_SHAPE: Program = Program {
     ],
     textures: &[ROW_TEXTURE, INTEGRAL],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP_SHAPE)
         .msl(&msl::HEATMAP_SHAPE)
         .hlsl(&hlsl::HEATMAP_SHAPE)
@@ -120,10 +124,11 @@ pub static HEATMAP_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[],
     sources: Sources::NONE
-        .wgsl(&wgsl::HEATMAP_BUFFER)
-        .msl(&msl::HEATMAP_BUFFER)
-        .hlsl(&hlsl::HEATMAP_BUFFER)
-        .glsl(&glsl::HEATMAP_BUFFER)
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .wgsl(&wgsl::HEATMAP)
+        .msl(&msl::HEATMAP)
+        .hlsl(&hlsl::HEATMAP)
+        .glsl(&glsl::HEATMAP)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapBufferShader.br")),
     ..HEATMAP
 };
@@ -133,10 +138,11 @@ pub static HEATMAP_GRID_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[],
     sources: Sources::NONE
-        .wgsl(&wgsl::HEATMAP_GRID_BUFFER)
-        .msl(&msl::HEATMAP_GRID_BUFFER)
-        .hlsl(&hlsl::HEATMAP_GRID_BUFFER)
-        .glsl(&glsl::HEATMAP_GRID_BUFFER)
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .wgsl(&wgsl::HEATMAP_GRID)
+        .msl(&msl::HEATMAP_GRID)
+        .hlsl(&hlsl::HEATMAP_GRID)
+        .glsl(&glsl::HEATMAP_GRID)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapGridBufferShader.br")),
     ..HEATMAP_GRID
 };
@@ -146,10 +152,11 @@ pub static HEATMAP_SHAPE_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[ProgramTexture::UNUSED, INTEGRAL],
     sources: Sources::NONE
-        .wgsl(&wgsl::HEATMAP_SHAPE_BUFFER)
-        .msl(&msl::HEATMAP_SHAPE_BUFFER)
-        .hlsl(&hlsl::HEATMAP_SHAPE_BUFFER)
-        .glsl(&glsl::HEATMAP_SHAPE_BUFFER)
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .wgsl(&wgsl::HEATMAP_SHAPE)
+        .msl(&msl::HEATMAP_SHAPE)
+        .hlsl(&hlsl::HEATMAP_SHAPE)
+        .glsl(&glsl::HEATMAP_SHAPE)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeBufferShader.br")),
     ..HEATMAP_SHAPE
 };

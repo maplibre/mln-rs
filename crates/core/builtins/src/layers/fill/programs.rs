@@ -1,9 +1,9 @@
 //! The fills' programs.
 
 use mln_engine::draw::POS;
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, Short4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Short2, Short4, UInt};
 use mln_gfx::shaders::program::{
-    Attribute, Define, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
@@ -12,7 +12,7 @@ use super::ubo::{
     FillPatternTilePropsUBO, FillTilePropsUnionUBO,
 };
 use super::{glsl, hlsl, msl, wgsl};
-use crate::layers::TILE_CLIP_DEFINES;
+use crate::layers::rows;
 use crate::shaders::IMAGE;
 
 /// The define of the fill programs' variants that clip to their tile.
@@ -39,19 +39,14 @@ const FILL_PATTERN_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer { stages: Stages::Both, ..FILL_PROPS },
 ];
 
-const FILL_COLOR: Attribute = Attribute::new("color", Float4);
+const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
+const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
+const ROW_BUFFER: ProgramBuffer =
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
 
-const FILL_OPACITY: Attribute = Attribute::new("opacity", Float2);
-
-const FILL_OUTLINE_COLOR: Attribute = Attribute::new("outline_color", Float4);
-
-const FILL_PATTERN_FROM: Attribute = Attribute::new("pattern_from", UShort4);
-
-const FILL_PATTERN_TO: Attribute = Attribute::new("pattern_to", UShort4);
-
-/// The pixel ratio of a feature's pattern image, in the first of two floats as
-/// the other float properties' attributes are.
-const FILL_PATTERN_PIXEL_RATIO: Attribute = Attribute::new("pattern_pixel_ratio", Float2);
+const DEFINES: &[&str] = &["TILE_CLIP", "SOURCE_ROWS", "ROUNDED_CORNERS"];
+pub(crate) const ROUNDED_CORNERS: Define = FILL.define("ROUNDED_CORNERS");
+pub(crate) const SOURCE_ROWS: Define = FILL.define("SOURCE_ROWS");
 
 /// An outline instance's vertex, and where its segment of the outline ends.
 const FILL_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
@@ -59,48 +54,24 @@ const FILL_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
 const FILL_OUTLINE_END: Attribute = Attribute::new("outline_end", Short2);
 
 /// How a vertex moves with the corner distance (`FillArcVertex`).
-const FILL_ARC: Attribute = Attribute::new("arc", Short4);
+const FILL_ARC: Attribute = Attribute::new("arc", Short4).only_in(Variants::Defined("ROUNDED_CORNERS"));
 
 /// How an outline instance's vertex and its segment's end move with the
 /// corner distance.
-const FILL_OUTLINE_POS_ARC: Attribute = Attribute::new("outline_pos_arc", Short4);
+const FILL_OUTLINE_POS_ARC: Attribute =
+    Attribute::new("outline_pos_arc", Short4).only_in(Variants::Defined("ROUNDED_CORNERS"));
 
-const FILL_OUTLINE_END_ARC: Attribute = Attribute::new("outline_end_arc", Short4);
+const FILL_OUTLINE_END_ARC: Attribute =
+    Attribute::new("outline_end_arc", Short4).only_in(Variants::Defined("ROUNDED_CORNERS"));
 
-// The arcs are properties of the programs that read them, so that a bucket
-// whose fills don't round draws a variant that reads them "from their
-// uniforms": it declares and binds no arcs, and its vertices stay put.
-const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("opacity"), Property::new("arc")];
-
-const FILL_OUTLINE_PROPERTIES: &[Property] =
-    &[Property::new("opacity"), Property::new("outline_color"), Property::new("arc")];
-
-const FILL_OUTLINE_PULLED_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
-
-const FILL_OUTLINE_INSTANCED_PROPERTIES: &[Property] = &[
-    Property::new("opacity"),
-    Property::new("outline_color"),
-    Property::new("outline_pos_arc"),
-    Property::new("outline_end_arc"),
-];
-
+const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("opacity")];
+const FILL_OUTLINE_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
 const FILL_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("color"),
     Property::new("opacity"),
     Property::new("pattern_from"),
     Property::new("pattern_to"),
     Property::new("pattern_pixel_ratio"),
-    Property::new("arc"),
-];
-
-const FILL_OUTLINE_PATTERN_INSTANCED_PROPERTIES: &[Property] = &[
-    Property::new("color"),
-    Property::new("opacity"),
-    Property::new("pattern_from"),
-    Property::new("pattern_to"),
-    Property::new("pattern_pixel_ratio"),
-    Property::new("outline_pos_arc"),
-    Property::new("outline_end_arc"),
 ];
 
 pub static FILL: Program = Program {
@@ -109,12 +80,14 @@ pub static FILL: Program = Program {
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[POS, FILL_COLOR, FILL_OPACITY, FILL_ARC],
+    attributes: &[POS, FEATURE, FILL_ARC],
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: FILL_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL)
         .msl(&msl::FILL)
         .hlsl(&hlsl::FILL)
@@ -123,25 +96,51 @@ pub static FILL: Program = Program {
         .glsl_es(&glsl::FILL_ES),
 };
 
+pub static FILL_BUFFER: Program = Program {
+    name: "FillBufferShader",
+    buffers: &[FILL_BUFFERS[0], FILL_BUFFERS[1], ROW_BUFFER],
+    textures: &[],
+    sources: FILL
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillBufferShader.br")),
+    ..FILL
+};
+
 pub static FILL_OUTLINE: Program = Program {
     name: "FillOutlineShader",
     buffers: FILL_OUTLINE_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[POS, FILL_OUTLINE_COLOR, FILL_OPACITY, FILL_ARC],
+    attributes: &[POS, FEATURE, FILL_ARC],
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: FILL_OUTLINE_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    defines: DEFINES,
     // No MSL: Metal draws no lines wider than 1 px, so it draws every
     // outline as quads.
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_OUTLINE)
         .hlsl(&hlsl::FILL_OUTLINE)
         .glsl(&glsl::FILL_OUTLINE)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlineShader.br"))
         .glsl_es(&glsl::FILL_OUTLINE_ES),
+};
+
+pub static FILL_OUTLINE_BUFFER: Program = Program {
+    name: "FillOutlineBufferShader",
+    buffers: &[FILL_OUTLINE_BUFFERS[0], FILL_OUTLINE_BUFFERS[1], ROW_BUFFER],
+    textures: &[],
+    sources: FILL_OUTLINE
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlineBufferShader.br")),
+    ..FILL_OUTLINE
 };
 
 pub static FILL_PATTERN: Program = Program {
@@ -150,20 +149,14 @@ pub static FILL_PATTERN: Program = Program {
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[
-        POS,
-        FILL_COLOR,
-        FILL_PATTERN_FROM,
-        FILL_PATTERN_TO,
-        FILL_PATTERN_PIXEL_RATIO,
-        FILL_OPACITY,
-        FILL_ARC,
-    ],
+    attributes: &[POS, FEATURE, FILL_ARC],
     instance_attributes: &[],
-    textures: &[IMAGE],
+    textures: &[ROW_TEXTURE, IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_PATTERN)
         .msl(&msl::FILL_PATTERN)
         .hlsl(&hlsl::FILL_PATTERN)
@@ -172,32 +165,50 @@ pub static FILL_PATTERN: Program = Program {
         .glsl_es(&glsl::FILL_PATTERN_ES),
 };
 
+pub static FILL_PATTERN_BUFFER: Program = Program {
+    name: "FillPatternBufferShader",
+    buffers: &[FILL_PATTERN_BUFFERS[0], FILL_PATTERN_BUFFERS[1], FILL_PATTERN_BUFFERS[2], ROW_BUFFER],
+    textures: &[ProgramTexture::UNUSED, IMAGE],
+    sources: FILL_PATTERN
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillPatternBufferShader.br")),
+    ..FILL_PATTERN
+};
+
 pub static FILL_OUTLINE_PATTERN: Program = Program {
     name: "FillOutlinePatternShader",
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[
-        POS,
-        FILL_COLOR,
-        FILL_PATTERN_FROM,
-        FILL_PATTERN_TO,
-        FILL_PATTERN_PIXEL_RATIO,
-        FILL_OPACITY,
-        FILL_ARC,
-    ],
+    attributes: &[POS, FEATURE, FILL_ARC],
     instance_attributes: &[],
-    textures: &[IMAGE],
+    textures: &[ROW_TEXTURE, IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    defines: DEFINES,
     // No MSL, as for `FILL_OUTLINE`.
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN)
         .hlsl(&hlsl::FILL_OUTLINE_PATTERN)
         .glsl(&glsl::FILL_OUTLINE_PATTERN)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlinePatternShader.br"))
         .glsl_es(&glsl::FILL_OUTLINE_PATTERN_ES),
+};
+
+pub static FILL_OUTLINE_PATTERN_BUFFER: Program = Program {
+    name: "FillOutlinePatternBufferShader",
+    buffers: &[FILL_PATTERN_BUFFERS[0], FILL_PATTERN_BUFFERS[1], FILL_PATTERN_BUFFERS[2], ROW_BUFFER],
+    textures: &[ProgramTexture::UNUSED, IMAGE],
+    sources: FILL_OUTLINE_PATTERN
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlinePatternBufferShader.br")),
+    ..FILL_OUTLINE_PATTERN
 };
 
 pub static FILL_OUTLINE_INSTANCED: Program = Program {
@@ -207,24 +218,31 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[POS],
-    instance_attributes: &[
-        FILL_OUTLINE_COLOR,
-        FILL_OPACITY,
-        FILL_OUTLINE_POS,
-        FILL_OUTLINE_END,
-        FILL_OUTLINE_POS_ARC,
-        FILL_OUTLINE_END_ARC,
-    ],
-    textures: &[],
-    properties: FILL_OUTLINE_INSTANCED_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    instance_attributes: &[FEATURE, FILL_OUTLINE_POS, FILL_OUTLINE_END, FILL_OUTLINE_POS_ARC, FILL_OUTLINE_END_ARC],
+    textures: &[ROW_TEXTURE],
+    properties: FILL_OUTLINE_PROPERTIES,
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_OUTLINE_INSTANCED)
         .msl(&msl::FILL_OUTLINE_INSTANCED)
         .hlsl(&hlsl::FILL_OUTLINE_INSTANCED)
         .glsl(&glsl::FILL_OUTLINE_INSTANCED)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlineInstancedShader.br"))
         .glsl_es(&glsl::FILL_OUTLINE_INSTANCED_ES),
+};
+
+pub static FILL_OUTLINE_INSTANCED_BUFFER: Program = Program {
+    name: "FillOutlineInstancedBufferShader",
+    buffers: &[FILL_OUTLINE_BUFFERS[0], FILL_OUTLINE_BUFFERS[1], ROW_BUFFER],
+    textures: &[],
+    sources: FILL_OUTLINE_INSTANCED
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlineInstancedBufferShader.br")),
+    ..FILL_OUTLINE_INSTANCED
 };
 
 /// The outlines of [`FILL_OUTLINE_INSTANCED`] as quads without vertex
@@ -237,7 +255,7 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
         FILL_OUTLINE_BUFFERS[1],
         ProgramBuffer::vertices("outlineVertices", 0, VertexWord::Uint),
         ProgramBuffer::vertices("outlineEnds", 1, VertexWord::Uint),
-        ProgramBuffer::vertices("outlinePaint", 2, VertexWord::Float).only_in(Variants::PerVertex),
+        ProgramBuffer::vertices("featureRows", 2, VertexWord::Float).only_in(Variants::PerVertex),
     ],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
@@ -245,10 +263,12 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
     attributes: &[],
     instance_attributes: &[],
     textures: &[],
-    properties: FILL_OUTLINE_PULLED_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    properties: FILL_OUTLINE_PROPERTIES,
+    defines: &["TILE_CLIP", "SOURCE_ROWS"],
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
+        .vertex_prelude(&rows::BUFFER)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_OUTLINE_PULLED)
         .msl(&msl::FILL_OUTLINE_PULLED)
         .hlsl(&hlsl::FILL_OUTLINE_PULLED)
@@ -263,25 +283,29 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[POS],
-    instance_attributes: &[
-        FILL_COLOR,
-        FILL_PATTERN_FROM,
-        FILL_PATTERN_TO,
-        FILL_PATTERN_PIXEL_RATIO,
-        FILL_OPACITY,
-        FILL_OUTLINE_POS,
-        FILL_OUTLINE_END,
-        FILL_OUTLINE_POS_ARC,
-        FILL_OUTLINE_END_ARC,
-    ],
-    textures: &[IMAGE],
-    properties: FILL_OUTLINE_PATTERN_INSTANCED_PROPERTIES,
-    defines: TILE_CLIP_DEFINES,
+    instance_attributes: &[FEATURE, FILL_OUTLINE_POS, FILL_OUTLINE_END, FILL_OUTLINE_POS_ARC, FILL_OUTLINE_END_ARC],
+    textures: &[ROW_TEXTURE, IMAGE],
+    properties: FILL_PATTERN_PROPERTIES,
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(&["SOURCE_ROWS"])
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .msl(&msl::FILL_OUTLINE_PATTERN_INSTANCED)
         .hlsl(&hlsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlinePatternInstancedShader.br"))
         .glsl_es(&glsl::FILL_OUTLINE_PATTERN_INSTANCED_ES),
+};
+
+pub static FILL_OUTLINE_PATTERN_INSTANCED_BUFFER: Program = Program {
+    name: "FillOutlinePatternInstancedBufferShader",
+    buffers: &[FILL_PATTERN_BUFFERS[0], FILL_PATTERN_BUFFERS[1], FILL_PATTERN_BUFFERS[2], ROW_BUFFER],
+    textures: &[ProgramTexture::UNUSED, IMAGE],
+    sources: FILL_OUTLINE_PATTERN_INSTANCED
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillOutlinePatternInstancedBufferShader.br")),
+    ..FILL_OUTLINE_PATTERN_INSTANCED
 };

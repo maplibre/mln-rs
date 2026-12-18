@@ -557,7 +557,9 @@ fn the_programs_fit_a_shader() {
                 | "FillExtrusionInstancedShader"
                 | "FillExtrusionPatternInstancedShader"
                 | "FillOutlineInstancedShader"
+                | "FillOutlineInstancedBufferShader"
                 | "FillOutlinePatternInstancedShader"
+                | "FillOutlinePatternInstancedBufferShader"
         );
         assert_eq!(!program.instance_attributes.is_empty(), instanced, "{}", program.name);
     }

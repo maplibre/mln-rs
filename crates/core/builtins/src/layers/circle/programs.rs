@@ -11,6 +11,7 @@ use mln_gfx::shaders::source::Sources;
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
 use crate::layers::point_grid::EXTRUDE;
+use crate::layers::rows;
 
 const ROW_DEFINES: &[&str] = &["SOURCE_ROWS"];
 pub(crate) const SOURCE_ROWS: Define = CIRCLE.define("SOURCE_ROWS");
@@ -54,6 +55,7 @@ pub static CIRCLE: Program = Program {
     properties: CIRCLE_PROPERTIES,
     defines: ROW_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE)
         .msl(&msl::CIRCLE)
@@ -78,6 +80,7 @@ pub static CIRCLE_GRID: Program = Program {
     properties: CIRCLE_PROPERTIES,
     defines: ROW_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .defines(ROW_DEFINES)
         .wgsl(&wgsl::CIRCLE_GRID)
         .msl(&msl::CIRCLE_GRID)
@@ -93,11 +96,12 @@ pub static CIRCLE_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
     sources: Sources::NONE
+        .vertex_prelude(&rows::BUFFER)
         .defines(ROW_DEFINES)
-        .wgsl(&wgsl::CIRCLE_BUFFER)
-        .msl(&msl::CIRCLE_BUFFER)
-        .hlsl(&hlsl::CIRCLE_BUFFER)
-        .glsl(&glsl::CIRCLE_BUFFER)
+        .wgsl(&wgsl::CIRCLE)
+        .msl(&msl::CIRCLE)
+        .hlsl(&hlsl::CIRCLE)
+        .glsl(&glsl::CIRCLE)
         .spirv(mln_gfx::include_spirv!("../../spirv/CircleBufferShader.br")),
     ..CIRCLE
 };
@@ -108,11 +112,12 @@ pub static CIRCLE_GRID_BUFFER: Program = Program {
     buffers: ROW_BUFFERS,
     textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
     sources: Sources::NONE
+        .vertex_prelude(&rows::BUFFER)
         .defines(ROW_DEFINES)
-        .wgsl(&wgsl::CIRCLE_GRID_BUFFER)
-        .msl(&msl::CIRCLE_GRID_BUFFER)
-        .hlsl(&hlsl::CIRCLE_GRID_BUFFER)
-        .glsl(&glsl::CIRCLE_GRID_BUFFER)
+        .wgsl(&wgsl::CIRCLE_GRID)
+        .msl(&msl::CIRCLE_GRID)
+        .hlsl(&hlsl::CIRCLE_GRID)
+        .glsl(&glsl::CIRCLE_GRID)
         .spirv(mln_gfx::include_spirv!("../../spirv/CircleGridBufferShader.br")),
     ..CIRCLE_GRID
 };

@@ -1,4 +1,4 @@
-macro_rules! texture_rows {
+macro_rules! texture {
     () => {
         r"
 fn row_quad(i: u32) -> vec4<f32> {
@@ -8,7 +8,7 @@ fn row_quad(i: u32) -> vec4<f32> {
     };
 }
 
-macro_rules! buffer_rows {
+macro_rules! buffer {
     () => {
         r"
 fn row_quad(i: u32) -> vec4<f32> {
@@ -18,5 +18,40 @@ fn row_quad(i: u32) -> vec4<f32> {
     };
 }
 
-pub(crate) use buffer_rows;
-pub(crate) use texture_rows;
+macro_rules! fields {
+    () => {
+        r"
+fn row_block(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
+    let index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+#ifdef SOURCE_ROWS
+    return row_quad(index >> 2u);
+#else
+    return row_quad(index >> 1u);
+#endif
+}
+
+fn row_color(feature: u32, packed_layout: u32, shift: u32, t: f32) -> vec4<f32> {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return decode_color(select(quad.xy, quad.zw, ((packed_layout >> shift) & 2u) != 0u));
+#else
+    return unpack_mix_color(quad, t);
+#endif
+}
+
+fn row_number(feature: u32, packed_layout: u32, shift: u32, t: f32) -> f32 {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return quad[(packed_layout >> shift) & 3u];
+#else
+    return unpack_mix_float(select(quad.xy, quad.zw, ((packed_layout >> shift) & 1u) != 0u), t);
+#endif
+}
+"
+    };
+}
+
+pub(super) const FIXED_TEXTURE: &str = concat!("#ifdef MLN_PER_VERTEX\n", texture!(), "#endif\n");
+pub(super) const TEXTURE: &str = concat!("#ifdef MLN_PER_VERTEX\n", texture!(), fields!(), "#endif\n");
+pub(super) const FIXED_BUFFER: &str = concat!("#ifdef MLN_PER_VERTEX\n", buffer!(), "#endif\n");
+pub(super) const BUFFER: &str = concat!("#ifdef MLN_PER_VERTEX\n", buffer!(), fields!(), "#endif\n");

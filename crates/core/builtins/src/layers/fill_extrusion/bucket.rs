@@ -777,8 +777,8 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         }
     }
 
-    fn has_data(bucket: &FillExtrusionBucket) -> bool {
-        bucket.has_data()
+    fn finish(bucket: FillExtrusionBucket) -> Option<FillExtrusionBucket> {
+        bucket.has_data().then_some(bucket)
     }
 }
 

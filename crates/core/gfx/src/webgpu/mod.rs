@@ -28,7 +28,9 @@ pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Res
     let shader_prelude = source.prelude.unwrap_or("");
     let declarations = &declaration.declarations;
     let vertex_input = &declaration.vertex_input;
-    let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
+    let helpers = key.program().sources.vertex_prelude.wgsl;
+    let vertex =
+        format!("{PRELUDE}\n{declarations}{vertex_input}{helpers}{shader_prelude}{}", source.vertex.unwrap_or(""));
     let fragment = format!("{PRELUDE}\n{declarations}{shader_prelude}{}", source.fragment.unwrap_or(""));
     // WGSL's preprocessor supports only flag defines (`#ifdef NAME`), not
     // macro value substitution.

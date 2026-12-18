@@ -117,17 +117,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
 #else
-    const auto pattern_from = float4(vertx.pattern_from);
+    const auto pattern_from = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 16u);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     const auto pattern_to   = tileProps.pattern_to;
 #else
-    const auto pattern_to   = float4(vertx.pattern_to);
+    const auto pattern_to   = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 16u);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    const auto opacity      = unpack_mix_float(vertx.opacity, drawable.opacity_t);
+    const auto opacity      = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     const float2 pattern_tl_a = pattern_from.xy;
@@ -139,8 +139,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float pixel_ratio_a = tileProps.pixel_ratio_from;
     const float pixel_ratio_b = tileProps.pixel_ratio_to;
 #else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
+    const float pixel_ratio_a = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, 0.0);
+    const float pixel_ratio_b = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, 0.0);
 #endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
@@ -148,12 +148,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     const float2 start = float2(vertx.outline_pos);
 #else
     const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
 #endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     const float2 end = float2(vertx.outline_end);
 #else
     const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
@@ -170,7 +170,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .v_pos          = corner.pos,
 
 #if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .color          = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_from)
         .pattern_from   = pattern_from,
@@ -312,12 +312,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
 
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     const float2 start = float2(vertx.outline_pos);
 #else
     const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
 #endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     const float2 end = float2(vertx.outline_end);
 #else
     const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
@@ -329,10 +329,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position       = corner.position,
         .pos            = corner.pos,
 #if !defined(HAS_UNIFORM_u_outline_color)
-        .outline_color  = half4(unpack_mix_color(vertx.outline_color, drawable.outline_color_t)),
+        .outline_color  = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.outline_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity        = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t)),
 #endif
     };
 }
@@ -360,29 +360,21 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = instance_id + vertex_id / 4;
     const uint quad_corner = vertex_id % 4;
-    const float2 start = float2(as_type<short2>(outlineVertices[segment]));
+    const uint vertex_at = segment << (drawable.row_layout >> 31u);
+    const float2 start = float2(as_type<short2>(outlineVertices[vertex_at]));
     const float2 end = float2(as_type<short2>(outlineEnds[segment]));
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 short2(quad_corner >> 1, quad_corner & 1), paintParams.world_size);
 
-    // The segment's paint values are its start's, where the drawable's
-    // `paint_layout` says: the floats a vertex takes, then the offsets of
-    // the outline color and the opacity, a byte each from the lowest.
-#if !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_outline_color)
-    const uint paint_layout = drawable.paint_layout;
-    device const float* paint = outlinePaint + segment * (paint_layout & 0xff);
-#endif
     return {
         .position       = corner.position,
         .pos            = corner.pos,
 #if !defined(HAS_UNIFORM_u_outline_color)
-        .outline_color  = half4(unpack_mix_color(float4(*(device const packed_float4*)(paint + ((paint_layout >> 8) & 0xff))),
-                                                 drawable.outline_color_t)),
+        .outline_color  = half4(row_color(ROW_DATA, outlineVertices[vertex_at + 1u], drawable.row_layout, 8u, drawable.outline_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(float2(*(device const packed_float2*)(paint + ((paint_layout >> 16) & 0xff))),
-                                                drawable.opacity_t)),
+        .opacity        = half(row_number(ROW_DATA, outlineVertices[vertex_at + 1u], drawable.row_layout, 12u, drawable.opacity_t)),
 #endif
     };
 }
@@ -426,13 +418,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = float4(tileProps.pattern_from);
 #else
-    const auto pattern_from = float4(vertx.pattern_from);
+    const auto pattern_from = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 16u);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     const auto pattern_to   = float4(tileProps.pattern_to);
 #else
-    const auto pattern_to   = float4(vertx.pattern_to);
+    const auto pattern_to   = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 16u);
 #endif
 
     const float2 pattern_tl_a = pattern_from.xy;
@@ -444,8 +436,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float pixel_ratio_a = tileProps.pixel_ratio_from;
     const float pixel_ratio_b = tileProps.pixel_ratio_to;
 #else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
+    const float pixel_ratio_a = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, 0.0);
+    const float pixel_ratio_b = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, 0.0);
 #endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
@@ -453,7 +445,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     const float2 postion = float2(vertx.pos);
 #else
     const float2 postion = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
@@ -464,7 +456,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .v_pos_a        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, postion),
         .v_pos_b        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, postion),
 #if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .color          = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_from)
         .pattern_from   = pattern_from,
@@ -473,7 +465,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .pattern_to     = pattern_to,
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity        = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t)),
 #endif
     };
 }
@@ -561,7 +553,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const FillDrawableUBO& drawable = drawableVector[uboIndex];
 
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     const float2 pos = float2(vertx.pos);
 #else
     const float2 pos = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
@@ -569,10 +561,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return {
         .position = projectTile(pos, pos, projectionVector[uboIndex]),
 #if !defined(HAS_UNIFORM_u_color)
-        .color    = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .color    = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity  = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity  = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t)),
 #endif
     };
 }

@@ -3,7 +3,7 @@
 
 use mln_engine::draw::ground::point_center;
 use mln_engine::draw::rows::FeatureRowVertex;
-use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder, PaintPropertyBinderBase};
+use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
 use mln_style::layers::Circle;
@@ -98,17 +98,18 @@ impl CircleBinders {
     /// Stride and offsets in units of one scalar property. Seven data-driven
     /// fields plus padding need at most twelve units with one stop and ten with two.
     pub(crate) fn row_layout(&self) -> u32 {
-        let rows = &self.interleaved_vertex_buffer;
-        let unit = if self.source_rows() { 4 } else { 8 };
-        let offset =
-            |binder: &dyn PaintPropertyBinderBase| binder.attribute(rows, 0).map_or(0, |(_, bytes)| bytes / unit);
-        (rows.stride / unit as usize) as u32
-            | offset(&self.circle_color) << 4
-            | offset(&self.circle_stroke_color) << 8
-            | offset(&self.circle_blur) << 12
-            | offset(&self.circle_opacity) << 16
-            | offset(&self.circle_radius) << 20
-            | offset(&self.circle_stroke_opacity) << 24
-            | offset(&self.circle_stroke_width) << 28
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.circle_color, 0),
+                (&self.circle_stroke_color, 0),
+                (&self.circle_blur, 0),
+                (&self.circle_opacity, 0),
+                (&self.circle_radius, 0),
+                (&self.circle_stroke_opacity, 0),
+                (&self.circle_stroke_width, 0),
+            ],
+        )
     }
 }

@@ -1,7 +1,5 @@
 use mln_gfx::shaders::source::HlslSource;
 
-use crate::layers::rows::hlsl::{BUFFER_ROWS, TEXTURE_ROWS};
-
 const GRID: &str = "float2 extrusion(VertexInput input) { return input.a_extrude; }";
 const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
 
@@ -87,7 +85,7 @@ struct Varyings {
     float2 extrude : TEXCOORD1;
 };
 ",
-    vertex: &[TEXTURE_ROWS, PACKED, VERTEX],
+    vertex: &[PACKED, VERTEX],
     fragment: &[r"
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
@@ -114,7 +112,7 @@ float4 main(Varyings input) : SV_Target {
 };
 
 pub(crate) const HEATMAP_GRID: HlslSource =
-    HlslSource { shared: HEATMAP.shared, vertex: &[TEXTURE_ROWS, GRID, VERTEX], fragment: HEATMAP.fragment };
+    HlslSource { shared: HEATMAP.shared, vertex: &[GRID, VERTEX], fragment: HEATMAP.fragment };
 
 pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
     shared: r"
@@ -151,7 +149,7 @@ struct Varyings {
     float kind : TEXCOORD1;
 };
 ",
-    vertex: &[TEXTURE_ROWS, SHAPE_VERTEX],
+    vertex: &[SHAPE_VERTEX],
     fragment: &[r"
 float mass(float2 uv) {
     float2 coord = (uv * 128.0 + 0.5) / 129.0;
@@ -276,10 +274,3 @@ Varyings main(VertexInput input) {
     return output;
 }
 ";
-
-pub(crate) const HEATMAP_BUFFER: HlslSource = HlslSource { vertex: &[BUFFER_ROWS, PACKED, VERTEX], ..HEATMAP };
-
-pub(crate) const HEATMAP_GRID_BUFFER: HlslSource = HlslSource { vertex: &[BUFFER_ROWS, GRID, VERTEX], ..HEATMAP_GRID };
-
-pub(crate) const HEATMAP_SHAPE_BUFFER: HlslSource =
-    HlslSource { vertex: &[BUFFER_ROWS, SHAPE_VERTEX], ..HEATMAP_SHAPE };

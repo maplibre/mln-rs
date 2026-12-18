@@ -671,13 +671,13 @@ impl<T> CrossFadedPaintPropertyBinderKind<T> {
     }
 }
 
-/// The binder of a `*-pattern` property. A feature's vertex holds its image's
-/// place in the atlas, four `u16`s that both the from and the to attributes
-/// read, then the image's pixel ratio, an `f32`, which a third attribute reads
-/// where the layer's shaders size the pattern by it.
+/// Both cross-fade endpoints read the same atlas rectangle and pixel ratio.
+/// Vertex attributes store the rectangle in four shorts. A feature row
+/// uses four floats so a texture fetch preserves every coordinate exactly.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub struct CrossFadedPaintPropertyBinder<T> {
     pub(crate) kind: CrossFadedPaintPropertyBinderKind<T>,
+    rows: bool,
 }
 
 /// The size of a pattern vertex: the image's four `u16`s, then its pixel
@@ -716,7 +716,24 @@ impl CrossFadedPaintPropertyBinder<Image> {
                 populated_count: 0,
             },
         };
-        CrossFadedPaintPropertyBinder { kind }
+        CrossFadedPaintPropertyBinder { kind, rows: false }
+    }
+
+    /// Whether the image expression depends on zoom.
+    #[must_use]
+    pub fn is_interpolated(&self) -> bool {
+        matches!(&self.kind, CrossFadedPaintPropertyBinderKind::Composite { expression, .. } if !expression.is_zoom_constant())
+    }
+
+    /// A whole texel for the rectangle followed by one scalar for its pixel ratio.
+    pub fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, source_only: bool) {
+        let CrossFadedPaintPropertyBinderKind::Composite { vertex_data, .. } = &mut self.kind else {
+            return;
+        };
+        self.rows = true;
+        let texel = crate::draw::rows::ROW_ALIGNMENT;
+        let offset = buffer.extend_vertex_format(texel + if source_only { 4 } else { 8 }, texel);
+        *vertex_data = InterleavedVertexData::Interleaved { offset };
     }
 
     /// Adds the binder's vertex data to the vertex format; only the composite
@@ -748,36 +765,29 @@ impl CrossFadedPaintPropertyBinder<Image> {
         let InterleavedVertexData::Interleaved { offset: vertex_offset } = vertex_data else {
             return;
         };
-        match pattern_dependencies {
+        let (rect, ratio) = match pattern_dependencies {
             Some(dependencies) if !dependencies.mid.is_empty() => {
-                if !pattern_positions.is_empty() {
-                    // Only the middle pattern reaches the GPU, but a feature
-                    // needs all three.
-                    let (Some(_), Some(image_mid), Some(_)) = (
-                        pattern_positions.get(&dependencies.min),
-                        pattern_positions.get(&dependencies.mid),
-                        pattern_positions.get(&dependencies.max),
-                    ) else {
-                        return;
-                    };
-
-                    let vertex = pattern_vertex(image_mid.tlbr(), image_mid.pixel_ratio);
-                    buffer.fill(*populated_count..length, *vertex_offset, &vertex);
-                    *populated_count = (*populated_count).max(length);
-                }
+                // Only the middle pattern reaches the GPU, but a feature needs all three.
+                let (Some(_), Some(image), Some(_)) = (
+                    pattern_positions.get(&dependencies.min),
+                    pattern_positions.get(&dependencies.mid),
+                    pattern_positions.get(&dependencies.max),
+                ) else {
+                    return;
+                };
+                (image.tlbr(), image.pixel_ratio)
             }
-            _ => {
-                // Unlike other properties with expressions that evaluate to
-                // null, the default value for `*-pattern` properties is an
-                // empty string and will not have a valid entry in the
-                // pattern positions. We still need to populate the attribute
-                // buffers to avoid crashes when we try to draw the layer
-                // because we don't know at draw time if all features were
-                // evaluated to valid pattern dependencies.
-                buffer.fill(*populated_count..length, *vertex_offset, &pattern_vertex([0; 4], 1.0));
-                *populated_count = (*populated_count).max(length);
-            }
+            // The default empty pattern has no entry in the atlas.
+            _ => ([0; 4], 1.0),
+        };
+        let range = *populated_count..length;
+        if self.rows {
+            let [x, y, right, bottom] = rect.map(f32::from);
+            buffer.fill(range, *vertex_offset, bytemuck::bytes_of(&[x, y, right, bottom, ratio]));
+        } else {
+            buffer.fill(range, *vertex_offset, &pattern_vertex(rect, ratio));
         }
+        *populated_count = (*populated_count).max(length);
     }
 
     /// The zoom interpolation factors, always (0, 0) for pattern binders.
@@ -793,6 +803,12 @@ impl CrossFadedPaintPropertyBinder<Image> {
     /// ratio. `None` without values.
     pub(crate) fn apply_paint_property(&self, index: usize) -> Option<(AttributeDataType, u32)> {
         let vertex_offset = self.kind.vertex_offset()?;
+        if self.rows {
+            return Some(match index {
+                0 | 1 => (AttributeDataType::Float4, vertex_offset as u32),
+                _ => (AttributeDataType::Float, (vertex_offset + crate::draw::rows::ROW_ALIGNMENT) as u32),
+            });
+        }
         Some(match index {
             0 | 1 => (AttributeDataType::UShort4, vertex_offset as u32),
             _ => (AttributeDataType::Float, (vertex_offset + PATTERN_PIXEL_RATIO_OFFSET) as u32),

@@ -7,7 +7,6 @@ use mln_gfx::shaders::source::Precision::{Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
-use crate::layers::rows::glsl::{buffer_rows, texture_rows};
 
 /// The precisions of the circles' values.
 const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
@@ -25,30 +24,10 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
 };
 
 macro_rules! circle_vertex {
-    ($extrude:literal, $rows:ident) => {
+    ($extrude:literal) => {
         concat!(
             ground_visibility!(),
-            $rows!(),
             r"
-
-highp uint row_index(highp uint feature, highp uint packed_layout, highp uint shift) {
-    return feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
-}
-
-highp vec2 row_half(highp vec4 quad, highp uint pair_index) {
-    return (pair_index & 1u) == 0u ? quad.xy : quad.zw;
-}
-
-#ifdef SOURCE_ROWS
-#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 2u))
-#define row_color(f, l, s, t) decode_color(row_half(row_block(f, l, s), (l) >> ((s) + 1u)))
-#define row_number(f, l, s, t) row_block(f, l, s)[((l) >> (s)) & 3u]
-#else
-#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 1u))
-#define row_color(f, l, s, t) unpack_mix_color(row_block(f, l, s), t)
-#define row_number(f, l, s, t) unpack_mix_float(row_half(row_block(f, l, s), (l) >> (s)), t)
-#endif
-
 MLN_LOC(0) out mediump vec2 v_extrude;
 MLN_LOC(1) out lowp float v_antialiasblur;
 
@@ -309,22 +288,12 @@ void main() {
 }
 ";
 
-pub(crate) const CIRCLE: GlslSource = GlslSource {
-    vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;", texture_rows),
-    fragment: CIRCLE_FRAGMENT,
-};
+pub(crate) const CIRCLE: GlslSource =
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: CIRCLE_FRAGMENT };
 
 pub(crate) const CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
 
 pub(crate) const CIRCLE_GRID: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;", texture_rows), fragment: CIRCLE_FRAGMENT };
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;"), fragment: CIRCLE_FRAGMENT };
 
 pub(crate) const CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);
-
-pub(crate) const CIRCLE_BUFFER: GlslSource = GlslSource {
-    vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;", buffer_rows),
-    fragment: CIRCLE_FRAGMENT,
-};
-
-pub(crate) const CIRCLE_GRID_BUFFER: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;", buffer_rows), fragment: CIRCLE_FRAGMENT };

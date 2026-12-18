@@ -24,12 +24,18 @@ pub static PROGRAMS: &[&Program] = &[
     &circle::programs::CIRCLE_BUFFER,
     &circle::programs::CIRCLE_GRID_BUFFER,
     &fill::programs::FILL,
+    &fill::programs::FILL_BUFFER,
     &fill::programs::FILL_OUTLINE,
+    &fill::programs::FILL_OUTLINE_BUFFER,
     &fill::programs::FILL_PATTERN,
+    &fill::programs::FILL_PATTERN_BUFFER,
     &fill::programs::FILL_OUTLINE_PATTERN,
+    &fill::programs::FILL_OUTLINE_PATTERN_BUFFER,
     &fill::programs::FILL_OUTLINE_INSTANCED,
+    &fill::programs::FILL_OUTLINE_INSTANCED_BUFFER,
     &fill::programs::FILL_OUTLINE_PULLED,
     &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED,
+    &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED_BUFFER,
     &line::programs::LINE,
     &line::programs::LINE_GRADIENT,
     &line::programs::LINE_PATTERN,
@@ -190,31 +196,38 @@ mod tests {
 
     fn target_defines(program: &Program) -> Vec<(&'static str, BTreeSet<String>)> {
         let mut targets = Vec::new();
+        let helpers = program.sources.vertex_prelude;
         if let Some(wgsl) = program.sources.wgsl {
             let mut set = BTreeSet::new();
             for text in [wgsl.prelude, wgsl.vertex, wgsl.fragment].into_iter().flatten() {
                 set.extend(tested_defines(text));
             }
+            set.extend(tested_defines(helpers.wgsl));
             targets.push(("wgsl", set));
         }
         if let Some(msl) = program.sources.msl {
-            targets.push(("msl", tested_defines(msl.source)));
+            let mut tested = tested_defines(helpers.msl);
+            tested.extend(tested_defines(msl.source));
+            targets.push(("msl", tested));
         }
         if let Some(hlsl) = program.sources.hlsl {
             let mut set = tested_defines(hlsl.shared);
             for section in hlsl.vertex.iter().chain(hlsl.fragment) {
                 set.extend(tested_defines(section));
             }
+            set.extend(tested_defines(helpers.hlsl));
             targets.push(("hlsl", set));
         }
         if let Some(glsl) = program.sources.glsl {
             let mut set = tested_defines(glsl.vertex);
             set.extend(tested_defines(glsl.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl", set));
         }
         if let Some(glsl_es) = program.sources.glsl_es {
             let mut set = tested_defines(glsl_es.vertex);
             set.extend(tested_defines(glsl_es.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl_es", set));
         }
         targets

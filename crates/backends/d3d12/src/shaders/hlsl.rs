@@ -37,6 +37,7 @@ pub(crate) fn compose(key: &ShaderKey, stage: Stage, source: &HlslSource) -> Res
             Projection::None => {}
         }
         out.push_str(prelude::VERTEX);
+        out.push_str(key.program().sources.vertex_prelude.hlsl);
     } else {
         out.push_str(prelude::FRAGMENT);
     }
