@@ -1,12 +1,15 @@
 //! The symbols' programs.
 
 use mln_engine::draw::ground::GROUND_DEPTH;
-use mln_gfx::gfx_types::AttributeDataType::{Float, Float4, Short4, UShort2, UShort4};
-use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
+use mln_gfx::gfx_types::AttributeDataType::{Float, Float4, Short4, UInt, UShort2, UShort4};
+use mln_gfx::shaders::program::{
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
+};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
+use crate::layers::rows;
 
 const SYMBOL_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Both),
@@ -23,15 +26,12 @@ const SYMBOL_PROJECTED_POS: Attribute = Attribute::new("projected_pos", Float4);
 
 const SYMBOL_FADE_OPACITY: Attribute = Attribute::new("fade_opacity", Float);
 
-const SYMBOL_OPACITY: Attribute = Attribute::new("opacity", Float);
-
-const SYMBOL_FILL_COLOR: Attribute = Attribute::new("fill_color", Float4);
-
-const SYMBOL_HALO_COLOR: Attribute = Attribute::new("halo_color", Float4);
-
-const SYMBOL_HALO_WIDTH: Attribute = Attribute::new("halo_width", Float);
-
-const SYMBOL_HALO_BLUR: Attribute = Attribute::new("halo_blur", Float);
+const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
+const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
+const ROW_BUFFER: ProgramBuffer =
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
+const DEFINES: &[&str] = &["SOURCE_ROWS"];
+pub(crate) const SOURCE_ROWS: Define = SYMBOL_SDF.define("SOURCE_ROWS");
 
 /// The quad's origin in its atlas (`SymbolLayoutVertex::a4`).
 const SYMBOL_TEX_ORIGIN: Attribute = Attribute::new("tex_origin", UShort2);
@@ -63,21 +63,35 @@ pub static SYMBOL_ICON: Program = Program {
         SYMBOL_PIXEL_OFFSET,
         SYMBOL_PROJECTED_POS,
         SYMBOL_FADE_OPACITY,
-        SYMBOL_OPACITY,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
+        FEATURE,
     ],
     instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH, ROW_TEXTURE],
     properties: &[Property::new("opacity")],
-    defines: &[],
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(DEFINES)
         .wgsl(&wgsl::SYMBOL_ICON)
         .msl(&msl::SYMBOL_ICON)
         .hlsl(&hlsl::SYMBOL_ICON)
         .glsl(&glsl::SYMBOL_ICON)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolIconShader.br"))
         .glsl_es(&glsl::SYMBOL_ICON_ES),
+};
+
+pub static SYMBOL_ICON_BUFFER: Program = Program {
+    name: "SymbolIconBufferShader",
+    buffers: &[SYMBOL_ICON.buffers[0], SYMBOL_ICON.buffers[1], ROW_BUFFER],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
+    sources: SYMBOL_ICON
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/SymbolIconBufferShader.br")),
+    ..SYMBOL_ICON
 };
 
 pub static SYMBOL_SDF: Program = Program {
@@ -92,25 +106,35 @@ pub static SYMBOL_SDF: Program = Program {
         SYMBOL_PIXEL_OFFSET,
         SYMBOL_PROJECTED_POS,
         SYMBOL_FADE_OPACITY,
-        SYMBOL_FILL_COLOR,
-        SYMBOL_HALO_COLOR,
-        SYMBOL_OPACITY,
-        SYMBOL_HALO_WIDTH,
-        SYMBOL_HALO_BLUR,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
+        FEATURE,
     ],
     instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH, ROW_TEXTURE],
     properties: SYMBOL_SDF_PROPERTIES,
-    defines: &[],
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(DEFINES)
         .wgsl(&wgsl::SYMBOL_SDF)
         .msl(&msl::SYMBOL_SDF)
         .hlsl(&hlsl::SYMBOL_SDF)
         .glsl(&glsl::SYMBOL_SDF)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolSDFShader.br"))
         .glsl_es(&glsl::SYMBOL_SDF_ES),
+};
+
+pub static SYMBOL_SDF_BUFFER: Program = Program {
+    name: "SymbolSDFBufferShader",
+    buffers: &[SYMBOL_SDF.buffers[0], SYMBOL_SDF.buffers[1], ROW_BUFFER],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
+    sources: SYMBOL_SDF
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/SymbolSDFBufferShader.br")),
+    ..SYMBOL_SDF
 };
 
 pub static SYMBOL_TEXT_AND_ICON: Program = Program {
@@ -124,23 +148,33 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
         SYMBOL_DATA,
         SYMBOL_PROJECTED_POS,
         SYMBOL_FADE_OPACITY,
-        SYMBOL_FILL_COLOR,
-        SYMBOL_HALO_COLOR,
-        SYMBOL_OPACITY,
-        SYMBOL_HALO_WIDTH,
-        SYMBOL_HALO_BLUR,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
+        FEATURE,
     ],
     instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH, ROW_TEXTURE],
     properties: SYMBOL_SDF_PROPERTIES,
-    defines: &[],
+    defines: DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(DEFINES)
         .wgsl(&wgsl::SYMBOL_TEXT_AND_ICON)
         .msl(&msl::SYMBOL_TEXT_AND_ICON)
         .hlsl(&hlsl::SYMBOL_TEXT_AND_ICON)
         .glsl(&glsl::SYMBOL_TEXT_AND_ICON)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndIconShader.br"))
         .glsl_es(&glsl::SYMBOL_TEXT_AND_ICON_ES),
+};
+
+pub static SYMBOL_TEXT_AND_ICON_BUFFER: Program = Program {
+    name: "SymbolTextAndIconBufferShader",
+    buffers: &[SYMBOL_TEXT_AND_ICON.buffers[0], SYMBOL_TEXT_AND_ICON.buffers[1], ROW_BUFFER],
+    textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH],
+    sources: SYMBOL_TEXT_AND_ICON
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndIconBufferShader.br")),
+    ..SYMBOL_TEXT_AND_ICON
 };

@@ -74,8 +74,11 @@ pub static PROGRAMS: &[&Program] = &[
     &hillshade::programs::TERRAIN_HILLSHADE,
     &color_relief::programs::COLOR_RELIEF,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 const CONFORMANCE: &[&Program] = &[
@@ -116,8 +119,11 @@ pub static STANDING: &[&Program] = &[
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 /// Every program a map of the built-ins draws with: the engine's

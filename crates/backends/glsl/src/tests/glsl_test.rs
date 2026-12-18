@@ -16,9 +16,9 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{BufferBinding, MAX_ATTRIBUTES, PAINT_PARAMS_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::layout::{
-    self, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_SAMPLER_START,
-    IMAGE_TEXTURE_COUNT, LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, buffer_binding,
-    image_sampler_binding, image_texture_binding,
+    self, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_TEXTURE_COUNT,
+    LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, buffer_binding, image_sampler_binding,
+    image_texture_binding,
 };
 use mln_gfx::shaders::program::{Attribute, BufferKind, Program, Variants};
 use mln_gfx::shaders::source::GlslSource;
@@ -162,8 +162,8 @@ fn check_layout(set: u32, binding: u32, resource: Resource) -> Result<(), String
         (2, Resource::Storage(_)) => {
             (DRAWABLE_UNIFORM_COUNT..DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT).contains(&binding)
         }
-        (3, Resource::Texture) => binding < IMAGE_TEXTURE_COUNT,
-        (3, Resource::Sampler) => (IMAGE_SAMPLER_START..IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT).contains(&binding),
+        (3, Resource::Texture) => TextureSlot::all().any(|slot| image_texture_binding(slot) as usize == binding),
+        (3, Resource::Sampler) => TextureSlot::all().any(|slot| image_sampler_binding(slot) as usize == binding),
         _ => false,
     };
     if in_layout { Ok(()) } else { Err(format!("set {set} binding {binding}: no {resource:?} in the layout")) }
@@ -224,10 +224,10 @@ fn resources_are_in_the_descriptor_set_layouts() {
                 if !textures.is_subset(&table) {
                     fail(format!("textures at {textures:?}, the table has {table:?}"));
                 }
-                let sampled: BTreeSet<u32> = textures
-                    .iter()
-                    .filter(|&&binding| program.textures[binding as usize].sampled())
-                    .map(|&binding| image_sampler_binding(TextureSlot::try_from(binding).unwrap()))
+                let sampled: BTreeSet<u32> = TextureSlot::all()
+                    .zip(program.textures)
+                    .filter(|(slot, texture)| textures.contains(&image_texture_binding(*slot)) && texture.sampled())
+                    .map(|(slot, _)| image_sampler_binding(slot))
                     .collect();
                 if samplers != sampled {
                     fail(format!("samplers at {samplers:?}, not {sampled:?}"));
@@ -534,12 +534,20 @@ fn descriptor_slots_resolve_to_the_packed_ids() {
         );
     }
     assert_eq!(layout::resource(4, 0), None);
-    assert_eq!(layout::resource(3, (IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT) as u32), None);
+    assert_eq!(layout::resource(3, (2 * IMAGE_TEXTURE_COUNT) as u32), None);
 }
 
 // No program has more attributes and textures than a shader can have. Only
 // the fill extrusion walls, the ground occlusion around them, the instanced
 // fill outlines, and the curved globe point grids have instance attributes.
+#[test]
+fn compiled_plugins_keep_their_original_texture_and_sampler_bindings() {
+    for (index, slot) in TextureSlot::all().take(3).enumerate() {
+        assert_eq!(image_texture_binding(slot), index as u32);
+        assert_eq!(image_sampler_binding(slot), index as u32 + 3);
+    }
+}
+
 #[test]
 fn the_programs_fit_a_shader() {
     for (program, _) in programs() {

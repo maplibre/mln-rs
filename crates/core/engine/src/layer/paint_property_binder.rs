@@ -30,8 +30,10 @@ use crate::tile::TileLayer;
 use crate::tile::feature::feature_id_to_string;
 
 /// Maps vertex range to feature index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub(crate) struct FeatureVertexRange {
+    /// A formatted section's overrides also apply when feature state changes.
+    section: Option<Box<Value>>,
     pub(crate) feature_index: usize,
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -57,7 +59,17 @@ impl FeatureVertexRanges {
         let map = map.get_or_insert_with(|| {
             Box::new(Self { canonical: *cx.canonical, world: cx.world.clone(), ranges: HashMap::default() })
         });
-        map.ranges.entry(id).or_default().push(FeatureVertexRange { feature_index: cx.index, start, end: cx.length });
+        let section = match cx.formatted_section {
+            Value::Null => None,
+            Value::Object(options) if options.is_empty() => None,
+            value => Some(Box::new(value.clone())),
+        };
+        map.ranges.entry(id).or_default().push(FeatureVertexRange {
+            feature_index: cx.index,
+            start,
+            end: cx.length,
+            section,
+        });
     }
 }
 
@@ -291,6 +303,7 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
                 let Ok(feature) = layer.feature(pos.feature_index) else { continue };
                 let inputs = EvaluationContext::from_feature(Some(&feature))
                     .with_feature_state(Some(state))
+                    .with_formatted_section(pos.section.as_deref())
                     .with_canonical_tile_id(Some(&map.canonical))
                     .with_world(Some(&map.world));
                 let evaluate = |zoom| expression.evaluate(&EvaluationContext { zoom, ..inputs }, default_value.clone());

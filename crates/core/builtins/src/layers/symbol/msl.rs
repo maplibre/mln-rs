@@ -61,7 +61,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_opacity)
     const half fo = half(fade_opacity);
 #else
-    const half fo = half(unpack_mix_float(vertx.opacity, drawable.opacity_t) * fade_opacity);
+    const half fo = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t) * fade_opacity);
 #endif
 
     // This will check to see if the opacity is zero and push the triangle offscreen if it is
@@ -87,9 +87,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float segment_angle = -vertx.projected_pos[2];
 
     float size;
-    if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
-    } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -259,7 +259,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #if defined(HAS_UNIFORM_u_opacity)
     const half visibility = fo;
 #else
-    const half opacity = half(unpack_mix_float(vertx.opacity, drawable.opacity_t));
+    const half opacity = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t));
     const half visibility = min(fo, opacity);
 #endif
 
@@ -285,9 +285,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     const float segment_angle = -vertx.projected_pos[2];
 
     float size;
-    if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
-    } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -383,12 +383,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #if defined(HAS_UNIFORM_u_halo_width)
     const float halo_width = drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width;
 #else
-    const float halo_width = unpack_mix_float(vertx.halo_width, drawable.halo_width_t);
+    const float halo_width = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.halo_width_t);
 #endif
 #if defined(HAS_UNIFORM_u_halo_blur)
     const float halo_blur = drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
+    const float halo_blur = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.halo_blur_t);
 #endif
     const float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
@@ -405,10 +405,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
         .anchor_inv_w = 1.0 / camera_to_anchor_distance,
         .position     = position,
 #if !defined(HAS_UNIFORM_u_fill_color)
-        .fill_color   = half4(unpack_mix_color(vertx.fill_color, drawable.fill_color_t)),
+        .fill_color   = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.fill_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-        .halo_color   = half4(unpack_mix_color(vertx.halo_color, drawable.halo_color_t)),
+        .halo_color   = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.halo_color_t)),
 #endif
         .tex          = (a_tex - tex_origin) / drawable.texsize,
         .tex_origin   = tex_origin / drawable.texsize,
@@ -522,7 +522,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #if defined(HAS_UNIFORM_u_opacity)
     const half visibility = fo;
 #else
-    const half opacity = half(unpack_mix_float(vertx.opacity, drawable.opacity_t));
+    const half opacity = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t));
     const half visibility = min(fo, opacity);
 #endif
 
@@ -548,9 +548,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     const float segment_angle = -vertx.projected_pos[2];
 
     float size;
-    if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
-    } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -649,12 +649,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #if defined(HAS_UNIFORM_u_halo_width)
     const float halo_width = drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width;
 #else
-    const float halo_width = unpack_mix_float(vertx.halo_width, drawable.halo_width_t);
+    const float halo_width = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.halo_width_t);
 #endif
 #if defined(HAS_UNIFORM_u_halo_blur)
     const float halo_blur = drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
+    const float halo_blur = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.halo_blur_t);
 #endif
     const float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
@@ -671,10 +671,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
         .anchor_inv_w = 1.0 / camera_to_anchor_distance,
         .position     = position,
 #if !defined(HAS_UNIFORM_u_fill_color)
-        .fill_color   = half4(unpack_mix_color(vertx.fill_color, drawable.fill_color_t)),
+        .fill_color   = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.fill_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-        .halo_color   = half4(unpack_mix_color(vertx.halo_color, drawable.halo_color_t)),
+        .halo_color   = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.halo_color_t)),
 #endif
         .tex          = (a_tex - tex_origin) / texsize,
         .tex_origin   = tex_origin / texsize,

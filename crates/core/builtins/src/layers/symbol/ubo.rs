@@ -13,8 +13,9 @@ uniform_block! {
         pub is_text_prop: i32,
         pub rotate_symbol: i32,
         pub pitch_with_map: i32,
-        pub is_size_zoom_constant: i32,
-        pub is_size_feature_constant: i32,
+        /// Zero for uniform sizes, one for source sizes and two for zoom pairs.
+        pub size_stops: i32,
+        pub row_layout: u32,
         pub is_offset: i32,
         pub size_t: f32,
         pub size: f32,
