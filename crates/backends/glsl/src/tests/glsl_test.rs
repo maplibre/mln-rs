@@ -550,6 +550,7 @@ fn the_programs_fit_a_shader() {
             "CircleGridShader"
                 | "CircleGridBufferShader"
                 | "HeatmapGridShader"
+                | "HeatmapShapeShader"
                 | "FillExtrusionGroundOcclusionShader"
                 | "FillExtrusionInstancedShader"
                 | "FillExtrusionPatternInstancedShader"
