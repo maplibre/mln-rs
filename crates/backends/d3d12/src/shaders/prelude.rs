@@ -314,4 +314,10 @@ float4 mln_fog(float4 color, float inv_w) {
     float3 mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return float4(pow(mixed, (float3)(1.0 / 2.2)) * color.a, color.a);
 }
+
+// A pixel shader receives clip w in SV_Position.w. Screen-space layers
+// supply reciprocal depth directly to the scalar overload.
+float4 mln_fog(float4 color, float4 position) {
+    return mln_fog(color, rcp(position.w));
+}
 ";

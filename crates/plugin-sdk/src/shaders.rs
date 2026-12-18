@@ -2,13 +2,15 @@
 //!
 //! # Fog
 //!
-//! The host supplies `mln_fog(color, inv_w)` to fragment shaders that read
-//! [paint parameters](crate::program::ProgramDesc::paint_params). In MSL
-//! pass `paintParams` as the third argument. Call it on the premultiplied
-//! output color, using the fragment position's `w` (the reciprocal of clip
-//! `w`). For screen-space billboards use the reciprocal clip `w` of the
-//! anchor instead. Fog preserves alpha and is disabled in terrain drapes
-//! because the surface applies it when sampling them.
+//! Fragment shaders that read [paint parameters](crate::program::ProgramDesc::paint_params)
+//! can call `mln_fog(color, inv_w)` on a premultiplied output color. Pass
+//! reciprocal clip `w` from the fragment position's `w` in WGSL, GLSL and
+//! MSL. MSL also takes `paintParams` as the third argument. In HLSL pass
+//! the whole `SV_Position` vector so the helper takes the reciprocal.
+//!
+//! Screen-space billboards pass the anchor's reciprocal clip `w` as a
+//! scalar in every language. Fog preserves alpha. It is disabled in terrain
+//! drapes because the surface applies it when sampling them.
 //!
 //! Shader helpers require a host that provides them. The plugin ABI version
 //! covers the wire format, not the shader prelude.

@@ -247,7 +247,7 @@ float4 main(Varyings input) : SV_Target {
 #ifdef TERRAIN
     fragColor *= input.visibility;
 #endif
-    return mln_fog(fragColor, input.position.w);
+    return mln_fog(fragColor, input.position);
 }
 ",
 };

@@ -109,7 +109,7 @@ float4 main(Varyings input) : SV_Target {
     float shadow_factor = 1.0 - terrain.shadow_params.x * occluded;
     shaded.rgb *= shadow_factor;
 #endif
-    return mln_fog(shaded, input.position.w);
+    return mln_fog(shaded, input.position);
 }
 ",
     ],

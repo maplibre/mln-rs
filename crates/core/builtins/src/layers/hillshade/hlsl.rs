@@ -181,7 +181,7 @@ float4 main(Varyings input) : SV_Target {
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (num_lights == 0) {
-        return mln_fog(pixel, input.position.w);
+        return mln_fog(pixel, input.position);
     }
 
     float row_t = clamp(1.0 - input.pos.y, 0.0, 1.0);
@@ -213,7 +213,7 @@ float4 main(Varyings input) : SV_Target {
     }
 
     float2 curve = float2(tilePropsVector[ubo_index].curve_rate, tilePropsVector[ubo_index].curve_scale);
-    return mln_fog(hillshade(deriv, tilePropsVector[ubo_index].exaggeration, curve, num_lights, tilePropsVector[ubo_index].method), input.position.w);
+    return mln_fog(hillshade(deriv, tilePropsVector[ubo_index].exaggeration, curve, num_lights, tilePropsVector[ubo_index].method), input.position);
 }
 ",
     ],
@@ -394,7 +394,7 @@ float4 main(Varyings input) : SV_Target {
     float shadow_factor = 1.0 - terrain.shadow_params.x * occluded;
     shaded.rgb *= shadow_factor;
 #endif
-    return mln_fog(shaded, input.position.w);
+    return mln_fog(shaded, input.position);
 }
 ",
     ],
