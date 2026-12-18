@@ -35,9 +35,10 @@ pub(crate) fn compose(source: &MslSource, program: &Program) -> Result<String, G
         let parameters = if parameters.is_empty() { parameters } else { format!("\n{parameters}") };
         text = text.replacen(placeholder, &parameters, 1);
     }
+    let fog = if program.fragment_reads_paint_params() { super::prelude::FOG } else { "" };
     let helpers = program.sources.vertex_prelude.msl;
     Ok(format!(
-        "{HEADER}{}{PRELUDE}{}{helpers}{text}",
+        "{HEADER}{}{PRELUDE}{fog}{}{helpers}{text}",
         declarations::blocks(program)?,
         declarations::vertex_input(program)
     ))

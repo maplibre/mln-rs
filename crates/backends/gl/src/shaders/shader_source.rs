@@ -141,7 +141,8 @@ pub(crate) fn compose(
     let engine = declarations::engine(program, stage, alignment, packed)?;
     let declarations = declarations::program(program, source.declarations, stage, alignment, packed)?;
     let vertex = if stage == Stage::Vertex { program.sources.vertex_prelude.glsl } else { "" };
-    Ok([header, &engine, prefix, helpers, &declarations, vertex, text].concat())
+    let fog = if stage == Stage::Fragment && program.fragment_reads_paint_params() { glsl::FOG } else { "" };
+    Ok([header, &engine, prefix, helpers, &declarations, vertex, fog, text].concat())
 }
 
 /// Where a uniform block of a program's GLSL binds.

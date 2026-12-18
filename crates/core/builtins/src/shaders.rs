@@ -89,6 +89,7 @@ pub static STANDING: &[&Program] = &[
     &heatmap::programs::HEATMAP_BUFFER,
     &heatmap::programs::HEATMAP_GRID_BUFFER,
     &heatmap::programs::HEATMAP_SHAPE_BUFFER,
+    &heatmap::programs::HEATMAP_TEXTURE,
     &fill_extrusion::programs::FILL_EXTRUSION,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,

@@ -1,3 +1,4 @@
+use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
 const GRID: &str = "float2 extrusion(VertexInput input) { return input.a_extrude; }";
@@ -131,14 +132,24 @@ Varyings main(VertexInput input) {
     return output;
 }
 "],
-    fragment: &[r"
+    fragment: &[
+        GROUND_VISIBILITY,
+        r"
+
 float4 main(Varyings input) : SV_Target {
     float4 heat = image_texture.Sample(image_sampler, input.pos);
     float t = ubo.density_range > 0.0 ? ubo.density_range * ((heat.r - heat.g) + (heat.b - heat.a) / 32.0) : heat.r + heat.g + heat.b;
-    float4 color = color_ramp_texture.Sample(color_ramp_sampler, float2(t, 0.5));
-    return color * ubo.opacity;
+    float4 color = color_ramp_texture.Sample(color_ramp_sampler, float2(t, 0.5)) * ubo.opacity;
+#ifdef TERRAIN
+    float ground = ground_depth_at(input.pos);
+    float inv_w = ground > 0.0 ? 1.0 / ground : 0.0;
+#else
+    float inv_w = dot(input.pos, ubo.inv_w_slope) + ubo.inv_w_intercept;
+#endif
+    return mln_fog(color, inv_w);
 }
-"],
+",
+    ],
 };
 
 pub(crate) const HEATMAP_SHAPE: HlslSource = HlslSource {
