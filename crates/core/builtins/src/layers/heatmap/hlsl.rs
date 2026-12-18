@@ -103,7 +103,7 @@ float4 main(Varyings input) : SV_Target {
         float scaled = val / props.density_range;
         float coarse = round(scaled * 255.0) / 255.0;
         float fine = (scaled - coarse) * 32.0;
-        return max(float4(coarse, -coarse, fine, -fine), float4(0.0));
+        return max(float4(coarse, -coarse, fine, -fine), float4(0.0, 0.0, 0.0, 0.0));
     }
     return float4(val, 0.0, 0.0, 0.0);
 }
@@ -267,7 +267,7 @@ float4 main(Varyings input) : SV_Target {
         float scaled = density / props.density_range;
         float coarse = round(scaled * 255.0) / 255.0;
         float fine = (scaled - coarse) * 32.0;
-        return max(float4(coarse, -coarse, fine, -fine), float4(0.0));
+        return max(float4(coarse, -coarse, fine, -fine), float4(0.0, 0.0, 0.0, 0.0));
     }
     float whole = round(density * 256.0) / 256.0;
     return float4(0.0, whole, density - whole, 0.0);
