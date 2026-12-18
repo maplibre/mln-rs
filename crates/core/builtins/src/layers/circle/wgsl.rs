@@ -3,11 +3,44 @@
 use mln_engine::draw::ground::wgsl::ground_visibility;
 use mln_gfx::shaders::source::WgslSource;
 
+macro_rules! texture_rows {
+    () => {
+        r"
+fn row_quad(i: u32) -> vec4<f32> {
+    return textureLoad(feature_rows, vec2<u32>(i & 1023u, i >> 10u), 0);
+}
+"
+    };
+}
+
+macro_rules! buffer_rows {
+    () => {
+        r"
+fn row_quad(i: u32) -> vec4<f32> {
+    return vec4<f32>(featureRows[4u*i], featureRows[4u*i+1u], featureRows[4u*i+2u], featureRows[4u*i+3u]);
+}
+"
+    };
+}
+
 macro_rules! circle_vertex {
-    ($extrude:literal) => {
+    ($extrude:literal, $rows:ident) => {
         concat!(
             ground_visibility!(),
+            "#ifdef MLN_PER_VERTEX\n",
+            $rows!(),
             r"
+fn row_color(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
+    let pair_index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    return row_quad(pair_index >> 1u);
+}
+
+fn row_number(feature: u32, packed_layout: u32, shift: u32) -> vec2<f32> {
+    let quad = row_color(feature, packed_layout, shift);
+    return select(quad.xy, quad.zw, ((packed_layout >> shift) & 1u) != 0u);
+}
+#endif
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) extrude: vec2<f32>,
@@ -57,31 +90,31 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = unpack_mix_float(row_number(in.feature, drawable.row_layout, 20u), drawable.radius_t);
     out.radius = radius;
 #endif
 
 #ifdef HAS_UNIFORM_u_stroke_width
     let stroke_width = props.stroke_width;
 #else
-    let stroke_width = unpack_mix_float(in.stroke_width, drawable.stroke_width_t);
+    let stroke_width = unpack_mix_float(row_number(in.feature, drawable.row_layout, 28u), drawable.stroke_width_t);
     out.stroke_width = stroke_width;
 #endif
 
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = unpack_mix_color(row_color(in.feature, drawable.row_layout, 4u), drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.blur = unpack_mix_float(row_number(in.feature, drawable.row_layout, 12u), drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = unpack_mix_float(row_number(in.feature, drawable.row_layout, 16u), drawable.opacity_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_color
-    out.stroke_color = unpack_mix_color(in.stroke_color, drawable.stroke_color_t);
+    out.stroke_color = unpack_mix_color(row_color(in.feature, drawable.row_layout, 8u), drawable.stroke_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_opacity
-    out.stroke_opacity = unpack_mix_float(in.stroke_opacity, drawable.stroke_opacity_t);
+    out.stroke_opacity = unpack_mix_float(row_number(in.feature, drawable.row_layout, 24u), drawable.stroke_opacity_t);
 #endif
 
     let radius_with_stroke = radius + stroke_width;
@@ -252,13 +285,31 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 ";
 
 pub(crate) const CIRCLE: WgslSource = WgslSource {
-    vertex: Some(circle_vertex!("    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);")),
+    vertex: Some(circle_vertex!(
+        "    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);",
+        texture_rows
+    )),
     fragment: Some(CIRCLE_FRAGMENT),
     prelude: None,
 };
 
 pub(crate) const CIRCLE_GRID: WgslSource = WgslSource {
-    vertex: Some(circle_vertex!("    let extrude = in.extrude;")),
+    vertex: Some(circle_vertex!("    let extrude = in.extrude;", texture_rows)),
+    fragment: Some(CIRCLE_FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const CIRCLE_BUFFER: WgslSource = WgslSource {
+    vertex: Some(circle_vertex!(
+        "    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);",
+        buffer_rows
+    )),
+    fragment: Some(CIRCLE_FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const CIRCLE_GRID_BUFFER: WgslSource = WgslSource {
+    vertex: Some(circle_vertex!("    let extrude = in.extrude;", buffer_rows)),
     fragment: Some(CIRCLE_FRAGMENT),
     prelude: None,
 };

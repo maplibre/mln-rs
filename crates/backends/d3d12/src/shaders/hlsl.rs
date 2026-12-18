@@ -280,20 +280,20 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
+    fn a_variant_reads_the_feature_index_only_for_data_driven_paint() {
         let per_vertex = CIRCLE.variant_key([], ProjectionVariant::Terrain);
         let source = CIRCLE.sources.hlsl.expect("HLSL source");
         let composed = compose(&per_vertex, Stage::Vertex, source).expect("per-vertex");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
-        assert!(composed.contains("    float4 a_color : LOC1;\n"));
-        assert!(composed.contains("    float2 a_radius : LOC2;\n"));
-        assert!(composed.contains("    float a_ground_height : LOC8;\n"));
+        assert!(composed.contains("    uint a_feature : LOC1;\n"));
+        assert!(composed.contains("Texture2D<float4> feature_rows_texture : register(t0, space3);\n"));
+        assert!(composed.contains("    float a_ground_height : LOC2;\n"));
 
         let all_uniforms = CIRCLE.variant_key(CIRCLE.properties, ProjectionVariant::Mercator);
         let composed = compose(&all_uniforms, Stage::Vertex, source).expect("all-uniforms");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
-        assert!(!composed.contains("a_color : LOC"));
-        assert!(!composed.contains("a_radius : LOC"));
+        assert!(!composed.contains("a_feature : LOC"));
+        assert!(!composed.contains("feature_rows_texture : register"));
         assert!(!composed.contains("a_ground_height : LOC"));
     }
 

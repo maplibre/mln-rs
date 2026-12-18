@@ -247,7 +247,8 @@ fn resources_are_in_the_descriptor_set_layouts() {
                 .filter(|(_, texture)| match texture.variants {
                     Variants::Standing => variant.projection.stands(),
                     Variants::Defined(define) => variant.defines.contains(&format!("#define {define}\n")),
-                    Variants::All | Variants::PerVertex => true,
+                    Variants::PerVertex => program.properties.is_empty() || variant.per_vertex,
+                    Variants::All => true,
                 })
                 .map(|(slot, _)| image_texture_binding(slot))
                 .filter(|binding| table.contains(binding))
@@ -350,6 +351,7 @@ fn input_type(data_type: AttributeDataType) -> (ScalarKind, u32) {
     match data_type {
         AttributeDataType::Byte2 | AttributeDataType::Short2 => (ScalarKind::Sint, 2),
         AttributeDataType::Short4 => (ScalarKind::Sint, 4),
+        AttributeDataType::UInt => (ScalarKind::Uint, 1),
         AttributeDataType::UShort2 => (ScalarKind::Uint, 2),
         AttributeDataType::UByte4 | AttributeDataType::UShort4 => (ScalarKind::Uint, 4),
         AttributeDataType::Float => (ScalarKind::Float, 1),
@@ -546,6 +548,7 @@ fn the_programs_fit_a_shader() {
         let instanced = matches!(
             program.name,
             "CircleGridShader"
+                | "CircleGridBufferShader"
                 | "HeatmapGridShader"
                 | "FillExtrusionGroundOcclusionShader"
                 | "FillExtrusionInstancedShader"
@@ -557,11 +560,10 @@ fn the_programs_fit_a_shader() {
     }
 }
 
-// A program's attributes and textures have names of their own, and each of
-// its properties has an attribute of its name, which a layer binds its values
-// to, unless the program has no attributes and reads the values itself.
+// A property comes from a named attribute, a shared feature index into
+// paint rows, or a program that pulls all its inputs from storage.
 #[test]
-fn every_property_binds_an_attribute_of_its_name() {
+fn properties_have_a_source_and_binding_names_are_unique() {
     for (program, _) in programs() {
         let attributes: Vec<&str> = program.locations().map(|(_, _, attribute)| attribute.name).collect();
         let distinct: BTreeSet<&str> = attributes.iter().copied().collect();
@@ -570,7 +572,13 @@ fn every_property_binds_an_attribute_of_its_name() {
             program.textures.iter().filter(|texture| !texture.is_unused()).map(|texture| texture.name).collect();
         let distinct: BTreeSet<&str> = textures.iter().copied().collect();
         assert_eq!(distinct.len(), textures.len(), "{}: two textures have a name", program.name);
-        if !attributes.is_empty() {
+        if attributes.contains(&"feature") {
+            assert!(
+                textures.contains(&"feature_rows") || program.buffers.iter().any(|b| b.name == "featureRows"),
+                "{}: no feature rows",
+                program.name
+            );
+        } else if !attributes.is_empty() {
             for property in program.properties {
                 assert!(attributes.contains(&property.name), "{}: no attribute {}", program.name, property.name);
             }

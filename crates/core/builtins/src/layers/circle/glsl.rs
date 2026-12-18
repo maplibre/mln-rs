@@ -19,15 +19,43 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         (CircleEvaluatedPropsUBO::BLOCK, Medium, &["radius", "stroke_width"]),
         (CircleEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "stroke_opacity"]),
     ],
-    attributes: &[(Medium, &["radius", "stroke_width"]), (Low, &["blur", "opacity", "stroke_opacity"])],
-    highp_samplers: &["ground_depth"],
+    attributes: &[],
+    highp_samplers: &["ground_depth", "feature_rows"],
 };
 
+macro_rules! texture_rows {
+    () => {
+        r"
+#define ROW_QUAD(i) texelFetch(u_feature_rows, ivec2((i) & 1023u, (i) >> 10u), 0)
+"
+    };
+}
+
+macro_rules! buffer_rows {
+    () => {
+        r"
+#define ROW_QUAD(i) vec4(featureRows.words[4u*(i)], featureRows.words[4u*(i)+1u], featureRows.words[4u*(i)+2u], featureRows.words[4u*(i)+3u])
+"
+    };
+}
+
 macro_rules! circle_vertex {
-    ($extrude:literal) => {
+    ($extrude:literal, $rows:ident) => {
         concat!(
             ground_visibility!(),
+            $rows!(),
             r"
+
+highp uint row_pair(highp uint feature, highp uint packed_layout, highp uint shift) {
+    return feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+}
+
+highp vec2 row_half(highp vec4 quad, highp uint pair_index) {
+    return (pair_index & 1u) == 0u ? quad.xy : quad.zw;
+}
+
+#define row_color(f, l, s) ROW_QUAD((row_pair(f, l, s) >> 1u))
+#define row_number(f, l, s) row_half(row_color(f, l, s), row_pair(f, l, s))
 
 MLN_LOC(0) out mediump vec2 v_extrude;
 MLN_LOC(1) out lowp float v_antialiasblur;
@@ -70,14 +98,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u), MLN_ELEM(drawableVector).radius_t);
 #endif
 
     mediump float stroke_width;
 #if defined(HAS_UNIFORM_u_stroke_width)
     stroke_width = props.stroke_width;
 #else
-    stroke_width = unpack_mix_float(a_stroke_width, MLN_ELEM(drawableVector).stroke_width_t);
+    stroke_width = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 28u), MLN_ELEM(drawableVector).stroke_width_t);
 #endif
 
     vec2 pos = vec2(a_pos);
@@ -163,7 +191,7 @@ void main() {
     v_extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_color = unpack_mix_color(row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u), MLN_ELEM(drawableVector).color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -171,15 +199,15 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+    v_blur = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u), MLN_ELEM(drawableVector).blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u), MLN_ELEM(drawableVector).opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    v_stroke_color = unpack_mix_color(a_stroke_color, MLN_ELEM(drawableVector).stroke_color_t);
+    v_stroke_color = unpack_mix_color(row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u), MLN_ELEM(drawableVector).stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -187,7 +215,7 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    v_stroke_opacity = unpack_mix_float(a_stroke_opacity, MLN_ELEM(drawableVector).stroke_opacity_t);
+    v_stroke_opacity = unpack_mix_float(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u), MLN_ELEM(drawableVector).stroke_opacity_t);
 #endif
 }
 ",
@@ -289,12 +317,22 @@ void main() {
 }
 ";
 
-pub(crate) const CIRCLE: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: CIRCLE_FRAGMENT };
+pub(crate) const CIRCLE: GlslSource = GlslSource {
+    vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;", texture_rows),
+    fragment: CIRCLE_FRAGMENT,
+};
 
 pub(crate) const CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
 
 pub(crate) const CIRCLE_GRID: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;"), fragment: CIRCLE_FRAGMENT };
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;", texture_rows), fragment: CIRCLE_FRAGMENT };
 
 pub(crate) const CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);
+
+pub(crate) const CIRCLE_BUFFER: GlslSource = GlslSource {
+    vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;", buffer_rows),
+    fragment: CIRCLE_FRAGMENT,
+};
+
+pub(crate) const CIRCLE_GRID_BUFFER: GlslSource =
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;", buffer_rows), fragment: CIRCLE_FRAGMENT };

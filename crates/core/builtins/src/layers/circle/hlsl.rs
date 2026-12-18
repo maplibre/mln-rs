@@ -3,19 +3,45 @@ use mln_gfx::shaders::source::HlslSource;
 
 const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
 
+const TEXTURE_ROWS: &str = r"
+#define ROWS Texture2D<float4>
+#define ROW_DATA feature_rows_texture
+float4 row_quad(ROWS rows, uint i) {
+    return rows.Load(int3(i & 1023u, i >> 10u, 0));
+}
+";
+
+const BUFFER_ROWS: &str = r"
+#define ROWS StructuredBuffer<float>
+#define ROW_DATA featureRows
+float4 row_quad(ROWS rows, uint i) {
+    return float4(rows[4*i], rows[4*i+1], rows[4*i+2], rows[4*i+3]);
+}
+";
+
 const VERTEX: &str = r"
+float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    uint pair_index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    return row_quad(rows, pair_index >> 1u);
+}
+
+float2 row_number(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    float4 quad = row_color(rows, feature, packed_layout, shift);
+    return ((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw;
+}
+
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if defined(HAS_UNIFORM_u_radius)
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u), drawableVector[ubo_index].radius_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_stroke_width)
     float stroke_width = props.stroke_width;
 #else
-    float stroke_width = unpack_mix_float(input.a_stroke_width, drawableVector[ubo_index].stroke_width_t);
+    float stroke_width = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u), drawableVector[ubo_index].stroke_width_t);
 #endif
 
     float2 pos = float2(input.a_pos);
@@ -93,7 +119,7 @@ Varyings main(VertexInput input) {
     output.extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = unpack_mix_color(row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u), drawableVector[ubo_index].color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -101,15 +127,15 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u), drawableVector[ubo_index].blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u), drawableVector[ubo_index].opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    output.stroke_color = unpack_mix_color(input.a_stroke_color, drawableVector[ubo_index].stroke_color_t);
+    output.stroke_color = unpack_mix_color(row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u), drawableVector[ubo_index].stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -117,7 +143,7 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    output.stroke_opacity = unpack_mix_float(input.a_stroke_opacity, drawableVector[ubo_index].stroke_opacity_t);
+    output.stroke_opacity = unpack_mix_float(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u), drawableVector[ubo_index].stroke_opacity_t);
 #endif
     return output;
 }
@@ -155,7 +181,7 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[GROUND_VISIBILITY, PACKED, VERTEX],
+    vertex: &[TEXTURE_ROWS, GROUND_VISIBILITY, PACKED, VERTEX],
     fragment: &[r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
@@ -212,6 +238,24 @@ float4 main(Varyings input) : SV_Target {
 
 pub(crate) const CIRCLE_GRID: HlslSource = HlslSource {
     shared: CIRCLE.shared,
-    vertex: &[GROUND_VISIBILITY, "float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
+    vertex: &[
+        TEXTURE_ROWS,
+        GROUND_VISIBILITY,
+        "float2 extrusion(VertexInput input) { return input.a_extrude; }",
+        VERTEX,
+    ],
     fragment: CIRCLE.fragment,
+};
+
+pub(crate) const CIRCLE_BUFFER: HlslSource =
+    HlslSource { vertex: &[BUFFER_ROWS, GROUND_VISIBILITY, PACKED, VERTEX], ..CIRCLE };
+
+pub(crate) const CIRCLE_GRID_BUFFER: HlslSource = HlslSource {
+    vertex: &[
+        BUFFER_ROWS,
+        GROUND_VISIBILITY,
+        "float2 extrusion(VertexInput input) { return input.a_extrude; }",
+        VERTEX,
+    ],
+    ..CIRCLE_GRID
 };

@@ -61,9 +61,8 @@ impl FeatureVertexRanges {
     }
 }
 
-/// The data-driven attribute values of all the binders of one
-/// `paint_property_binders!` struct, one interleaved vertex per layout
-/// vertex.
+/// Interleaved paint values for a set of binders. A layout writes one
+/// record per vertex or, for indexed paint, one per feature.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct InterleavedVertexBuffer {
     pub stride: usize,
@@ -970,7 +969,7 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// The binders of `paint` in a tile at `zoom`.
     fn new(paint: &Self::Paint, zoom: f32) -> Self;
 
-    /// The values, one interleaved vertex per vertex of the bucket.
+    /// The interleaved values in the order the layout populated them.
     fn vertices_mut(&mut self) -> &mut InterleavedVertexBuffer;
 
     /// Writes the values of `cx.feature`, the feature at `cx.index` of the tile

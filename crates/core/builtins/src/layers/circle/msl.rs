@@ -3,11 +3,47 @@
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
+macro_rules! texture_rows {
+    () => {
+        r"
+#define ROWS texture2d<float, access::read>
+#define ROW_DATA feature_rows
+float4 row_quad(ROWS rows, uint i) {
+    return rows.read(uint2(i & 1023u, i >> 10u));
+}
+"
+    };
+}
+
+macro_rules! buffer_rows {
+    () => {
+        r"
+#define ROWS device const float*
+#define ROW_DATA featureRows
+float4 row_quad(ROWS rows, uint i) {
+    return float4(rows[4*i], rows[4*i+1], rows[4*i+2], rows[4*i+3]);
+}
+"
+    };
+}
+
 macro_rules! circle_source {
-    ($extrude:literal) => {
+    ($extrude:literal, $rows:ident) => {
         concat!(
             ground_visibility!(),
+            $rows!(),
             r"
+
+
+float4 row_color(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    uint pair_index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    return row_quad(rows, pair_index >> 1u);
+}
+
+float2 row_number(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    float4 quad = row_color(rows, feature, packed_layout, shift);
+    return ((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw;
+}
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -48,13 +84,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_radius)
     const auto radius       = props.radius;
 #else
-    const auto radius       = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius       = unpack_mix_float(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u), drawable.radius_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_stroke_width)
     const auto stroke_width = props.stroke_width;
 #else
-    const auto stroke_width = unpack_mix_float(vertx.stroke_width, drawable.stroke_width_t);
+    const auto stroke_width = unpack_mix_float(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 28u), drawable.stroke_width_t);
 #endif
 
 ",
@@ -138,25 +174,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .antialiasblur  = antialiasblur,
 
 #if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .color          = half4(unpack_mix_color(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u), drawable.color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_radius)
         .radius         = radius,
 #endif
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur           = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
+        .blur           = half(unpack_mix_float(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u), drawable.blur_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity        = half(unpack_mix_float(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u), drawable.opacity_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_color)
-        .stroke_color   = half4(unpack_mix_color(vertx.stroke_color, drawable.stroke_color_t)),
+        .stroke_color   = half4(unpack_mix_color(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 8u), drawable.stroke_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_width)
         .stroke_width   = half(stroke_width),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-        .stroke_opacity = half(unpack_mix_float(vertx.stroke_opacity, drawable.stroke_opacity_t)),
+        .stroke_opacity = half(unpack_mix_float(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 24u), drawable.stroke_opacity_t)),
 #endif
 #if defined(TERRAIN)
         .visibility     = visibility,
@@ -221,13 +257,27 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 pub(crate) const CIRCLE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;"),
+    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;", texture_rows),
     fast_math: true,
 };
 
 pub(crate) const CIRCLE_GRID: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = vertx.extrude;"),
+    source: circle_source!("    const float2 extrude = vertx.extrude;", texture_rows),
+    fast_math: true,
+};
+
+pub(crate) const CIRCLE_BUFFER: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;", buffer_rows),
+    fast_math: true,
+};
+
+pub(crate) const CIRCLE_GRID_BUFFER: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: circle_source!("    const float2 extrude = vertx.extrude;", buffer_rows),
     fast_math: true,
 };

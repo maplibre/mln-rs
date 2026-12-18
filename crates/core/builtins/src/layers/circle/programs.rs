@@ -2,8 +2,10 @@
 
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4};
-use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
+use mln_gfx::gfx_types::AttributeDataType::UInt;
+use mln_gfx::shaders::program::{
+    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
+};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
@@ -15,19 +17,17 @@ const CIRCLE_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::uniform::<CircleEvaluatedPropsUBO>("props", 0, Stages::Both),
 ];
 
-const CIRCLE_ATTRIBUTES: &[Attribute] = &[
-    POS,
-    Attribute::new("color", Float4),
-    Attribute::new("radius", Float2),
-    Attribute::new("blur", Float2),
-    Attribute::new("opacity", Float2),
-    Attribute::new("stroke_color", Float4),
-    Attribute::new("stroke_width", Float2),
-    Attribute::new("stroke_opacity", Float2),
-    GROUND_HEIGHT,
-];
+const CIRCLE_ATTRIBUTES: &[Attribute] =
+    &[POS, Attribute::new("feature", UInt).only_in(Variants::PerVertex), GROUND_HEIGHT];
 
-const CIRCLE_TEXTURES: &[ProgramTexture] = &[ProgramTexture::UNUSED, GROUND_DEPTH];
+const CIRCLE_TEXTURES: &[ProgramTexture] =
+    &[ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex), GROUND_DEPTH];
+
+const ROW_BUFFERS: &[ProgramBuffer] = &[
+    CIRCLE_BUFFERS[0],
+    CIRCLE_BUFFERS[1],
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex),
+];
 
 const CIRCLE_PROPERTIES: &[Property] = &[
     Property::new("color"),
@@ -60,8 +60,8 @@ pub static CIRCLE: Program = Program {
 };
 
 /// Draws each circle as an instanced 3 by 3 grid whose per-vertex `extrude`
-/// coordinates curve over the globe, reading each point's position and paint
-/// attributes per instance from the bucket's quad buffers.
+/// coordinates curve over the globe, reading each point's position and feature row
+/// index per instance from the bucket's quad buffers.
 pub static CIRCLE_GRID: Program = Program {
     name: "CircleGridShader",
     buffers: CIRCLE_BUFFERS,
@@ -80,4 +80,32 @@ pub static CIRCLE_GRID: Program = Program {
         .glsl(&glsl::CIRCLE_GRID)
         .spirv(mln_gfx::include_spirv!("../../spirv/CircleGridShader.br"))
         .glsl_es(&glsl::CIRCLE_GRID_ES),
+};
+
+/// [`CIRCLE`] on devices that can read paint directly from a storage buffer.
+pub static CIRCLE_BUFFER: Program = Program {
+    name: "CircleBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
+    sources: Sources::NONE
+        .wgsl(&wgsl::CIRCLE_BUFFER)
+        .msl(&msl::CIRCLE_BUFFER)
+        .hlsl(&hlsl::CIRCLE_BUFFER)
+        .glsl(&glsl::CIRCLE_BUFFER)
+        .spirv(mln_gfx::include_spirv!("../../spirv/CircleBufferShader.br")),
+    ..CIRCLE
+};
+
+/// [`CIRCLE_GRID`] on devices that can read paint directly from a storage buffer.
+pub static CIRCLE_GRID_BUFFER: Program = Program {
+    name: "CircleGridBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
+    sources: Sources::NONE
+        .wgsl(&wgsl::CIRCLE_GRID_BUFFER)
+        .msl(&msl::CIRCLE_GRID_BUFFER)
+        .hlsl(&hlsl::CIRCLE_GRID_BUFFER)
+        .glsl(&glsl::CIRCLE_GRID_BUFFER)
+        .spirv(mln_gfx::include_spirv!("../../spirv/CircleGridBufferShader.br")),
+    ..CIRCLE_GRID
 };

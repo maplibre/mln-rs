@@ -21,6 +21,8 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND_PATTERN,
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_BUFFER,
+    &circle::programs::CIRCLE_GRID_BUFFER,
     &fill::programs::FILL,
     &fill::programs::FILL_OUTLINE,
     &fill::programs::FILL_PATTERN,
@@ -69,6 +71,8 @@ const _: () = Program::assert_textures_fit(CONFORMANCE);
 pub static STANDING: &[&Program] = &[
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_BUFFER,
+    &circle::programs::CIRCLE_GRID_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
     &fill_extrusion::programs::FILL_EXTRUSION,
@@ -118,7 +122,7 @@ mod tests {
     /// Defines that are internal to one shading language or graphics API rather
     /// than shared program variant defines across all backends. `TILE_CLIP` is
     /// WGSL-only (`Caps::shader_tile_clip`).
-    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP"];
+    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP", "MLN_PER_VERTEX"];
 
     /// Extracts every preprocessor symbol tested by `#ifdef`, `#ifndef`,
     /// `#if defined(...)`, or `#elif defined(...)` in `source`, ignoring line

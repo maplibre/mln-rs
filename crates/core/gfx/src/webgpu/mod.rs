@@ -39,6 +39,11 @@ pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Res
         }
         defines.insert(name.into_owned(), true);
     }
+    // WGSL guards only test single names. Give helpers that read a
+    // PerVertex binding the same condition as the binding itself.
+    if key.includes(crate::shaders::program::Variants::PerVertex) {
+        defines.insert("MLN_PER_VERTEX".to_owned(), true);
+    }
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);
     Ok(Shader { vertex: vertex_source, fragment: fragment_source, declaration })

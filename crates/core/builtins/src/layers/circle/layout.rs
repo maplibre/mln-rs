@@ -3,6 +3,7 @@
 // builds the bucket.
 
 use mln_engine::MapMode;
+use mln_engine::draw::rows::{FeatureRowVertex, ROW_ALIGNMENT};
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::StyleValue as _;
 use mln_style::constants::EXTENT;
@@ -71,6 +72,13 @@ impl Layout<Circle> for CircleLayout {
         let mut bucket = CircleBucket { paint_property_binders: cx.binders(), ..CircleBucket::default() };
         let mode = cx.mode();
 
+        let mut has_rows = false;
+        for binders in bucket.paint_property_binders.values_mut() {
+            let rows = &mut binders.interleaved_vertex_buffer;
+            rows.extend_vertex_format(0, ROW_ALIGNMENT);
+            has_rows |= rows.stride != 0;
+        }
+        let mut row = 0;
         for circle_feature in &self.features {
             let i = circle_feature.i;
             let feature = source_layer.feature(i)?;
@@ -88,7 +96,11 @@ impl Layout<Circle> for CircleLayout {
             add_point_quads(bucket.vertices.get_mut(), &mut triangles, sort_key, points, |a1| CircleLayoutVertex {
                 a1,
             });
-            cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
+            if has_rows && bucket.vertices.len() > bucket.features.len() {
+                bucket.features.get_mut().resize(bucket.vertices.len(), FeatureRowVertex { row });
+                row += 1;
+                cx.populate(&mut bucket.paint_property_binders, i, &feature, row as usize, None, None);
+            }
 
             cx.index(i, &geometry);
         }
