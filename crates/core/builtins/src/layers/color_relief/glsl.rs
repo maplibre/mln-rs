@@ -38,9 +38,10 @@ MLN_LOC(0) in vec2 v_pos;
 
 
 float getElevationStop(int stop, int color_ramp_size) {
-    // Elevation stops are plain float values, not terrain-RGB encoded
+    // Neighboring fragments can take different paths through the search,
+    // so this lookup cannot use implicit derivatives.
     float x = (float(stop) + 0.5) / float(color_ramp_size);
-    return texture(u_elevation_stops, vec2(x, 0.5)).r;
+    return textureLod(u_elevation_stops, vec2(x, 0.5), 0.0).r;
 }
 
 vec4 getColorStop(int stop, int color_ramp_size) {
