@@ -117,6 +117,47 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_multipoint_stores_one_paint_row_with_only_the_zoom_stops_it_needs() {
+        let circle = |id, radius| {
+            json!({
+                "id": id, "type": "circle", "source": "source",
+                "paint": {"circle-color": ["get", "color"], "circle-radius": radius}
+            })
+        };
+        let style = json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [
+                circle("source", json!(["get", "radius"])),
+                circle("composite", json!(["interpolate", ["linear"], ["zoom"],
+                    0, ["get", "radius"], 1, 10])),
+                {"id": "uniform", "type": "circle", "source": "source"}
+            ]
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style.to_string()).unwrap();
+        let feature = Feature {
+            geometry: Some(Geometry::MultiPoint(geo_types::MultiPoint::from(vec![(100, 100), (200, 200)]))),
+            properties: Arc::new(PropertyMap::from_iter([
+                ("radius".to_owned(), Value::Double(4.0)),
+                ("color".to_owned(), Value::String("red".into())),
+            ])),
+            id: Identifier::Null,
+        };
+        let data = TileData::Features(Arc::new(vec![feature]));
+        let layout = TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).unwrap();
+        let laid_out = layout.run(data).unwrap();
+        let bytes = |layer: &str| {
+            let bucket = laid_out.bucket::<CircleBucket>(layer).unwrap();
+            let paint = bucket.paint_property_binders.get(layer).unwrap();
+            paint.interleaved_vertex_buffer.shared_vertex_vector.len()
+        };
+        assert_eq!(bytes("uniform"), 0);
+        assert_eq!(bytes("source"), 16);
+        assert_eq!(bytes("composite"), 32);
+    }
+
     /// The order a circle layer with `circle-sort-key` set to `sort_key`
     /// draws three points ranked 2, 0 and 1, by their index.
     fn order(sort_key: Option<serde_json::Value>) -> Vec<usize> {
