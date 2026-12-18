@@ -403,6 +403,17 @@ let styleName = "";
 let styleSeq = 0;
 let probeOwnsStyle = false;
 let probeStyleDark: boolean | null = null;
+// The style a style-owning showcase draws, which GL JS's comparison draws too.
+let probeStyle: Style | null = null;
+
+function showcaseStyle(json: string): Style {
+  return { key: null, name: "Showcase", provider: "", source: { json } };
+}
+
+/** The style that GL JS's comparison draws: the showcase's, or the page's. */
+function comparedStyle(): Style {
+  return probeOwnsStyle && probeStyle ? probeStyle : current;
+}
 
 const initialShowcaseId = parsedUrl.view.probe;
 
@@ -598,6 +609,7 @@ function loadCatalogStyle(next: Style, jumpToStyleCamera: boolean) {
   customStyleDark = Boolean(next.dark);
   probeOwnsStyle = false;
   probeStyleDark = null;
+  probeStyle = null;
   styleName = "";
   const seq = ++styleSeq;
   bridge.update({ attributions: [] });
@@ -639,7 +651,7 @@ async function setComparing(on: boolean) {
   }
   try {
     const { compare } = await import("./compare.ts");
-    const style = current;
+    const style = comparedStyle();
     const projection = currentProjection;
     const opened = compare(canvas, {
       style,
@@ -653,7 +665,8 @@ async function setComparing(on: boolean) {
       return;
     }
     comparison = opened;
-    if (!sameStyle(current, style)) comparison.setStyle(current);
+    if (!sameStyle(comparedStyle(), style))
+      comparison.setStyle(comparedStyle());
     if (currentProjection !== projection)
       comparison.setProjection(currentProjection);
   } catch (error) {
@@ -670,7 +683,10 @@ function setTelemetry(on: boolean) {
 
 function applyLabSnapshot(snapshot: LabSnapshot) {
   probeOwnsStyle = Boolean(snapshot.active?.owns_style);
-  if (!probeOwnsStyle) probeStyleDark = null;
+  if (!probeOwnsStyle) {
+    probeStyleDark = null;
+    probeStyle = null;
+  }
   urlState.patch({
     lod: extractLodFromControls(snapshot.lod),
     tools: snapshot.tools,
@@ -694,11 +710,18 @@ function applyLabHostEffect(effect: WebLabHostEffect) {
     case "restoreCatalogStyle":
       loadCatalogStyle(current, false);
       break;
-    case "probeStyleDark":
+    case "probeStyle":
       probeOwnsStyle = true;
       probeStyleDark = effect.dark;
+      probeStyle = showcaseStyle(effect.json);
       styleName = "";
       syncThemeAndStyle();
+      comparison?.setStyle(probeStyle);
+      break;
+    case "probeStyleEdited":
+      if (!probeStyle) break;
+      probeStyle = showcaseStyle(effect.json);
+      comparison?.setStyle(probeStyle);
       break;
     case "projection":
       applyProjection(effect.projection, false);

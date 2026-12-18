@@ -3,6 +3,8 @@
 //! Heatmaps of real points, lines and polygons, each drawn as points at
 //! their vertices, spread along lines, or spread over areas. Every scene
 //! has a natural mode, and switching modes shows what the others draw.
+//! The style is plain MapLibre, so the web page's GL JS comparison draws
+//! the same heatmap with its own algorithm.
 
 use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_style::geo::LatLng;
@@ -13,6 +15,11 @@ use crate::lab::{Control, ControlValue, HostState, LabEffect, PlaceItem, Probe, 
 /// USGS earthquakes, the data of GL JS's heatmap example.
 const EARTHQUAKES_URL: &str = "https://maplibre.org/maplibre-gl-js/docs/assets/earthquakes.geojson";
 
+/// Atlantic storms of 2009–2025 from NOAA's National Hurricane Center:
+/// landfalls (points), tracks (lines) and wind swaths (polygons), as
+/// maplibre/maplibre-gl-js#9284 ships them.
+const STORMS_URL: &str = "https://raw.githubusercontent.com/lemmingapex/maplibre-gl-js/43a78acf74843ee357ad3b7d7b2877f56b6235b5/docs/assets/atlantic-storms.geojson";
+
 /// The layer this showcase edits.
 const HEAT_LAYER: &str = "heat";
 
@@ -20,6 +27,7 @@ const HEAT_LAYER: &str = "heat";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Data {
     Earthquakes,
+    Storms,
     Tiles(&'static str),
 }
 
@@ -53,6 +61,54 @@ const SCENES: &[Scene] = &[
         saturation: 1.0,
     },
     Scene {
+        id: "landfalls",
+        name: "Hurricane landfalls",
+        subtitle: "Points · NOAA 2009–2025",
+        data: Data::Storms,
+        lat: 28.0,
+        lng: -78.0,
+        zoom: 3.3,
+        mode: "point",
+        radius: 18.0,
+        saturation: 3.0,
+    },
+    Scene {
+        id: "tracks",
+        name: "Storm tracks",
+        subtitle: "Lines · NOAA 2009–2025",
+        data: Data::Storms,
+        lat: 28.0,
+        lng: -72.0,
+        zoom: 3.0,
+        mode: "line",
+        radius: 12.0,
+        saturation: 12.0,
+    },
+    Scene {
+        id: "swaths",
+        name: "Hurricane wind swaths",
+        subtitle: "Areas · NOAA 2009–2025",
+        data: Data::Storms,
+        lat: 28.0,
+        lng: -78.0,
+        zoom: 3.3,
+        mode: "polygon",
+        radius: 15.0,
+        saturation: 15.0,
+    },
+    Scene {
+        id: "storms",
+        name: "All of the storms",
+        subtitle: "Points, lines and areas together",
+        data: Data::Storms,
+        lat: 28.0,
+        lng: -78.0,
+        zoom: 3.3,
+        mode: "polygon",
+        radius: 15.0,
+        saturation: 15.0,
+    },
+    Scene {
         id: "roads",
         name: "San Francisco roads",
         subtitle: "Lines · OpenStreetMap",
@@ -80,6 +136,30 @@ const SCENES: &[Scene] = &[
 
 fn scene(id: &str) -> &'static Scene {
     SCENES.iter().find(|scene| scene.id == id).unwrap_or(&SCENES[0])
+}
+
+/// `["match", ["geometry-type"], ...]` over single and multi geometries.
+fn by_geometry(point: &Value, line: &Value, polygon: &Value) -> Value {
+    json!([
+        "match",
+        ["geometry-type"],
+        ["Point", "MultiPoint"],
+        point,
+        ["LineString", "MultiLineString"],
+        line,
+        polygon
+    ])
+}
+
+/// Only the 64 knot swaths: each storm also has 34 and 50 knot swaths
+/// around them, which would count each place once per wind speed.
+fn hurricane_force_swaths() -> Value {
+    json!(["==", ["get", "wind_kt"], 64])
+}
+
+/// A storm's size by its peak Saffir–Simpson category.
+fn by_category() -> Value {
+    json!(["interpolate", ["linear"], ["coalesce", ["get", "category"], 0], 0, 0.5, 5, 2])
 }
 
 const ROAD_CLASSES: &[&str] = &["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service"];
@@ -130,6 +210,10 @@ impl HeatSpreadProbe {
     /// The scene's filter, if it draws only some of its source's features.
     fn filter(&self) -> Option<Value> {
         match self.scene {
+            "landfalls" => Some(by_geometry(&json!(true), &json!(false), &json!(false))),
+            "tracks" => Some(by_geometry(&json!(false), &json!(true), &json!(false))),
+            "swaths" => Some(by_geometry(&json!(false), &json!(false), &hurricane_force_swaths())),
+            "storms" => Some(by_geometry(&json!(true), &json!(true), &hurricane_force_swaths())),
             "roads" => Some(json!(["in", ["get", "class"], ["literal", ROAD_CLASSES]])),
             _ => None,
         }
@@ -138,8 +222,13 @@ impl HeatSpreadProbe {
     fn weight(&self) -> Value {
         match self.scene {
             "earthquakes" => json!(["interpolate", ["linear"], ["get", "mag"], 0, 0, 6, 1]),
+            // A point's kernel peaks at 0.4 of its weight, while a long line
+            // and an area's inside add their whole weight: landfalls weigh
+            // 2.5 so that a landfall, a track and a swath count about the same.
+            "storms" => by_geometry(&json!(2.5), &json!(1), &json!(1)),
             "roads" => by_road_class(1.0, 0.6, 0.4, 0.25, 0.1),
-            _ => json!(0.8),
+            "buildings" => json!(0.8),
+            _ => json!(1),
         }
     }
 
@@ -148,7 +237,10 @@ impl HeatSpreadProbe {
         match self.scene {
             "earthquakes" => json!(["interpolate", ["linear"], ["get", "mag"], 0, 0.5, 6, 2]),
             "roads" => by_road_class(2.0, 1.5, 1.2, 1.0, 0.8),
-            _ => json!(["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, 0.6, 60, 2.5]),
+            "buildings" => {
+                json!(["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, 0.6, 60, 2.5])
+            }
+            _ => by_category(),
         }
     }
 
@@ -179,6 +271,7 @@ impl HeatSpreadProbe {
         });
         match self.scene().data {
             Data::Earthquakes => layer["source"] = json!("earthquakes"),
+            Data::Storms => layer["source"] = json!("storms"),
             Data::Tiles(source_layer) => {
                 layer["source"] = json!("openmaptiles");
                 layer["source-layer"] = json!(source_layer);
@@ -199,6 +292,16 @@ impl HeatSpreadProbe {
         match self.scene().data {
             Data::Earthquakes => {
                 sources.insert("earthquakes".to_owned(), json!({ "type": "geojson", "data": EARTHQUAKES_URL }));
+            }
+            Data::Storms => {
+                sources.insert(
+                    "storms".to_owned(),
+                    json!({
+                        "type": "geojson",
+                        "data": STORMS_URL,
+                        "attribution": "Storms: <a href=\"https://www.nhc.noaa.gov/data/\">NOAA National Hurricane Center</a>"
+                    }),
+                );
             }
             Data::Tiles(_) => {}
         }
@@ -278,11 +381,13 @@ impl HeatSpreadProbe {
         self.jump_to_scene(cx);
     }
 
-    /// Sets `property` of the heat layer on the map.
+    /// Sets `property` of the heat layer on the map, and tells hosts that
+    /// mirror the style what it now is.
     fn set_heat_property(&self, cx: &mut ProbeCx<'_>, property: &str) {
         let layer = self.heat_layer();
         let value = layer["layout"].get(property).or_else(|| layer["paint"].get(property)).cloned().unwrap_or_default();
         cx.set_layer_property(HEAT_LAYER, property, &value.to_string());
+        cx.emit(LabEffect::StyleEdited { json: self.build_style_json() });
     }
 }
 
@@ -292,7 +397,7 @@ impl Probe for HeatSpreadProbe {
             id: "heat-spread",
             title: "Line and area heatmaps",
             icon: "flame",
-            description: "Heat along roads and over buildings, not only at points.",
+            description: "Heat along roads and storm tracks, and over areas.",
             needs_tap: false,
             owns_style: true,
         }
@@ -327,6 +432,7 @@ impl Probe for HeatSpreadProbe {
                 1.0,
                 format!("{} overlapping", self.saturation),
             ),
+            Control::stat("compare", "Tools → Compare draws GL JS beside it"),
         ]
     }
 

@@ -87,7 +87,8 @@ enum WebLabHostEffect {
     LoadStyleImage { probe: &'static str, id: &'static str, file: &'static str },
     LoadCatalogStyle { key: String },
     RestoreCatalogStyle,
-    ProbeStyleDark { dark: bool },
+    ProbeStyle { json: String, dark: bool },
+    ProbeStyleEdited { json: String },
     Projection { projection: Option<String> },
     FreeBearing { on: bool },
 }
@@ -1119,7 +1120,10 @@ impl WebMap {
                     if let Err(error) = self.gestures.camera_mut().set_style_json(&json) {
                         tracing::error!(%error, "the map refused a showcase style");
                     }
-                    self.lab_effects.push(WebLabHostEffect::ProbeStyleDark { dark });
+                    self.lab_effects.push(WebLabHostEffect::ProbeStyle { json, dark });
+                }
+                LabEffect::StyleEdited { json } => {
+                    self.lab_effects.push(WebLabHostEffect::ProbeStyleEdited { json });
                 }
                 LabEffect::LoadCatalogStyle(key) => {
                     self.lab_effects.push(WebLabHostEffect::LoadCatalogStyle { key: key.to_owned() });
