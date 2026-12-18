@@ -74,11 +74,7 @@ pub fn prefetch() {
                     Finder::Android(matcher) => matcher.prepare(),
                     Finder::AndroidFontList(list) => list.prepare(),
                 }
-                #[cfg(target_env = "ohos")]
-                match &mut fonts.lock().finder {
-                    Finder::OpenHarmony(list) => list.prepare(),
-                }
-                #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+                #[cfg(not(target_os = "android"))]
                 let _ = fonts;
             }
         });

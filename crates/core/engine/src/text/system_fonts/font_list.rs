@@ -78,6 +78,9 @@ pub(crate) struct Alias {
 pub(crate) struct FontList {
     pub(crate) families: Vec<Family>,
     pub(crate) aliases: Vec<Alias>,
+    /// The scripts each family's languages most likely write, in `families`
+    /// order.
+    family_scripts: Vec<Vec<String>>,
     /// The system's fonts with their family names: those the platform
     /// listed, else those of the families, by the names in their files, read
     /// the first time a font is looked up by family.
@@ -93,11 +96,13 @@ impl FontList {
     /// Named families come first, the first of them for a name that names
     /// none.
     pub(crate) fn new(families: Vec<Family>, aliases: Vec<Alias>, fonts: Option<Vec<SystemFont>>) -> FontList {
-        FontList { families, aliases, fonts, coverage: HashMap::default() }
+        let family_scripts = families.iter().map(|family| scripts_of(&family.languages)).collect();
+        FontList { families, aliases, family_scripts, fonts, coverage: HashMap::default() }
     }
 
     /// Reads the family names of the system's fonts, ahead of the first
     /// lookup by family.
+    #[cfg(target_os = "android")]
     pub(crate) fn prepare(&mut self) {
         self.fonts();
     }
@@ -109,7 +114,7 @@ impl FontList {
     pub(crate) fn candidates(&mut self, query: &Query<'_>) -> Vec<(String, Source)> {
         let mut candidates = query.family.map_or_else(Vec::new, |family| of_family(self.fonts(), family, query));
         let named = candidates.len();
-        for font in ordered(&self.families, &self.aliases, query) {
+        for font in ordered(&self.families, &self.family_scripts, &self.aliases, query) {
             if candidates.len() == named + MAX_PICKED_FONTS {
                 break;
             }
@@ -175,7 +180,12 @@ pub(crate) fn of_family(fonts: &[SystemFont], family: &str, query: &Query<'_>) -
 /// family, then of the families without a name: those for the script of
 /// `query`'s character first, whose fonts shape it, then those of the text's
 /// languages.
-fn ordered<'a>(families: &'a [Family], aliases: &[Alias], query: &Query<'_>) -> Vec<&'a Font> {
+fn ordered<'a>(
+    families: &'a [Family],
+    family_scripts: &[Vec<String>],
+    aliases: &[Alias],
+    query: &Query<'_>,
+) -> Vec<&'a Font> {
     let asked = query.family.map(str::to_ascii_lowercase);
     let alias = aliases.iter().find(|alias| Some(&alias.name) == asked.as_ref());
     let name = alias.map(|alias| &alias.to).or(asked.as_ref());
@@ -184,23 +194,28 @@ fn ordered<'a>(families: &'a [Family], aliases: &[Alias], query: &Query<'_>) -> 
     let primary = name.and_then(named).unwrap_or(0);
     let primary_name = families.get(primary).and_then(|family| family.name.as_deref());
 
-    let mut fallbacks: Vec<&Family> = families
+    let mut fallbacks: Vec<(usize, &Family)> = families
         .iter()
         .enumerate()
         .filter(|(index, family)| *index != primary && (*index == 0 || family.name.is_none()))
-        .map(|(_, family)| family)
         .collect();
     // A family for the character's script draws it with that script's
     // shaping rules, which a font that merely maps it, such as a
-    // pan-Unicode sans serif listed earlier, may lack.
+    // pan-Unicode sans serif listed earlier, may lack. CJK families are
+    // tagged by regional script (`Hans`, `Hant`, `Jpan`, `Kore`), not
+    // `Hani`, so Han ideographs follow the text's languages rather than
+    // letting a generic `und-Hani` family jump ahead.
     let probe_script = unicode_script(query.probe);
     let probe_script = std::str::from_utf8(&probe_script).unwrap_or_default();
+    let match_probe = !probe_script.eq_ignore_ascii_case("Hani");
     // The families that write the scripts of the text's languages, as their
     // readers expect ideographs drawn, in the order of the languages.
     let scripts: Vec<&str> = languages::ideographic(query.languages).map(|(_, script)| script).collect();
-    let preference = |family: &&Family| {
-        let written_in = |script: &str| family.languages.iter().any(|language| writes(language, script));
-        let for_probe = written_in(probe_script);
+    let preference = |(index, _): &(usize, &Family)| {
+        let written_in = |script: &str| {
+            family_scripts.get(*index).is_some_and(|own| own.iter().any(|code| code.eq_ignore_ascii_case(script)))
+        };
+        let for_probe = match_probe && written_in(probe_script);
         (!for_probe, scripts.iter().position(|script| written_in(script)).unwrap_or(scripts.len()))
     };
     // A stable sort: families that rank alike stay in the configuration's
@@ -209,16 +224,21 @@ fn ordered<'a>(families: &'a [Family], aliases: &[Alias], query: &Query<'_>) -> 
     families
         .get(primary)
         .into_iter()
-        .chain(fallbacks)
+        .chain(fallbacks.into_iter().map(|(_, family)| family))
         .filter_map(|family| family.font(primary_name, weight, query.italic))
         .collect()
 }
 
-/// Whether the language of the BCP 47 tag `tag` is most likely written in
-/// `script`: `zh-Hant` in `Hant`, and `ja` in `Jpan`.
-fn writes(tag: &str, script: &str) -> bool {
-    let maximized = languages::maximized(tag);
-    maximized.as_deref().and_then(|tag| Subtags::of(tag).script).is_some_and(|own| own.eq_ignore_ascii_case(script))
+/// The scripts that the BCP 47 `languages` most likely write: `zh-Hant`
+/// writes `Hant`, `ja` writes `Jpan`.
+fn scripts_of(languages: &[String]) -> Vec<String> {
+    languages
+        .iter()
+        .filter_map(|tag| {
+            let maximized = languages::maximized(tag)?;
+            Some(Subtags::of(&maximized).script?.to_owned())
+        })
+        .collect()
 }
 
 /// The code points that a font has glyphs for, as ranges in order.
@@ -264,9 +284,13 @@ impl Coverage {
 pub(crate) mod tests {
     use std::path::PathBuf;
 
-    use super::{Alias, Coverage, Family, Font, FontList, SystemFont, of_family, ordered, writes};
+    use super::{Alias, Coverage, Family, Font, FontList, SystemFont, of_family, ordered, scripts_of};
     use crate::text::system_fonts::Query;
     use crate::text::system_fonts::source::Source;
+
+    fn writes(tag: &str, script: &str) -> bool {
+        scripts_of(&[tag.to_owned()]).iter().any(|own| own.eq_ignore_ascii_case(script))
+    }
 
     fn font(file: &str, index: u32, weight: u16, italic: bool) -> Font {
         let source = Source::File { path: PathBuf::from("/fonts").join(file), index };
@@ -315,7 +339,9 @@ pub(crate) mod tests {
 
     /// The files and faces of the sample's fonts for `query`, in order.
     fn order(query: &Query<'_>) -> Vec<String> {
-        ordered(&sample_families(), &sample_aliases(), query)
+        let families = sample_families();
+        let family_scripts: Vec<Vec<String>> = families.iter().map(|family| scripts_of(&family.languages)).collect();
+        ordered(&families, &family_scripts, &sample_aliases(), query)
             .into_iter()
             .map(|font| {
                 let Source::File { path, index } = &font.source;
@@ -365,9 +391,10 @@ pub(crate) mod tests {
             family(None, &["und-Arab"], vec![font("Arabic.ttf", 0, 400, false)]),
             family(None, &["und-Deva"], vec![font("Devanagari.ttf", 0, 400, false)]),
         ];
+        let family_scripts: Vec<Vec<String>> = families.iter().map(|family| scripts_of(&family.languages)).collect();
         let files = |probe: char| -> Vec<String> {
             let query = Query { probe, ..query(None, &[], 400, false) };
-            ordered(&families, &[], &query)
+            ordered(&families, &family_scripts, &[], &query)
                 .into_iter()
                 .map(|font| {
                     let Source::File { path, .. } = &font.source;
@@ -377,6 +404,26 @@ pub(crate) mod tests {
         };
         assert_eq!(files('\u{0915}'), ["Sans.ttf", "Devanagari.ttf", "NotoSans.ttf", "Arabic.ttf"]);
         assert_eq!(files('a'), ["Sans.ttf", "NotoSans.ttf", "Arabic.ttf", "Devanagari.ttf"]);
+    }
+
+    #[test]
+    fn a_generic_hani_family_does_not_outrank_the_users_cjk_language() {
+        let families = vec![
+            family(Some("sans-serif"), &[], vec![font("Sans.ttf", 0, 400, false)]),
+            family(None, &["und-Hani"], vec![font("GenericHani.ttf", 0, 400, false)]),
+            family(None, &["ja"], vec![font("Japanese.ttf", 0, 400, false)]),
+        ];
+        let family_scripts: Vec<Vec<String>> = families.iter().map(|family| scripts_of(&family.languages)).collect();
+        let languages = ["ja-JP".to_owned()];
+        let query = Query { probe: '中', ..query(None, &languages, 400, false) };
+        let files: Vec<String> = ordered(&families, &family_scripts, &[], &query)
+            .into_iter()
+            .map(|font| {
+                let Source::File { path, .. } = &font.source;
+                path.file_name().unwrap().to_string_lossy().into_owned()
+            })
+            .collect();
+        assert_eq!(files, ["Sans.ttf", "Japanese.ttf", "GenericHani.ttf"]);
     }
 
     #[test]

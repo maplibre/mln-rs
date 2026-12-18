@@ -7,23 +7,27 @@
 //! lookup orders them as a [`FontList`] does.
 //!
 //! Without those functions, or where the system won't load the library into
-//! the process, as `HarmonyOS` won't into a shell's, it finds no fonts.
+//! the process, as `HarmonyOS` won't into a shell's, it finds no fonts. The
+//! loaded library stays resident for the life of the process.
 
 #![expect(unsafe_code, reason = "OpenHarmony's native drawing API is the FFI here")]
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use libloading::Library;
+use mln_style::hash::HashMap;
 
+use crate::log_target;
 use crate::text::system_fonts::font_list::{Alias, Family, Font, FontList, SystemFont};
 use crate::text::system_fonts::sfnt;
-use crate::text::system_fonts::source::{self, Source};
+use crate::text::system_fonts::source::{self, FaceNames, Source};
 
 /// The system's fonts as its font configuration lists them, or `None`
 /// where the native drawing library or its functions can't be loaded.
 pub(crate) fn load() -> Option<FontList> {
-    let drawing = NativeDrawing::load()?;
+    let drawing = NativeDrawing::get()?;
     let fonts = drawing.fonts();
     let configuration = drawing.configuration()?;
     Some(list(&configuration, fonts))
@@ -103,10 +107,48 @@ fn list(configuration: &Configuration, fonts: Vec<SystemFont>) -> FontList {
     FontList::new(families, aliases, Some(fonts))
 }
 
-/// The face of the font file at `path` whose family is `family`: the first,
-/// but in a collection, the one with that family name, which a descriptor
-/// doesn't tell.
-fn face(path: &Path, family: &str) -> u32 {
+/// Descriptor names used to identify a face within a `.ttc`/`.otc` collection,
+/// which `OH_Drawing_FontDescriptor` doesn't index directly.
+struct FaceHint<'a> {
+    postscript: Option<&'a str>,
+    full: Option<&'a str>,
+    family: &'a str,
+    subfamily: Option<&'a str>,
+}
+
+/// Picks the face index in `faces` matching `hint`, from most specific
+/// (PostScript name, full name, family + subfamily) to least (family only).
+fn match_face(faces: &[FaceNames], hint: &FaceHint<'_>) -> u32 {
+    let find = |predicate: &dyn Fn(&FaceNames) -> bool| -> Option<u32> {
+        let index = faces.iter().position(predicate)?;
+        u32::try_from(index).ok()
+    };
+    if let Some(postscript) = hint.postscript
+        && let Some(index) =
+            find(&|face| face.postscript.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(postscript)))
+    {
+        return index;
+    }
+    if let Some(full) = hint.full
+        && let Some(index) = find(&|face| face.full.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(full)))
+    {
+        return index;
+    }
+    if let Some(subfamily) = hint.subfamily
+        && let Some(index) = find(&|face| {
+            face.family.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(hint.family))
+                && face.subfamily.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(subfamily))
+        })
+    {
+        return index;
+    }
+    find(&|face| face.family.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(hint.family))).unwrap_or(0)
+}
+
+/// The face of the font file at `path` matching `hint`: `0` for single-face
+/// files, and for collections matched against the faces cached in
+/// `collections` (each collection is read once).
+fn face(path: &Path, hint: &FaceHint<'_>, collections: &mut HashMap<PathBuf, Vec<FaceNames>>) -> u32 {
     let is_collection = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -114,15 +156,20 @@ fn face(path: &Path, family: &str) -> u32 {
     if !is_collection {
         return 0;
     }
-    (0..)
-        .map_while(|index| Some((index, sfnt::read_tables(path, index, &[*b"name"]).ok()?)))
-        .find(|(_, tables)| source::family_name(tables).is_some_and(|name| name.eq_ignore_ascii_case(family)))
-        .map_or(0, |(index, _)| index)
+    let faces = collections.entry(path.to_path_buf()).or_insert_with(|| {
+        sfnt::read_collection_tables(path, &[*b"name"])
+            .map(|faces| faces.iter().map(|tables| source::face_names(tables)).collect())
+            .unwrap_or_default()
+    });
+    match_face(faces, hint)
 }
 
 /// `OH_Drawing_SystemFontType`'s `ALL`: the system's fonts, the theme's and
 /// those the user installed.
 const ALL_FONTS: c_int = 1;
+
+/// `OH_Drawing_FontConfigInfoErrorCode::SUCCESS_FONT_CONFIG_INFO`.
+const SUCCESS_FONT_CONFIG_INFO: c_int = 0;
 
 #[repr(C)]
 struct ConfigInfo {
@@ -218,6 +265,14 @@ unsafe fn items<'a, T>(items: *const T, len: usize) -> &'a [T] {
 }
 
 impl NativeDrawing {
+    /// The process's loaded native drawing library, kept resident for the life
+    /// of the process so `dlclose` never tears down `libnative_drawing.so`'s
+    /// C++ state before exit.
+    fn get() -> Option<&'static NativeDrawing> {
+        static DRAWING: OnceLock<Option<NativeDrawing>> = OnceLock::new();
+        DRAWING.get_or_init(NativeDrawing::load).as_ref()
+    }
+
     /// The library's functions, or `None` before API 14 or where the
     /// library can't be loaded.
     fn load() -> Option<NativeDrawing> {
@@ -249,7 +304,16 @@ impl NativeDrawing {
         let mut error = 0;
         // SAFETY: an out-pointer to a local.
         let info = unsafe { (self.config_info)(&raw mut error) };
-        if info.is_null() {
+        if error != SUCCESS_FONT_CONFIG_INFO || info.is_null() {
+            if !info.is_null() {
+                // SAFETY: the configuration the library gave, destroyed once.
+                unsafe { (self.destroy_config_info)(info) };
+            }
+            tracing::warn!(
+                target: log_target::GLYPH,
+                code = error,
+                "Couldn't read OpenHarmony's system font configuration"
+            );
             return None;
         }
         // SAFETY: the library's configuration, whose lists and strings live
@@ -295,6 +359,8 @@ impl NativeDrawing {
             return Vec::new();
         }
         let mut fonts = Vec::new();
+        let mut collections: HashMap<PathBuf, Vec<FaceNames>> = HashMap::default();
+        let non_empty = |value: Option<String>| value.filter(|text| !text.is_empty());
         // SAFETY: the library's array of names, which lives until it is
         // destroyed, once, after the descriptors are read; each descriptor
         // is copied and then destroyed once.
@@ -312,10 +378,19 @@ impl NativeDrawing {
                     let descriptor = &*descriptor;
                     text(descriptor.path).zip(text(descriptor.font_family)).map(|(path, family)| {
                         let path = PathBuf::from(path);
-                        let index = face(&path, &family);
+                        let postscript = non_empty(text(descriptor.post_script_name));
+                        let full = non_empty(text(descriptor.full_name));
+                        let subfamily = non_empty(text(descriptor.font_subfamily));
+                        let hint = FaceHint {
+                            postscript: postscript.as_deref(),
+                            full: full.as_deref(),
+                            family: &family,
+                            subfamily: subfamily.as_deref(),
+                        };
+                        let index = face(&path, &hint, &mut collections);
                         SystemFont {
                             family,
-                            weight: u16::try_from(descriptor.weight).unwrap_or(400),
+                            weight: u16::try_from(descriptor.weight).ok().filter(|&weight| weight > 0).unwrap_or(400),
                             italic: descriptor.italic != 0,
                             source: Source::File { path, index },
                         }
@@ -334,11 +409,11 @@ impl NativeDrawing {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Configuration, FallbackGroup, Generic, list, load};
+    use super::{Configuration, FaceHint, FallbackGroup, Generic, list, load, match_face};
     use crate::text::system_fonts::Query;
     use crate::text::system_fonts::font_list::SystemFont;
     use crate::text::system_fonts::font_list::tests::device_fonts_have_their_characters;
-    use crate::text::system_fonts::source::Source;
+    use crate::text::system_fonts::source::{FaceNames, Source};
 
     fn font(family: &str, file: &str, index: u32, italic: bool) -> SystemFont {
         let source = Source::File { path: PathBuf::from("/fonts").join(file), index };
@@ -425,6 +500,56 @@ mod tests {
         // Its file can't be read, so only the lookup by family finds it.
         let found = list.candidates(&query);
         assert_eq!(found.first().map(|(family, _)| family.as_str()), Some("Installed"));
+    }
+
+    #[test]
+    fn collection_faces_disambiguate_weights_within_one_family() {
+        let face_names = |ps: &str, full: &str, family: &str, sub: &str| FaceNames {
+            postscript: Some(ps.to_owned()),
+            full: Some(full.to_owned()),
+            family: Some(family.to_owned()),
+            subfamily: Some(sub.to_owned()),
+        };
+        let faces = [
+            face_names("NotoSansCJKjp-Regular", "Noto Sans CJK JP Regular", "Noto Sans CJK JP", "Regular"),
+            face_names("NotoSansCJKjp-Bold", "Noto Sans CJK JP Bold", "Noto Sans CJK JP", "Bold"),
+            face_names("NotoSansCJKkr-Regular", "Noto Sans CJK KR Regular", "Noto Sans CJK KR", "Regular"),
+        ];
+        assert_eq!(
+            match_face(
+                &faces,
+                &FaceHint {
+                    postscript: Some("NotoSansCJKjp-Bold"),
+                    full: None,
+                    family: "Noto Sans CJK JP",
+                    subfamily: None,
+                },
+            ),
+            1
+        );
+        assert_eq!(
+            match_face(
+                &faces,
+                &FaceHint {
+                    postscript: None,
+                    full: Some("Noto Sans CJK JP Bold"),
+                    family: "Noto Sans CJK JP",
+                    subfamily: None,
+                },
+            ),
+            1
+        );
+        assert_eq!(
+            match_face(
+                &faces,
+                &FaceHint { postscript: None, full: None, family: "Noto Sans CJK JP", subfamily: Some("Bold") },
+            ),
+            1
+        );
+        assert_eq!(
+            match_face(&faces, &FaceHint { postscript: None, full: None, family: "Noto Sans CJK KR", subfamily: None },),
+            2
+        );
     }
 
     /// The device's configuration, where the process may load the native
