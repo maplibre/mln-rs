@@ -354,7 +354,7 @@ impl TileBuilder<'_> {
         evaluated: &FillPaintProperties<PossiblyEvaluated>,
     ) -> Option<FillTile> {
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
-        let uniforms = binders.paint(evaluated, None).uniforms;
+        let uniforms = binders.row_uniforms(evaluated);
         let shaders = FillShaders {
             uniforms,
             source_only: binders.source_rows(),

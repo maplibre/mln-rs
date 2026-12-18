@@ -1072,7 +1072,7 @@ impl Layer for RenderSymbolLayer {
                 let (uniforms, source_only, row_layout, values, depends) = if is_text {
                     let b = &bucket_paint_properties.text_binders;
                     (
-                        b.paint(evaluated, None).uniforms,
+                        b.row_uniforms(evaluated),
                         b.source_rows(),
                         b.row_layout(),
                         &b.interleaved_vertex_buffer,
@@ -1081,7 +1081,7 @@ impl Layer for RenderSymbolLayer {
                 } else {
                     let b = &bucket_paint_properties.icon_binders;
                     (
-                        b.paint(evaluated, None).uniforms,
+                        b.row_uniforms(evaluated),
                         b.source_rows(),
                         b.row_layout(),
                         &b.interleaved_vertex_buffer,

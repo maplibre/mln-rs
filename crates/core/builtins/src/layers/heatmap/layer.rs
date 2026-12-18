@@ -179,7 +179,7 @@ impl Layer for RenderHeatmapLayer {
         let geometry = render_data.geometry();
         let res = &mut cx.res;
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
-        let uniforms = binders.paint(&cx.values.evaluated.paint, None).uniforms;
+        let uniforms = binders.row_uniforms(&cx.values.evaluated.paint);
         let buffers = res.caps().binds_vertex_buffers;
         let program = if buffers { &programs::HEATMAP_BUFFER } else { &programs::HEATMAP };
         let kernels = res.shader_key(program, uniforms, cx.base.projection_variant);
@@ -382,7 +382,7 @@ impl RenderHeatmapLayer {
             let mesh = draw.mesh(use_grid, |heights_buffer| {
                 let geometry = render_data.geometry();
                 let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-                let uniforms = binders.paint(evaluated, None).uniforms;
+                let uniforms = binders.row_uniforms(evaluated);
                 let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
                 let mut instances = vec![per_quad(VertexBinding::of::<HeatmapLayoutVertex>(&vertices))];
                 if draws.rows.is_some() {

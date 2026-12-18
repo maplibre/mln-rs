@@ -1184,7 +1184,7 @@ impl TileBuilder<'_> {
         };
         let wall_roofs = wall_roofs.as_ref().map(VertexBinding::of::<FillExtrusionRoofVertex>);
 
-        let uniforms = binders.paint(evaluated, None).uniforms;
+        let uniforms = binders.row_uniforms(evaluated);
         let row_layout = binders.row_layout(self.has_pattern) | u32::from(indexed) << 31;
         let mut wall_vertices: Vec<VertexBinding> = Vec::new();
         let (wall_instances, wall_vertex_count, wall_ranges) = if let Some(quad_vertices) = &quads {
@@ -1405,7 +1405,7 @@ impl GroundGeometry<'_> {
             bucket_vertices(geometry, &bucket.vertices)
         }?;
         let walls = vertices.count().checked_sub(1).filter(|&count| count > 0)?;
-        let uniforms = binders.paint(evaluated, None).uniforms;
+        let uniforms = binders.row_uniforms(evaluated);
         let (corners, outline) = read_wall_instances(self.corners, &vertices, indexed);
         let (occluded, resolve) = ground_occlusion_keys(res, uniforms, binders.source_rows(), self.projection_variant);
         let rows = self.rows.filter(|_| occluded.includes(Variants::PerVertex));

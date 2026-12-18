@@ -1229,6 +1229,21 @@ macro_rules! paint_property_binders {
                 uniforms
             }
 
+            /// A tile can still have constant binders while its layer's paint
+            /// changes. Check for populated rows without building attribute
+            /// descriptions for values that the shader fetches by index.
+            pub(crate) fn row_uniforms(&self, evaluated: &$props) -> $crate::draw::Uniforms {
+                let mut uniforms = $crate::draw::Uniforms::default();
+                $(if evaluated.$field.is_constant()
+                    || $crate::layer::binders::PaintPropertyBinderBase::binder_vertex_count(
+                        &self.$field, &self.interleaved_vertex_buffer,
+                    ) == 0
+                {
+                    $(uniforms.insert($attribute);)+
+                })+
+                uniforms
+            }
+
             /// How a program reads the values of `evaluated`'s data-driven
             /// properties in `vertices`, the vertices of the paint values,
             /// and which of the properties it reads from uniforms.

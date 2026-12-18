@@ -570,7 +570,7 @@ impl RenderLineLayer {
     ) -> Option<LineTile> {
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
-        let paint = binders.paint(evaluated, None);
+        let uniforms = binders.row_uniforms(evaluated);
 
         // A pattern disables the dash array.
         let has_pattern = !cx.values.transitioning.line_pattern.is_undefined();
@@ -602,7 +602,7 @@ impl RenderLineLayer {
             LineType::Gradient => textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?),
             LineType::Simple => {}
         }
-        let shader = line_key(res, program, paint.uniforms, binders.source_rows(), cx.base.projection_variant);
+        let shader = line_key(res, program, uniforms, binders.source_rows(), cx.base.projection_variant);
         if let Some(atlases) = &atlases {
             textures = atlases.textures(&shader);
         }
