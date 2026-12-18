@@ -92,7 +92,7 @@ void main() {
     float denom = el_r - el_l;
     float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
 
-    fragColor = props.opacity * mix(color_l, color_r, t);
+    fragColor = mln_fog(props.opacity * mix(color_l, color_r, t), gl_FragCoord.w);
 }
 ",
 };
