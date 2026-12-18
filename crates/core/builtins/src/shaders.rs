@@ -43,13 +43,20 @@ pub static PROGRAMS: &[&Program] = &[
     &line::programs::LINE_GRADIENT_SDF,
     &raster::programs::RASTER,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
     &heatmap::programs::HEATMAP_SHAPE,
@@ -91,12 +98,18 @@ pub static STANDING: &[&Program] = &[
     &heatmap::programs::HEATMAP_SHAPE_BUFFER,
     &heatmap::programs::HEATMAP_TEXTURE,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     &symbol::programs::SYMBOL_ICON,
     &symbol::programs::SYMBOL_SDF,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
@@ -252,6 +265,17 @@ mod tests {
                 .map(str::to_owned)
                 .collect();
         assert_eq!(tested_defines(source), expected);
+    }
+
+    #[test]
+    fn gl_es_reads_packed_feature_rows_at_high_precision() {
+        for program in every_program() {
+            if let Some(source) = program.sources.glsl_es
+                && program.textures.iter().any(|texture| texture.name == "feature_rows")
+            {
+                assert!(source.declarations.highp_samplers.contains(&"feature_rows"), "{}", program.name);
+            }
+        }
     }
 
     #[test]

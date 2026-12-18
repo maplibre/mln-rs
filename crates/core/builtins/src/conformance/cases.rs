@@ -1095,7 +1095,7 @@ pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     // its programs' blocks.
     let mut drawable = [0u8; size_of::<FillDrawableUnionUBO>()];
     // Each row is four floats, with packed color at zero and opacity at two.
-    let fill = FillDrawableUBO { matrix: tile_matrix(1.0), row_layout: 4 | (2 << 12), ..FillDrawableUBO::default() };
+    let fill = FillDrawableUBO { matrix: tile_matrix(1.0), row_layout: 1 | (2 << 12), ..FillDrawableUBO::default() };
     drawable[..size_of::<FillDrawableUBO>()].copy_from_slice(bytemuck::bytes_of(&fill));
     let props = FillEvaluatedPropsUBO { opacity: 1.0, ..FillEvaluatedPropsUBO::default() };
     let (projection, drawable) = (bytemuck::cast_slice(&projection), bytemuck::cast_slice(&drawable));
@@ -1188,7 +1188,7 @@ fn wall_frame(
     more: &[BindGroupEntry],
 ) -> Result<(Solid, ShaderId, BindingsId), GpuError> {
     let frame = solid(gpu, TextureFormat::Rgba8Unorm, [0.0, 0.0, 0.0, 0.0])?;
-    let uniforms = PropertySet::of(program, |property| ["color", "base", "height", "opacity"].contains(&property.name));
+    let uniforms = PropertySet::of(program, |_| true);
     let shader = gpu.create_shader(&ShaderKey::new(program).with_uniforms(uniforms))?;
     // At clip depth 0.5.
     let s = 2.0 / EXTENT;

@@ -17,19 +17,27 @@ macro_rules! fields {
         r"
 
 highp uint row_index(highp uint feature, highp uint packed_layout, highp uint shift) {
-    return feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    highp uint offset = (packed_layout >> shift) & 15u;
+#ifdef SOURCE_ROWS
+    return feature * (packed_layout & 15u) + (offset >> 2u);
+#else
+    return feature * (packed_layout & 15u) + (offset >> 1u);
+#endif
 }
 
 highp vec2 row_half(highp vec4 quad, highp uint pair_index) {
     return (pair_index & 1u) == 0u ? quad.xy : quad.zw;
 }
 
+#define row_block(f, l, s) ROW_QUAD(row_index(f, l, s))
 #ifdef SOURCE_ROWS
-#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 2u))
+#define row_stops(f, l, s) vec2(row_number(f, l, s, 0.0))
+#define row_color_stops(f, l, s) row_half(row_block(f, l, s), (l) >> ((s) + 1u)).xyxy
 #define row_color(f, l, s, t) decode_color(row_half(row_block(f, l, s), (l) >> ((s) + 1u)))
 #define row_number(f, l, s, t) row_block(f, l, s)[((l) >> (s)) & 3u]
 #else
-#define row_block(f, l, s) ROW_QUAD((row_index(f, l, s) >> 1u))
+#define row_stops(f, l, s) row_half(row_block(f, l, s), (l) >> (s))
+#define row_color_stops(f, l, s) row_block(f, l, s)
 #define row_color(f, l, s, t) unpack_mix_color(row_block(f, l, s), t)
 #define row_number(f, l, s, t) unpack_mix_float(row_half(row_block(f, l, s), (l) >> (s)), t)
 #endif

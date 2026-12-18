@@ -25,11 +25,29 @@ float4 row_quad(ROWS rows, uint i) {
 macro_rules! fields {
     () => {
         r"float4 row_block(ROWS rows, uint feature, uint packed_layout, uint shift) {
-    uint index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    uint offset = (packed_layout >> shift) & 15u;
 #ifdef SOURCE_ROWS
-    return row_quad(rows, index >> 2u);
+    return row_quad(rows, feature * (packed_layout & 15u) + (offset >> 2u));
 #else
-    return row_quad(rows, index >> 1u);
+    return row_quad(rows, feature * (packed_layout & 15u) + (offset >> 1u));
+#endif
+}
+
+float2 row_stops(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    float4 quad = row_block(rows, feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return float2(quad[(packed_layout >> shift) & 3u], quad[(packed_layout >> shift) & 3u]);
+#else
+    return ((packed_layout >> shift) & 1u) == 0u ? quad.xy : quad.zw;
+#endif
+}
+
+float4 row_color_stops(ROWS rows, uint feature, uint packed_layout, uint shift) {
+    float4 quad = row_block(rows, feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return ((packed_layout >> shift) & 2u) == 0u ? quad.xyxy : quad.zwzw;
+#else
+    return quad;
 #endif
 }
 

@@ -17,11 +17,9 @@ uniform_block! {
         pub opacity_t: f32,
         pub roof_height_t: f32,
         pub roof_color_t: f32,
-        /// Where `FillExtrusionPulledShader` finds a vertex's paint values in
-        /// the buffer it reads them from, in words, six bits each from the
-        /// lowest: how many a vertex takes, then the offset in them of its
-        /// base, its height, its color and its opacity.
-        pub paint_layout: u32,
+        /// The paint row layout. The high bit marks vertices with a
+        /// feature index, even for uniform layers sharing the same geometry.
+        pub row_layout: u32,
         /// How much `FillExtrusionGroundOcclusionShader` darkens the ground
         /// at a wall, from 0 to 1.
         pub ground_occlusion_intensity: f32,

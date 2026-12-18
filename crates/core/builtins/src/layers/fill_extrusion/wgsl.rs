@@ -492,19 +492,19 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
 }
 
 /// The paint values a vertex shader starts from: `baseValue` and
-/// `heightValue`, of the attributes or the props. Negative values extrude below
+/// `heightValue`, from feature rows or uniforms. Negative values extrude below
 /// ground level, with the top staying at or above the base.
 macro_rules! base_and_height {
     () => {
         r#"
 #ifndef HAS_UNIFORM_u_base
-    let baseValue = unpack_mix_float(in.base, drawable.base_t);
+    let baseValue = row_number(in.feature, drawable.row_layout, 4u, drawable.base_t);
 #else
     let baseValue = props.base;
 #endif
 
 #ifndef HAS_UNIFORM_u_height
-    let heightValue = max(unpack_mix_float(in.height, drawable.height_t), baseValue);
+    let heightValue = max(row_number(in.feature, drawable.row_layout, 8u, drawable.height_t), baseValue);
 #else
     let heightValue = max(props.height, baseValue);
 #endif
@@ -522,8 +522,9 @@ macro_rules! roof_height {
 #ifndef HAS_UNIFORM_u_roof_height
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
-    let roofHeightLow = select(in.roof_height.x, in.roof_height.y, drawable.roof_height_t >= 1.0);
-    let roofHeightHigh = select(in.roof_height.y, in.roof_height.x, drawable.roof_height_t <= 0.0);
+    let roof_heights = row_stops(in.feature, drawable.row_layout, 16u);
+    let roofHeightLow = select(roof_heights.x, roof_heights.y, drawable.roof_height_t >= 1.0);
+    let roofHeightHigh = select(roof_heights.y, roof_heights.x, drawable.roof_height_t <= 0.0);
     let roofHeightValue = select(mix(roofHeightLow, roofHeightHigh, drawable.roof_height_t), -1.0,
                                  min(roofHeightLow, roofHeightHigh) < 0.0);
 #else
@@ -598,7 +599,7 @@ macro_rules! opacity {
     () => {
         r#"
 #ifndef HAS_UNIFORM_u_opacity
-    let opacity = clamp(unpack_mix_float(in.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    let opacity = clamp(row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
     if (opacity <= 0.0) {
         return out;
     }
@@ -642,20 +643,20 @@ macro_rules! patterns {
 #ifdef HAS_UNIFORM_u_pattern_from
     let patternFrom = tilePropsVector[globalIndex.value].pattern_from;
 #else
-    let patternFrom = vec4<f32>(in.pattern_from);
+    let patternFrom = row_block(in.feature, drawable.row_layout, 20u);
 #endif
 
 #ifdef HAS_UNIFORM_u_pattern_to
     let patternTo = tilePropsVector[globalIndex.value].pattern_to;
 #else
-    let patternTo = vec4<f32>(in.pattern_to);
+    let patternTo = row_block(in.feature, drawable.row_layout, 20u);
 #endif
 
 #ifdef HAS_UNIFORM_u_pattern_pixel_ratio
     let patternPixelRatios = vec2<f32>(tilePropsVector[globalIndex.value].pixel_ratio_from,
                                        tilePropsVector[globalIndex.value].pixel_ratio_to);
 #else
-    let patternPixelRatios = vec2<f32>(in.pattern_pixel_ratio.x);
+    let patternPixelRatios = vec2<f32>(row_block(in.feature, drawable.row_layout, 24u).x);
 #endif
 "#
     };
@@ -733,14 +734,14 @@ fn main(in: VertexInput) -> VertexOutput {
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
     // The walls' color, which a roof without one of its own has.
-#ifdef ELEVATION_COLOR
-    var color = in.color;
-#else
 #ifndef HAS_UNIFORM_u_color
-    var color = unpack_mix_color(in.color, drawable.color_t);
+#ifdef ELEVATION_COLOR
+    var color = row_block(in.feature, drawable.row_layout, 20u);
+#else
+    var color = row_color(in.feature, drawable.row_layout, 20u, drawable.color_t);
+#endif
 #else
     var color = props.color;
-#endif
 #endif
     // The roof's color: the layer's, or the feature's. It has one unless
     // the values the color is of are negative.
@@ -748,9 +749,10 @@ fn main(in: VertexInput) -> VertexOutput {
     let roofed = props.roof_color.x >= 0.0;
     let roofColor = props.roof_color;
 #else
-    let roofed = (drawable.roof_color_t >= 1.0 || in.roof_color.x >= 0.0)
-        && (drawable.roof_color_t <= 0.0 || in.roof_color.z >= 0.0);
-    let roofColor = unpack_mix_color(in.roof_color, drawable.roof_color_t);
+    let roof_colors = row_color_stops(in.feature, drawable.row_layout, 24u);
+    let roofed = (drawable.roof_color_t >= 1.0 || roof_colors.x >= 0.0)
+        && (drawable.roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+    let roofColor = unpack_mix_color(roof_colors, drawable.roof_color_t);
 #endif
 #ifndef ELEVATION_COLOR
     if (roofed) {
@@ -802,14 +804,14 @@ fn main(in: VertexInput) -> VertexOutput {
         wall!(),
         r#"
 
-#ifdef ELEVATION_COLOR
-    let color = in.color;
-#else
 #ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
+#ifdef ELEVATION_COLOR
+    let color = row_block(in.feature, drawable.row_layout, 20u);
+#else
+    let color = row_color(in.feature, drawable.row_layout, 20u, drawable.color_t);
+#endif
 #else
     let color = props.color;
-#endif
 #endif
     let projection = projectionVector[globalIndex.value];
     let light = light_at(at, projection);
@@ -833,17 +835,8 @@ struct VertexInput {
     decimals_ed: vec2<u32>,
     next_outline_pos: vec2<i32>,
     next_decimals_ed: vec2<u32>,
-#ifndef HAS_UNIFORM_u_color
-    color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_base
-    base: vec2<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_height
-    height: vec2<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    opacity: vec2<f32>,
+#ifdef MLN_PER_VERTEX
+    feature: u32,
 #endif
 #ifdef TERRAIN
     ground_height: vec3<f32>,
@@ -853,10 +846,8 @@ struct VertexInput {
         plain_declarations!(),
         wall_normal!(),
         r#"
-// `wallVertices` holds the bucket's vertices, two words each: the
-// position's x and y in the halves of the first, `decimals_ed`'s in those
-// of the second. Over terrain, `wallHeights` holds the height of the ground
-// under each of the bucket's vertices' polygon's centroid.
+// An optional third word selects a feature row. Both endpoints have the
+// same stride even when a layer uses only uniforms.
 @vertex
 fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -866,11 +857,12 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
     let wall = instance_index + vertex_index / 4u;
     let corner = vertex_index % 4u;
-    let vertex = 2u * wall;
+    let stride = 2u + (drawable.row_layout >> 31u);
+    let vertex = stride * wall;
     let pos = wallVertices[vertex];
     let decimals_ed = wallVertices[vertex + 1u];
-    let next_pos = wallVertices[vertex + 2u];
-    let next_decimals_ed = wallVertices[vertex + 3u];
+    let next_pos = wallVertices[vertex + stride];
+    let next_decimals_ed = wallVertices[vertex + stride + 1u];
 
     var in: VertexInput;
     in.pos = vec2<i32>(i32(corner < 2u), i32(corner & 1u));
@@ -886,25 +878,8 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 #endif
 #endif
 
-    // The wall's paint values are its outline vertex's.
-    let paint_layout = drawable.paint_layout;
-    let paint = wall * (paint_layout & 0x3fu);
-#ifndef HAS_UNIFORM_u_base
-    let base_at = paint + ((paint_layout >> 6u) & 0x3fu);
-    in.base = vec2<f32>(wallPaint[base_at], wallPaint[base_at + 1u]);
-#endif
-#ifndef HAS_UNIFORM_u_height
-    let height_at = paint + ((paint_layout >> 12u) & 0x3fu);
-    in.height = vec2<f32>(wallPaint[height_at], wallPaint[height_at + 1u]);
-#endif
-#ifndef HAS_UNIFORM_u_color
-    let color_at = paint + ((paint_layout >> 18u) & 0x3fu);
-    in.color = vec4<f32>(wallPaint[color_at], wallPaint[color_at + 1u],
-                         wallPaint[color_at + 2u], wallPaint[color_at + 3u]);
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    let opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
-    in.opacity = vec2<f32>(wallPaint[opacity_at], wallPaint[opacity_at + 1u]);
+#ifdef MLN_PER_VERTEX
+    in.feature = wallVertices[vertex + 2u];
 #endif
 "#,
         base_and_height!(),
@@ -914,14 +889,14 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
         wall!(),
         r#"
 
-#ifdef ELEVATION_COLOR
-    let color = in.color;
-#else
 #ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
+#ifdef ELEVATION_COLOR
+    let color = row_block(in.feature, drawable.row_layout, 20u);
+#else
+    let color = row_color(in.feature, drawable.row_layout, 20u, drawable.color_t);
+#endif
 #else
     let color = props.color;
-#endif
 #endif
     let projection = projectionVector[globalIndex.value];
     let light = light_at(at, projection);

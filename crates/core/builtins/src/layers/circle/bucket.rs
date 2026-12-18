@@ -95,7 +95,7 @@ impl Bucket for CircleBucket {
 }
 
 impl CircleBinders {
-    /// Stride and offsets in units of one scalar property. Seven data-driven
+    /// Stride in texels and offsets in units of one scalar property. Seven data-driven
     /// fields plus padding need at most twelve units with one stop and ten with two.
     pub(crate) fn row_layout(&self) -> u32 {
         crate::layers::rows::layout(

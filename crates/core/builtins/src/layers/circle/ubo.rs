@@ -17,7 +17,7 @@ uniform_block! {
         pub stroke_width_t: f32,
         pub stroke_opacity_t: f32,
         pub globe_extrude_scale: f32,
-        /// Stride and offsets in scalar fields of one or two floats, four bits each.
+        /// Stride in texels and offsets in scalar fields of one or two floats, four bits each.
         pub row_layout: u32,
         pub pad3: f32,
     }

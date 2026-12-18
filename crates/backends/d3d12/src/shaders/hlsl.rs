@@ -307,7 +307,7 @@ mod tests {
         let source = FILL_EXTRUSION_PULLED.sources.hlsl.expect("HLSL source");
         let vertex = compose(&key, Stage::Vertex, source).expect("vertex");
         assert!(vertex.contains("StructuredBuffer<uint> wallVertices : register(t5, space2);"));
-        assert!(vertex.contains("StructuredBuffer<float> wallPaint : register(t6, space2);"));
+        assert!(vertex.contains("StructuredBuffer<float> featureRows : register(t6, space2);"));
         assert!(vertex.contains("cbuffer DrawOffsets : register(b1, space4)"));
         assert!(!vertex.contains("struct VertexInput"), "{vertex}");
     }

@@ -22,11 +22,29 @@ macro_rules! fields {
     () => {
         r"
 fn row_block(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
-    let index = feature * (packed_layout & 15u) + ((packed_layout >> shift) & 15u);
+    let offset = (packed_layout >> shift) & 15u;
 #ifdef SOURCE_ROWS
-    return row_quad(index >> 2u);
+    return row_quad(feature * (packed_layout & 15u) + (offset >> 2u));
 #else
-    return row_quad(index >> 1u);
+    return row_quad(feature * (packed_layout & 15u) + (offset >> 1u));
+#endif
+}
+
+fn row_stops(feature: u32, packed_layout: u32, shift: u32) -> vec2<f32> {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return vec2<f32>(quad[(packed_layout >> shift) & 3u]);
+#else
+    return select(quad.xy, quad.zw, ((packed_layout >> shift) & 1u) != 0u);
+#endif
+}
+
+fn row_color_stops(feature: u32, packed_layout: u32, shift: u32) -> vec4<f32> {
+    let quad = row_block(feature, packed_layout, shift);
+#ifdef SOURCE_ROWS
+    return select(quad.xyxy, quad.zwzw, ((packed_layout >> shift) & 2u) != 0u);
+#else
+    return quad;
 #endif
 }
 

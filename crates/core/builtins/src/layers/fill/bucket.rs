@@ -166,18 +166,11 @@ impl FillBucket {
         Some(ends.len())
     }
 
-    /// Interleave indices on the worker after tessellation. Only one of
-    /// the two position streams crosses to the render thread.
     pub(crate) fn finish(&mut self) {
-        let Some(ends) = self.row_ends.take() else { return };
-        let positions = std::mem::take(&mut self.vertices);
-        let positions = positions.data();
-        let mut first = 0;
-        let rows = self.row_vertices.get_mut();
-        rows.reserve(positions.len());
-        for (feature, end) in ends.into_iter().enumerate() {
-            rows.extend(positions[first..end].iter().map(|v| FillRowVertex { pos: v.a1, feature: feature as u32 }));
-            first = end;
+        if let Some(ends) = self.row_ends.take() {
+            crate::layers::rows::interleave(&mut self.vertices, &mut self.row_vertices, ends, |v, feature| {
+                FillRowVertex { pos: v.a1, feature }
+            });
         }
     }
 

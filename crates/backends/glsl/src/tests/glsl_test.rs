@@ -461,7 +461,7 @@ fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
     let instanced: Vec<_> = programs()
         .filter(|(program, _)| program.name.starts_with("FillExtrusion") && !program.instance_attributes.is_empty())
         .collect();
-    assert_eq!(instanced.len(), 3);
+    assert_eq!(instanced.len(), 6);
     for (program, _) in instanced {
         let format = |name: &str| {
             let mut found = program.instance_attributes.iter().filter(|attr| attr.name == name);
@@ -469,7 +469,7 @@ fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
             assert!(found.next().is_none());
             Some(attr.format)
         };
-        let ground = program.name == "FillExtrusionGroundOcclusionShader";
+        let ground = program.name.starts_with("FillExtrusionGroundOcclusion");
         for (name, next) in [("outline_pos", "next_outline_pos"), ("decimals_ed", "next_decimals_ed")] {
             if ground && next == "next_decimals_ed" {
                 continue;
@@ -554,8 +554,11 @@ fn the_programs_fit_a_shader() {
                 | "HeatmapShapeShader"
                 | "HeatmapShapeBufferShader"
                 | "FillExtrusionGroundOcclusionShader"
+                | "FillExtrusionGroundOcclusionBufferShader"
                 | "FillExtrusionInstancedShader"
+                | "FillExtrusionInstancedBufferShader"
                 | "FillExtrusionPatternInstancedShader"
+                | "FillExtrusionPatternInstancedBufferShader"
                 | "FillOutlineInstancedShader"
                 | "FillOutlineInstancedBufferShader"
                 | "FillOutlinePatternInstancedShader"
