@@ -1,0 +1,211 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 160,
+      "width": 512,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "1"
+          },
+          {
+            "color": "red"
+          }
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "3"
+          },
+          {
+            "color": "blue"
+          }
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "A state change recolors both parts of each dashed multiline over a solid casing. Width interpolates at fractional zoom."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "MultiLineString",
+              "coordinates": [
+                [
+                  [
+                    -0.00049,
+                    -5.5e-05
+                  ],
+                  [
+                    -0.00021,
+                    -5.5e-05
+                  ]
+                ],
+                [
+                  [
+                    -0.00049,
+                    5.5e-05
+                  ],
+                  [
+                    -0.00021,
+                    5.5e-05
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "width": 6,
+              "short": false
+            },
+            "id": "1"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "MultiLineString",
+              "coordinates": [
+                [
+                  [
+                    -0.00014,
+                    -5.5e-05
+                  ],
+                  [
+                    0.00014,
+                    -5.5e-05
+                  ]
+                ],
+                [
+                  [
+                    -0.00014,
+                    5.5e-05
+                  ],
+                  [
+                    0.00014,
+                    5.5e-05
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "width": 8,
+              "short": true
+            },
+            "id": "2"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "MultiLineString",
+              "coordinates": [
+                [
+                  [
+                    0.00021,
+                    -5.5e-05
+                  ],
+                  [
+                    0.00049,
+                    -5.5e-05
+                  ]
+                ],
+                [
+                  [
+                    0.00021,
+                    5.5e-05
+                  ],
+                  [
+                    0.00049,
+                    5.5e-05
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "width": 10,
+              "short": false
+            },
+            "id": "3"
+          }
+        ]
+      }
+    }
+  },
+  "zoom": 18.25,
+  "layers": [
+    {
+      "id": "underlay",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-color": "#e1e5eb",
+        "line-width": 16
+      }
+    },
+    {
+      "id": "overlay",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-color": [
+          "coalesce",
+          [
+            "feature-state",
+            "color"
+          ],
+          "green"
+        ],
+        "line-width": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          18,
+          [
+            "get",
+            "width"
+          ],
+          19,
+          14
+        ],
+        "line-dasharray": [
+          "case",
+          [
+            "get",
+            "short"
+          ],
+          [
+            "literal",
+            [
+              1,
+              1
+            ]
+          ],
+          [
+            "literal",
+            [
+              2,
+              1
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

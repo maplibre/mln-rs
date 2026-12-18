@@ -1,8 +1,10 @@
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::rows::FeatureRows;
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     SubLayer, Uniforms, VertexAttribute, VertexBinding,
 };
+use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices,
@@ -12,7 +14,7 @@ use mln_gfx::gpu::{Caps, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, Variants};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
 use mln_style::expression::Dependency;
@@ -23,7 +25,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::TranslateAnchorType;
 
 use crate::layers::atlas_binding::AtlasBinding;
-use crate::layers::fill::bucket::{FillBinders, FillLayoutVertex};
+use crate::layers::fill::bucket::{FillBinders, FillLayoutVertex, FillRowVertex};
 use crate::layers::fill::corners::FillArcVertex;
 use crate::layers::fill::programs;
 use crate::layers::fill::ubo::{
@@ -38,7 +40,9 @@ use crate::layers::shader_tile_clip;
 /// The ids of the buffers that the draws bind.
 const OUTLINE_VERTICES_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineVertices");
 const OUTLINE_ENDS_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineEnds");
-const OUTLINE_PAINT_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlinePaint");
+const PULLED_ROWS: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("featureRows");
+const ROW_BUFFER: VerticesBinding = programs::FILL_BUFFER.vertices_binding("featureRows");
+const ROW_TEXTURE: TextureSlot = programs::FILL.texture_slot("feature_rows");
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: TextureSlot = programs::FILL_PATTERN.texture_slot("image");
@@ -94,69 +98,44 @@ impl Outlines {
 
 /// The programs of a layer's fills and outlines, with a `pattern` or not,
 /// whose outlines draw as `outlines` say.
-fn fill_programs(pattern: bool, outlines: Outlines) -> (&'static Program, &'static Program) {
-    match (pattern, outlines) {
-        (false, Outlines::Lines) => (&programs::FILL, &programs::FILL_OUTLINE),
-        (false, Outlines::Instanced) => (&programs::FILL, &programs::FILL_OUTLINE_INSTANCED),
-        (false, Outlines::Pulled) => (&programs::FILL, &programs::FILL_OUTLINE_PULLED),
-        (true, Outlines::Lines) => (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN),
-        (true, Outlines::Instanced | Outlines::Pulled) => {
-            (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN_INSTANCED)
-        }
+fn fill_programs(pattern: bool, outlines: Outlines, buffers: bool) -> (&'static Program, &'static Program) {
+    let choose = |texture, buffer| if buffers { buffer } else { texture };
+    if pattern {
+        let fill = choose(&programs::FILL_PATTERN, &programs::FILL_PATTERN_BUFFER);
+        let outline = match outlines {
+            Outlines::Lines => choose(&programs::FILL_OUTLINE_PATTERN, &programs::FILL_OUTLINE_PATTERN_BUFFER),
+            Outlines::Instanced | Outlines::Pulled => {
+                choose(&programs::FILL_OUTLINE_PATTERN_INSTANCED, &programs::FILL_OUTLINE_PATTERN_INSTANCED_BUFFER)
+            }
+        };
+        (fill, outline)
+    } else {
+        let fill = choose(&programs::FILL, &programs::FILL_BUFFER);
+        let outline = match outlines {
+            Outlines::Lines => choose(&programs::FILL_OUTLINE, &programs::FILL_OUTLINE_BUFFER),
+            Outlines::Instanced => choose(&programs::FILL_OUTLINE_INSTANCED, &programs::FILL_OUTLINE_INSTANCED_BUFFER),
+            Outlines::Pulled => &programs::FILL_OUTLINE_PULLED,
+        };
+        (fill, outline)
     }
 }
 
-/// `uniforms`, the paint properties the draws read from uniforms, with the
-/// arcs where the bucket doesn't round the corners: the variant that reads
-/// them "from their uniforms" binds none, and leaves the vertices where
-/// they are.
-fn corner_uniforms(mut uniforms: Uniforms, rounds_corners: bool) -> Uniforms {
-    if !rounds_corners {
-        for arcs in ["arc", "outline_pos_arc", "outline_end_arc"] {
-            uniforms.insert(arcs);
-        }
+struct FillShaders {
+    uniforms: Uniforms,
+    source_only: bool,
+    rounds_corners: bool,
+    projection: ProjectionVariant,
+}
+
+impl FillShaders {
+    fn key(&self, res: &mut Resources<'_>, program: &'static Program, lines: bool) -> ShaderKey {
+        let mut key = res.shader_key(program, self.uniforms, self.projection);
+        key.set_define(programs::SOURCE_ROWS, self.source_only && key.includes(Variants::PerVertex));
+        key.set_define(programs::ROUNDED_CORNERS, self.rounds_corners);
+        // A hardware line knows only its centerline and clips against the stencil.
+        key.set_define(programs::TILE_CLIP, !lines && shader_tile_clip(res.caps(), self.projection));
+        key
     }
-    uniforms
-}
-
-/// The key of the fills' shader of `program`, which reads `uniforms`, in
-/// `projection`.
-fn fill_key(
-    res: &mut Resources<'_>,
-    program: &'static Program,
-    uniforms: Uniforms,
-    projection: ProjectionVariant,
-) -> ShaderKey {
-    let key = res.shader_key(program, uniforms, projection);
-    if shader_tile_clip(res.caps(), projection) { key.with_define(programs::TILE_CLIP) } else { key }
-}
-
-/// The key of the outlines' shader of `program`, as [`fill_key`] makes the
-/// fills': outlines that draw as `lines` clip against the stencil.
-fn outline_key(
-    res: &mut Resources<'_>,
-    program: &'static Program,
-    uniforms: Uniforms,
-    projection: ProjectionVariant,
-    lines: bool,
-) -> ShaderKey {
-    if lines { res.shader_key(program, uniforms, projection) } else { fill_key(res, program, uniforms, projection) }
-}
-
-/// Where the shader of the pulled outlines finds a vertex's paint values in
-/// the vertices that `paint`, the paint attributes, reads
-/// (`FillOutlineDrawableUBO::paint_layout`).
-pub(crate) fn outline_paint_layout(paint: Option<&VertexBinding>) -> u32 {
-    let (color, opacity) = ("outline_color", "opacity");
-    let attribute = |name: &str| {
-        let paint = paint?;
-        paint.attribute(name)
-    };
-    let words = |bytes: u32| (bytes / 4) & 0xff;
-    let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
-    let reads = [color, opacity].into_iter().any(|name| attribute(name).is_some());
-    let stride = paint.filter(|_| reads).map_or(0, |paint| words(paint.stride));
-    stride | offset(color) << 8 | offset(opacity) << 16
 }
 
 /// The attributes of an instanced outline's ends, which read the bucket's
@@ -165,6 +144,15 @@ const OUTLINE_POS: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_pos", format: AttributeDataType::Short2, offset: 0 }];
 const OUTLINE_END: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_end", format: AttributeDataType::Short2, offset: 0 }];
+
+const OUTLINE_ROW_POS: &[VertexAttribute] = &[
+    OUTLINE_POS[0],
+    VertexAttribute {
+        name: "feature",
+        format: AttributeDataType::UInt,
+        offset: std::mem::offset_of!(FillRowVertex, feature) as u32,
+    },
+];
 
 /// The attributes of how an instanced outline's ends move with the corner
 /// distance, which read the bucket's arcs.
@@ -195,9 +183,6 @@ struct FillDraw {
     /// The sub-layer of the layer's depth the draw is at.
     sub_layer: SubLayer,
     depth: DepthMaskType,
-    /// Of a pulled outline, where its shader finds a vertex's paint values
-    /// (`FillOutlineDrawableUBO::paint_layout`).
-    paint_layout: Option<u32>,
     /// Gives the mesh its pattern's atlas before each frame draws it.
     atlases: Option<AtlasBinding>,
 }
@@ -229,7 +214,7 @@ impl FillDraw {
             ranges,
             textures,
         });
-        FillDraw { mesh, sub_layer, depth, paint_layout: None, atlases: atlases.cloned() }
+        FillDraw { mesh, sub_layer, depth, atlases: atlases.cloned() }
     }
 }
 
@@ -248,10 +233,12 @@ struct FillGeometry {
 /// What the layer keeps of a tile: its fill and its outline, as they were
 /// built for the tile's bucket.
 pub(crate) struct FillTile {
+    rows: Option<FeatureRows>,
+    row_layout: u32,
     /// Whether the draws fill with the layer's pattern.
     pattern: bool,
     /// Whether the cached fill mesh reads `color` and `opacity` from the
-    /// frame's uniforms rather than per-vertex attributes.
+    /// frame's uniforms rather than feature rows.
     uniform_paint: bool,
     /// Whether the fill draws opaque ([`fills_opaque`]): unblended and
     /// writing depth, in the opaque pass where its layer draws there.
@@ -367,18 +354,24 @@ impl TileBuilder<'_> {
         evaluated: &FillPaintProperties<PossiblyEvaluated>,
     ) -> Option<FillTile> {
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
-        let paint_attributes = binders.bind_paint(res, geometry, evaluated);
-        let paint = paint_attributes.buffer().cloned();
-        let uniforms = corner_uniforms(paint_attributes.uniforms, bucket.rounds_corners);
-
-        let fill_vertex_count = bucket.vertices.len();
-        let arcs = bucket.rounds_corners.then(|| bucket_vertices(geometry, &bucket.arcs)).flatten();
-        let vertices: Vec<VertexBinding> = bucket_vertices(geometry, &bucket.vertices)
-            .map(|vertices| VertexBinding::of::<FillLayoutVertex>(&vertices))
-            .into_iter()
-            .chain(arcs.as_ref().map(VertexBinding::of::<FillArcVertex>))
-            .chain(paint_attributes.vertices.clone())
-            .collect();
+        let uniforms = binders.row_uniforms(evaluated);
+        let shaders = FillShaders {
+            uniforms,
+            source_only: binders.source_rows(),
+            rounds_corners: bucket.rounds_corners,
+            projection: self.projection_variant,
+        };
+        let indexed = !bucket.row_vertices.is_empty();
+        let positions = if indexed {
+            VertexBinding::of::<FillRowVertex>(&bucket_vertices(geometry, &bucket.row_vertices)?)
+        } else {
+            VertexBinding::of::<FillLayoutVertex>(&bucket_vertices(geometry, &bucket.vertices)?)
+        };
+        let fill_vertex_count = positions.buffer.count();
+        let mut vertices = vec![positions.clone()];
+        if bucket.rounds_corners {
+            vertices.push(VertexBinding::of::<FillArcVertex>(&bucket_vertices(geometry, &bucket.arcs)?));
+        }
 
         // The outline draws in the fill color unless it has one of its own,
         // which a pattern doesn't default to.
@@ -386,9 +379,20 @@ impl TileBuilder<'_> {
         // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
         let hardware_line_outline = self.pulled_indexes.is_none() && self.outline_quad.is_none();
-        let fill_shader = fill_key(res, self.fill_program, uniforms, self.projection_variant);
-        let outline_shader = do_outline
-            .then(|| outline_key(res, self.outline_program, uniforms, self.projection_variant, hardware_line_outline));
+        let fill_shader = shaders.key(res, self.fill_program, false);
+        let outline_shader = do_outline.then(|| shaders.key(res, self.outline_program, hardware_line_outline));
+        let fill_rows = fill_shader.includes(Variants::PerVertex);
+        let outline_rows = outline_shader.as_ref().is_some_and(|key| key.includes(Variants::PerVertex));
+        let rows = if fill_rows || outline_rows {
+            Some(FeatureRows::upload(
+                res,
+                geometry,
+                &binders.interleaved_vertex_buffer,
+                binders.depends_on_feature_state(),
+            )?)
+        } else {
+            None
+        };
 
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
         let opaque = self.opaque && uniform_paint;
@@ -431,7 +435,7 @@ impl TileBuilder<'_> {
                     indexes: indexes.clone(),
                     ranges: pulled_quads_ranges(fill_vertex_count),
                 };
-                let mut draw = FillDraw::new(
+                let draw = FillDraw::new(
                     res,
                     shader,
                     color_mode,
@@ -440,21 +444,19 @@ impl TileBuilder<'_> {
                     quad_geometry,
                     atlases.as_ref(),
                 );
-                for (id, vertices) in [(OUTLINE_VERTICES_ID, &bucket.vertices), (OUTLINE_ENDS_ID, &bucket.outline_ends)]
-                {
-                    draw.mesh.read_as_storage(res, id, Some(bucket_vertices(geometry, vertices)?));
-                }
-                draw.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint.clone());
-                draw.paint_layout = Some(outline_paint_layout(paint_attributes.vertices.as_ref()));
+                draw.mesh.read_as_storage(res, OUTLINE_VERTICES_ID, Some(positions.buffer.clone()));
+                draw.mesh.read_as_storage(res, OUTLINE_ENDS_ID, Some(bucket_vertices(geometry, &bucket.outline_ends)?));
                 Some(draw)
             } else if let Some(quad) = self.outline_quad {
-                let stride = size_of::<FillLayoutVertex>() as u32;
-                let mut instances: Vec<VertexBinding> = paint_attributes.vertices.clone().into_iter().collect();
-                for (attributes, ends) in [(OUTLINE_POS, &bucket.vertices), (OUTLINE_END, &bucket.outline_ends)] {
-                    if let Some(ends) = bucket_vertices(geometry, ends) {
-                        instances.push(VertexBinding::new(&ends, stride, attributes));
-                    }
-                }
+                let start = if indexed { OUTLINE_ROW_POS } else { OUTLINE_POS };
+                let mut instances = vec![
+                    VertexBinding::new(&positions.buffer, positions.stride, start),
+                    VertexBinding::new(
+                        &bucket_vertices(geometry, &bucket.outline_ends)?,
+                        size_of::<FillLayoutVertex>() as u32,
+                        OUTLINE_END,
+                    ),
+                ];
                 if bucket.rounds_corners {
                     let stride = size_of::<FillArcVertex>() as u32;
                     for (attributes, arcs) in
@@ -503,7 +505,18 @@ impl TileBuilder<'_> {
             }
         });
 
+        if let Some(rows) = &rows {
+            if fill_rows && let Some(fill) = &fill {
+                rows.bind(res, &fill.mesh, ROW_BUFFER, ROW_TEXTURE);
+            }
+            if outline_rows && let Some(outline) = &outline {
+                let buffer = if self.pulled_indexes.is_some() { PULLED_ROWS } else { ROW_BUFFER };
+                rows.bind(res, &outline.mesh, buffer, ROW_TEXTURE);
+            }
+        }
         (fill.is_some() || outline.is_some()).then_some(FillTile {
+            rows,
+            row_layout: binders.row_layout() | u32::from(indexed) << 31,
             pattern: self.pattern,
             uniform_paint,
             opaque,
@@ -532,6 +545,7 @@ struct FillTileUniforms<'a, 't> {
     tile_id: UnwrappedTileID,
     bucket: TileData<'t, RenderFillLayer>,
     binders: &'t FillBinders,
+    row_layout: u32,
     pattern: bool,
 }
 
@@ -572,7 +586,7 @@ impl FillTileUniforms<'_, '_> {
                     matrix,
                     outline_color_t: binders.fill_outline_color.interpolation_factor(zoom),
                     opacity_t: binders.fill_opacity.interpolation_factor(zoom),
-                    paint_layout: draw.paint_layout.unwrap_or(0),
+                    row_layout: self.row_layout,
                     corner_distance,
                 })
             } else {
@@ -581,7 +595,7 @@ impl FillTileUniforms<'_, '_> {
                     color_t: binders.fill_color.interpolation_factor(zoom),
                     opacity_t: binders.fill_opacity.interpolation_factor(zoom),
                     corner_distance,
-                    pad2: 0.0,
+                    row_layout: self.row_layout,
                 })
             };
             return Some((blocks, projection));
@@ -603,7 +617,7 @@ impl FillTileUniforms<'_, '_> {
             opacity_t: binders.fill_opacity.interpolation_factor(zoom),
             color_t: binders.fill_color.interpolation_factor(zoom),
             corner_distance,
-            pad2: 0.0,
+            row_layout: self.row_layout,
             pad3: 0.0,
         };
 
@@ -706,18 +720,23 @@ impl Layer for RenderFillLayer {
         let pattern = !cx.values.transitioning.fill_pattern.is_undefined();
         let rounds_corners = rounds_corners(&cx.values.style);
         let outlines = Outlines::of(&cx.res, pattern, rounds_corners);
-        let (fill_program, outline_program) = fill_programs(pattern, outlines);
-        let uniforms = corner_uniforms(FillBinders::uniforms(paint), rounds_corners);
+        let (fill_program, outline_program) = fill_programs(pattern, outlines, cx.res.caps().binds_vertex_buffers);
+        let shaders = FillShaders {
+            uniforms: FillBinders::uniforms(paint),
+            source_only: FillBinders::source_rows_for(paint),
+            rounds_corners,
+            projection: cx.projection,
+        };
         let outline_is_fill_color = cx.values.transitioning.fill_outline_color.is_undefined();
         let do_outline = *paint.fill_antialias.uniform() && (!pattern || outline_is_fill_color);
-        let fill = fill_key(&mut cx.res, fill_program, uniforms, cx.projection);
+        let fill = shaders.key(&mut cx.res, fill_program, false);
         cx.add(fill);
         let lines = outlines == Outlines::Lines;
         if !shader_tile_clip(cx.res.caps(), cx.projection) || (do_outline && lines) {
             cx.add_clip_masks();
         }
         if do_outline {
-            let outline = outline_key(&mut cx.res, outline_program, uniforms, cx.projection, lines);
+            let outline = shaders.key(&mut cx.res, outline_program, lines);
             cx.add(outline);
         }
         if Composite::of(*paint.fill_layer_opacity.uniform(), *paint.fill_layer_blend.uniform()).is_some() {
@@ -740,7 +759,7 @@ impl Layer for RenderFillLayer {
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
-        let (fill_program, outline_program) = fill_programs(pattern, outlines);
+        let (fill_program, outline_program) = fill_programs(pattern, outlines, cx.res.caps().binds_vertex_buffers);
 
         if outlines == Outlines::Instanced && self.outline_quad.is_none() {
             self.outline_quad = Some(OutlineQuad::new(&mut cx.res));
@@ -789,31 +808,15 @@ impl Layer for RenderFillLayer {
             let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
                 continue;
             };
-            let evaluated = &render_data.layer.paint;
             let res = &mut cx.res;
             // The fill turns opaque or translucent with the frame's values
             // when the mesh reads color and opacity from uniforms.
             cached.update_opaque(res, &layer.paint);
-            let geometry = render_data.geometry();
-            if changes.paint {
-                // The vertices of the paint values, and how the draws read
-                // them: the fill and the outline share one buffer.
-                let paint_attributes = binders.bind_paint(res, geometry, evaluated);
-                let paint = paint_attributes.buffer().cloned();
-                let attributes = paint_attributes.vertices;
-                if let (Some(fill), Some(attributes)) = (&cached.fill, &attributes) {
-                    fill.mesh.set_paint(res, attributes);
-                }
-                if let Some(outline) = &mut cached.outline {
-                    if outline.paint_layout.is_some() {
-                        // A pulled outline has no attributes: it reads the
-                        // paint values' vertices themselves.
-                        outline.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint);
-                        outline.paint_layout = Some(outline_paint_layout(attributes.as_ref()));
-                    } else if let Some(attributes) = &attributes {
-                        outline.mesh.set_paint(res, attributes);
-                    }
-                }
+            if changes.paint
+                && binders.depends_on_feature_state()
+                && let Some(rows) = &cached.rows
+            {
+                rows.update(res, &binders.interleaved_vertex_buffer);
             }
 
             let uniforms = FillTileUniforms {
@@ -822,6 +825,7 @@ impl Layer for RenderFillLayer {
                 tile_id: tile_id.to_unwrapped(),
                 bucket: render_data,
                 binders,
+                row_layout: cached.row_layout,
                 pattern: cached.pattern,
             };
             let tile_draws = [
@@ -888,9 +892,8 @@ impl Layer for RenderFillLayer {
 mod tests {
     use std::sync::Arc;
 
-    use mln_engine::draw::{DrawRange, Pass, Resources, SubLayer, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::draw::{DrawRange, Pass, Resources, SubLayer, Uniforms};
     use mln_engine::layer::EvaluatedLayer;
-    use mln_gfx::AttributeDataType::{Float, Float2, Float4};
     use mln_gfx::projection_variant::ProjectionVariant;
     use mln_gfx::{DepthMaskType, DrawMode};
     use mln_style::StyleValue as _;
@@ -899,9 +902,7 @@ mod tests {
     use mln_style::layers::Fill;
     use mln_style::property::evaluation::PropertyEvaluationParameters;
 
-    use super::{
-        FillDraw, FillGeometry, FillTile, RenderFillLayer, fill_color_mode, fills_opaque, outline_paint_layout,
-    };
+    use super::{FillDraw, FillGeometry, FillTile, RenderFillLayer, fill_color_mode, fills_opaque};
     use crate::layers::fill::programs;
     use crate::layers::test_support::with_resources;
 
@@ -946,7 +947,7 @@ mod tests {
 
     /// A tile's fill, without a pattern, of one triangle, built `opaque` or
     /// not, reading `color` and `opacity` from uniforms (`uniform_paint`) or
-    /// per-vertex attributes.
+    /// feature rows.
     fn fill_tile(res: &mut Resources<'_>, uniform_paint: bool, opaque: bool) -> FillTile {
         let shader = res.shader_key(&programs::FILL, Uniforms::default(), ProjectionVariant::Mercator);
         let geometry = FillGeometry {
@@ -960,6 +961,8 @@ mod tests {
         let depth = super::fill_depth(opaque);
         let fill = FillDraw::new(res, shader, fill_color_mode(opaque), SubLayer::L1, depth, geometry, None);
         FillTile {
+            rows: None,
+            row_layout: 0,
             pattern: false,
             uniform_paint,
             opaque,
@@ -972,7 +975,7 @@ mod tests {
     // A tile's fill keeps drawing as the layer's values say from frame to
     // frame, as a zoom carries its opacity across 1 and back, or a change
     // of its layer opacity puts it in a layer composite. A tile whose mesh
-    // reads per-vertex paint attributes stays translucent even when the
+    // reads feature rows stays translucent even when the
     // frame's uniform values are opaque.
     #[test]
     fn a_tile_fill_follows_the_layer_across_opaque_and_translucent() {
@@ -997,7 +1000,7 @@ mod tests {
                 assert_eq!((tile.opaque, fill.depth), (expected, depth), "{paint} at {zoom}");
             }
 
-            // A tile with per-vertex paint attributes stays translucent even
+            // A tile with feature rows stays translucent even
             // while the frame's uniform values are opaque.
             let mut data_driven = fill_tile(res, false, false);
             let values = evaluate(&json!({}), 13.0);
@@ -1005,28 +1008,6 @@ mod tests {
             let fill = data_driven.fill.as_ref().expect("the fill");
             assert!(!data_driven.opaque);
             assert_eq!(fill.depth, DepthMaskType::ReadOnly);
-        });
-    }
-
-    // The pulled outlines' shader finds a vertex's paint values where the
-    // paint attributes read them.
-    #[test]
-    fn the_paint_layout_of_pulled_outlines_is_the_paint_attributes() {
-        with_resources(|res| {
-            assert_eq!(outline_paint_layout(None), 0, "every property a uniform");
-
-            // A vertex's fill color, its opacity, then its outline color.
-            let paint = res.vertices(&[[0f32; 5]]);
-            let attributes = [("color", Float2, 0), ("opacity", Float, 8), ("outline_color", Float2, 12)]
-                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
-            // Five words a vertex: the outline color at 3, the opacity at 2.
-            let binding = VertexBinding::new(&paint, 20, attributes.to_vec());
-            assert_eq!(outline_paint_layout(Some(&binding)), 0x0002_0305);
-
-            // An interpolated outline color alone.
-            let paint = res.vertices(&[[0f32; 4]]);
-            let outline_color = vec![VertexAttribute { name: "outline_color", format: Float4, offset: 0 }];
-            assert_eq!(outline_paint_layout(Some(&VertexBinding::new(&paint, 16, outline_color))), 4);
         });
     }
 }

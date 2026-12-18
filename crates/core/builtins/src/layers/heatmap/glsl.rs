@@ -3,7 +3,7 @@
 
 use mln_engine::draw::ground::glsl::ground_visibility;
 use mln_gfx::shaders::block::UniformBlock;
-use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
@@ -11,13 +11,14 @@ use super::ubo::HeatmapDrawableUBO;
 /// The precisions of the heatmaps' values.
 const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
-    attributes: &[(Medium, &["radius"])],
+    highp_samplers: &["feature_rows"],
     ..GlslEsDeclarations::DEFAULT
 };
 
 macro_rules! heatmap_vertex {
     ($extrude:literal) => {
         concat!(
+
             r#"
 
 // Effective "0" in the kernel density texture to adjust the kernel size to;
@@ -38,14 +39,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
 
     mediump float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
 
 "#,
@@ -204,13 +205,13 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
     highp float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
     highp vec2 corner = vec2(a_corner);
     highp vec2 startPos = vec2(a_start_pos);

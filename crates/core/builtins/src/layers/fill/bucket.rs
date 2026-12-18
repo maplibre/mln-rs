@@ -18,13 +18,42 @@ use crate::layers::tessellator::Tessellator;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct FillBinders for FillPaintProperties<PossiblyEvaluated> {
+        // Keep colors in a single texel and the atlas rectangle texel-aligned.
         fill_color: PaintPropertyBinder<Color> => ["color"],
-        fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_outline_color: PaintPropertyBinder<Color> => ["outline_color"],
         fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
+        fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
     }
 );
+
+impl FillBinders {
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.fill_color, 0),
+                (&self.fill_outline_color, 0),
+                (&self.fill_opacity, 0),
+                (&self.fill_pattern, 0),
+                (&self.fill_pattern, 2),
+            ],
+        )
+    }
+}
+
+/// The position and feature index share a buffer so pulled outlines fit
+/// both endpoints and the paint rows in three storage bindings.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct FillRowVertex {
+    pub(crate) pos: [i16; 2],
+    pub(crate) feature: u32,
+}
+
+mln_engine::vertex_attributes!(FillRowVertex { pos => "pos": Short2, feature => "feature": UInt });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -46,6 +75,10 @@ pub(crate) struct FillBucket {
     pub(crate) basic_line_segments: Vec<SegmentBase>,
 
     pub(crate) vertices: GeometryVec<FillLayoutVertex>,
+    pub(crate) row_vertices: GeometryVec<FillRowVertex>,
+    /// Exclusive end of each feature's vertices, used only during layout.
+    #[wire(skip)]
+    row_ends: Option<Vec<usize>>,
     /// Where the outline segment that starts at each vertex ends, the
     /// vertex itself where none does: an instanced outline draws a segment
     /// per vertex. A device that draws the outlines as lines discards them.
@@ -85,10 +118,13 @@ impl FillBucket {
         rounds_corners: bool,
         units_per_meter: f64,
     ) -> Self {
+        let has_rows = paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
         FillBucket {
             basic_lines: GeometryVec::default(),
             basic_line_segments: Vec::new(),
             vertices: GeometryVec::default(),
+            row_vertices: GeometryVec::default(),
+            row_ends: has_rows.then(Vec::new),
             outline_ends: GeometryVec::default(),
             triangles: GeometryVec::default(),
             triangle_segments: Vec::new(),
@@ -109,7 +145,7 @@ impl FillBucket {
         geometry: &GeometryCollection,
         canonical: &CanonicalTileID,
         tessellator: &mut Tessellator,
-    ) {
+    ) -> Option<usize> {
         let mut buffers = FillBuffers {
             vertices: self.vertices.get_mut(),
             outline_ends: self.outline_ends.get_mut(),
@@ -121,6 +157,21 @@ impl FillBucket {
         };
         let granularity = self.subdivision_granularity.fill.granularity_for_zoom_level(canonical.z);
         buffers.add_polygons(geometry, canonical, granularity, tessellator);
+        let ends = self.row_ends.as_mut()?;
+        let end = self.vertices.len();
+        if end == ends.last().copied().unwrap_or_default() {
+            return None;
+        }
+        ends.push(end);
+        Some(ends.len())
+    }
+
+    pub(crate) fn finish(&mut self) {
+        if let Some(ends) = self.row_ends.take() {
+            crate::layers::rows::interleave(&mut self.vertices, &mut self.row_vertices, ends, |v, feature| {
+                FillRowVertex { pos: v.a1, feature }
+            });
+        }
     }
 
     /// Whether the bucket has anything to draw.
@@ -157,7 +208,11 @@ impl FillBucket {
 
 impl Bucket for FillBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
-        up.vec(&mut self.vertices);
+        if self.row_vertices.is_empty() {
+            up.vec(&mut self.vertices);
+        } else {
+            up.vec(&mut self.row_vertices);
+        }
         up.indexes(&mut self.triangles);
         if self.rounds_corners {
             up.vec(&mut self.arcs);
@@ -175,7 +230,7 @@ impl Bucket for FillBucket {
                 self.outline_end_arcs.discard();
             }
         }
-        up.binders(&mut self.paint_property_binders);
+        up.rows(&mut self.paint_property_binders);
     }
 }
 

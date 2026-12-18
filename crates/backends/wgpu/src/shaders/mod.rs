@@ -41,16 +41,21 @@ mod tests {
                 "@group(0) @binding(4) var<storage, read> projectionVector: array<ProjectionUBO>;",
                 "@group(0) @binding(2) var<storage, read> drawableVector: array<CircleDrawableUBO>;",
                 "@group(0) @binding(5) var<uniform> props: CircleEvaluatedPropsUBO;",
-                "@group(1) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;",
+                "@group(1) @binding(1) var feature_rows: texture_2d<f32>;",
+                "@group(2) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;",
             ]
         );
-        assert!(plain.vertex_input.contains("    @location(1) color: vec4<f32>,\n"));
+        assert!(plain.vertex_input.contains("    @location(1) feature: u32,\n"));
         assert!(!plain.vertex_input.contains("ground_height"));
 
         // Over terrain, with its color from its uniform.
         let standing = declaration(&CIRCLE, &[Property::new("color")], ProjectionVariant::Terrain);
-        assert!(!standing.vertex_input.contains(" color:"));
-        assert!(standing.vertex_input.contains("    @location(8) ground_height: f32,\n"));
+        assert!(standing.vertex_input.contains(" feature: u32,"));
+        let constant = declaration(&CIRCLE, CIRCLE.properties, ProjectionVariant::Mercator);
+        assert!(!constant.vertex_input.contains(" feature:"));
+        assert!(!constant.declarations.contains("feature_rows"));
+        assert_eq!(constant.index, DrawIndex::Uniform(1));
+        assert!(standing.vertex_input.contains("    @location(2) ground_height: f32,\n"));
         assert!(standing.declarations.contains("@group(1) @binding(3) var ground_depth: texture_2d<f32>;\n"));
         assert!(!standing.declarations.contains("ground_depth_sampler"));
         assert_eq!(standing.index, DrawIndex::Uniform(2));
@@ -61,7 +66,7 @@ mod tests {
         let declaration = declaration(&FILL_EXTRUSION_PULLED, &[], ProjectionVariant::Mercator);
         let vertices = "@group(0) @binding(7) var<storage, read> wallVertices: array<u32>;\n";
         assert!(declaration.declarations.contains(vertices));
-        assert!(declaration.declarations.contains("var<storage, read> wallPaint: array<f32>;\n"));
+        assert!(declaration.declarations.contains("var<storage, read> featureRows: array<f32>;\n"));
         assert!(!declaration.declarations.contains("wallHeights"));
         assert_eq!(declaration.vertex_input, "");
     }

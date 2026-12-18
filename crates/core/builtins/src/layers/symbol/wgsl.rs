@@ -53,7 +53,7 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_opacity
     let final_opacity = fade_opacity;
 #else
-    let paint_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    let paint_opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
     let final_opacity = paint_opacity * fade_opacity;
 #endif
 
@@ -77,12 +77,10 @@ fn main(in: VertexInput) -> VertexOutput {
 
     let segment_angle = -in.projected_pos.z;
 
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
     var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -258,7 +256,7 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
 #ifdef HAS_UNIFORM_u_opacity
     let visibility = fo;
 #else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    let opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
     let visibility = min(fo, opacity);
 #endif
 
@@ -282,11 +280,9 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     let segment_angle = -in.projected_pos.z;
 
     var size: f32;
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
-    if (!size_zoom_constant && !size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -385,12 +381,12 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
 #ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
+    let halo_width = row_number(in.feature, drawable.row_layout, 16u, drawable.halo_width_t);
 #else
     let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
+    let halo_blur = row_number(in.feature, drawable.row_layout, 20u, drawable.halo_blur_t);
 #else
     let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
 #endif
@@ -400,10 +396,10 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 #ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
+    out.fill_color = row_color(in.feature, drawable.row_layout, 4u, drawable.fill_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
+    out.halo_color = row_color(in.feature, drawable.row_layout, 8u, drawable.halo_color_t);
 #endif
 
     return out;
@@ -530,7 +526,7 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
 #ifdef HAS_UNIFORM_u_opacity
     let visibility = fo;
 #else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    let opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
     let visibility = min(fo, opacity);
 #endif
 
@@ -553,12 +549,10 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
 
     let segment_angle = -in.projected_pos.z;
 
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
     var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -659,12 +653,12 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
 #ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
+    let halo_width = row_number(in.feature, drawable.row_layout, 16u, drawable.halo_width_t);
 #else
     let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
+    let halo_blur = row_number(in.feature, drawable.row_layout, 20u, drawable.halo_blur_t);
 #else
     let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
 #endif
@@ -676,10 +670,10 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     out.is_icon = is_icon;
 
 #ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
+    out.fill_color = row_color(in.feature, drawable.row_layout, 4u, drawable.fill_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
+    out.halo_color = row_color(in.feature, drawable.row_layout, 8u, drawable.halo_color_t);
 #endif
 
     return out;

@@ -37,8 +37,9 @@ macro_rules! roof_height {
 #else
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
-    const float roof_height_low = drawable.roof_height_t >= 1.0 ? vertx.roof_height.y : vertx.roof_height.x;
-    const float roof_height_high = drawable.roof_height_t <= 0.0 ? vertx.roof_height.x : vertx.roof_height.y;
+    const float2 roof_heights = row_stops(ROW_DATA, vertx.feature, drawable.row_layout, 16u);
+    const float roof_height_low = drawable.roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    const float roof_height_high = drawable.roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     const float roof_height_value = min(roof_height_low, roof_height_high) < 0.0
         ? -1.0 : mix(roof_height_low, roof_height_high, drawable.roof_height_t);
 #endif
@@ -383,7 +384,11 @@ template <typename Vertex>
 FragmentStage wall(thread const Vertex& vertx,
                    device const FillExtrusionDrawableUBO& drawable,
                    device const ProjectionUBO& projection,
-                   device const FillExtrusionPropsUBO& props) {
+                   device const FillExtrusionPropsUBO& props
+#ifdef MLN_PER_VERTEX
+                   , ROWS ROW_DATA
+#endif
+) {
 
     bool isDiscarded = glMod(float(vertx.decimals_ed.x), 2.0) > 0.0;
     if (isDiscarded) {
@@ -396,17 +401,17 @@ FragmentStage wall(thread const Vertex& vertx,
 #if defined(HAS_UNIFORM_u_base)
     const auto base   = props.base;
 #else
-    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
+    const auto base   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
+    const auto height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
 #else
-    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 
     const float2 p1 = float2(vertx.outline_pos);
@@ -434,12 +439,12 @@ FragmentStage wall(thread const Vertex& vertx,
     const float2 at = vertx.pos.x == 0.0 ? p1 : p2;
     const float4 position = opacity > 0.0 ? projectTileFor3D(at, z, projection) : float4(0.0);
 
-#if defined(ELEVATION_COLOR)
-    const float4 color = vertx.color;
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    const float4 color = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #elif defined(HAS_UNIFORM_u_color)
     const float4 color = props.color;
 #else
-    const float4 color = unpack_mix_color(vertx.color, drawable.color_t);
+    const float4 color = row_color(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.color_t);
 #endif
 
     const float3 light = light_at(at, projection, props);
@@ -464,12 +469,19 @@ pub(crate) const FILL_EXTRUSION_INSTANCED: MslSource = MslSource {
     source: concat!(
         wall_normal!(),
         r"
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_roof_height)
+#define MLN_PER_VERTEX
+#endif
 
 ",
         extrusion_wall!(wall_top!()),
         r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
-    return wall(vertx, drawableVector[uboIndex], projectionVector[uboIndex], props);
+    return wall(vertx, drawableVector[uboIndex], projectionVector[uboIndex], props
+#ifdef MLN_PER_VERTEX
+                , ROW_DATA
+#endif
+    );
 }
 
 "
@@ -486,12 +498,9 @@ pub(crate) const FILL_EXTRUSION_PULLED: MslSource = MslSource {
     source: concat!(
         wall_normal!(),
         r"
-
-// A vertex of the bucket, which the walls read by index.
-struct BucketVertex {
-    short2 pos;
-    ushort2 decimals_ed;
-};
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)
+#define MLN_PER_VERTEX
+#endif
 
 // What the instanced walls read as attributes.
 struct WallVertex {
@@ -500,18 +509,7 @@ struct WallVertex {
     ushort2 decimals_ed;
     short2 next_outline_pos;
     ushort2 next_decimals_ed;
-#if !defined(HAS_UNIFORM_u_color)
-    float4 color;
-#endif
-#if !defined(HAS_UNIFORM_u_base)
-    float2 base;
-#endif
-#if !defined(HAS_UNIFORM_u_height)
-    float2 height;
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    float2 opacity;
-#endif
+    uint feature;
 #if defined(TERRAIN)
     float3 ground_height;
 #endif
@@ -526,35 +524,16 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint wall_index = instance_id + vertex_id / 4;
     const uint corner = vertex_id % 4;
-    device const BucketVertex* bucket = (device const BucketVertex*)wallVertices;
-    const BucketVertex outline = bucket[wall_index];
-    const BucketVertex next = bucket[wall_index + 1];
-
+    const uint stride = 2u + (drawable.row_layout >> 31u);
+    const uint start = stride * wall_index;
     WallVertex vertx;
     vertx.pos = short2(corner < 2 ? 1 : 0, corner & 1);
-    vertx.outline_pos = outline.pos;
-    vertx.decimals_ed = outline.decimals_ed;
-    vertx.next_outline_pos = next.pos;
-    vertx.next_decimals_ed = next.decimals_ed;
-
-    // The wall's paint values are its outline vertex's, where the drawable's
-    // `paint_layout` says: the floats a vertex takes, then the offsets of
-    // base, height, color and opacity, six bits each from the lowest.
-#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)
-    const uint paint_layout = drawable.paint_layout;
-    device const float* paint = wallPaint + wall_index * (paint_layout & 0x3f);
-#endif
-#if !defined(HAS_UNIFORM_u_base)
-    vertx.base = float2(*(device const packed_float2*)(paint + ((paint_layout >> 6) & 0x3f)));
-#endif
-#if !defined(HAS_UNIFORM_u_height)
-    vertx.height = float2(*(device const packed_float2*)(paint + ((paint_layout >> 12) & 0x3f)));
-#endif
-#if !defined(HAS_UNIFORM_u_color)
-    vertx.color = float4(*(device const packed_float4*)(paint + ((paint_layout >> 18) & 0x3f)));
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    vertx.opacity = float2(*(device const packed_float2*)(paint + ((paint_layout >> 24) & 0x3f)));
+    vertx.outline_pos = as_type<short2>(wallVertices[start]);
+    vertx.decimals_ed = as_type<ushort2>(wallVertices[start + 1u]);
+    vertx.next_outline_pos = as_type<short2>(wallVertices[start + stride]);
+    vertx.next_decimals_ed = as_type<ushort2>(wallVertices[start + stride + 1u]);
+#ifdef MLN_PER_VERTEX
+    vertx.feature = wallVertices[start + 2u];
 #endif
 #if defined(TERRAIN)
 #if defined(WALL_OCCLUSION)
@@ -564,7 +543,11 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
 #endif
 #endif
 
-    return wall(vertx, drawable, projectionVector[uboIndex], props);
+    return wall(vertx, drawable, projectionVector[uboIndex], props
+#ifdef MLN_PER_VERTEX
+                , ROW_DATA
+#endif
+    );
 }
 "
     ),
@@ -637,17 +620,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_base)
     const auto base   = props.base;
 #else
-    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
+    const auto base   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
+    const auto height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
 #else
-    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 
     const float2 p1 = float2(vertx.outline_pos);
@@ -679,12 +662,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
 #else
-    const auto pattern_from = float4(vertx.pattern_from);
+    const auto pattern_from = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #endif
 #if defined(HAS_UNIFORM_u_pattern_to)
     const auto pattern_to   = tileProps.pattern_to;
 #else
-    const auto pattern_to   = float4(vertx.pattern_to);
+    const auto pattern_to   = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #endif
 
     const float2 pattern_tl_a = pattern_from.xy;
@@ -696,8 +679,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float pixel_ratio_a = tileProps.pixel_ratio_from;
     const float pixel_ratio_b = tileProps.pixel_ratio_to;
 #else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
+    const float pixel_ratio_a = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 24u).x;
+    const float pixel_ratio_b = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 24u).x;
 #endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
@@ -874,17 +857,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_base)
     const auto base   = props.base;
 #else
-    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
+    const auto base   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
+    const auto height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
 #else
-    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 ",
         roof_surface!(),
@@ -904,12 +887,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
 #else
-    const auto pattern_from = float4(vertx.pattern_from);
+    const auto pattern_from = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #endif
 #if defined(HAS_UNIFORM_u_pattern_to)
     const auto pattern_to   = tileProps.pattern_to;
 #else
-    const auto pattern_to   = float4(vertx.pattern_to);
+    const auto pattern_to   = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #endif
 
     const float2 pattern_tl_a = pattern_from.xy;
@@ -921,8 +904,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float pixel_ratio_a = tileProps.pixel_ratio_from;
     const float pixel_ratio_b = tileProps.pixel_ratio_to;
 #else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
+    const float pixel_ratio_a = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 24u).x;
+    const float pixel_ratio_b = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 24u).x;
 #endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
@@ -1061,17 +1044,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_base)
     const auto base   = props.base;
 #else
-    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
+    const auto base   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
+    const auto height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
 #else
-    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 ",
         roof_surface!(),
@@ -1089,12 +1072,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
 
     // The walls' color, which a roof without one of its own has.
-#if defined(ELEVATION_COLOR)
-    float4 color = vertx.color;
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 20u);
 #elif defined(HAS_UNIFORM_u_color)
     float4 color = props.color;
 #else
-    float4 color = unpack_mix_color(vertx.color, drawable.color_t);
+    float4 color = row_color(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.color_t);
 #endif
     // The roof's color: the layer's, or the feature's. It has one unless
     // the values the color is of are negative.
@@ -1102,9 +1085,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const bool roofed = props.roof_color.x >= 0.0;
     const float4 roof_color = props.roof_color;
 #else
-    const bool roofed = (drawable.roof_color_t >= 1.0 || vertx.roof_color.x >= 0.0)
-        && (drawable.roof_color_t <= 0.0 || vertx.roof_color.z >= 0.0);
-    const float4 roof_color = unpack_mix_color(vertx.roof_color, drawable.roof_color_t);
+    const float4 roof_colors = row_color_stops(ROW_DATA, vertx.feature, drawable.row_layout, 24u);
+    const bool roofed = (drawable.roof_color_t >= 1.0 || roof_colors.x >= 0.0)
+        && (drawable.roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+    const float4 roof_color = unpack_mix_color(roof_colors, drawable.roof_color_t);
 #endif
 #if !defined(ELEVATION_COLOR)
     if (roofed) {
@@ -1165,17 +1149,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_base)
     const float base = max(props.base, 0.0);
 #else
-    const float base = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const float base = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.base_t), 0.0);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const float height = max(props.height, 0.0);
 #else
-    const float height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const float height = max(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.height_t), 0.0);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
 #else
-    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    const float opacity = clamp(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 
     // What stands on the ground darkens it: a base in the air fades as the

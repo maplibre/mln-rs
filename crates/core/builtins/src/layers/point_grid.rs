@@ -127,37 +127,12 @@ fn grid_indexes() -> Vec<u16> {
     indexes
 }
 
-/// WebGL limits `vertexAttribPointer` strides to 255 bytes; instanced bindings
-/// whose `4 * stride` would exceed that use a compact per-point buffer instead.
-pub(crate) const MAX_INSTANCED_STRIDE: usize = 255;
-
-/// Whether stepping a quad buffer by four vertices per instance would exceed
-/// [`MAX_INSTANCED_STRIDE`].
-#[must_use]
-pub(crate) const fn needs_compact_quad_paint(stride: usize) -> bool {
-    stride * 4 > MAX_INSTANCED_STRIDE
-}
-
-/// Copies vertex 0 of every four-vertex quad from `data` (where each vertex is
-/// `stride` bytes) into a tightly packed per-point buffer.
-#[must_use]
-pub(crate) fn compact_quad_bytes(data: &[u8], stride: usize) -> Vec<u8> {
-    if stride == 0 {
-        return Vec::new();
-    }
-    let quad_bytes = stride * 4;
-    let mut out = Vec::with_capacity(data.len() / 4);
-    for quad in data.chunks_exact(quad_bytes) {
-        out.extend_from_slice(&quad[..stride]);
-    }
-    out
-}
-
 /// Steps `binding` by four vertices per instance, reading vertex 0 of each
 /// point's quad (`add_point_quads`) once per point.
 #[must_use]
 pub(crate) fn per_quad(binding: VertexBinding) -> VertexBinding {
-    debug_assert!(!needs_compact_quad_paint(binding.stride as usize));
+    // WebGL limits the stride to 255 bytes.
+    debug_assert!(binding.stride <= 255 / 4);
     VertexBinding { stride: binding.stride * 4, ..binding }
 }
 
@@ -176,21 +151,6 @@ impl PointDraw {
     #[must_use]
     pub(crate) fn new(quad: Mesh) -> Self {
         PointDraw { quad, grid: None, heights: GroundHeights::default(), heights_buffer: None }
-    }
-
-    /// Updates paint attributes on the quad mesh and, if built, on the
-    /// instanced grid mesh using `grid_paint`.
-    pub(crate) fn set_paint(
-        &self,
-        res: &mut Resources<'_>,
-        quad_paint: &VertexBinding,
-        grid_paint: impl FnOnce(&mut Resources<'_>) -> VertexBinding,
-    ) {
-        self.quad.set_paint(res, quad_paint);
-        if let Some(grid) = &self.grid {
-            let binding = grid_paint(res);
-            grid.set_paint(res, &binding);
-        }
     }
 
     /// Over `ground`, samples the ground height under each point's center in
@@ -287,27 +247,5 @@ mod tests {
         // A heatmap draws at half resolution.
         assert!(!needs_globe_grid(1.0, z2, 12.0 * 1.28, 2.0 * MAX_QUAD_SAG_PX));
         assert!(needs_globe_grid(1.0, z1, 60.0 * 1.28, 2.0 * MAX_QUAD_SAG_PX));
-    }
-
-    #[test]
-    fn compact_quad_bytes_keeps_vertex_zero_of_each_quad_when_stride_exceeds_webgl_limit() {
-        assert!(!needs_compact_quad_paint(60));
-        assert!(needs_compact_quad_paint(64));
-        assert!(needs_compact_quad_paint(72));
-        // Two 4-vertex quads with 4-byte vertices.
-        let data: Vec<u8> = [
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        assert_eq!(compact_quad_bytes(&data, 4), [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

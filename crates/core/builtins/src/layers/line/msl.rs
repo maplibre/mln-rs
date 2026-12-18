@@ -94,25 +94,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_gapwidth)
     const auto gapwidth = props.gapwidth / 2.0;
 #else
-    const auto gapwidth = unpack_mix_float(vertx.gapwidth, drawable.gapwidth_t) / 2.0;
+    const auto gapwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 
 #if defined(HAS_UNIFORM_u_offset)
     const auto offset   = props.offset * -1.0;
 #else
-    const auto offset   = unpack_mix_float(vertx.offset, drawable.offset_t) * -1.0;
+    const auto offset   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.offset_t) * -1.0;
 #endif
 
 #if defined(HAS_UNIFORM_u_width)
     const auto width    = props.width;
 #else
-    const auto width    = unpack_mix_float(vertx.width, drawable.width_t);
+    const auto width    = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_floorwidth)
     const auto floorwidth = props.floorwidth;
 #else
-    const auto floorwidth = unpack_mix_float(vertx.floorwidth, drawable.floorwidth_t);
+    const auto floorwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 24u, drawable.floorwidth_t);
 #endif
 
     // the distance over which the line edge fades out.
@@ -129,13 +129,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_dasharray)
     const float2 patternscale_a = drawable.patternscale_a;
     const float2 patternscale_b = drawable.patternscale_b;
-    const float tex_y_a = drawable.tex_y_a;
+    const float tex_y_a = drawable.tex_y_a_or_atlas_height;
     const float tex_y_b = drawable.tex_y_b;
 #else
-    // The dash attribute: the pattern's middle row, row span and length.
-    const float2 patternscale_a = float2(drawable.patternscale_a.x / vertx.dasharray.z, -vertx.dasharray.y / 2.0 / drawable.atlas_height);
-    const float2 patternscale_b = float2(drawable.patternscale_b.x / vertx.dasharray.z, patternscale_a.y);
-    const float tex_y_a = (vertx.dasharray.x + 0.5) / drawable.atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    const float4 dash = row_quad(ROW_DATA, vertx.feature * (drawable.row_layout & 15u));
+    const float2 patternscale_a = float2(drawable.patternscale_a.x / dash.z, -dash.y / 2.0 / drawable.tex_y_a_or_atlas_height);
+    const float2 patternscale_b = float2(drawable.patternscale_b.x / dash.z, patternscale_a.y);
+    const float tex_y_a = (dash.x + 0.5) / drawable.tex_y_a_or_atlas_height;
     const float tex_y_b = tex_y_a;
 #endif
 
@@ -152,16 +153,16 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .uv           = v_uv,
 
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur         = unpack_mix_float(vertx.blur, drawable.blur_t),
+        .blur         = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.blur_t),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity      = unpack_mix_float(vertx.opacity, drawable.opacity_t),
+        .opacity      = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.opacity_t),
 #endif
 #if !defined(HAS_UNIFORM_u_floorwidth)
         .floorwidth   = floorwidth,
 #endif
 #if !defined(HAS_UNIFORM_u_dasharray)
-        .dash_width   = vertx.dasharray.z,
+        .dash_width   = dash.z,
 #endif
     };
 }
@@ -250,25 +251,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const LineGradientDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if !defined(HAS_UNIFORM_u_blur)
-    const auto blur     = unpack_mix_float(vertx.blur,     drawable.blur_t);
+    const auto blur     = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-    const auto opacity  = unpack_mix_float(vertx.opacity,  drawable.opacity_t);
+    const auto opacity  = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #if defined(HAS_UNIFORM_u_gapwidth)
     const auto gapwidth = props.gapwidth / 2;
 #else
-    const auto gapwidth = unpack_mix_float(vertx.gapwidth, drawable.gapwidth_t) / 2;
+    const auto gapwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2;
 #endif
 #if defined(HAS_UNIFORM_u_offset)
     const auto offset   = props.offset * -1;
 #else
-    const auto offset   = unpack_mix_float(vertx.offset,   drawable.offset_t) * -1;
+    const auto offset   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.offset_t) * -1;
 #endif
 #if defined(HAS_UNIFORM_u_width)
     const auto width    = props.width;
 #else
-    const auto width    = unpack_mix_float(vertx.width,    drawable.width_t);
+    const auto width    = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
     // the distance over which the line edge fades out.
@@ -375,23 +376,23 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_gapwidth)
     const auto gapwidth = props.gapwidth / 2;
 #else
-    const auto gapwidth = unpack_mix_float(vertx.gapwidth, drawable.gapwidth_t) / 2;
+    const auto gapwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2;
 #endif
 
 #if defined(HAS_UNIFORM_u_offset)
     const auto offset   = props.offset * -1;
 #else
-    const auto offset   = unpack_mix_float(vertx.offset, drawable.offset_t) * -1;
+    const auto offset   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.offset_t) * -1;
 #endif
 
 #if defined(HAS_UNIFORM_u_width)
     const auto width    = props.width;
 #else
-    const auto width    = unpack_mix_float(vertx.width, drawable.width_t);
+    const auto width    = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_width)
-    const auto floorwidth = unpack_mix_float(vertx.width, drawable.floorwidth_t);
+    const auto floorwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.floorwidth_t);
 #endif
 
     // the distance over which the line edge fades out.
@@ -414,16 +415,16 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .linesofar    = linesofar,
 
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur         = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
+        .blur         = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.blur_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity      = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity      = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.opacity_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_from)
-        .pattern_from = float4(vertx.pattern_from),
+        .pattern_from = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 28u),
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_to)
-        .pattern_to   = float4(vertx.pattern_to),
+        .pattern_to   = row_block(ROW_DATA, vertx.feature, drawable.row_layout, 28u),
 #endif
 #if !defined(HAS_UNIFORM_u_width)
         .floorwidth   = floorwidth,
@@ -569,25 +570,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_gapwidth)
     const auto gapwidth = props.gapwidth / 2.0;
 #else
-    const auto gapwidth = unpack_mix_float(vertx.gapwidth, drawable.gapwidth_t) / 2.0;
+    const auto gapwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 
 #if defined(HAS_UNIFORM_u_offset)
     const auto offset   = props.offset * -1.0;
 #else
-    const auto offset   = unpack_mix_float(vertx.offset, drawable.offset_t) * -1.0;
+    const auto offset   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.offset_t) * -1.0;
 #endif
 
 #if defined(HAS_UNIFORM_u_width)
     const auto width    = props.width;
 #else
-    const auto width    = unpack_mix_float(vertx.width, drawable.width_t);
+    const auto width    = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_floorwidth)
     const auto floorwidth = props.floorwidth;
 #else
-    const auto floorwidth = unpack_mix_float(vertx.floorwidth, drawable.floorwidth_t);
+    const auto floorwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 24u, drawable.floorwidth_t);
 #endif
 
     // the distance over which the line edge fades out.
@@ -602,13 +603,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_dasharray)
     const float2 patternscale_a = drawable.patternscale_a;
     const float2 patternscale_b = drawable.patternscale_b;
-    const float tex_y_a = drawable.tex_y_a;
+    const float tex_y_a = drawable.tex_y_a_or_atlas_height;
     const float tex_y_b = drawable.tex_y_b;
 #else
-    // The dash attribute: the pattern's middle row, row span and length.
-    const float2 patternscale_a = float2(drawable.patternscale_a.x / vertx.dasharray.z, -vertx.dasharray.y / 2.0 / drawable.atlas_height);
-    const float2 patternscale_b = float2(drawable.patternscale_b.x / vertx.dasharray.z, patternscale_a.y);
-    const float tex_y_a = (vertx.dasharray.x + 0.5) / drawable.atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    const float4 dash = row_quad(ROW_DATA, vertx.feature * (drawable.row_layout & 15u));
+    const float2 patternscale_a = float2(drawable.patternscale_a.x / dash.z, -dash.y / 2.0 / drawable.tex_y_a_or_atlas_height);
+    const float2 patternscale_b = float2(drawable.patternscale_b.x / dash.z, patternscale_a.y);
+    const float tex_y_a = (dash.x + 0.5) / drawable.tex_y_a_or_atlas_height;
     const float tex_y_b = tex_y_a;
 #endif
 
@@ -624,19 +626,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tex_b        = float2(linesofar * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
 
 #if !defined(HAS_UNIFORM_u_color)
-        .color        = unpack_mix_color(vertx.color, drawable.color_t),
+        .color        = row_color(ROW_DATA, vertx.feature, drawable.row_layout, 28u, drawable.color_t),
 #endif
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur         = unpack_mix_float(vertx.blur, drawable.blur_t),
+        .blur         = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.blur_t),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity      = unpack_mix_float(vertx.opacity, drawable.opacity_t),
+        .opacity      = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.opacity_t),
 #endif
 #if !defined(HAS_UNIFORM_u_floorwidth)
         .floorwidth   = floorwidth,
 #endif
 #if !defined(HAS_UNIFORM_u_dasharray)
-        .dash_width   = vertx.dasharray.z,
+        .dash_width   = dash.z,
 #endif
     };
 }
@@ -734,19 +736,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_gapwidth)
     const auto gapwidth = props.gapwidth / 2;
 #else
-    const auto gapwidth = unpack_mix_float(vertx.gapwidth, drawable.gapwidth_t) / 2;
+    const auto gapwidth = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2;
 #endif
 
 #if defined(HAS_UNIFORM_u_offset)
     const auto offset   = props.offset * -1;
 #else
-    const auto offset   = unpack_mix_float(vertx.offset, drawable.offset_t) * -1;
+    const auto offset   = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.offset_t) * -1;
 #endif
 
 #if defined(HAS_UNIFORM_u_width)
     const auto width    = props.width;
 #else
-    const auto width    = unpack_mix_float(vertx.width, drawable.width_t);
+    const auto width    = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
     // the distance over which the line edge fades out.
@@ -766,13 +768,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .gamma_scale = half(extrude_length_without_perspective / extrude_length_with_perspective),
 
 #if !defined(HAS_UNIFORM_u_color)
-        .color       = unpack_mix_color(vertx.color,   drawable.color_t),
+        .color       = row_color(ROW_DATA, vertx.feature, drawable.row_layout, 28u, drawable.color_t),
 #endif
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur        = unpack_mix_float(vertx.blur,    drawable.blur_t),
+        .blur        = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.blur_t),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity     = unpack_mix_float(vertx.opacity, drawable.opacity_t),
+        .opacity     = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.opacity_t),
 #endif
     };
 }

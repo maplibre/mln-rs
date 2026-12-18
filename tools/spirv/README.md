@@ -57,7 +57,9 @@ plugin code.
 ## Variants
 
 Projection, terrain and program defines can change the stage interfaces. Each
-combination gets a pair of modules. Paint properties share that pair.
+combination gets a pair of modules. Paint properties share that pair unless
+uniform paint removes a vertex input or resource from the layout. In that case a
+separate pair omits those inputs for draws with all properties uniform.
 Specialization constant 0 is a 32-bit mask with one bit per property in
 declaration order. A set bit selects the uniform. The pipeline supplies a
 zero-stride vertex binding for inputs that are still declared but unused by the

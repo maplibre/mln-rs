@@ -37,6 +37,7 @@ pub(crate) fn compose(key: &ShaderKey, stage: Stage, source: &HlslSource) -> Res
             Projection::None => {}
         }
         out.push_str(prelude::VERTEX);
+        out.push_str(key.program().sources.vertex_prelude.hlsl);
     } else {
         out.push_str(prelude::FRAGMENT);
         if key.program().fragment_reads_paint_params() {
@@ -283,20 +284,20 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
+    fn a_variant_reads_the_feature_index_only_for_data_driven_paint() {
         let per_vertex = CIRCLE.variant_key([], ProjectionVariant::Terrain);
         let source = CIRCLE.sources.hlsl.expect("HLSL source");
         let composed = compose(&per_vertex, Stage::Vertex, source).expect("per-vertex");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
-        assert!(composed.contains("    float4 a_color : LOC1;\n"));
-        assert!(composed.contains("    float2 a_radius : LOC2;\n"));
-        assert!(composed.contains("    float a_ground_height : LOC8;\n"));
+        assert!(composed.contains("    uint a_feature : LOC1;\n"));
+        assert!(composed.contains("Texture2D<float4> feature_rows_texture : register(t0, space3);\n"));
+        assert!(composed.contains("    float a_ground_height : LOC2;\n"));
 
         let all_uniforms = CIRCLE.variant_key(CIRCLE.properties, ProjectionVariant::Mercator);
         let composed = compose(&all_uniforms, Stage::Vertex, source).expect("all-uniforms");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
-        assert!(!composed.contains("a_color : LOC"));
-        assert!(!composed.contains("a_radius : LOC"));
+        assert!(!composed.contains("a_feature : LOC"));
+        assert!(!composed.contains("feature_rows_texture : register"));
         assert!(!composed.contains("a_ground_height : LOC"));
     }
 
@@ -306,7 +307,7 @@ mod tests {
         let source = FILL_EXTRUSION_PULLED.sources.hlsl.expect("HLSL source");
         let vertex = compose(&key, Stage::Vertex, source).expect("vertex");
         assert!(vertex.contains("StructuredBuffer<uint> wallVertices : register(t5, space2);"));
-        assert!(vertex.contains("StructuredBuffer<float> wallPaint : register(t6, space2);"));
+        assert!(vertex.contains("StructuredBuffer<float> featureRows : register(t6, space2);"));
         assert!(vertex.contains("cbuffer DrawOffsets : register(b1, space4)"));
         assert!(!vertex.contains("struct VertexInput"), "{vertex}");
     }

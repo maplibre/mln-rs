@@ -6,6 +6,7 @@ use mln_gfx::shaders::source::MslSource;
 macro_rules! heatmap_source {
     ($extrude:literal) => {
         concat!(
+
             r#"
 
 struct FragmentStage {
@@ -31,12 +32,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_weight)
     const auto weight = props.weight;
 #else
-    const auto weight = unpack_mix_float(vertx.weight, drawable.weight_t);
+    const auto weight = unpack_mix_float(row_quad(ROW_DATA, vertx.feature).zw, drawable.weight_t);
 #endif
 #if defined(HAS_UNIFORM_u_radius)
     const auto radius = props.radius;
 #else
-    const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius = unpack_mix_float(row_quad(ROW_DATA, vertx.feature).xy, drawable.radius_t);
 #endif
 
 "#,
@@ -186,12 +187,12 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(v.weight, drawable.weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, v.feature).zw, drawable.weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(v.radius, drawable.radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, v.feature).xy, drawable.radius_t);
 #endif
     float2 corner = float2(v.corner);
     float2 startPos = float2(v.start_pos);

@@ -43,8 +43,9 @@ macro_rules! roof_height {
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
     highp float roof_height_t = MLN_ELEM(drawableVector).roof_height_t;
-    highp float roof_height_low = roof_height_t >= 1.0 ? a_roof_height.y : a_roof_height.x;
-    highp float roof_height_high = roof_height_t <= 0.0 ? a_roof_height.x : a_roof_height.y;
+    highp vec2 roof_heights = row_stops(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u);
+    highp float roof_height_low = roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    highp float roof_height_high = roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     roof_height =
         min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : mix(roof_height_low, roof_height_high, roof_height_t);
 #endif
@@ -205,6 +206,12 @@ macro_rules! plain_vertex {
     () => {
         concat!(
             r"
+#ifdef ELEVATION_COLOR
+#define EXTRUSION_COLOR row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u)
+#else
+#define EXTRUSION_COLOR row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).color_t)
+#endif
+
 invariant gl_Position;
 
 MLN_LOC(0) out vec4 v_color;
@@ -401,21 +408,21 @@ void main() {
 #if defined(HAS_UNIFORM_u_base)
     base = props.base;
 #else
-    base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
+    base = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).base_t);
 #endif
 
     highp float height;
 #if defined(HAS_UNIFORM_u_height)
     height = max(props.height, base);
 #else
-    height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
+    height = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
     highp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
     opacity = props.opacity;
 #else
-    opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+    opacity = clamp(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         gl_Position = vec4(0.0);
@@ -424,15 +431,11 @@ void main() {
 #endif
 
     // The walls' color, which a roof without one of its own has.
-#if defined(ELEVATION_COLOR)
-    highp vec4 color = a_color;
-#else
     highp vec4 color;
 #if defined(HAS_UNIFORM_u_color)
     color = props.color;
 #else
-    color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
-#endif
+    color = EXTRUSION_COLOR;
 #endif
     // The roof's color: the layer's, or the feature's. It has one unless
     // the values the color is of are negative.
@@ -443,8 +446,9 @@ void main() {
     roof_color = props.roof_color;
 #else
     highp float roof_color_t = MLN_ELEM(drawableVector).roof_color_t;
-    roofed = (roof_color_t >= 1.0 || a_roof_color.x >= 0.0) && (roof_color_t <= 0.0 || a_roof_color.z >= 0.0);
-    roof_color = unpack_mix_color(a_roof_color, roof_color_t);
+    highp vec4 roof_colors = row_color_stops(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u);
+    roofed = (roof_color_t >= 1.0 || roof_colors.x >= 0.0) && (roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+    roof_color = unpack_mix_color(roof_colors, roof_color_t);
 #endif
 #if !defined(ELEVATION_COLOR)
     if (roofed) {
@@ -484,13 +488,17 @@ void main() {
     fragment: PLAIN_FRAGMENT,
 };
 
-pub(crate) const FILL_EXTRUSION_ES: GlslEsSource = FILL_EXTRUSION.es(&GlslEsDeclarations::DEFAULT);
+/// Each float carrying two color channels needs all sixteen bits.
+const DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { highp_samplers: &["feature_rows"], ..GlslEsDeclarations::DEFAULT };
+
+pub(crate) const FILL_EXTRUSION_ES: GlslEsSource = FILL_EXTRUSION.es(&DECLARATIONS);
 
 /// The body of the fill extrusion walls' vertex stages, with `$top`, the
 /// text that gives the wall's `top` ([`wall_top`]), which reads its
 /// wall's corner, outline vertices and paint values from `a_pos`,
 /// `a_outline_pos`, `a_decimals_ed`, `a_next_outline_pos`,
-/// `a_next_decimals_ed`, `a_color`, `a_base`, `a_height` and `a_opacity`.
+/// `a_next_decimals_ed` and the paint row selected by `a_feature`.
 macro_rules! fill_extrusion_wall_main {
     ($top:expr) => {
         concat!(
@@ -503,21 +511,21 @@ macro_rules! fill_extrusion_wall_main {
 #if defined(HAS_UNIFORM_u_base)
     base = props.base;
 #else
-    base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
+    base = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).base_t);
 #endif
 
     highp float height;
 #if defined(HAS_UNIFORM_u_height)
     height = max(props.height, base);
 #else
-    height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
+    height = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
     highp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
     opacity = props.opacity;
 #else
-    opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+    opacity = clamp(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         gl_Position = vec4(0.0);
@@ -525,15 +533,11 @@ macro_rules! fill_extrusion_wall_main {
     }
 #endif
 
-#if defined(ELEVATION_COLOR)
-    highp vec4 color = a_color;
-#else
     highp vec4 color;
 #if defined(HAS_UNIFORM_u_color)
     color = props.color;
 #else
-    color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
-#endif
+    color = EXTRUSION_COLOR;
 #endif
     bool isDiscarded = mod(instanceDecimalsEd.x, 2.0) > 0.0;
     if (isDiscarded) {
@@ -595,7 +599,7 @@ void main() {
     fragment: PLAIN_FRAGMENT,
 };
 
-pub(crate) const FILL_EXTRUSION_INSTANCED_ES: GlslEsSource = FILL_EXTRUSION_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) const FILL_EXTRUSION_INSTANCED_ES: GlslEsSource = FILL_EXTRUSION_INSTANCED.es(&DECLARATIONS);
 
 /// The walls of the instanced walls as quads without vertex
 /// inputs. A vertex reads its wall's outline vertices and paint values from
@@ -611,12 +615,12 @@ void main() {
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint wall = uint(gl_InstanceIndex) + uint(gl_VertexIndex) / 4u;
     const uint corner = uint(gl_VertexIndex) % 4u;
-    // The bucket's vertices, two words each: the position's x and y in the
-    // halves of the first, decimals_ed's in those of the second.
-    const uint pos = wallVertices.words[2u * wall];
-    const uint decimals_ed = wallVertices.words[2u * wall + 1u];
-    const uint next_pos = wallVertices.words[2u * wall + 2u];
-    const uint next_decimals_ed = wallVertices.words[2u * wall + 3u];
+    const uint stride = 2u + (MLN_ELEM(drawableVector).row_layout >> 31u);
+    const uint vertex_at = stride * wall;
+    const uint pos = wallVertices.words[vertex_at];
+    const uint decimals_ed = wallVertices.words[vertex_at + 1u];
+    const uint next_pos = wallVertices.words[vertex_at + stride];
+    const uint next_decimals_ed = wallVertices.words[vertex_at + stride + 1u];
 
     // What the instanced walls read as vertex inputs.
     const ivec2 a_pos = ivec2(corner < 2u ? 1 : 0, int(corner & 1u));
@@ -633,30 +637,7 @@ void main() {
 #endif
 #endif
 
-    // The wall's paint values are its outline vertex's.
-    const uint paint_layout = MLN_ELEM(drawableVector).paint_layout;
-    const uint paint = wall * (paint_layout & 0x3fu);
-    vec2 a_base;
-#if !defined(HAS_UNIFORM_u_base)
-    const uint base_at = paint + ((paint_layout >> 6u) & 0x3fu);
-    a_base = vec2(wallPaint.words[base_at], wallPaint.words[base_at + 1u]);
-#endif
-    vec2 a_height;
-#if !defined(HAS_UNIFORM_u_height)
-    const uint height_at = paint + ((paint_layout >> 12u) & 0x3fu);
-    a_height = vec2(wallPaint.words[height_at], wallPaint.words[height_at + 1u]);
-#endif
-    vec4 a_color;
-#if !defined(HAS_UNIFORM_u_color)
-    const uint color_at = paint + ((paint_layout >> 18u) & 0x3fu);
-    a_color = vec4(wallPaint.words[color_at], wallPaint.words[color_at + 1u],
-                              wallPaint.words[color_at + 2u], wallPaint.words[color_at + 3u]);
-#endif
-    vec2 a_opacity;
-#if !defined(HAS_UNIFORM_u_opacity)
-    const uint opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
-    a_opacity = vec2(wallPaint.words[opacity_at], wallPaint.words[opacity_at + 1u]);
-#endif
+    const uint a_feature = stride == 3u ? wallVertices.words[vertex_at + 2u] : 0u;
 ",
         fill_extrusion_wall_main!(flat_wall_top!()),
         r"}
@@ -783,21 +764,21 @@ void main() {
 #if defined(HAS_UNIFORM_u_base)
     base = props.base;
 #else
-    base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
+    base = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).base_t);
 #endif
 
     highp float height;
 #if defined(HAS_UNIFORM_u_height)
     height = max(props.height, base);
 #else
-    height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
+    height = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
     highp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
     opacity = props.opacity;
 #else
-    opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+    opacity = clamp(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         gl_Position = vec4(0.0);
@@ -825,7 +806,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_pattern_from)
     pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
 #else
-    pattern_from = vec4(a_pattern_from);
+    pattern_from = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u);
     v_pattern_from = pattern_from;
 #endif
 
@@ -833,7 +814,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_pattern_to)
     pattern_to = MLN_ELEM(tilePropsVector).pattern_to;
 #else
-    pattern_to = vec4(a_pattern_to);
+    pattern_to = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u);
     v_pattern_to = pattern_to;
 #endif
 
@@ -848,8 +829,8 @@ void main() {
     pixel_ratio_a = MLN_ELEM(tilePropsVector).pixel_ratio_from;
     pixel_ratio_b = MLN_ELEM(tilePropsVector).pixel_ratio_to;
 #else
-    pixel_ratio_a = a_pattern_pixel_ratio.x;
-    pixel_ratio_b = a_pattern_pixel_ratio.x;
+    pixel_ratio_a = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u).x;
+    pixel_ratio_b = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u).x;
 #endif
     float tileZoomRatio = MLN_ELEM(drawableVector).tile_ratio;
     float fromScale = props.from_scale;
@@ -904,7 +885,7 @@ void main() {
     fragment: PATTERN_FRAGMENT,
 };
 
-pub(crate) const FILL_EXTRUSION_PATTERN_ES: GlslEsSource = FILL_EXTRUSION_PATTERN.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) const FILL_EXTRUSION_PATTERN_ES: GlslEsSource = FILL_EXTRUSION_PATTERN.es(&DECLARATIONS);
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: GlslSource = GlslSource {
     vertex: concat!(
@@ -944,21 +925,21 @@ void main() {
 #if defined(HAS_UNIFORM_u_base)
     base = props.base;
 #else
-    base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
+    base = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).base_t);
 #endif
 
     highp float height;
 #if defined(HAS_UNIFORM_u_height)
     height = max(props.height, base);
 #else
-    height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
+    height = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
     highp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
     opacity = props.opacity;
 #else
-    opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+    opacity = clamp(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         gl_Position = vec4(0.0);
@@ -1011,7 +992,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_pattern_from)
     pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
 #else
-    pattern_from = vec4(a_pattern_from);
+    pattern_from = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u);
     v_pattern_from = pattern_from;
 #endif
 
@@ -1019,7 +1000,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_pattern_to)
     pattern_to = MLN_ELEM(tilePropsVector).pattern_to;
 #else
-    pattern_to = vec4(a_pattern_to);
+    pattern_to = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u);
     v_pattern_to = pattern_to;
 #endif
 
@@ -1034,8 +1015,8 @@ void main() {
     pixel_ratio_a = MLN_ELEM(tilePropsVector).pixel_ratio_from;
     pixel_ratio_b = MLN_ELEM(tilePropsVector).pixel_ratio_to;
 #else
-    pixel_ratio_a = a_pattern_pixel_ratio.x;
-    pixel_ratio_b = a_pattern_pixel_ratio.x;
+    pixel_ratio_a = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u).x;
+    pixel_ratio_b = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u).x;
 #endif
     float tileZoomRatio = MLN_ELEM(drawableVector).tile_ratio;
     float fromScale = props.from_scale;
@@ -1090,8 +1071,7 @@ void main() {
     fragment: PATTERN_FRAGMENT,
 };
 
-pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
-    FILL_EXTRUSION_PATTERN_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource = FILL_EXTRUSION_PATTERN_INSTANCED.es(&DECLARATIONS);
 
 /// The ground's occlusion around the walls: an instance is a wall, as the
 /// instanced walls', and draws a quad that lies on the ground and reaches
@@ -1122,21 +1102,21 @@ void main() {
 #if defined(HAS_UNIFORM_u_base)
     base = max(props.base, 0.0);
 #else
-    base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+    base = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).base_t), 0.0);
 #endif
 
     highp float height;
 #if defined(HAS_UNIFORM_u_height)
     height = max(props.height, 0.0);
 #else
-    height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+    height = max(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).height_t), 0.0);
 #endif
 
     highp float opacity;
 #if defined(HAS_UNIFORM_u_opacity)
     opacity = props.opacity;
 #else
-    opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+    opacity = clamp(row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 
     // What stands on the ground darkens it: a base in the air fades as the
@@ -1190,5 +1170,4 @@ void main() {
 ",
 };
 
-pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource =
-    FILL_EXTRUSION_GROUND_OCCLUSION.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource = FILL_EXTRUSION_GROUND_OCCLUSION.es(&DECLARATIONS);

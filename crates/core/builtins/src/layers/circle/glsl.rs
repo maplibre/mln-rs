@@ -19,8 +19,8 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         (CircleEvaluatedPropsUBO::BLOCK, Medium, &["radius", "stroke_width"]),
         (CircleEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "stroke_opacity"]),
     ],
-    attributes: &[(Medium, &["radius", "stroke_width"]), (Low, &["blur", "opacity", "stroke_opacity"])],
-    highp_samplers: &["ground_depth"],
+    attributes: &[],
+    highp_samplers: &["ground_depth", "feature_rows"],
 };
 
 macro_rules! circle_vertex {
@@ -28,7 +28,6 @@ macro_rules! circle_vertex {
         concat!(
             ground_visibility!(),
             r"
-
 MLN_LOC(0) out mediump vec2 v_extrude;
 MLN_LOC(1) out lowp float v_antialiasblur;
 
@@ -70,14 +69,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).radius_t);
 #endif
 
     mediump float stroke_width;
 #if defined(HAS_UNIFORM_u_stroke_width)
     stroke_width = props.stroke_width;
 #else
-    stroke_width = unpack_mix_float(a_stroke_width, MLN_ELEM(drawableVector).stroke_width_t);
+    stroke_width = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 28u, MLN_ELEM(drawableVector).stroke_width_t);
 #endif
 
     vec2 pos = vec2(a_pos);
@@ -163,7 +162,7 @@ void main() {
     v_extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -171,15 +170,15 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+    v_blur = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    v_stroke_color = unpack_mix_color(a_stroke_color, MLN_ELEM(drawableVector).stroke_color_t);
+    v_stroke_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -187,7 +186,7 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    v_stroke_opacity = unpack_mix_float(a_stroke_opacity, MLN_ELEM(drawableVector).stroke_opacity_t);
+    v_stroke_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u, MLN_ELEM(drawableVector).stroke_opacity_t);
 #endif
 }
 ",

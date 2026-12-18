@@ -123,6 +123,25 @@ impl Upload<'_> {
         }
     }
 
+    /// Uploads one row per feature, padded to a whole number of RGBA texels.
+    pub fn rows<P: PaintBinders>(&mut self, binders: &mut LayerBinders<P>) {
+        for (layer_id, layer) in binders.iter_mut() {
+            self.paint_rows(layer_id, layer);
+        }
+    }
+
+    /// Uploads the rows of a single paint set, such as a symbol layer's icons.
+    pub fn paint_rows<P: PaintBinders>(&mut self, layer_id: &str, binders: &mut P) {
+        if let Kind::Geometry(geometry) = &mut self.kind
+            && !geometry.caps().binds_vertex_buffers
+        {
+            let depends = binders.depends_on_feature_state();
+            geometry.move_rows(binders.vertices_mut(), depends);
+        } else {
+            self.paint(layer_id, binders);
+        }
+    }
+
     /// Names `binders`, the layer `layer_id`'s, as [`binders`](Self::binders)
     /// names each layer's, for a bucket that keeps a layer's binders its own
     /// way.

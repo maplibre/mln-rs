@@ -2,24 +2,25 @@
 // bucket's upload moves into the context's stores, which its draws read.
 
 use mln_engine::draw::ground::point_center;
-use mln_engine::layer::binders::{LayerBinders, PaintBinders as _, PaintPropertyBinder};
+use mln_engine::draw::rows::FeatureRowVertex;
+use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
-use mln_style::hash::HashMap;
 use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 
-use crate::layers::point_grid::{compact_quad_bytes, needs_compact_quad_paint};
 use crate::layers::segments::SegmentBase;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct CircleBinders for CirclePaintProperties<PossiblyEvaluated> {
-        circle_blur: PaintPropertyBinder<f32> => ["blur"],
+        // Colors come first so neither of their two components can straddle a texel.
         circle_color: PaintPropertyBinder<Color> => ["color"],
+        circle_stroke_color: PaintPropertyBinder<Color> => ["stroke_color"],
+        circle_blur: PaintPropertyBinder<f32> => ["blur"],
         circle_opacity: PaintPropertyBinder<f32> => ["opacity"],
         circle_radius: PaintPropertyBinder<f32> => ["radius"],
-        circle_stroke_color: PaintPropertyBinder<Color> => ["stroke_color"],
         circle_stroke_opacity: PaintPropertyBinder<f32> => ["stroke_opacity"],
         circle_stroke_width: PaintPropertyBinder<f32> => ["stroke_width"],
     }
@@ -45,12 +46,7 @@ pub(crate) struct CircleBucket {
     /// frame orders across its tiles.
     pub(crate) segments: Vec<SegmentBase>,
     pub(crate) paint_property_binders: LayerBinders<CircleBinders>,
-    /// Compact per-point paint bytes (vertex 0 of each quad) for layers whose
-    /// `4 * stride` exceeds WebGL's 255-byte vertex-attribute stride limit,
-    /// kept for the instanced globe grid after `paint_property_binders` moves
-    /// to GPU storage.
-    #[wire(skip)]
-    pub(crate) compact_paint: HashMap<String, Vec<u8>>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
 }
 
 impl CircleBucket {
@@ -86,25 +82,34 @@ fn radius_or_width(evaluated_constant: Option<f32>, default_value: f32, statisti
 
 impl Bucket for CircleBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
-        if up.caps().is_some() {
-            if !self.vertices.is_moved() {
-                self.centers = self.vertices.data().iter().map(|vertex| point_center(vertex.a1)).collect();
-            }
-            for (layer_id, binders) in self.paint_property_binders.iter_mut() {
-                let buffer = &binders.interleaved_vertex_buffer;
-                if !binders.depends_on_feature_state()
-                    && !buffer.shared_vertex_vector.is_moved()
-                    && needs_compact_quad_paint(buffer.stride)
-                {
-                    self.compact_paint.insert(
-                        layer_id.to_owned(),
-                        compact_quad_bytes(&buffer.shared_vertex_vector.data(), buffer.stride),
-                    );
-                }
-            }
+        if up.caps().is_some() && !self.vertices.is_moved() {
+            self.centers = self.vertices.data().iter().map(|vertex| point_center(vertex.a1)).collect();
         }
         up.vec(&mut self.vertices);
+        if !self.features.is_empty() {
+            up.vec(&mut self.features);
+        }
         up.indexes(&mut self.triangles);
-        up.binders(&mut self.paint_property_binders);
+        up.rows(&mut self.paint_property_binders);
+    }
+}
+
+impl CircleBinders {
+    /// Stride in texels and offsets in units of one scalar property. Seven data-driven
+    /// fields plus padding need at most twelve units with one stop and ten with two.
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.circle_color, 0),
+                (&self.circle_stroke_color, 0),
+                (&self.circle_blur, 0),
+                (&self.circle_opacity, 0),
+                (&self.circle_radius, 0),
+                (&self.circle_stroke_opacity, 0),
+                (&self.circle_stroke_width, 0),
+            ],
+        )
     }
 }

@@ -3,6 +3,7 @@
 // which its draws read.
 
 use mln_engine::draw::ground::point_center;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, GeometryVec, Upload};
 use mln_style::constants::EXTENT;
@@ -15,6 +16,7 @@ use super::shape::ShapeBucket;
 use crate::layers::segments::{Indexed, SegmentBase, add_point_quads};
 
 mln_engine::paint_property_binders!(
+    [fixed_rows]
     pub struct HeatmapBinders for HeatmapPaintProperties<PossiblyEvaluated> {
         heatmap_radius: PaintPropertyBinder<f32> => ["radius"],
         heatmap_weight: PaintPropertyBinder<f32> => ["weight"],
@@ -35,6 +37,7 @@ pub(crate) type HeatmapTextureLayoutVertex = HeatmapLayoutVertex;
 #[derive(Clone, Default, mln_wire::Wire)]
 pub(crate) struct HeatmapBucket {
     pub(crate) shapes: Vec<ShapeBucket>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
     pub(crate) vertices: GeometryVec<HeatmapLayoutVertex>,
     /// The center of each vertex's point, which the upload keeps before the
     /// vertices move: where the heights of the ground under them are.
@@ -71,6 +74,9 @@ impl Bucket for HeatmapBucket {
         }
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);
-        up.binders(&mut self.paint_property_binders);
+        if !self.features.is_empty() {
+            up.vec(&mut self.features);
+        }
+        up.rows(&mut self.paint_property_binders);
     }
 }

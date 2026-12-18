@@ -21,38 +21,64 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND_PATTERN,
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_BUFFER,
+    &circle::programs::CIRCLE_GRID_BUFFER,
     &fill::programs::FILL,
+    &fill::programs::FILL_BUFFER,
     &fill::programs::FILL_OUTLINE,
+    &fill::programs::FILL_OUTLINE_BUFFER,
     &fill::programs::FILL_PATTERN,
+    &fill::programs::FILL_PATTERN_BUFFER,
     &fill::programs::FILL_OUTLINE_PATTERN,
+    &fill::programs::FILL_OUTLINE_PATTERN_BUFFER,
     &fill::programs::FILL_OUTLINE_INSTANCED,
+    &fill::programs::FILL_OUTLINE_INSTANCED_BUFFER,
     &fill::programs::FILL_OUTLINE_PULLED,
     &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED,
+    &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED_BUFFER,
     &line::programs::LINE,
+    &line::programs::LINE_BUFFER,
     &line::programs::LINE_GRADIENT,
+    &line::programs::LINE_GRADIENT_BUFFER,
     &line::programs::LINE_PATTERN,
+    &line::programs::LINE_PATTERN_BUFFER,
     &line::programs::LINE_SDF,
+    &line::programs::LINE_SDF_BUFFER,
     &line::programs::LINE_GRADIENT_SDF,
+    &line::programs::LINE_GRADIENT_SDF_BUFFER,
     &raster::programs::RASTER,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
     &heatmap::programs::HEATMAP_SHAPE,
+    &heatmap::programs::HEATMAP_BUFFER,
+    &heatmap::programs::HEATMAP_GRID_BUFFER,
+    &heatmap::programs::HEATMAP_SHAPE_BUFFER,
     &heatmap::programs::HEATMAP_TEXTURE,
     &hillshade::programs::HILLSHADE,
     &hillshade::programs::HILLSHADE_PREPARE,
     &hillshade::programs::TERRAIN_HILLSHADE,
     &color_relief::programs::COLOR_RELIEF,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 const CONFORMANCE: &[&Program] = &[
@@ -70,20 +96,34 @@ const _: () = Program::assert_textures_fit(CONFORMANCE);
 pub static STANDING: &[&Program] = &[
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_BUFFER,
+    &circle::programs::CIRCLE_GRID_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
     &heatmap::programs::HEATMAP_SHAPE,
+    &heatmap::programs::HEATMAP_BUFFER,
+    &heatmap::programs::HEATMAP_GRID_BUFFER,
+    &heatmap::programs::HEATMAP_SHAPE_BUFFER,
     &heatmap::programs::HEATMAP_TEXTURE,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 /// Every program a map of the built-ins draws with: the engine's
@@ -121,7 +161,7 @@ mod tests {
     /// Defines that are internal to one shading language or graphics API rather
     /// than shared program variant defines across all backends. `TILE_CLIP` is
     /// WGSL-only (`Caps::shader_tile_clip`).
-    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP"];
+    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP", "MLN_PER_VERTEX"];
 
     /// Extracts every preprocessor symbol tested by `#ifdef`, `#ifndef`,
     /// `#if defined(...)`, or `#elif defined(...)` in `source`, ignoring line
@@ -181,31 +221,38 @@ mod tests {
 
     fn target_defines(program: &Program) -> Vec<(&'static str, BTreeSet<String>)> {
         let mut targets = Vec::new();
+        let helpers = program.sources.vertex_prelude;
         if let Some(wgsl) = program.sources.wgsl {
             let mut set = BTreeSet::new();
             for text in [wgsl.prelude, wgsl.vertex, wgsl.fragment].into_iter().flatten() {
                 set.extend(tested_defines(text));
             }
+            set.extend(tested_defines(helpers.wgsl));
             targets.push(("wgsl", set));
         }
         if let Some(msl) = program.sources.msl {
-            targets.push(("msl", tested_defines(msl.source)));
+            let mut tested = tested_defines(helpers.msl);
+            tested.extend(tested_defines(msl.source));
+            targets.push(("msl", tested));
         }
         if let Some(hlsl) = program.sources.hlsl {
             let mut set = tested_defines(hlsl.shared);
             for section in hlsl.vertex.iter().chain(hlsl.fragment) {
                 set.extend(tested_defines(section));
             }
+            set.extend(tested_defines(helpers.hlsl));
             targets.push(("hlsl", set));
         }
         if let Some(glsl) = program.sources.glsl {
             let mut set = tested_defines(glsl.vertex);
             set.extend(tested_defines(glsl.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl", set));
         }
         if let Some(glsl_es) = program.sources.glsl_es {
             let mut set = tested_defines(glsl_es.vertex);
             set.extend(tested_defines(glsl_es.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl_es", set));
         }
         targets
@@ -229,6 +276,17 @@ mod tests {
                 .map(str::to_owned)
                 .collect();
         assert_eq!(tested_defines(source), expected);
+    }
+
+    #[test]
+    fn gl_es_reads_packed_feature_rows_at_high_precision() {
+        for program in every_program() {
+            if let Some(source) = program.sources.glsl_es
+                && program.textures.iter().any(|texture| texture.name == "feature_rows")
+            {
+                assert!(source.declarations.highp_samplers.contains(&"feature_rows"), "{}", program.name);
+            }
+        }
     }
 
     #[test]

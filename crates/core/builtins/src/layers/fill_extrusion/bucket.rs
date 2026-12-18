@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use glam::DVec2;
 use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
 use mln_engine::layer::binders::{
-    CrossFadedPaintPropertyBinder, LayerBinders, PaintBinders, PaintPropertyBinder, PatternLayerMap,
+    CrossFadedPaintPropertyBinder, LayerBinders, PaintPropertyBinder, PaintPropertyBinderBase, PatternLayerMap,
 };
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::limit_holes;
@@ -38,16 +38,41 @@ use crate::layers::subdivision::{SubdividedPolygon, subdivide_polygon, subdivide
 use crate::layers::tessellator::Tessellator;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct FillExtrusionBinders for FillExtrusionPaintProperties<PossiblyEvaluated> {
-        fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
         fill_extrusion_color: FillExtrusionColorBinder => ["color"],
+        fill_extrusion_roof_color: PaintPropertyBinder<Color> => ["roof_color"],
+        fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
+        fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
         fill_extrusion_opacity: PaintPropertyBinder<f32> => ["opacity"],
-        fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
-        fill_extrusion_roof_color: PaintPropertyBinder<Color> => ["roof_color"],
         fill_extrusion_roof_height: PaintPropertyBinder<f32> => ["roof_height"],
     }
 );
+
+impl FillExtrusionBinders {
+    /// Patterned extrusions read an atlas rectangle and pixel ratio in
+    /// place of the wall and roof colors. Both passes share the other fields.
+    pub(crate) fn row_layout(&self, pattern: bool) -> u32 {
+        let (color, roof): (&dyn PaintPropertyBinderBase, &dyn PaintPropertyBinderBase) = if pattern {
+            (&self.fill_extrusion_pattern, &self.fill_extrusion_pattern)
+        } else {
+            (&self.fill_extrusion_color, &self.fill_extrusion_roof_color)
+        };
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.fill_extrusion_base, 0),
+                (&self.fill_extrusion_height, 0),
+                (&self.fill_extrusion_opacity, 0),
+                (&self.fill_extrusion_roof_height, 0),
+                (color, 0),
+                (roof, if pattern { 2 } else { 0 }),
+            ],
+        )
+    }
+}
 
 /// A vertex of the roof, and the wall instance from it to the next vertex of
 /// its ring.
@@ -59,6 +84,25 @@ pub(crate) struct FillExtrusionLayoutVertex {
 }
 
 mln_engine::vertex_attributes!(FillExtrusionLayoutVertex { a1 => "pos": Short2, a2 => "decimals_ed": UShort2 });
+
+/// Pulled walls have three storage bindings for vertices, paint rows
+/// and terrain heights. Keep the row index in the vertex buffer.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct ExtrusionRowVertex {
+    pub(crate) pos: [i16; 2],
+    pub(crate) decimals_ed: [u16; 2],
+    pub(crate) feature: u32,
+}
+
+mln_engine::vertex_attributes!(ExtrusionRowVertex { pos => "pos": Short2, decimals_ed => "decimals_ed": UShort2, feature => "feature": UInt });
+
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct WallRowVertex {
+    pub(crate) corner: FillExtrusionStaticVertex,
+    pub(crate) vertex: ExtrusionRowVertex,
+}
 
 /// What a vertex of a bucket with roofs that aren't flat has besides its
 /// [`FillExtrusionLayoutVertex`]: where it is on its polygon's roof.
@@ -242,19 +286,9 @@ pub(crate) fn wall_quad_vertices(vertices: &[FillExtrusionLayoutVertex]) -> Vec<
     quads
 }
 
-/// The paint values of the quads of `wall_quad_vertices`: those of each of
-/// the first `walls` vertices in `paint`, `stride` bytes each, for each
-/// corner of its wall.
-pub(crate) fn wall_quad_paint(paint: &[u8], stride: usize, walls: usize) -> Vec<u8> {
-    let mut values = Vec::with_capacity(4 * stride * walls);
-    if stride > 0 {
-        for vertex in paint.chunks_exact(stride).take(walls) {
-            for _ in 0..4 {
-                values.extend_from_slice(vertex);
-            }
-        }
-    }
-    values
+fn wall_row_vertices(vertices: &[ExtrusionRowVertex]) -> Vec<WallRowVertex> {
+    let corners = crate::layers::fill_extrusion::fill_extrusion_vertices();
+    vertices.iter().flat_map(|&vertex| corners.iter().map(move |&corner| WallRowVertex { corner, vertex })).collect()
 }
 
 #[derive(Clone, mln_wire::Wire)]
@@ -266,6 +300,9 @@ pub(crate) struct FillExtrusionBucket {
     pub(crate) units_per_meter: f64,
 
     pub(crate) vertices: GeometryVec<FillExtrusionLayoutVertex>,
+    pub(crate) row_vertices: GeometryVec<ExtrusionRowVertex>,
+    #[wire(skip)]
+    row_ends: Option<Vec<usize>>,
     /// Where each of `vertices` is on its roof, in a bucket with a roof that
     /// isn't flat: empty in any other, whose draws are those of flat roofs.
     pub(crate) roofs: GeometryVec<FillExtrusionRoofVertex>,
@@ -381,10 +418,13 @@ impl FillExtrusionBucket {
         subdivision_granularity: SubdivisionGranularitySetting,
         units_per_meter: f64,
     ) -> Self {
+        let has_rows = paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
         FillExtrusionBucket {
             layout,
             units_per_meter,
             vertices: GeometryVec::default(),
+            row_vertices: GeometryVec::default(),
+            row_ends: has_rows.then(Vec::new),
             roofs: GeometryVec::default(),
             centroids: Vec::new(),
             keep_positions: false,
@@ -643,47 +683,47 @@ impl FillExtrusionBucket {
 impl Bucket for FillExtrusionBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         // Walls that aren't instances of the static quad are quads of their
-        // own, made of the vertices and paint values before those move.
-        let walls = self.vertices.len().saturating_sub(1);
+        // own, made of the vertices before those move.
+        let indexed = !self.row_vertices.is_empty();
         let wall_quads = up.caps().is_some_and(|caps| !instanced_walls(caps));
         if wall_quads {
-            up.derive(&self.vertices, wall_quad_vertices);
+            if indexed {
+                up.derive(&self.row_vertices, wall_row_vertices);
+            } else {
+                up.derive(&self.vertices, wall_quad_vertices);
+            }
             if self.has_pitched_roofs() {
                 up.derive(&self.roofs, wall_quad_roofs);
             }
         }
-        if self.keep_positions && up.caps().is_some() && !self.vertices.is_moved() {
-            let vertices = self.vertices.data();
+        if self.keep_positions && up.caps().is_some() && !self.vertices.is_moved() && !self.row_vertices.is_moved() {
             let mut min = [i16::MAX; 2];
             let mut max = [i16::MIN; 2];
-            self.positions = vertices
+            self.positions = self
+                .vertices
+                .data()
                 .iter()
-                .map(|vertex| {
-                    let p = vertex.a1;
+                .map(|v| v.a1)
+                .chain(self.row_vertices.data().iter().map(|v| v.pos))
+                .inspect(|&p| {
                     min[0] = min[0].min(p[0]);
                     min[1] = min[1].min(p[1]);
                     max[0] = max[0].max(p[0]);
                     max[1] = max[1].max(p[1]);
-                    p
                 })
                 .collect();
             self.position_bounds = if self.positions.is_empty() { ([0, 0], [0, 0]) } else { (min, max) };
         }
-        up.vec(&mut self.vertices);
+        if indexed {
+            up.vec(&mut self.row_vertices);
+        } else {
+            up.vec(&mut self.vertices);
+        }
         if self.has_pitched_roofs() {
             up.vec(&mut self.roofs);
         }
         up.indexes(&mut self.triangles);
-        if wall_quads {
-            for binders in self.paint_property_binders.values() {
-                if !binders.depends_on_feature_state() {
-                    let buffer = &binders.interleaved_vertex_buffer;
-                    let stride = buffer.stride;
-                    up.derive(&buffer.shared_vertex_vector, |paint| wall_quad_paint(paint, stride, walls));
-                }
-            }
-        }
-        up.binders(&mut self.paint_property_binders);
+        up.rows(&mut self.paint_property_binders);
     }
 
     /// The tallest extrusion's roof elevation: `max(height, base)` across
@@ -769,16 +809,25 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         let roof = bucket.roof_style(cx, feature);
         let whole = roof.footprints(feature);
         bucket.add_geometry(whole.as_deref().unwrap_or(geometry), cx.canonical(), &roof, tessellator);
-        let length = bucket.vertices.len();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
-        let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());
-        if by_elevation && length > first {
-            add_elevation_colors(bucket.paint_property_binders.iter_mut(), cx, feature, first..length);
+        let Some(ends) = &mut bucket.row_ends else { return };
+        if first == bucket.vertices.len() {
+            return;
+        }
+        let row = ends.len();
+        ends.push(bucket.vertices.len());
+        cx.populate(&mut bucket.paint_property_binders, index, feature, row + 1, None, Some(patterns));
+        if bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some()) {
+            add_elevation_colors(bucket.paint_property_binders.iter_mut(), cx, feature, row);
         }
     }
 
-    fn has_data(bucket: &FillExtrusionBucket) -> bool {
-        bucket.has_data()
+    fn finish(mut bucket: FillExtrusionBucket) -> Option<FillExtrusionBucket> {
+        if let Some(ends) = bucket.row_ends.take() {
+            crate::layers::rows::interleave(&mut bucket.vertices, &mut bucket.row_vertices, ends, |v, feature| {
+                ExtrusionRowVertex { pos: v.a1, decimals_ed: v.a2, feature }
+            });
+        }
+        bucket.has_data().then_some(bucket)
     }
 }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
+    BlockBinding, BufferBinding, MAX_ATTRIBUTES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -19,12 +19,13 @@ use mln_gfx::shaders::source::{
 use mln_plugin::backend::ProgramHandle;
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMemberType, BufferKind as PluginBufferKind, Error, GlslPrecision,
-    Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages, TextureRead as PluginTextureRead,
-    Variants as PluginVariants,
+    MAX_TEXTURES, Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages,
+    TextureRead as PluginTextureRead, Variants as PluginVariants,
 };
 use mln_style::hash::{HashMap, HashSet};
 
-const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
+// Built-in programs may also bind feature rows after the plugin texture slots.
+const _: () = assert!(MAX_TEXTURES <= mln_gfx::shaders::bindings::MAX_TEXTURES);
 
 #[derive(Debug)]
 pub(crate) struct EngineProgram {

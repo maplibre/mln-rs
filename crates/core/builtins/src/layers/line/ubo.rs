@@ -19,7 +19,7 @@ uniform_block! {
         pub gapwidth_t: f32,
         pub offset_t: f32,
         pub width_t: f32,
-        pub pad1: f32,
+        pub row_layout: u32,
     }
 }
 
@@ -40,7 +40,7 @@ uniform_block! {
         pub width_t: f32,
         /// The rows of the tile's color ramp.
         pub ramp_height: f32,
-        pub pad1: f32,
+        pub row_layout: u32,
     }
 }
 
@@ -62,7 +62,7 @@ uniform_block! {
         pub pattern_from_t: f32,
         pub pattern_to_t: f32,
         pub floorwidth_t: f32,
-        pub pad1: f32,
+        pub row_layout: u32,
         pub pad2: f32,
         pub pad3: f32,
     }
@@ -89,7 +89,8 @@ uniform_block! {
         pub matrix: [f32; 4 * 4],
         pub patternscale_a: [f32; 2],
         pub patternscale_b: [f32; 2],
-        pub tex_y_a: f32,
+        /// A uniform pattern's center or the atlas height for per-feature patterns.
+        pub tex_y_a_or_atlas_height: f32,
         pub tex_y_b: f32,
         pub ratio: f32,
 
@@ -101,9 +102,7 @@ uniform_block! {
         pub offset_t: f32,
         pub width_t: f32,
         pub floorwidth_t: f32,
-        /// The height of the bucket's dash atlas, where the dash array differs
-        /// by feature: the shaders then read the patterns from an attribute.
-        pub atlas_height: f32,
+        pub row_layout: u32,
         /// The rows of the tile's color ramp, under dashes over a gradient.
         pub ramp_height: f32,
     }

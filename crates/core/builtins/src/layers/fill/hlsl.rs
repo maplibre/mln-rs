@@ -78,14 +78,14 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     float2 rounded_pos = float2(input.a_pos);
 #else
     float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
@@ -133,14 +133,14 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_outline_color)
-    output.color = unpack_mix_color(input.a_outline_color, drawableVector[ubo_index].outline_color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].outline_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     float2 rounded_pos = float2(input.a_pos);
 #else
     float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
@@ -201,25 +201,25 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
-    float4 pattern_from = float4(input.a_pattern_from);
+    float4 pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_from = pattern_from;
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
 #else
-    float4 pattern_to = float4(input.a_pattern_to);
+    float4 pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_to = pattern_to;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
     float2 pattern_tl_a = pattern_from.xy;
@@ -231,8 +231,8 @@ Varyings main(VertexInput input) {
     float pixel_ratio_a = tilePropsVector[ubo_index].pixel_ratio_from;
     float pixel_ratio_b = tilePropsVector[ubo_index].pixel_ratio_to;
 #else
-    float pixel_ratio_a = input.a_pattern_pixel_ratio.x;
-    float pixel_ratio_b = input.a_pattern_pixel_ratio.x;
+    float pixel_ratio_a = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
+    float pixel_ratio_b = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
 #endif
     float tileZoomRatio = drawableVector[ubo_index].tile_ratio;
     float fromScale = props.from_scale;
@@ -241,7 +241,7 @@ Varyings main(VertexInput input) {
     float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     float2 rounded_pos = float2(input.a_pos);
 #else
     float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
@@ -344,25 +344,25 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
-    float4 pattern_from = float4(input.a_pattern_from);
+    float4 pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_from = pattern_from;
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
 #else
-    float4 pattern_to = float4(input.a_pattern_to);
+    float4 pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_to = pattern_to;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
     float2 pattern_tl_a = pattern_from.xy;
@@ -374,8 +374,8 @@ Varyings main(VertexInput input) {
     float pixel_ratio_a = tilePropsVector[ubo_index].pixel_ratio_from;
     float pixel_ratio_b = tilePropsVector[ubo_index].pixel_ratio_to;
 #else
-    float pixel_ratio_a = input.a_pattern_pixel_ratio.x;
-    float pixel_ratio_b = input.a_pattern_pixel_ratio.x;
+    float pixel_ratio_a = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
+    float pixel_ratio_b = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
 #endif
     float tileZoomRatio = drawableVector[ubo_index].tile_ratio;
     float fromScale = props.from_scale;
@@ -384,7 +384,7 @@ Varyings main(VertexInput input) {
     float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     float2 rounded_pos = float2(input.a_pos);
 #else
     float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
@@ -473,19 +473,19 @@ pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = HlslSource {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_outline_color)
-    output.color = unpack_mix_color(input.a_outline_color, drawableVector[ubo_index].outline_color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].outline_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     float2 start = float2(input.a_outline_pos);
 #else
     float2 start = round_corner(float2(input.a_outline_pos), float4(input.a_outline_pos_arc), drawableVector[ubo_index].corner_distance);
 #endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     float2 end = float2(input.a_outline_end);
 #else
     float2 end = round_corner(float2(input.a_outline_end), float4(input.a_outline_end_arc), drawableVector[ubo_index].corner_distance);
@@ -520,26 +520,18 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = (instance_id + first_instance) + (vertex_id + first_vertex) / 4u;
     const uint quad_corner = (vertex_id + first_vertex) % 4u;
+    const uint vertex_at = segment << (drawableVector[ubo_index].row_layout >> 31u);
 
-    // The segment's paint values are its start's.
-    const uint paint_layout = drawableVector[ubo_index].paint_layout;
-    const uint paint = segment * (paint_layout & 0xffu);
-#if !defined(HAS_UNIFORM_u_outline_color)
-    const uint color_at = paint + ((paint_layout >> 8u) & 0xffu);
-    const float4 outline_color = float4(outlinePaint[color_at], outlinePaint[color_at + 1u],
-                                    outlinePaint[color_at + 2u], outlinePaint[color_at + 3u]);
-    output.color = unpack_mix_color(outline_color, drawableVector[ubo_index].outline_color_t);
+#ifndef HAS_UNIFORM_u_outline_color
+    output.color = row_color(ROW_DATA, outlineVertices[vertex_at + 1u], drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].outline_color_t);
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-    const uint opacity_at = paint + ((paint_layout >> 16u) & 0xffu);
-    const float2 opacity = float2(outlinePaint[opacity_at], outlinePaint[opacity_at + 1u]);
-    output.opacity = unpack_mix_float(opacity, drawableVector[ubo_index].opacity_t);
+#ifndef HAS_UNIFORM_u_opacity
+    output.opacity = row_number(ROW_DATA, outlineVertices[vertex_at + 1u], drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
     // The fill's vertices and the ends of the outline segments that start at
-    // them, a word each: x and y in its halves.
-    const float2 start = tile_position(outlineVertices[segment]);
+    // them, with x and y packed into one word.
+    const float2 start = tile_position(outlineVertices[vertex_at]);
     const float2 end = tile_position(outlineEnds[segment]);
     const float2 corner = float2(float(quad_corner >> 1u), float(quad_corner & 1u));
     float2 pos;
@@ -565,43 +557,43 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = HlslSource {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
-    float4 pattern_from = float4(input.a_pattern_from);
+    float4 pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_from = pattern_from;
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
 #else
-    float4 pattern_to = float4(input.a_pattern_to);
+    float4 pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
     output.pattern_to = pattern_to;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
     float pixel_ratio_a = tilePropsVector[ubo_index].pixel_ratio_from;
     float pixel_ratio_b = tilePropsVector[ubo_index].pixel_ratio_to;
 #else
-    float pixel_ratio_a = input.a_pattern_pixel_ratio.x;
-    float pixel_ratio_b = input.a_pattern_pixel_ratio.x;
+    float pixel_ratio_a = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
+    float pixel_ratio_b = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, 0.0);
 #endif
     float2 display_size_a = (pattern_from.zw - pattern_from.xy) / pixel_ratio_a;
     float2 display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
 
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     float2 start = float2(input.a_outline_pos);
 #else
     float2 start = round_corner(float2(input.a_outline_pos), float4(input.a_outline_pos_arc), drawableVector[ubo_index].corner_distance);
 #endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     float2 end = float2(input.a_outline_end);
 #else
     float2 end = round_corner(float2(input.a_outline_end), float4(input.a_outline_end_arc), drawableVector[ubo_index].corner_distance);
