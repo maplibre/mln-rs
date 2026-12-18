@@ -7,6 +7,7 @@ use mln_gfx::shaders::source::Precision::{Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
+use crate::layers::rows::glsl::{buffer_rows, texture_rows};
 
 /// The precisions of the circles' values.
 const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
@@ -22,22 +23,6 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     attributes: &[],
     highp_samplers: &["ground_depth", "feature_rows"],
 };
-
-macro_rules! texture_rows {
-    () => {
-        r"
-#define ROW_QUAD(i) texelFetch(u_feature_rows, ivec2((i) & 1023u, (i) >> 10u), 0)
-"
-    };
-}
-
-macro_rules! buffer_rows {
-    () => {
-        r"
-#define ROW_QUAD(i) vec4(featureRows.words[4u*(i)], featureRows.words[4u*(i)+1u], featureRows.words[4u*(i)+2u], featureRows.words[4u*(i)+3u])
-"
-    };
-}
 
 macro_rules! circle_vertex {
     ($extrude:literal, $rows:ident) => {

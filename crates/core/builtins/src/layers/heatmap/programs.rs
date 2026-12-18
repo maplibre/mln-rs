@@ -2,9 +2,9 @@
 
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float3, Short2};
+use mln_gfx::gfx_types::AttributeDataType::{Float3, Short2, UInt};
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
+    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
@@ -18,8 +18,16 @@ const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
 ];
 
-const HEATMAP_ATTRIBUTES: &[Attribute] =
-    &[POS, Attribute::new("weight", Float2), Attribute::new("radius", Float2), GROUND_HEIGHT];
+const ROW_BUFFERS: &[ProgramBuffer] = &[
+    HEATMAP_BUFFERS[0],
+    HEATMAP_BUFFERS[1],
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex),
+];
+const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
+const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
+const INTEGRAL: ProgramTexture = ProgramTexture::new("integral", Stages::Fragment);
+
+const HEATMAP_ATTRIBUTES: &[Attribute] = &[POS, FEATURE, GROUND_HEIGHT];
 
 const HEATMAP_PROPERTIES: &[Property] = &[Property::new("weight"), Property::new("radius")];
 
@@ -31,7 +39,7 @@ pub static HEATMAP: Program = Program {
     clip_layer_depth: false,
     attributes: HEATMAP_ATTRIBUTES,
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
@@ -45,7 +53,7 @@ pub static HEATMAP: Program = Program {
 
 /// Draws each heatmap kernel as an instanced 3 by 3 grid whose per-vertex
 /// `extrude` coordinates curve over the globe, reading each point's position
-/// and paint attributes per instance from the bucket's quad buffers.
+/// and feature index per instance from the bucket's quad buffers.
 pub static HEATMAP_GRID: Program = Program {
     name: "HeatmapGridShader",
     buffers: HEATMAP_BUFFERS,
@@ -54,7 +62,7 @@ pub static HEATMAP_GRID: Program = Program {
     clip_layer_depth: false,
     attributes: &[EXTRUDE],
     instance_attributes: HEATMAP_ATTRIBUTES,
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
@@ -93,11 +101,10 @@ pub static HEATMAP_SHAPE: Program = Program {
         Attribute::new("start_pos", Short2),
         Attribute::new("end_pos", Short2),
         Attribute::new("third_pos", Short2),
-        Attribute::new("weight", Float2),
-        Attribute::new("radius", Float2),
+        FEATURE,
         Attribute::new("ground_height", Float3).only_in(Variants::Standing),
     ],
-    textures: &[ProgramTexture::new("integral", Stages::Fragment)],
+    textures: &[ROW_TEXTURE, INTEGRAL],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_SHAPE)
         .msl(&msl::HEATMAP_SHAPE)
@@ -106,4 +113,43 @@ pub static HEATMAP_SHAPE: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeShader.br"))
         .glsl_es(&glsl::HEATMAP_SHAPE_ES),
     ..HEATMAP
+};
+
+pub static HEATMAP_BUFFER: Program = Program {
+    name: "HeatmapBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[],
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_BUFFER)
+        .msl(&msl::HEATMAP_BUFFER)
+        .hlsl(&hlsl::HEATMAP_BUFFER)
+        .glsl(&glsl::HEATMAP_BUFFER)
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapBufferShader.br")),
+    ..HEATMAP
+};
+
+pub static HEATMAP_GRID_BUFFER: Program = Program {
+    name: "HeatmapGridBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[],
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_GRID_BUFFER)
+        .msl(&msl::HEATMAP_GRID_BUFFER)
+        .hlsl(&hlsl::HEATMAP_GRID_BUFFER)
+        .glsl(&glsl::HEATMAP_GRID_BUFFER)
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapGridBufferShader.br")),
+    ..HEATMAP_GRID
+};
+
+pub static HEATMAP_SHAPE_BUFFER: Program = Program {
+    name: "HeatmapShapeBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[ProgramTexture::UNUSED, INTEGRAL],
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_SHAPE_BUFFER)
+        .msl(&msl::HEATMAP_SHAPE_BUFFER)
+        .hlsl(&hlsl::HEATMAP_SHAPE_BUFFER)
+        .glsl(&glsl::HEATMAP_SHAPE_BUFFER)
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeBufferShader.br")),
+    ..HEATMAP_SHAPE
 };

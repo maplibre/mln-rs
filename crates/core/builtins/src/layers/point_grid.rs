@@ -153,21 +153,6 @@ impl PointDraw {
         PointDraw { quad, grid: None, heights: GroundHeights::default(), heights_buffer: None }
     }
 
-    /// Updates paint attributes on the quad mesh and, if built, on the
-    /// instanced grid mesh using `grid_paint`.
-    pub(crate) fn set_paint(
-        &self,
-        res: &mut Resources<'_>,
-        quad_paint: &VertexBinding,
-        grid_paint: impl FnOnce(&mut Resources<'_>) -> VertexBinding,
-    ) {
-        self.quad.set_paint(res, quad_paint);
-        if let Some(grid) = &self.grid {
-            let binding = grid_paint(res);
-            grid.set_paint(res, &binding);
-        }
-    }
-
     /// Over `ground`, samples the ground height under each point's center in
     /// `tile` and binds it to the quad mesh and, if built, the grid mesh.
     pub(crate) fn stand(

@@ -373,6 +373,16 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         }
     }
 
+    /// Reserves both stops even for uniform fields so a shader can read a
+    /// whole row at fixed offsets without per-draw layout information.
+    pub fn set_fixed_row_field(&mut self, buffer: &mut InterleavedVertexBuffer) {
+        if matches!(self.kind, PaintPropertyBinderKind::Constant { .. }) {
+            buffer.extend_vertex_format(2 * T::DIMENSIONS * size_of::<f32>(), align_of::<f32>());
+        } else {
+            self.set_row_field(buffer, false);
+        }
+    }
+
     pub(crate) fn vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
@@ -1077,17 +1087,25 @@ impl<P: PaintBinders> LayerBinders<P> {
 /// and the shared `InterleavedVertexBuffer`, and its [`PaintBinders`].
 /// Use `[rows]` for numeric and color fields indexed by feature. A layer
 /// with no composite expression then stores just one stop per field.
+/// Use `[fixed_rows]` when the entire layout fits in a single texel.
 #[macro_export]
 macro_rules! paint_property_binders {
-    (@layout $result:ident, [$($field:ident),+]) => {
+    (@layout $result:ident, $properties:ident, [$($field:ident),+]) => {
         $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
             &mut $result.$field, &mut $result.interleaved_vertex_buffer);)+
     };
-    (@layout $result:ident, [$($field:ident),+], rows) => {
+    (@layout $result:ident, $properties:ident, [$($field:ident),+], rows) => {
         let source_only = $result.source_rows();
         $($result.$field.set_row_field(&mut $result.interleaved_vertex_buffer, source_only);)+
         $result.interleaved_vertex_buffer.extend_vertex_format(0, $crate::draw::rows::ROW_ALIGNMENT);
     };
+    (@layout $result:ident, $properties:ident, [$($field:ident),+], fixed_rows) => {
+        if false $(|| !$properties.$field.is_constant())+ {
+            $($result.$field.set_fixed_row_field(&mut $result.interleaved_vertex_buffer);)+
+            $result.interleaved_vertex_buffer.extend_vertex_format(0, $crate::draw::rows::ROW_ALIGNMENT);
+        }
+    };
+    (@methods $props:path, [$($field:ident),+], fixed_rows) => {};
     (@methods $props:path, [$($field:ident),+]) => {};
     (@methods $props:path, [$($field:ident),+], rows) => {
         pub(crate) fn source_rows(&self) -> bool {
@@ -1121,7 +1139,7 @@ macro_rules! paint_property_binders {
                     interleaved_vertex_buffer: Default::default(),
                     $($field: <$binder>::create(&properties.$field, z),)+
                 };
-                $crate::paint_property_binders!(@layout result, [$($field),+] $(, $format)?);
+                $crate::paint_property_binders!(@layout result, properties, [$($field),+] $(, $format)?);
                 result
             }
 

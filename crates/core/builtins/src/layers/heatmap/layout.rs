@@ -1,4 +1,5 @@
 use mln_engine::MapMode;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::error::Error;
 use mln_style::feature::GeometryTileFeature as _;
@@ -42,25 +43,40 @@ impl Layout<Heatmap> for HeatmapLayout {
         let line = grid.line.granularity_for_zoom_level(tile.z).max(grid.terrain);
         let fill = grid.fill.granularity_for_zoom_level(tile.z).max(grid.terrain);
 
+        let has_rows = bucket.paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
+        let mut row = 0;
         let (mut lines, mut fills, mut edges) = (None, None, None);
         for &i in &self.features {
             let feature = source_layer.feature(i)?;
             let geometry = feature.geometry()?;
             let kind = feature.feature_type();
-            if mode == HeatmapGeometryModeType::Point || kind == FeatureType::Point {
-                bucket.add_points(&geometry);
-                cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
-            } else if mode == HeatmapGeometryModeType::Polygon && kind == FeatureType::Polygon {
-                let fills = fills.get_or_insert_with(|| ShapeBucket::new(Shape::Fill, cx.binders()));
-                let edges = edges.get_or_insert_with(|| ShapeBucket::new(Shape::Boundary, cx.binders()));
-                fills.add_polygons(edges, &geometry, fill, clip, grid.terrain > 1);
-                for group in [fills, edges] {
-                    cx.populate(&mut group.binders, i, &feature, group.instances.len(), None, None);
+            // Only emitted geometry needs a row. A polygon's interior and
+            // its boundary share the same values and feature-state updates.
+            let add = |features: &mut Vec<FeatureRowVertex>, count| {
+                if features.len() == count {
+                    return false;
                 }
+                features.resize(count, FeatureRowVertex { row });
+                true
+            };
+            let emitted = if mode == HeatmapGeometryModeType::Point || kind == FeatureType::Point {
+                bucket.add_points(&geometry);
+                has_rows && add(bucket.features.get_mut(), bucket.vertices.len())
+            } else if mode == HeatmapGeometryModeType::Polygon && kind == FeatureType::Polygon {
+                let fills = fills.get_or_insert_with(|| ShapeBucket::new(Shape::Fill));
+                let edges = edges.get_or_insert_with(|| ShapeBucket::new(Shape::Boundary));
+                fills.add_polygons(edges, &geometry, fill, clip, grid.terrain > 1);
+                let interior = has_rows && add(fills.features.get_mut(), fills.instances.len());
+                let boundary = has_rows && add(edges.features.get_mut(), edges.instances.len());
+                interior || boundary
             } else {
-                let lines = lines.get_or_insert_with(|| ShapeBucket::new(Shape::Line, cx.binders()));
+                let lines = lines.get_or_insert_with(|| ShapeBucket::new(Shape::Line));
                 lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip);
-                cx.populate(&mut lines.binders, i, &feature, lines.instances.len(), None, None);
+                has_rows && add(lines.features.get_mut(), lines.instances.len())
+            };
+            if emitted {
+                row += 1;
+                cx.populate(&mut bucket.paint_property_binders, i, &feature, row as usize, None, None);
             }
             cx.index(i, &geometry);
         }

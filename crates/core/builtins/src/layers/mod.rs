@@ -21,6 +21,7 @@ mod pattern_layout;
 mod point_grid;
 mod quads;
 pub mod raster;
+mod rows;
 mod segments;
 mod subdivision;
 pub mod symbol;

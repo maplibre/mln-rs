@@ -2,9 +2,12 @@
 
 use mln_gfx::shaders::source::MslSource;
 
+use crate::layers::rows::msl::{buffer_rows, texture_rows};
+
 macro_rules! heatmap_source {
-    ($extrude:literal) => {
+    ($rows:ident, $extrude:literal) => {
         concat!(
+            $rows!(),
             r#"
 
 struct FragmentStage {
@@ -30,12 +33,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_weight)
     const auto weight = props.weight;
 #else
-    const auto weight = unpack_mix_float(vertx.weight, drawable.weight_t);
+    const auto weight = unpack_mix_float(row_quad(ROW_DATA, vertx.feature).zw, drawable.weight_t);
 #endif
 #if defined(HAS_UNIFORM_u_radius)
     const auto radius = props.radius;
 #else
-    const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius = unpack_mix_float(row_quad(ROW_DATA, vertx.feature).xy, drawable.radius_t);
 #endif
 
 "#,
@@ -117,14 +120,34 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 pub(crate) const HEATMAP: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"),
+    source: heatmap_source!(
+        texture_rows,
+        "    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"
+    ),
+    fast_math: true,
+};
+
+pub(crate) const HEATMAP_BUFFER: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: heatmap_source!(
+        buffer_rows,
+        "    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"
+    ),
     fast_math: true,
 };
 
 pub(crate) const HEATMAP_GRID: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = vertx.extrude;"),
+    source: heatmap_source!(texture_rows, "    const float2 unscaled_extrude = vertx.extrude;"),
+    fast_math: true,
+};
+
+pub(crate) const HEATMAP_GRID_BUFFER: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: heatmap_source!(buffer_rows, "    const float2 unscaled_extrude = vertx.extrude;"),
     fast_math: true,
 };
 
@@ -160,10 +183,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     fast_math: true,
 };
 
-pub(crate) const HEATMAP_SHAPE: MslSource = MslSource {
-    vertex_main_function: "vertexMain",
-    fragment_main_function: "fragmentMain",
-    source: r"
+macro_rules! shape_vertex {
+    ($rows:ident) => {
+        concat!($rows!(), r"
 struct FragmentStage {
     float4 position [[position, invariant]];
     float4 edge;
@@ -175,12 +197,12 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(v.weight, drawable.weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, v.feature).zw, drawable.weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(v.radius, drawable.radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, v.feature).xy, drawable.radius_t);
 #endif
     float2 corner = float2(v.corner);
     float2 startPos = float2(v.start_pos);
@@ -291,6 +313,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float whole = round(density * 256.0) / 256.0;
     return half4(0.0, whole, density - whole, 0.0);
 }
-",
+")
+    };
+}
+
+pub(crate) const HEATMAP_SHAPE: MslSource = MslSource {
+    vertex_main_function: "vertexMain",
+    fragment_main_function: "fragmentMain",
+    source: shape_vertex!(texture_rows),
     fast_math: true,
 };
+
+pub(crate) const HEATMAP_SHAPE_BUFFER: MslSource = MslSource { source: shape_vertex!(buffer_rows), ..HEATMAP_SHAPE };

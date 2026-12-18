@@ -1,5 +1,8 @@
 use mln_gfx::shaders::source::HlslSource;
 
+use crate::layers::rows::hlsl::{BUFFER_ROWS, TEXTURE_ROWS};
+
+const GRID: &str = "float2 extrusion(VertexInput input) { return input.a_extrude; }";
 const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
 
 const VERTEX: &str = r"
@@ -16,13 +19,13 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_weight)
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t);
 #endif
 
     float2 unscaled_extrude = extrusion(input);
@@ -84,7 +87,7 @@ struct Varyings {
     float2 extrude : TEXCOORD1;
 };
 ",
-    vertex: &[PACKED, VERTEX],
+    vertex: &[TEXTURE_ROWS, PACKED, VERTEX],
     fragment: &[r"
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
@@ -110,11 +113,8 @@ float4 main(Varyings input) : SV_Target {
 "],
 };
 
-pub(crate) const HEATMAP_GRID: HlslSource = HlslSource {
-    shared: HEATMAP.shared,
-    vertex: &["float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
-    fragment: HEATMAP.fragment,
-};
+pub(crate) const HEATMAP_GRID: HlslSource =
+    HlslSource { shared: HEATMAP.shared, vertex: &[TEXTURE_ROWS, GRID, VERTEX], fragment: HEATMAP.fragment };
 
 pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
     shared: r"
@@ -151,18 +151,60 @@ struct Varyings {
     float kind : TEXCOORD1;
 };
 ",
-    vertex: &[r"
+    vertex: &[TEXTURE_ROWS, SHAPE_VERTEX],
+    fragment: &[r"
+float mass(float2 uv) {
+    float2 coord = (uv * 128.0 + 0.5) / 129.0;
+    float2 packedMass = integral_texture.SampleLevel(integral_sampler, coord, 0.0).rg;
+    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+}
+
+float normalIntegral(float t) {
+    return sign(t) * (0.5 - 2.0 * mass(float2(1.0, abs(t) * 0.25)));
+}
+
+float tail(float t, float h, float dt, float dh) {
+    bool atEnd = abs(t) + abs(h) < 0.001 * (abs(dt) + abs(dh));
+    float along = atEnd ? dt : t;
+    float across = atEnd ? abs(dh) : abs(h);
+    float u = abs(along) / max(abs(along) + across, 0.000001);
+    return sign(along) * mass(float2(u, h * 0.25));
+}
+
+float4 main(Varyings input) : SV_Target {
+    float4 edge = input.edge;
+    float density = edge.w;
+    float3 dx = ddx(edge.xyz);
+    if (input.kind > 2.5) {
+        float along = normalIntegral(edge.x) + normalIntegral(edge.y);
+        density *= along * exp(-0.5 * edge.z * edge.z);
+    } else if (input.kind > 0.5) {
+        density *= tail(edge.x, edge.z, dx.x, dx.z) + tail(edge.y, edge.z, dx.y, dx.z);
+    }
+    if (props.density_range > 0.0) {
+        float scaled = density / props.density_range;
+        float coarse = round(scaled * 255.0) / 255.0;
+        float fine = (scaled - coarse) * 32.0;
+        return max(float4(coarse, -coarse, fine, -fine), float4(0.0, 0.0, 0.0, 0.0));
+    }
+    float whole = round(density * 256.0) / 256.0;
+    return float4(0.0, whole, density - whole, 0.0);
+}
+"],
+};
+
+const SHAPE_VERTEX: &str = r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t);
 #endif
     float2 corner = float2(input.a_corner);
     float2 startPos = float2(input.a_start_pos);
@@ -233,44 +275,11 @@ Varyings main(VertexInput input) {
 #endif
     return output;
 }
-"],
-    fragment: &[r"
-float mass(float2 uv) {
-    float2 coord = (uv * 128.0 + 0.5) / 129.0;
-    float2 packedMass = integral_texture.SampleLevel(integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
-}
+";
 
-float normalIntegral(float t) {
-    return sign(t) * (0.5 - 2.0 * mass(float2(1.0, abs(t) * 0.25)));
-}
+pub(crate) const HEATMAP_BUFFER: HlslSource = HlslSource { vertex: &[BUFFER_ROWS, PACKED, VERTEX], ..HEATMAP };
 
-float tail(float t, float h, float dt, float dh) {
-    bool atEnd = abs(t) + abs(h) < 0.001 * (abs(dt) + abs(dh));
-    float along = atEnd ? dt : t;
-    float across = atEnd ? abs(dh) : abs(h);
-    float u = abs(along) / max(abs(along) + across, 0.000001);
-    return sign(along) * mass(float2(u, h * 0.25));
-}
+pub(crate) const HEATMAP_GRID_BUFFER: HlslSource = HlslSource { vertex: &[BUFFER_ROWS, GRID, VERTEX], ..HEATMAP_GRID };
 
-float4 main(Varyings input) : SV_Target {
-    float4 edge = input.edge;
-    float density = edge.w;
-    float3 dx = ddx(edge.xyz);
-    if (input.kind > 2.5) {
-        float along = normalIntegral(edge.x) + normalIntegral(edge.y);
-        density *= along * exp(-0.5 * edge.z * edge.z);
-    } else if (input.kind > 0.5) {
-        density *= tail(edge.x, edge.z, dx.x, dx.z) + tail(edge.y, edge.z, dx.y, dx.z);
-    }
-    if (props.density_range > 0.0) {
-        float scaled = density / props.density_range;
-        float coarse = round(scaled * 255.0) / 255.0;
-        float fine = (scaled - coarse) * 32.0;
-        return max(float4(coarse, -coarse, fine, -fine), float4(0.0, 0.0, 0.0, 0.0));
-    }
-    float whole = round(density * 256.0) / 256.0;
-    return float4(0.0, whole, density - whole, 0.0);
-}
-"],
-};
+pub(crate) const HEATMAP_SHAPE_BUFFER: HlslSource =
+    HlslSource { vertex: &[BUFFER_ROWS, SHAPE_VERTEX], ..HEATMAP_SHAPE };

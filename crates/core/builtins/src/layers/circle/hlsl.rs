@@ -1,23 +1,9 @@
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
+use crate::layers::rows::hlsl::{BUFFER_ROWS, TEXTURE_ROWS};
+
 const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
-
-const TEXTURE_ROWS: &str = r"
-#define ROWS Texture2D<float4>
-#define ROW_DATA feature_rows_texture
-float4 row_quad(ROWS rows, uint i) {
-    return rows.Load(int3(i & 1023u, i >> 10u, 0));
-}
-";
-
-const BUFFER_ROWS: &str = r"
-#define ROWS StructuredBuffer<float>
-#define ROW_DATA featureRows
-float4 row_quad(ROWS rows, uint i) {
-    return float4(rows[4*i], rows[4*i+1], rows[4*i+2], rows[4*i+3]);
-}
-";
 
 const VERTEX: &str = r"
 float4 row_block(ROWS rows, uint feature, uint packed_layout, uint shift) {

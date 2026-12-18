@@ -2,21 +2,23 @@
 //! programs.
 
 use mln_gfx::shaders::block::UniformBlock;
-use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
+use crate::layers::rows::glsl::{buffer_rows, texture_rows};
 
 /// The precisions of the heatmaps' values.
 const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
-    attributes: &[(Medium, &["radius"])],
+    highp_samplers: &["feature_rows"],
     ..GlslEsDeclarations::DEFAULT
 };
 
 macro_rules! heatmap_vertex {
-    ($extrude:literal) => {
+    ($rows:ident, $extrude:literal) => {
         concat!(
+            $rows!(),
             r#"
 
 // Effective "0" in the kernel density texture to adjust the kernel size to;
@@ -37,14 +39,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
 
     mediump float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
 
 "#,
@@ -133,14 +135,26 @@ void main() {
 ";
 
 pub(crate) const HEATMAP: GlslSource = GlslSource {
-    vertex: heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
+    vertex: heatmap_vertex!(texture_rows, "    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
+    fragment: HEATMAP_FRAGMENT,
+};
+
+pub(crate) const HEATMAP_BUFFER: GlslSource = GlslSource {
+    vertex: heatmap_vertex!(buffer_rows, "    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
     fragment: HEATMAP_FRAGMENT,
 };
 
 pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
 
-pub(crate) const HEATMAP_GRID: GlslSource =
-    GlslSource { vertex: heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;"), fragment: HEATMAP_FRAGMENT };
+pub(crate) const HEATMAP_GRID: GlslSource = GlslSource {
+    vertex: heatmap_vertex!(texture_rows, "    vec2 unscaled_extrude = a_extrude;"),
+    fragment: HEATMAP_FRAGMENT,
+};
+
+pub(crate) const HEATMAP_GRID_BUFFER: GlslSource = GlslSource {
+    vertex: heatmap_vertex!(buffer_rows, "    vec2 unscaled_extrude = a_extrude;"),
+    fragment: HEATMAP_FRAGMENT,
+};
 
 pub(crate) const HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
 
@@ -175,8 +189,9 @@ void main() {
 
 pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource = HEATMAP_TEXTURE.es(&GlslEsDeclarations::DEFAULT);
 
-pub(crate) const HEATMAP_SHAPE: GlslSource = GlslSource {
-    vertex: r"
+macro_rules! shape_vertex {
+    ($rows:ident) => {
+        concat!($rows!(), r"
 MLN_LOC(0) out highp vec4 v_edge;
 MLN_LOC(1) out highp float v_kind;
 void main() {
@@ -184,13 +199,13 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
     highp float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
     highp vec2 corner = vec2(a_corner);
     highp vec2 startPos = vec2(a_start_pos);
@@ -260,7 +275,12 @@ void main() {
     gl_Position = projectTileWithElevation(flatPos, ele);
 #endif
 }
-",
+")
+    };
+}
+
+pub(crate) const HEATMAP_SHAPE: GlslSource = GlslSource {
+    vertex: shape_vertex!(texture_rows),
     fragment: r"
 MLN_LOC(0) in highp vec4 v_edge;
 MLN_LOC(1) in highp float v_kind;
@@ -304,3 +324,5 @@ void main() {
 };
 
 pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_DECLARATIONS);
+
+pub(crate) const HEATMAP_SHAPE_BUFFER: GlslSource = GlslSource { vertex: shape_vertex!(buffer_rows), ..HEATMAP_SHAPE };
