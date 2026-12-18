@@ -92,7 +92,13 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let weight = in.weight;
 #endif
     let val = weight * props.intensity * GAUSS_COEF * exp(d);
-    return vec4<f32>(val * (1.0 - 0.5 * props.split_density), 0.0, 0.0, 0.0);
+    if (props.density_range > 0.0) {
+        let scaled = val / props.density_range;
+        let coarse = round(scaled * 255.0) / 255.0;
+        let fine = (scaled - coarse) * 32.0;
+        return max(vec4<f32>(coarse, -coarse, fine, -fine), vec4<f32>(0.0));
+    }
+    return vec4<f32>(val, 0.0, 0.0, 0.0);
 }
 ";
 
@@ -141,7 +147,7 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let heat = textureSample(image, image_sampler, in.tex_coord);
-    let t = select(heat.r + heat.g + heat.b, 2.0 * (heat.r - heat.g) + (heat.b - heat.a) * 0.125, ubo.split_density > 0.0);
+    let t = select(heat.r + heat.g + heat.b, ubo.density_range * ((heat.r - heat.g) + (heat.b - heat.a) / 32.0), ubo.density_range > 0.0);
     let color = textureSample(color_ramp, color_ramp_sampler, vec2<f32>(t, 0.5));
     return color * ubo.opacity;
 }
@@ -277,9 +283,10 @@ fn main(@location(0) edge: vec4<f32>, @location(1) kind: f32) -> @location(0) ve
     } else if (kind > 0.5) {
         density *= tail(edge.x, edge.z, dx.x, dx.z) + tail(edge.y, edge.z, dx.y, dx.z);
     }
-    if (props.split_density > 0.0) {
-        let coarse = round(density * 127.5) / 255.0;
-        let fine = (density - 2.0 * coarse) * 8.0;
+    if (props.density_range > 0.0) {
+        let scaled = density / props.density_range;
+        let coarse = round(scaled * 255.0) / 255.0;
+        let fine = (scaled - coarse) * 32.0;
         return max(vec4<f32>(coarse, -coarse, fine, -fine), vec4<f32>(0.0));
     }
     let whole = round(density * 256.0) / 256.0;

@@ -101,7 +101,13 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
     const float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
-    return half4(val * (1.0 - 0.5 * props.split_density), 0.0, 0.0, 0.0);
+    if (props.density_range > 0.0) {
+        float scaled = val / props.density_range;
+        float coarse = round(scaled * 255.0) / 255.0;
+        float fine = (scaled - coarse) * 32.0;
+        return half4(max(float4(coarse, -coarse, fine, -fine), float4(0.0)));
+    }
+    return half4(val, 0.0, 0.0, 0.0);
 }
 "#,
         )
@@ -146,7 +152,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 
     float4 heat = image.sample(image_sampler, in.pos);
-    float t = ubo.split_density > 0.0 ? 2.0 * (heat.r - heat.g) + (heat.b - heat.a) * 0.125 : heat.r + heat.g + heat.b;
+    float t = ubo.density_range > 0.0 ? ubo.density_range * ((heat.r - heat.g) + (heat.b - heat.a) / 32.0) : heat.r + heat.g + heat.b;
     float4 color = color_ramp.sample(color_ramp_sampler, float2(t, 0.5));
     return half4(color * ubo.opacity);
 }
@@ -276,9 +282,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     } else if (in.kind > 0.5) {
         density *= tail(edge.x, edge.z, dx.x, dx.z, integral, integral_sampler) + tail(edge.y, edge.z, dx.y, dx.z, integral, integral_sampler);
     }
-    if (props.split_density > 0.0) {
-        float coarse = round(density * 127.5) / 255.0;
-        float fine = (density - 2.0 * coarse) * 8.0;
+    if (props.density_range > 0.0) {
+        float scaled = density / props.density_range;
+        float coarse = round(scaled * 255.0) / 255.0;
+        float fine = (scaled - coarse) * 32.0;
         return half4(max(float4(coarse, -coarse, fine, -fine), float4(0.0)));
     }
     float whole = round(density * 256.0) / 256.0;

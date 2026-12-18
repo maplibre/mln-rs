@@ -240,8 +240,8 @@ impl Layer for RenderHeatmapLayer {
             .get_or_insert_with(|| cx.res.target(size, TextureChannelDataType::HalfFloat, Rgba::TRANSPARENT));
         target.set_size(&mut cx.res, size);
         let split_density = !cx.res.caps().half_float_render_targets && uses_shapes(cx.values);
-        Self::draw_tiles(&mut self.grid, cx, render_tiles, out.target(target), split_density);
-        self.draw_texture(cx, out, split_density);
+        let density_range = Self::draw_tiles(&mut self.grid, cx, render_tiles, out.target(target), split_density);
+        self.draw_texture(cx, out, density_range);
     }
 }
 
@@ -254,7 +254,7 @@ impl RenderHeatmapLayer {
         render_tiles: &[FrameTile<'_, RenderHeatmapLayer>],
         target: &mut Group,
         split_density: bool,
-    ) {
+    ) -> f32 {
         /// Effective zero and Gaussian coefficient matching the heatmap vertex
         /// shader, used to bound the extruded kernel quad radius.
         const ZERO: f32 = 1.0 / 255.0 / 16.0;
@@ -269,6 +269,14 @@ impl RenderHeatmapLayer {
                 evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
             })
         };
+        let max_weight = |binders: &HeatmapBinders| {
+            binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
+                evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
+            })
+        };
+        // All tiles share the density target. On unsigned targets reserve
+        // room for overlapping fills and their edges before cancellation.
+        let mut density_range = if split_density { 4.0_f32 } else { 0.0 };
         for tile in render_tiles {
             let tile_id = tile.id();
 
@@ -282,6 +290,9 @@ impl RenderHeatmapLayer {
             let target_draw = Draw { depth: Depth::Off, ..Draw::DEFAULT };
             for (shapes, draw) in bucket.shapes.iter().zip(&mut draws.shapes) {
                 let Some(binders) = shapes.binders.get(&base.style.base().id) else { continue };
+                if split_density && matches!(shapes.shape, Shape::Fill) {
+                    density_range = density_range.max(4.0 * max_weight(binders) * intensity);
+                }
                 if changes.paint
                     && let Some(paint) = binders.bind_paint(res, render_data.geometry(), evaluated).vertices
                 {
@@ -322,11 +333,10 @@ impl RenderHeatmapLayer {
             let centers = &bucket.centers;
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", centers);
             let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
-            let max_weight = binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
-                evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
-            });
-            let scale =
-                (-2.0 * (ZERO / (max_weight.max(ZERO) * intensity.max(ZERO) * GAUSS_COEF)).ln()).max(0.0).sqrt() / 3.0;
+            let scale = (-2.0 * (ZERO / (max_weight(binders).max(ZERO) * intensity.max(ZERO) * GAUSS_COEF)).ln())
+                .max(0.0)
+                .sqrt()
+                / 3.0;
             // The heatmap target is half the viewport's resolution per axis, so
             // 2 * MAX_QUAD_SAG_PX screen pixels of outer-quad sag is MAX_QUAD_SAG_PX
             // heatmap texels.
@@ -366,7 +376,8 @@ impl RenderHeatmapLayer {
             target.push_at(mesh, tile_id, &projection, target_draw, drawable);
         }
 
-        target.block(&Self::tile_props(evaluated, split_density));
+        target.block(&Self::tile_props(evaluated, density_range));
+        density_range
     }
 
     /// The block and the projection of the draw of `tile_id`, whose bucket's
@@ -393,20 +404,20 @@ impl RenderHeatmapLayer {
     /// layer of the paint values `evaluated`.
     fn tile_props(
         evaluated: &HeatmapPaintProperties<PossiblyEvaluated>,
-        split_density: bool,
+        density_range: f32,
     ) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
             weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
             radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius()),
             intensity: *evaluated.heatmap_intensity.uniform(),
-            split_density: f32::from(split_density),
+            density_range,
         }
     }
 
     /// Pushes into `out`'s main group the layer's draw of the frame, which
     /// colors the heat of the layer's target onto it through the layer's
     /// color ramp, with a mesh it builds once.
-    fn draw_texture(&mut self, cx: &mut PrepareCx<'_, '_, Self>, out: &mut Draws, split_density: bool) {
+    fn draw_texture(&mut self, cx: &mut PrepareCx<'_, '_, Self>, out: &mut Draws, density_range: f32) {
         let RenderHeatmapLayer { color_ramp, target, shared_texture_vertices, texture, color_ramp_texture, .. } = self;
         let Some(target) = target.as_ref() else {
             return;
@@ -457,7 +468,7 @@ impl RenderHeatmapLayer {
         let props = HeatmapTexturePropsUBO {
             matrix: m.as_mat4().to_cols_array(),
             opacity: *cx.values.evaluated.paint.heatmap_opacity.uniform(),
-            split_density: f32::from(split_density),
+            density_range,
             pad2: 0.0,
             pad3: 0.0,
         };

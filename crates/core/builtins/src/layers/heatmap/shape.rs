@@ -9,11 +9,10 @@
 //!
 //! Adding many short edges to a fill loses their tails at half precision.
 //! Keep points in red, multiples of 1/256 in green (exact through 8), and
-//! the signed remainder in blue. On unsigned targets the fill needs
-//! headroom before the edges subtract, and short edges can
-//! contribute less than a byte step. Red and green accumulate positive and
-//! negative mass at half scale. Blue and alpha hold their rounding residuals
-//! at eight times the density, so the color pass can recover small tails.
+//! the signed remainder in blue. On unsigned targets red and green store
+//! positive and negative mass in units of the layer's density range. Blue
+//! and alpha store the rounding residuals at 32 times that scale so short
+//! edges can contribute less than a byte step.
 
 use std::f64::consts::TAU;
 

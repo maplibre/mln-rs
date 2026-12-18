@@ -121,7 +121,14 @@ void main() {
 #endif
     float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
-    fragColor = vec4(val * (1.0 - 0.5 * props.split_density), 0.0, 0.0, 0.0);
+    if (props.density_range > 0.0) {
+        highp float scaled = val / props.density_range;
+        highp float coarse = round(scaled * 255.0) / 255.0;
+        highp float fine = (scaled - coarse) * 32.0;
+        fragColor = max(vec4(coarse, -coarse, fine, -fine), 0.0);
+    } else {
+        fragColor = vec4(val, 0.0, 0.0, 0.0);
+    }
 }
 ";
 
@@ -159,7 +166,7 @@ MLN_LOC(0) in highp vec2 v_pos;
 
 void main() {
     highp vec4 heat = texture(u_image, v_pos);
-    float t = ubo.split_density > 0.0 ? 2.0 * (heat.r - heat.g) + (heat.b - heat.a) * 0.125 : heat.r + heat.g + heat.b;
+    float t = ubo.density_range > 0.0 ? ubo.density_range * ((heat.r - heat.g) + (heat.b - heat.a) / 32.0) : heat.r + heat.g + heat.b;
     vec4 color = texture(u_color_ramp, vec2(t, 0.5));
     fragColor = color * ubo.opacity;
 }
@@ -283,9 +290,10 @@ void main() {
     } else if (v_kind > 0.5) {
         density *= tail(v_edge.x, v_edge.z, dx.x, dx.z) + tail(v_edge.y, v_edge.z, dx.y, dx.z);
     }
-    if (props.split_density > 0.0) {
-        highp float coarse = round(density * 127.5) / 255.0;
-        highp float fine = (density - 2.0 * coarse) * 8.0;
+    if (props.density_range > 0.0) {
+        highp float scaled = density / props.density_range;
+        highp float coarse = round(scaled * 255.0) / 255.0;
+        highp float fine = (scaled - coarse) * 32.0;
         fragColor = max(vec4(coarse, -coarse, fine, -fine), 0.0);
     } else {
         highp float whole = round(density * 256.0) / 256.0;

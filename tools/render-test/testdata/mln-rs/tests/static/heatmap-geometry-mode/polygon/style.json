@@ -4,7 +4,7 @@
     "test": {
       "width": 384,
       "height": 256,
-      "description": "Gaussian mass of rectangles with different radii and weights, including a hole, an overlap and a strip narrower than the radius. The rectangles cross tile boundaries."
+      "description": "Gaussian mass of rectangles with different radii and weights, including a hole, an overlap and a strip narrower than the radius. The rectangles cross tile boundaries. The interior of the high-intensity rectangle stays hot up to its edges."
     }
   },
   "center": [
@@ -23,7 +23,7 @@
             "type": "Feature",
             "properties": {
               "radius": 30,
-              "weight": 0.64
+              "weight": 0.16
             },
             "geometry": {
               "type": "Polygon",
@@ -78,8 +78,8 @@
           {
             "type": "Feature",
             "properties": {
-              "radius": 6,
-              "weight": 0.34
+              "radius": 18,
+              "weight": 1.0
             },
             "geometry": {
               "type": "Polygon",
@@ -113,7 +113,7 @@
             "type": "Feature",
             "properties": {
               "radius": 24,
-              "weight": 0.9
+              "weight": 0.225
             },
             "geometry": {
               "type": "Polygon",
@@ -156,6 +156,7 @@
         "heatmap-geometry-mode": "polygon"
       },
       "paint": {
+        "heatmap-intensity": 4,
         "heatmap-radius": [
           "get",
           "radius"
