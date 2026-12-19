@@ -83,7 +83,10 @@ impl HeatmapBucket {
             result.paint_property_binders = paint(layer, binders, &indexes)?;
         }
         for shape in &self.shapes {
-            if matches!(shape.shape, Shape::Boundary) {
+            // Each piece of a cut fill draws with its own boundary, at
+            // every size, in place of its polygon's boundary and blob,
+            // which cover the whole polygon.
+            if matches!(shape.shape, Shape::Boundary | Shape::Blob) {
                 continue;
             }
             let Some(binders) = shape.binders.get(layer) else { continue };
@@ -102,8 +105,8 @@ impl HeatmapBucket {
                         clip_triangle(&mut pieces, &mut edges, [a, b, c], rect);
                     }
                 }
-                indexes.resize(pieces.instances.len(), i);
-                edge_indexes.resize(edges.instances.len(), i);
+                indexes.resize(pieces.len(), i);
+                edge_indexes.resize(edges.len(), i);
             }
             for (mut group, indices) in [(pieces, indexes), (edges, edge_indexes)] {
                 if !indices.is_empty() {

@@ -42,7 +42,7 @@ impl Layout<Heatmap> for HeatmapLayout {
         let line = grid.line.granularity_for_zoom_level(tile.z).max(grid.terrain);
         let fill = grid.fill.granularity_for_zoom_level(tile.z).max(grid.terrain);
 
-        let (mut lines, mut fills, mut edges) = (None, None, None);
+        let (mut lines, mut fills, mut edges, mut blobs) = (None, None, None, None);
         for &i in &self.features {
             let feature = source_layer.feature(i)?;
             let geometry = feature.geometry()?;
@@ -53,19 +53,21 @@ impl Layout<Heatmap> for HeatmapLayout {
             } else if mode == HeatmapGeometryModeType::Polygon && kind == FeatureType::Polygon {
                 let fills = fills.get_or_insert_with(|| ShapeBucket::new(Shape::Fill, cx.binders()));
                 let edges = edges.get_or_insert_with(|| ShapeBucket::new(Shape::Boundary, cx.binders()));
-                fills.add_polygons(edges, &geometry, fill, clip, grid.terrain > 1);
-                for group in [fills, edges] {
-                    cx.populate(&mut group.binders, i, &feature, group.instances.len(), None, None);
+                let blobs = blobs.get_or_insert_with(|| ShapeBucket::new(Shape::Blob, cx.binders()));
+                fills.add_polygons(edges, blobs, &geometry, fill, clip, grid.terrain > 1);
+                for group in [fills, edges, blobs] {
+                    let len = group.len();
+                    cx.populate(&mut group.binders, i, &feature, len, None, None);
                 }
             } else {
                 let lines = lines.get_or_insert_with(|| ShapeBucket::new(Shape::Line, cx.binders()));
                 lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip);
-                cx.populate(&mut lines.binders, i, &feature, lines.instances.len(), None, None);
+                let len = lines.len();
+                cx.populate(&mut lines.binders, i, &feature, len, None, None);
             }
             cx.index(i, &geometry);
         }
-        bucket.shapes =
-            [fills, edges, lines].into_iter().flatten().filter(|group| !group.instances.is_empty()).collect();
+        bucket.shapes = [fills, edges, blobs, lines].into_iter().flatten().filter(|group| !group.is_empty()).collect();
         Ok((!bucket.segments.is_empty() || !bucket.shapes.is_empty()).then_some(bucket))
     }
 }

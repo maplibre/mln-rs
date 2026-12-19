@@ -204,7 +204,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let corner = vec2<f32>(in.corner);
     let startPos = vec2<f32>(in.start_pos);
     let endPos = vec2<f32>(in.end_pos);
-    let pos = select(select(vec2<f32>(in.third_pos), endPos, corner.x > 0.0), startPos, corner.x < 0.0);
+    var pos = select(select(vec2<f32>(in.third_pos), endPos, corner.x > 0.0), startPos, corner.x < 0.0);
 #ifdef TERRAIN
     let ele = select(select(in.ground_height.z, in.ground_height.y, corner.x > 0.0), in.ground_height.x, corner.x < 0.0);
 #else
@@ -214,8 +214,40 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     out.kind = abs(corner.y);
     out.edge = vec4<f32>(0.0, 0.0, 0.0, density);
+#ifdef POLYGON
+    // A polygon within 1.5 sigma of its centroid draws as its blob, an
+    // oriented rectangle of the same area and second moments, instead of
+    // its fill and boundary. Every instance of a tile's polygon decides
+    // alike, by the tile's scale. A polygon without a blob has size
+    // 32767.
+    let size = vec2<f32>(in.size);
+    let compact = size.x < 32767.0 && size.x <= 0.5 * max(radius, 1.0) * drawable.extrude_scale;
+    let isBlob = corner.y >= 8.0;
+    if (compact != isBlob) {
+        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+#else
+    let size = vec2<f32>(0.0, 0.0);
+    let isBlob = false;
+#endif
     var shift = vec2<f32>(0.0, 0.0);
-    if (corner.y != 0.0) {
+    if (isBlob) {
+        pos = startPos;
+        var scale = drawable.extrude_scale;
+#ifdef PROJECTION_GLOBE
+        let radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(startPos.y, projection);
+        scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
+#endif
+        let halfSides = endPos * (0.75 / (max(radius, 1.0) * scale));
+        let axis = vec2<f32>(in.third_pos) / 32767.0;
+        let blobDensity = density * size.y / 16384.0;
+        let offset = sign(vec2<f32>(corner.x, corner.y - 9.0)) * (halfSides + stripReach(blobDensity * 0.3989422804014327, true));
+        shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        out.edge = vec4<f32>(offset.x + halfSides.x, offset.x - halfSides.x, offset.y + halfSides.y, offset.y - halfSides.y);
+        // No other shape's kind reaches 8, so the blob's density rides on it.
+        out.kind = 8.0 + blobDensity;
+    } else if (corner.y != 0.0) {
         var delta = endPos - startPos;
         var side = sign(corner.y);
 #ifdef TERRAIN
@@ -311,7 +343,9 @@ fn tail(t: f32, h: f32, dt: f32, dh: f32) -> f32 {
 fn main(@location(0) edge: vec4<f32>, @location(1) kind: f32) -> @location(0) vec4<f32> {
     var density = edge.w;
     let dx = dpdx(edge.xyz);
-    if (kind > 2.5) {
+    if (kind > 7.5) {
+        density = (kind - 8.0) * (normalIntegral(edge.x) - normalIntegral(edge.y)) * (normalIntegral(edge.z) - normalIntegral(edge.w));
+    } else if (kind > 2.5) {
         let along = normalIntegral(edge.x) + normalIntegral(edge.y);
         density *= along * exp(-0.5 * edge.z * edge.z);
     } else if (kind > 0.5) {

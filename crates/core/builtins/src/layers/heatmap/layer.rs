@@ -31,7 +31,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 use mln_style::types::HeatmapGeometryModeType;
 
-use super::shape::{Corner, Shape, ShapeInstance, ShapeTemplate, integral_table};
+use super::shape::{Corner, LineInstance, PolygonInstance, Shape, ShapeTemplate, integral_table};
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapBucket, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
@@ -151,14 +151,20 @@ impl Layer for RenderHeatmapLayer {
         if *evaluated.paint.heatmap_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
     }
 
-    /// The kernels' shader, of the variant that reads the constant paint
-    /// values from uniforms, and the color pass with and without a depth texture.
+    /// The kernels' and shapes' shaders, of the variants that read the
+    /// constant paint values from uniforms, with the polygons' in polygon
+    /// mode, and the color pass with and without a depth texture.
     fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
         let uniforms = HeatmapBinders::uniforms(&cx.values.evaluated.paint);
         let kernels = cx.res.shader_key(&programs::HEATMAP, uniforms, cx.projection);
         cx.add(kernels);
         if uses_shapes(cx.values) {
-            cx.add(cx.res.shader_key(&programs::HEATMAP_SHAPE, uniforms, cx.projection));
+            let shapes = cx.res.shader_key(&programs::HEATMAP_SHAPE, uniforms, cx.projection);
+            cx.add(shapes.clone());
+            let mode = cx.values.style.layout.heatmap_geometry_mode.as_constant();
+            if mode == Some(&HeatmapGeometryModeType::Polygon) {
+                cx.add(shapes.with_define(programs::POLYGON));
+            }
         }
         let texture = cx.res.shader_key(&programs::HEATMAP_TEXTURE, Uniforms::default(), ProjectionVariant::Mercator);
         cx.add(texture);
@@ -216,10 +222,15 @@ impl RenderHeatmapLayer {
         let mut draws = Meshes { points: None, shapes: Vec::with_capacity(bucket.shapes.len()) };
         for shapes in &bucket.shapes {
             let binders = shapes.binders.get(&values.style.id)?;
-            let instances = bucket_vertices(geometry, &shapes.instances)?;
             let template = self.template.get_or_insert_with(|| ShapeTemplate::new(res));
             let paint = binders.bind_paint(res, geometry, &values.evaluated.paint);
             let shader = res.shader_key(&programs::HEATMAP_SHAPE, paint.uniforms, projection);
+            let (shader, instances) = if matches!(shapes.shape, Shape::Line) {
+                (shader, VertexBinding::of::<LineInstance>(&bucket_vertices(geometry, &shapes.lines)?))
+            } else {
+                let instances = bucket_vertices(geometry, &shapes.polygons)?;
+                (shader.with_define(programs::POLYGON), VertexBinding::of::<PolygonInstance>(&instances))
+            };
             let table = self.integral.get_or_insert_with(|| {
                 res.image_texture(
                     Rc::new(integral_table()),
@@ -240,9 +251,7 @@ impl RenderHeatmapLayer {
                 mode: DrawMode::Triangles(),
                 vertices: vec![VertexBinding::of::<Corner>(&template.vertices)],
                 vertex_count: ShapeTemplate::VERTEX_COUNT,
-                instances: Some(
-                    [VertexBinding::of::<ShapeInstance>(&instances)].into_iter().chain(paint.vertices).collect(),
-                ),
+                instances: Some([instances].into_iter().chain(paint.vertices).collect()),
                 indexes: template.indexes.clone(),
                 ranges: ShapeTemplate::ranges(shapes),
                 textures,

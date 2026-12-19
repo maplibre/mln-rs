@@ -236,8 +236,40 @@ void main() {
     highp float density = weight * props.intensity;
     v_kind = abs(corner.y);
     v_edge = vec4(0.0, 0.0, 0.0, density);
+#ifdef POLYGON
+    // A polygon within 1.5 sigma of its centroid draws as its blob, an
+    // oriented rectangle of the same area and second moments, instead of
+    // its fill and boundary. Every instance of a tile's polygon decides
+    // alike, by the tile's scale. A polygon without a blob has size
+    // 32767.
+    highp vec2 size = vec2(a_size);
+    bool compact = size.x < 32767.0 && size.x <= 0.5 * max(radius, 1.0) * MLN_ELEM(drawableVector).extrude_scale;
+    bool isBlob = corner.y >= 8.0;
+    if (compact != isBlob) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+#else
+    highp vec2 size = vec2(0.0, 0.0);
+    bool isBlob = false;
+#endif
     highp vec2 shift = vec2(0.0, 0.0);
-    if (corner.y != 0.0) {
+    if (isBlob) {
+        pos = startPos;
+        highp float scale = MLN_ELEM(drawableVector).extrude_scale;
+#ifdef PROJECTION_GLOBE
+        highp float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(startPos.y);
+        scale = mix(scale, MLN_ELEM(drawableVector).globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
+#endif
+        highp vec2 halfSides = endPos * (0.75 / (max(radius, 1.0) * scale));
+        highp vec2 axis = vec2(a_third_pos) / 32767.0;
+        highp float blobDensity = density * size.y / 16384.0;
+        highp vec2 offset = sign(vec2(corner.x, corner.y - 9.0)) * (halfSides + stripReach(blobDensity * 0.3989422804014327, true));
+        shift = (axis * offset.x + vec2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        v_edge = vec4(offset.x + halfSides.x, offset.x - halfSides.x, offset.y + halfSides.y, offset.y - halfSides.y);
+        // No other shape's kind reaches 8, so the blob's density rides on it.
+        v_kind = 8.0 + blobDensity;
+    } else if (corner.y != 0.0) {
         highp vec2 delta = endPos - startPos;
         highp float side = sign(corner.y);
 #ifdef TERRAIN
@@ -328,7 +360,9 @@ highp float tail(highp float t, highp float h, highp float dt, highp float dh) {
 void main() {
     highp float density = v_edge.w;
     highp vec3 dx = dFdx(v_edge.xyz);
-    if (v_kind > 2.5) {
+    if (v_kind > 7.5) {
+        density = (v_kind - 8.0) * (normalIntegral(v_edge.x) - normalIntegral(v_edge.y)) * (normalIntegral(v_edge.z) - normalIntegral(v_edge.w));
+    } else if (v_kind > 2.5) {
         highp float along = normalIntegral(v_edge.x) + normalIntegral(v_edge.y);
         density *= along * exp(-0.5 * v_edge.z * v_edge.z);
     } else if (v_kind > 0.5) {

@@ -7,6 +7,12 @@
 //! Each directed edge subtracts that tail on the inside and adds it on the
 //! outside. Oppositely directed edges of adjacent tile pieces cancel.
 //!
+//! A polygon much smaller than its kernel convolves to almost the same as
+//! a rectangle of the same area and second moments, which is separable and
+//! needs no boundary. Each polygon also stores that rectangle, a blob, and
+//! the shader draws either the blob or the fill and boundary, by the
+//! polygon's size against the kernel's.
+//!
 //! Adding many short edges to a fill loses their tails at half precision.
 //! Keep points in red, multiples of 1/256 in green (exact through 8), and
 //! the signed remainder in blue. On unsigned targets red and green store
@@ -30,39 +36,125 @@ use crate::layers::clip_lines::clip_to_box;
 use crate::layers::subdivision::{subdivide_polygon_grid, subdivide_vertex_line};
 use crate::layers::tessellator::Tessellator;
 
-/// The three meshes share a program. Each instance supplies one triangle
-/// or segment and one set of paint attributes, regardless of strip size.
+/// The meshes share a program. Each instance supplies one triangle,
+/// segment or blob and one set of paint attributes, regardless of strip size.
 #[derive(Clone, Copy, mln_wire::Wire)]
 pub(crate) enum Shape {
     Fill,
     Boundary,
+    /// A polygon as one oriented rectangle: `a` is its centroid, `b` its
+    /// half sides in quarter tile units, and `c` its major axis scaled to
+    /// `i16::MAX`.
+    Blob,
     Line,
 }
 
+/// A line's segment from `a` to `b`, which `c` repeats.
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
-pub(crate) struct ShapeInstance {
+pub(crate) struct LineInstance {
     a: [i16; 2],
     b: [i16; 2],
     c: [i16; 2],
 }
 
-mln_engine::vertex_attributes!(ShapeInstance {
+mln_engine::vertex_attributes!(LineInstance {
     a => "start_pos": Short2,
     b => "end_pos": Short2,
     c => "third_pos": Short2,
 });
 
-impl ShapeInstance {
-    fn new([a, b, c]: [GeometryCoordinate; 3]) -> Self {
-        Self { a: [a.x, a.y], b: [b.x, b.y], c: [c.x, c.y] }
+/// A polygon's fill triangle, boundary edge or blob, and the polygon's
+/// size, by which the shader draws either its blob or its fill and
+/// boundary.
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct PolygonInstance {
+    a: [i16; 2],
+    b: [i16; 2],
+    c: [i16; 2],
+    /// X is the polygon's farthest vertex from its centroid, in tile units,
+    /// or `i16::MAX` for a polygon without a blob: the shader draws the
+    /// blob when that is within 1.5 sigma. There a rectangle draws exactly,
+    /// an L-shaped polygon within 1.2% of its density and a triangle within
+    /// 0.6%. Y is, for a blob, the polygon's area over the rectangle's, in
+    /// units of 1/16384.
+    size: [i16; 2],
+}
+
+mln_engine::vertex_attributes!(PolygonInstance {
+    a => "start_pos": Short2,
+    b => "end_pos": Short2,
+    c => "third_pos": Short2,
+    size => "size": Short2,
+});
+
+const NO_BLOB: [i16; 2] = [i16::MAX, 0];
+
+impl PolygonInstance {
+    fn new([a, b, c]: [GeometryCoordinate; 3], size: [i16; 2]) -> Self {
+        Self { a: [a.x, a.y], b: [b.x, b.y], c: [c.x, c.y], size }
     }
+}
+
+/// The blob of `polygon`'s rings, or `None` for a polygon too large or
+/// thin for one.
+fn blob(polygon: &GeometryCollection) -> Option<PolygonInstance> {
+    let origin = polygon.first()?.first()?;
+    let (ox, oy) = (f64::from(origin.x), f64::from(origin.y));
+    // Twice the signed area, and the first and second moments times 6 and 12.
+    let (mut area, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for ring in polygon.iter() {
+        for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (x0, y0) = (f64::from(p.x) - ox, f64::from(p.y) - oy);
+            let (x1, y1) = (f64::from(q.x) - ox, f64::from(q.y) - oy);
+            let cross = x0 * y1 - x1 * y0;
+            area += cross;
+            sx += (x0 + x1) * cross;
+            sy += (y0 + y1) * cross;
+            sxx += (x0 * x0 + x0 * x1 + x1 * x1) * cross;
+            syy += (y0 * y0 + y0 * y1 + y1 * y1) * cross;
+            sxy += (x0 * y1 + 2.0 * x0 * y0 + 2.0 * x1 * y1 + x1 * y0) * cross;
+        }
+    }
+    if area == 0.0 {
+        return None;
+    }
+    let (cx, cy) = (sx / (3.0 * area), sy / (3.0 * area));
+    let xx = sxx / (6.0 * area) - cx * cx;
+    let yy = syy / (6.0 * area) - cy * cy;
+    let xy = sxy / (12.0 * area) - cx * cy;
+    let mean = f64::midpoint(xx, yy);
+    let spread = (0.25 * (xx - yy) * (xx - yy) + xy * xy).sqrt();
+    // A rectangle 2a by 2b has variances a²/3 and b²/3 along its sides.
+    let (a, b) = ((3.0 * (mean + spread)).sqrt(), (3.0 * (mean - spread).max(0.0)).sqrt());
+    let mass = 0.5 * area.abs() / (4.0 * a * b);
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let reach = polygon
+        .iter()
+        .flatten()
+        .map(|p| (f64::from(p.x) - ox - cx).hypot(f64::from(p.y) - oy - cy))
+        .fold(0.0, f64::max)
+        .ceil();
+    let fits = |v: f64| v.is_finite() && v.abs() < f64::from(i16::MAX);
+    if !(fits(4.0 * a) && fits(4.0 * b) && fits(reach) && fits(16384.0 * mass)) {
+        return None;
+    }
+    Some(PolygonInstance {
+        a: [(cx + ox).round() as i16, (cy + oy).round() as i16],
+        b: [(4.0 * a).round() as i16, (4.0 * b).round() as i16],
+        c: [(angle.cos() * 32767.0).round() as i16, (angle.sin() * 32767.0).round() as i16],
+        size: [reach as i16, (16384.0 * mass).round() as i16],
+    })
 }
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct ShapeBucket {
     pub(crate) shape: Shape,
-    pub(crate) instances: GeometryVec<ShapeInstance>,
+    /// A line's instances; empty for a polygon's shapes.
+    pub(crate) lines: GeometryVec<LineInstance>,
+    /// A polygon's fills, boundary edges or blobs; empty for a line.
+    pub(crate) polygons: GeometryVec<PolygonInstance>,
     pub(crate) binders: LayerBinders<HeatmapBinders>,
     #[wire(skip)]
     pub(crate) positions: Vec<[i16; 2]>,
@@ -70,14 +162,31 @@ pub(crate) struct ShapeBucket {
 
 impl ShapeBucket {
     pub(crate) fn new(shape: Shape, binders: LayerBinders<HeatmapBinders>) -> Self {
-        Self { shape, binders, instances: GeometryVec::default(), positions: Vec::new() }
+        Self { shape, binders, lines: GeometryVec::default(), polygons: GeometryVec::default(), positions: Vec::new() }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.lines.len() + self.polygons.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub(crate) fn upload(&mut self, up: &mut Upload<'_>) {
-        if up.caps().is_some() && !self.instances.is_moved() {
-            self.positions = self.instances.data().iter().flat_map(|v| [v.a, v.b, v.c]).collect();
+        if matches!(self.shape, Shape::Line) {
+            if up.caps().is_some() && !self.lines.is_moved() {
+                self.positions = self.lines.data().iter().flat_map(|v| [v.a, v.b, v.c]).collect();
+            }
+            up.vec(&mut self.lines);
+        } else {
+            if up.caps().is_some() && !self.polygons.is_moved() {
+                let blob = matches!(self.shape, Shape::Blob);
+                self.positions =
+                    self.polygons.data().iter().flat_map(|v| if blob { [v.a; 3] } else { [v.a, v.b, v.c] }).collect();
+            }
+            up.vec(&mut self.polygons);
         }
-        up.vec(&mut self.instances);
         super::bucket::upload_paint(up, &mut self.binders);
     }
 
@@ -108,6 +217,7 @@ impl ShapeBucket {
     pub(crate) fn add_polygons(
         &mut self,
         edges: &mut Self,
+        blobs: &mut Self,
         geometry: &GeometryCollection,
         granularity: u32,
         clip: bool,
@@ -122,10 +232,10 @@ impl ShapeBucket {
                         .any(|p| !(0..=EXTENT as i16).contains(&p.x) || !(0..=EXTENT as i16).contains(&p.y))
                 {
                     for part in classify_rings(&clip_polygon_to_tile(&polygon)) {
-                        self.polygon(edges, part, granularity, terrain, t);
+                        self.polygon(edges, blobs, part, granularity, terrain, t);
                     }
                 } else {
-                    self.polygon(edges, polygon, granularity, terrain, t);
+                    self.polygon(edges, blobs, polygon, granularity, terrain, t);
                 }
             }
         });
@@ -139,20 +249,24 @@ impl ShapeBucket {
         if winding < 0.0 {
             points.swap(0, 1);
         }
-        self.instances.get_mut().push(ShapeInstance::new(points));
+        self.polygons.get_mut().push(PolygonInstance::new(points, NO_BLOB));
         let [a, b, c] = points;
-        edges.instances.get_mut().extend([[a, b, c], [b, c, a], [c, a, b]].map(ShapeInstance::new));
+        edges
+            .polygons
+            .get_mut()
+            .extend([[a, b, c], [b, c, a], [c, a, b]].map(|edge| PolygonInstance::new(edge, NO_BLOB)));
     }
 
     pub(super) fn segment(&mut self, [a, b]: [GeometryCoordinate; 2]) {
         if a != b {
-            self.instances.get_mut().push(ShapeInstance::new([a, b, b]));
+            self.lines.get_mut().push(LineInstance { a: [a.x, a.y], b: [b.x, b.y], c: [b.x, b.y] });
         }
     }
 
     fn polygon(
         &mut self,
         edges: &mut Self,
+        blobs: &mut Self,
         mut polygon: GeometryCollection,
         granularity: u32,
         terrain: bool,
@@ -175,16 +289,23 @@ impl ShapeBucket {
             }
             return;
         }
+        let size = match blob(&polygon) {
+            Some(instance) => {
+                blobs.polygons.get_mut().push(instance);
+                instance.size
+            }
+            None => NO_BLOB,
+        };
         let mut boundary = |a, b| {
             if a != b {
                 let (a, b) = if area > 0.0 { (a, b) } else { (b, a) };
-                edges.instances.get_mut().push(ShapeInstance::new([a, b, b]));
+                edges.polygons.get_mut().push(PolygonInstance::new([a, b, b], size));
             }
         };
         let mut fill = |points: &[GeometryCoordinate], triangles: &[[u32; 3]]| {
-            self.instances
+            self.polygons
                 .get_mut()
-                .extend(triangles.iter().map(|tri| ShapeInstance::new(tri.map(|i| points[i as usize]))));
+                .extend(triangles.iter().map(|tri| PolygonInstance::new(tri.map(|i| points[i as usize]), size)));
         };
         if granularity >= 2 {
             let mesh = subdivide_polygon_grid(&polygon, granularity, true, t);
@@ -237,13 +358,16 @@ const POLYGON_INDEXES: [u16;27] = [
 const LINE_COLUMNS: [i16; 6] = [-3, -2, -1, 1, 2, 3];
 const LINE_ROWS: [i16; 5] = [3, 4, 5, 6, 7];
 
+/// A blob's quad: X is ±1 along its major axis, Y − 9 is ±1 across it.
+const BLOB: [[i16; 2]; 4] = [[-1, 8], [1, 8], [1, 10], [-1, 10]];
+
 pub(crate) struct ShapeTemplate {
     pub(crate) vertices: VertexBuffer,
     pub(crate) indexes: IndexBuffer,
 }
 
 impl ShapeTemplate {
-    pub(crate) const VERTEX_COUNT: usize = POLYGON.len() + LINE_COLUMNS.len() * LINE_ROWS.len();
+    pub(crate) const VERTEX_COUNT: usize = POLYGON.len() + LINE_COLUMNS.len() * LINE_ROWS.len() + BLOB.len();
 
     pub(crate) fn new(res: &mut Resources<'_>) -> Self {
         let mut vertices: Vec<_> = POLYGON.map(|corner| Corner { corner }).into();
@@ -264,6 +388,9 @@ impl ShapeTemplate {
                 quad(x, y, 1, 1);
             }
         }
+        let blob = vertices.len() as u16;
+        vertices.extend(BLOB.map(|corner| Corner { corner }));
+        indexes.extend([0, 1, 2, 0, 2, 3].map(|i| blob + i));
         Self { vertices: res.vertices(&vertices), indexes: res.indexes(&indexes) }
     }
 
@@ -273,11 +400,15 @@ impl ShapeTemplate {
             index_count,
             base_vertex: 0,
             first_instance: 0,
-            instance_count: bucket.instances.len() as u32,
+            instance_count: bucket.len() as u32,
         };
         match bucket.shape {
             Shape::Fill => vec![range(0, 3)],
             Shape::Boundary => vec![range(3, 24)],
+            Shape::Blob => {
+                let cells = (LINE_COLUMNS.len() - 1) * (LINE_ROWS.len() - 1);
+                vec![range((POLYGON_INDEXES.len() + 6 + 6 * cells) as u32, 6)]
+            }
             Shape::Line => {
                 let first = POLYGON_INDEXES.len() as u32;
                 let cells = (LINE_COLUMNS.len() - 1) * (LINE_ROWS.len() - 1);
@@ -320,4 +451,39 @@ pub(crate) fn integral_table() -> PremultipliedImage {
         }
     }
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::blob;
+    use crate::layers::test_support::{collection, square};
+
+    #[rstest]
+    #[case::wide(square(100, 200, 300, 260), [200, 230], [400, 120], [32767, 0], 105)]
+    #[case::tall(square(0, 0, 20, 100), [10, 50], [200, 40], [0, 32767], 51)]
+    fn blob_of_a_rectangle_is_the_rectangle(
+        #[case] rectangle: mln_style::feature::GeometryCollection,
+        #[case] center: [i16; 2],
+        #[case] quarter_sides: [i16; 2],
+        #[case] axis: [i16; 2],
+        #[case] reach: i16,
+    ) {
+        let instance = blob(&rectangle).expect("a blob");
+        assert_eq!(instance.a, center);
+        assert_eq!(instance.b, quarter_sides);
+        assert_eq!(instance.c, axis);
+        assert_eq!(instance.size, [reach, 16384]);
+    }
+
+    #[test]
+    fn polygon_without_area_has_no_blob() {
+        assert!(blob(&collection(&[&[(0, 0), (10, 10), (20, 20)]])).is_none());
+    }
+
+    #[test]
+    fn polygon_too_large_for_its_blob_has_none() {
+        assert!(blob(&square(-10000, -10000, 10000, 10000)).is_none());
+    }
 }

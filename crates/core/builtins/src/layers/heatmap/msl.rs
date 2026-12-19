@@ -219,8 +219,39 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
     float4 position;
     float kind = abs(corner.y);
     float4 edge = float4(0.0, 0.0, 0.0, density);
+#ifdef POLYGON
+    // A polygon within 1.5 sigma of its centroid draws as its blob, an
+    // oriented rectangle of the same area and second moments, instead of
+    // its fill and boundary. Every instance of a tile's polygon decides
+    // alike, by the tile's scale. A polygon without a blob has size
+    // 32767.
+    float2 size = float2(v.size);
+    bool compact = size.x < 32767.0 && size.x <= 0.5 * max(radius, 1.0) * drawable.extrude_scale;
+    bool isBlob = corner.y >= 8.0;
+    if (compact != isBlob) {
+        return {float4(2.0, 2.0, 2.0, 1.0), edge, kind};
+    }
+#else
+    float2 size = float2(0.0, 0.0);
+    bool isBlob = false;
+#endif
     float2 shift = float2(0.0, 0.0);
-    if (corner.y != 0.0) {
+    if (isBlob) {
+        pos = startPos;
+        float scale = drawable.extrude_scale;
+#ifdef PROJECTION_GLOBE
+        float radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(startPos.y, projection);
+        scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
+#endif
+        float2 halfSides = endPos * (0.75 / (max(radius, 1.0) * scale));
+        float2 axis = float2(v.third_pos) / 32767.0;
+        float blobDensity = density * size.y / 16384.0;
+        float2 offset = sign(float2(corner.x, corner.y - 9.0)) * (halfSides + stripReach(blobDensity * 0.3989422804014327, true));
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        edge = float4(offset.x + halfSides.x, offset.x - halfSides.x, offset.y + halfSides.y, offset.y - halfSides.y);
+        // No other shape's kind reaches 8, so the blob's density rides on it.
+        kind = 8.0 + blobDensity;
+    } else if (corner.y != 0.0) {
         float2 delta = endPos - startPos;
         float side = sign(corner.y);
 #ifdef TERRAIN
@@ -311,7 +342,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float4 edge = in.edge;
     float density = edge.w;
     float3 dx = dfdx(edge.xyz);
-    if (in.kind > 2.5) {
+    if (in.kind > 7.5) {
+        density = (in.kind - 8.0) * (normalIntegral(edge.x, integral, integral_sampler) - normalIntegral(edge.y, integral, integral_sampler))
+            * (normalIntegral(edge.z, integral, integral_sampler) - normalIntegral(edge.w, integral, integral_sampler));
+    } else if (in.kind > 2.5) {
         float along = normalIntegral(edge.x, integral, integral_sampler) + normalIntegral(edge.y, integral, integral_sampler);
         density *= along * exp(-0.5 * edge.z * edge.z);
     } else if (in.kind > 0.5) {

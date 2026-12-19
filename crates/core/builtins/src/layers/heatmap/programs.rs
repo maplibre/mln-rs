@@ -4,7 +4,7 @@ use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float3, Short2};
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
 };
 use mln_gfx::shaders::source::Sources;
 
@@ -92,6 +92,12 @@ pub static HEATMAP_TEXTURE: Program = Program {
         .glsl_es(&glsl::HEATMAP_TEXTURE_ES),
 };
 
+/// Draws a polygon's shapes, whose instances are
+/// [`PolygonInstance`](super::shape::PolygonInstance)s with the polygon's
+/// size, rather than a line's.
+pub(crate) const POLYGON: Define = HEATMAP_SHAPE.define(POLYGON_DEFINE);
+const POLYGON_DEFINE: &str = "POLYGON";
+
 pub static HEATMAP_SHAPE: Program = Program {
     name: "HeatmapShapeShader",
     attributes: &[Attribute::new("corner", Short2)],
@@ -99,11 +105,13 @@ pub static HEATMAP_SHAPE: Program = Program {
         Attribute::new("start_pos", Short2),
         Attribute::new("end_pos", Short2),
         Attribute::new("third_pos", Short2),
+        Attribute::new("size", Short2).only_in(Variants::Defined(POLYGON_DEFINE)),
         Attribute::new("weight", Float2),
         Attribute::new("radius", Float2),
         Attribute::new("ground_height", Float3).only_in(Variants::Standing),
     ],
     textures: &[ProgramTexture::new("integral", Stages::Fragment)],
+    defines: &[POLYGON_DEFINE],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_SHAPE)
         .msl(&msl::HEATMAP_SHAPE)

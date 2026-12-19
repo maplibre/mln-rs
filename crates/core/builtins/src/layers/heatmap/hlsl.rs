@@ -199,8 +199,40 @@ Varyings main(VertexInput input) {
     float density = weight * props.intensity;
     output.kind = abs(corner.y);
     output.edge = float4(0.0, 0.0, 0.0, density);
+#ifdef POLYGON
+    // A polygon within 1.5 sigma of its centroid draws as its blob, an
+    // oriented rectangle of the same area and second moments, instead of
+    // its fill and boundary. Every instance of a tile's polygon decides
+    // alike, by the tile's scale. A polygon without a blob has size
+    // 32767.
+    float2 size = float2(input.a_size);
+    bool compact = size.x < 32767.0 && size.x <= 0.5 * max(radius, 1.0) * drawableVector[ubo_index].extrude_scale;
+    bool isBlob = corner.y >= 8.0;
+    if (compact != isBlob) {
+        output.position = float4(2.0, 2.0, 2.0, 1.0);
+        return output;
+    }
+#else
+    float2 size = float2(0.0, 0.0);
+    bool isBlob = false;
+#endif
     float2 shift = float2(0.0, 0.0);
-    if (corner.y != 0.0) {
+    if (isBlob) {
+        pos = startPos;
+        float scale = drawableVector[ubo_index].extrude_scale;
+#ifdef PROJECTION_GLOBE
+        float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(startPos.y);
+        scale = lerp(scale, drawableVector[ubo_index].globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
+#endif
+        float2 halfSides = endPos * (0.75 / (max(radius, 1.0) * scale));
+        float2 axis = float2(input.a_third_pos) / 32767.0;
+        float blobDensity = density * size.y / 16384.0;
+        float2 offset = sign(float2(corner.x, corner.y - 9.0)) * (halfSides + stripReach(blobDensity * 0.3989422804014327, true));
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        output.edge = float4(offset.x + halfSides.x, offset.x - halfSides.x, offset.y + halfSides.y, offset.y - halfSides.y);
+        // No other shape's kind reaches 8, so the blob's density rides on it.
+        output.kind = 8.0 + blobDensity;
+    } else if (corner.y != 0.0) {
         float2 delta = endPos - startPos;
         float side = sign(corner.y);
 #ifdef TERRAIN
@@ -292,7 +324,9 @@ float4 main(Varyings input) : SV_Target {
     float4 edge = input.edge;
     float density = edge.w;
     float3 dx = ddx(edge.xyz);
-    if (input.kind > 2.5) {
+    if (input.kind > 7.5) {
+        density = (input.kind - 8.0) * (normalIntegral(edge.x) - normalIntegral(edge.y)) * (normalIntegral(edge.z) - normalIntegral(edge.w));
+    } else if (input.kind > 2.5) {
         float along = normalIntegral(edge.x) + normalIntegral(edge.y);
         density *= along * exp(-0.5 * edge.z * edge.z);
     } else if (input.kind > 0.5) {
