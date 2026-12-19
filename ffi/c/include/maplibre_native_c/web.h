@@ -31,9 +31,10 @@
  *   faces.
  *
  * In Firefox, a Web Worker draws each system font family in a fallback font
- * until the main thread has used it; Worker hosts that rely on local system
- * fonts should warm those families on a main-thread canvas (e.g.,
- * `measureText`) before the map draws.
+ * until the main thread has used it
+ * (https://bugzilla.mozilla.org/show_bug.cgi?id=1759688); Worker hosts that
+ * rely on local system fonts should warm those families on a main-thread
+ * canvas (e.g., `measureText`) before the map draws.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_WEB_H

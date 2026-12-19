@@ -200,8 +200,9 @@ toMap({ type: "preload", style: initialStyle, ratio, zoom: initialCamera[2] });
 
 // Firefox lazily populates each system font family on the main thread; a
 // Worker drawing a family first gets a fallback until that main-thread task
-// runs (Mozilla bug 1759688). Measure CSS generic families on the main thread
-// before the map worker draws so cached local glyphs use the right font.
+// runs (https://bugzilla.mozilla.org/show_bug.cgi?id=1759688). Measure CSS
+// generic families on the main thread before the map worker draws so cached
+// local glyphs use the right font.
 const GENERIC_FONT_FAMILIES = [
   "serif",
   "sans-serif",
