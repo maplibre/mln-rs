@@ -566,7 +566,8 @@ impl View {
                     let projection = self.projection;
                     log_edit_failure(projection.apply(self.map_mut()));
                 }
-                LabEffect::SetGlobeTrackball(_) => {}
+                // The window has no other state that mirrors these.
+                LabEffect::SetGlobeTrackball(_) | LabEffect::StyleEdited { .. } => {}
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
                     let mut options = self.gestures.options().clone();

@@ -152,7 +152,8 @@ export type WebLabHostEffect =
   | { type: "loadStyleImage"; probe: string; id: string; file: string }
   | { type: "loadCatalogStyle"; key: string }
   | { type: "restoreCatalogStyle" }
-  | { type: "probeStyleDark"; dark: boolean }
+  | { type: "probeStyle"; json: string; dark: boolean }
+  | { type: "probeStyleEdited"; json: string }
   | { type: "projection"; projection: ProjectionType | null }
   | { type: "freeBearing"; on: boolean };
 
