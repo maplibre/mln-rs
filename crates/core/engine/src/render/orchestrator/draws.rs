@@ -337,12 +337,20 @@ impl RenderOrchestrator {
     }
 
     /// Readies the buckets of the frame's sources for the frame's draws.
-    pub(crate) fn upload_sources(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+    pub(crate) fn upload_sources(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> bool {
+        let mut ready = true;
+        let mut terrain_dirty = false;
         for source in self.render_sources.values_mut() {
             if source.is_enabled() {
-                source.upload(gpu, &mut self.tile_store, context);
+                let status = source.upload(gpu, &mut self.tile_store, context);
+                ready &= status.ready;
+                terrain_dirty |= status.changed;
             }
         }
+        if terrain_dirty {
+            self.terrain.redraw_drapes();
+        }
+        ready
     }
 
     /// Compares this frame's draw-wide inputs against the previous frame and
