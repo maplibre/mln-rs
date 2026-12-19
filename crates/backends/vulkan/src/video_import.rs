@@ -1,0 +1,429 @@
+// Video frames in dmabufs as sampled images: each plane becomes a Vulkan image
+// laid out by its DRM format modifier, acquired from `VK_QUEUE_FAMILY_FOREIGN_EXT`
+// in `GENERAL` layout after waiting on one sync file per distinct backing dmabuf.
+
+use std::os::fd::{AsRawFd as _, IntoRawFd as _, OwnedFd, RawFd};
+
+use ash::vk;
+use mln_gfx::Size;
+use mln_gfx::gpu::{GpuError, TextureFormat};
+use mln_gfx::video::{DmaBufPlane, PlaneLayout};
+
+use crate::device::Device;
+
+const fn fourcc(code: [u8; 4]) -> u32 {
+    u32::from_le_bytes(code)
+}
+
+const DRM_FORMAT_NV12: u32 = fourcc(*b"NV12");
+const DRM_FORMAT_ARGB8888: u32 = fourcc(*b"AR24");
+const DRM_FORMAT_XRGB8888: u32 = fourcc(*b"XR24");
+const DRM_FORMAT_ABGR8888: u32 = fourcc(*b"AB24");
+const DRM_FORMAT_XBGR8888: u32 = fourcc(*b"XB24");
+const DRM_FORMAT_MOD_LINEAR: u64 = 0;
+/// `DRM_FORMAT_MOD_INVALID`: implicit driver layout, which Vulkan can't import.
+const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
+#[derive(Clone, Copy)]
+struct PlaneFormat {
+    format: TextureFormat,
+    vk_format: vk::Format,
+    divisor: u32,
+    opaque_alpha: bool,
+}
+
+impl PlaneFormat {
+    fn components(self) -> vk::ComponentMapping {
+        let a = if self.opaque_alpha { vk::ComponentSwizzle::ONE } else { vk::ComponentSwizzle::IDENTITY };
+        vk::ComponentMapping { a, ..vk::ComponentMapping::default() }
+    }
+}
+
+const fn pf(format: TextureFormat, vk_format: vk::Format, divisor: u32, opaque_alpha: bool) -> PlaneFormat {
+    PlaneFormat { format, vk_format, divisor, opaque_alpha }
+}
+
+fn plane_formats(fourcc: u32) -> Option<(PlaneLayout, &'static [PlaneFormat])> {
+    const NV12: [PlaneFormat; 2] = [
+        pf(TextureFormat::R8Unorm, vk::Format::R8_UNORM, 1, false),
+        pf(TextureFormat::Rg8Unorm, vk::Format::R8G8_UNORM, 2, false),
+    ];
+    // DRM formats name channels from the MSB: ARGB8888 has blue first (BGRA).
+    const AR24: [PlaneFormat; 1] = [pf(TextureFormat::Bgra8Unorm, vk::Format::B8G8R8A8_UNORM, 1, false)];
+    const XR24: [PlaneFormat; 1] = [pf(TextureFormat::Bgra8Unorm, vk::Format::B8G8R8A8_UNORM, 1, true)];
+    const AB24: [PlaneFormat; 1] = [pf(TextureFormat::Rgba8Unorm, vk::Format::R8G8B8A8_UNORM, 1, false)];
+    const XB24: [PlaneFormat; 1] = [pf(TextureFormat::Rgba8Unorm, vk::Format::R8G8B8A8_UNORM, 1, true)];
+    Some(match fourcc {
+        DRM_FORMAT_NV12 => (PlaneLayout::Nv12, &NV12),
+        DRM_FORMAT_ARGB8888 => (PlaneLayout::Rgba, &AR24),
+        DRM_FORMAT_XRGB8888 => (PlaneLayout::Rgba, &XR24),
+        DRM_FORMAT_ABGR8888 => (PlaneLayout::Rgba, &AB24),
+        DRM_FORMAT_XBGR8888 => (PlaneLayout::Rgba, &XB24),
+        _ => return None,
+    })
+}
+
+/// One imported dmabuf plane, destroyed once the GPU no longer reads it.
+pub(crate) struct Plane {
+    pub(crate) image: vk::Image,
+    pub(crate) memory: vk::DeviceMemory,
+    pub(crate) view: vk::ImageView,
+    pub(crate) format: TextureFormat,
+    pub(crate) vk_format: vk::Format,
+    pub(crate) size: Size,
+}
+
+impl Plane {
+    /// Destroys the plane's non-null Vulkan objects.
+    ///
+    /// # Safety
+    /// No work that uses them is pending.
+    pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
+        // SAFETY: the caller's contract; null handles are skipped.
+        unsafe {
+            if self.view != vk::ImageView::null() {
+                device.destroy_image_view(self.view, None);
+            }
+            if self.image != vk::Image::null() {
+                device.destroy_image(self.image, None);
+            }
+            if self.memory != vk::DeviceMemory::null() {
+                device.free_memory(self.memory, None);
+            }
+        }
+    }
+}
+
+/// Imports `planes` of a dmabuf frame (`fourcc`, `modifier`, `size`) along with
+/// one temporary sync-file wait semaphore per distinct backing dmabuf.
+pub(crate) fn import(
+    device: &Device,
+    fourcc: u32,
+    modifier: u64,
+    size: Size,
+    planes: &[DmaBufPlane],
+) -> Result<(PlaneLayout, Vec<Plane>, Vec<vk::Semaphore>), GpuError> {
+    let features = device.features();
+    let (Some(memory_fd), Some(semaphore_fd)) = (
+        device
+            .shared
+            .memory_fd()
+            .filter(|_| features.dma_buf && features.foreign_queue_family && features.import_sync_fd),
+        device.shared.semaphore_fd(),
+    ) else {
+        return Err(GpuError::Unsupported("dmabufs on this Vulkan device".to_owned()));
+    };
+    if modifier == DRM_FORMAT_MOD_INVALID {
+        return Err(GpuError::Unsupported("dmabufs of an implicit layout on Vulkan".to_owned()));
+    }
+    if size.width == 0 || size.height == 0 {
+        return Err(GpuError::Invalid("an empty dmabuf video frame".to_owned()));
+    }
+    let (layout, formats) =
+        plane_formats(fourcc).ok_or_else(|| GpuError::Unsupported(format!("dmabufs of the fourcc {fourcc:#x}")))?;
+    if planes.len() != formats.len() {
+        return Err(GpuError::Invalid(format!(
+            "a dmabuf of {} planes for {fourcc:#x} (expected {})",
+            planes.len(),
+            formats.len()
+        )));
+    }
+    let (distinct_fds, shared) = distinct_plane_fds(planes)?;
+    if formats.len() > 1 && modifier != DRM_FORMAT_MOD_LINEAR && shared {
+        return Err(GpuError::Unsupported(format!("shared-buffer tiled dmabuf with the modifier {modifier:#x}")));
+    }
+
+    let vk_device = device.shared.device();
+    let mut imported = Vec::with_capacity(formats.len());
+    let result = (|| -> Result<Vec<vk::Semaphore>, GpuError> {
+        for (plane, &fmt) in planes.iter().zip(formats) {
+            let plane_size = Size::new(size.width.div_ceil(fmt.divisor), size.height.div_ceil(fmt.divisor));
+            imported.push(import_plane(device, memory_fd, plane, fmt, modifier, plane_size)?);
+        }
+        import_sync_semaphores(vk_device, semaphore_fd, &distinct_fds)
+    })();
+    match result {
+        Ok(semaphores) => Ok((layout, imported, semaphores)),
+        Err(error) => {
+            for plane in &imported {
+                // SAFETY: no submission references these planes.
+                unsafe { plane.destroy(vk_device) };
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Deduplicates `planes` by `(st_dev, st_ino)`, returning distinct backing fds
+/// and whether any two planes share a backing dmabuf.
+fn distinct_plane_fds(planes: &[DmaBufPlane]) -> Result<(Vec<RawFd>, bool), GpuError> {
+    let mut seen = Vec::with_capacity(planes.len());
+    let mut fds = Vec::with_capacity(planes.len());
+    let mut shared = false;
+    for plane in planes {
+        let fd = plane.fd.as_raw_fd();
+        // SAFETY: `libc::stat` is a plain C struct initialized by `fstat`.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `fd` is an open descriptor and `stat` is writable.
+        if unsafe { libc::fstat(fd, &raw mut stat) } != 0 {
+            return Err(GpuError::Unsupported("identifying a dmabuf plane".to_owned()));
+        }
+        let id = (stat.st_dev, stat.st_ino);
+        if seen.contains(&id) {
+            shared = true;
+        } else {
+            seen.push(id);
+            fds.push(fd);
+        }
+    }
+    Ok((fds, shared))
+}
+
+/// Imports one temporary `SYNC_FD` wait semaphore per distinct backing dmabuf.
+fn import_sync_semaphores(
+    vk_device: &ash::Device,
+    semaphore_fd: &ash::khr::external_semaphore_fd::Device,
+    distinct_fds: &[RawFd],
+) -> Result<Vec<vk::Semaphore>, GpuError> {
+    let mut semaphores = Vec::with_capacity(distinct_fds.len());
+    let result =
+        (|| -> Result<(), GpuError> {
+            for &dmabuf_fd in distinct_fds {
+                let sync_file = export_sync_file(dmabuf_fd)?;
+                // SAFETY: the create info is valid for the device.
+                let semaphore = unsafe { vk_device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                    .map_err(|error| match error {
+                        vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
+                            GpuError::OutOfMemory(format!("the video frame's semaphore: {error}"))
+                        }
+                        _ => GpuError::Invalid(format!("the video frame's semaphore: {error}")),
+                    })?;
+                semaphores.push(semaphore);
+                let import = vk::ImportSemaphoreFdInfoKHR::default()
+                    .semaphore(semaphore)
+                    .flags(vk::SemaphoreImportFlags::TEMPORARY)
+                    .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+                    .fd(sync_file.as_raw_fd());
+                // SAFETY: new unsignaled semaphore; import takes `sync_file` on success.
+                unsafe { semaphore_fd.import_semaphore_fd(&import) }
+                    .map_err(|error| GpuError::Unsupported(format!("importing a dmabuf sync file: {error}")))?;
+                let _ = sync_file.into_raw_fd();
+            }
+            Ok(())
+        })();
+    match result {
+        Ok(()) => Ok(semaphores),
+        Err(error) => {
+            for semaphore in semaphores {
+                // SAFETY: none of these semaphores were submitted.
+                unsafe { vk_device.destroy_semaphore(semaphore, None) };
+            }
+            Err(error)
+        }
+    }
+}
+
+fn drm_format_modifier_properties(
+    device: &Device,
+    format: vk::Format,
+    modifier: u64,
+) -> Option<vk::DrmFormatModifierPropertiesEXT> {
+    let (instance, physical) = (device.shared.instance(), device.shared.physical_device());
+    let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
+    let mut properties = vk::FormatProperties2::default().push_next(&mut list);
+    // SAFETY: plain Vulkan 1.1 format query.
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
+    let count = list.drm_format_modifier_count as usize;
+    if count == 0 {
+        return None;
+    }
+    let mut modifiers = vec![vk::DrmFormatModifierPropertiesEXT::default(); count];
+    let mut list = vk::DrmFormatModifierPropertiesListEXT::default().drm_format_modifier_properties(&mut modifiers);
+    let mut properties = vk::FormatProperties2::default().push_next(&mut list);
+    // SAFETY: as above, into an array of the reported count.
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
+    let written = list.drm_format_modifier_count as usize;
+    modifiers.truncate(written);
+    modifiers.into_iter().find(|entry| entry.drm_format_modifier == modifier)
+}
+
+fn import_plane(
+    device: &Device,
+    memory_fd: &ash::khr::external_memory_fd::Device,
+    dmabuf: &DmaBufPlane,
+    fmt: PlaneFormat,
+    modifier: u64,
+    size: Size,
+) -> Result<Plane, GpuError> {
+    let format = fmt.vk_format;
+    let (instance, physical, vk_device) =
+        (device.shared.instance(), device.shared.physical_device(), device.shared.device());
+    let mut out = Plane {
+        image: vk::Image::null(),
+        memory: vk::DeviceMemory::null(),
+        view: vk::ImageView::null(),
+        format: fmt.format,
+        vk_format: format,
+        size,
+    };
+    let result = (|| -> Result<(), GpuError> {
+        let unsupported = |what: &str| {
+            GpuError::Unsupported(format!("a {format:?} dmabuf plane with the modifier {modifier:#x}: {what}"))
+        };
+        let modifier_props = drm_format_modifier_properties(device, format, modifier)
+            .ok_or_else(|| unsupported("the device doesn't support this modifier"))?;
+        if modifier_props.drm_format_modifier_plane_count != 1 {
+            return Err(unsupported("the modifier requires multiple memory planes"));
+        }
+        let required = vk::FormatFeatureFlags::SAMPLED_IMAGE | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
+        if !modifier_props.drm_format_modifier_tiling_features.contains(required) {
+            return Err(unsupported("the device doesn't linearly sample it"));
+        }
+        let usage = vk::ImageUsageFlags::SAMPLED;
+        let handle = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+        let mut modifier_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+            .drm_format_modifier(modifier)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        let mut external_info = vk::PhysicalDeviceExternalImageFormatInfo::default().handle_type(handle);
+        let format_info = vk::PhysicalDeviceImageFormatInfo2::default()
+            .format(format)
+            .ty(vk::ImageType::TYPE_2D)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .usage(usage)
+            .push_next(&mut external_info)
+            .push_next(&mut modifier_info);
+        let mut external = vk::ExternalImageFormatProperties::default();
+        let mut properties = vk::ImageFormatProperties2::default().push_next(&mut external);
+        // SAFETY: plain query with valid Vulkan structs.
+        unsafe { instance.get_physical_device_image_format_properties2(physical, &format_info, &mut properties) }
+            .map_err(|_| unsupported("the device doesn't sample it"))?;
+        if !external
+            .external_memory_properties
+            .external_memory_features
+            .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+        {
+            return Err(unsupported("the device doesn't import it"));
+        }
+
+        let layouts = [vk::SubresourceLayout {
+            offset: u64::from(dmabuf.offset),
+            row_pitch: u64::from(dmabuf.stride),
+            ..Default::default()
+        }];
+        let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+            .drm_format_modifier(modifier)
+            .plane_layouts(&layouts);
+        let mut external_create = vk::ExternalMemoryImageCreateInfo::default().handle_types(handle);
+        let image_info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(vk::Extent3D { width: size.width, height: size.height, depth: 1 })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .push_next(&mut external_create)
+            .push_next(&mut explicit);
+        // SAFETY: valid create info for a supported format and modifier.
+        out.image = unsafe { vk_device.create_image(&image_info, None) }.map_err(|e| unsupported(&e.to_string()))?;
+
+        let failed = |what: &str| GpuError::Unsupported(format!("importing a dmabuf plane's memory: {what}"));
+        let fd = dmabuf.fd.try_clone().map_err(|e| failed(&e.to_string()))?;
+        let mut fd_properties = vk::MemoryFdPropertiesKHR::default();
+        // SAFETY: `fd` is an open dmabuf.
+        unsafe { memory_fd.get_memory_fd_properties(handle, fd.as_raw_fd(), &mut fd_properties) }
+            .map_err(|e| failed(&e.to_string()))?;
+        // SAFETY: `out.image` belongs to `vk_device`.
+        let requirements = unsafe { vk_device.get_image_memory_requirements(out.image) };
+        let types = requirements.memory_type_bits & fd_properties.memory_type_bits;
+        let type_index = (0..32).find(|i| types & (1 << i) != 0).ok_or_else(|| failed("no memory type"))?;
+        let mut import = vk::ImportMemoryFdInfoKHR::default().handle_type(handle).fd(fd.as_raw_fd());
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(out.image);
+        let allocate = vk::MemoryAllocateInfo::default()
+            .allocation_size(requirements.size)
+            .memory_type_index(type_index)
+            .push_next(&mut import)
+            .push_next(&mut dedicated);
+        // SAFETY: imports `fd` for `out.image` alone; Vulkan takes `fd` on success.
+        out.memory = unsafe { vk_device.allocate_memory(&allocate, None) }.map_err(|e| failed(&e.to_string()))?;
+        let _ = fd.into_raw_fd();
+        // SAFETY: `out.memory` was imported for `out.image`.
+        unsafe { vk_device.bind_image_memory(out.image, out.memory, 0) }.map_err(|e| failed(&e.to_string()))?;
+
+        let view_info = vk::ImageViewCreateInfo::default()
+            .image(out.image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(format)
+            .components(fmt.components())
+            .subresource_range(
+                vk::ImageSubresourceRange::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .level_count(1)
+                    .layer_count(1),
+            );
+        // SAFETY: `out.image` is bound to `out.memory`.
+        out.view = unsafe { vk_device.create_image_view(&view_info, None) }.map_err(|e| failed(&e.to_string()))?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        // SAFETY: nothing references this partially constructed plane.
+        unsafe { out.destroy(vk_device) };
+        return Err(error);
+    }
+    Ok(out)
+}
+
+/// Exports the writer fences of a dmabuf fd as a sync file (Linux 6.0+).
+#[cfg(target_os = "linux")]
+fn export_sync_file(dmabuf_fd: RawFd) -> Result<OwnedFd, GpuError> {
+    use std::os::fd::FromRawFd as _;
+
+    #[repr(C)]
+    struct ExportSyncFile {
+        flags: u32,
+        fd: i32,
+    }
+    // _IOWR('b', 2, struct dma_buf_export_sync_file), DMA_BUF_SYNC_READ = 1.
+    const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: libc::c_ulong = 0xc008_6202;
+    let mut export = ExportSyncFile { flags: 1, fd: -1 };
+    // SAFETY: ioctl reads and writes `dma_buf_export_sync_file`.
+    #[cfg_attr(
+        target_env = "gnu",
+        expect(trivial_numeric_casts, reason = "glibc ioctl takes c_ulong, other libcs take c_int")
+    )]
+    #[expect(clippy::as_underscore, reason = "ioctl takes c_ulong on glibc and c_int elsewhere")]
+    let result = unsafe { libc::ioctl(dmabuf_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _, &mut export) };
+    if result == 0 && export.fd >= 0 {
+        // SAFETY: the ioctl returned a new owned sync-file descriptor.
+        Ok(unsafe { OwnedFd::from_raw_fd(export.fd) })
+    } else {
+        Err(GpuError::Unsupported(format!("exporting a dmabuf sync file: {}", std::io::Error::last_os_error())))
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn export_sync_file(_dmabuf_fd: RawFd) -> Result<OwnedFd, GpuError> {
+    Err(GpuError::Unsupported("exporting dmabuf sync files on this platform".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xrgb_and_xbgr_swizzle_unused_alpha_to_one() {
+        for fourcc in [DRM_FORMAT_XRGB8888, DRM_FORMAT_XBGR8888] {
+            let (layout, planes) = plane_formats(fourcc).expect("supported opaque fourcc");
+            assert_eq!(layout, PlaneLayout::Rgba);
+            assert_eq!(planes.len(), 1);
+            assert_eq!(planes[0].components().a, vk::ComponentSwizzle::ONE);
+        }
+        for fourcc in [DRM_FORMAT_ARGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_NV12] {
+            let (_, planes) = plane_formats(fourcc).expect("supported fourcc");
+            assert!(planes.iter().all(|plane| plane.components().a == vk::ComponentSwizzle::IDENTITY));
+        }
+    }
+}

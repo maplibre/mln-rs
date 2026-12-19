@@ -1,6 +1,8 @@
 //! Video frames: color spaces, plane layouts, and imported GPU planes for
 //! [`Gpu::import_sampled_planes`](crate::gpu::Gpu::import_sampled_planes).
 
+#[cfg(unix)]
+use crate::Size;
 use crate::gpu::{GpuImageSource, TextureId};
 
 /// The matrix that turns a YUV frame's samples into RGB.
@@ -146,9 +148,29 @@ pub enum GpuFrame {
     /// `D3D12_RESOURCE_STATE_COMMON`.
     #[cfg(windows)]
     DxgiSharedHandle { handle: std::os::windows::io::OwnedHandle, layout: PlaneLayout, color: YuvColor },
+    /// A Linux dmabuf of `fourcc` (a `DRM_FORMAT_*`) with `modifier`
+    /// (`DRM_FORMAT_MOD_INVALID` for a layout only the driver knows), of
+    /// `size` pixels, its planes in order. The descriptors stay open, and
+    /// the producer doesn't write the memory again, while the frame lives.
+    #[cfg(unix)]
+    DmaBuf { fourcc: u32, modifier: u64, size: Size, planes: Vec<DmaBufPlane>, color: YuvColor },
 }
 
 impl GpuImageSource for GpuFrame {}
+
+/// One plane of an imported [`GpuFrame::DmaBuf`].
+///
+/// Unlike [`crate::export::DmaBufPlane`], which shares an exported ring slot's
+/// descriptor across clones through [`crate::frame::SharedFd`], an imported
+/// video frame owns its plane descriptors directly (`OwnedFd`) for the
+/// lifetime of the enclosing [`GpuImage`](crate::gpu::GpuImage).
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct DmaBufPlane {
+    pub fd: std::os::fd::OwnedFd,
+    pub offset: u32,
+    pub stride: u32,
+}
 
 impl GpuFrame {
     /// The kind of frame, for messages.
@@ -159,6 +181,8 @@ impl GpuFrame {
             GpuFrame::CvPixelBuffer { .. } => "CVPixelBuffer",
             #[cfg(windows)]
             GpuFrame::DxgiSharedHandle { .. } => "DXGI shared handle",
+            #[cfg(unix)]
+            GpuFrame::DmaBuf { .. } => "dmabuf",
         }
     }
 }
