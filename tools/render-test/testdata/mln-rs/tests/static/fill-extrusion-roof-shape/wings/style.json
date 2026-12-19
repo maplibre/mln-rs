@@ -4,7 +4,7 @@
     "test": {
       "width": 512,
       "height": 320,
-      "description": "Gabled and gambrel roofs over polygons with wings, from the north-west. Without a direction each wing has its own ridge, which runs out to a gable in the wall at the wing's end: gabled over a T, gambrel over an L and gabled over a U; then gabled over a quadrangle whose long sides aren't parallel, and over an L with a vertex along each of its gables, which is the roof of the L without them. The last L's roof has a direction, north, and is laid out over its frame."
+      "description": "Gabled and gambrel roofs over polygons with wings, from the north-west. Without a direction each wing has its own ridge, which runs out to a gable in the wall at the wing's end: gabled over a T, gambrel over an L and gabled over a U. Then gabled over a rectangle with a notch in a wall, which fills its frame and keeps the frame's roof, one ridge from gable to gable; over an L with a vertex along each of its gables, which is the roof of the L without them; and over an L with a direction, north, which is laid out over its frame."
     }
   },
   "sources": {
@@ -163,23 +163,39 @@
                 [
                   [
                     -0.00053,
-                    -0.00021
+                    -0.00022
+                  ],
+                  [
+                    -0.00044,
+                    -0.00022
+                  ],
+                  [
+                    -0.00044,
+                    -0.0002
+                  ],
+                  [
+                    -0.0004,
+                    -0.0002
+                  ],
+                  [
+                    -0.0004,
+                    -0.00022
                   ],
                   [
                     -0.00031,
-                    -0.00025
+                    -0.00022
                   ],
                   [
                     -0.00031,
-                    -7e-05
+                    -0.0001
                   ],
                   [
                     -0.00053,
-                    -0.00011
+                    -0.0001
                   ],
                   [
                     -0.00053,
-                    -0.00021
+                    -0.00022
                   ]
                 ]
               ]

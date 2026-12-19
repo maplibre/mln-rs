@@ -168,16 +168,16 @@ fn a_rectangle_with_a_vertex_along_a_wall_has_the_roof_of_the_rectangle() {
 
 #[test]
 fn a_vertex_that_whole_tile_units_put_beside_a_wall_is_along_it() {
-    // A rectangle that isn't square to the tile, with a vertex 0.6 of a
-    // unit off one of its short walls, a quarter of the way along.
-    let roof =
-        roof(&[ring(&[(100, 40), (260, 160), (245, 181), (200, 240), (40, 120)])], Gabled, None).expect("a roof");
+    // An L that isn't square to the tile, with a vertex 0.6 of a unit off
+    // the wall at the end of a wing, a quarter of the way along.
+    let turned = ring(&[(200, 100), (360, 220), (348, 237), (312, 284), (216, 212), (144, 308), (80, 260)]);
+    let roof = roof(&[turned], Gabled, None).expect("a roof");
     assert_closed(&roof, "gabled");
     let walls = outline(&roof).remove(0);
     let rise = |x: i16, y: i16| walls.iter().find(|&&(at, _)| at == Point::new(x, y)).map(|&(_, rise)| rise);
-    // The wall is a gable all the same, as the other short wall is.
-    assert_eq!((rise(230, 200), rise(70, 80)), (Some(1.0), Some(1.0)));
-    assert!((rise(245, 181).expect("the vertex") - 0.5).abs() < 0.02, "{:?}", rise(245, 181));
+    // The wall is a gable all the same, as the other wing's is.
+    assert_eq!((rise(336, 252), rise(112, 284)), (Some(1.0), Some(1.0)));
+    assert!((rise(348, 237).expect("the vertex") - 0.52).abs() < 0.02, "{:?}", rise(348, 237));
 }
 
 #[test]

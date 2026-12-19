@@ -6,10 +6,11 @@
 //! that slopes down to the eaves on every side stands on walls of one
 //! height. A gabled or gambrel roof that isn't given a direction follows
 //! the polygon's outline as those do, each wing of the polygon under a ridge
-//! of its own, and the wall at the end of a ridge rises to it as a gable.
-//! Any other roof is laid out over its frame, the rectangle around its
-//! polygon, and the polygon's outline cuts it: the walls rise to meet it,
-//! with a vertex wherever their top bends.
+//! of its own, and the wall at the end of a ridge rises to it as a gable:
+//! unless the polygon fills the rectangle around it but for a notch or a
+//! bump, which one ridge is enough for. Any other roof is laid out over its
+//! frame, that rectangle, and the polygon's outline cuts it: the walls rise
+//! to meet it, with a vertex wherever their top bends.
 //!
 //! The roof is worked out from the polygon's own corner, so that the tiles
 //! that hold copies of a polygon build the same roof for it. Where a tile
@@ -213,13 +214,14 @@ impl RoofScratch {
         // The roof that follows the polygon's outline, or else the one laid
         // out over the frame. A roof over the skeleton has no direction: a
         // gabled or gambrel one that is given a direction is the frame's,
-        // and over a rectangle they all are.
+        // and so is one over a polygon that fills its frame. Over a
+        // rectangle they all are.
+        let gabled = matches!(shape, FillExtrusionRoofShapeType::Gabled | FillExtrusionRoofShapeType::Gambrel);
         let skeletal = match shape {
             FillExtrusionRoofShapeType::Hipped | FillExtrusionRoofShapeType::Mansard => true,
-            FillExtrusionRoofShapeType::Gabled | FillExtrusionRoofShapeType::Gambrel => facing.is_none(),
-            _ => false,
+            _ => gabled && facing.is_none(),
         };
-        let rectangle = skeletal && footprint.is_rectangle(work);
+        let framed = skeletal && if gabled { footprint.fills_frame(work) } else { footprint.is_rectangle(work) };
         let mut attempt = |build: &mut dyn FnMut(&mut Surface<'_>, &mut Work) -> bool| {
             roof.clear();
             let mut surface = Surface { origin, roof: &mut *roof, face: &mut *face };
@@ -227,7 +229,7 @@ impl RoofScratch {
         };
         let (along_outline, facing) = match shape {
             _ if skeletal => {
-                let skeleton = !rectangle
+                let skeleton = !framed
                     && attempt(&mut |surface, work| skeleton::build(&footprint, shape, surface, work, tessellator));
                 (skeleton, None)
             }
@@ -246,6 +248,12 @@ impl RoofScratch {
 /// put the corners of one.
 const RECTANGLE_TOLERANCE: f64 = 0.75;
 
+/// How much of its frame a polygon covers for a gabled or gambrel roof over
+/// it to be the frame's: a rectangle but for a notch or a bump, which one
+/// ridge is enough for. The roof over a smaller part of its frame, as an L
+/// is, follows its outline.
+const FILLS_FRAME: f64 = 0.9;
+
 /// A polygon as its roof is worked out: from its own corner.
 pub(super) struct Footprint<'a> {
     pub(super) polygon: &'a [Vec<Point<i16>>],
@@ -262,6 +270,18 @@ impl Footprint<'_> {
     /// The outer ring.
     fn outer(&self) -> &[DVec2] {
         self.points.get(..self.ring_ends.first().copied().unwrap_or(0)).unwrap_or_default()
+    }
+
+    /// Whether the polygon has no holes and covers [`FILLS_FRAME`] of its
+    /// frame, as a rectangle does.
+    fn fills_frame(&self, work: &mut Work) -> bool {
+        let outer = self.outer();
+        if self.ring_ends.len() != 1 {
+            return false;
+        }
+        let Some(frame) = Frame::of(outer, None, &mut work.hull, &mut work.sorted) else { return false };
+        let area = (0..outer.len()).map(|i| outer[i].perp_dot(outer[(i + 1) % outer.len()])).sum::<f64>().abs() / 2.0;
+        area >= FILLS_FRAME * 4.0 * frame.half_u * frame.half_v
     }
 
     /// Whether the polygon is a rectangle without holes, whatever vertices
