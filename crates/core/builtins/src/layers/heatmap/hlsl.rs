@@ -235,12 +235,10 @@ Varyings main(VertexInput input) {
         float sigma = max(radius, 1.0) * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
-        // Across, a strip reaches by its density alone: the tails of
-        // collinear short edges add up to a long edge's. Past its ends it
-        // reaches less for an edge shorter than sigma, which subtends at
-        // most l / d radians at distance d.
+        // A strip reaches as far across as past its ends, by its density
+        // alone: the tails of collinear short edges add up to a long edge's.
         float peak = max(density, 0.0) * (isLine ? 1.0 : 0.3989422804014327);
-        float2 reach = float2(stripReach(peak * min(1.0, len * 0.3989422804014327), !isLine), stripReach(peak, !isLine));
+        float reach = stripReach(peak, !isLine);
         float2 offset = (corner - sign(corner)) * reach;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
         shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);

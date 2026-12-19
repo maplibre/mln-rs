@@ -250,12 +250,10 @@ fn main(in: VertexInput) -> VertexOutput {
         let sigma = max(radius, 1.0) * scale / 3.0;
         let isLine = corner.y >= 3.0;
         let len = length(delta) / sigma;
-        // Across, a strip reaches by its density alone: the tails of
-        // collinear short edges add up to a long edge's. Past its ends it
-        // reaches less for an edge shorter than sigma, which subtends at
-        // most l / d radians at distance d.
+        // A strip reaches as far across as past its ends, by its density
+        // alone: the tails of collinear short edges add up to a long edge's.
         let peak = max(density, 0.0) * select(0.3989422804014327, 1.0, isLine);
-        let reach = vec2<f32>(stripReach(peak * min(1.0, len * 0.3989422804014327), !isLine), stripReach(peak, !isLine));
+        let reach = stripReach(peak, !isLine);
         var offset = (corner - sign(corner)) * reach;
         if (isLine) { offset = vec2<f32>(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
         shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
