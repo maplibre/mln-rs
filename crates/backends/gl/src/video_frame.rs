@@ -1,6 +1,7 @@
 // Video frames in platform buffers as `GL_TEXTURE_EXTERNAL_OES` textures,
 // through EGLImages: Android hardware buffers (EGL_ANDROID_get_native_client_buffer
-// and EGL_ANDROID_image_native_buffer). An external texture samples a YUV buffer
+// and EGL_ANDROID_image_native_buffer) and OpenHarmony native buffers
+// (EGL_OHOS_image_native_buffer). An external texture samples a YUV buffer
 // as RGB, converted as the driver knows the buffer's format, and the video
 // frame shader samples it with `samplerExternalOES`
 // (GL_OES_EGL_image_external_essl3). The functions are looked up at run time,
@@ -120,11 +121,14 @@ fn prepare(
     let functions = EglImageFunctions::load().map_err(&unsupported)?;
     let egl = crate::egl::library().map_err(&unsupported)?;
     let display = egl.get_current_display().ok_or_else(|| unsupported("no EGL display is current".to_owned()))?;
-    let available = egl.query_string(Some(display), egl::EXTENSIONS).map_err(|error| unsupported(error.to_string()))?;
-    let available = available.to_string_lossy();
-    for extension in extensions {
-        if !available.split(' ').any(|name| name == *extension) {
-            return Err(unsupported(format!("EGL has no {extension}")));
+    if !extensions.is_empty() {
+        let available =
+            egl.query_string(Some(display), egl::EXTENSIONS).map_err(|error| unsupported(error.to_string()))?;
+        let available = available.to_string_lossy();
+        for extension in extensions {
+            if !available.split(' ').any(|name| name == *extension) {
+                return Err(unsupported(format!("EGL has no {extension}")));
+            }
         }
     }
     Ok((display, functions))
@@ -147,6 +151,8 @@ fn external_texture(
 
 #[cfg(target_os = "android")]
 pub(crate) use android::import;
+#[cfg(target_env = "ohos")]
+pub(crate) use ohos::import;
 
 #[cfg(target_os = "android")]
 mod android {
@@ -249,5 +255,76 @@ mod android {
         };
         let texture = external_texture(gl, state, &image, images)?;
         Ok((texture, Size::new(desc.width, desc.height)))
+    }
+}
+
+#[cfg(target_env = "ohos")]
+mod ohos {
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+
+    use khronos_egl as egl;
+    use mln_gfx::Size;
+    use mln_gfx::gpu::GpuError;
+    use ohos_sys_opaque_types::OHNativeWindowBuffer;
+    use ohos_window_sys::native_buffer::native_buffer::{OH_NativeBuffer_Config, OH_NativeBuffer_GetConfig};
+    use ohos_window_sys::native_window::{
+        OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer, OH_NativeWindow_DestroyNativeWindowBuffer,
+    };
+
+    use super::{IMAGE_PRESERVED, external_texture, prepare};
+    use crate::state::State;
+    use crate::types::{Gl, TextureID};
+
+    /// `EGL_NATIVE_BUFFER_OHOS`.
+    const NATIVE_BUFFER_OHOS: egl::Enum = 0x34E1;
+
+    /// An `OHNativeWindowBuffer` of a native buffer, destroyed when dropped.
+    struct WindowBuffer(NonNull<OHNativeWindowBuffer>);
+
+    impl Drop for WindowBuffer {
+        fn drop(&mut self) {
+            // SAFETY: the window buffer is this one's, and no image reads it
+            // any more.
+            unsafe { OH_NativeWindow_DestroyNativeWindowBuffer(self.0.as_ptr()) };
+        }
+    }
+
+    fn unsupported(why: impl std::fmt::Display) -> GpuError {
+        GpuError::Unsupported(format!("importing OpenHarmony native buffer video frames: {why}"))
+    }
+
+    /// Binds the native buffer to an external texture in the current context.
+    pub(crate) fn import(gl: &Gl, state: &mut State, buffer: *mut c_void) -> Result<(TextureID, Size), GpuError> {
+        // OpenHarmony 6.1's device EGL wrapper returns a fixed extension list
+        // that omits `EGL_OHOS_image_native_buffer` even when
+        // `eglCreateImageKHR(EGL_NATIVE_BUFFER_OHOS)` works, so probe support
+        // directly by attempting `eglCreateImageKHR` and
+        // `glEGLImageTargetTexture2DOES`.
+        let (display, images) = prepare(gl, &[], unsupported)?;
+        let mut config = OH_NativeBuffer_Config { width: 0, height: 0, format: 0, usage: 0, stride: 0 };
+        // SAFETY: the frame's buffer, which it holds a reference on; the
+        // window buffer is this function's.
+        let window_buffer = unsafe {
+            OH_NativeBuffer_GetConfig(buffer.cast(), &raw mut config);
+            NonNull::new(OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer(buffer.cast()))
+        };
+        let window_buffer = window_buffer.ok_or_else(|| unsupported("the native buffer has no window buffer"))?;
+        let window_buffer = WindowBuffer(window_buffer);
+        let attributes = [IMAGE_PRESERVED, egl::TRUE as egl::Int, egl::NONE];
+        // SAFETY: the window buffer of the live native buffer, which
+        // outlives the image.
+        let Some(egl_image) =
+            (unsafe { images.create(display, NATIVE_BUFFER_OHOS, window_buffer.0.as_ptr().cast(), &attributes) })
+        else {
+            let error = crate::egl::library().map_err(unsupported)?.get_error();
+            return Err(unsupported(format!(
+                "EGL makes no image of a native buffer of format {:#x}: {error:?}",
+                config.format
+            )));
+        };
+        let texture = external_texture(gl, state, &egl_image, images)?;
+        let size = Size::new(config.width.max(0) as u32, config.height.max(0) as u32);
+        Ok((texture, size))
     }
 }
