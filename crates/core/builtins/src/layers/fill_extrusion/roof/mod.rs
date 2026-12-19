@@ -286,9 +286,10 @@ impl Footprint<'_> {
 
     /// Whether the polygon is a rectangle without holes, whatever vertices
     /// it has along its walls: its roof over its skeleton is the roof of
-    /// its frame's planes.
+    /// its frame's planes. Not asked of a ring with more vertices than a
+    /// skeleton is worked out of, whose roof is the frame's either way.
     fn is_rectangle(&self, work: &mut Work) -> bool {
-        if self.ring_ends.len() != 1 {
+        if self.ring_ends.len() != 1 || self.outer().len() > skeleton::MAX_VERTICES {
             return false;
         }
         let outer: SmallVec<[DVec2; 5]> = work.skeleton.corners(self.outer()).take(5).collect();

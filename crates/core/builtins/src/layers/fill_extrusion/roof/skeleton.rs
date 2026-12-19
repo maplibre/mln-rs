@@ -19,7 +19,7 @@ use crate::layers::tessellator::Tessellator;
 
 /// The most vertices of a polygon whose skeleton is worked out, which takes
 /// time by the square of them at worst.
-const MAX_VERTICES: usize = 1024;
+pub(super) const MAX_VERTICES: usize = 1024;
 
 /// The least distance in tile units from the eaves to the top of a roof
 /// that is worth its slopes.
