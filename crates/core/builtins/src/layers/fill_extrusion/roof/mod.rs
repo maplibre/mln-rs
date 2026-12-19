@@ -4,7 +4,10 @@
 //! A roof's heights are fractions of its own height, 0 at the eaves and 1 at
 //! its top, which `fill-extrusion-roof-height` scales as it draws. A roof
 //! that slopes down to the eaves on every side stands on walls of one
-//! height. Any other is laid out over its frame, the rectangle around its
+//! height. A gabled or gambrel roof that isn't given a direction follows
+//! the polygon's outline as those do, each wing of the polygon under a ridge
+//! of its own, and the wall at the end of a ridge rises to it as a gable.
+//! Any other roof is laid out over its frame, the rectangle around its
 //! polygon, and the polygon's outline cuts it: the walls rise to meet it,
 //! with a vertex wherever their top bends.
 //!
@@ -156,8 +159,8 @@ pub(super) struct Work {
     pub(super) sorted: Vec<DVec2>,
     /// Where a wall's top bends.
     pub(super) stops: Vec<DVec2>,
-    /// The rings that a skeleton is made of.
-    pub(super) skeleton_rings: Vec<Vec<[f64; 2]>>,
+    /// What a roof over a skeleton is worked out in.
+    skeleton: skeleton::Scratch,
 }
 
 impl Work {
@@ -207,18 +210,23 @@ impl RoofScratch {
             return false;
         }
 
-        // The roof that slopes to every edge, or else the one laid out over
-        // the frame. A roof that slopes to every edge has no direction, and
-        // over a rectangle it is the frame's.
-        let skeletal = matches!(shape, FillExtrusionRoofShapeType::Hipped | FillExtrusionRoofShapeType::Mansard);
+        // The roof that follows the polygon's outline, or else the one laid
+        // out over the frame. A roof over the skeleton has no direction: a
+        // gabled or gambrel one that is given a direction is the frame's,
+        // and over a rectangle they all are.
+        let skeletal = match shape {
+            FillExtrusionRoofShapeType::Hipped | FillExtrusionRoofShapeType::Mansard => true,
+            FillExtrusionRoofShapeType::Gabled | FillExtrusionRoofShapeType::Gambrel => facing.is_none(),
+            _ => false,
+        };
         let rectangle = skeletal && footprint.is_rectangle(work);
         let mut attempt = |build: &mut dyn FnMut(&mut Surface<'_>, &mut Work) -> bool| {
             roof.clear();
             let mut surface = Surface { origin, roof: &mut *roof, face: &mut *face };
             build(&mut surface, work) && !roof.triangles.is_empty() && roof.run > 0.0
         };
-        let (to_every_edge, facing) = match shape {
-            FillExtrusionRoofShapeType::Hipped | FillExtrusionRoofShapeType::Mansard => {
+        let (along_outline, facing) = match shape {
+            _ if skeletal => {
                 let skeleton = !rectangle
                     && attempt(&mut |surface, work| skeleton::build(&footprint, shape, surface, work, tessellator));
                 (skeleton, None)
@@ -228,7 +236,7 @@ impl RoofScratch {
             }
             _ => (false, facing),
         };
-        to_every_edge
+        along_outline
             || attempt(&mut |surface, work| planes::build(&footprint, shape, facing, surface, work, tessellator))
     }
 }
@@ -256,17 +264,21 @@ impl Footprint<'_> {
         self.points.get(..self.ring_ends.first().copied().unwrap_or(0)).unwrap_or_default()
     }
 
-    /// Whether the polygon is a rectangle without holes: its roof that
-    /// slopes to every edge is the roof of its frame's planes.
+    /// Whether the polygon is a rectangle without holes, whatever vertices
+    /// it has along its walls: its roof over its skeleton is the roof of
+    /// its frame's planes.
     fn is_rectangle(&self, work: &mut Work) -> bool {
-        let outer = self.outer();
-        if self.ring_ends.len() != 1 || outer.len() != 4 {
+        if self.ring_ends.len() != 1 {
             return false;
         }
-        let Some(frame) = Frame::of(outer, None, &mut work.hull, &mut work.sorted) else { return false };
-        // Each vertex at a corner of its own.
+        let outer: SmallVec<[DVec2; 5]> = work.skeleton.corners(self.outer()).take(5).collect();
+        if outer.len() != 4 {
+            return false;
+        }
+        let Some(frame) = Frame::of(&outer, None, &mut work.hull, &mut work.sorted) else { return false };
+        // Each corner at a corner of the frame of its own.
         let mut corners = 0u8;
-        for &point in outer {
+        for &point in &outer {
             let (u, v) = ((point - frame.center).dot(frame.u), (point - frame.center).dot(frame.v));
             if (u.abs() - frame.half_u).abs() > RECTANGLE_TOLERANCE
                 || (v.abs() - frame.half_v).abs() > RECTANGLE_TOLERANCE

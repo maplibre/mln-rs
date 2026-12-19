@@ -123,6 +123,63 @@ fn a_roof_closes_the_top_of_its_walls(
     assert!(roof.run > 0.0);
 }
 
+#[rstest]
+fn a_vertex_along_a_wall_is_under_the_roof_of_the_polygon_without_it(
+    #[values(Gabled, Gambrel, Hipped, Mansard)] shape: FillExtrusionRoofShapeType,
+) {
+    // Along a gable and along the eaves.
+    let added = [Point::new(300, 120), Point::new(180, 240)];
+    let with_them =
+        ring(&[(100, 100), (300, 100), (300, 120), (300, 180), (180, 180), (180, 240), (180, 300), (100, 300)]);
+    // An L under a gabled roof has a gable at the end of each wing.
+    let without = roof(&[l_shape()], shape, None).expect("a roof");
+    let roof = roof(&[with_them], shape, None).expect("a roof");
+    assert_closed(&roof, &format!("{shape:?}"));
+    assert_eq!(roof.run, without.run);
+    let mut walls = outline(&roof).remove(0);
+    let rise = |vertex: Point<i16>| walls.iter().find(|&&(at, _)| at == vertex).map(|&(_, rise)| rise);
+    // Halfway from the gable's foot to its top, which is the roof's: on a
+    // gambrel's upper slope.
+    let halfway = match shape {
+        Gabled => 0.5,
+        Gambrel => 0.7114,
+        _ => 0.0,
+    };
+    assert!((rise(added[0]).expect("the vertex") - halfway).abs() < 1e-3, "{:?}", rise(added[0]));
+    assert_eq!(rise(added[1]), Some(0.0));
+    walls.retain(|(at, _)| !added.contains(at));
+    assert_eq!(vec![walls], outline(&without));
+}
+
+#[test]
+fn a_rectangle_with_a_vertex_along_a_wall_has_the_roof_of_the_rectangle() {
+    // A square, whose skeleton has no ridge for a gable to end.
+    let added = Point::new(130, 100);
+    for shape in [Gabled, Gambrel, Hipped, Mansard] {
+        let without = roof(&[rectangle(100, 100, 120, 120)], shape, None).expect("a roof");
+        let roof =
+            roof(&[ring(&[(100, 100), (130, 100), (220, 100), (220, 220), (100, 220)])], shape, None).expect("a roof");
+        assert_eq!(roof.run, without.run, "{shape:?}");
+        let mut walls = outline(&roof).remove(0);
+        walls.retain(|&(at, _)| at != added);
+        assert_eq!(vec![walls], outline(&without), "{shape:?}");
+    }
+}
+
+#[test]
+fn a_vertex_that_whole_tile_units_put_beside_a_wall_is_along_it() {
+    // A rectangle that isn't square to the tile, with a vertex 0.6 of a
+    // unit off one of its short walls, a quarter of the way along.
+    let roof =
+        roof(&[ring(&[(100, 40), (260, 160), (245, 181), (200, 240), (40, 120)])], Gabled, None).expect("a roof");
+    assert_closed(&roof, "gabled");
+    let walls = outline(&roof).remove(0);
+    let rise = |x: i16, y: i16| walls.iter().find(|&&(at, _)| at == Point::new(x, y)).map(|&(_, rise)| rise);
+    // The wall is a gable all the same, as the other short wall is.
+    assert_eq!((rise(230, 200), rise(70, 80)), (Some(1.0), Some(1.0)));
+    assert!((rise(245, 181).expect("the vertex") - 0.5).abs() < 0.02, "{:?}", rise(245, 181));
+}
+
 #[test]
 fn copies_of_a_polygon_in_two_tiles_have_the_same_roof() {
     for shape in PITCHED {
