@@ -11,11 +11,12 @@ use mln_engine::video::{
     CpuPlane, OpenRequest, VideoFrame, VideoPixels, VideoPlayer, VideoPlayers, YuvColor, YuvMatrix, YuvRange,
 };
 use mln_gfx::Size;
-use mln_runtime::MapOptions;
+use mln_runtime::{MapOptions, VideoPlayback, VideoSourceUpdate};
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::error::ErrorKind;
 use parking_lot::Mutex;
 
-use crate::support::{TestRuntime, map_with, offscreen, pixel, runtime, send, wait};
+use crate::support::{TestRuntime, map_with, offscreen, pixel, runtime, send, wait, wait_err};
 
 struct StillMap {
     map: mln_runtime::Map,
@@ -148,36 +149,71 @@ fn nv12_frame(size: Size) -> VideoFrame {
     }
 }
 
-/// Opens players that hand each video the next of `frames`, at once.
+fn ll(lat: f64, lon: f64) -> mln_style::geo::LatLng {
+    mln_style::geo::LatLng::new(lat, lon).unwrap()
+}
+
+/// What a test's player was told.
+#[derive(Debug, PartialEq)]
+enum Call {
+    Opened(Vec<String>),
+    Played,
+    Paused,
+    Seeked(Duration),
+    Dropped,
+}
+
+/// Opens players that hand each video the next of `frames`, at once, and
+/// record what the map tells them in `calls`.
 #[derive(Debug, Default)]
 struct Players {
     frames: Mutex<Vec<VideoFrame>>,
     sink: Mutex<Option<mln_engine::video::FrameSink>>,
+    calls: Arc<Mutex<Vec<Call>>>,
 }
 
 impl Players {
     fn of(frames: Vec<VideoFrame>) -> Arc<Players> {
         Arc::new(Players { frames: Mutex::new(frames), ..Self::default() })
     }
+
+    fn calls(&self) -> Vec<Call> {
+        std::mem::take(&mut *self.calls.lock())
+    }
 }
 
-struct Player;
+struct Player(Arc<Mutex<Vec<Call>>>);
 
 impl VideoPlayer for Player {
-    fn play(&mut self) {}
-    fn pause(&mut self) {}
-    fn seek(&mut self, _position: Duration) {}
+    fn play(&mut self) {
+        self.0.lock().push(Call::Played);
+    }
+
+    fn pause(&mut self) {
+        self.0.lock().push(Call::Paused);
+    }
+
+    fn seek(&mut self, position: Duration) {
+        self.0.lock().push(Call::Seeked(position));
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.0.lock().push(Call::Dropped);
+    }
 }
 
 impl VideoPlayers for Players {
     fn open(&self, request: OpenRequest) -> Result<Box<dyn VideoPlayer>, String> {
+        self.calls.lock().push(Call::Opened(request.urls));
         let mut frames = self.frames.lock();
         if frames.is_empty() {
             return Err("no frames left".to_owned());
         }
         request.frames.push(frames.remove(0));
         *self.sink.lock() = Some(request.frames);
-        Ok(Box::new(Player))
+        Ok(Box::new(Player(Arc::clone(&self.calls))))
     }
 }
 
@@ -253,4 +289,128 @@ fn a_change_in_video_resolution_replaces_the_displayed_frame() {
     // A second frame of the same size reuses cached bindings cleanly.
     players.sink.lock().as_ref().unwrap().push(nv12_frame(Size::new(32, 16)));
     assert_quarters(&map.render(), "second NV12 frame of same size");
+}
+
+#[test]
+fn a_player_plays_the_urls_until_its_source_goes() {
+    let players = Players::of(vec![rgba_frame(Size::new(16, 16))]);
+    let map = video_map(Arc::<Players>::clone(&players));
+    map.render();
+    let urls = vec!["fixture://video.mp4".to_owned(), "fixture://video.webm".to_owned()];
+    assert_eq!(vec![Call::Opened(urls)], players.calls());
+
+    // Pause + seek in one update pauses first so the sought frame stays paused.
+    wait(|r| {
+        map.map.update_video_source(
+            "video",
+            VideoSourceUpdate {
+                playback: Some(VideoPlayback::Paused),
+                position: Some(Duration::from_millis(1500)),
+                ..Default::default()
+            },
+            r,
+        )
+    });
+    wait(|r| {
+        map.map.update_video_source(
+            "video",
+            VideoSourceUpdate { playback: Some(VideoPlayback::Playing), ..Default::default() },
+            r,
+        )
+    });
+    assert_eq!(vec![Call::Paused, Call::Seeked(Duration::from_millis(1500)), Call::Played], players.calls());
+
+    // Moving the video keeps its player.
+    let corners = [ll(85.0, -90.0), ll(85.0, 90.0), ll(-85.0, 90.0), ll(-85.0, -90.0)];
+    wait(|r| {
+        map.map.update_video_source("video", VideoSourceUpdate { coordinates: Some(corners), ..Default::default() }, r)
+    });
+    let json = wait(|r| map.map.style_source_json("video", r)).unwrap();
+    let source: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(source["coordinates"][0], serde_json::json!([-90.0, 85.0]));
+    map.render();
+    assert_eq!(Vec::<Call>::new(), players.calls());
+
+    wait(|r| map.map.remove_style_layer("video", r));
+    wait(|r| map.map.remove_style_source("video", r));
+    assert_eq!(vec![Call::Dropped], players.calls());
+}
+
+#[test]
+fn steering_a_source_that_isnt_a_video_fails() {
+    let map = video_map(Players::of(vec![rgba_frame(Size::new(16, 16))]));
+    let corners = [ll(1.0, 0.0), ll(1.0, 1.0), ll(0.0, 1.0), ll(0.0, 0.0)];
+    wait(|r| map.map.add_style_source_json("image", r#"{"type":"image","coordinates":[[0,1],[1,1],[1,0],[0,0]]}"#, r));
+    let cases = [("missing", ErrorKind::NotFound), ("image", ErrorKind::InvalidArgument)];
+    for (source, kind) in cases {
+        assert_eq!(
+            kind,
+            wait_err(|r| map.map.update_video_source(
+                source,
+                VideoSourceUpdate { coordinates: Some(corners), playback: Some(VideoPlayback::Paused), position: None },
+                r,
+            ))
+            .kind,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_video_that_doesnt_play_fails_a_still_image() {
+    let map = video_map(Players::of(Vec::new()));
+    let moved = [ll(85.0, -90.0), ll(85.0, 90.0), ll(-85.0, 90.0), ll(-85.0, -90.0)];
+    let error = wait_err(|r| {
+        map.map.update_video_source(
+            "video",
+            VideoSourceUpdate { coordinates: Some(moved), playback: Some(VideoPlayback::Paused), position: None },
+            r,
+        )
+    });
+    assert_eq!(error.kind, ErrorKind::Failed);
+    let json = wait(|r| map.map.style_source_json("video", r)).expect("video source JSON");
+    let source: serde_json::Value = serde_json::from_str(&json).expect("valid source JSON");
+    assert_eq!(source["coordinates"][0], serde_json::json!([-180.0, 85.0]));
+    wait(|r| {
+        map.map.update_video_source("video", VideoSourceUpdate { coordinates: Some(moved), ..Default::default() }, r)
+    });
+    let error = map.try_render().expect_err("a still image of a video that doesn't play");
+    assert!(error.message.contains("no frames left"), "{error}");
+
+    // Async failures via FrameSink::fail reject playback/seek updates atomically too.
+    let async_players = Players::of(vec![rgba_frame(Size::new(16, 16))]);
+    let async_map = video_map(Arc::<Players>::clone(&async_players));
+    async_players.sink.lock().as_ref().unwrap().fail("async decode error");
+    let error = wait_err(|r| {
+        async_map.map.update_video_source(
+            "video",
+            VideoSourceUpdate {
+                coordinates: Some(moved),
+                playback: Some(VideoPlayback::Paused),
+                position: Some(Duration::from_secs(1)),
+            },
+            r,
+        )
+    });
+    assert_eq!(error.kind, ErrorKind::Failed);
+    let json = wait(|r| async_map.map.style_source_json("video", r)).expect("video source JSON");
+    let source: serde_json::Value = serde_json::from_str(&json).expect("valid source JSON");
+    assert_eq!(source["coordinates"][0], serde_json::json!([-180.0, 85.0]));
+}
+
+#[test]
+fn an_invalid_video_frame_fails_the_still_request() {
+    let mut frame = rgba_frame(Size::new(16, 16));
+    frame.size = Size::new(32, 16);
+    let map = video_map(Players::of(vec![frame]));
+    assert_eq!(map.try_render().unwrap_err().kind, ErrorKind::Failed);
+}
+
+#[test]
+fn a_hidden_video_lets_a_still_finish() {
+    let map = video_map(Players::of(vec![rgba_frame(Size::new(16, 16))]));
+    wait(|r| map.map.set_style_layer_property("video", "visibility", r#""none""#, r));
+    map.render();
+    wait(|r| map.map.set_style_layer_property("video", "visibility", r#""visible""#, r));
+    assert_quarters(&map.render(), "shown after it was hidden");
 }
