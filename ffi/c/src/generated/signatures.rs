@@ -382,12 +382,24 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::style::mln_map_move_style_layer;
 const _: unsafe extern "C" fn(
     mln_map,
+    mln_buffer_view,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style::mln_map_pause_video_source;
+const _: unsafe extern "C" fn(
+    mln_map,
     *const mln_map_view,
     *const mln_lat_lng,
     usize,
     *mut mln_projected_point,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view::mln_map_pixels_for_lat_lngs;
+const _: unsafe extern "C" fn(
+    mln_map,
+    mln_buffer_view,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style::mln_map_play_video_source;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_rendered_query_geometry,
@@ -467,6 +479,13 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::map::mln_map_resize;
+const _: unsafe extern "C" fn(
+    mln_map,
+    mln_buffer_view,
+    f64,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style::mln_map_seek_video_source;
 const _: unsafe extern "C" fn(mln_map, *mut mln_diagnostic) -> mln_status = crate::render_session::mln_map_service_driver_work;
 const _: unsafe extern "C" fn(
     mln_map,
@@ -557,6 +576,14 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::render_target::mln_map_set_target;
+const _: unsafe extern "C" fn(
+    mln_map,
+    mln_buffer_view,
+    *const mln_lat_lng,
+    usize,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style::mln_map_set_video_source_coordinates;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_camera_update,

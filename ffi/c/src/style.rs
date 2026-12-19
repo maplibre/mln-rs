@@ -823,6 +823,95 @@ pub(crate) unsafe extern "C" fn mln_map_update_image_source(
     })
 }
 
+/// `mln_map_play_video_source()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_play_video_source(
+    map: mln_map,
+    source_id: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let id = unsafe { required_text(source_id, "source_id") }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map, reply| map.play_video_source(id, reply)) }
+    })
+}
+
+/// `mln_map_pause_video_source()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_pause_video_source(
+    map: mln_map,
+    source_id: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let id = unsafe { required_text(source_id, "source_id") }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map, reply| map.pause_video_source(id, reply)) }
+    })
+}
+
+/// `mln_map_seek_video_source()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_seek_video_source(
+    map: mln_map,
+    source_id: mln_buffer_view,
+    position_ms: f64,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let id = unsafe { required_text(source_id, "source_id") }?;
+        if position_ms < 0.0 {
+            return Err(Error::invalid_argument("position_ms must not be negative"));
+        }
+        let position = std::time::Duration::try_from_secs_f64(position_ms / 1000.0)
+            .map_err(|_| Error::invalid_argument("position_ms is out of range"))?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map, reply| map.seek_video_source(id, position, reply)) }
+    })
+}
+
+/// `mln_map_set_video_source_coordinates()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_set_video_source_coordinates(
+    map: mln_map,
+    source_id: mln_buffer_view,
+    coordinates: *const mln_lat_lng,
+    coordinate_count: usize,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract, for each input.
+        let (id, corners) =
+            unsafe { (required_text(source_id, "source_id")?, corners(coordinates, coordinate_count)?) };
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map, reply| map.set_video_source_coordinates(id, corners, reply)) }
+    })
+}
+
 // MARK: - Layers
 
 /// `mln_map_add_style_layer_json()`.

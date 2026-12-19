@@ -467,14 +467,18 @@ impl Context {
             };
             transform(kind, url, Box::new(sanitized));
         });
-        self.online().set_resource_transform(Some(transform));
-        self.inner.hooks.set_transform_set(true);
+        self.online().set_resource_transform(Some(Arc::clone(&transform)));
+        self.inner.hooks.transform.write().replace(transform);
     }
 
     /// Stops changing network requests.
     pub fn clear_resource_transform(&self) {
         self.online().set_resource_transform(None);
-        self.inner.hooks.set_transform_set(false);
+        self.inner.hooks.transform.write().take();
+    }
+
+    pub(crate) fn resource_transform(&self) -> Option<ResourceTransform> {
+        self.inner.hooks.transform.read().clone()
     }
 
     /// Runs a maintenance action on the ambient cache or cache database.

@@ -57,6 +57,7 @@ use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
 use crate::texture2d::SamplerState;
 use crate::types::{CompareFunction, DepthMaskType, StencilOpType};
+use crate::video::{GpuFrame, ImportedPlanes};
 
 /// Why a [`Gpu`] call failed.
 #[derive(Clone, Debug, thiserror::Error)]
@@ -171,6 +172,9 @@ pub struct BufferDesc<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextureFormat {
     R8Unorm,
+    /// Two 8-bit channels, red and green: the interleaved chroma of an NV12
+    /// video frame.
+    Rg8Unorm,
     R16Float,
     R32Float,
     Rgba8Unorm,
@@ -188,8 +192,9 @@ pub enum TextureFormat {
 
 impl TextureFormat {
     /// Every format.
-    pub const ALL: [TextureFormat; 14] = [
+    pub const ALL: [TextureFormat; 15] = [
         TextureFormat::R8Unorm,
+        TextureFormat::Rg8Unorm,
         TextureFormat::R16Float,
         TextureFormat::R32Float,
         TextureFormat::Rgba8Unorm,
@@ -212,7 +217,7 @@ impl TextureFormat {
     pub const fn bytes_per_texel(self) -> Option<u32> {
         match self {
             TextureFormat::R8Unorm => Some(1),
-            TextureFormat::R16Float => Some(2),
+            TextureFormat::R16Float | TextureFormat::Rg8Unorm => Some(2),
             TextureFormat::R32Float
             | TextureFormat::Rgba8Unorm
             | TextureFormat::Rgba8UnormSrgb
@@ -1284,6 +1289,18 @@ pub trait Gpu {
     /// [`Index`](BufferUsage::Index), an offset past a buffer's end, or a
     /// buffer for each layout but not one.
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError>;
+
+    /// Imports an external image's plane(s) for sampling in a conversion pass
+    /// (for multi-planar YUV, BGRA, or `GL_TEXTURE_EXTERNAL_OES` buffers that
+    /// cannot use [`write_texture_from_gpu`](Self::write_texture_from_gpu)).
+    /// The backend retains `source` (and any owners attached via
+    /// [`GpuImage::with_owner`]) until all GPU reads finish. Unsupported
+    /// formats fail with [`GpuError::Unsupported`], letting a decoder switch
+    /// to frames in memory.
+    fn import_sampled_planes(&mut self, source: &GpuImage) -> Result<ImportedPlanes, GpuError> {
+        let kind = source.downcast_ref::<GpuFrame>().map_or("external", GpuFrame::kind);
+        Err(GpuError::Unsupported(format!("importing {kind} planes")))
+    }
 
     /// Destroys `resource`, or drops a readback without reading it. Fails,
     /// destroying nothing, as [`validation::Dependents::destroy`] does.

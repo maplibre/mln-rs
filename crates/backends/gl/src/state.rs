@@ -17,6 +17,9 @@ use mln_gfx::types::{
 use crate::enums;
 use crate::types::{BufferID, FramebufferID, Gl, ProgramID, SamplerID, TextureID, VertexArrayID};
 
+/// `GL_TEXTURE_EXTERNAL_OES` (`GL_OES_EGL_image_external`).
+pub(crate) const TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
+
 /// A scissor box or a viewport: x, y, width, height, from the bottom left.
 pub(crate) type Rect = (i32, i32, i32, i32);
 
@@ -138,6 +141,15 @@ impl State {
         self.textures[unit as usize] = Cached::Known(texture);
         // SAFETY: the texture is alive, or none.
         unsafe { gl.bind_texture(glow::TEXTURE_2D, texture) };
+    }
+
+    /// Binds `texture`, a `GL_TEXTURE_EXTERNAL_OES` texture, to `unit`'s
+    /// external target, which only `samplerExternalOES` samples, so the
+    /// unit's cached 2D texture stays bound.
+    pub(crate) fn bind_external_texture(&mut self, gl: &Gl, unit: u32, texture: TextureID) {
+        self.active_texture(gl, unit);
+        // SAFETY: the texture is alive, and external.
+        unsafe { gl.bind_texture(TEXTURE_EXTERNAL_OES, Some(texture)) };
     }
 
     /// Makes `unit` the active texture unit, with `texture` bound to it, for

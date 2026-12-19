@@ -281,6 +281,50 @@ impl Map {
         self.command(reply, move |map| map.update_image_source(&source_id, coordinates, content))
     }
 
+    /// Starts a paused video from its current position.
+    pub fn play_video_source(&self, id: impl Into<String>, reply: Reply<Applied>) -> Result<(), Error> {
+        self.control_video(id.into(), mln_engine::video::VideoControl::Play, reply)
+    }
+
+    /// Pauses playback while displaying the last frame.
+    pub fn pause_video_source(&self, id: impl Into<String>, reply: Reply<Applied>) -> Result<(), Error> {
+        self.control_video(id.into(), mln_engine::video::VideoControl::Pause, reply)
+    }
+
+    /// Seeks from the beginning, including while paused.
+    pub fn seek_video_source(
+        &self,
+        id: impl Into<String>,
+        position: std::time::Duration,
+        reply: Reply<Applied>,
+    ) -> Result<(), Error> {
+        self.control_video(id.into(), mln_engine::video::VideoControl::Seek(position), reply)
+    }
+
+    fn control_video(
+        &self,
+        id: String,
+        control: mln_engine::video::VideoControl,
+        reply: Reply<Applied>,
+    ) -> Result<(), Error> {
+        self.command(reply, move |map| map.control_video(&id, control))
+    }
+
+    /// Moves the video's four corners without restarting the player.
+    pub fn set_video_source_coordinates(
+        &self,
+        id: impl Into<String>,
+        coordinates: [LatLng; 4],
+        reply: Reply<Applied>,
+    ) -> Result<(), Error> {
+        let id = id.into();
+        self.command(reply, move |map| {
+            map.edit_loaded_style(|style| {
+                style.apply(mln_style::sources::VideoSourceType::set_coordinates(id, coordinates))
+            })
+        })
+    }
+
     // MARK: - Layers
 
     /// The style's layers, from bottom to top.

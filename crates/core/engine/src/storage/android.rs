@@ -196,8 +196,10 @@ pub(crate) fn asset_response(name: &[u8], data_range: Option<(u64, u64)>) -> Res
             if asset.is_null() {
                 error(Reason::NotFound, format!("Cannot find asset {display}"))
             } else {
-                match read_range(Asset(asset), data_range) {
-                    Ok(data) => Response::ok(Arc::new(data)),
+                let mut asset = Asset(asset);
+                let total_size = data_range.and_then(|_| asset.seek(SeekFrom::End(0)).ok());
+                match read_range(asset, data_range) {
+                    Ok(data) => Response { total_size, ..Response::ok(Arc::new(data)) },
                     Err(e) => error(Reason::Other, format!("Cannot read asset {display}: {e}")),
                 }
             }

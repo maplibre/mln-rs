@@ -98,12 +98,15 @@ pub(crate) fn local_file_response(path: &[u8], data_range: Option<(u64, u64)>) -
         }
     };
 
-    if file.metadata().is_ok_and(|metadata| metadata.is_dir()) {
+    let metadata = file.metadata().ok();
+    if metadata.as_ref().is_some_and(std::fs::Metadata::is_dir) {
         return Response::not_found(format!("Cannot read directory {path_display}"));
     }
 
     match read_range(file, data_range) {
-        Ok(data) => Response::ok(Arc::new(data)),
+        Ok(data) => {
+            Response { total_size: data_range.and_then(|_| metadata.map(|m| m.len())), ..Response::ok(Arc::new(data)) }
+        }
         Err(e) => Response::error(ResourceError::new(Reason::Other, format!("Cannot read file {path_display}: {e}"))),
     }
 }
