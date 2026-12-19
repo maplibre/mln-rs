@@ -7,6 +7,14 @@
 //! Each directed edge subtracts that tail on the inside and adds it on the
 //! outside. Oppositely directed edges of adjacent tile pieces cancel.
 //!
+//! Over terrain, a polygon is a mesh of triangles that stand on the ground,
+//! and its heat is the sum of theirs. Where two triangles that share an
+//! edge lie on either side of it on the screen, their strips of the edge
+//! cancel. Where a ridge folds the mesh onto itself on the screen, the two
+//! lie on one side, and their strips add up. So an edge that two triangles
+//! share has one strip, which knows both third vertices and draws, for
+//! both triangles, only where they fold.
+//!
 //! Adding many short edges to a fill loses their tails at half precision.
 //! Keep points in red, multiples of 1/256 in green (exact through 8), and
 //! the signed remainder in blue. On unsigned targets red and green store
@@ -16,10 +24,11 @@
 
 use std::f64::consts::TAU;
 
-use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexBuffer};
+use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBuffer};
 use mln_engine::layer::binders::LayerBinders;
 use mln_engine::layer::{GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::{clip_polygon_to_tile, limit_holes};
+use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings, signed_area};
@@ -59,25 +68,72 @@ impl ShapeInstance {
     }
 }
 
+/// The third vertex of the triangle across a strip's edge, from the start
+/// to the end. A strip whose edge only one triangle has repeats its own
+/// third vertex.
+#[repr(transparent)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Neighbor {
+    pos: [i16; 2],
+}
+
+mln_engine::vertex_attributes!(Neighbor { pos => "neighbor_pos": Short2 });
+
+/// An instance's neighbor position where it has none: its third vertex.
+pub(crate) const OWN_THIRD: VertexAttribute = VertexAttribute {
+    name: "neighbor_pos",
+    format: AttributeDataType::Short2,
+    offset: std::mem::offset_of!(ShapeInstance, c) as u32,
+};
+
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct ShapeBucket {
     pub(crate) shape: Shape,
     pub(crate) instances: GeometryVec<ShapeInstance>,
+    /// One for each instance, or none where no instance has a neighbor.
+    pub(crate) neighbors: GeometryVec<Neighbor>,
     pub(crate) binders: LayerBinders<HeatmapBinders>,
+    /// Each instance's start, end and third position, plus its neighbor when
+    /// `has_neighbors()`, kept before the instances move so terrain heights
+    /// and fallback masks can read them.
     #[wire(skip)]
     pub(crate) positions: Vec<[i16; 2]>,
 }
 
 impl ShapeBucket {
     pub(crate) fn new(shape: Shape, binders: LayerBinders<HeatmapBinders>) -> Self {
-        Self { shape, binders, instances: GeometryVec::default(), positions: Vec::new() }
+        Self {
+            shape,
+            binders,
+            instances: GeometryVec::default(),
+            neighbors: GeometryVec::default(),
+            positions: Vec::new(),
+        }
+    }
+
+    /// Whether each instance has a neighbor position of its own.
+    pub(crate) fn has_neighbors(&self) -> bool {
+        !self.neighbors.is_empty() && self.neighbors.len() == self.instances.len()
     }
 
     pub(crate) fn upload(&mut self, up: &mut Upload<'_>) {
         if up.caps().is_some() && !self.instances.is_moved() {
-            self.positions = self.instances.data().iter().flat_map(|v| [v.a, v.b, v.c]).collect();
+            if self.has_neighbors() {
+                self.positions = self
+                    .instances
+                    .data()
+                    .iter()
+                    .zip(self.neighbors.data().iter())
+                    .flat_map(|(v, n)| [v.a, v.b, v.c, n.pos])
+                    .collect();
+            } else {
+                self.positions = self.instances.data().iter().flat_map(|v| [v.a, v.b, v.c]).collect();
+            }
         }
         up.vec(&mut self.instances);
+        if !self.neighbors.is_empty() {
+            up.vec(&mut self.neighbors);
+        }
         super::bucket::upload_paint(up, &mut self.binders);
     }
 
@@ -131,17 +187,56 @@ impl ShapeBucket {
         });
     }
 
-    pub(super) fn triangle(&mut self, edges: &mut Self, mut points: [GeometryCoordinate; 3]) {
+    pub(super) fn triangle(&mut self, edges: &mut Self, points: [GeometryCoordinate; 3]) {
+        if let Some([a, b, c]) = self.fill_triangle(points) {
+            edges.instances.get_mut().extend([[a, b, c], [b, c, a], [c, a, b]].map(ShapeInstance::new));
+        }
+    }
+
+    /// Fills the triangle, unless it has no area, and returns its points
+    /// counterclockwise.
+    fn fill_triangle(&mut self, mut points: [GeometryCoordinate; 3]) -> Option<[GeometryCoordinate; 3]> {
         let winding = signed_area(&points);
         if winding == 0.0 {
-            return;
+            return None;
         }
         if winding < 0.0 {
             points.swap(0, 1);
         }
         self.instances.get_mut().push(ShapeInstance::new(points));
-        let [a, b, c] = points;
-        edges.instances.get_mut().extend([[a, b, c], [b, c, a], [c, a, b]].map(ShapeInstance::new));
+        Some(points)
+    }
+
+    /// Adds a strip for each edge of `triangles`, counterclockwise triangles
+    /// of a mesh: one for an edge that two of them share in opposite
+    /// directions, with the second's third vertex as its neighbor, and one
+    /// for each of the others.
+    fn mesh_edges(&mut self, triangles: &[[GeometryCoordinate; 3]]) {
+        let key = |p: GeometryCoordinate| (p.x, p.y);
+        let mut sides: Vec<_> = triangles.iter().flat_map(|&[a, b, c]| [[a, b, c], [b, c, a], [c, a, b]]).collect();
+        sides.sort_unstable_by_key(|&[a, b, _]| (key(a).min(key(b)), key(a).max(key(b))));
+        let (instances, neighbors) = (self.instances.get_mut(), self.neighbors.get_mut());
+        let mut rest = sides.as_slice();
+        while let [first, ..] = rest {
+            let same = |side: &&[GeometryCoordinate; 3]| {
+                (side[0] == first[0] && side[1] == first[1]) || (side[0] == first[1] && side[1] == first[0])
+            };
+            let count = rest.iter().take_while(same).count();
+            let (group, tail) = rest.split_at(count);
+            rest = tail;
+            if let [[a, b, c], [b2, a2, d]] = *group
+                && a == a2
+                && b == b2
+            {
+                instances.push(ShapeInstance::new([a, b, c]));
+                neighbors.push(Neighbor { pos: [d.x, d.y] });
+                continue;
+            }
+            for &side in group {
+                instances.push(ShapeInstance::new(side));
+                neighbors.push(Neighbor { pos: [side[2].x, side[2].y] });
+            }
+        }
     }
 
     pub(super) fn segment(&mut self, [a, b]: [GeometryCoordinate; 2]) {
@@ -166,13 +261,15 @@ impl ShapeBucket {
         limit_holes(&mut polygon, 500);
         if terrain {
             // A ridge can fold the projected surface back onto itself.
-            // The triangles then overlap and both add heat. Keep the
-            // shared edges too: their tails cancel wherever the triangles
-            // face the same way, and smooth the fold where they don't.
+            // The triangles then overlap and both add heat. The edges
+            // they share keep strips too, which smooth the fold.
             let mesh = subdivide_polygon_grid(&polygon, granularity, false, t);
-            for triangle in mesh.triangles {
-                self.triangle(edges, triangle.map(|i| mesh.vertices[i as usize]));
-            }
+            let triangles: Vec<_> = mesh
+                .triangles
+                .iter()
+                .filter_map(|triangle| self.fill_triangle(triangle.map(|i| mesh.vertices[i as usize])))
+                .collect();
+            edges.mesh_edges(&triangles);
             return;
         }
         let mut boundary = |a, b| {

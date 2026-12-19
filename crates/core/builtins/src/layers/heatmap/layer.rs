@@ -39,7 +39,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 use mln_style::types::{HeatmapGeometryModeType, TranslateAnchorType};
 
-use super::shape::{Corner, Shape, ShapeInstance, ShapeTemplate, integral_table};
+use super::shape::{Corner, Neighbor, OWN_THIRD, Shape, ShapeInstance, ShapeTemplate, integral_table};
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapBucket, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
@@ -352,6 +352,16 @@ impl RenderHeatmapLayer {
                 });
                 textures[INTEGRAL_SLOT] = Some(table.clone());
             }
+            let mut instance_bindings = vec![VertexBinding::of::<ShapeInstance>(&instances)];
+            if projection.stands() {
+                let neighbors = if shapes.has_neighbors() {
+                    VertexBinding::of::<Neighbor>(&bucket_vertices(geometry, &shapes.neighbors)?)
+                } else {
+                    VertexBinding::new(&instances, size_of::<ShapeInstance>() as u32, vec![OWN_THIRD])
+                };
+                instance_bindings.push(neighbors);
+            }
+            instance_bindings.extend(paint.vertices);
             let mesh = res.mesh(MeshDesc {
                 shader,
                 color_mode: ColorMode::additive(),
@@ -359,9 +369,7 @@ impl RenderHeatmapLayer {
                 mode: DrawMode::Triangles(),
                 vertices: vec![VertexBinding::of::<Corner>(&template.vertices)],
                 vertex_count: ShapeTemplate::VERTEX_COUNT,
-                instances: Some(
-                    [VertexBinding::of::<ShapeInstance>(&instances)].into_iter().chain(paint.vertices).collect(),
-                ),
+                instances: Some(instance_bindings),
                 indexes: template.indexes.clone(),
                 ranges: ShapeTemplate::ranges(shapes),
                 textures,
@@ -471,14 +479,25 @@ impl RenderHeatmapLayer {
                 if repaint && let Some(paint) = binders.bind_paint(res, geometry, evaluated).vertices {
                     draw.mesh.set_paint(res, &paint);
                 }
-                if let Some(ground) = frame.ground.as_deref()
-                    && let Some(buffer) =
+                if let Some(ground) = frame.ground.as_deref() {
+                    let buffer = if shapes.has_neighbors() {
                         draw.heights.stand(res, ground, tile_id.to_unwrapped(), shapes.positions.iter().copied())
-                {
-                    let attribute =
-                        VertexAttribute { name: "ground_height", format: AttributeDataType::Float3, offset: 0 };
-                    draw.mesh
-                        .set_paint(res, &VertexBinding::new(&buffer, size_of::<[f32; 3]>() as u32, vec![attribute]));
+                    } else {
+                        draw.heights.stand(
+                            res,
+                            ground,
+                            tile_id.to_unwrapped(),
+                            shapes.positions.as_chunks::<3>().0.iter().flat_map(|&[a, b, c]| [a, b, c, c]),
+                        )
+                    };
+                    if let Some(buffer) = buffer {
+                        let attribute =
+                            VertexAttribute { name: "ground_height", format: AttributeDataType::Float4, offset: 0 };
+                        draw.mesh.set_paint(
+                            res,
+                            &VertexBinding::new(&buffer, size_of::<[f32; 4]>() as u32, vec![attribute]),
+                        );
+                    }
                 }
                 let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
                 let grid = matches!(shapes.shape, Shape::Line)
