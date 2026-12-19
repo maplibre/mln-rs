@@ -248,7 +248,7 @@ fn main(in: VertexInput) -> VertexOutput {
                     if (interior) {
                         let n = projectTileWithElevation(vec2<f32>(in.neighbor_pos), in.ground_height.w, projection);
                         let across = n.xy * p.w - p.xy * n.w;
-                        fold = turn * (d.x * across.y - d.y * across.x) * sign(r.w) * sign(n.w) > 0.0;
+                        fold = turn * (d.x * across.y - d.y * across.x) > 0.0;
                     }
                 }
             }

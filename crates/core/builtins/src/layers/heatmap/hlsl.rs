@@ -233,7 +233,7 @@ Varyings main(VertexInput input) {
                     if (interior) {
                         float4 n = projectTileWithElevation(float2(input.a_neighbor_pos), input.a_ground_height.w);
                         float2 across = n.xy * p.w - p.xy * n.w;
-                        fold = turn * (d.x * across.y - d.y * across.x) * sign(r.w) * sign(n.w) > 0.0;
+                        fold = turn * (d.x * across.y - d.y * across.x) > 0.0;
                     }
                 }
             }

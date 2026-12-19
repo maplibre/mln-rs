@@ -253,7 +253,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
                     if (interior) {
                         float4 n = projectTileWithElevation(float2(v.neighbor_pos), v.ground_height.w, projection);
                         float2 across = n.xy * p.w - p.xy * n.w;
-                        fold = turn * (d.x * across.y - d.y * across.x) * sign(r.w) * sign(n.w) > 0.0;
+                        fold = turn * (d.x * across.y - d.y * across.x) > 0.0;
                     }
                 }
             }

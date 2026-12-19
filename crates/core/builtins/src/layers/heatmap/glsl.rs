@@ -270,7 +270,7 @@ void main() {
                     if (interior) {
                         highp vec4 n = projectTileWithElevation(vec2(a_neighbor_pos), a_ground_height.w);
                         highp vec2 across = n.xy * p.w - p.xy * n.w;
-                        fold = turn * (d.x * across.y - d.y * across.x) * sign(r.w) * sign(n.w) > 0.0;
+                        fold = turn * (d.x * across.y - d.y * across.x) > 0.0;
                     }
                 }
             }

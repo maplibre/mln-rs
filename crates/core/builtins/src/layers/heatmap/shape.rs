@@ -39,12 +39,15 @@ use crate::layers::clip_lines::clip_to_box;
 use crate::layers::subdivision::{subdivide_polygon_grid, subdivide_vertex_line};
 use crate::layers::tessellator::Tessellator;
 
-/// The three meshes share a program. Each instance supplies one triangle
+/// The four meshes share a program. Each instance supplies one triangle
 /// or segment and one set of paint attributes, regardless of strip size.
 #[derive(Clone, Copy, mln_wire::Wire)]
 pub(crate) enum Shape {
     Fill,
     Boundary,
+    /// Shared interior edges of a terrain mesh, drawn only on standing
+    /// projections where adjacent triangles fold onto the same side.
+    Fold,
     Line,
 }
 
@@ -164,10 +167,10 @@ impl ShapeBucket {
     pub(crate) fn add_polygons(
         &mut self,
         edges: &mut Self,
+        mut folds: Option<&mut Self>,
         geometry: &GeometryCollection,
         granularity: u32,
         clip: bool,
-        terrain: bool,
     ) {
         Tessellator::with_shared(|t| {
             for polygon in classify_rings(geometry) {
@@ -178,10 +181,10 @@ impl ShapeBucket {
                         .any(|p| !(0..=EXTENT as i16).contains(&p.x) || !(0..=EXTENT as i16).contains(&p.y))
                 {
                     for part in classify_rings(&clip_polygon_to_tile(&polygon)) {
-                        self.polygon(edges, part, granularity, terrain, t);
+                        self.polygon(edges, folds.as_deref_mut(), part, granularity, t);
                     }
                 } else {
-                    self.polygon(edges, polygon, granularity, terrain, t);
+                    self.polygon(edges, folds.as_deref_mut(), polygon, granularity, t);
                 }
             }
         });
@@ -208,14 +211,15 @@ impl ShapeBucket {
     }
 
     /// Adds a strip for each edge of `triangles`, counterclockwise triangles
-    /// of a mesh: one for an edge that two of them share in opposite
-    /// directions, with the second's third vertex as its neighbor, and one
-    /// for each of the others.
-    fn mesh_edges(&mut self, triangles: &[[GeometryCoordinate; 3]]) {
+    /// of a mesh: shared opposite-direction edges go into `folds` with the
+    /// adjacent triangle's third vertex as neighbor, and outer edges go into
+    /// `self`.
+    fn mesh_edges(&mut self, folds: &mut Self, triangles: &[[GeometryCoordinate; 3]]) {
         let key = |p: GeometryCoordinate| (p.x, p.y);
         let mut sides: Vec<_> = triangles.iter().flat_map(|&[a, b, c]| [[a, b, c], [b, c, a], [c, a, b]]).collect();
         sides.sort_unstable_by_key(|&[a, b, _]| (key(a).min(key(b)), key(a).max(key(b))));
-        let (instances, neighbors) = (self.instances.get_mut(), self.neighbors.get_mut());
+        let outer = self.instances.get_mut();
+        let (fold_instances, fold_neighbors) = (folds.instances.get_mut(), folds.neighbors.get_mut());
         let mut rest = sides.as_slice();
         while let [first, ..] = rest {
             let same = |side: &&[GeometryCoordinate; 3]| {
@@ -228,13 +232,12 @@ impl ShapeBucket {
                 && a == a2
                 && b == b2
             {
-                instances.push(ShapeInstance::new([a, b, c]));
-                neighbors.push(Neighbor { pos: [d.x, d.y] });
+                fold_instances.push(ShapeInstance::new([a, b, c]));
+                fold_neighbors.push(Neighbor { pos: [d.x, d.y] });
                 continue;
             }
             for &side in group {
-                instances.push(ShapeInstance::new(side));
-                neighbors.push(Neighbor { pos: [side[2].x, side[2].y] });
+                outer.push(ShapeInstance::new(side));
             }
         }
     }
@@ -248,9 +251,9 @@ impl ShapeBucket {
     fn polygon(
         &mut self,
         edges: &mut Self,
+        folds: Option<&mut Self>,
         mut polygon: GeometryCollection,
         granularity: u32,
-        terrain: bool,
         t: &mut Tessellator,
     ) {
         let Some(outer) = polygon.first() else { return };
@@ -259,17 +262,17 @@ impl ShapeBucket {
             return;
         }
         limit_holes(&mut polygon, 500);
-        if terrain {
+        if let Some(folds) = folds {
             // A ridge can fold the projected surface back onto itself.
             // The triangles then overlap and both add heat. The edges
-            // they share keep strips too, which smooth the fold.
+            // they share keep strips in `folds`, which smooth the fold.
             let mesh = subdivide_polygon_grid(&polygon, granularity, false, t);
             let triangles: Vec<_> = mesh
                 .triangles
                 .iter()
                 .filter_map(|triangle| self.fill_triangle(triangle.map(|i| mesh.vertices[i as usize])))
                 .collect();
-            edges.mesh_edges(&triangles);
+            edges.mesh_edges(folds, &triangles);
             return;
         }
         let mut boundary = |a, b| {
@@ -374,7 +377,7 @@ impl ShapeTemplate {
         };
         match bucket.shape {
             Shape::Fill => vec![range(0, 3)],
-            Shape::Boundary => vec![range(3, 24)],
+            Shape::Boundary | Shape::Fold => vec![range(3, 24)],
             Shape::Line => {
                 let first = POLYGON_INDEXES.len() as u32;
                 let cells = (LINE_COLUMNS.len() - 1) * (LINE_ROWS.len() - 1);

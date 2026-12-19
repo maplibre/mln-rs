@@ -122,6 +122,7 @@ struct Meshes {
 }
 
 struct ShapeDraw {
+    index: usize,
     mesh: Mesh,
     heights: GroundHeights,
 }
@@ -330,7 +331,13 @@ impl RenderHeatmapLayer {
         geometry: &BucketGeometry,
     ) -> Option<Meshes> {
         let mut draws = Meshes { points: None, shapes: Vec::with_capacity(bucket.shapes.len()) };
-        for shapes in &bucket.shapes {
+        for (index, shapes) in bucket.shapes.iter().enumerate() {
+            // Shared interior strips of a terrain mesh cancel on flat
+            // projections; skip them while replacement layouts load after
+            // terrain is turned off.
+            if matches!(shapes.shape, Shape::Fold) && !projection.stands() {
+                continue;
+            }
             let binders = shapes.binders.get(&values.style.id)?;
             let instances = bucket_vertices(geometry, &shapes.instances)?;
             let template = self.template.get_or_insert_with(|| ShapeTemplate::new(res));
@@ -374,7 +381,7 @@ impl RenderHeatmapLayer {
                 ranges: ShapeTemplate::ranges(shapes),
                 textures,
             });
-            draws.shapes.push(ShapeDraw { mesh, heights: GroundHeights::default() });
+            draws.shapes.push(ShapeDraw { index, mesh, heights: GroundHeights::default() });
         }
         if bucket.vertices.is_empty() {
             return Some(draws);
@@ -471,7 +478,8 @@ impl RenderHeatmapLayer {
             }
             let Some(draws) = &mut cached.meshes else { continue };
             let target_draw = Draw { depth: Depth::Off, ..Draw::DEFAULT };
-            for (shapes, draw) in bucket.shapes.iter().zip(&mut draws.shapes) {
+            for draw in &mut draws.shapes {
+                let shapes = &bucket.shapes[draw.index];
                 let Some(binders) = shapes.binders.get(&base.style.base().id) else { continue };
                 if split_density && matches!(shapes.shape, Shape::Fill) {
                     density_range = density_range.max(4.0 * max_weight(binders) * intensity);
