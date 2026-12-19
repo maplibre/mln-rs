@@ -33,6 +33,9 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
+use mln_gfx::video::ImportedPlanes;
+#[cfg(unix)]
+use mln_gfx::video::{DmaBufPlane, GpuFrame, PlaneLayout};
 
 use self::helpers::{aspect, levels, memory_barrier, ownership_barrier, resting_layout, texture_info, vk_error};
 use self::pipeline::build_pipeline;
@@ -74,11 +77,21 @@ fn copy_mapped(allocation: &BufferAllocation, offset: usize, bytes: &[u8]) {
     }
 }
 
-/// A texture's image: one this backend made, or one it imported, which
-/// stays the caller's.
+/// A texture's image: one this backend made, one it imported, which stays
+/// the caller's, or a plane of a video frame that it imported.
 enum Image {
     Owned(ImageAllocation),
-    Imported { image: vk::Image, view: vk::ImageView },
+    Imported {
+        image: vk::Image,
+        view: vk::ImageView,
+    },
+    /// A dmabuf video frame plane, destroyed by this backend along with `keep_alive`.
+    #[cfg(unix)]
+    Video {
+        plane: crate::video_import::Plane,
+        keep_alive: mln_gfx::gpu::GpuImage,
+        acquired: bool,
+    },
 }
 
 impl Image {
@@ -86,6 +99,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.image(),
             Image::Imported { image, .. } => *image,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.image,
         }
     }
 
@@ -93,6 +108,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.image_view(),
             Image::Imported { view, .. } => *view,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.view,
         }
     }
 
@@ -101,6 +118,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.level_view(),
             Image::Imported { view, .. } => *view,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.view,
         }
     }
 }
@@ -393,6 +412,15 @@ pub struct VulkanGpu {
     /// The textures that passes since the last flush drew into, which go
     /// to another queue family after them.
     drawn: Vec<TextureId>,
+    /// Sync-file wait semaphores for unacquired video planes, held until submit succeeds.
+    #[cfg(unix)]
+    video_waits: Vec<vk::Semaphore>,
+    /// Destroyed video planes awaiting a `VK_QUEUE_FAMILY_FOREIGN_EXT` release
+    /// barrier: `(image, transient)` where `transient` planes were destroyed
+    /// before acquire while `frame` was open (so they also acquire in `uploads`
+    /// and are dropped if submit fails).
+    #[cfg(unix)]
+    video_releases: Vec<(vk::Image, bool)>,
     pass: Option<OpenPass>,
     /// The serial of the last submit known to have finished.
     finished_serial: u64,
@@ -555,6 +583,10 @@ impl VulkanGpu {
             uploads_epoch: 0,
             frame: None,
             drawn: Vec::new(),
+            #[cfg(unix)]
+            video_waits: Vec::new(),
+            #[cfg(unix)]
+            video_releases: Vec::new(),
             pass: None,
             finished_serial: 0,
             in_flight: VecDeque::new(),
@@ -653,6 +685,173 @@ impl VulkanGpu {
             released: imported.release_to.is_some(),
             waits: Vec::new(),
         }))
+    }
+
+    /// Imports a dmabuf video frame's planes as sampled textures holding
+    /// `keep_alive`; the next successful submit acquires them from
+    /// `VK_QUEUE_FAMILY_FOREIGN_EXT` after the decoder's sync-file fences.
+    #[cfg(unix)]
+    fn import_dma_buf(
+        &mut self,
+        fourcc: u32,
+        modifier: u64,
+        size: Size,
+        planes: &[DmaBufPlane],
+        keep_alive: &mln_gfx::gpu::GpuImage,
+    ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
+        let (layout, imported, semaphores) = crate::video_import::import(&self.device, fourcc, modifier, size, planes)?;
+        self.video_waits.extend(semaphores);
+        let textures = imported
+            .into_iter()
+            .map(|plane| {
+                let (format, vk_format, plane_size) = (plane.format, plane.vk_format, plane.size);
+                self.textures.insert(Texture {
+                    image: Image::Video { plane, keep_alive: keep_alive.clone(), acquired: false },
+                    format,
+                    vk_format,
+                    size: plane_size,
+                    usage: TextureUsage { sampled: true, ..TextureUsage::default() },
+                    aspect: vk::ImageAspectFlags::COLOR,
+                    mipmapped: false,
+                    mip_levels: 1,
+                    layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    release_to: None,
+                    released: false,
+                    waits: Vec::new(),
+                })
+            })
+            .collect();
+        Ok((layout, textures))
+    }
+
+    #[cfg(unix)]
+    fn prune_unused_video_waits(&mut self) {
+        let any_pending = self.video_releases.iter().any(|&(_, transient)| transient)
+            || self.textures.values().any(|texture| matches!(texture.image, Image::Video { acquired: false, .. }));
+        if !any_pending {
+            let device = self.device.shared.device();
+            for semaphore in self.video_waits.drain(..) {
+                // SAFETY: these semaphores were never submitted.
+                unsafe { device.destroy_semaphore(semaphore, None) };
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn pending_video_barriers(&self) -> (Vec<vk::Image>, Vec<vk::Image>) {
+        let acquires = self
+            .textures
+            .values()
+            .filter_map(|t| match &t.image {
+                Image::Video { plane, acquired: false, .. } => Some(plane.image),
+                _ => None,
+            })
+            .chain(self.video_releases.iter().filter_map(|&(image, transient)| transient.then_some(image)))
+            .collect();
+        let releases = self.video_releases.iter().map(|&(image, _)| image).collect();
+        (acquires, releases)
+    }
+
+    /// Records `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire (`acquire = true`) or
+    /// release (`acquire = false`) barriers for `images`.
+    #[cfg(unix)]
+    fn record_video_barriers(&self, command_buffer: vk::CommandBuffer, images: &[vk::Image], acquire: bool) {
+        if images.is_empty() {
+            return;
+        }
+        let queue = self.device.shared.queue_family_index();
+        let (layouts, dst_access, queues, stages) = if acquire {
+            (
+                (vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
+                vk::AccessFlags::SHADER_READ,
+                (vk::QUEUE_FAMILY_FOREIGN_EXT, queue),
+                (vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::FRAGMENT_SHADER),
+            )
+        } else {
+            (
+                (vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::GENERAL),
+                vk::AccessFlags::empty(),
+                (queue, vk::QUEUE_FAMILY_FOREIGN_EXT),
+                (vk::PipelineStageFlags::FRAGMENT_SHADER, vk::PipelineStageFlags::BOTTOM_OF_PIPE),
+            )
+        };
+        let barriers: Vec<_> = images
+            .iter()
+            .map(|&image| {
+                vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .old_layout(layouts.0)
+                    .new_layout(layouts.1)
+                    .dst_access_mask(dst_access)
+                    .src_queue_family_index(queues.0)
+                    .dst_queue_family_index(queues.1)
+                    .subresource_range(levels(vk::ImageAspectFlags::COLOR, 0, 1))
+            })
+            .collect();
+        // SAFETY: recording outside a render pass; every image is alive in `layouts.0`.
+        unsafe {
+            self.vk().cmd_pipeline_barrier(
+                command_buffer,
+                stages.0,
+                stages.1,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &barriers,
+            );
+        }
+    }
+
+    /// Submits foreign-queue release barriers for all acquired video planes
+    /// and waits on that submission's fence before teardown destroys images
+    /// and drops `keep_alive` owners.
+    #[cfg(unix)]
+    fn release_acquired_video_planes_for_drop(&mut self) {
+        let device = self.device.shared.device();
+        for semaphore in self.video_waits.drain(..) {
+            // SAFETY: these semaphores were never submitted.
+            unsafe { device.destroy_semaphore(semaphore, None) };
+        }
+        let images: Vec<vk::Image> = self
+            .video_releases
+            .drain(..)
+            .filter_map(|(image, transient)| (!transient).then_some(image))
+            .chain(self.textures.values().filter_map(|t| match &t.image {
+                Image::Video { plane, acquired: true, .. } => Some(plane.image),
+                _ => None,
+            }))
+            .collect();
+        if self.device.lost().is_some() || images.is_empty() {
+            return;
+        }
+        let Ok(command_buffer) = self.begin_command_buffer() else {
+            return;
+        };
+        self.record_video_barriers(command_buffer, &images, false);
+        let device = self.device.shared.device();
+        // SAFETY: `command_buffer` is recording and its images stay alive until after `wait_for_fences`.
+        if self
+            .device
+            .note_loss("releasing video planes on drop", unsafe { device.end_command_buffer(command_buffer) })
+            .is_err()
+        {
+            return;
+        }
+        // SAFETY: the fence is made, waited for, and destroyed here.
+        let Ok(fence) = (unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }) else {
+            return;
+        };
+        let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&command_buffer));
+        // `with_queue` calls `note_loss` on the Vulkan submit result without
+        // marking a healthy shared device lost on a host queue-lock refusal.
+        if self.device.with_queue(|queue| unsafe { device.queue_submit(queue, &[submit], fence) }).is_ok() {
+            // SAFETY: `fence` was attached to the successful submit above.
+            let _ = self.device.note_loss("waiting for video plane release on drop", unsafe {
+                device.wait_for_fences(&[fence], true, u64::MAX)
+            });
+        }
+        // SAFETY: `fence` is either signaled or was never submitted.
+        unsafe { device.destroy_fence(fence, None) };
     }
 
     /// `texture`, as an import of its image would describe it.
@@ -1226,8 +1425,21 @@ impl VulkanGpu {
     /// since then, which release what they drew into to its queue family,
     /// then `recorded`, with the waits and signals of the next submit.
     fn submit_batch(&mut self, recorded: Option<vk::CommandBuffer>) -> Result<(), GpuError> {
+        #[cfg(unix)]
+        let (video_acquires, video_releases) = self.pending_video_barriers();
+        #[cfg(unix)]
+        {
+            if !video_acquires.is_empty() {
+                let _ = self.uploads()?;
+            }
+            if !video_releases.is_empty() {
+                let _ = self.frame()?;
+            }
+        }
         let mut command_buffers = Vec::with_capacity(3);
         if let Some(uploads) = self.uploads.take() {
+            #[cfg(unix)]
+            self.record_video_barriers(uploads, &video_acquires, true);
             memory_barrier(
                 self.device.shared.device(),
                 uploads,
@@ -1238,6 +1450,8 @@ impl VulkanGpu {
         }
         if let Some(frame) = self.frame.take() {
             self.release(frame);
+            #[cfg(unix)]
+            self.record_video_barriers(frame, &video_releases, false);
             command_buffers.push(frame);
             #[cfg(feature = "bench")]
             if let Some(timer) = &mut self.timer {
@@ -1246,14 +1460,22 @@ impl VulkanGpu {
         }
         command_buffers.extend(recorded);
         let submitted = self.submit_commands(&command_buffers);
-        // The batch consumes its semaphores even on failure. The surface
-        // can destroy them before the next submit.
+        // The batch consumes its surface semaphores even on failure. The
+        // surface can destroy them before the next submit.
         self.waits.clear();
         self.signals.clear();
         self.timeline = false;
         let fence = match submitted {
             Ok(fence) => fence,
             Err(error) => {
+                #[cfg(unix)]
+                {
+                    // `frame` was abandoned, so transient planes will never be
+                    // sampled; live unacquired planes, waits, and acquired
+                    // releases stay intact for the next submit.
+                    self.video_releases.retain(|&(_, transient)| !transient);
+                    self.prune_unused_video_waits();
+                }
                 // A fence failure can leave buffers recording. A lost device
                 // can still have the submission pending, so leave those
                 // buffers with their pool until teardown.
@@ -1265,6 +1487,24 @@ impl VulkanGpu {
                 return Err(error);
             }
         };
+        #[cfg(unix)]
+        {
+            for texture in self.textures.values_mut() {
+                if let Image::Video { acquired, .. } = &mut texture.image {
+                    *acquired = true;
+                }
+            }
+            let waits = std::mem::take(&mut self.video_waits);
+            if !waits.is_empty() {
+                self.destroy_later(move |device| {
+                    for semaphore in waits {
+                        // SAFETY: the submit that waited for it has finished.
+                        unsafe { device.destroy_semaphore(semaphore, None) };
+                    }
+                });
+            }
+            self.video_releases.clear();
+        }
         let serial = self.next_serial;
         self.in_flight.push_back(Submission { serial, fence, command_buffers });
         self.next_serial = serial + 1;
@@ -1288,9 +1528,18 @@ impl VulkanGpu {
         // name live resources.
         let ended =
             command_buffers.iter().try_for_each(|&command_buffer| unsafe { device.end_command_buffer(command_buffer) });
-        let wait_semaphores: Vec<vk::Semaphore> = self.waits.iter().map(|&(semaphore, ..)| semaphore).collect();
-        let wait_values: Vec<u64> = self.waits.iter().map(|&(_, value, _)| value).collect();
-        let wait_stages: Vec<vk::PipelineStageFlags> = self.waits.iter().map(|&(.., stages)| stages).collect();
+        #[cfg(unix)]
+        let video_waits = &self.video_waits[..];
+        #[cfg(not(unix))]
+        let video_waits: &[vk::Semaphore] = &[];
+        let wait_semaphores: Vec<_> = self.waits.iter().map(|&(s, ..)| s).chain(video_waits.iter().copied()).collect();
+        let wait_values: Vec<_> = self.waits.iter().map(|&(_, v, _)| v).chain(video_waits.iter().map(|_| 0)).collect();
+        let wait_stages: Vec<_> = self
+            .waits
+            .iter()
+            .map(|&(.., s)| s)
+            .chain(video_waits.iter().map(|_| vk::PipelineStageFlags::ALL_COMMANDS))
+            .collect();
         let signal_semaphores: Vec<vk::Semaphore> = self.signals.iter().map(|&(semaphore, _)| semaphore).collect();
         let signal_values: Vec<u64> = self.signals.iter().map(|&(_, value)| value).collect();
         let mut timeline_info = vk::TimelineSemaphoreSubmitInfo::default()
@@ -1418,6 +1667,24 @@ impl VulkanGpu {
 impl Gpu for VulkanGpu {
     fn caps(&self) -> &Caps {
         &self.caps
+    }
+
+    /// Imports dmabufs, with `VK_EXT_external_memory_dma_buf` and
+    /// `VK_EXT_image_drm_format_modifier`, an image for each plane.
+    fn import_sampled_planes(&mut self, source: &mln_gfx::gpu::GpuImage) -> Result<ImportedPlanes, GpuError> {
+        #[cfg(unix)]
+        if let Some(frame) = source.downcast_ref::<GpuFrame>() {
+            return match frame {
+                GpuFrame::DmaBuf { fourcc, modifier, size, planes, color } => {
+                    let (layout, planes) = self.import_dma_buf(*fourcc, *modifier, *size, planes, source)?;
+                    Ok(ImportedPlanes { layout, planes, color: *color })
+                }
+                frame => Err(GpuError::Unsupported(format!("importing {} video frames", frame.kind()))),
+            };
+        }
+        #[cfg(not(unix))]
+        let _ = source;
+        Err(GpuError::Unsupported("importing external planes on Vulkan".to_owned()))
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
@@ -1634,6 +1901,10 @@ impl Gpu for VulkanGpu {
             return Err(open_pass("copying an image"));
         }
         let dst = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
+        #[cfg(unix)]
+        if let Image::Video { .. } = dst.image {
+            return Err(GpuError::Invalid("a write to a video frame's plane".to_owned()));
+        }
         let (image, layout, aspect, dst_size, dst_ok) = (
             dst.image.image(),
             dst.layout,
@@ -1935,6 +2206,10 @@ impl Gpu for VulkanGpu {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.usage.sampled {
             return Err(GpuError::Invalid("a write to a texture that isn't sampled".to_owned()));
+        }
+        #[cfg(unix)]
+        if let Image::Video { .. } = entry.image {
+            return Err(GpuError::Invalid("a write to a video frame's plane".to_owned()));
         }
         region.write_bytes_per_row(entry.size, entry.format, data)?;
         let size = region.size;
@@ -2239,8 +2514,26 @@ impl Gpu for VulkanGpu {
                 for framebuffer in framebuffers {
                     self.discard(Garbage::Framebuffer(framebuffer));
                 }
-                if let Image::Owned(image) = texture.image {
-                    self.discard(Garbage::Image(image));
+                match texture.image {
+                    Image::Owned(image) => self.discard(Garbage::Image(image)),
+                    Image::Imported { .. } => {}
+                    #[cfg(unix)]
+                    Image::Video { plane, keep_alive, acquired } => {
+                        if acquired || self.frame.is_some() {
+                            self.video_releases.push((plane.image, !acquired));
+                            self.destroy_later(move |device| {
+                                // SAFETY: the submits that sampled and released the
+                                // plane have finished.
+                                unsafe { plane.destroy(device) };
+                                drop(keep_alive);
+                            });
+                        } else {
+                            // SAFETY: never acquired and no open frame references it.
+                            unsafe { plane.destroy(self.vk()) };
+                            drop(keep_alive);
+                            self.prune_unused_video_waits();
+                        }
+                    }
                 }
             }
             ResourceId::Sampler(id) => {
@@ -2623,6 +2916,8 @@ impl Gpu for VulkanGpu {
 
 impl Drop for VulkanGpu {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        self.release_acquired_video_planes_for_drop();
         self.device.wait_idle("dropping a VulkanGpu");
         for (_, prepared) in std::mem::take(&mut self.prepared_pipelines) {
             if let Some(Ok(pipeline)) = prepared.take() {
@@ -2635,8 +2930,15 @@ impl Drop for VulkanGpu {
             buffer.allocation.destroy(device, allocator);
         }
         for (_, texture) in self.textures.drain() {
-            if let Image::Owned(image) = texture.image {
-                image.destroy(device, allocator);
+            match texture.image {
+                Image::Owned(image) => image.destroy(device, allocator),
+                Image::Imported { .. } => {}
+                #[cfg(unix)]
+                Image::Video { plane, keep_alive, .. } => {
+                    // SAFETY: the device is idle.
+                    unsafe { plane.destroy(device) };
+                    drop(keep_alive);
+                }
             }
         }
         for (_, Readback { staging, .. }) in self.readbacks.drain() {
