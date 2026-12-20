@@ -34,6 +34,7 @@ use super::js::{
     shader_stage, texture_usage,
 };
 use crate::index_table::IndexTable;
+use crate::shader_cache::{ShaderModule, ShaderModuleCache};
 use crate::writes::Writes;
 
 /// Shared page size for small buffers (uniform/storage and vertex/index).
@@ -288,8 +289,8 @@ fn emit(buf: &mut Vec<u32>, words: &[u32]) {
 
 struct Shader {
     program: &'static Program,
-    vs: Handle,
-    fs: Handle,
+    vs: ShaderModule<Handle>,
+    fs: ShaderModule<Handle>,
     buffers: Option<Handle>,
     textures: Option<Handle>,
     buffer_count: usize,
@@ -398,6 +399,7 @@ pub struct WebGpu {
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, (Handle, bool)>,
     shaders: SlotMap<ShaderId, Shader>,
+    shader_modules: ShaderModuleCache<Handle>,
     layout_tags: LayoutTags,
     pipelines: SlotMap<PipelineId, Pipeline>,
     bindings: SlotMap<BindingsId, Bindings>,
@@ -451,6 +453,7 @@ impl WebGpu {
             textures: SlotMap::with_key(),
             samplers: SlotMap::with_key(),
             shaders: SlotMap::with_key(),
+            shader_modules: ShaderModuleCache::default(),
             layout_tags: LayoutTags::default(),
             pipelines: SlotMap::with_key(),
             bindings: SlotMap::with_key(),
@@ -1195,10 +1198,12 @@ impl Gpu for WebGpu {
             DrawIndex::Unused => 0,
         };
         let count = layouts.iter().rposition(|&id| id != 0).map_or(0, |i| i + 1);
+        let vs = self.shader_modules.acquire(&vertex, |code| Handle::new(js::create_shader_module(dev, code)));
+        let fs = self.shader_modules.acquire(&fragment, |code| Handle::new(js::create_shader_module(dev, code)));
         Ok(self.shaders.insert(Shader {
             program,
-            vs: Handle::new(js::create_shader_module(dev, &vertex)),
-            fs: Handle::new(js::create_shader_module(dev, &fragment)),
+            vs,
+            fs,
             buffers,
             textures,
             buffer_count: declaration.buffers.len(),
@@ -1220,8 +1225,8 @@ impl Gpu for WebGpu {
         let pipeline = js::create_render_pipeline(
             self.device.id(),
             shader.pipeline_layout.id(),
-            shader.vs.id(),
-            shader.fs.id(),
+            shader.vs.handle().id(),
+            shader.fs.handle().id(),
             &cfg,
         );
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
@@ -1344,7 +1349,12 @@ impl Gpu for WebGpu {
                 }
             }
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
-            ResourceId::Shader(id) => drop(self.shaders.remove(id)),
+            ResourceId::Shader(id) => {
+                if let Some(shader) = self.shaders.remove(id) {
+                    drop(self.shader_modules.release(shader.vs));
+                    drop(self.shader_modules.release(shader.fs));
+                }
+            }
             ResourceId::Pipeline(id) => drop(self.pipelines.remove(id)),
             ResourceId::Bindings(id) => drop(self.bindings.remove(id)),
             ResourceId::Geometry(id) => drop(self.geometries.remove(id)),

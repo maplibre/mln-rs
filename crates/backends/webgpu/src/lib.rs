@@ -16,6 +16,8 @@ mod image;
 mod index_table;
 #[cfg(target_family = "wasm")]
 mod js;
+#[cfg(any(target_family = "wasm", test))]
+mod shader_cache;
 #[cfg(target_family = "wasm")]
 mod surface_target;
 #[cfg(any(target_family = "wasm", test))]
