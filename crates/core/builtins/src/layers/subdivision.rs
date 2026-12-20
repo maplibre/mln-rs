@@ -13,6 +13,37 @@ use mln_style::tile_id::CanonicalTileID;
 #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
 use crate::layers::tessellator::Tessellator;
 
+struct BorderEdge {
+    a: u32,
+    b: u32,
+    /// The outward direction, -1, 0 or 1 on each axis.
+    out: Point<i16>,
+    uses: u32,
+}
+
+/// Reusable scratch buffers for polygon subdivision and tile border strips,
+/// kept on [`Tessellator`] from one feature to the next.
+#[derive(Default)]
+pub(crate) struct SubdivisionScratch {
+    /// Packed `(x, y)` coordinate to vertex index map.
+    vertex_map: HashMap<u32, u32>,
+    /// Input point index to subdivided vertex index map.
+    point_indices: Vec<u32>,
+    /// Input triangles remapped through `point_indices`.
+    triangles: Vec<[u32; 3]>,
+    /// Convex vertex ring for the current scanline row.
+    row_ring: Vec<u32>,
+    /// Subdivided ring path for outline generation.
+    outline_path: GeometryCoordinates,
+    /// Degenerate-triangle flags, filled only when tracking sources.
+    flat: Vec<bool>,
+    /// Per-split-triangle source indices, filled only when tracking sources.
+    split_sources: Vec<u32>,
+    border_edges: Vec<BorderEdge>,
+    border_edge_indices: HashMap<(u32, u32), usize>,
+    border_outer_vertices: HashMap<(u32, i16, i16), u32>,
+}
+
 /// A polygon's mesh, with vertices of its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SubdividedPolygon {
@@ -37,10 +68,19 @@ pub(crate) fn subdivide_polygon(
     outline: bool,
     tessellator: &mut Tessellator,
 ) -> SubdividedPolygon {
-    let points: Vec<Point<i16>> = polygon.iter().flatten().copied().collect();
-    let triangles = tessellator.triangulate(polygon).to_vec();
+    let (triangles, scratch) = tessellator.triangulate_with_subdivision(polygon);
     let outline = if outline { Some(polygon) } else { None };
-    subdivide_mesh(&points, &triangles, outline, true, Some(canonical), granularity).0
+    subdivide_mesh(
+        polygon.iter().flatten().copied(),
+        triangles,
+        outline,
+        true,
+        Some(canonical),
+        granularity,
+        false,
+        scratch,
+    )
+    .0
 }
 
 /// Splits a polygon and its outline at grid lines without extending the
@@ -52,8 +92,18 @@ pub(crate) fn subdivide_polygon_grid(
     outline: bool,
     tessellator: &mut Tessellator,
 ) -> SubdividedPolygon {
-    let points: Vec<_> = polygon.iter().flatten().copied().collect();
-    subdivide_mesh(&points, tessellator.triangulate(polygon), outline.then_some(polygon), true, None, granularity).0
+    let (triangles, scratch) = tessellator.triangulate_with_subdivision(polygon);
+    subdivide_mesh(
+        polygon.iter().flatten().copied(),
+        triangles,
+        outline.then_some(polygon),
+        true,
+        None,
+        granularity,
+        false,
+        scratch,
+    )
+    .0
 }
 
 /// Splits `triangles`, indices into `points`, on a grid of `granularity`
@@ -68,57 +118,80 @@ pub(crate) fn subdivide_triangles(
     triangles: &[[u32; 3]],
     canonical: &CanonicalTileID,
     granularity: u32,
+    scratch: &mut SubdivisionScratch,
 ) -> (SubdividedPolygon, Vec<u32>) {
-    subdivide_mesh(points, triangles, None, false, Some(canonical), granularity)
+    subdivide_mesh(points.iter().copied(), triangles, None, false, Some(canonical), granularity, true, scratch)
 }
 
 /// The mesh of [`subdivide_triangles`], with the `outline` of the polygon
 /// that `points` are the rings of, if any, and the points at one place one
-/// vertex if `share_points`.
+/// vertex if `share_points`. Computes per-vertex source triangle indices
+/// only when `track_sources` is true.
+#[expect(clippy::too_many_arguments, reason = "internal helper shared by polygon and triangle subdivision")]
 fn subdivide_mesh(
-    points: &[Point<i16>],
+    points: impl Iterator<Item = Point<i16>>,
     triangles: &[[u32; 3]],
     outline: Option<&GeometryCollection>,
     share_points: bool,
     canonical: Option<&CanonicalTileID>,
     granularity: u32,
+    track_sources: bool,
+    scratch: &mut SubdivisionScratch,
 ) -> (SubdividedPolygon, Vec<u32>) {
+    scratch.vertex_map.clear();
+    scratch.point_indices.clear();
+    scratch.triangles.clear();
+
     let mut subdivider = Subdivider {
-        vertices: Vec::new(),
-        indices: HashMap::default(),
+        vertices: Vec::with_capacity(points.size_hint().0),
+        indices: &mut scratch.vertex_map,
         granularity,
         cell_size: f64::from(EXTENT) / f64::from(granularity),
     };
-    let indices: Vec<u32> =
-        points.iter().map(|&p| if share_points { subdivider.index(vec(p)) } else { subdivider.push(p) }).collect();
-    let triangles: Vec<[u32; 3]> = triangles.iter().map(|triangle| triangle.map(|i| indices[i as usize])).collect();
-    let mut sources = vec![u32::MAX; subdivider.vertices.len()];
-    for (source, triangle) in triangles.iter().enumerate() {
-        for &i in triangle {
-            sources[i as usize] = sources[i as usize].min(source as u32);
+    scratch
+        .point_indices
+        .extend(points.map(|p| if share_points { subdivider.index(vec(p)) } else { subdivider.push(p) }));
+    let point_indices = &scratch.point_indices;
+    scratch.triangles.extend(triangles.iter().map(|triangle| triangle.map(|i| point_indices[i as usize])));
+
+    let mut sources = if track_sources {
+        let mut sources = vec![u32::MAX; subdivider.vertices.len()];
+        for (source, triangle) in scratch.triangles.iter().enumerate() {
+            for &i in triangle {
+                sources[i as usize] = sources[i as usize].min(source as u32);
+            }
         }
-    }
-    // A vertex that splitting adds takes a source with an area where it
-    // lies in one: a triangle whose corners lie on a line has no weights
-    // for it.
-    let flat: Vec<bool> = triangles
-        .iter()
-        .map(|t| {
+        // A vertex that splitting adds takes a source with an area where it
+        // lies in one: a triangle whose corners lie on a line has no weights
+        // for it.
+        scratch.flat.clear();
+        scratch.flat.extend(scratch.triangles.iter().map(|t| {
             let [a, b, c] = t.map(|i| subdivider.position(i));
             (b - a).perp_dot(c - a) == 0.0
-        })
-        .collect();
-    let (mut triangles, split_sources) = subdivider.split_triangles(&triangles);
-    sources.resize(subdivider.vertices.len(), u32::MAX);
-    for (triangle, source) in triangles.iter().zip(split_sources) {
-        for &i in triangle {
-            let current = sources[i as usize];
-            if current == u32::MAX || (flat[current as usize] && !flat[source as usize]) {
-                sources[i as usize] = source;
+        }));
+        sources
+    } else {
+        Vec::new()
+    };
+
+    let mut triangles = subdivider.split_triangles(
+        &scratch.triangles,
+        track_sources,
+        &mut scratch.row_ring,
+        &mut scratch.split_sources,
+    );
+    if track_sources {
+        sources.resize(subdivider.vertices.len(), u32::MAX);
+        for (triangle, &source) in triangles.iter().zip(&scratch.split_sources) {
+            for &i in triangle {
+                let current = sources[i as usize];
+                if current == u32::MAX || (scratch.flat[current as usize] && !scratch.flat[source as usize]) {
+                    sources[i as usize] = source;
+                }
             }
         }
     }
-    let mut lines = outline.map(|polygon| subdivider.outline(polygon)).unwrap_or_default();
+    let mut lines = outline.map(|polygon| subdivider.outline(polygon, &mut scratch.outline_path)).unwrap_or_default();
 
     if let Some(tile) = canonical {
         subdivider.move_off_pole_rows();
@@ -129,19 +202,21 @@ fn subdivide_mesh(
         triangles.retain(|triangle| triangle.iter().all(inside));
         lines.retain(|line| line.iter().all(inside));
     }
-    sources.resize(subdivider.vertices.len(), u32::MAX);
+    if track_sources {
+        sources.resize(subdivider.vertices.len(), u32::MAX);
+    }
     (SubdividedPolygon { vertices: subdivider.vertices, triangles, lines }, sources)
 }
 
-struct Subdivider {
+struct Subdivider<'a> {
     vertices: Vec<Point<i16>>,
     /// The index of the vertex at each position.
-    indices: HashMap<u32, u32>,
+    indices: &'a mut HashMap<u32, u32>,
     granularity: u32,
     cell_size: f64,
 }
 
-impl Subdivider {
+impl Subdivider<'_> {
     fn key(p: Point<i16>) -> u32 {
         (u32::from(p.x as u16) << 16) | u32::from(p.y as u16)
     }
@@ -172,18 +247,28 @@ impl Subdivider {
     }
 
     /// Splits each triangle by the rows of cells it crosses, and each row
-    /// by the cell boundaries in it. Also returns the index of the triangle
-    /// each piece was split from.
-    fn split_triangles(&mut self, triangles: &[[u32; 3]]) -> (Vec<[u32; 3]>, Vec<u32>) {
+    /// by the cell boundaries in it. When `track_sources` is true, records
+    /// the source triangle index for each split piece in `split_sources`.
+    fn split_triangles(
+        &mut self,
+        triangles: &[[u32; 3]],
+        track_sources: bool,
+        row_ring: &mut Vec<u32>,
+        split_sources: &mut Vec<u32>,
+    ) -> Vec<[u32; 3]> {
+        if track_sources {
+            split_sources.clear();
+        }
         if self.granularity < 2 {
             let mut triangles = triangles.to_vec();
             wind_counter_clockwise(&self.vertices, &mut triangles);
-            let sources = (0..triangles.len() as u32).collect();
-            return (triangles, sources);
+            if track_sources {
+                split_sources.extend(0..triangles.len() as u32);
+            }
+            return triangles;
         }
 
-        let mut split = Vec::new();
-        let mut sources = Vec::new();
+        let mut split = Vec::with_capacity(triangles.len());
         for (source, &triangle) in triangles.iter().enumerate() {
             let corners = triangle.map(|i| self.position(i));
             let min = corners[0].min(corners[1]).min(corners[2]);
@@ -194,22 +279,24 @@ impl Subdivider {
             let first_row = (min.y / self.cell_size).floor() as i32;
             let end_row = (max.y / self.cell_size).ceil() as i32;
             for row in first_row..end_row {
-                let ring = self.row_ring(row, &corners, &triangle);
-                scanline_triangulate_vertex_ring(&self.vertices, &ring, &mut split);
+                self.row_ring(row, &corners, &triangle, row_ring);
+                scanline_triangulate_vertex_ring(&self.vertices, row_ring, &mut split);
             }
-            sources.resize(split.len(), source as u32);
+            if track_sources {
+                split_sources.resize(split.len(), source as u32);
+            }
         }
-        (split, sources)
+        split
     }
 
-    /// The convex ring of the part of the triangle with `corners` and
-    /// vertex `indices` that lies in a row of cells, with a vertex wherever
-    /// its edges cross a cell boundary.
-    fn row_ring(&mut self, row: i32, corners: &[DVec2; 3], indices: &[u32; 3]) -> Vec<u32> {
+    /// Fills `ring` with the convex ring of the part of the triangle with
+    /// `corners` and vertex `indices` that lies in a row of cells, with a
+    /// vertex wherever its edges cross a cell boundary.
+    fn row_ring(&mut self, row: i32, corners: &[DVec2; 3], indices: &[u32; 3], ring: &mut Vec<u32>) {
         let top = f64::from(row) * self.cell_size;
         let bottom = top + self.cell_size;
         let row = Row { top, bottom };
-        let mut ring = Vec::new();
+        ring.clear();
 
         for edge in 0..3 {
             let a = corners[edge];
@@ -239,7 +326,7 @@ impl Subdivider {
             let enter_x = a.x + dir.x * t_enter.max(0.0);
             let exit_x = a.x + dir.x * t_exit.min(1.0);
             if dir.x != 0.0 {
-                self.add_edge_crossings(&mut ring, a, b, enter_x, exit_x);
+                self.add_edge_crossings(ring, a, b, enter_x, exit_x);
             }
             if !horizontal && t_exit < 1.0 {
                 ring.push(self.index(a + dir * t_exit));
@@ -248,10 +335,9 @@ impl Subdivider {
                 ring.push(b_index);
             }
             if !horizontal && (b.y <= top || b.y >= bottom) {
-                self.add_boundary_crossings(&mut ring, a, b, c, exit_x, row);
+                self.add_boundary_crossings(ring, a, b, c, exit_x, row);
             }
         }
-        ring
     }
 
     /// Adds where the edge from `a` to `b` crosses the vertical cell
@@ -307,10 +393,10 @@ impl Subdivider {
     }
 
     /// The lines of the polygon's rings, closed and subdivided.
-    fn outline(&mut self, polygon: &GeometryCollection) -> Vec<[u32; 2]> {
+    fn outline(&mut self, polygon: &GeometryCollection, path: &mut GeometryCoordinates) -> Vec<[u32; 2]> {
         let mut lines = Vec::new();
         for ring in polygon.iter() {
-            let path = subdivide_vertex_line(ring, self.granularity, true);
+            subdivide_vertex_line_into(ring, self.granularity, true, path);
             lines.extend(path.windows(2).map(|segment| [self.index(vec(segment[0])), self.index(vec(segment[1]))]));
         }
         lines
@@ -384,23 +470,35 @@ pub(crate) const TILE_BORDER_STRIP_WIDTH: i16 = (EXTENT / 256) as i16;
 /// triangles on both sides of the border belongs to a tile with a buffer and
 /// gets none, and neither do pole borders or the zoom 0 tile's antimeridian
 /// edges.
-pub(crate) fn add_tile_border_strips(mesh: &mut SubdividedPolygon, canonical: &CanonicalTileID, width: i16) {
-    struct BorderEdge {
-        a: u32,
-        b: u32,
-        /// The outward direction, -1, 0 or 1 on each axis.
-        out: Point<i16>,
-        uses: u32,
-    }
-
+pub(crate) fn add_tile_border_strips(
+    mesh: &mut SubdividedPolygon,
+    canonical: &CanonicalTileID,
+    width: i16,
+    scratch: &mut SubdivisionScratch,
+) {
     let extent = EXTENT as i16;
     let north_pole_tile = canonical.y == 0;
     let south_pole_tile = canonical.y == (1u32 << canonical.z) - 1;
     let wraps_x = canonical.z == 0;
-    let vertices = &mut mesh.vertices;
+    if mesh.triangles.is_empty() || (wraps_x && north_pole_tile && south_pole_tile) {
+        return;
+    }
+    // Most polygons lie strictly inside the tile; skip building border edge
+    // maps when no vertex sits on an active tile border.
+    let has_border_vertex = mesh.vertices.iter().any(|p| {
+        (!wraps_x && (p.x == 0 || p.x == extent))
+            || (!north_pole_tile && p.y == 0)
+            || (!south_pole_tile && p.y == extent)
+    });
+    if !has_border_vertex {
+        return;
+    }
 
-    let mut edges: Vec<BorderEdge> = Vec::new();
-    let mut edge_indices: HashMap<(u32, u32), usize> = HashMap::default();
+    let vertices = &mut mesh.vertices;
+    let edges = &mut scratch.border_edges;
+    let edge_indices = &mut scratch.border_edge_indices;
+    edges.clear();
+    edge_indices.clear();
     for triangle in &mesh.triangles {
         for e in 0..3 {
             let (a, b) = (triangle[e], triangle[(e + 1) % 3]);
@@ -427,8 +525,12 @@ pub(crate) fn add_tile_border_strips(mesh: &mut SubdividedPolygon, canonical: &C
             edges[index].uses += 1;
         }
     }
+    if edges.is_empty() {
+        return;
+    }
 
-    let mut outer_vertices: HashMap<(u32, i16, i16), u32> = HashMap::default();
+    let outer_vertices = &mut scratch.border_outer_vertices;
+    outer_vertices.clear();
     let mut outer = |vertices: &mut Vec<Point<i16>>, index: u32, out: Point<i16>| {
         *outer_vertices.entry((index, out.x, out.y)).or_insert_with(|| {
             let p = vertices[index as usize];
@@ -443,70 +545,6 @@ pub(crate) fn add_tile_border_strips(mesh: &mut SubdividedPolygon, canonical: &C
         mesh.triangles.extend([[edge.a, edge.b, outer_b], [edge.a, outer_b, outer_a]]);
     }
     wind_counter_clockwise(vertices, &mut mesh.triangles[first_strip..]);
-}
-
-/// Inserts a vertex wherever the line crosses a cell boundary; `is_ring`
-/// closes the line first.
-#[must_use]
-pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ring: bool) -> GeometryCoordinates {
-    if line.len() < 2 {
-        return GeometryCoordinates::new();
-    }
-    let close_ring = is_ring && line.first() != line.last();
-    let segment_ends = line.iter().skip(1).chain(close_ring.then_some(&line[0]));
-    let segments = line.iter().zip(segment_ends);
-    if granularity < 2 {
-        return line.iter().chain(close_ring.then_some(&line[0])).copied().collect();
-    }
-
-    let cell_size = (f64::from(EXTENT) / f64::from(granularity)).floor();
-    let mut result = vec![line[0]];
-    // The values are integral and in range.
-    let mut push = |p: DVec2| {
-        let p = Point::new(p.x as i16, p.y as i16);
-        if result.last() != Some(&p) {
-            result.push(p);
-        }
-    };
-
-    for (&p0, &p1) in segments {
-        let (v0, v1) = (vec(p0), vec(p1));
-        let dir = v1 - v0;
-        if dir == DVec2::ZERO {
-            continue;
-        }
-        // The distance to the next boundary on an axis, as a fraction of
-        // the segment: infinite on an axis the segment doesn't move along.
-        let next_boundary = |at: f64, dir: f64| {
-            if dir > 0.0 {
-                ((at / cell_size).floor() + 1.0) * cell_size
-            } else {
-                ((at / cell_size).ceil() - 1.0) * cell_size
-            }
-        };
-        let mut at = v0;
-        loop {
-            let boundary = DVec2::new(next_boundary(at.x, dir.x), next_boundary(at.y, dir.y));
-            let to_boundary = (at - boundary).abs();
-            let to_end = (at - v1).abs();
-            let fraction =
-                |to_boundary: f64, dir: f64| if dir == 0.0 { f64::INFINITY } else { to_boundary / dir.abs() };
-            let (fraction_x, fraction_y) = (fraction(to_boundary.x, dir.x), fraction(to_boundary.y, dir.y));
-
-            if (to_end.x <= to_boundary.x || dir.x == 0.0) && (to_end.y <= to_boundary.y || dir.y == 0.0) {
-                break;
-            }
-            if (fraction_x < fraction_y && dir.x != 0.0) || dir.y == 0.0 {
-                at = DVec2::new(boundary.x, at.y + dir.y * fraction_x);
-                push(DVec2::new(at.x, at.y.round()));
-            } else {
-                at = DVec2::new(at.x + dir.x * fraction_y, boundary.y);
-                push(DVec2::new(at.x.round(), at.y));
-            }
-        }
-        push(v1);
-    }
-    result
 }
 
 /// Reorders every triangle to counter-clockwise winding in tile space.
@@ -559,6 +597,83 @@ pub(crate) fn scanline_triangulate_vertex_ring(vertices: &[Point<i16>], ring: &[
         if candidate_a == candidate_b {
             break;
         }
+    }
+}
+
+/// Inserts a vertex wherever the line crosses a cell boundary; `is_ring`
+/// closes the line first.
+#[must_use]
+pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ring: bool) -> GeometryCoordinates {
+    let mut result = GeometryCoordinates::new();
+    subdivide_vertex_line_into(line, granularity, is_ring, &mut result);
+    result
+}
+
+/// Like [`subdivide_vertex_line`], writing into `result` after clearing it.
+pub(crate) fn subdivide_vertex_line_into(
+    line: &[Point<i16>],
+    granularity: u32,
+    is_ring: bool,
+    result: &mut GeometryCoordinates,
+) {
+    result.clear();
+    if line.len() < 2 {
+        return;
+    }
+    let close_ring = is_ring && line.first() != line.last();
+    let segment_ends = line.iter().skip(1).chain(close_ring.then_some(&line[0]));
+    let segments = line.iter().zip(segment_ends);
+    if granularity < 2 {
+        result.extend(line.iter().chain(close_ring.then_some(&line[0])).copied());
+        return;
+    }
+
+    let cell_size = (f64::from(EXTENT) / f64::from(granularity)).floor();
+    result.push(line[0]);
+    // The values are integral and in range.
+    let mut push = |p: DVec2| {
+        let p = Point::new(p.x as i16, p.y as i16);
+        if result.last() != Some(&p) {
+            result.push(p);
+        }
+    };
+
+    for (&p0, &p1) in segments {
+        let (v0, v1) = (vec(p0), vec(p1));
+        let dir = v1 - v0;
+        if dir == DVec2::ZERO {
+            continue;
+        }
+        // The distance to the next boundary on an axis, as a fraction of
+        // the segment: infinite on an axis the segment doesn't move along.
+        let next_boundary = |at: f64, dir: f64| {
+            if dir > 0.0 {
+                ((at / cell_size).floor() + 1.0) * cell_size
+            } else {
+                ((at / cell_size).ceil() - 1.0) * cell_size
+            }
+        };
+        let mut at = v0;
+        loop {
+            let boundary = DVec2::new(next_boundary(at.x, dir.x), next_boundary(at.y, dir.y));
+            let to_boundary = (at - boundary).abs();
+            let to_end = (at - v1).abs();
+            let fraction =
+                |to_boundary: f64, dir: f64| if dir == 0.0 { f64::INFINITY } else { to_boundary / dir.abs() };
+            let (fraction_x, fraction_y) = (fraction(to_boundary.x, dir.x), fraction(to_boundary.y, dir.y));
+
+            if (to_end.x <= to_boundary.x || dir.x == 0.0) && (to_end.y <= to_boundary.y || dir.y == 0.0) {
+                break;
+            }
+            if (fraction_x < fraction_y && dir.x != 0.0) || dir.y == 0.0 {
+                at = DVec2::new(boundary.x, at.y + dir.y * fraction_x);
+                push(DVec2::new(at.x, at.y.round()));
+            } else {
+                at = DVec2::new(at.x + dir.x * fraction_y, boundary.y);
+                push(DVec2::new(at.x.round(), at.y));
+            }
+        }
+        push(v1);
     }
 }
 

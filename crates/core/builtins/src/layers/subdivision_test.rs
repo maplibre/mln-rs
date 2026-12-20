@@ -9,7 +9,8 @@ use mln_style::subdivision_granularity::SubdivisionGranularityExpression;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::{
-    SubdividedPolygon, TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon, subdivide_vertex_line,
+    SubdividedPolygon, SubdivisionScratch, TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon,
+    subdivide_triangles, subdivide_vertex_line,
 };
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::square;
@@ -172,7 +173,7 @@ fn subdivision_splits_on_cell_boundaries_and_keeps_the_area() {
 fn border_strips_extend_each_edge_of_a_fill_that_ends_at_the_tile_border() {
     let tile = CanonicalTileID::new(9, 255, 149);
     let mut result = subdivide(&square(0, 0, E, E), tile, 4);
-    add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH);
+    add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH, &mut SubdivisionScratch::default());
 
     // The grid's 32 triangles, two more for each of its 16 cell edges on the
     // border, and five outer vertices a side.
@@ -200,7 +201,7 @@ fn border_strips_go_only_where_the_fill_ends_on_a_border_with_a_neighbor() {
         (CanonicalTileID::new(0, 0, 0), full, [false; 4]),
     ] {
         let mut result = subdivide(&polygon, tile, 4);
-        add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH);
+        add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH, &mut SubdivisionScratch::default());
         let (near, far) = (-TILE_BORDER_STRIP_WIDTH, E + TILE_BORDER_STRIP_WIDTH);
         let has = |at: fn(&Point<i16>) -> i16, value: i16| result.vertices.iter().any(|v| at(v) == value);
         let found = [has(|v| v.y, near), has(|v| v.y, far), has(|v| v.x, near), has(|v| v.x, far)];
@@ -271,4 +272,32 @@ fn a_vertex_line_gets_a_vertex_on_each_cell_boundary_it_crosses() {
     assert_eq!(subdivide_vertex_line(&[p(0, 0), p(E, E)], 2, false), vec![p(0, 0), p(half, half), p(E, E)]);
     // A ring closes back at its start.
     assert_eq!(subdivide_vertex_line(&[p(0, 0), p(E, 0), p(E, E)], 1, true), vec![p(0, 0), p(E, 0), p(E, E), p(0, 0)]);
+}
+
+#[test]
+fn reusing_scratch_across_polygons_matches_fresh_scratch() {
+    let mut shared = Tessellator::default();
+    let cases = [
+        (square(0, 0, E, E), CanonicalTileID::new(3, 1, 1), 4, true),
+        (square(1000, 1000, 3000, 3000), CanonicalTileID::new(9, 255, 149), 8, false),
+        (square(-128, -128, E + 128, E + 128), CanonicalTileID::new(1, 0, 0), 4, true),
+        (square(-2000, 1000, E + 2000, 2000), CanonicalTileID::new(0, 0, 0), 8, true),
+        (square(0, 0, E, E), CanonicalTileID::new(9, 255, 149), 1, true),
+    ];
+    for (polygon, tile, granularity, outline) in cases {
+        let mut reused = subdivide_polygon(&polygon, &tile, granularity, outline, &mut shared);
+        add_tile_border_strips(&mut reused, &tile, TILE_BORDER_STRIP_WIDTH, &mut shared.subdivision);
+
+        let mut fresh_tess = Tessellator::default();
+        let mut fresh = subdivide_polygon(&polygon, &tile, granularity, outline, &mut fresh_tess);
+        add_tile_border_strips(&mut fresh, &tile, TILE_BORDER_STRIP_WIDTH, &mut fresh_tess.subdivision);
+        assert_eq!(reused, fresh);
+    }
+
+    let points = [p(0, 0), p(E, 0), p(E, E), p(0, E)];
+    let triangles = [[0, 1, 2], [0, 2, 3]];
+    let tile = CanonicalTileID::new(3, 1, 1);
+    let reused = subdivide_triangles(&points, &triangles, &tile, 4, &mut shared.subdivision);
+    let fresh = subdivide_triangles(&points, &triangles, &tile, 4, &mut SubdivisionScratch::default());
+    assert_eq!(reused, fresh);
 }

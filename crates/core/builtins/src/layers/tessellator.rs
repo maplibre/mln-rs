@@ -9,9 +9,12 @@ use mln_style::geometry::Point;
 use crate::layers::fill_extrusion::roof::RoofScratch;
 #[cfg(feature = "layer-line")]
 use crate::layers::line::mesh::LineScratch;
+#[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+use crate::layers::subdivision::SubdivisionScratch;
 
-/// Triangulates polygons with earcut and holds the line mesher's scratch and
-/// the roofs', keeping their buffers from one feature to the next.
+/// Triangulates polygons with earcut and holds the line mesher's scratch, the
+/// roofs', and polygon subdivision's, keeping their buffers from one feature to
+/// the next.
 #[derive(Default)]
 pub(crate) struct Tessellator {
     #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
@@ -20,6 +23,8 @@ pub(crate) struct Tessellator {
     holes: Vec<u32>,
     #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
     indices: Vec<u32>,
+    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    pub(crate) subdivision: SubdivisionScratch,
     #[cfg(feature = "layer-line")]
     pub(crate) line: LineScratch,
     /// The scratch of the fill extrusions' roofs.
@@ -54,20 +59,41 @@ impl Tessellator {
     /// ring is empty has no triangles.
     #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
     pub(crate) fn triangulate<T: Copy + Into<f64>, R: AsRef<[Point<T>]>>(&mut self, polygon: &[R]) -> &[[u32; 3]] {
-        // earcut indexes out of bounds on an empty outer ring with holes.
-        if polygon.first().is_none_or(|ring| ring.as_ref().is_empty()) {
-            return &[];
-        }
-        self.holes.clear();
-        let mut n_vertices = 0;
-        for ring in polygon {
-            self.holes.push(n_vertices);
-            n_vertices += ring.as_ref().len() as u32;
-        }
-        let points = polygon.iter().flat_map(|ring| ring.as_ref().iter().map(|p| [p.x.into(), p.y.into()]));
-        self.earcut.earcut(points, &self.holes[1..], &mut self.indices);
-        self.indices.as_chunks().0
+        triangulate_into(&mut self.earcut, &mut self.holes, &mut self.indices, polygon)
     }
+
+    /// Triangulates `polygon` and also lends the subdivision scratch, avoiding
+    /// copying the triangle buffer before subdividing.
+    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    pub(crate) fn triangulate_with_subdivision<T: Copy + Into<f64>, R: AsRef<[Point<T>]>>(
+        &mut self,
+        polygon: &[R],
+    ) -> (&[[u32; 3]], &mut SubdivisionScratch) {
+        let triangles = triangulate_into(&mut self.earcut, &mut self.holes, &mut self.indices, polygon);
+        (triangles, &mut self.subdivision)
+    }
+}
+
+#[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+fn triangulate_into<'a, T: Copy + Into<f64>, R: AsRef<[Point<T>]>>(
+    earcut: &mut earcut::Earcut<f64>,
+    holes: &mut Vec<u32>,
+    indices: &'a mut Vec<u32>,
+    polygon: &[R],
+) -> &'a [[u32; 3]] {
+    // earcut indexes out of bounds on an empty outer ring with holes.
+    if polygon.first().is_none_or(|ring| ring.as_ref().is_empty()) {
+        return &[];
+    }
+    holes.clear();
+    let mut n_vertices = 0;
+    for ring in polygon {
+        holes.push(n_vertices);
+        n_vertices += ring.as_ref().len() as u32;
+    }
+    let points = polygon.iter().flat_map(|ring| ring.as_ref().iter().map(|p| [p.x.into(), p.y.into()]));
+    earcut.earcut(points, &holes[1..], indices);
+    indices.as_chunks().0
 }
 
 #[cfg(test)]

@@ -14,7 +14,8 @@ use crate::layers::fill::bucket::FillLayoutVertex;
 use crate::layers::fill::corners::{FillArcVertex, Moving, RoundedPolygon, round_polygon};
 use crate::layers::segments::{Indexed, SegmentBase, VertexBuffer};
 use crate::layers::subdivision::{
-    TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon, subdivide_triangles, subdivide_vertex_line,
+    SubdivisionScratch, TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon, subdivide_triangles,
+    subdivide_vertex_line,
 };
 use crate::layers::tessellator::Tessellator;
 
@@ -96,7 +97,7 @@ impl FillBuffers<'_> {
             let first = self.vertices.len();
             if granularity >= 2 {
                 let mut mesh = subdivide_polygon(&polygon, canonical, granularity, self.lines.is_some(), tessellator);
-                add_tile_border_strips(&mut mesh, canonical, TILE_BORDER_STRIP_WIDTH);
+                add_tile_border_strips(&mut mesh, canonical, TILE_BORDER_STRIP_WIDTH, &mut tessellator.subdivision);
                 if mesh.triangles.is_empty() && mesh.lines.is_empty() {
                     continue;
                 }
@@ -154,7 +155,8 @@ impl FillBuffers<'_> {
             }
             Cow::Borrowed(&rounded.vertices)
         } else {
-            let (mut vertices, subdivided) = subdivide_rounded(rounded, &triangles, canonical, granularity);
+            let (mut vertices, subdivided) =
+                subdivide_rounded(rounded, &triangles, canonical, granularity, &mut tessellator.subdivision);
             triangles = subdivided;
             if needs_outlines {
                 add_subdivided_outlines(rounded, granularity, &mut vertices, &mut lines);
@@ -298,9 +300,10 @@ fn subdivide_rounded(
     triangles: &[[u32; 3]],
     canonical: &CanonicalTileID,
     granularity: u32,
+    scratch: &mut SubdivisionScratch,
 ) -> (Vec<Moving>, Vec<[u32; 3]>) {
     let points: Vec<Point<i16>> = rounded.vertices.iter().map(|v| tile_point(v.at_max())).collect();
-    let (mut mesh, sources) = subdivide_triangles(&points, triangles, canonical, granularity);
+    let (mut mesh, sources) = subdivide_triangles(&points, triangles, canonical, granularity, scratch);
     let position = |p: Point<i16>| DVec2::new(f64::from(p.x), f64::from(p.y));
     let mut vertices: Vec<Moving> = mesh
         .vertices
@@ -324,7 +327,7 @@ fn subdivide_rounded(
                 .unwrap_or_else(|| Moving::fixed(p))
         })
         .collect();
-    add_tile_border_strips(&mut mesh, canonical, TILE_BORDER_STRIP_WIDTH);
+    add_tile_border_strips(&mut mesh, canonical, TILE_BORDER_STRIP_WIDTH, scratch);
     vertices.extend(mesh.vertices[vertices.len()..].iter().map(|&p| Moving::fixed(position(p))));
     (vertices, mesh.triangles)
 }

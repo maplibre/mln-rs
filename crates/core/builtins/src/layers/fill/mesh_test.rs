@@ -195,8 +195,9 @@ fn a_subdivided_polygon_beyond_the_index_limit_splits_across_segments() {
 
     let buffers = generate(&polygon, &tile, 128);
 
-    let mut full = subdivide_polygon(&polygon, &tile, 128, true, &mut Tessellator::default());
-    add_tile_border_strips(&mut full, &tile, TILE_BORDER_STRIP_WIDTH);
+    let mut tessellator = Tessellator::default();
+    let mut full = subdivide_polygon(&polygon, &tile, 128, true, &mut tessellator);
+    add_tile_border_strips(&mut full, &tile, TILE_BORDER_STRIP_WIDTH, &mut tessellator.subdivision);
     assert!(full.vertices.len() > MAX_SEGMENT_VERTICES);
     assert!(buffers.fill_segments.len() > 1);
     let expected_triangles = mesh_triangles(&full);
@@ -438,12 +439,13 @@ fn check_subdivided(name: &str, polygon: &[Vec<Point<i16>>], area_cuts: Option<&
         .map(|ring| ring.iter().map(|&i| point(rounded.vertices[i as usize].at_max())).collect())
         .collect();
     let core_vertices: Vec<u32> = rounded.core.iter().flatten().copied().collect();
+    let mut tessellator = Tessellator::default();
     let mut triangles: Vec<[u32; 3]> =
-        Tessellator::default().triangulate(&core_rings).iter().map(|t| t.map(|i| core_vertices[i as usize])).collect();
+        tessellator.triangulate(&core_rings).iter().map(|t| t.map(|i| core_vertices[i as usize])).collect();
     triangles.extend_from_slice(&rounded.corners);
 
     let canonical = CanonicalTileID::new(3, 4, 3);
-    let (vertices, subdivided) = subdivide_rounded(&rounded, &triangles, &canonical, 64);
+    let (vertices, subdivided) = subdivide_rounded(&rounded, &triangles, &canonical, 64, &mut tessellator.subdivision);
     for &cut in area_cuts.unwrap_or_default() {
         let whole = area_at(&rounded.vertices, &triangles, cut);
         let pieces = area_at(&vertices, &subdivided, cut);
