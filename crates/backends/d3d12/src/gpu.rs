@@ -257,10 +257,10 @@ pub struct D3d12Gpu {
     buffers: SlotMap<BufferId, Buffer>,
     /// The upload memory that the copies of writes read, by batch.
     upload: StagingPages<BufferMemory>,
-    /// The resources of the vertex and index buffers that the copies of the
-    /// batch write, which they transition to and from the copy state.
+    /// The buffers and textures that the copies of the batch write, with the
+    /// resting states `submit` returns them to.
     copied: HashSet<usize>,
-    copied_resources: Vec<ID3D12Resource>,
+    copied_resources: Vec<(ID3D12Resource, D3D12_RESOURCE_STATES)>,
     textures: SlotMap<TextureId, Texture>,
     srv_heap: CpuDescriptors,
     rtv_heap: CpuDescriptors,
@@ -832,24 +832,65 @@ impl D3d12Gpu {
         Ok(list)
     }
 
+    /// Transitions `resource` into `COPY_DEST` on the copy list if it is not
+    /// already in that state for this batch, recording it so `submit` returns
+    /// it to `rest` in one batched barrier.
+    fn prepare_copy_dest(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        resource: &ID3D12Resource,
+        rest: D3D12_RESOURCE_STATES,
+    ) {
+        if rest == D3D12_RESOURCE_STATE_COPY_DEST {
+            return;
+        }
+        if self.copied.insert(resource.as_raw() as usize) {
+            // SAFETY: `resource` stays alive until the batch finishes, and
+            // `submit` transitions it back to `rest`.
+            unsafe {
+                list.ResourceBarrier(&[transition(resource, rest, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            }
+            self.copied_resources.push((resource.clone(), rest));
+        }
+    }
+
+    /// Transitions `resource` back from `COPY_DEST` to its resting state if it
+    /// was written earlier in this batch.
+    fn finish_copy_dest(&mut self, list: &ID3D12GraphicsCommandList, resource: &ID3D12Resource) {
+        let key = resource.as_raw() as usize;
+        if self.copied.remove(&key)
+            && let Some(index) = self.copied_resources.iter().position(|(res, _)| res.as_raw() as usize == key)
+        {
+            let (res, rest) = self.copied_resources.swap_remove(index);
+            // SAFETY: `res` was transitioned to `COPY_DEST` earlier in this
+            // batch and stays alive until the batch finishes.
+            unsafe {
+                list.ResourceBarrier(&[transition(&res, D3D12_RESOURCE_STATE_COPY_DEST, rest)]);
+            }
+        }
+    }
+
     /// Submits the copies since the last flush and the frame's commands, and
     /// signals the fence. The copies wait for the work before them, which
-    /// may read the buffers they write, and the frame for the copies: their
-    /// buffers go from the common state to the copy state and back.
-    /// Returns the batch's serial.
+    /// may read the buffers and textures they write, and the frame for the
+    /// copies: their resources go from their resting states to the copy state
+    /// and back. Returns the batch's serial.
     fn submit(&mut self) -> Result<u64, GpuError> {
         let mut lists = Vec::new();
         if let Some(copies) = self.copies.take() {
             let barriers: Vec<_> = self
                 .copied_resources
-                .drain(..)
-                .map(|resource| transition(&resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON))
+                .iter()
+                .map(|(resource, rest)| transition(resource, D3D12_RESOURCE_STATE_COPY_DEST, *rest))
                 .collect();
-            self.copied.clear();
             if !barriers.is_empty() {
-                // SAFETY: the barriers return the buffers the copies wrote.
+                // SAFETY: the barriers return the buffers and textures the
+                // copies wrote; `copied_resources` keeps every resource alive
+                // through the call.
                 unsafe { copies.list.ResourceBarrier(&barriers) };
             }
+            self.copied_resources.clear();
+            self.copied.clear();
             lists.push(copies);
         }
         #[cfg(feature = "bench")]
@@ -1016,23 +1057,13 @@ impl Gpu for D3d12Gpu {
         unsafe { upload.write(from as usize, data) };
         let (upload, from) = (upload.resource.clone(), upload.offset + from);
         let list = self.copy_list()?;
-        let first = self.copied.insert(resource.as_raw() as usize);
+        self.prepare_copy_dest(&list, &resource, D3D12_RESOURCE_STATE_COMMON);
         // SAFETY: both buffers live until the copy finishes: the upload page
         // until its batch does, and the buffer's memory as destroyed
         // buffers' does. The barrier waits for the work before, which reads
         // the buffer in the common state it decayed to.
         unsafe {
-            if first {
-                list.ResourceBarrier(&[transition(
-                    &resource,
-                    D3D12_RESOURCE_STATE_COMMON,
-                    D3D12_RESOURCE_STATE_COPY_DEST,
-                )]);
-            }
             list.CopyBufferRegion(&resource, at, &upload, from, length);
-        }
-        if first {
-            self.copied_resources.push(resource);
         }
         Ok(())
     }
@@ -1145,16 +1176,25 @@ impl Gpu for D3d12Gpu {
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
         };
         let (from, to) = (location(src), location(&dest));
+        self.finish_copy_dest(&list, src);
+        let dest_first = rest != D3D12_RESOURCE_STATE_COPY_DEST && self.copied.insert(dest.as_raw() as usize);
+        let src_needs_transition = src_state != D3D12_RESOURCE_STATE_COPY_SOURCE;
         // SAFETY: both resources live through submission, regions are in
-        // bounds, and both resources return to their resting states.
+        // bounds, `src` returns to `src_state`, and `submit` returns `dest`
+        // to `rest`.
         unsafe {
-            if src_state == D3D12_RESOURCE_STATE_COPY_SOURCE {
-                list.ResourceBarrier(&[transition(&dest, rest, D3D12_RESOURCE_STATE_COPY_DEST)]);
-            } else {
-                list.ResourceBarrier(&[
+            match (src_needs_transition, dest_first) {
+                (true, true) => list.ResourceBarrier(&[
                     transition(src, src_state, D3D12_RESOURCE_STATE_COPY_SOURCE),
                     transition(&dest, rest, D3D12_RESOURCE_STATE_COPY_DEST),
-                ]);
+                ]),
+                (true, false) => {
+                    list.ResourceBarrier(&[transition(src, src_state, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                }
+                (false, true) => {
+                    list.ResourceBarrier(&[transition(&dest, rest, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                }
+                (false, false) => {}
             }
             for copy in regions {
                 let r = copy.source;
@@ -1168,14 +1208,12 @@ impl Gpu for D3d12Gpu {
                 };
                 list.CopyTextureRegion(&raw const to, copy.x, copy.y, 0, &raw const from, Some(&raw const area));
             }
-            if src_state == D3D12_RESOURCE_STATE_COPY_SOURCE {
-                list.ResourceBarrier(&[transition(&dest, D3D12_RESOURCE_STATE_COPY_DEST, rest)]);
-            } else {
-                list.ResourceBarrier(&[
-                    transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, src_state),
-                    transition(&dest, D3D12_RESOURCE_STATE_COPY_DEST, rest),
-                ]);
+            if src_needs_transition {
+                list.ResourceBarrier(&[transition(src, D3D12_RESOURCE_STATE_COPY_SOURCE, src_state)]);
             }
+        }
+        if dest_first {
+            self.copied_resources.push((dest, rest));
         }
         self.destroy_later(Box::new(source.clone()));
         Ok(())
@@ -1196,7 +1234,7 @@ impl Gpu for D3d12Gpu {
         }
         let row_pitch = bytes_per_row.next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT as usize);
         let rows = region.size.height as usize;
-        let (dxgi_format, rest) = (entry.format, entry.rest);
+        let (dxgi_format, rest, resource) = (entry.format, entry.rest, entry.memory.resource.clone());
         let length = row_pitch * rows;
         let (upload, from) = self.stage(length as u64, u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT))?;
         // SAFETY: no batch that reads these bytes runs (`StagingPages`).
@@ -1206,11 +1244,10 @@ impl Gpu for D3d12Gpu {
         }
         let (upload, from) = (upload.resource.clone(), upload.offset + from);
         let list = self.copy_list()?;
-        let resource = &self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?.memory.resource;
         let dst = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: copies of the pointers without references, which the
             // locations' ManuallyDrop never releases.
-            pResource: unsafe { std::mem::transmute_copy(resource) },
+            pResource: unsafe { std::mem::transmute_copy(&resource) },
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
         };
@@ -1231,12 +1268,11 @@ impl Gpu for D3d12Gpu {
                 },
             },
         };
+        self.prepare_copy_dest(&list, &resource, rest);
         // SAFETY: the texture and the upload page live until the copy
-        // finishes, and the barriers return the texture to its rest.
+        // finishes, and `submit` returns the texture to its rest.
         unsafe {
-            list.ResourceBarrier(&[transition(resource, rest, D3D12_RESOURCE_STATE_COPY_DEST)]);
             list.CopyTextureRegion(&raw const dst, region.x, region.y, 0, &raw const src, None);
-            list.ResourceBarrier(&[transition(resource, D3D12_RESOURCE_STATE_COPY_DEST, rest)]);
         }
         Ok(())
     }
