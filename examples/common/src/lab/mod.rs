@@ -159,6 +159,22 @@ impl ProbeCx<'_> {
         }
     }
 
+    pub(crate) fn video_frame_time(&self, source_id: &str) -> Option<(u64, f64)> {
+        let video = self.map.source(source_id)?.data().description()?.downcast_ref::<mln_engine::video::Video>()?;
+        let newest = video.frames().newest()?;
+        let time = newest.frame.time.filter(|t| t.is_finite() && *t >= 0.0)?;
+        Some((newest.generation, time))
+    }
+
+    pub(crate) fn video_frame_generation(&self, source_id: &str) -> u64 {
+        self.map
+            .source(source_id)
+            .and_then(|source| source.data().description())
+            .and_then(|desc| desc.downcast_ref::<mln_engine::video::Video>())
+            .and_then(|video| video.frames().newest())
+            .map_or(0, |newest| newest.generation)
+    }
+
     pub(crate) fn bearing_for_heading_at(&self, lat_lng: &mln_style::geo::LatLng, heading_deg: f64) -> Option<f64> {
         self.map.view_converter().bearing_for_heading_at(lat_lng, heading_deg)
     }

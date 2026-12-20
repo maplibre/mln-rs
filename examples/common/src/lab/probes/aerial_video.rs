@@ -109,6 +109,7 @@ fn to_lat_lngs(coords: [[f64; 2]; 4]) -> Option<[LatLng; 4]> {
 pub(crate) struct AerialVideoProbe {
     playing: bool,
     position_s: f64,
+    last_frame_generation: u64,
     footprint: String,
     opacity: f64,
     show_outline: bool,
@@ -120,6 +121,7 @@ impl Default for AerialVideoProbe {
         Self {
             playing: true,
             position_s: 0.0,
+            last_frame_generation: 0,
             footprint: "anchored".to_owned(),
             opacity: 0.95,
             show_outline: true,
@@ -229,8 +231,23 @@ impl AerialVideoProbe {
         }
     }
 
-    fn attach(&self, cx: &mut ProbeCx<'_>) {
+    fn sync_time_from_video(&mut self, cx: &ProbeCx<'_>) -> (bool, bool) {
+        let Some((generation, time)) = cx.video_frame_time(VIDEO_SOURCE) else {
+            return (false, false);
+        };
+        if generation == self.last_frame_generation {
+            return (false, false);
+        }
+        self.last_frame_generation = generation;
+        let prev_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
+        self.position_s = time.clamp(0.0, CLIP_DURATION_S);
+        let next_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
+        (true, next_step != prev_step)
+    }
+
+    fn attach(&mut self, cx: &mut ProbeCx<'_>) {
         Self::clear_all(cx);
+        self.last_frame_generation = 0;
         cx.add_source_json(VIDEO_SOURCE, &self.video_source_json());
         cx.add_source_json(OUTLINE_SOURCE, &self.outline_source_json());
         self.add_layers(cx);
@@ -337,6 +354,12 @@ impl Probe for AerialVideoProbe {
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
         match (id, value) {
             ("playback", ControlValue::Bool(playing)) if self.playing != playing => {
+                if !playing {
+                    let (frame_changed, _) = self.sync_time_from_video(cx);
+                    if frame_changed && self.footprint == "sweep" {
+                        self.apply_coordinates(cx);
+                    }
+                }
                 self.playing = playing;
                 if self.playing {
                     cx.video_play(VIDEO_SOURCE);
@@ -346,6 +369,7 @@ impl Probe for AerialVideoProbe {
             }
             ("timeline", ControlValue::Number(pos)) => {
                 self.position_s = pos.clamp(0.0, CLIP_DURATION_S);
+                self.last_frame_generation = cx.video_frame_generation(VIDEO_SOURCE);
                 cx.video_seek(VIDEO_SOURCE, Duration::from_secs_f64(self.position_s));
                 if self.footprint == "sweep" {
                     self.apply_coordinates(cx);
@@ -380,20 +404,19 @@ impl Probe for AerialVideoProbe {
         self.playing
     }
 
-    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
-        if !self.playing || !dt_ms.is_finite() || dt_ms <= 0.0 {
+    fn tick(&mut self, _dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
+        if !self.playing {
             return false;
         }
-        let prev_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
-        self.position_s = (self.position_s + dt_ms / 1000.0).rem_euclid(CLIP_DURATION_S);
-        if self.footprint == "sweep" {
+        let (frame_changed, ui_changed) = self.sync_time_from_video(cx);
+        if frame_changed && self.footprint == "sweep" {
             self.apply_coordinates(cx);
         }
-        let next_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
-        next_step != prev_step
+        ui_changed
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
+        self.last_frame_generation = 0;
         Self::clear_all(cx);
     }
 }

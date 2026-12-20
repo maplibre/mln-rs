@@ -65,6 +65,7 @@ pub(crate) struct GlobalAtmosphereProbe {
     feed: String,
     playing: bool,
     position_s: f64,
+    last_frame_generation: u64,
     opacity: f64,
     blend: String,
     under_labels: bool,
@@ -77,6 +78,7 @@ impl Default for GlobalAtmosphereProbe {
             feed: "both".to_owned(),
             playing: true,
             position_s: 0.0,
+            last_frame_generation: 0,
             opacity: 0.85,
             blend: "screen".to_owned(),
             under_labels: true,
@@ -145,8 +147,27 @@ impl GlobalAtmosphereProbe {
         }
     }
 
-    fn attach(&self, cx: &mut ProbeCx<'_>) {
+    fn primary_source_id(&self) -> &'static str {
+        self.active_feeds()[0].source_id
+    }
+
+    fn sync_time_from_video(&mut self, cx: &ProbeCx<'_>) -> bool {
+        let Some((generation, time)) = cx.video_frame_time(self.primary_source_id()) else {
+            return false;
+        };
+        if generation == self.last_frame_generation {
+            return false;
+        }
+        self.last_frame_generation = generation;
+        let prev_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
+        self.position_s = time.clamp(0.0, CLIP_DURATION_S);
+        let next_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
+        next_step != prev_step
+    }
+
+    fn attach(&mut self, cx: &mut ProbeCx<'_>) {
         Self::clear_all(cx);
+        self.last_frame_generation = 0;
         for feed in self.active_feeds() {
             cx.add_source_json(feed.source_id, &Self::source_json(feed.url));
             self.add_feed_layer(*feed, cx);
@@ -280,10 +301,14 @@ impl Probe for GlobalAtmosphereProbe {
             ("feed", ControlValue::String(feed))
                 if matches!(feed.as_str(), "both" | "clouds" | "rain" | "vapor") && self.feed != feed =>
             {
+                let _ = self.sync_time_from_video(cx);
                 self.feed = feed;
                 self.attach(cx);
             }
             ("playback", ControlValue::Bool(playing)) if self.playing != playing => {
+                if !playing {
+                    let _ = self.sync_time_from_video(cx);
+                }
                 self.playing = playing;
                 for feed in self.active_feeds() {
                     if self.playing {
@@ -295,6 +320,7 @@ impl Probe for GlobalAtmosphereProbe {
             }
             ("timeline", ControlValue::Number(pos)) => {
                 self.position_s = pos.clamp(0.0, CLIP_DURATION_S);
+                self.last_frame_generation = cx.video_frame_generation(self.primary_source_id());
                 let target = Duration::from_secs_f64(self.position_s);
                 for feed in self.active_feeds() {
                     cx.video_seek(feed.source_id, target);
@@ -328,17 +354,15 @@ impl Probe for GlobalAtmosphereProbe {
         self.playing
     }
 
-    fn tick(&mut self, dt_ms: f64, _cx: &mut ProbeCx<'_>) -> bool {
-        if !self.playing || !dt_ms.is_finite() || dt_ms <= 0.0 {
+    fn tick(&mut self, _dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
+        if !self.playing {
             return false;
         }
-        let prev_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
-        self.position_s = (self.position_s + dt_ms / 1000.0).rem_euclid(CLIP_DURATION_S);
-        let next_step = (self.position_s * UI_STEPS_PER_SECOND).floor();
-        next_step != prev_step
+        self.sync_time_from_video(cx)
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
+        self.last_frame_generation = 0;
         Self::clear_all(cx);
         cx.emit(LabEffect::SetProjection(None));
     }

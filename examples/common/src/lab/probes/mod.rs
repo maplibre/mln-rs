@@ -253,7 +253,20 @@ mod tests {
     #[derive(Debug, Default)]
     struct RecordingPlayers {
         events: std::sync::Arc<parking_lot::Mutex<Vec<(usize, PlayerEvent)>>>,
+        sinks: std::sync::Arc<parking_lot::Mutex<Vec<mln_engine::video::FrameSink>>>,
         next_id: std::sync::atomic::AtomicUsize,
+    }
+
+    impl RecordingPlayers {
+        fn push_frame(&self, player_id: usize, time_s: f64) {
+            let sink = self.sinks.lock()[player_id].clone();
+            let size = mln_gfx::Size::new(1, 1);
+            sink.push(mln_engine::video::VideoFrame {
+                size,
+                pixels: mln_engine::video::VideoPixels::rgba(size, vec![0, 0, 0, 255]),
+                time: Some(time_s),
+            });
+        }
     }
 
     struct RecordingPlayer {
@@ -267,6 +280,7 @@ mod tests {
             request: mln_engine::video::OpenRequest,
         ) -> Result<Box<dyn mln_engine::video::VideoPlayer>, String> {
             let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.sinks.lock().push(request.frames);
             self.events.lock().push((id, PlayerEvent::Open(request.urls)));
             Ok(Box::new(RecordingPlayer { id, events: std::sync::Arc::clone(&self.events) }))
         }
@@ -412,19 +426,24 @@ mod tests {
         let oblique = current_coords(&map);
         assert_ne!(oblique, anchored);
 
-        // Switching to moving mode and ticking advances corners smoothly.
+        // Buffering ticks before any decoded frame arrives do not move sweep corners.
         let _ = lab.set_control("footprint", ControlValue::String("sweep".to_owned()), &mut map);
         let sweep_start = current_coords(&map);
         let _ = lab.tick(500.0, &mut map);
-        let sweep_after_tick = current_coords(&map);
-        assert_ne!(sweep_after_tick, sweep_start);
+        assert_eq!(current_coords(&map), sweep_start);
+
+        // Once a decoded video frame arrives, sweep corners advance to its playback timestamp.
+        players.push_frame(0, 2.5);
+        let _ = lab.tick(16.0, &mut map);
+        let sweep_after_frame = current_coords(&map);
+        assert_ne!(sweep_after_frame, sweep_start);
 
         // Pausing stops ticking, and scrubbing while paused updates both player seek and sweep corners.
         let _ = lab.set_control("playback", ControlValue::Bool(false), &mut map);
         assert!(!lab.needs_tick());
         let _ = lab.set_control("timeline", ControlValue::Number(10.0), &mut map);
         let sweep_after_scrub = current_coords(&map);
-        assert_ne!(sweep_after_scrub, sweep_after_tick);
+        assert_ne!(sweep_after_scrub, sweep_after_frame);
         {
             let log = players.events.lock();
             let open_count = log.iter().filter(|(_, e)| matches!(e, PlayerEvent::Open(_))).count();
