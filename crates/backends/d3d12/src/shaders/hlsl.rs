@@ -2,6 +2,7 @@
 //! own register space. Buffer registers match their descriptor bindings.
 //! Each texture's sampler index selects a descriptor in the shared heap.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use mln_gfx::gfx_types::AttributeDataType;
@@ -30,7 +31,7 @@ pub(crate) fn compose(key: &ShaderKey, stage: Stage, source: &HlslSource) -> Res
     declare_textures(&mut out, key, stage);
     out.push_str(prelude::COMMON);
     if stage == Stage::Vertex {
-        declare_inputs(&mut out, key, uses_draw_offsets(source.vertex));
+        declare_inputs(&mut out, key, uses_draw_offsets(source.vertex.iter()));
         match key.program().projection {
             Projection::PerDraw => out.push_str("#define MLN_PROJECTION projectionVector[ubo_index]\n"),
             Projection::Own => out.push_str("#define MLN_PROJECTION projection\n"),
@@ -43,11 +44,11 @@ pub(crate) fn compose(key: &ShaderKey, stage: Stage, source: &HlslSource) -> Res
             out.push_str(prelude::FOG);
         }
     }
-    out.push_str(source.shared);
+    out.push_str(&source.shared);
     out.push('\n');
     let sections = match stage {
-        Stage::Vertex => source.vertex,
-        Stage::Fragment => source.fragment,
+        Stage::Vertex => source.vertex.as_ref(),
+        Stage::Fragment => source.fragment.as_ref(),
     };
     for section in sections {
         out.push_str(section);
@@ -62,8 +63,8 @@ fn declare_buffers(out: &mut String, key: &ShaderKey, stage: Stage) -> Result<()
     for buffer in key.buffers().filter(|buffer| stage.reads(buffer.stages)) {
         let (set, binding) = buffer_binding(&buffer).ok_or_else(|| format!("no binding for {}", buffer.name))?;
         let space = set.set_index();
-        let name = buffer.name;
-        let (class, ty) = match buffer.kind {
+        let name = &buffer.name;
+        let (class, ty) = match &buffer.kind {
             BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                 let ty = declare_struct(out, &mut structs, block, block.size);
                 ('b', format!("ConstantBuffer<{ty}>"))
@@ -74,7 +75,7 @@ fn declare_buffers(out: &mut String, key: &ShaderKey, stage: Stage) -> Result<()
                         writeln!(out, "cbuffer Draw : register(b0, space{ROOT_CONSTANT_SPACE}) {{ uint ubo_index; }};");
                     indexed = true;
                 }
-                let ty = declare_struct(out, &mut structs, block, stride);
+                let ty = declare_struct(out, &mut structs, block, *stride);
                 ('t', format!("StructuredBuffer<{ty}>"))
             }
             BufferKind::Vertices(word) => {
@@ -90,17 +91,22 @@ fn declare_buffers(out: &mut String, key: &ShaderKey, stage: Stage) -> Result<()
     Ok(())
 }
 
-fn declare_struct(out: &mut String, structs: &mut Vec<(&'static str, usize)>, block: &Block, stride: usize) -> String {
+fn declare_struct(
+    out: &mut String,
+    structs: &mut Vec<(Cow<'static, str>, usize)>,
+    block: &Block,
+    stride: usize,
+) -> String {
     // A program may bind the same block with different storage strides.
-    let name = if stride == block.size { block.name.to_owned() } else { format!("{}_{stride}", block.name) };
-    let key = (block.name, stride);
+    let name = if stride == block.size { block.name.to_string() } else { format!("{}_{stride}", block.name) };
+    let key = (block.name.clone(), stride);
     if structs.contains(&key) {
         return name;
     }
     structs.push(key);
     let _ = writeln!(out, "struct {name} {{");
-    for member in block.members {
-        let field = member.name;
+    for member in block.members.iter() {
+        let field = &member.name;
         let ty = match member.ty {
             MemberType::Float => "float",
             MemberType::Int => "int",
@@ -131,7 +137,7 @@ fn declare_textures(out: &mut String, key: &ShaderKey, stage: Stage) {
     let mut indices = false;
     let mut samplers = [false; 2];
     for (slot, texture) in key.textures().filter(|(_, texture)| stage.reads(texture.stages)) {
-        let name = texture.name;
+        let name = &texture.name;
         let index = slot.index();
         let compare = texture.read == TextureRead::DepthCompare;
         let ty = if compare { "float" } else { "float4" };
@@ -161,8 +167,8 @@ fn declare_textures(out: &mut String, key: &ShaderKey, stage: Stage) {
 
 /// Whether any vertex HLSL section references `first_vertex` or
 /// `first_instance` as a whole identifier outside comments.
-pub(super) fn uses_draw_offsets(sections: &[&str]) -> bool {
-    sections.iter().any(|section| contains_draw_offset_ident(section))
+pub(super) fn uses_draw_offsets<S: AsRef<str>>(sections: impl IntoIterator<Item = S>) -> bool {
+    sections.into_iter().any(|section| contains_draw_offset_ident(section.as_ref()))
 }
 
 fn contains_draw_offset_ident(source: &str) -> bool {
@@ -255,7 +261,7 @@ mod tests {
     #[test]
     fn a_union_stride_pads_the_block_to_it() {
         let key = FILL_OUTLINE_INSTANCED.variant_key([], ProjectionVariant::Mercator);
-        let source = FILL_OUTLINE_INSTANCED.sources.hlsl.expect("HLSL source");
+        let source = FILL_OUTLINE_INSTANCED.sources.hlsl.as_deref().expect("HLSL source");
         let composed = compose(&key, Stage::Vertex, source).expect("compose");
         assert!(composed.contains("struct FillOutlineDrawableUBO_48 {"), "{composed}");
         assert!(composed.contains("    float4 mln_pad[2];\n};"), "{composed}");
@@ -265,7 +271,7 @@ mod tests {
     #[test]
     fn a_stage_declares_only_what_it_reads() {
         let key = CIRCLE.variant_key([], ProjectionVariant::Terrain);
-        let source = CIRCLE.sources.hlsl.expect("HLSL source");
+        let source = CIRCLE.sources.hlsl.as_deref().expect("HLSL source");
         let vertex = compose(&key, Stage::Vertex, source).expect("vertex");
         assert!(vertex.contains("ConstantBuffer<GlobalPaintParamsUBO> paintParams : register(b0, space0);"));
         assert!(vertex.contains("StructuredBuffer<CircleDrawableUBO> drawableVector : register(t0, space1);"));
@@ -285,14 +291,14 @@ mod tests {
     #[test]
     fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
         let per_vertex = CIRCLE.variant_key([], ProjectionVariant::Terrain);
-        let source = CIRCLE.sources.hlsl.expect("HLSL source");
+        let source = CIRCLE.sources.hlsl.as_deref().expect("HLSL source");
         let composed = compose(&per_vertex, Stage::Vertex, source).expect("per-vertex");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
         assert!(composed.contains("    float4 a_color : LOC1;\n"));
         assert!(composed.contains("    float2 a_radius : LOC2;\n"));
         assert!(composed.contains("    float a_ground_height : LOC8;\n"));
 
-        let all_uniforms = CIRCLE.variant_key(CIRCLE.properties, ProjectionVariant::Mercator);
+        let all_uniforms = CIRCLE.variant_key(CIRCLE.properties.iter(), ProjectionVariant::Mercator);
         let composed = compose(&all_uniforms, Stage::Vertex, source).expect("all-uniforms");
         assert!(composed.contains("    int2 a_pos : LOC0;\n"));
         assert!(!composed.contains("a_color : LOC"));
@@ -303,7 +309,7 @@ mod tests {
     #[test]
     fn a_pulled_program_reads_its_vertices_as_words_and_omits_vertex_input() {
         let key = FILL_EXTRUSION_PULLED.variant_key([], ProjectionVariant::Mercator);
-        let source = FILL_EXTRUSION_PULLED.sources.hlsl.expect("HLSL source");
+        let source = FILL_EXTRUSION_PULLED.sources.hlsl.as_deref().expect("HLSL source");
         let vertex = compose(&key, Stage::Vertex, source).expect("vertex");
         assert!(vertex.contains("StructuredBuffer<uint> wallVertices : register(t5, space2);"));
         assert!(vertex.contains("StructuredBuffer<float> wallPaint : register(t6, space2);"));
@@ -313,10 +319,10 @@ mod tests {
 
     #[test]
     fn uses_draw_offsets_matches_whole_identifiers_outside_comments() {
-        assert!(uses_draw_offsets(&["uint v = vertex_id + first_vertex;"]));
-        assert!(uses_draw_offsets(&["uint i = instance_id + first_instance;"]));
-        assert!(!uses_draw_offsets(&["uint my_first_vertex = 0; uint first_instance_id = 1;"]));
-        assert!(!uses_draw_offsets(&["// first_vertex\n/* first_instance */ uint x = 0;"]));
-        assert!(uses_draw_offsets(&["/* comment */ uint i = first_instance;"]));
+        assert!(uses_draw_offsets(["uint v = vertex_id + first_vertex;"]));
+        assert!(uses_draw_offsets(["uint i = instance_id + first_instance;"]));
+        assert!(!uses_draw_offsets(["uint my_first_vertex = 0; uint first_instance_id = 1;"]));
+        assert!(!uses_draw_offsets(["// first_vertex\n/* first_instance */ uint x = 0;"]));
+        assert!(uses_draw_offsets(["/* comment */ uint i = first_instance;"]));
     }
 }

@@ -1359,9 +1359,13 @@ impl Gpu for D3d12Gpu {
 
     /// Creates the pipeline state on the job's thread into the device's
     /// (`Device::pipeline`), which the `create_pipeline` of an equal `desc`
-    /// takes.
+    /// takes. Runtime-owned plugin programs skip preparation because they are
+    /// not retained in the shared device cache.
     fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
         let shader = self.shaders.get(desc.shader)?;
+        if !shader.key.program().is_static() {
+            return None;
+        }
         let (topology_type, _) = conv::topology(desc.state.primitive)?;
         let key = (shader.key.clone(), desc.vertex_buffers.to_vec(), desc.state, desc.targets);
         if self.device.has_pipeline(&key) {

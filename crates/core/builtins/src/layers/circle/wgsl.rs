@@ -1,5 +1,7 @@
 //! The WGSL of the circles' program.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::wgsl::ground_visibility;
 use mln_gfx::shaders::source::WgslSource;
 
@@ -253,13 +255,15 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 ";
 
 pub(crate) const CIRCLE: WgslSource = WgslSource {
-    vertex: Some(circle_vertex!("    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);")),
-    fragment: Some(CIRCLE_FRAGMENT),
+    vertex: Some(Cow::Borrowed(circle_vertex!(
+        "    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);"
+    ))),
+    fragment: Some(Cow::Borrowed(CIRCLE_FRAGMENT)),
     prelude: None,
 };
 
 pub(crate) const CIRCLE_GRID: WgslSource = WgslSource {
-    vertex: Some(circle_vertex!("    let extrude = in.extrude;")),
-    fragment: Some(CIRCLE_FRAGMENT),
+    vertex: Some(Cow::Borrowed(circle_vertex!("    let extrude = in.extrude;"))),
+    fragment: Some(Cow::Borrowed(CIRCLE_FRAGMENT)),
     prelude: None,
 };

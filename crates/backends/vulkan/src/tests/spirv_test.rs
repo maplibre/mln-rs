@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use mln_builtins::shaders::{every_program, map_programs, projection_variants};
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::program::Program;
@@ -11,7 +14,7 @@ fn every_variant_has_current_spirv() {
         .chain([&mln_builtins::conformance::programs::DEPTH_COMPARE])
         .filter(|p| p.sources.glsl.is_some())
     {
-        let pack = program.sources.spirv.unwrap();
+        let pack = program.sources.spirv.as_deref().unwrap();
         assert_eq!(
             pack[4..36],
             vulkan::fingerprint(program).unwrap(),
@@ -20,8 +23,8 @@ fn every_variant_has_current_spirv() {
         );
         for key in vulkan::variants(program, projection_variants(program)).unwrap() {
             let stages = offline::load(&key).unwrap();
-            check_stage(program.name, &stages.vertex);
-            check_stage(program.name, &stages.fragment);
+            check_stage(&program.name, &stages.vertex);
+            check_stage(&program.name, &stages.fragment);
         }
     }
 }
@@ -53,15 +56,14 @@ fn paint_choices_specialize_the_same_modules_in_property_order() {
     assert_eq!(key.uniform_mask(), 0);
     assert_eq!(mixed.uniform_mask(), 0b101);
     let stages = offline::load(&mixed).unwrap();
-    assert!(std::sync::Arc::ptr_eq(&stages, &offline::load(&key).unwrap()));
+    assert!(Arc::ptr_eq(&stages, &offline::load(&key).unwrap()));
 }
 
 #[test]
 fn a_plugin_cannot_select_a_builtin_by_name() {
     let program = map_programs().find(|p| p.sources.glsl.is_some()).unwrap();
-    let mut sources = program.sources;
-    sources.spirv = None;
-    let plugin = Box::leak(Box::new(Program { sources, ..*program }));
+    let sources = program.sources.clone().without_spirv();
+    let plugin = Arc::new(Program { sources, ..program.clone() });
     assert!(offline::load(&ShaderKey::new(plugin)).unwrap_err().contains("missing Vulkan shader pack"));
     let extra = ShaderKey::new(program).with_named_define("PLUGIN", "1").unwrap();
     assert!(offline::load(&extra).unwrap_err().contains("missing SPIR-V variant"));
@@ -70,6 +72,6 @@ fn a_plugin_cannot_select_a_builtin_by_name() {
 #[test]
 fn a_pack_cannot_be_used_with_different_bindings() {
     let program = map_programs().find(|p| !p.attributes.is_empty() && p.sources.spirv.is_some()).unwrap();
-    let plugin = Box::leak(Box::new(Program { attributes: &[], ..*program }));
+    let plugin = Arc::new(Program { attributes: Cow::Borrowed(&[]), ..program.clone() });
     assert!(offline::load(&ShaderKey::new(plugin)).unwrap_err().contains("layout"));
 }

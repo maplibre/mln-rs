@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
@@ -123,8 +125,7 @@ Varyings main(VertexInput input) {
 }
 ";
 
-pub(crate) const CIRCLE: HlslSource = HlslSource {
-    shared: r"
+const CIRCLE_SHARED: &str = r"
 struct Varyings {
     float4 position : SV_Position;
     float2 extrude : TEXCOORD0;
@@ -154,9 +155,10 @@ struct Varyings {
     float visibility : TEXCOORD9;
 #endif
 };
-",
-    vertex: &[GROUND_VISIBILITY, PACKED, VERTEX],
-    fragment: &[r"
+";
+
+const CIRCLE_FRAGMENT: &[Cow<'static, str>] = &[Cow::Borrowed(
+    r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
 #if defined(HAS_UNIFORM_u_color)
@@ -207,11 +209,21 @@ float4 main(Varyings input) : SV_Target {
 #endif
     return mln_fog(fragColor, input.position);
 }
-"],
+",
+)];
+
+pub(crate) const CIRCLE: HlslSource = HlslSource {
+    shared: Cow::Borrowed(CIRCLE_SHARED),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(GROUND_VISIBILITY), Cow::Borrowed(PACKED), Cow::Borrowed(VERTEX)]),
+    fragment: Cow::Borrowed(CIRCLE_FRAGMENT),
 };
 
 pub(crate) const CIRCLE_GRID: HlslSource = HlslSource {
-    shared: CIRCLE.shared,
-    vertex: &[GROUND_VISIBILITY, "float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
-    fragment: CIRCLE.fragment,
+    shared: Cow::Borrowed(CIRCLE_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(GROUND_VISIBILITY),
+        Cow::Borrowed("float2 extrusion(VertexInput input) { return input.a_extrude; }"),
+        Cow::Borrowed(VERTEX),
+    ]),
+    fragment: Cow::Borrowed(CIRCLE_FRAGMENT),
 };

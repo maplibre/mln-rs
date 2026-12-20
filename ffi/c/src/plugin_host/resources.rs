@@ -5,8 +5,8 @@ use core::ffi::c_void;
 
 use mln_engine::draw::ground::{GroundHeights, height_binding};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, Mesh, MeshDesc, Resources, SendAfterGpu, SubLayer,
-    Textures, Uniforms, VertexAttribute, VertexBinding,
+    Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, MeshDesc, Resources, SendAfterGpu, SubLayer, Textures,
+    Uniforms, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::dynamic::{DynamicPrepareCx, DynamicTileCx};
 use mln_engine::plugin::host::validate_vertex_bytes;
@@ -245,7 +245,7 @@ fn to_draw_options(opts: WireDrawOptions) -> Result<Draw, Error> {
 
 fn convert_vertex_binding(
     owner: HandleOwner,
-    program: &'static Program,
+    program: &Program,
     binding: &WireVertexBinding,
 ) -> Result<VertexBinding, Error> {
     if binding.stride == 0 {
@@ -255,9 +255,9 @@ fn convert_vertex_binding(
         .ok_or_else(|| Error::invalid_argument(format!("unknown vertex_buffer handle {}", binding.buffer_handle)))?;
     let mut attrs = Vec::with_capacity(binding.attributes.len());
     for raw in &binding.attributes {
-        let static_name = resolve_attribute_name(program, &raw.name)?;
+        let name = resolve_attribute_name(program, &raw.name)?;
         let format = wire_to_attribute_format(raw.format);
-        attrs.push(VertexAttribute { name: static_name, format, offset: raw.offset });
+        attrs.push(VertexAttribute { name, format, offset: raw.offset });
     }
     Ok(VertexBinding::new(&buf, binding.stride, attrs).starting_at(binding.first_vertex))
 }
@@ -384,7 +384,7 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
 
     let mut vertices = Vec::with_capacity(desc.vertex_bindings.len() + 1);
     for b in &desc.vertex_bindings {
-        vertices.push(convert_vertex_binding(owner, program, b)?);
+        vertices.push(convert_vertex_binding(owner, &program, b)?);
     }
 
     let mut instances = if desc.instance_bindings.is_empty() {
@@ -392,7 +392,7 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
     } else {
         let mut inst = Vec::with_capacity(desc.instance_bindings.len() + 1);
         for b in &desc.instance_bindings {
-            inst.push(convert_vertex_binding(owner, program, b)?);
+            inst.push(convert_vertex_binding(owner, &program, b)?);
         }
         Some(inst)
     };
@@ -400,7 +400,10 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
     let mut uniforms = Uniforms::default();
     if let Some(paint_handle) = desc.paint_attributes_handle {
         let (paint_uniforms, paint_bindings): (_, Vec<_>) = with_render_handles(|tables| {
-            tables.paint_attributes.get(owner, paint_handle).map(|p| (p.uniforms, p.bindings().cloned().collect()))
+            tables
+                .paint_attributes
+                .get(owner, paint_handle)
+                .map(|p| (p.uniforms.clone(), p.bindings().cloned().collect()))
         })
         .ok_or_else(|| Error::invalid_argument(format!("unknown paint_attributes handle {paint_handle}")))?;
         uniforms = paint_uniforms;
@@ -553,10 +556,10 @@ pub(crate) fn mesh_bind_vertices(owner: HandleOwner, handle: u64, req: &[u8]) ->
         tables
             .meshes
             .get(owner, mesh_handle)
-            .map(Mesh::program)
+            .map(|mesh| mesh.program().clone())
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))
     })?;
-    let vb = convert_vertex_binding(owner, program, &binding)?;
+    let vb = convert_vertex_binding(owner, &program, &binding)?;
     with_render_handles(|tables| -> Result<(), Error> {
         let mesh = tables
             .meshes
@@ -635,10 +638,10 @@ pub(crate) fn ground_heights_apply(
         tables
             .meshes
             .get(owner, mesh_handle)
-            .map(Mesh::program)
+            .map(|mesh| mesh.program().clone())
             .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))
     })?;
-    let static_attr = resolve_attribute_name(program, &attribute_name)?;
+    let attr = resolve_attribute_name(&program, &attribute_name)?;
     let Some(ground) = frame.inner.ground.as_deref() else {
         return Ok(HostReply::empty());
     };
@@ -660,7 +663,7 @@ pub(crate) fn ground_heights_apply(
                 .meshes
                 .get(owner, mesh_handle)
                 .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
-            let binding = height_binding(&vb, static_attr);
+            let binding = height_binding(&vb, attr);
             res.with_result(|r| {
                 mesh.set_paint(r, &binding);
                 Ok(())
@@ -726,7 +729,7 @@ pub(crate) fn draws_set_block(owner: HandleOwner, handle: u64, req: &[u8], paylo
     let draws = borrow_draws(handle)?;
     let (target_handle, program_handle, buffer_name) = decode_draws_set_block_req_borrowed(req).map_err(abi_error)?;
     let program = resolve_program(owner, program_handle)?;
-    let block = resolve_uniform_block(program, buffer_name)?;
+    let block = resolve_uniform_block(&program, buffer_name)?;
     let target = resolve_draw_group(owner, target_handle)?;
     select_group(draws, &target).block_raw(block, payload)?;
     Ok(HostReply::empty())

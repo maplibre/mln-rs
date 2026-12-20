@@ -811,7 +811,7 @@ impl DrawGroupBackend for Group {
 
     fn set_block(&mut self, program: &mln_plugin::Program, buffer_name: &str, bytes: &[u8]) -> PluginResult<()> {
         let program = downcast_program(program)?;
-        let block = resolve_uniform_block(program, buffer_name)?;
+        let block = resolve_uniform_block(&program, buffer_name)?;
         self.block_raw(block, bytes).map(|_| ()).map_err(|e| PluginError::invalid_argument(e.to_string()))
     }
 

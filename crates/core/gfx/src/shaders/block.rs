@@ -2,6 +2,10 @@
 //! struct the renderer writes, and the layout of its members that each
 //! shading language reads it with.
 
+use std::borrow::Cow;
+use std::ops::Deref;
+use std::sync::Arc;
+
 /// The layout of a uniform block, or of an element of a storage buffer of
 /// them, which `uniform_block!` declares with its Rust struct.
 ///
@@ -10,20 +14,79 @@
 /// buffers in GLSL and GLSL ES, WGSL's uniform and storage address spaces,
 /// HLSL constant and structured buffers, and MSL, which reads
 /// a [`Vec3`](MemberType::Vec3) as a `packed_float3`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     /// The name of the Rust struct.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Its size in bytes, a multiple of 16.
     pub size: usize,
     /// Its members, in order, each after the one before it without a gap.
-    pub members: &'static [Member],
+    pub members: Cow<'static, [Member]>,
 }
 
+/// A reference to a [`Block`]: either a compile-time `static` layout or a
+/// reference-counted runtime layout (such as one from a plugin program).
+#[derive(Clone, Debug)]
+pub enum BlockRef {
+    Static(&'static Block),
+    Owned(Arc<Block>),
+}
+
+impl BlockRef {
+    /// Whether both references point to the exact same [`Block`] instance.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.as_ref(), other.as_ref())
+    }
+}
+
+impl Deref for BlockRef {
+    type Target = Block;
+
+    fn deref(&self) -> &Block {
+        match self {
+            BlockRef::Static(block) => block,
+            BlockRef::Owned(block) => block,
+        }
+    }
+}
+
+impl AsRef<Block> for BlockRef {
+    fn as_ref(&self) -> &Block {
+        self
+    }
+}
+
+impl From<&'static Block> for BlockRef {
+    fn from(block: &'static Block) -> Self {
+        BlockRef::Static(block)
+    }
+}
+
+impl From<Arc<Block>> for BlockRef {
+    fn from(block: Arc<Block>) -> Self {
+        BlockRef::Owned(block)
+    }
+}
+
+impl From<&Arc<Block>> for BlockRef {
+    fn from(block: &Arc<Block>) -> Self {
+        BlockRef::Owned(Arc::clone(block))
+    }
+}
+
+impl PartialEq for BlockRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || **self == **other
+    }
+}
+
+impl Eq for BlockRef {}
+
 /// A member of a [`Block`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub ty: MemberType,
     /// Its offset in bytes in the block.
     pub offset: usize,
@@ -200,13 +263,13 @@ macro_rules! uniform_block {
 
         impl $crate::shaders::block::UniformBlock for $name {
             const BLOCK: &'static $crate::shaders::block::Block = &$crate::shaders::block::Block {
-                name: ::core::stringify!($name),
+                name: ::std::borrow::Cow::Borrowed(::core::stringify!($name)),
                 size: ::core::mem::size_of::<$name>(),
-                members: &[$($crate::shaders::block::Member {
-                    name: ::core::stringify!($member),
+                members: ::std::borrow::Cow::Borrowed(&[$($crate::shaders::block::Member {
+                    name: ::std::borrow::Cow::Borrowed(::core::stringify!($member)),
                     ty: <$ty as $crate::shaders::block::MemberValue>::TYPE,
                     offset: ::core::mem::offset_of!($name, $member),
-                },)*],
+                },)*]),
             };
         }
     };
@@ -235,8 +298,9 @@ mod tests {
     #[test]
     fn a_block_has_its_members_at_their_offsets() {
         let block = TestUBO::BLOCK;
-        assert_eq!((block.name, block.size), ("TestUBO", 128));
-        let members: Vec<_> = block.members.iter().map(|member| (member.name, member.ty, member.offset)).collect();
+        assert_eq!((block.name.as_ref(), block.size), ("TestUBO", 128));
+        let members: Vec<_> =
+            block.members.iter().map(|member| (member.name.as_ref(), member.ty, member.offset)).collect();
         assert_eq!(
             members,
             [

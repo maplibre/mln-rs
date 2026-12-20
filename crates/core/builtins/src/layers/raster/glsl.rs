@@ -1,10 +1,13 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the rasters'
 //! program.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 pub(crate) const RASTER: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out highp vec3 v_pos0;
 MLN_LOC(1) out highp vec3 v_pos1;
@@ -43,7 +46,9 @@ void main() {
     v_fade = vec2(MLN_ELEM(drawableVector).fade_t, MLN_ELEM(drawableVector).fade_opacity);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in highp vec3 v_pos0;
 MLN_LOC(1) in highp vec3 v_pos1;
@@ -83,6 +88,7 @@ void main() {
     fragColor = mln_fog(vec4(mix(high_vec, low_vec, rgb) * alpha, alpha), gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const RASTER_ES: GlslEsSource = RASTER.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static RASTER_ES: GlslEsSource = RASTER.es(&GlslEsDeclarations::DEFAULT);

@@ -1,5 +1,7 @@
 //! The symbols' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::GROUND_DEPTH;
 use mln_gfx::gfx_types::AttributeDataType::{Float, Float4, Short4, UShort2, UShort4};
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
@@ -8,10 +10,10 @@ use mln_gfx::shaders::source::Sources;
 use super::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
 
-const SYMBOL_BUFFERS: &[ProgramBuffer] = &[
-    ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Both),
-    ProgramBuffer::uniform::<SymbolEvaluatedPropsUBO>("props", 1, Stages::Both),
-];
+const SYMBOL_DRAWABLE: ProgramBuffer = ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Both);
+
+const SYMBOL_BUFFERS: &[ProgramBuffer] =
+    &[SYMBOL_DRAWABLE, ProgramBuffer::uniform::<SymbolEvaluatedPropsUBO>("props", 1, Stages::Both)];
 
 const SYMBOL_POS_OFFSET: Attribute = Attribute::new("pos_offset", Short4);
 
@@ -51,13 +53,16 @@ const SYMBOL_SDF_PROPERTIES: &[Property] = &[
 const SYMBOL_TEXTURE: ProgramTexture = ProgramTexture::new("texture", Stages::Fragment);
 
 pub static SYMBOL_ICON: Program = Program {
-    name: "SymbolIconShader",
+    name: Cow::Borrowed("SymbolIconShader"),
     // Only the icons' fragment stage reads the uniform block.
-    buffers: &[SYMBOL_BUFFERS[0], ProgramBuffer { stages: Stages::Fragment, ..SYMBOL_BUFFERS[1] }],
+    buffers: Cow::Borrowed(&[
+        SYMBOL_DRAWABLE,
+        ProgramBuffer::uniform::<SymbolEvaluatedPropsUBO>("props", 1, Stages::Fragment),
+    ]),
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[
+    attributes: Cow::Borrowed(&[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
         SYMBOL_PIXEL_OFFSET,
@@ -66,27 +71,28 @@ pub static SYMBOL_ICON: Program = Program {
         SYMBOL_OPACITY,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
-    ],
-    instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
-    properties: &[Property::new("opacity")],
+    ]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH]),
+    properties: Cow::Borrowed(&[Property::new("opacity")]),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::SYMBOL_ICON)
         .msl(&msl::SYMBOL_ICON)
         .hlsl(&hlsl::SYMBOL_ICON)
         .glsl(&glsl::SYMBOL_ICON)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolIconShader.br"))
-        .glsl_es(&glsl::SYMBOL_ICON_ES),
+        .glsl_es(&glsl::SYMBOL_ICON_ES)
+        .build(),
 };
 
 pub static SYMBOL_SDF: Program = Program {
-    name: "SymbolSDFShader",
-    buffers: SYMBOL_BUFFERS,
+    name: Cow::Borrowed("SymbolSDFShader"),
+    buffers: Cow::Borrowed(SYMBOL_BUFFERS),
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[
+    attributes: Cow::Borrowed(&[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
         SYMBOL_PIXEL_OFFSET,
@@ -99,27 +105,28 @@ pub static SYMBOL_SDF: Program = Program {
         SYMBOL_HALO_BLUR,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
-    ],
-    instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
-    properties: SYMBOL_SDF_PROPERTIES,
+    ]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH]),
+    properties: Cow::Borrowed(SYMBOL_SDF_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::SYMBOL_SDF)
         .msl(&msl::SYMBOL_SDF)
         .hlsl(&hlsl::SYMBOL_SDF)
         .glsl(&glsl::SYMBOL_SDF)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolSDFShader.br"))
-        .glsl_es(&glsl::SYMBOL_SDF_ES),
+        .glsl_es(&glsl::SYMBOL_SDF_ES)
+        .build(),
 };
 
 pub static SYMBOL_TEXT_AND_ICON: Program = Program {
-    name: "SymbolTextAndIconShader",
-    buffers: SYMBOL_BUFFERS,
+    name: Cow::Borrowed("SymbolTextAndIconShader"),
+    buffers: Cow::Borrowed(SYMBOL_BUFFERS),
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[
+    attributes: Cow::Borrowed(&[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
         SYMBOL_PROJECTED_POS,
@@ -131,16 +138,17 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
         SYMBOL_HALO_BLUR,
         SYMBOL_TEX_ORIGIN,
         SYMBOL_HEIGHT_OFFSET,
-    ],
-    instance_attributes: &[],
-    textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH],
-    properties: SYMBOL_SDF_PROPERTIES,
+    ]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH]),
+    properties: Cow::Borrowed(SYMBOL_SDF_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::SYMBOL_TEXT_AND_ICON)
         .msl(&msl::SYMBOL_TEXT_AND_ICON)
         .hlsl(&hlsl::SYMBOL_TEXT_AND_ICON)
         .glsl(&glsl::SYMBOL_TEXT_AND_ICON)
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndIconShader.br"))
-        .glsl_es(&glsl::SYMBOL_TEXT_AND_ICON_ES),
+        .glsl_es(&glsl::SYMBOL_TEXT_AND_ICON_ES)
+        .build(),
 };

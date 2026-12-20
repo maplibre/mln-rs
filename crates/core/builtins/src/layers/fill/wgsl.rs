@@ -13,6 +13,8 @@
 //! quad, and the segment's ends and paint values come from the buffers that
 //! hold them for the fill, bound as storage buffers.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 use crate::layers::pattern::wgsl::pattern_pos;
@@ -108,6 +110,96 @@ macro_rules! pattern_vertex_setup {
     };
 }
 
+/// Shared fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
+macro_rules! fill_pattern_fragment {
+    (
+        varyings: $varyings:expr,
+        fragment_alpha: $fragment_alpha:expr,
+        alpha_mul: $alpha_mul:expr,
+    ) => {
+        concat!(
+            r"
+struct FragmentInput {",
+            $varyings,
+            r"};
+
+@fragment
+fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+    let tileProps = tilePropsVector[globalIndex.value];
+
+    let pattern_from =
+#ifdef HAS_UNIFORM_u_pattern_from
+        tileProps.pattern_from;
+#else
+        in.pattern_from;
+#endif
+
+    let pattern_to =
+#ifdef HAS_UNIFORM_u_pattern_to
+        tileProps.pattern_to;
+#else
+        in.pattern_to;
+#endif
+
+    let pattern_tl_a = pattern_from.xy;
+    let pattern_br_a = pattern_from.zw;
+    let pattern_tl_b = pattern_to.xy;
+    let pattern_br_b = pattern_to.zw;
+
+    // A crossfade at 0 or 1 shows one pattern, so skip the other.
+    var color_a = vec4<f32>(0.0);
+    if (props.fade < 1.0) {
+        let imagecoord_a = gl_mod(in.v_pos_a, vec2<f32>(1.0));
+        let pos_a = atlas_pos(pattern_tl_a / tileProps.texsize, (pattern_br_a - pattern_tl_a) / tileProps.texsize * imagecoord_a);
+        color_a = textureSample(image, image_sampler, pos_a);
+    }
+    var color_b = vec4<f32>(0.0);
+    if (props.fade > 0.0) {
+        let imagecoord_b = gl_mod(in.v_pos_b, vec2<f32>(1.0));
+        let pos_b = atlas_pos(pattern_tl_b / tileProps.texsize, (pattern_br_b - pattern_tl_b) / tileProps.texsize * imagecoord_b);
+        color_b = textureSample(image, image_sampler, pos_b);
+    }
+
+    // Mix patterns and apply opacity
+    let opacity =
+#ifdef HAS_UNIFORM_u_opacity
+        props.opacity;
+#else
+        in.opacity;
+#endif
+
+    let color =
+#ifdef HAS_UNIFORM_u_color
+        props.color;
+#else
+        in.color;
+#endif
+",
+            $fragment_alpha,
+            r"
+    var out_color: vec4<f32>;
+    if (tileProps.sdf > 0.5) {
+        let sdf_edge = (256.0 - 64.0) / 256.0;
+        let sdf_gamma_a = max(fwidth(color_a.a) * 0.5, 1.0 / 255.0 / 16.0);
+        let sdf_gamma_b = max(fwidth(color_b.a) * 0.5, 1.0 / 255.0 / 16.0);
+        let sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color_a.a);
+        let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
+        out_color = mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade)",
+            $alpha_mul,
+            r" * opacity;
+    } else {
+        out_color = mix(color_a, color_b, props.fade)",
+            $alpha_mul,
+            r" * opacity;
+    }",
+            clip_fill_to_tile!(),
+            r"    return mln_fog(out_color, in.position.w);
+}
+",
+        )
+    };
+}
+
 /// Shared vertex and fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
 macro_rules! fill_pattern_shader {
     (
@@ -117,7 +209,7 @@ macro_rules! fill_pattern_shader {
         alpha_mul: $alpha_mul:expr,
     ) => {
         WgslSource {
-            vertex: Some(concat!(
+            vertex: Some(Cow::Borrowed(concat!(
                 crate::layers::pattern::wgsl::pattern_pos!(),
                 round_corner!(),
                 r"
@@ -178,87 +270,12 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-            )),
-            fragment: Some(concat!(
-                r"
-struct FragmentInput {",
-                $varyings,
-                r"};
-
-@fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let tileProps = tilePropsVector[globalIndex.value];
-
-    let pattern_from =
-#ifdef HAS_UNIFORM_u_pattern_from
-        tileProps.pattern_from;
-#else
-        in.pattern_from;
-#endif
-
-    let pattern_to =
-#ifdef HAS_UNIFORM_u_pattern_to
-        tileProps.pattern_to;
-#else
-        in.pattern_to;
-#endif
-
-    let pattern_tl_a = pattern_from.xy;
-    let pattern_br_a = pattern_from.zw;
-    let pattern_tl_b = pattern_to.xy;
-    let pattern_br_b = pattern_to.zw;
-
-    // A crossfade at 0 or 1 shows one pattern, so skip the other.
-    var color_a = vec4<f32>(0.0);
-    if (props.fade < 1.0) {
-        let imagecoord_a = gl_mod(in.v_pos_a, vec2<f32>(1.0));
-        let pos_a = atlas_pos(pattern_tl_a / tileProps.texsize, (pattern_br_a - pattern_tl_a) / tileProps.texsize * imagecoord_a);
-        color_a = textureSample(image, image_sampler, pos_a);
-    }
-    var color_b = vec4<f32>(0.0);
-    if (props.fade > 0.0) {
-        let imagecoord_b = gl_mod(in.v_pos_b, vec2<f32>(1.0));
-        let pos_b = atlas_pos(pattern_tl_b / tileProps.texsize, (pattern_br_b - pattern_tl_b) / tileProps.texsize * imagecoord_b);
-        color_b = textureSample(image, image_sampler, pos_b);
-    }
-
-    // Mix patterns and apply opacity
-    let opacity =
-#ifdef HAS_UNIFORM_u_opacity
-        props.opacity;
-#else
-        in.opacity;
-#endif
-
-    let color =
-#ifdef HAS_UNIFORM_u_color
-        props.color;
-#else
-        in.color;
-#endif
-",
-                $fragment_alpha,
-                r"
-    var out_color: vec4<f32>;
-    if (tileProps.sdf > 0.5) {
-        let sdf_edge = (256.0 - 64.0) / 256.0;
-        let sdf_gamma_a = max(fwidth(color_a.a) * 0.5, 1.0 / 255.0 / 16.0);
-        let sdf_gamma_b = max(fwidth(color_b.a) * 0.5, 1.0 / 255.0 / 16.0);
-        let sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color_a.a);
-        let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
-        out_color = mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade)",
-                $alpha_mul,
-                r" * opacity;
-    } else {
-        out_color = mix(color_a, color_b, props.fade)",
-                $alpha_mul,
-                r" * opacity;
-    }",
-                clip_fill_to_tile!(),
-                r"    return mln_fog(out_color, in.position.w);
-}
-",
-            )),
+            ))),
+            fragment: Some(Cow::Borrowed(fill_pattern_fragment!(
+                varyings: $varyings,
+                fragment_alpha: $fragment_alpha,
+                alpha_mul: $alpha_mul,
+            ))),
             prelude: None,
         }
     };
@@ -269,6 +286,16 @@ pub(crate) const FILL_PATTERN: WgslSource = fill_pattern_shader!(
     vertex_outline: "",
     fragment_alpha: "",
     alpha_mul: "",
+);
+
+const FILL_OUTLINE_PATTERN_FRAGMENT: &str = fill_pattern_fragment!(
+    varyings: pattern_varyings!(outline),
+    fragment_alpha: r"
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
+    let dist = length(in.v_pos - in.position.xy);
+    let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+",
+    alpha_mul: " * alpha",
 );
 
 pub(crate) const FILL_OUTLINE_PATTERN: WgslSource = fill_pattern_shader!(
@@ -285,8 +312,49 @@ pub(crate) const FILL_OUTLINE_PATTERN: WgslSource = fill_pattern_shader!(
     alpha_mul: " * alpha",
 );
 
+const FILL_OUTLINE_FRAGMENT: &str = concat!(
+    r"
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,
+#ifndef HAS_UNIFORM_u_outline_color
+    @location(0) color: vec4<f32>,
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+    @location(1) opacity: f32,
+#endif
+    @location(2) pos: vec2<f32>,
+#ifdef TILE_CLIP
+    @location(3) tile_clip: vec4<f32>,
+#endif
+};
+
+@fragment
+fn main(in: FragmentInput) -> @location(0) vec4<f32> {",
+    clip_fill_to_tile!(),
+    r"    var color: vec4<f32>;
+#ifdef HAS_UNIFORM_u_outline_color
+    color = props.outline_color;
+#else
+    color = in.color;
+#endif
+
+    var opacity: f32;
+#ifdef HAS_UNIFORM_u_opacity
+    opacity = props.opacity;
+#else
+    opacity = in.opacity;
+#endif
+
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
+    let dist = length(in.pos - in.position.xy);
+    let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+    return mln_fog(color * alpha * opacity, in.position.w);
+}
+",
+);
+
 pub(crate) const FILL_OUTLINE: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         round_corner!(),
         r"
 struct VertexOutput {
@@ -335,52 +403,13 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
-        r"
-struct FragmentInput {
-    @builtin(position) position: vec4<f32>,
-#ifndef HAS_UNIFORM_u_outline_color
-    @location(0) color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    @location(1) opacity: f32,
-#endif
-    @location(2) pos: vec2<f32>,
-#ifdef TILE_CLIP
-    @location(3) tile_clip: vec4<f32>,
-#endif
-};
-
-@fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {",
-        clip_fill_to_tile!(),
-        r"    var color: vec4<f32>;
-#ifdef HAS_UNIFORM_u_outline_color
-    color = props.outline_color;
-#else
-    color = in.color;
-#endif
-
-    var opacity: f32;
-#ifdef HAS_UNIFORM_u_opacity
-    opacity = props.opacity;
-#else
-    opacity = in.opacity;
-#endif
-
-    // The outline fades over a pixel from the line, as in the GLSL shaders.
-    let dist = length(in.pos - in.position.xy);
-    let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
-    return mln_fog(color * alpha * opacity, in.position.w);
-}
-",
-    )),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_OUTLINE_FRAGMENT)),
     prelude: None,
 };
 
 pub(crate) const FILL: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         round_corner!(),
         r"
 struct VertexOutput {
@@ -425,8 +454,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
+    ))),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -461,7 +490,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {",
     return mln_fog(color * opacity, in.position.w);
 }
 ",
-    )),
+    ))),
     prelude: None,
 };
 
@@ -586,7 +615,7 @@ struct VertexOutput {
 
 /// The instanced fill outlines.
 pub(crate) const FILL_OUTLINE_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         r#"
 "#,
         plain_declarations!(),
@@ -627,14 +656,14 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: FILL_OUTLINE.fragment,
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_OUTLINE_FRAGMENT)),
     prelude: None,
 };
 
 /// The pulled fill outlines.
 pub(crate) const FILL_OUTLINE_PULLED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         plain_declarations!(),
         r#"
 // `outlineVertices` and `outlineEnds` hold the fill's vertices and the ends
@@ -687,14 +716,14 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     return out;
 }
 "#
-    )),
-    fragment: FILL_OUTLINE.fragment,
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_OUTLINE_FRAGMENT)),
     prelude: None,
 };
 
 /// The instanced fill outlines of a pattern.
 pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         pattern_pos!(),
         r#"
 struct VertexOutput {"#,
@@ -753,7 +782,7 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: FILL_OUTLINE_PATTERN.fragment,
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_OUTLINE_PATTERN_FRAGMENT)),
     prelude: None,
 };

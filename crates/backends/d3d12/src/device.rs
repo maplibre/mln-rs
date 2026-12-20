@@ -451,16 +451,20 @@ impl Device {
 
     /// Whether the device already has a pipeline state for `key`.
     pub(crate) fn has_pipeline(&self, key: &PipelineKey) -> bool {
-        self.shared.pipelines.lock().contains_key(key)
+        key.0.program().is_static() && self.shared.pipelines.lock().contains_key(key)
     }
 
     /// The pipeline state of `key` that a backend on the device made, or
-    /// the one `create` makes.
+    /// the one `create` makes. Runtime owned programs skip the shared device
+    /// cache so they drop when released.
     pub(crate) fn pipeline(
         &self,
         key: PipelineKey,
         create: impl FnOnce() -> Result<ID3D12PipelineState, GpuError>,
     ) -> Result<ID3D12PipelineState, GpuError> {
+        if !key.0.program().is_static() {
+            return create();
+        }
         if let Some(pipeline) = self.shared.pipelines.lock().get(&key) {
             return Ok(pipeline.clone());
         }

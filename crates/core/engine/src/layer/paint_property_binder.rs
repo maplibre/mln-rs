@@ -923,22 +923,22 @@ impl PaintAttributes {
 /// values, as the attributes `attributes` to `read`, or records the
 /// properties of those names in `uniforms` where the property is constant
 /// or has no values.
-pub fn bind_paint_property(
+pub fn bind_paint_property<S: Clone + Into<std::borrow::Cow<'static, str>>>(
     binder: &dyn PaintPropertyBinderBase,
     buffer: &InterleavedVertexBuffer,
-    attributes: &[&'static str],
+    attributes: &[S],
     is_constant: bool,
     read: &mut Vec<VertexAttribute>,
     uniforms: &mut Uniforms,
 ) {
     if is_constant || binder.binder_vertex_count(buffer) == 0 {
-        for &attribute in attributes {
-            uniforms.insert(attribute);
+        for attribute in attributes {
+            uniforms.insert(attribute.clone().into());
         }
     } else {
-        read.extend(attributes.iter().enumerate().filter_map(|(index, &name)| {
+        read.extend(attributes.iter().enumerate().filter_map(|(index, name)| {
             let (format, offset) = binder.attribute(buffer, index)?;
-            Some(VertexAttribute { name, format, offset })
+            Some(VertexAttribute { name: name.clone().into(), format, offset })
         }));
     }
 }

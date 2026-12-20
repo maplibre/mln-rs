@@ -1,28 +1,29 @@
 //! Generate versioned Vulkan shader packs with the Vulkan SDK tools.
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use mln_gfx::gpu::ShaderKey;
-use mln_gfx::shaders::program::{Program, Stage, UNIFORM_DEFINE_PREFIX};
+use mln_gfx::shaders::program::{Program, ProgramRef, Stage, UNIFORM_DEFINE_PREFIX};
 use mln_gfx::shaders::source::GlslSource;
 use mln_gfx::shaders::spirv;
 
 use crate::vulkan;
 
 /// Compile a plugin's Vulkan GLSL for the exact sets of `extra_defines`
-/// its meshes use. Pass `&[&[]]` for a program without defines. Run in
-/// a build tool, where program layouts live until process exit.
+/// its meshes use. Pass `&[&[]]` for a program without defines.
 pub fn compile_plugin(
     desc: &mln_plugin::ProgramDesc<'_>,
     vertex: &str,
     fragment: &str,
     variants: &[&[&str]],
 ) -> Result<Vec<u8>, String> {
-    let program = plugin_program(desc, vertex, fragment).map_err(|e| e.to_string())?;
+    let program = ProgramRef::Owned(plugin_program(desc, vertex, fragment).map_err(|e| e.to_string())?);
     let mut keys = Vec::new();
     for defines in variants {
         for &projection in mln_engine::shaders::projection_variants(true) {
@@ -34,7 +35,7 @@ pub fn compile_plugin(
             keys.push(key);
         }
     }
-    pack(program, &keys)
+    pack(&program, &keys)
 }
 
 /// The program used for offline generation and freshness checks.
@@ -42,22 +43,19 @@ pub fn plugin_program(
     desc: &mln_plugin::ProgramDesc<'_>,
     vertex: &str,
     fragment: &str,
-) -> mln_plugin::Result<&'static Program> {
-    let source = Box::leak(Box::new(GlslSource {
-        vertex: String::from(vertex).leak(),
-        fragment: String::from(fragment).leak(),
-    }));
+) -> mln_plugin::Result<Arc<Program>> {
+    let source = GlslSource { vertex: Cow::Owned(vertex.to_owned()), fragment: Cow::Owned(fragment.to_owned()) };
     mln_engine::plugin::program_with_source(desc, Some(source))
 }
 
 /// A table of variant indices to vertex and fragment word ranges, then the
 /// distinct modules. For example, two projections often share a fragment.
-pub fn pack(program: &'static Program, keys: &[ShaderKey]) -> Result<Vec<u8>, String> {
+pub fn pack(program: &Program, keys: &[ShaderKey]) -> Result<Vec<u8>, String> {
     let mut ids = std::collections::BTreeSet::new();
     if keys.is_empty()
         || keys
             .iter()
-            .any(|key| key.program() != program || key.uniform_mask() != 0 || !ids.insert(spirv::variant(key)))
+            .any(|key| key.program().as_ref() != program || key.uniform_mask() != 0 || !ids.insert(spirv::variant(key)))
     {
         return Err("expected distinct shader variants of one program with paint supplied by specialization".into());
     }
@@ -138,7 +136,7 @@ fn compile(key: &ShaderKey, stage: Stage, temp: &Path) -> Result<Vec<u8>, String
         }
         Ok(())
     };
-    let source = program.sources.glsl.ok_or("missing GLSL")?;
+    let source = program.sources.glsl.as_deref().ok_or("missing GLSL")?;
     let mut header = format!("#extension GL_EXT_samplerless_texture_functions : require\n{defines}");
     if !program.properties.is_empty() {
         header.push_str("layout(constant_id = 0) const uint mln_uniforms = 0u;\n");

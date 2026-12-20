@@ -1,5 +1,7 @@
 //! The MSL of the fills' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 use crate::layers::pattern::msl::pattern_pos;
@@ -229,9 +231,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
 /// The pattern fill outline, drawn as an instance of a quad per segment.
 pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         pattern_pos!(),
         round_corner!(),
         pattern_stage!("    float2 v_pos;\n"),
@@ -276,7 +278,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 }
 ",
         pattern_fragment!(outline),
-    ),
+    )),
     fast_math: true,
 };
 
@@ -329,9 +331,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 // ends provide. The quad's corner is the vertex. Metal draws no lines wider
 // than 1 px, so it draws every outline with these.
 pub(crate) const FILL_OUTLINE_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         r"
 
 ",
@@ -368,7 +370,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 }
 
 "
-    ),
+    )),
     fast_math: true,
 };
 
@@ -376,9 +378,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 // vertex index, four vertices a segment, as storage buffers
 // (`FILL_OUTLINE_PULLED`'s `outlineVertices` and on).
 pub(crate) const FILL_OUTLINE_PULLED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         outline_stages!(),
         r"
 FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
@@ -417,14 +419,14 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
     };
 }
 "
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const FILL_PATTERN: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         pattern_pos!(),
         round_corner!(),
         pattern_stage!(),
@@ -458,14 +460,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 }
 ",
         pattern_fragment!(fill),
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const FILL: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         round_corner!(),
         r"
 
@@ -516,6 +518,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(color * opacity), in.position.w, paintParams));
 }
 "
-    ),
+    )),
     fast_math: true,
 };

@@ -1,50 +1,63 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the engine's
 //! programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 pub(crate) const CLIPPING_MASK: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 void main() {
     fragColor = vec4(1.0);
 }
 ",
+    ),
 };
 
-pub(crate) const CLIPPING_MASK_ES: GlslEsSource = CLIPPING_MASK.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static CLIPPING_MASK_ES: GlslEsSource = CLIPPING_MASK.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const GLOBE_DEPTH: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 void main() {
     gl_Position = projectTileFor3D(vec2(a_pos), 0.0);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 void main() {
     fragColor = vec4(0.0);
 }
 ",
+    ),
 };
 
-pub(crate) const GLOBE_DEPTH_ES: GlslEsSource = GLOBE_DEPTH.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static GLOBE_DEPTH_ES: GlslEsSource = GLOBE_DEPTH.es(&GlslEsDeclarations::DEFAULT);
 
 /// A layer's texture, the size of the frame, composited onto it
 /// texel for texel, with its opacity and, for the blend modes that no blend
 /// function expresses, against a copy of the frame (`u_backdrop`).
 pub(crate) const LAYER_COMPOSITE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 void main() {
     gl_Position = vec4(vec2(a_pos) * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 
 // The blend modes that no blend function expresses, of the W3C compositing
 // spec, on premultiplied colors.
@@ -139,12 +152,14 @@ void main() {
     }
 }
 ",
+    ),
 };
 
-pub(crate) const LAYER_COMPOSITE_ES: GlslEsSource = LAYER_COMPOSITE.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static LAYER_COMPOSITE_ES: GlslEsSource = LAYER_COMPOSITE.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const SKY: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 MLN_LOC(0) out vec2 v_pos;
 MLN_LOC(1) out vec3 v_view_direction;
 
@@ -155,7 +170,9 @@ void main() {
     gl_Position = vec4(v_pos, 1.0, 1.0);
 }
 ",
-    fragment: r"#ifdef GL_ES
+    ),
+    fragment: Cow::Borrowed(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -199,12 +216,14 @@ void main() {
     fragColor = color * mix(1.0, opacity, sky.sky_blend);
 }
 ",
+    ),
 };
 
-pub(crate) const SKY_ES: GlslEsSource = SKY.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static SKY_ES: GlslEsSource = SKY.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const ATMOSPHERE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 MLN_LOC(0) out vec3 v_view_direction;
 
 void main() {
@@ -220,7 +239,9 @@ void main() {
 #endif
 }
 ",
-    fragment: r"#ifdef GL_ES
+    ),
+    fragment: Cow::Borrowed(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -310,21 +331,25 @@ void main() {
     fragColor = vec4(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
 }
 ",
+    ),
 };
 
-pub(crate) const ATMOSPHERE_ES: GlslEsSource = ATMOSPHERE.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static ATMOSPHERE_ES: GlslEsSource = ATMOSPHERE.es(&GlslEsDeclarations::DEFAULT);
 
 /// A video frame's planes, drawn into a texture of the frame's size: each
 /// fragment samples the planes where its texel is, and turns a YUV sample
 /// into RGB.
 pub(crate) const VIDEO_FRAME: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 void main() {
     gl_Position = vec4(vec2(a_pos) * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 
 void main() {
     vec2 uv = gl_FragCoord.xy / props.size;
@@ -347,6 +372,7 @@ void main() {
 #endif
 }
 ",
+    ),
 };
 
-pub(crate) const VIDEO_FRAME_ES: GlslEsSource = VIDEO_FRAME.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static VIDEO_FRAME_ES: GlslEsSource = VIDEO_FRAME.es(&GlslEsDeclarations::DEFAULT);

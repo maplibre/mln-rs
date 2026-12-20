@@ -27,7 +27,7 @@ use mln_gfx::gpu::{
     VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
-use mln_gfx::shaders::program::{Define, Program};
+use mln_gfx::shaders::program::{Define, Program, ProgramRef};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::CullFaceSideType;
@@ -317,8 +317,11 @@ impl DrawBuffers {
             sampled_slots(program)
                 .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
         );
-        let bindings =
-            gpu.create_bindings(&BindingsDesc { label: program.name, shader: shader_id, entries: entries.as_slice() })?;
+        let bindings = gpu.create_bindings(&BindingsDesc {
+            label: &program.name,
+            shader: shader_id,
+            entries: entries.as_slice(),
+        })?;
         let made = MeshBindings { mesh: mesh.handle.clone(), bindings: context.own(bindings, held), stamp };
         self.bindings.insert(mesh.id, made);
         Ok(bindings)
@@ -503,7 +506,7 @@ impl DrawObjects {
                 gpu,
                 context,
                 &self.shader,
-                program.attributes,
+                &program.attributes,
                 self.vertex_count,
                 upload::AttributeBindingState {
                     overrides: &mut self.vertex_attributes,
@@ -529,7 +532,7 @@ impl DrawObjects {
                 gpu,
                 context,
                 &self.shader,
-                program.instance_attributes,
+                &program.instance_attributes,
                 instance_count,
                 upload::AttributeBindingState {
                     overrides: attrs,
@@ -564,9 +567,9 @@ impl DrawObjects {
         Ok(())
     }
 
-    /// The program the mesh draws with.
+    /// The program handle the mesh draws with.
     #[must_use]
-    pub(crate) fn program(&self) -> &'static Program {
+    pub(crate) fn program(&self) -> &ProgramRef {
         self.shader.program()
     }
 
@@ -917,7 +920,7 @@ pub struct MeshDesc {
 pub struct Mesh {
     key: Shared<MeshKey>,
     id: SimpleIdentity,
-    program: &'static Program,
+    program: ProgramRef,
 }
 
 impl Mesh {
@@ -959,7 +962,7 @@ impl Mesh {
         textures: Textures,
     ) -> Self {
         let mut objects = DrawObjects::new(shader, color_mode, cull_face_mode, geometry, textures);
-        let (id, program) = (objects.id, objects.program());
+        let (id, program) = (objects.id, objects.program().clone());
         let key = context.add_mesh_with(|key| {
             objects.handle = key.downgrade();
             objects
@@ -981,8 +984,8 @@ impl Mesh {
 
     /// The program the mesh draws with.
     #[must_use]
-    pub fn program(&self) -> &'static Program {
-        self.program
+    pub fn program(&self) -> &ProgramRef {
+        &self.program
     }
 
     /// Runs `f` with the mesh's objects, taken out of `context`'s store
@@ -1105,8 +1108,8 @@ impl Mesh {
 }
 
 /// The slots of the textures `program` samples.
-fn sampled_slots(program: &Program) -> impl Iterator<Item = TextureSlot> + use<> {
-    TextureSlot::all().zip(program.textures).filter(|(_, texture)| !texture.is_unused()).map(|(slot, _)| slot)
+fn sampled_slots(program: &Program) -> impl Iterator<Item = TextureSlot> + use<'_> {
+    TextureSlot::all().zip(program.textures.iter()).filter(|(_, texture)| !texture.is_unused()).map(|(slot, _)| slot)
 }
 
 /// The ranges of `ranges` that `selection` selects, all of them for none: a
@@ -1176,7 +1179,7 @@ fn vertex_slots(
     if slots.len() > MAX_VERTEX_BUFFERS {
         tracing::warn!(
             target: log_target::RENDER,
-            program = program.name,
+            program = %program.name,
             count = slots.len(),
             expected = MAX_VERTEX_BUFFERS,
             "A program uses more vertex buffers than the limit"

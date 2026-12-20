@@ -1,5 +1,7 @@
 //! The MSL of the lines' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -56,9 +58,9 @@ macro_rules! project_line {
 }
 
 pub(crate) const LINE_PATTERN: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -244,14 +246,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(color * alpha * opacity), in.position.w, paintParams));
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const LINE_SDF: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -431,14 +433,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(color * (alpha * opacity)), in.position.w, paintParams));
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const LINE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -555,6 +557,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(color * (alpha * opacity)), in.position.w, paintParams));
 }
 ",
-    ),
+    )),
     fast_math: true,
 };

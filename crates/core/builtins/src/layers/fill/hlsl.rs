@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 use crate::layers::pattern::HLSL_PATTERN_POS;
@@ -128,43 +130,14 @@ macro_rules! pattern_vertex_setup {
     };
 }
 
-/// Shared vertex and fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
-macro_rules! fill_pattern_shader {
+/// Shared fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
+macro_rules! fill_pattern_fragment {
     (
-        shared: $shared:expr,
-        vertex_outline: $vertex_outline:expr,
         fragment_alpha: $fragment_alpha:expr,
         alpha_mul: $alpha_mul:expr,
     ) => {
-        HlslSource {
-            shared: $shared,
-            vertex: &[
-                HLSL_PATTERN_POS,
-                ROUND_CORNER,
-                concat!(
-                    r"
-Varyings main(VertexInput input) {
-    Varyings output = (Varyings)0;",
-                    pattern_vertex_setup!(),
-                    r"
-#if defined(HAS_UNIFORM_u_arc)
-    float2 rounded_pos = float2(input.a_pos);
-#else
-    float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
-#endif
-    output.position = projectTile(rounded_pos, rounded_pos);
-
-    output.pos_a = get_pattern_pos(drawableVector[ubo_index].pixel_coord_upper, drawableVector[ubo_index].pixel_coord_lower, props.from_scale * display_size_a, drawableVector[ubo_index].tile_ratio, rounded_pos);
-    output.pos_b = get_pattern_pos(drawableVector[ubo_index].pixel_coord_upper, drawableVector[ubo_index].pixel_coord_lower, props.to_scale * display_size_b, drawableVector[ubo_index].tile_ratio, rounded_pos);
-",
-                    $vertex_outline,
-                    r"    return output;
-}
-",
-                ),
-            ],
-            fragment: &[concat!(
-                r"
+        concat!(
+            r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
 #if defined(HAS_UNIFORM_u_pattern_from)
@@ -211,8 +184,8 @@ float4 main(Varyings input) : SV_Target {
         color2 = image_texture.Sample(image_sampler, pos2);
     }
 ",
-                $fragment_alpha,
-                r"
+            $fragment_alpha,
+            r"
     if (tilePropsVector[ubo_index].sdf > 0.5) {
         float sdf_edge = (256.0 - 64.0) / 256.0;
         float sdf_gamma_a = max(fwidth(color1.a) * 0.5, 1.0 / 255.0 / 16.0);
@@ -220,23 +193,66 @@ float4 main(Varyings input) : SV_Target {
         float sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color1.a);
         float sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color2.a);
         fragColor = lerp(color * sdf_alpha_a, color * sdf_alpha_b, props.fade)",
-                $alpha_mul,
-                r" * opacity;
+            $alpha_mul,
+            r" * opacity;
     } else {
         fragColor = lerp(color1, color2, props.fade)",
-                $alpha_mul,
-                r" * opacity;
+            $alpha_mul,
+            r" * opacity;
     }
     return mln_fog(fragColor, input.position);
 }
 ",
-            )],
+        )
+    };
+}
+
+/// Shared vertex and fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
+macro_rules! fill_pattern_shader {
+    (
+        shared: $shared:expr,
+        vertex_outline: $vertex_outline:expr,
+        fragment_alpha: $fragment_alpha:expr,
+        alpha_mul: $alpha_mul:expr,
+    ) => {
+        HlslSource {
+            shared: Cow::Borrowed($shared),
+            vertex: Cow::Borrowed(&[
+                Cow::Borrowed(HLSL_PATTERN_POS),
+                Cow::Borrowed(ROUND_CORNER),
+                Cow::Borrowed(concat!(
+                    r"
+Varyings main(VertexInput input) {
+    Varyings output = (Varyings)0;",
+                    pattern_vertex_setup!(),
+                    r"
+#if defined(HAS_UNIFORM_u_arc)
+    float2 rounded_pos = float2(input.a_pos);
+#else
+    float2 rounded_pos = round_corner(float2(input.a_pos), float4(input.a_arc), drawableVector[ubo_index].corner_distance);
+#endif
+    output.position = projectTile(rounded_pos, rounded_pos);
+
+    output.pos_a = get_pattern_pos(drawableVector[ubo_index].pixel_coord_upper, drawableVector[ubo_index].pixel_coord_lower, props.from_scale * display_size_a, drawableVector[ubo_index].tile_ratio, rounded_pos);
+    output.pos_b = get_pattern_pos(drawableVector[ubo_index].pixel_coord_upper, drawableVector[ubo_index].pixel_coord_lower, props.to_scale * display_size_b, drawableVector[ubo_index].tile_ratio, rounded_pos);
+",
+                    $vertex_outline,
+                    r"    return output;
+}
+",
+                )),
+            ]),
+            fragment: Cow::Borrowed(&[Cow::Borrowed(fill_pattern_fragment!(
+                fragment_alpha: $fragment_alpha,
+                alpha_mul: $alpha_mul,
+            ))]),
         }
     };
 }
 
 pub(crate) const FILL: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
 #if !defined(HAS_UNIFORM_u_color)
@@ -247,9 +263,11 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        ROUND_CORNER,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(ROUND_CORNER),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_color)
@@ -269,8 +287,10 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
 #if defined(HAS_UNIFORM_u_color)
     float4 color = props.color;
@@ -286,11 +306,11 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(color * opacity, input.position);
 }
-"],
+",
+    )]),
 };
 
-pub(crate) const FILL_OUTLINE: HlslSource = HlslSource {
-    shared: r"
+const FILL_OUTLINE_SHARED: &str = r"
 struct Varyings {
     float4 position : SV_Position;
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -301,10 +321,36 @@ struct Varyings {
 #endif
     float2 pos : TEXCOORD2;
 };
+";
+
+const FILL_OUTLINE_FRAGMENT: &[Cow<'static, str>] = &[Cow::Borrowed(
+    r"
+float4 main(Varyings input) : SV_Target {
+#if defined(HAS_UNIFORM_u_outline_color)
+    float4 color = props.outline_color;
+#else
+    float4 color = input.color;
+#endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    float opacity = props.opacity;
+#else
+    float opacity = input.opacity;
+#endif
+
+    float dist = length(input.pos - input.position.xy);
+    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+    return mln_fog(color * (alpha * opacity), input.position);
+}
 ",
-    vertex: &[
-        ROUND_CORNER,
-        r"
+)];
+
+pub(crate) const FILL_OUTLINE: HlslSource = HlslSource {
+    shared: Cow::Borrowed(FILL_OUTLINE_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(ROUND_CORNER),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -327,26 +373,9 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
-float4 main(Varyings input) : SV_Target {
-#if defined(HAS_UNIFORM_u_outline_color)
-    float4 color = props.outline_color;
-#else
-    float4 color = input.color;
-#endif
-
-#if defined(HAS_UNIFORM_u_opacity)
-    float opacity = props.opacity;
-#else
-    float opacity = input.opacity;
-#endif
-
-    float dist = length(input.pos - input.position.xy);
-    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
-    return mln_fog(color * (alpha * opacity), input.position);
-}
-"],
+        ),
+    ]),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };
 
 pub(crate) const FILL_PATTERN: HlslSource = fill_pattern_shader!(
@@ -354,6 +383,14 @@ pub(crate) const FILL_PATTERN: HlslSource = fill_pattern_shader!(
     vertex_outline: "",
     fragment_alpha: "",
     alpha_mul: "",
+);
+
+const FILL_OUTLINE_PATTERN_FRAGMENT: &str = fill_pattern_fragment!(
+    fragment_alpha: r"
+    float dist = length(input.pos - input.position.xy);
+    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+",
+    alpha_mul: " * alpha",
 );
 
 pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = fill_pattern_shader!(
@@ -369,11 +406,12 @@ pub(crate) const FILL_OUTLINE_PATTERN: HlslSource = fill_pattern_shader!(
 );
 
 pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = HlslSource {
-    shared: FILL_OUTLINE.shared,
-    vertex: &[
-        OUTLINE_CORNER,
-        ROUND_CORNER,
-        r"
+    shared: Cow::Borrowed(FILL_OUTLINE_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(OUTLINE_CORNER),
+        Cow::Borrowed(ROUND_CORNER),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -403,20 +441,24 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: FILL_OUTLINE.fragment,
+        ),
+    ]),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };
 
 pub(crate) const FILL_OUTLINE_PULLED: HlslSource = HlslSource {
-    shared: FILL_OUTLINE_INSTANCED.shared,
-    vertex: &[
-        r"
+    shared: Cow::Borrowed(FILL_OUTLINE_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(
+            r"
 float2 tile_position(const uint word) {
     return float2(int(word << 16u) >> 16, int(word) >> 16);
 }
 ",
-        OUTLINE_CORNER,
-        r"
+        ),
+        Cow::Borrowed(OUTLINE_CORNER),
+        Cow::Borrowed(
+            r"
 Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     Varyings output = (Varyings)0;
 
@@ -455,17 +497,18 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     return output;
 }
 ",
-    ],
-    fragment: FILL_OUTLINE_INSTANCED.fragment,
+        ),
+    ]),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };
 
 pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = HlslSource {
-    shared: FILL_OUTLINE_PATTERN.shared,
-    vertex: &[
-        HLSL_PATTERN_POS,
-        OUTLINE_CORNER,
-        ROUND_CORNER,
-        concat!(
+    shared: Cow::Borrowed(pattern_varyings!("    float2 pos : TEXCOORD6;\n")),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(HLSL_PATTERN_POS),
+        Cow::Borrowed(OUTLINE_CORNER),
+        Cow::Borrowed(ROUND_CORNER),
+        Cow::Borrowed(concat!(
             r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;",
@@ -493,7 +536,7 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-        ),
-    ],
-    fragment: FILL_OUTLINE_PATTERN.fragment,
+        )),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(FILL_OUTLINE_PATTERN_FRAGMENT)]),
 };

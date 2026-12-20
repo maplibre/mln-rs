@@ -1,7 +1,9 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the fills'
 //! programs.
 
-use mln_gfx::shaders::block::UniformBlock;
+use std::borrow::Cow;
+
+use mln_gfx::shaders::block::{BlockRef, UniformBlock};
 use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
@@ -9,14 +11,21 @@ use super::ubo::FillPatternTilePropsUBO;
 use crate::layers::pattern::glsl::pattern_pos;
 
 /// The precisions of the fills' values.
-const FILL_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { attributes: &[(Low, &["opacity"])], ..GlslEsDeclarations::DEFAULT };
+static FILL_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[]),
+    attributes: Cow::Borrowed(&[(Low, Cow::Borrowed(&[Cow::Borrowed("opacity")]))]),
+    highp_samplers: Cow::Borrowed(&[]),
+};
 
 /// The precisions of the pattern fills' values.
-const FILL_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[(FillPatternTilePropsUBO::BLOCK, Low, &["sdf"])],
-    attributes: &[(Low, &["opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+static FILL_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[(
+        BlockRef::Static(FillPatternTilePropsUBO::BLOCK),
+        Low,
+        Cow::Borrowed(&[Cow::Borrowed("sdf")]),
+    )]),
+    attributes: Cow::Borrowed(&[(Low, Cow::Borrowed(&[Cow::Borrowed("opacity")]))]),
+    highp_samplers: Cow::Borrowed(&[]),
 };
 
 /// `round_corner`, where a vertex of a fill with rounded corners is.
@@ -112,47 +121,21 @@ macro_rules! pattern_vertex_setup {
     };
 }
 
-/// Shared vertex and fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
-macro_rules! fill_pattern_shader {
+/// Shared fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
+macro_rules! fill_pattern_fragment {
     (
         kind: $kind:ident,
-        vertex_outline: $vertex_outline:expr,
         fragment_alpha: $fragment_alpha:expr,
         alpha_mul: $alpha_mul:expr,
     ) => {
-        GlslSource {
-            vertex: concat!(
-                crate::layers::pattern::glsl::pattern_pos!(),
-                round_corner!(),
-                "\n",
-                pattern_varyings!("out", $kind),
-                r"
-void main() {",
-                pattern_vertex_setup!(),
-                r"
-    highp vec2 rounded_pos;
-#if defined(HAS_UNIFORM_u_arc)
-    rounded_pos = vec2(a_pos);
-#else
-    rounded_pos = round_corner(vec2(a_pos), vec4(a_arc), MLN_ELEM(drawableVector).corner_distance);
-#endif
-    gl_Position = projectTile(rounded_pos, rounded_pos);
-
-    v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, props.from_scale * display_size_a, MLN_ELEM(drawableVector).tile_ratio, rounded_pos);
-    v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, props.to_scale * display_size_b, MLN_ELEM(drawableVector).tile_ratio, rounded_pos);
-",
-                $vertex_outline,
-                r"}
-",
-            ),
-            fragment: concat!(
-                r"#ifdef GL_ES
+        concat!(
+            r"#ifdef GL_ES
 precision highp float;
 #endif
 
 ",
-                pattern_varyings!("in", $kind),
-                r"
+            pattern_varyings!("in", $kind),
+            r"
 void main() {
     highp vec4 pattern_from;
 #if defined(HAS_UNIFORM_u_pattern_from)
@@ -202,8 +185,8 @@ void main() {
         color2 = texture(u_image, pos2);
     }
 ",
-                $fragment_alpha,
-                r"
+            $fragment_alpha,
+            r"
     if (MLN_ELEM(tilePropsVector).sdf > 0.5) {
         highp float sdf_edge = (256.0 - 64.0) / 256.0;
         highp float sdf_gamma_a = max(fwidth(color1.a) * 0.5, 1.0 / 255.0 / 16.0);
@@ -211,22 +194,63 @@ void main() {
         float sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color1.a);
         float sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color2.a);
         fragColor = mln_fog(mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade)",
-                $alpha_mul,
-                r" * opacity, gl_FragCoord.w);
+            $alpha_mul,
+            r" * opacity, gl_FragCoord.w);
     } else {
         fragColor = mln_fog(mix(color1, color2, props.fade)",
-                $alpha_mul,
-                r" * opacity, gl_FragCoord.w);
+            $alpha_mul,
+            r" * opacity, gl_FragCoord.w);
     }
 }
 ",
-            ),
+        )
+    };
+}
+
+/// Shared vertex and fragment shader for `FILL_PATTERN` and `FILL_OUTLINE_PATTERN`.
+macro_rules! fill_pattern_shader {
+    (
+        kind: $kind:ident,
+        vertex_outline: $vertex_outline:expr,
+        fragment_alpha: $fragment_alpha:expr,
+        alpha_mul: $alpha_mul:expr,
+    ) => {
+        GlslSource {
+            vertex: Cow::Borrowed(concat!(
+                crate::layers::pattern::glsl::pattern_pos!(),
+                round_corner!(),
+                "\n",
+                pattern_varyings!("out", $kind),
+                r"
+void main() {",
+                pattern_vertex_setup!(),
+                r"
+    highp vec2 rounded_pos;
+#if defined(HAS_UNIFORM_u_arc)
+    rounded_pos = vec2(a_pos);
+#else
+    rounded_pos = round_corner(vec2(a_pos), vec4(a_arc), MLN_ELEM(drawableVector).corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos);
+
+    v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, props.from_scale * display_size_a, MLN_ELEM(drawableVector).tile_ratio, rounded_pos);
+    v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, props.to_scale * display_size_b, MLN_ELEM(drawableVector).tile_ratio, rounded_pos);
+",
+                $vertex_outline,
+                r"}
+",
+            )),
+            fragment: Cow::Borrowed(fill_pattern_fragment!(
+                kind: $kind,
+                fragment_alpha: $fragment_alpha,
+                alpha_mul: $alpha_mul,
+            )),
         }
     };
 }
 
 pub(crate) const FILL: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         round_corner!(),
         r"
 
@@ -256,8 +280,9 @@ void main() {
     gl_Position = projectTile(rounded_pos, rounded_pos);
 }
 "
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 
 #if !defined(HAS_UNIFORM_u_color)
 MLN_LOC(0) in highp vec4 v_color;
@@ -285,12 +310,46 @@ void main() {
     fragColor = mln_fog(color * opacity, gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const FILL_ES: GlslEsSource = FILL.es(&FILL_DECLARATIONS);
+pub(crate) static FILL_ES: GlslEsSource = FILL.es(&FILL_DECLARATIONS);
+
+const FILL_OUTLINE_FRAGMENT: &str = r"
+
+#if !defined(HAS_UNIFORM_u_outline_color)
+MLN_LOC(0) in highp vec4 v_color;
+#endif
+
+#if !defined(HAS_UNIFORM_u_opacity)
+MLN_LOC(1) in lowp float v_opacity;
+#endif
+
+MLN_LOC(2) in highp vec2 v_pos;
+
+void main() {
+    highp vec4 color;
+#if defined(HAS_UNIFORM_u_outline_color)
+    color = props.outline_color;
+#else
+    color = v_color;
+#endif
+
+    lowp float opacity;
+#if defined(HAS_UNIFORM_u_opacity)
+    opacity = props.opacity;
+#else
+    opacity = v_opacity;
+#endif
+
+    float dist = length(v_pos - gl_FragCoord.xy);
+    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+    fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
+}
+";
 
 pub(crate) const FILL_OUTLINE: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         round_corner!(),
         r"
 
@@ -329,42 +388,11 @@ void main() {
 #endif
 }
 "
-    ),
-    fragment: r"
-
-#if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) in highp vec4 v_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) in lowp float v_opacity;
-#endif
-
-MLN_LOC(2) in highp vec2 v_pos;
-
-void main() {
-    highp vec4 color;
-#if defined(HAS_UNIFORM_u_outline_color)
-    color = props.outline_color;
-#else
-    color = v_color;
-#endif
-
-    lowp float opacity;
-#if defined(HAS_UNIFORM_u_opacity)
-    opacity = props.opacity;
-#else
-    opacity = v_opacity;
-#endif
-
-    float dist = length(v_pos - gl_FragCoord.xy);
-    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
-    fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
-}
-",
+    )),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };
 
-pub(crate) const FILL_OUTLINE_ES: GlslEsSource = FILL_OUTLINE.es(&FILL_DECLARATIONS);
+pub(crate) static FILL_OUTLINE_ES: GlslEsSource = FILL_OUTLINE.es(&FILL_DECLARATIONS);
 
 pub(crate) const FILL_PATTERN: GlslSource = fill_pattern_shader!(
     kind: fill,
@@ -373,7 +401,16 @@ pub(crate) const FILL_PATTERN: GlslSource = fill_pattern_shader!(
     alpha_mul: "",
 );
 
-pub(crate) const FILL_PATTERN_ES: GlslEsSource = FILL_PATTERN.es(&FILL_PATTERN_DECLARATIONS);
+pub(crate) static FILL_PATTERN_ES: GlslEsSource = FILL_PATTERN.es(&FILL_PATTERN_DECLARATIONS);
+
+const FILL_OUTLINE_PATTERN_FRAGMENT: &str = fill_pattern_fragment!(
+    kind: outline,
+    fragment_alpha: r"
+    float dist = length(v_pos - gl_FragCoord.xy);
+    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+",
+    alpha_mul: " * alpha",
+);
 
 pub(crate) const FILL_OUTLINE_PATTERN: GlslSource = fill_pattern_shader!(
     kind: outline,
@@ -391,7 +428,7 @@ pub(crate) const FILL_OUTLINE_PATTERN: GlslSource = fill_pattern_shader!(
     alpha_mul: " * alpha",
 );
 
-pub(crate) const FILL_OUTLINE_PATTERN_ES: GlslEsSource = FILL_OUTLINE_PATTERN.es(&FILL_PATTERN_DECLARATIONS);
+pub(crate) static FILL_OUTLINE_PATTERN_ES: GlslEsSource = FILL_OUTLINE_PATTERN.es(&FILL_PATTERN_DECLARATIONS);
 
 /// `outline_corner`, the corner of an instanced outline's quad, in OpenGL's
 /// clip space.
@@ -450,7 +487,7 @@ vec4 outline_corner(highp vec4 start, highp vec4 end, vec2 corner, out highp vec
 }
 
 pub(crate) const FILL_OUTLINE_INSTANCED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -499,14 +536,14 @@ void main() {
 #endif
 }
 "
-    ),
-    fragment: FILL_OUTLINE.fragment,
+    )),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };
 
-pub(crate) const FILL_OUTLINE_INSTANCED_ES: GlslEsSource = FILL_OUTLINE_INSTANCED.es(&FILL_DECLARATIONS);
+pub(crate) static FILL_OUTLINE_INSTANCED_ES: GlslEsSource = FILL_OUTLINE_INSTANCED.es(&FILL_DECLARATIONS);
 
 pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         pattern_pos!(),
         "\n",
         pattern_varyings!("out", outline),
@@ -543,11 +580,11 @@ void main() {",
 #endif
 }
 "
-    ),
-    fragment: FILL_OUTLINE_PATTERN.fragment,
+    )),
+    fragment: Cow::Borrowed(FILL_OUTLINE_PATTERN_FRAGMENT),
 };
 
-pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED_ES: GlslEsSource =
+pub(crate) static FILL_OUTLINE_PATTERN_INSTANCED_ES: GlslEsSource =
     FILL_OUTLINE_PATTERN_INSTANCED.es(&FILL_PATTERN_DECLARATIONS);
 
 /// The outlines of the instanced outlines as quads without vertex
@@ -555,7 +592,7 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED_ES: GlslEsSource =
 /// buffers, by its index. (Vulkan only. GL ES vertex stages read no
 /// storage buffers.)
 pub(crate) const FILL_OUTLINE_PULLED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -611,6 +648,6 @@ void main() {
     v_pos = vec2(pos.x, paintParams.world_size.y - pos.y);
 }
 "
-    ),
-    fragment: FILL_OUTLINE.fragment,
+    )),
+    fragment: Cow::Borrowed(FILL_OUTLINE_FRAGMENT),
 };

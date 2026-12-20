@@ -1,5 +1,7 @@
 //! The WGSL of the symbols' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
@@ -324,15 +326,15 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 }
 
 pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
-    vertex: Some(symbol_vertex! {
+    vertex: Some(Cow::Borrowed(symbol_vertex! {
         varyings: symbol_varyings!(icon),
         params: "in: VertexInput",
         early_cull: "",
         pos_offset: "a_offset * max(vec2<f32>(f32(in.pixeloffset.z), f32(in.pixeloffset.w)) / 256.0, vec2<f32>(fontScale)) / 32.0 + vec2<f32>(f32(in.pixeloffset.x), f32(in.pixeloffset.y)) / 16.0",
         texsize: "drawable.texsize",
         tail: "",
-    }),
-    fragment: Some(concat!(
+    })),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {",
         symbol_varyings!(icon),
@@ -350,34 +352,34 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, in.anchor_inv_w);
 }
 ",
-    )),
-    prelude: Some(
+    ))),
+    prelude: Some(Cow::Borrowed(
         r"
 const c_offscreen_degenerate_triangle_location: f32 = -2.0;
 ",
-    ),
+    )),
 };
 
 pub(crate) const SYMBOL_SDF: WgslSource = WgslSource {
-    vertex: Some(symbol_vertex! {
+    vertex: Some(Cow::Borrowed(symbol_vertex! {
         varyings: symbol_varyings!(sdf),
         params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
         early_cull: "    let is_halo = drawable.draws_halo != 0 && instance_index == 0u;\n",
         pos_offset: "a_offset / 32.0 * fontScale + vec2<f32>(f32(in.pixeloffset.x), f32(in.pixeloffset.y))",
         texsize: "drawable.texsize",
         tail: symbol_sdf_vertex_tail!(),
-    }),
-    fragment: Some(symbol_sdf_fragment! {
+    })),
+    fragment: Some(Cow::Borrowed(symbol_sdf_fragment! {
         varyings: symbol_varyings!(sdf),
         icon_branch: "",
         sample_sdf: "textureSample(texture, texture_sampler, uv)",
-    }),
-    prelude: Some(
+    })),
+    prelude: Some(Cow::Borrowed(
         r"
 const c_offscreen_degenerate_triangle_location: f32 = -2.0;
 const SDF_PX: f32 = 8.0;
 ",
-    ),
+    )),
 };
 
 macro_rules! text_and_icon_cull {
@@ -406,23 +408,23 @@ macro_rules! text_and_icon_branch {
 }
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
-    vertex: Some(symbol_vertex! {
+    vertex: Some(Cow::Borrowed(symbol_vertex! {
         varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
         params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "select(drawable.texsize, drawable.texsize_icon, is_icon)",
         tail: symbol_sdf_vertex_tail!("    out.is_icon = select(0u, 1u, is_icon);\n"),
-    }),
-    fragment: Some(symbol_sdf_fragment! {
+    })),
+    fragment: Some(Cow::Borrowed(symbol_sdf_fragment! {
         varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
         icon_branch: text_and_icon_branch!(),
         sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
-    }),
-    prelude: Some(
+    })),
+    prelude: Some(Cow::Borrowed(
         r"
 const c_offscreen_degenerate_triangle_location: f32 = -2.0;
 const SDF_PX: f32 = 8.0;
 ",
-    ),
+    )),
 };

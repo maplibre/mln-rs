@@ -1,5 +1,7 @@
 //! The WGSL of the lines' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -66,7 +68,7 @@ macro_rules! clip_line_to_tile {
 }
 
 pub(crate) const LINE_PATTERN: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         line_constants!(),
         r"
 struct VertexOutput {
@@ -161,8 +163,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
+    ))),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -286,12 +288,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(pattern_color * (alpha * opacity), in.position.w);
 }
 ",
-    )),
+    ))),
     prelude: None,
 };
 
 pub(crate) const LINE_SDF: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         line_constants!(),
         r"
 struct VertexOutput {
@@ -427,8 +429,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
+    ))),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -531,12 +533,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(color * (alpha * opacity * sdf_alpha), in.position.w);
 }
 ",
-    )),
+    ))),
     prelude: None,
 };
 
 pub(crate) const LINE: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         line_constants!(),
         r"
 struct VertexOutput {
@@ -627,8 +629,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
+    ))),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -700,6 +702,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(color * (alpha * opacity), in.position.w);
 }
 ",
-    )),
+    ))),
     prelude: None,
 };

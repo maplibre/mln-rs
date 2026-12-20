@@ -1,38 +1,49 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 use crate::layers::pattern::HLSL_PATTERN_POS;
 
 pub(crate) const BACKGROUND: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.position = projectTile(float2(input.a_pos), float2(input.a_pos));
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
     return mln_fog(props.color * props.opacity, input.position);
 }
-"],
+",
+    )]),
 };
 
 pub(crate) const BACKGROUND_PATTERN: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos_a : TEXCOORD0;
     float2 pos_b : TEXCOORD1;
 };
 ",
-    vertex: &[
-        HLSL_PATTERN_POS,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(HLSL_PATTERN_POS),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.pos_a = get_pattern_pos(drawableVector[ubo_index].pixel_coord_upper,
@@ -50,8 +61,10 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     float4 color1 = (float4)0.0;
@@ -69,5 +82,6 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(lerp(color1, color2, props.mix) * props.opacity, input.position);
 }
-"],
+",
+    )]),
 };

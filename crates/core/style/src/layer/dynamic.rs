@@ -441,7 +441,7 @@ pub struct DynamicPropertyDesc {
     /// Shader vertex attribute name for dynamic paint binders; valid on
     /// `Paint` + `data_driven` + (`Float` | `Color` | `Vec2` | `Rotation` |
     /// `Enum` | `Bool`).
-    pub attribute: Option<&'static str>,
+    pub attribute: Option<Cow<'static, str>>,
     /// Whether any change to this paint property requires tile relayout.
     pub paint_lays_out: bool,
     /// Set when the property's value is the URL of a file the layer loads: a
@@ -565,7 +565,7 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
         if prop.resource.is_some() {
             validate_resource(desc, prop)?;
         }
-        if let Some(attr) = prop.attribute {
+        if let Some(attr) = prop.attribute.as_deref() {
             if attr.is_empty() {
                 return Err(DynamicLayerError::InvalidAttribute {
                     property: prop_name.to_owned(),

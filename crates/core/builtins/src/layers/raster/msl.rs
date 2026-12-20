@@ -1,11 +1,14 @@
 //! The MSL of the rasters' program.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 pub(crate) const RASTER: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -86,5 +89,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(mix(high_vec, low_vec, rgb) * color.a, color.a), in.position.w, paintParams));
 }
 ",
+    ),
     fast_math: true,
 };

@@ -1,5 +1,7 @@
 //! The color reliefs' program.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
@@ -9,28 +11,29 @@ use super::{glsl, hlsl, msl, wgsl};
 use crate::shaders::{IMAGE, TEXTURE_POS};
 
 pub static COLOR_RELIEF: Program = Program {
-    name: "ColorReliefShader",
-    buffers: &[
+    name: Cow::Borrowed("ColorReliefShader"),
+    buffers: Cow::Borrowed(&[
         ProgramBuffer::storage::<ColorReliefTilePropsUBO>("tilePropsVector", Stages::Both),
         ProgramBuffer::uniform::<ColorReliefEvaluatedPropsUBO>("props", 1, Stages::Fragment),
-    ],
+    ]),
     paint_params: Some(Stages::Fragment),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[POS, TEXTURE_POS],
-    instance_attributes: &[],
-    textures: &[
+    attributes: Cow::Borrowed(&[POS, TEXTURE_POS]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[
         IMAGE,
         ProgramTexture::unfilterable("elevation_stops", Stages::Fragment),
         ProgramTexture::new("color_stops", Stages::Fragment),
-    ],
-    properties: &[],
+    ]),
+    properties: Cow::Borrowed(&[]),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::COLOR_RELIEF)
         .msl(&msl::COLOR_RELIEF)
         .hlsl(&hlsl::COLOR_RELIEF)
         .glsl(&glsl::COLOR_RELIEF)
         .spirv(mln_gfx::include_spirv!("../../spirv/ColorReliefShader.br"))
-        .glsl_es(&glsl::COLOR_RELIEF_ES),
+        .glsl_es(&glsl::COLOR_RELIEF_ES)
+        .build(),
 };

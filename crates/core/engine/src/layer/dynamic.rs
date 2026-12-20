@@ -352,14 +352,14 @@ impl DynamicPaintBinders {
         let mut uniforms = Uniforms::default();
         for (slot, binder) in &self.binders {
             let slot = usize::from(*slot);
-            let Some(attr) = layer_type.paint_property(slot).and_then(|p| p.attribute) else {
+            let Some(attr) = layer_type.paint_property(slot).and_then(|p| p.attribute.as_ref()) else {
                 continue;
             };
             let is_constant = evaluated.get(slot).is_none_or(DynamicEvaluated::is_constant);
             bind_paint_property(
                 binder.as_base(),
                 &self.interleaved_vertex_buffer,
-                &[attr],
+                std::slice::from_ref(attr),
                 is_constant,
                 &mut read,
                 &mut uniforms,
@@ -371,7 +371,7 @@ impl DynamicPaintBinders {
         let mut paint = paint_attributes(&self.interleaved_vertex_buffer, scalar_vertices.as_ref(), read, uniforms);
 
         for (slot, prop) in layer_type.paint_properties().iter().enumerate() {
-            let (DynamicDefault::Map(_), Some(attr)) = (&prop.default, prop.attribute) else {
+            let (DynamicDefault::Map(_), Some(attr)) = (&prop.default, prop.attribute.as_ref()) else {
                 continue;
             };
             let key = keys.iter().find(|&&(s, _)| s as usize == slot).map(|&(_, k)| k);
@@ -382,7 +382,7 @@ impl DynamicPaintBinders {
                 bind_paint_property(
                     entry.binder.as_base(),
                     &entry.buffer,
-                    &[attr],
+                    std::slice::from_ref(attr),
                     is_constant,
                     &mut key_read,
                     &mut paint.uniforms,
@@ -396,7 +396,7 @@ impl DynamicPaintBinders {
                     }
                 }
             } else {
-                paint.uniforms.insert(attr);
+                paint.uniforms.insert(attr.clone());
             }
         }
         paint
@@ -2278,7 +2278,7 @@ mod tests {
                     scope: PropertyScope::Paint,
                     data_driven: true,
                     default: DynamicDefault::Float(5.0),
-                    attribute: Some("a_radius"),
+                    attribute: Some(Cow::Borrowed("a_radius")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: true,
@@ -2288,7 +2288,7 @@ mod tests {
                     scope: PropertyScope::Paint,
                     data_driven: true,
                     default: DynamicDefault::Color(Color::white()),
-                    attribute: Some("a_tint"),
+                    attribute: Some(Cow::Borrowed("a_tint")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: true,
@@ -2531,7 +2531,7 @@ mod tests {
                     scope: PropertyScope::Paint,
                     data_driven: true,
                     default: DynamicDefault::Vec2([0.0, 0.0]),
-                    attribute: Some("a_offset"),
+                    attribute: Some(Cow::Borrowed("a_offset")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: true,
@@ -2541,7 +2541,7 @@ mod tests {
                     scope: PropertyScope::Paint,
                     data_driven: true,
                     default: DynamicDefault::Rotation(Rotation::new(0.0)),
-                    attribute: Some("a_heading"),
+                    attribute: Some(Cow::Borrowed("a_heading")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: true,
@@ -2554,7 +2554,7 @@ mod tests {
                         variants: vec![Cow::Borrowed("alpha"), Cow::Borrowed("beta"), Cow::Borrowed("gamma")],
                         default: 0,
                     },
-                    attribute: Some("a_kind"),
+                    attribute: Some(Cow::Borrowed("a_kind")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: false,
@@ -2564,7 +2564,7 @@ mod tests {
                     scope: PropertyScope::Paint,
                     data_driven: true,
                     default: DynamicDefault::Bool(false),
-                    attribute: Some("a_highlighted"),
+                    attribute: Some(Cow::Borrowed("a_highlighted")),
                     paint_lays_out: false,
                     resource: None,
                     transitions: false,

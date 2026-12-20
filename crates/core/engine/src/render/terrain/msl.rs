@@ -1,6 +1,8 @@
 //! The MSL of the terrain's programs, and the snippets of the ground that
 //! other programs include.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 /// The height rule of `crate::tile::dem`, over the DEM tile a draw reads: its
@@ -61,9 +63,9 @@ macro_rules! terrain_msl_surface {
     };
     ($defs:expr, $shade:expr) => {
         mln_gfx::shaders::source::MslSource {
-            vertex_main_function: r"vertexMain",
-            fragment_main_function: r"fragmentMain",
-            source: concat!(
+            vertex_main_function: ::std::borrow::Cow::Borrowed(r"vertexMain"),
+            fragment_main_function: ::std::borrow::Cow::Borrowed(r"fragmentMain"),
+            source: ::std::borrow::Cow::Borrowed(concat!(
                 $crate::terrain_msl_ground_height!(),
                 $defs,
                 $crate::shadow_msl_project!(),
@@ -136,7 +138,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(shaded, in.position.w, paintParams));
 }
 "
-            ),
+            )),
             fast_math: false,
         }
     };
@@ -153,9 +155,9 @@ pub(crate) const TERRAIN: MslSource = terrain_msl_surface!();
 /// `TERRAIN` does, writing each pixel's eye distance, an `f32`'s bits,
 /// least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_DEPTH: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         ground_height!(),
         r"
 // The height of the surface's vertex at `pos`, in tile units of a tile that
@@ -193,7 +195,7 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
     return float4(bytes) / 255.0;
 }
 "
-    ),
+    )),
     // Fast math would let the compiler fuse or reorder the f32 operations of
     // the terrain's height rule, which the CPU does one at a time, in order
     // (`crate::tile::dem`).

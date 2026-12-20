@@ -237,15 +237,15 @@ fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
     use crate::draw::vertex_attribute::{Uniforms, VertexAttributeArray};
 
     static PULLED: Program = Program {
-        name: "PulledTestProgram",
-        buffers: &[ProgramBuffer::vertices("wallVertices", 0, VertexWord::Uint)],
+        name: std::borrow::Cow::Borrowed("PulledTestProgram"),
+        buffers: std::borrow::Cow::Borrowed(&[ProgramBuffer::vertices("wallVertices", 0, VertexWord::Uint)]),
         paint_params: None,
         projection: Projection::None,
         clip_layer_depth: false,
-        attributes: &[],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[],
+        attributes: std::borrow::Cow::Borrowed(&[]),
+        instance_attributes: std::borrow::Cow::Borrowed(&[]),
+        textures: std::borrow::Cow::Borrowed(&[]),
+        properties: std::borrow::Cow::Borrowed(&[]),
         defines: &[],
         sources: Sources::NONE,
     };

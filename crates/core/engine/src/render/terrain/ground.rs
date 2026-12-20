@@ -175,8 +175,8 @@ impl GroundHeights {
 /// The attribute `name` of each vertex, which reads its height from
 /// `heights`, an `f32` a vertex.
 #[must_use]
-pub fn height_binding(heights: &VertexBuffer, name: &'static str) -> VertexBinding {
-    let attribute = VertexAttribute { name, format: AttributeDataType::Float, offset: 0 };
+pub fn height_binding(heights: &VertexBuffer, name: impl Into<std::borrow::Cow<'static, str>>) -> VertexBinding {
+    let attribute = VertexAttribute { name: name.into(), format: AttributeDataType::Float, offset: 0 };
     VertexBinding::new(heights, size_of::<f32>() as u32, vec![attribute])
 }
 

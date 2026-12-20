@@ -1,73 +1,121 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the lines'
 //! programs.
 
-use mln_gfx::shaders::block::{Block, UniformBlock};
-use mln_gfx::shaders::source::Precision::{self, Low, Medium};
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
+use std::borrow::Cow;
+
+use mln_gfx::shaders::block::{BlockRef, UniformBlock};
+use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsMemberPrecision, GlslEsSource, GlslSource};
 
 use super::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO, LineSDFDrawableUBO,
 };
 
 /// The precisions of the members of the lines' evaluated properties.
-const LINE_PROPS: [(&Block, Precision, &[&str]); 2] = [
-    (LineEvaluatedPropsUBO::BLOCK, Medium, &["gapwidth", "width"]),
-    (LineEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "offset", "floorwidth"]),
-];
+const LINE_PROPS_MEDIUM: GlslEsMemberPrecision = (
+    BlockRef::Static(LineEvaluatedPropsUBO::BLOCK),
+    Medium,
+    Cow::Borrowed(&[Cow::Borrowed("gapwidth"), Cow::Borrowed("width")]),
+);
+const LINE_PROPS_LOW: GlslEsMemberPrecision = (
+    BlockRef::Static(LineEvaluatedPropsUBO::BLOCK),
+    Low,
+    Cow::Borrowed(&[
+        Cow::Borrowed("blur"),
+        Cow::Borrowed("opacity"),
+        Cow::Borrowed("offset"),
+        Cow::Borrowed("floorwidth"),
+    ]),
+);
 
 /// The precisions of the plain and gradient lines' values.
-const LINE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[
-        (LineDrawableUBO::BLOCK, Medium, &["ratio"]),
-        (LineDrawableUBO::BLOCK, Low, &["color_t", "blur_t", "opacity_t", "gapwidth_t", "offset_t", "width_t"]),
-        LINE_PROPS[0],
-        LINE_PROPS[1],
-    ],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+static LINE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[
+        (BlockRef::Static(LineDrawableUBO::BLOCK), Medium, Cow::Borrowed(&[Cow::Borrowed("ratio")])),
+        (
+            BlockRef::Static(LineDrawableUBO::BLOCK),
+            Low,
+            Cow::Borrowed(&[
+                Cow::Borrowed("color_t"),
+                Cow::Borrowed("blur_t"),
+                Cow::Borrowed("opacity_t"),
+                Cow::Borrowed("gapwidth_t"),
+                Cow::Borrowed("offset_t"),
+                Cow::Borrowed("width_t"),
+            ]),
+        ),
+        LINE_PROPS_MEDIUM,
+        LINE_PROPS_LOW,
+    ]),
+    attributes: Cow::Borrowed(&[
+        (Medium, Cow::Borrowed(&[Cow::Borrowed("gapwidth"), Cow::Borrowed("width")])),
+        (Low, Cow::Borrowed(&[Cow::Borrowed("blur"), Cow::Borrowed("offset"), Cow::Borrowed("opacity")])),
+    ]),
+    highp_samplers: Cow::Borrowed(&[]),
 };
 
 /// The precisions of the pattern lines' values.
-const LINE_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[
-        (LinePatternDrawableUBO::BLOCK, Medium, &["ratio"]),
+static LINE_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[
+        (BlockRef::Static(LinePatternDrawableUBO::BLOCK), Medium, Cow::Borrowed(&[Cow::Borrowed("ratio")])),
         (
-            LinePatternDrawableUBO::BLOCK,
+            BlockRef::Static(LinePatternDrawableUBO::BLOCK),
             Low,
-            &[
-                "blur_t",
-                "opacity_t",
-                "gapwidth_t",
-                "offset_t",
-                "width_t",
-                "pattern_from_t",
-                "pattern_to_t",
-                "floorwidth_t",
-            ],
+            Cow::Borrowed(&[
+                Cow::Borrowed("blur_t"),
+                Cow::Borrowed("opacity_t"),
+                Cow::Borrowed("gapwidth_t"),
+                Cow::Borrowed("offset_t"),
+                Cow::Borrowed("width_t"),
+                Cow::Borrowed("pattern_from_t"),
+                Cow::Borrowed("pattern_to_t"),
+                Cow::Borrowed("floorwidth_t"),
+            ]),
         ),
-        (LinePatternTilePropsUBO::BLOCK, Medium, &["scale"]),
-        LINE_PROPS[0],
-        LINE_PROPS[1],
-    ],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+        (BlockRef::Static(LinePatternTilePropsUBO::BLOCK), Medium, Cow::Borrowed(&[Cow::Borrowed("scale")])),
+        LINE_PROPS_MEDIUM,
+        LINE_PROPS_LOW,
+    ]),
+    attributes: Cow::Borrowed(&[
+        (Medium, Cow::Borrowed(&[Cow::Borrowed("gapwidth"), Cow::Borrowed("width")])),
+        (Low, Cow::Borrowed(&[Cow::Borrowed("blur"), Cow::Borrowed("offset"), Cow::Borrowed("opacity")])),
+    ]),
+    highp_samplers: Cow::Borrowed(&[]),
 };
 
 /// The precisions of the members of the dashed lines' draws.
-const LINE_SDF_DRAWABLE: [(&Block, Precision, &[&str]); 2] = [
-    (LineSDFDrawableUBO::BLOCK, Medium, &["ratio"]),
-    (
-        LineSDFDrawableUBO::BLOCK,
-        Low,
-        &["color_t", "blur_t", "opacity_t", "gapwidth_t", "offset_t", "width_t", "floorwidth_t"],
-    ),
-];
+const LINE_SDF_DRAWABLE_MEDIUM: GlslEsMemberPrecision =
+    (BlockRef::Static(LineSDFDrawableUBO::BLOCK), Medium, Cow::Borrowed(&[Cow::Borrowed("ratio")]));
+const LINE_SDF_DRAWABLE_LOW: GlslEsMemberPrecision = (
+    BlockRef::Static(LineSDFDrawableUBO::BLOCK),
+    Low,
+    Cow::Borrowed(&[
+        Cow::Borrowed("color_t"),
+        Cow::Borrowed("blur_t"),
+        Cow::Borrowed("opacity_t"),
+        Cow::Borrowed("gapwidth_t"),
+        Cow::Borrowed("offset_t"),
+        Cow::Borrowed("width_t"),
+        Cow::Borrowed("floorwidth_t"),
+    ]),
+);
 
 /// The precisions of the dashed and dashed-gradient lines' values.
-const LINE_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[LINE_SDF_DRAWABLE[0], LINE_SDF_DRAWABLE[1], LINE_PROPS[0], LINE_PROPS[1]],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "floorwidth", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+static LINE_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[LINE_SDF_DRAWABLE_MEDIUM, LINE_SDF_DRAWABLE_LOW, LINE_PROPS_MEDIUM, LINE_PROPS_LOW]),
+    attributes: Cow::Borrowed(&[
+        (Medium, Cow::Borrowed(&[Cow::Borrowed("gapwidth"), Cow::Borrowed("width")])),
+        (
+            Low,
+            Cow::Borrowed(&[
+                Cow::Borrowed("blur"),
+                Cow::Borrowed("floorwidth"),
+                Cow::Borrowed("offset"),
+                Cow::Borrowed("opacity"),
+            ]),
+        ),
+    ]),
+    highp_samplers: Cow::Borrowed(&[]),
 };
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -130,7 +178,7 @@ macro_rules! project_line {
 }
 
 pub(crate) const LINE: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -207,8 +255,9 @@ void main() {
         project_line!(),
         r"}
 ",
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -278,12 +327,13 @@ void main() {
     fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
+pub(crate) static LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
 
 pub(crate) const LINE_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -369,8 +419,9 @@ void main() {
         r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
 }
 ",
-    ),
-    fragment: r"#ifdef GL_ES
+    )),
+    fragment: Cow::Borrowed(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -498,12 +549,13 @@ void main() {
     fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
+pub(crate) static LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
 
 pub(crate) const LINE_SDF: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         line_constants!(),
         r"
 
@@ -622,8 +674,9 @@ void main() {
     v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -728,6 +781,7 @@ void main() {
     fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);
+pub(crate) static LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);

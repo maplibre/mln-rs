@@ -5,6 +5,8 @@
 // whose program has a block without a buffer, whether or not the shader
 // reads it. A program without a projection declares no projection block.
 
+use std::borrow::Cow;
+
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::{BlockBinding, BufferBinding};
 use mln_gfx::shaders::block::UniformBlock;
@@ -137,19 +139,19 @@ pub(crate) fn compose(
     packed: bool,
 ) -> Result<String, String> {
     let (prefix, helpers, text) = match stage {
-        Stage::Vertex => (prelude::VERTEX, glsl::VERTEX, source.vertex),
-        Stage::Fragment => (prelude::FRAGMENT, glsl::FRAGMENT, source.fragment),
+        Stage::Vertex => (prelude::VERTEX, glsl::VERTEX, source.vertex.as_ref()),
+        Stage::Fragment => (prelude::FRAGMENT, glsl::FRAGMENT, source.fragment.as_ref()),
     };
     let program = key.program();
     let defines = key.define_values();
     let external = |name: &str| defines.iter().any(|(define, _)| define.strip_prefix("EXTERNAL_u_") == Some(name));
     let engine = declarations::engine(program, stage, alignment, packed)?;
-    let declarations = declarations::program(program, source.declarations, stage, alignment, packed, &external)?;
+    let declarations = declarations::program(program, &source.declarations, stage, alignment, packed, &external)?;
     // An extension goes before anything but the preprocessor's lines.
     let samples_external = program
         .textures
         .iter()
-        .any(|texture| !texture.is_unused() && stage.reads(texture.stages) && external(texture.name));
+        .any(|texture| !texture.is_unused() && stage.reads(texture.stages) && external(&texture.name));
     let extension = if samples_external { EXTERNAL_EXTENSION } else { "" };
     let fog = if stage == Stage::Fragment && program.fragment_reads_paint_params() { glsl::FOG } else { "" };
     Ok([header, extension, &engine, prefix, helpers, &declarations, fog, text].concat())
@@ -159,12 +161,12 @@ pub(crate) fn compose(
 const EXTERNAL_EXTENSION: &str = "#extension GL_OES_EGL_image_external_essl3 : require\n";
 
 /// Where a uniform block of a program's GLSL binds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UniformBlockInfo {
     /// The id of the buffer the block reads, which is its binding point.
     pub(crate) id: BlockBinding,
     /// The name of the buffer the block reads.
-    pub(crate) buffer: &'static str,
+    pub(crate) buffer: Cow<'static, str>,
     /// The size of the block.
     pub(crate) size: usize,
     /// Where the block holds a window of a storage buffer's elements: the
@@ -187,14 +189,14 @@ pub(crate) fn uniform_block(program: &Program, name: &str, alignment: usize, pac
     } else {
         let (buffer, _) =
             declarations::blocks(program).find(|(buffer, _)| buffer.block().is_some_and(|block| block.name == name))?;
-        let element_size = match buffer.kind {
-            BufferKind::Storage { stride, .. } => Some(stride),
+        let element_size = match &buffer.kind {
+            BufferKind::Storage { stride, .. } => Some(*stride),
             _ => None,
         };
         (buffer, buffer.block()?, element_size)
     };
     let BufferBinding::Block(id) = buffer.id else { return None };
-    let name = buffer.name;
+    let name = buffer.name.clone();
     let Some(element_size) = element_size else {
         return Some(UniformBlockInfo { id, buffer: name, size: block.size, elements: None });
     };

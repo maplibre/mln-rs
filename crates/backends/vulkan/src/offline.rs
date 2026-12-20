@@ -18,10 +18,11 @@ pub(crate) struct Stages {
 
 pub(crate) fn load(key: &ShaderKey) -> Result<Arc<Stages>, String> {
     let key = key.clone().with_uniforms(PropertySet::default());
-    CACHE.get_or_try_init(&key, || {
-        let pack = key.program().sources.spirv.ok_or("missing Vulkan shader pack")?;
+    let load_uncached = || {
+        let pack = key.program().sources.spirv.as_deref().ok_or("missing Vulkan shader pack")?;
         unpack(&key, pack)
-    })
+    };
+    if key.program().is_static() { CACHE.get_or_try_init(&key, load_uncached) } else { load_uncached().map(Arc::new) }
 }
 
 fn unpack(key: &ShaderKey, pack: &[u8]) -> Result<Stages, String> {
@@ -105,7 +106,7 @@ mod tests {
     fn corrupted_packs_are_rejected_before_decompression() {
         let program = mln_builtins::shaders::map_programs().next().unwrap();
         let key = ShaderKey::new(program);
-        let mut pack = program.sources.spirv.unwrap().to_vec();
+        let mut pack = program.sources.spirv.as_deref().unwrap().to_vec();
         pack.pop();
         assert!(unpack(&key, &pack).unwrap_err().contains("corrupt"));
         pack[3] += 1;

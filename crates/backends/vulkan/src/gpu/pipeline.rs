@@ -1,5 +1,7 @@
 //! Shader modules, render pass/framebuffer caching, and graphics pipeline creation for Vulkan.
 
+use std::borrow::Cow;
+
 use ash::vk;
 use mln_gfx::Size;
 use mln_gfx::color_mode::BlendFunction;
@@ -20,7 +22,7 @@ impl VulkanGpu {
     /// Loads the stage pair and builds the binding table for `key`.
     pub(super) fn load_shader(&self, key: &ShaderKey) -> Result<Shader, GpuError> {
         let program = key.program();
-        let name = program.name;
+        let name = program.name.as_ref();
         let invalid = |e: String| GpuError::Invalid(format!("{name}: {e}"));
         let stages = offline::load(key).map_err(invalid)?;
         let mut bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT] = Default::default();
@@ -64,7 +66,7 @@ impl VulkanGpu {
         if !program.properties.is_empty() {
             uniforms = Some(key.uniform_mask());
             for (location, _, attribute) in program.locations() {
-                if key.includes(attribute.variants) && !key.reads(attribute) {
+                if key.includes(&attribute.variants) && !key.reads(attribute) {
                     unused.push((location as u32, vk_state::format(attribute.format)));
                 }
             }
@@ -84,7 +86,7 @@ impl VulkanGpu {
         }
         self.device.set_debug_name(vertex, &format!("{name}.vert"));
         self.device.set_debug_name(fragment, &format!("{name}.frag"));
-        Ok(Shader { program, vertex, fragment, bindings, reads, uniforms, unused })
+        Ok(Shader { program: key.program().clone(), vertex, fragment, bindings, reads, uniforms, unused })
     }
 
     /// The render pass of `key`, made on first use.
@@ -214,7 +216,7 @@ impl VulkanGpu {
             let inputs = self.pipeline_inputs(desc)?;
             build_pipeline(self.vk(), self.pipeline_cache, self.pipeline_layout, &inputs)?
         };
-        let name = self.shaders.get(desc.shader).map_or("", |shader| shader.program.name);
+        let name = self.shaders.get(desc.shader).map_or("", |shader| shader.program.name.as_ref());
         self.device.shared.mark_pipeline_cache_dirty();
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)
@@ -264,7 +266,7 @@ impl VulkanGpu {
             }
         }
         let uniforms = shader.uniforms;
-        let (name, vertex, fragment) = (shader.program.name, shader.vertex, shader.fragment);
+        let (name, vertex, fragment) = (shader.program.name.clone(), shader.vertex, shader.fragment);
         let render_pass = self.compatible_render_pass(desc.targets)?;
         Ok(PipelineInputs {
             name,
@@ -390,7 +392,7 @@ impl VulkanGpu {
 
 /// What a pipeline is built of ([`VulkanGpu::pipeline_inputs`]).
 pub(super) struct PipelineInputs {
-    name: &'static str,
+    name: Cow<'static, str>,
     input_bindings: Vec<vk::VertexInputBindingDescription>,
     input_attributes: Vec<vk::VertexInputAttributeDescription>,
     state: FixedState,
@@ -413,7 +415,7 @@ pub(super) fn build_pipeline(
     inputs: &PipelineInputs,
 ) -> Result<vk::Pipeline, GpuError> {
     let state = &inputs.state;
-    let name = inputs.name;
+    let name = inputs.name.as_ref();
     let vertex_input_state = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_binding_descriptions(&inputs.input_bindings)
         .vertex_attribute_descriptions(&inputs.input_attributes);

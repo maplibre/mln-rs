@@ -43,7 +43,7 @@ fn defines<'a>(program: &Program, variant: ProjectionVariant, uniforms: impl Int
 /// ([`Program::variant_defines`]).
 #[must_use]
 pub(crate) fn variants(program: &Program, projections: &[ProjectionVariant], all: bool) -> Vec<Variant> {
-    let properties: Vec<&str> = program.properties.iter().map(|property| property.name).collect();
+    let properties: Vec<&str> = program.properties.iter().map(|property| property.name.as_ref()).collect();
     let mut variants = Vec::new();
     for &projection in projections {
         let mut push = |name: &str, per_vertex: bool, defines: String| {

@@ -22,14 +22,15 @@ use crate::shaders::shader_program::compile;
 
 /// Every program the renderer draws with that has WGSL, with its WGSL.
 fn programs() -> impl Iterator<Item = (&'static Program, &'static WgslSource)> {
-    every_program().filter_map(|program| Some((program, program.sources.wgsl?)))
+    every_program().filter_map(|program| Some((program, program.sources.wgsl.as_deref()?)))
 }
 
 /// The names after the `HAS_UNIFORM_u_` that `source`'s WGSL tests.
 fn uniforms(source: &WgslSource) -> BTreeSet<String> {
     const PREFIX: &str = "HAS_UNIFORM_u_";
     let mut names = BTreeSet::new();
-    for text in [source.prelude, source.vertex, source.fragment].into_iter().flatten() {
+    for text in [source.prelude.as_deref(), source.vertex.as_deref(), source.fragment.as_deref()].into_iter().flatten()
+    {
         for (start, _) in text.match_indices(PREFIX) {
             let rest = &text[start + PREFIX.len()..];
             let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
@@ -44,7 +45,7 @@ fn uniforms(source: &WgslSource) -> BTreeSet<String> {
 #[test]
 fn every_program_declares_the_properties_its_wgsl_reads_from_uniforms() {
     for (program, source) in programs() {
-        let declared: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_owned()).collect();
+        let declared: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_string()).collect();
         assert_eq!(uniforms(source), declared, "{}", program.name);
     }
 }
@@ -89,20 +90,28 @@ fn every_program_compiles() {
     };
     for (program, source) in programs() {
         for &variant in projection_variants(program) {
-            let plain = [&[][..], program.properties].map(|uniforms| program.variant_key(uniforms, variant));
+            let plain = [&[][..], program.properties.as_ref()].map(|uniforms| program.variant_key(uniforms, variant));
             let defined = program
                 .variant_defines()
                 .into_iter()
                 .map(|define| plain[0].clone().with_define(program.define(define)));
             let tile_clip = (!variant.is_globe()
-                && [source.vertex, source.fragment].into_iter().flatten().any(|text| text.contains("TILE_CLIP")))
+                && [source.vertex.as_deref(), source.fragment.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| text.contains("TILE_CLIP")))
             .then(|| plain.clone().into_iter().map(|key| key.with_define(program.define("TILE_CLIP"))))
             .into_iter()
             .flatten();
             for key in plain.clone().into_iter().chain(defined).chain(tile_clip) {
                 match compile(device, index_table.layout(), &key, source) {
                     Ok(compiled) => {
-                        let text = [Some(PRELUDE), source.prelude, source.vertex, source.fragment];
+                        let text = [
+                            Some(PRELUDE),
+                            source.prelude.as_deref(),
+                            source.vertex.as_deref(),
+                            source.fragment.as_deref(),
+                        ];
                         assert_eq!(
                             compiled.index_group().is_some(),
                             text.into_iter().flatten().any(|text| text.contains("globalIndex")),

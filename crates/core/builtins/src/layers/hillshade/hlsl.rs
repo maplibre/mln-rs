@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_engine::draw::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
 use mln_engine::shaders::terrain::hlsl::GROUND_HEIGHT;
 use mln_gfx::shaders::source::HlslSource;
@@ -149,14 +151,17 @@ float4 hillshade(float2 deriv, float exaggeration, float2 curve, int num_lights,
 ";
 
 pub(crate) const HILLSHADE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
     float cap : TEXCOORD1;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
 
 Varyings main(VertexInput input) {
@@ -169,10 +174,12 @@ Varyings main(VertexInput input) {
     output.cap = float(input.a_pos.y) < GLOBE_POLE_NORTH_Y || float(input.a_pos.y) > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
     return output;
 }
-"],
-    fragment: &[
-        SHADING,
-        r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[
+        Cow::Borrowed(SHADING),
+        Cow::Borrowed(
+            r"
 float4 main(Varyings input) : SV_Target {
     float2 dim = float2(texture_size(image_texture));
     float2 sample_pos = (input.pos * (dim - 2.0) + 1.0) / dim;
@@ -216,17 +223,21 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(hillshade(deriv, tilePropsVector[ubo_index].exaggeration, curve, num_lights, tilePropsVector[ubo_index].method), input.position);
 }
 ",
-    ],
+        ),
+    ]),
 };
 
 pub(crate) const HILLSHADE_PREPARE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.position = mul(drawable.matrix, float4(float2(input.a_pos), 0.0, 1.0));
@@ -236,8 +247,10 @@ Varyings main(VertexInput input) {
     output.pos = float2(input.a_texture_pos) / 8192.0 * scale + epsilon;
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 // The height in meters of the DEM at `coord`, by the rule of
 // `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
 // them, so where a linear sampler interpolates them, it interpolates the
@@ -301,11 +314,13 @@ float4 main(Varyings input) : SV_Target {
         1.0,
         1.0), 0.0, 1.0);
 }
-"],
+",
+    )]),
 };
 
 pub(crate) const TERRAIN_HILLSHADE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 drape_pos : TEXCOORD0;
@@ -316,13 +331,17 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        GROUND_HEIGHT,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(GROUND_HEIGHT),
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 
 Varyings main(VertexInput input) {
@@ -352,17 +371,23 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_SAMPLE,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_SAMPLE),
+        Cow::Borrowed(
+            r"
 #endif
 ",
-        SHADING,
-        r"
+        ),
+        Cow::Borrowed(SHADING),
+        Cow::Borrowed(
+            r"
 float4 main(Varyings input) : SV_Target {
     float4 color = drape_texture.Sample(drape_sampler, input.drape_pos);
     float4 shaded = color;
@@ -397,5 +422,6 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(shaded, input.position);
 }
 ",
-    ],
+        ),
+    ]),
 };

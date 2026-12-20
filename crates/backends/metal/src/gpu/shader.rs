@@ -35,7 +35,7 @@ pub(super) fn vertex_descriptor<'a>(
     layouts: impl ExactSizeIterator<Item = &'a VertexBufferLayout>,
 ) -> Result<(Retained<MTLVertexDescriptor>, Vec<Option<usize>>), GpuError> {
     let descriptor = MTLVertexDescriptor::vertexDescriptor();
-    let name = program.name;
+    let name = &program.name;
     let first = first_vertex_buffer(program);
     let mut buffer_indices: Vec<Option<usize>> = Vec::with_capacity(layouts.len());
     for (slot, layout) in layouts.enumerate() {
@@ -151,15 +151,16 @@ pub(super) type Functions = (Id<dyn MTLFunction>, Option<Id<dyn MTLFunction>>);
 /// without MSL.
 pub(super) fn compile_shader(device: &ProtocolObject<dyn MTLDevice>, key: &ShaderKey) -> Result<Functions, GpuError> {
     let program = key.program();
-    let source = program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
+    let source =
+        program.sources.msl.as_deref().ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
     let text = compose(source, program)?;
     autoreleasepool(|_| {
         compile(
             device,
-            program.name,
+            &program.name,
             &text,
-            source.vertex_main_function,
-            source.fragment_main_function,
+            &source.vertex_main_function,
+            &source.fragment_main_function,
             key.define_values().iter().map(|(name, value)| (&**name, &**value)),
             source.fast_math,
         )

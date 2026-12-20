@@ -24,7 +24,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::prepared::Prepared;
 use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::ProgramRef;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
@@ -121,7 +121,7 @@ struct Texture {
 
 /// A program's library functions, and what they read.
 struct Shader {
-    program: &'static Program,
+    program: ProgramRef,
     vertex: Id<dyn MTLFunction>,
     /// The attribute indexes that `vertex` reads, by bit.
     active_attributes: u32,
@@ -902,9 +902,9 @@ impl MetalGpu {
             .ok_or_else(|| GpuError::Unsupported(format!("{:?} primitives", state.primitive)))?;
         let depth_stencil = self.depth_stencil_state(state.depth, state.stencil, desc.targets.depth_stencil)?;
         let shader = self.shaders.require(desc.shader)?;
-        let name = shader.program.name;
+        let name = shader.program.name.as_ref();
         let (vertex_descriptor, _) =
-            vertex_descriptor(shader.program, shader.active_attributes, desc.vertex_buffers.iter())?;
+            vertex_descriptor(&shader.program, shader.active_attributes, desc.vertex_buffers.iter())?;
 
         let descriptor = MTLRenderPipelineDescriptor::new();
         descriptor.setLabel(Some(&NSString::from_str(name)));
@@ -1303,7 +1303,7 @@ impl Gpu for MetalGpu {
     }
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
-        let program = key.program();
+        let program = key.program().clone();
         let prepared = self.prepared.remove(key).and_then(Prepared::take);
         let (vertex, fragment) = match prepared {
             Some(functions) => functions?,
@@ -1337,7 +1337,7 @@ impl Gpu for MetalGpu {
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
         let shader = self.shaders.require(desc.shader)?;
-        let name = shader.program.name;
+        let name = shader.program.name.as_ref();
         let table = &shader.table;
         let elements = {
             let buffer =
@@ -1392,14 +1392,14 @@ impl Gpu for MetalGpu {
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
         let shader = self.shaders.require(desc.shader)?;
-        let (program, active_attributes) = (shader.program, shader.active_attributes);
+        let (program, active_attributes) = (shader.program.clone(), shader.active_attributes);
         let ranges = {
             let buffer =
                 |id| self.buffers.get(id).map(|buffer: &Buffer| BufferInfo { usage: buffer.usage, size: buffer.size });
             validation::check_geometry(desc, &buffer)?
         };
         let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
-        let (_, indices) = vertex_descriptor(program, active_attributes, layouts.clone())?;
+        let (_, indices) = vertex_descriptor(&program, active_attributes, layouts.clone())?;
         let mut vertex_buffers = Vec::with_capacity(desc.vertex_buffers.len());
         for (binding, index) in desc.vertex_buffers.iter().zip(indices) {
             if let Some(index) = index {

@@ -1,7 +1,10 @@
 //! Shader program validation, creation, and lookup for the Plugin ABI.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use mln_gfx::gfx_types::AttributeDataType;
-use mln_gfx::shaders::block::Block;
+use mln_gfx::shaders::block::BlockRef;
 use mln_gfx::shaders::program::Program;
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind,
@@ -19,7 +22,7 @@ use mln_style::error::ErrorKind;
 use crate::error::Error;
 use crate::plugin_host::{GLOBAL_HANDLES, HandleOwner, HostReply, abi_error, next_handle, release_global_handle};
 
-pub(crate) fn resolve(owner: HandleOwner, handle: u64) -> Result<&'static Program, Error> {
+pub(crate) fn resolve(owner: HandleOwner, handle: u64) -> Result<Arc<Program>, Error> {
     if handle == 0 {
         return Err(Error::invalid_argument("program handle must not be 0"));
     }
@@ -27,19 +30,19 @@ pub(crate) fn resolve(owner: HandleOwner, handle: u64) -> Result<&'static Progra
         .lock()
         .programs
         .get(owner, handle)
-        .copied()
+        .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown program handle {handle}")))
 }
 
 /// Resolves an attribute name against `program`'s declared vertex and instance
-/// attributes, returning its `&'static str` name without allocating or leaking.
-pub(crate) fn resolve_attribute_name(program: &'static Program, name: &str) -> Result<&'static str, Error> {
+/// attributes.
+pub(crate) fn resolve_attribute_name(program: &Program, name: &str) -> Result<Cow<'static, str>, Error> {
     mln_engine::plugin::resolve_attribute_name(program, name).map_err(|e| Error::invalid_argument(e.message))
 }
 
 /// Resolves a shared layer uniform block (`BufferKind::Uniform`) by buffer name
 /// on `program`.
-pub(crate) fn resolve_uniform_block(program: &'static Program, buffer_name: &str) -> Result<&'static Block, Error> {
+pub(crate) fn resolve_uniform_block(program: &Program, buffer_name: &str) -> Result<BlockRef, Error> {
     mln_engine::plugin::resolve_uniform_block(program, buffer_name).map_err(|e| Error::invalid_argument(e.message))
 }
 
@@ -177,7 +180,7 @@ fn to_precision(precision: GlslPrecisionJson) -> GlslPrecision {
     }
 }
 
-fn create_program_from_json(desc: &ProgramDescJson) -> Result<&'static Program, Error> {
+fn create_program_from_json(desc: &ProgramDescJson) -> Result<Arc<Program>, Error> {
     let block_members: Vec<Option<Vec<BlockMember<'_>>>> = desc
         .buffers
         .iter()
@@ -317,7 +320,7 @@ fn create_program_from_json(desc: &ProgramDescJson) -> Result<&'static Program, 
         spirv: desc.spirv.as_deref(),
         glsl_es,
     };
-    mln_engine::plugin::create_program_static(&sdk_desc).map_err(|e| Error::invalid_argument(e.message))
+    mln_engine::plugin::build_program(&sdk_desc).map_err(|e| Error::invalid_argument(e.message))
 }
 
 pub(crate) fn create_program(owner: HandleOwner, req: &[u8]) -> Result<HostReply, Error> {
@@ -335,7 +338,7 @@ pub(crate) fn release_program(owner: HandleOwner, handle: u64) -> HostReply {
 pub(crate) fn buffer_id(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let program = resolve(owner, handle)?;
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
-    for buf in program.buffers {
+    for buf in program.buffers.iter() {
         if buf.name == name {
             return HostReply::wire(&U32Reply { value: buf.id.index() as u32 });
         }

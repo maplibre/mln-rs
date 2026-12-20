@@ -1,11 +1,13 @@
 //! The WGSL of the backgrounds' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 use crate::layers::pattern::wgsl::pattern_pos;
 
 pub(crate) const BACKGROUND_PATTERN: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         pattern_pos!(),
         r"
 struct VertexOutput {
@@ -44,8 +46,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(
+    ))),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -75,12 +77,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(mix(color_a, color_b, props.mix) * props.opacity, in.position.w);
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 pub(crate) const BACKGROUND: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -95,14 +97,14 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return mln_fog(props.color * props.opacity, position.w);
 }
 ",
-    ),
+    )),
     prelude: None,
 };

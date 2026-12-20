@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_engine::draw::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
 use mln_gfx::shaders::source::HlslSource;
 
@@ -134,8 +136,7 @@ float wall_occlusion(float height) {
 #endif
 ";
 
-pub(crate) const FILL_EXTRUSION: HlslSource = HlslSource {
-    shared: r"
+const PLAIN_SHARED: &str = r"
 struct Varyings {
     float4 position : SV_Position;
     float4 color : TEXCOORD0;
@@ -156,19 +157,119 @@ struct Varyings {
     float wall_height : TEXCOORD4;
 #endif
 };
+";
+
+const PLAIN_FRAGMENT: &[Cow<'static, str>] = &[
+    Cow::Borrowed(SHADE),
+    Cow::Borrowed(
+        r"
+#ifdef ELEVATION_COLOR
+// The texel `index` of the runs, whose rows follow on from each other.
+float4 elevation_texel(uint index) {
+    uint width = uint(texture_size(elevation_colors_texture).x);
+    return elevation_colors_texture.Load(int3(int2(index % width, index / width), 0));
+}
+
+// The color `f` of the way from a step's color `here` to the next step's
+// `next`: their blend, or one of them on either side of where `here`'s
+// alpha says the color changes.
+float4 elevation_step(float4 here, float4 next, float f) {
+    if (here.a < 1.0) {
+        return f >= here.a * (255.0 / 254.0) ? next : here;
+    }
+    return lerp(here, next, f);
+}
+
+// The color `elevation` meters up of the run that starts at the texel
+// `run.x` and has `run.y` steps, a quarter of a meter apart, `run.z` of the
+// way from the colors at its first zoom to those at its second.
+float4 elevation_color(float elevation, float3 run) {
+    float last = run.y - 1.0;
+    float step = clamp(elevation * 4.0, 0.0, last);
+    float below = floor(step);
+    uint start = uint(run.x);
+    uint i = start + 2u * uint(below);
+    uint j = start + 2u * uint(min(below + 1.0, last));
+    float f = step - below;
+    float4 at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
+    float4 at_max = elevation_step(elevation_texel(i + 1u), elevation_texel(j + 1u), f);
+    return lerp(at_min, at_max, run.z);
+}
+#endif
 ",
-    vertex: &[
-        SHADE,
-        LIGHT_AT,
+    ),
+    Cow::Borrowed(WALL_OCCLUSION),
+    Cow::Borrowed(
         r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
+    ),
+    Cow::Borrowed(SHADOW_SAMPLE),
+    Cow::Borrowed(
         r"
 #endif
+
+float4 main(Varyings input) : SV_Target {
+#ifdef SHADOWS
+    float shadow_weight = 0.0;
+    if (input.shadow_coord.w > 0.0) {
+        float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - input.shadow_coord.w);
+        shadow_weight = props.shadow_params.x * shadow_occluded(input.shadow_coord.xyz, shadow_bias);
+    }
+#endif
+#ifdef WALL_OCCLUSION
+#ifdef ELEVATION_COLOR
+    float4 base_color = elevation_color(input.elevation, input.run);
+#else
+    float4 base_color = input.color;
+#endif
+    float2 light = input.light.xy;
+#ifdef SHADOWS
+    light.x *= 1.0 - shadow_weight;
+#endif
+    float4 color = shade(base_color, light, input.light.z, wall_occlusion(input.wall_height));
+#else
+    float4 color = input.color;
+#ifdef SHADOWS
+    color = lerp(color, input.shadow_color, shadow_weight);
+#endif
+#ifdef ELEVATION_COLOR
+    // A roof with a color of its own was already lit at the vertices.
+    if (color.a <= 0.0) {
+#ifdef SHADOWS
+        float2 light_xy = float2(input.light.x * (1.0 - shadow_weight), input.light.y);
+#else
+        float2 light_xy = input.light.xy;
+#endif
+        color = shade(elevation_color(input.elevation, input.run), light_xy, input.light.z, 1.0);
+    }
+#endif
+#endif
+    return mln_fog(color, input.position);
+}
 ",
-        PLAIN_COLOR,
-        r"
+    ),
+];
+
+pub(crate) const FILL_EXTRUSION: HlslSource = HlslSource {
+    shared: Cow::Borrowed(PLAIN_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(SHADE),
+        Cow::Borrowed(LIGHT_AT),
+        Cow::Borrowed(
+            r"
+#ifdef SHADOWS
+",
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
+#endif
+",
+        ),
+        Cow::Borrowed(PLAIN_COLOR),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #if defined(HAS_UNIFORM_u_base)
@@ -267,109 +368,31 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        SHADE,
-        r"
-#ifdef ELEVATION_COLOR
-// The texel `index` of the runs, whose rows follow on from each other.
-float4 elevation_texel(uint index) {
-    uint width = uint(texture_size(elevation_colors_texture).x);
-    return elevation_colors_texture.Load(int3(int2(index % width, index / width), 0));
-}
-
-// The color `f` of the way from a step's color `here` to the next step's
-// `next`: their blend, or one of them on either side of where `here`'s
-// alpha says the color changes.
-float4 elevation_step(float4 here, float4 next, float f) {
-    if (here.a < 1.0) {
-        return f >= here.a * (255.0 / 254.0) ? next : here;
-    }
-    return lerp(here, next, f);
-}
-
-// The color `elevation` meters up of the run that starts at the texel
-// `run.x` and has `run.y` steps, a quarter of a meter apart, `run.z` of the
-// way from the colors at its first zoom to those at its second.
-float4 elevation_color(float elevation, float3 run) {
-    float last = run.y - 1.0;
-    float step = clamp(elevation * 4.0, 0.0, last);
-    float below = floor(step);
-    uint start = uint(run.x);
-    uint i = start + 2u * uint(below);
-    uint j = start + 2u * uint(min(below + 1.0, last));
-    float f = step - below;
-    float4 at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
-    float4 at_max = elevation_step(elevation_texel(i + 1u), elevation_texel(j + 1u), f);
-    return lerp(at_min, at_max, run.z);
-}
-#endif
-",
-        WALL_OCCLUSION,
-        r"
-#ifdef SHADOWS
-",
-        SHADOW_SAMPLE,
-        r"
-#endif
-
-float4 main(Varyings input) : SV_Target {
-#ifdef SHADOWS
-    float shadow_weight = 0.0;
-    if (input.shadow_coord.w > 0.0) {
-        float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - input.shadow_coord.w);
-        shadow_weight = props.shadow_params.x * shadow_occluded(input.shadow_coord.xyz, shadow_bias);
-    }
-#endif
-#ifdef WALL_OCCLUSION
-#ifdef ELEVATION_COLOR
-    float4 base_color = elevation_color(input.elevation, input.run);
-#else
-    float4 base_color = input.color;
-#endif
-    float2 light = input.light.xy;
-#ifdef SHADOWS
-    light.x *= 1.0 - shadow_weight;
-#endif
-    float4 color = shade(base_color, light, input.light.z, wall_occlusion(input.wall_height));
-#else
-    float4 color = input.color;
-#ifdef SHADOWS
-    color = lerp(color, input.shadow_color, shadow_weight);
-#endif
-#ifdef ELEVATION_COLOR
-    // A roof with a color of its own was already lit at the vertices.
-    if (color.a <= 0.0) {
-#ifdef SHADOWS
-        float2 light_xy = float2(input.light.x * (1.0 - shadow_weight), input.light.y);
-#else
-        float2 light_xy = input.light.xy;
-#endif
-        color = shade(elevation_color(input.elevation, input.run), light_xy, input.light.z, 1.0);
-    }
-#endif
-#endif
-    return mln_fog(color, input.position);
-}
-",
-    ],
+        ),
+    ]),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
 pub(crate) const FILL_EXTRUSION_INSTANCED: HlslSource = HlslSource {
-    shared: FILL_EXTRUSION.shared,
-    vertex: &[
-        WALL_NORMAL,
-        SHADE,
-        LIGHT_AT,
-        r"
+    shared: Cow::Borrowed(PLAIN_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(WALL_NORMAL),
+        Cow::Borrowed(SHADE),
+        Cow::Borrowed(LIGHT_AT),
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 ",
-        PLAIN_COLOR,
-        r"
+        ),
+        Cow::Borrowed(PLAIN_COLOR),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 
@@ -468,25 +491,31 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: FILL_EXTRUSION.fragment,
+        ),
+    ]),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
 pub(crate) const FILL_EXTRUSION_PULLED: HlslSource = HlslSource {
-    shared: FILL_EXTRUSION_INSTANCED.shared,
-    vertex: &[
-        WALL_NORMAL,
-        SHADE,
-        LIGHT_AT,
-        r"
+    shared: Cow::Borrowed(PLAIN_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(WALL_NORMAL),
+        Cow::Borrowed(SHADE),
+        Cow::Borrowed(LIGHT_AT),
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 ",
-        PLAIN_COLOR,
-        r"
+        ),
+        Cow::Borrowed(PLAIN_COLOR),
+        Cow::Borrowed(
+            r"
 Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     Varyings output = (Varyings)0;
     // Four vertices a wall, in the order of the static quad's corners. The draw's
@@ -613,12 +642,12 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     return output;
 }
 ",
-    ],
-    fragment: FILL_EXTRUSION_INSTANCED.fragment,
+        ),
+    ]),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
-pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
-    shared: r"
+const PATTERN_SHARED: &str = r"
 struct Varyings {
     float4 position : SV_Position;
     float4 lighting : TEXCOORD0;
@@ -640,16 +669,90 @@ struct Varyings {
     float wall_height : TEXCOORD5;
 #endif
 };
-",
-    vertex: &[
-        HLSL_PATTERN_POS,
-        LIGHT_AT,
-        SHADE,
+";
+
+const PATTERN_FRAGMENT: &[Cow<'static, str>] = &[
+    Cow::Borrowed(SHADE),
+    Cow::Borrowed(WALL_OCCLUSION),
+    Cow::Borrowed(
         r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
+    ),
+    Cow::Borrowed(SHADOW_SAMPLE),
+    Cow::Borrowed(
         r"
+#endif
+
+float4 main(Varyings input) : SV_Target {
+#if defined(HAS_UNIFORM_u_pattern_from)
+    float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
+#else
+    float4 pattern_from = input.pattern_from;
+#endif
+#if defined(HAS_UNIFORM_u_pattern_to)
+    float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
+#else
+    float4 pattern_to = input.pattern_to;
+#endif
+
+    float2 pattern_tl_a = pattern_from.xy;
+    float2 pattern_br_a = pattern_from.zw;
+    float2 pattern_tl_b = pattern_to.xy;
+    float2 pattern_br_b = pattern_to.zw;
+    float2 texsize = tilePropsVector[ubo_index].texsize;
+
+    // A crossfade at 0 or 1 shows one pattern, so skip the other.
+    float4 color1 = (float4)0.0;
+    if (props.fade < 1.0) {
+        float2 imagecoord = modulo(input.pos_a, 1.0);
+        float2 pos = atlas_pos(pattern_tl_a / texsize, (pattern_br_a - pattern_tl_a) / texsize * imagecoord);
+        color1 = image_texture.Sample(image_sampler, pos);
+    }
+    float4 color2 = (float4)0.0;
+    if (props.fade > 0.0) {
+        float2 imagecoord_b = modulo(input.pos_b, 1.0);
+        float2 pos2 = atlas_pos(pattern_tl_b / texsize, (pattern_br_b - pattern_tl_b) / texsize * imagecoord_b);
+        color2 = image_texture.Sample(image_sampler, pos2);
+    }
+
+    float4 lighting = input.lighting;
+#ifdef SHADOWS
+    if (input.shadow_coord.w > 0.0) {
+        float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - input.shadow_coord.w);
+        float shadow_weight = props.shadow_params.x * shadow_occluded(input.shadow_coord.xyz, shadow_bias);
+#ifdef WALL_OCCLUSION
+        lighting.x *= 1.0 - shadow_weight;
+#else
+        lighting = lerp(lighting, input.shadow_lighting, shadow_weight);
+#endif
+    }
+#endif
+#ifdef WALL_OCCLUSION
+    float3 lit = lit_color((float3)1.0, lighting.z, lighting.x, lighting.y, wall_occlusion(input.wall_height));
+    lighting = float4(lit, 1.0) * lighting.w;
+#endif
+    float4 color = lerp(color1, color2, props.fade) * lighting;
+    return mln_fog(color, input.position);
+}
+",
+    ),
+];
+
+pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
+    shared: Cow::Borrowed(PATTERN_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(HLSL_PATTERN_POS),
+        Cow::Borrowed(LIGHT_AT),
+        Cow::Borrowed(SHADE),
+        Cow::Borrowed(
+            r"
+#ifdef SHADOWS
+",
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 
 Varyings main(VertexInput input) {
@@ -789,84 +892,26 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        SHADE,
-        WALL_OCCLUSION,
-        r"
-#ifdef SHADOWS
-",
-        SHADOW_SAMPLE,
-        r"
-#endif
-
-float4 main(Varyings input) : SV_Target {
-#if defined(HAS_UNIFORM_u_pattern_from)
-    float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
-#else
-    float4 pattern_from = input.pattern_from;
-#endif
-#if defined(HAS_UNIFORM_u_pattern_to)
-    float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
-#else
-    float4 pattern_to = input.pattern_to;
-#endif
-
-    float2 pattern_tl_a = pattern_from.xy;
-    float2 pattern_br_a = pattern_from.zw;
-    float2 pattern_tl_b = pattern_to.xy;
-    float2 pattern_br_b = pattern_to.zw;
-    float2 texsize = tilePropsVector[ubo_index].texsize;
-
-    // A crossfade at 0 or 1 shows one pattern, so skip the other.
-    float4 color1 = (float4)0.0;
-    if (props.fade < 1.0) {
-        float2 imagecoord = modulo(input.pos_a, 1.0);
-        float2 pos = atlas_pos(pattern_tl_a / texsize, (pattern_br_a - pattern_tl_a) / texsize * imagecoord);
-        color1 = image_texture.Sample(image_sampler, pos);
-    }
-    float4 color2 = (float4)0.0;
-    if (props.fade > 0.0) {
-        float2 imagecoord_b = modulo(input.pos_b, 1.0);
-        float2 pos2 = atlas_pos(pattern_tl_b / texsize, (pattern_br_b - pattern_tl_b) / texsize * imagecoord_b);
-        color2 = image_texture.Sample(image_sampler, pos2);
-    }
-
-    float4 lighting = input.lighting;
-#ifdef SHADOWS
-    if (input.shadow_coord.w > 0.0) {
-        float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - input.shadow_coord.w);
-        float shadow_weight = props.shadow_params.x * shadow_occluded(input.shadow_coord.xyz, shadow_bias);
-#ifdef WALL_OCCLUSION
-        lighting.x *= 1.0 - shadow_weight;
-#else
-        lighting = lerp(lighting, input.shadow_lighting, shadow_weight);
-#endif
-    }
-#endif
-#ifdef WALL_OCCLUSION
-    float3 lit = lit_color((float3)1.0, lighting.z, lighting.x, lighting.y, wall_occlusion(input.wall_height));
-    lighting = float4(lit, 1.0) * lighting.w;
-#endif
-    float4 color = lerp(color1, color2, props.fade) * lighting;
-    return mln_fog(color, input.position);
-}
-",
-    ],
+        ),
+    ]),
+    fragment: Cow::Borrowed(PATTERN_FRAGMENT),
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: HlslSource = HlslSource {
-    shared: FILL_EXTRUSION_PATTERN.shared,
-    vertex: &[
-        HLSL_PATTERN_POS,
-        WALL_NORMAL,
-        LIGHT_AT,
-        SHADE,
-        r"
+    shared: Cow::Borrowed(PATTERN_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(HLSL_PATTERN_POS),
+        Cow::Borrowed(WALL_NORMAL),
+        Cow::Borrowed(LIGHT_AT),
+        Cow::Borrowed(SHADE),
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 
 Varyings main(VertexInput input) {
@@ -1032,12 +1077,14 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: FILL_EXTRUSION_PATTERN.fragment,
+        ),
+    ]),
+    fragment: Cow::Borrowed(PATTERN_FRAGMENT),
 };
 
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
 #ifndef OCCLUSION_RESOLVE
@@ -1046,7 +1093,9 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.position = (float4)0.0;
@@ -1108,8 +1157,10 @@ Varyings main(VertexInput input) {
 #endif
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
 #ifdef OCCLUSION_RESOLVE
@@ -1124,5 +1175,6 @@ float4 main(Varyings input) : SV_Target {
 #endif
     return fragColor;
 }
-"],
+",
+    )]),
 };

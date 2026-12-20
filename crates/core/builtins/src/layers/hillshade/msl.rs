@@ -1,5 +1,7 @@
 //! The MSL of the hillshades' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 macro_rules! hillshade_shading {
@@ -156,9 +158,10 @@ static half4 hillshade_color(float2 deriv, device const HillshadeTilePropsUBO& t
 }
 
 pub(crate) const HILLSHADE_PREPARE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -244,13 +247,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(color);
 }
 ",
+    ),
     fast_math: true,
 };
 
 pub(crate) const HILLSHADE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         hillshade_shading!(),
         r"
 
@@ -314,7 +318,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(hillshade_color(deriv, tileProps, props)), in.position.w, paintParams));
 }
 "
-    ),
+    )),
     fast_math: true,
 };
 

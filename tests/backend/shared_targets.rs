@@ -109,8 +109,7 @@ impl Layer for CopyLayer {
         let Some(Name(source)) = cx.values.style.members().get(&SOURCE) else { return };
         let Some(texture) = cx.read_target(&source.clone()) else { return };
         if self.mesh.as_ref().is_none_or(|(read, _)| *read != texture) {
-            const POSITION: &[VertexAttribute] =
-                &[VertexAttribute { name: "pos", format: AttributeDataType::Short2, offset: 0 }];
+            const POSITION: &[VertexAttribute] = &[VertexAttribute::new("pos", AttributeDataType::Short2, 0)];
             let res = &mut cx.res;
             let shader = res.shader_key(&LAYER_COMPOSITE, Uniforms::default(), ProjectionVariant::Mercator);
             let corners: [[i16; 2]; 4] = [[0, 0], [1, 0], [0, 1], [1, 1]];

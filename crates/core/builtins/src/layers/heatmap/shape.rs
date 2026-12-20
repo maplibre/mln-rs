@@ -83,11 +83,8 @@ pub(crate) struct Neighbor {
 mln_engine::vertex_attributes!(Neighbor { pos => "neighbor_pos": Short2 });
 
 /// An instance's neighbor position where it has none: its third vertex.
-pub(crate) const OWN_THIRD: VertexAttribute = VertexAttribute {
-    name: "neighbor_pos",
-    format: AttributeDataType::Short2,
-    offset: std::mem::offset_of!(ShapeInstance, c) as u32,
-};
+pub(crate) const OWN_THIRD: VertexAttribute =
+    VertexAttribute::new("neighbor_pos", AttributeDataType::Short2, std::mem::offset_of!(ShapeInstance, c) as u32);
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct ShapeBucket {

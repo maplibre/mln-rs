@@ -77,14 +77,14 @@ impl Declaration {
         let mut textures = Vec::new();
         let mut indexed = false;
         for buffer in key.buffers() {
-            let (kind, space, ty) = match buffer.kind {
+            let (kind, space, ty) = match &buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                     structs.add(block, None)?;
-                    (BindingKind::Uniform, "uniform", block.name.to_owned())
+                    (BindingKind::Uniform, "uniform", block.name.to_string())
                 }
                 BufferKind::Storage { block, stride } => {
                     indexed = true;
-                    structs.add(block, Some(stride))?;
+                    structs.add(block, Some(*stride))?;
                     (BindingKind::Storage, "storage, read", format!("array<{}>", block.name))
                 }
                 BufferKind::Vertices(word) => {
@@ -211,7 +211,7 @@ fn input_type(attribute: &Attribute, property: bool) -> String {
 #[derive(Default)]
 struct Structs {
     /// Each block's name and size in WGSL.
-    written: Vec<(&'static str, usize)>,
+    written: Vec<(String, usize)>,
     text: String,
 }
 
@@ -220,16 +220,16 @@ impl Structs {
     /// apart if `stride` is given: one larger than the block ends in
     /// padding, its last member's `@size`. Fails if the struct is written
     /// already with another size.
-    fn add(&mut self, block: &'static Block, stride: Option<usize>) -> Result<(), GpuError> {
+    fn add(&mut self, block: &Block, stride: Option<usize>) -> Result<(), GpuError> {
         let size = stride.unwrap_or(block.size);
-        if let Some(&(_, written)) = self.written.iter().find(|(name, _)| *name == block.name) {
+        if let Some(&(_, written)) = self.written.iter().find(|(name, _)| name == block.name.as_ref()) {
             return if written == size {
                 Ok(())
             } else {
                 Err(GpuError::Invalid(format!("{} is read with strides of {written} and {size}", block.name)))
             };
         }
-        self.written.push((block.name, size));
+        self.written.push((block.name.to_string(), size));
         _ = writeln!(self.text, "struct {} {{", block.name);
         for (index, member) in block.members.iter().enumerate() {
             let ty = match member.ty {
@@ -257,9 +257,14 @@ impl Structs {
 
 #[test]
 fn a_union_stride_pads_the_block_to_it() {
+    use std::borrow::Cow;
+
     use crate::shaders::block::Member;
-    const BLOCK: &Block =
-        &Block { name: "Item", size: 16, members: &[Member { name: "value", ty: MemberType::Vec4, offset: 0 }] };
+    const BLOCK: &Block = &Block {
+        name: Cow::Borrowed("Item"),
+        size: 16,
+        members: Cow::Borrowed(&[Member { name: Cow::Borrowed("value"), ty: MemberType::Vec4, offset: 0 }]),
+    };
     let mut structs = Structs::default();
     structs.add(BLOCK, Some(48)).unwrap();
     assert!(structs.text.ends_with("    @size(48) value: vec4<f32>,\n};\n"));

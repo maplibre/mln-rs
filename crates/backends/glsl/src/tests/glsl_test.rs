@@ -30,7 +30,7 @@ use crate::{Stage, compose, prelude};
 
 /// Every program the renderer draws with that has GLSL, with its GLSL.
 fn programs() -> impl Iterator<Item = (&'static Program, &'static GlslSource)> {
-    every_program().filter_map(|program| Some((program, program.sources.glsl?)))
+    every_program().filter_map(|program| Some((program, program.sources.glsl.as_deref()?)))
 }
 
 const STAGES: [Stage; 2] = [Stage::Vertex, Stage::Fragment];
@@ -42,14 +42,14 @@ fn every_program_declares_the_properties_its_glsl_reads_from_uniforms() {
     const PREFIX: &str = "HAS_UNIFORM_u_";
     for (program, source) in programs() {
         let mut tested = BTreeSet::new();
-        for text in [source.vertex, source.fragment] {
+        for text in [source.vertex.as_ref(), source.fragment.as_ref()] {
             for (start, _) in text.match_indices(PREFIX) {
                 let rest = &text[start + PREFIX.len()..];
                 let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
                 tested.insert(&rest[..end]);
             }
         }
-        let declared: BTreeSet<&str> = program.properties.iter().map(|property| property.name).collect();
+        let declared: BTreeSet<&str> = program.properties.iter().map(|property| property.name.as_ref()).collect();
         assert_eq!(tested, declared, "{}", program.name);
     }
 }
@@ -185,7 +185,7 @@ fn resources_are_in_the_descriptor_set_layouts() {
     let mut failures = Vec::new();
     for (program, source) in programs() {
         let table: BTreeSet<u32> = TextureSlot::all()
-            .zip(program.textures)
+            .zip(program.textures.iter())
             .filter(|(_, texture)| !texture.is_unused())
             .map(|(slot, _)| image_texture_binding(slot))
             .collect();
@@ -243,8 +243,8 @@ fn resources_are_in_the_descriptor_set_layouts() {
             // stand on terrain none of the ground's depth, and one without a
             // texture's define not that texture.
             let expected: BTreeSet<u32> = TextureSlot::all()
-                .zip(program.textures)
-                .filter(|(_, texture)| match texture.variants {
+                .zip(program.textures.iter())
+                .filter(|(_, texture)| match &texture.variants {
                     Variants::Standing => variant.projection.stands(),
                     Variants::Defined(define) => variant.defines.contains(&format!("#define {define}\n")),
                     Variants::All | Variants::PerVertex => true,
@@ -424,7 +424,7 @@ fn vertex_inputs_are_the_programs_attributes() {
         let locations: BTreeSet<u32> = program.locations().map(|(location, ..)| location as u32).collect();
         assert_eq!(locations.len(), program.locations().count(), "{}: attribute locations repeat", program.name);
         for variant in variants(program, projection_variants(program), true) {
-            let unread = |attribute: &Attribute| match attribute.variants {
+            let unread = |attribute: &Attribute| match &attribute.variants {
                 Variants::Standing => !variant.projection.stands(),
                 Variants::Defined(define) => !variant.defines.lines().any(|line| line == format!("#define {define}")),
                 Variants::All | Variants::PerVertex => false,
@@ -544,7 +544,7 @@ fn the_programs_fit_a_shader() {
         assert!(program.locations().count() <= MAX_ATTRIBUTES, "{}", program.name);
         assert!(program.textures.len() <= IMAGE_TEXTURE_COUNT, "{}", program.name);
         let instanced = matches!(
-            program.name,
+            program.name.as_ref(),
             "CircleGridShader"
                 | "HeatmapGridShader"
                 | "HeatmapShapeShader"
@@ -564,16 +564,25 @@ fn the_programs_fit_a_shader() {
 #[test]
 fn every_property_binds_an_attribute_of_its_name() {
     for (program, _) in programs() {
-        let attributes: Vec<&str> = program.locations().map(|(_, _, attribute)| attribute.name).collect();
+        let attributes: Vec<&str> = program.locations().map(|(_, _, attribute)| attribute.name.as_ref()).collect();
         let distinct: BTreeSet<&str> = attributes.iter().copied().collect();
         assert_eq!(distinct.len(), attributes.len(), "{}: two attributes have a name", program.name);
-        let textures: Vec<&str> =
-            program.textures.iter().filter(|texture| !texture.is_unused()).map(|texture| texture.name).collect();
+        let textures: Vec<&str> = program
+            .textures
+            .iter()
+            .filter(|texture| !texture.is_unused())
+            .map(|texture| texture.name.as_ref())
+            .collect();
         let distinct: BTreeSet<&str> = textures.iter().copied().collect();
         assert_eq!(distinct.len(), textures.len(), "{}: two textures have a name", program.name);
         if !attributes.is_empty() {
-            for property in program.properties {
-                assert!(attributes.contains(&property.name), "{}: no attribute {}", program.name, property.name);
+            for property in program.properties.iter() {
+                assert!(
+                    attributes.contains(&property.name.as_ref()),
+                    "{}: no attribute {}",
+                    program.name,
+                    property.name
+                );
             }
         }
     }

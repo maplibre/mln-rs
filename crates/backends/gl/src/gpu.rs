@@ -4,6 +4,7 @@ mod elements;
 mod helpers;
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::ops::{Deref, DerefMut, RangeInclusive};
 use std::sync::{Arc, Once};
 
@@ -154,7 +155,7 @@ struct BlockElements {
 /// A linked program and where it reads what the bindings and vertex
 /// buffers give it.
 pub(crate) struct Program {
-    name: &'static str,
+    name: Cow<'static, str>,
     object: ProgramID,
     pub(crate) blocks: Vec<Block>,
     /// The uniform of the draw's global index, where the program reads
@@ -1147,8 +1148,12 @@ impl GlGpu {
     /// on after the calls return, the stages at once.
     fn start_build(&mut self, key: &ShaderKey, highp_fragment: bool) -> Result<Build, GpuError> {
         let declared = key.program();
-        let name = declared.name;
-        let source = declared.sources.glsl_es.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL ES")))?;
+        let name = declared.name.as_ref();
+        let source = declared
+            .sources
+            .glsl_es
+            .as_deref()
+            .ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL ES")))?;
         // Desktop OpenGL compiles GLSL ES 3.00 only with
         // `GL_ARB_ES3_compatibility`, and every 3.3 context the GLSL 3.30
         // that the shaders are as well: what they use of GLSL ES is in it,
@@ -1202,7 +1207,7 @@ impl GlGpu {
     /// works is asked for.
     #[expect(clippy::needless_pass_by_value, reason = "the build ends here: its shaders are deleted")]
     fn linked(&mut self, key: &ShaderKey, build: Build) -> Result<ProgramID, String> {
-        let name = key.program().name;
+        let name = key.program().name.as_ref();
         let flushes_after_link = self.quirks.flushes_after_link;
         let (gl, state) = self.context.parts();
         let Build { object, stages } = build;
@@ -1237,12 +1242,12 @@ impl GlGpu {
     /// where it reads what the backend can't give it.
     fn describe(&mut self, key: &ShaderKey, object: ProgramID) -> Result<Program, GpuError> {
         let declared = key.program();
-        let name = declared.name;
+        let name = declared.name.as_ref();
         let alignment = self.caps.buffer_offset_alignment as usize;
         let packed = self.packed_storage_windows;
         let (gl, state) = self.context.parts();
         let mut program = Program {
-            name,
+            name: declared.name.clone(),
             object,
             blocks: Vec::new(),
             global_index: None,
@@ -1268,7 +1273,7 @@ impl GlGpu {
                     let elements = info.elements.map(|(size, windows)| {
                         let offset = windows
                             .is_window()
-                            .then(|| gl.get_uniform_location(object, &element_offset(info.buffer)))
+                            .then(|| gl.get_uniform_location(object, &element_offset(&info.buffer)))
                             .flatten();
                         BlockElements { size, windows, offset: offset.map(IntUniform::new) }
                     });
@@ -1283,7 +1288,7 @@ impl GlGpu {
 
                 state.use_program(gl, Some(object));
                 for (slot, texture) in
-                    TextureSlot::all().zip(declared.textures).filter(|(_, texture)| !texture.is_unused())
+                    TextureSlot::all().zip(declared.textures.iter()).filter(|(_, texture)| !texture.is_unused())
                 {
                     if let Some(location) = gl.get_uniform_location(object, &format!("u_{}", texture.name)) {
                         if slot.index() >= MAX_ACTIVE_TEXTURE_UNITS as usize {

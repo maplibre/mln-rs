@@ -67,7 +67,7 @@ impl AttributeSlots {
         for (slot, attribute) in self.slots.iter_mut().zip(attributes) {
             *slot = shader
                 .reads(attribute)
-                .then(|| array.slot_of(attribute.name))
+                .then(|| array.slot_of(&attribute.name))
                 .flatten()
                 .and_then(|slot| u8::try_from(slot).ok());
         }

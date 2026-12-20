@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
@@ -299,7 +301,8 @@ float4 main(Varyings input) : SV_Target {
 }
 
 pub(crate) const SYMBOL_ICON: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     nointerpolation float anchor_inv_w : TEXCOORD11;
@@ -308,19 +311,21 @@ struct Varyings {
     nointerpolation float2 tex_origin : TEXCOORD2;
 };
 ",
-    vertex: &[
-        UNPACK_OPACITY,
-        GROUND_VISIBILITY,
-        symbol_vertex! {
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(UNPACK_OPACITY),
+        Cow::Borrowed(GROUND_VISIBILITY),
+        Cow::Borrowed(symbol_vertex! {
             header: "",
             params: "VertexInput input",
             early_cull: "",
             pos_offset: "a_offset * max(float4(input.a_pixeloffset).zw / 256.0, fontScale) / 32.0 + float4(input.a_pixeloffset).xy / 16.0",
             texsize: "drawableVector[ubo_index].texsize",
             tail: "",
-        },
-    ],
-    fragment: &[r"
+        }),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 // The texture coordinate is relative to the quad's atlas origin, which
 // atlas_pos adds back.
 
@@ -333,24 +338,25 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, input.anchor_inv_w);
 }
-"],
+",
+    )]),
 };
 
 pub(crate) const SYMBOL_SDF: HlslSource = HlslSource {
-    shared: symbol_sdf_varyings!(),
-    vertex: &[
-        UNPACK_OPACITY,
-        GROUND_VISIBILITY,
-        symbol_vertex! {
+    shared: Cow::Borrowed(symbol_sdf_varyings!()),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(UNPACK_OPACITY),
+        Cow::Borrowed(GROUND_VISIBILITY),
+        Cow::Borrowed(symbol_vertex! {
             header: "#define SDF_PX 8.0\n",
             params: "VertexInput input, uint instance_id : SV_InstanceID",
             early_cull: "    bool is_halo = drawableVector[ubo_index].draws_halo != 0 && (instance_id + first_instance) == 0u;\n",
             pos_offset: "a_offset / 32.0 * fontScale + float2(input.a_pixeloffset.xy)",
             texsize: "drawableVector[ubo_index].texsize",
             tail: symbol_sdf_vertex_tail!(),
-        },
-    ],
-    fragment: &[symbol_sdf_fragment!("")],
+        }),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(symbol_sdf_fragment!(""))]),
 };
 
 macro_rules! text_and_icon_cull {
@@ -376,18 +382,18 @@ macro_rules! text_and_icon_branch {
 }
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
-    shared: symbol_sdf_varyings!("    nointerpolation int is_icon : TEXCOORD10;\n"),
-    vertex: &[
-        UNPACK_OPACITY,
-        GROUND_VISIBILITY,
-        symbol_vertex! {
+    shared: Cow::Borrowed(symbol_sdf_varyings!("    nointerpolation int is_icon : TEXCOORD10;\n")),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(UNPACK_OPACITY),
+        Cow::Borrowed(GROUND_VISIBILITY),
+        Cow::Borrowed(symbol_vertex! {
             header: "#define SDF_PX 8.0\n",
             params: "VertexInput input, uint instance_id : SV_InstanceID",
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
             texsize: "is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize",
             tail: symbol_sdf_vertex_tail!("    output.is_icon = int(is_icon);\n"),
-        },
-    ],
-    fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],
+        }),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(symbol_sdf_fragment!(text_and_icon_branch!()))]),
 };

@@ -31,7 +31,7 @@ fn shader_tables_fit_before_vertex_buffers_for_every_program() {
     for program in every_program().filter(|program| program.sources.msl.is_some()) {
         let first_vb = first_vertex_buffer(program);
         for &projection in projection_variants(program) {
-            for uniforms in [&[][..], program.properties] {
+            for uniforms in [&[][..], program.properties.as_ref()] {
                 let key = program.variant_key(uniforms, projection);
                 let table = shader_table(&key, true);
                 let mut storage_vertex = false;
@@ -94,7 +94,7 @@ fn shader_table_respects_variants_and_texel_reads() {
     assert!(per_vertex.bindings.iter().any(|(res, _)| *res == Resource::Buffer(paint_id)));
 
     let all_uniform = shader_table(
-        &FILL_EXTRUSION_PULLED.variant_key(FILL_EXTRUSION_PULLED.properties, ProjectionVariant::Mercator),
+        &FILL_EXTRUSION_PULLED.variant_key(FILL_EXTRUSION_PULLED.properties.as_ref(), ProjectionVariant::Mercator),
         true,
     );
     assert!(!all_uniform.bindings.iter().any(|(res, _)| *res == Resource::Buffer(paint_id)));

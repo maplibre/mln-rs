@@ -101,7 +101,7 @@ fn every_program_compiles_for_gpu() {
     let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
     for program in every_program().filter(|program| program.sources.spirv.is_some()) {
         for &variant in projection_variants(program) {
-            for uniforms in [&[][..], program.properties] {
+            for uniforms in [&[][..], program.properties.as_ref()] {
                 let key = program.variant_key(uniforms, variant);
                 if let Err(error) = gpu.create_shader(&key) {
                     panic!("{key:?}: {error}");

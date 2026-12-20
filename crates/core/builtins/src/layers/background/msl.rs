@@ -1,13 +1,15 @@
 //! The MSL of the backgrounds' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 use crate::layers::pattern::msl::pattern_pos;
 
 pub(crate) const BACKGROUND_PATTERN: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         pattern_pos!(),
         r"
 
@@ -58,14 +60,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(mix(color1, color2, props.mix) * props.opacity), in.position.w, paintParams));
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const BACKGROUND: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -81,5 +84,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(float4(props.color * props.opacity), in.position.w, paintParams));
 }
 ",
+    ),
     fast_math: true,
 };

@@ -1,5 +1,7 @@
 //! The WGSL of the hillshades' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 macro_rules! hillshade_shading {
@@ -131,7 +133,7 @@ fn hillshade_color(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f
 }
 
 pub(crate) const HILLSHADE_PREPARE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -149,8 +151,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @location(0) tex_coord: vec2<f32>,
@@ -209,12 +211,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return color;
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 pub(crate) const HILLSHADE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -236,8 +238,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(concat!(
+    )),
+    fragment: Some(Cow::Borrowed(concat!(
         hillshade_shading!(),
         r"
 struct FragmentInput {
@@ -280,7 +282,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(hillshade_color(deriv, tileProps), in.position.w);
 }
 "
-    )),
+    ))),
     prelude: None,
 };
 

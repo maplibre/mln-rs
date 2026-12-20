@@ -1,6 +1,8 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the hillshades'
 //! programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 macro_rules! hillshade_shading {
@@ -156,11 +158,12 @@ void hillshade(vec2 deriv, float exaggeration, highp vec2 curve, int num_lights,
 }
 
 /// The DEM, which GL ES samples at `highp`.
-const HILLSHADE_PREPARE_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["image"], ..GlslEsDeclarations::DEFAULT };
+static HILLSHADE_PREPARE_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("image")]);
 
 pub(crate) const HILLSHADE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out highp vec2 v_pos;
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
@@ -176,7 +179,8 @@ void main() {
     v_cap = float(a_pos.y) < GLOBE_POLE_NORTH_Y || float(a_pos.y) > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
 }
 ",
-    fragment: concat!(
+    ),
+    fragment: Cow::Borrowed(concat!(
         r"
 
 MLN_LOC(0) in highp vec2 v_pos;
@@ -234,13 +238,14 @@ void main() {
     fragColor = mln_fog(fragColor, gl_FragCoord.w);
 }
 "
-    ),
+    )),
 };
 
-pub(crate) const HILLSHADE_ES: GlslEsSource = HILLSHADE.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static HILLSHADE_ES: GlslEsSource = HILLSHADE.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const HILLSHADE_PREPARE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out vec2 v_pos;
 
@@ -252,7 +257,9 @@ void main() {
     v_pos = vec2(a_texture_pos) / 8192.0 * scale + epsilon;
 }
 ",
-    fragment: r"#ifdef GL_ES
+    ),
+    fragment: Cow::Borrowed(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -322,9 +329,10 @@ void main() {
         1.0), 0.0, 1.0);
 }
 ",
+    ),
 };
 
-pub(crate) const HILLSHADE_PREPARE_ES: GlslEsSource = HILLSHADE_PREPARE.es(&HILLSHADE_PREPARE_DECLARATIONS);
+pub(crate) static HILLSHADE_PREPARE_ES: GlslEsSource = HILLSHADE_PREPARE.es(&HILLSHADE_PREPARE_DECLARATIONS);
 
 pub(crate) const TERRAIN_HILLSHADE: GlslSource = mln_engine::shaders::terrain::glsl::surface!(
     hillshade_shading!(),
@@ -354,5 +362,5 @@ pub(crate) const TERRAIN_HILLSHADE: GlslSource = mln_engine::shaders::terrain::g
 "
 );
 
-pub(crate) const TERRAIN_HILLSHADE_ES: GlslEsSource =
+pub(crate) static TERRAIN_HILLSHADE_ES: GlslEsSource =
     TERRAIN_HILLSHADE.es(&mln_engine::shaders::terrain::glsl::TERRAIN_DECLARATIONS);

@@ -26,9 +26,9 @@ use mln_gfx::Size;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gpu::{CompileJob, DepthState, Gpu, StencilState, TargetFormats};
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
-use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
+use mln_gfx::shaders::block::{Block, BlockRef, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use mln_gfx::shaders::program::{BufferKind, Program, Projection};
+use mln_gfx::shaders::program::{BufferKind, ProgramRef, Projection};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_style::collections::VecSet;
@@ -278,21 +278,21 @@ struct GroupDraw {
 /// Where a program's blocks of each draw are in the bytes a draw was pushed
 /// with, by the ids of their buffers: each block with its offset.
 struct ProgramBlocks {
-    program: &'static Program,
-    at: PerBlock<Option<(usize, &'static Block)>>,
+    program: ProgramRef,
+    at: PerBlock<Option<(usize, BlockRef)>>,
     /// Whether one of the draws whose buffers a write writes draws with it.
     drawn: bool,
 }
 
 impl ProgramBlocks {
-    fn of(program: &'static Program) -> ProgramBlocks {
+    fn of(program: ProgramRef) -> ProgramBlocks {
         let mut at = PerBlock::default();
         let mut offset = 0;
-        for buffer in program.buffers {
+        for buffer in program.buffers.iter() {
             if let (BufferBinding::Block(id), BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block)) =
-                (buffer.id, buffer.kind)
+                (buffer.id, &buffer.kind)
             {
-                at[id] = Some((offset, block));
+                at[id] = Some((offset, block.clone()));
                 offset += block.size;
             }
         }
@@ -320,7 +320,7 @@ struct Pushes {
     programs: Vec<ProgramBlocks>,
     /// The blocks the draws share, each its layout and where its bytes are
     /// in `shared_bytes`.
-    shared: Vec<(&'static Block, Range<usize>)>,
+    shared: Vec<(BlockRef, Range<usize>)>,
     shared_bytes: Vec<u8>,
     /// Where a write of one of the draws' buffers gathers its bytes.
     scratch: Vec<u8>,
@@ -343,7 +343,7 @@ impl Pushes {
     /// layouts `layouts`, are the pushes' bytes from `start`.
     fn push(
         &mut self,
-        program: &'static Program,
+        program: &ProgramRef,
         projection: Option<&ProjectionUBO>,
         start: usize,
         layouts: &'static [&'static Block],
@@ -352,18 +352,18 @@ impl Pushes {
             program
                 .buffers
                 .iter()
-                .filter_map(|buffer| match buffer.kind {
+                .filter_map(|buffer| match &buffer.kind {
                     BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) => Some(block),
                     _ => None,
                 })
-                .map(|block| block.name)
-                .eq(layouts.iter().map(|block| block.name)),
+                .map(|block| block.name.as_ref())
+                .eq(layouts.iter().map(|block| block.name.as_ref())),
             "a draw of {} pushed with blocks other than its program's of each draw",
             program.name
         );
         debug_assert!(program.projection != Projection::Own, "a draw of {} with a projection of its own", program.name);
-        let index = self.programs.iter().position(|of| std::ptr::eq(of.program, program)).unwrap_or_else(|| {
-            self.programs.push(ProgramBlocks::of(program));
+        let index = self.programs.iter().position(|of| of.program.ptr_eq(program)).unwrap_or_else(|| {
+            self.programs.push(ProgramBlocks::of(program.clone()));
             self.programs.len() - 1
         });
         self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
@@ -371,17 +371,18 @@ impl Pushes {
 
     /// Adds a draw of `program` with `projection`, whose already-validated
     /// per-draw blocks are the pushes' bytes from `start`.
-    fn push_unchecked(&mut self, program: &'static Program, projection: Option<&ProjectionUBO>, start: usize) {
-        let index = self.programs.iter().position(|of| std::ptr::eq(of.program, program)).unwrap_or_else(|| {
-            self.programs.push(ProgramBlocks::of(program));
+    fn push_unchecked(&mut self, program: &ProgramRef, projection: Option<&ProjectionUBO>, start: usize) {
+        let index = self.programs.iter().position(|of| of.program.ptr_eq(program)).unwrap_or_else(|| {
+            self.programs.push(ProgramBlocks::of(program.clone()));
             self.programs.len() - 1
         });
         self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
     }
 
     /// Makes `bytes` the value of the shared block of the layout `layout`.
-    fn block(&mut self, layout: &'static Block, bytes: &[u8]) {
-        if let Some((_, range)) = self.shared.iter().find(|(given, _)| same_block(given, layout)) {
+    fn block(&mut self, layout: impl Into<BlockRef>, bytes: &[u8]) {
+        let layout = layout.into();
+        if let Some((_, range)) = self.shared.iter().find(|(given, _)| same_block(given, &layout)) {
             self.shared_bytes[range.clone()].copy_from_slice(bytes);
         } else {
             let start = self.shared_bytes.len();
@@ -393,7 +394,8 @@ impl Pushes {
     /// Validated version of [`block`](Self::block) for raw plugin bytes:
     /// checks `bytes.len() == layout.size` and guards against same-name
     /// different-size collisions before copying.
-    fn try_block(&mut self, layout: &'static Block, bytes: &[u8]) -> Result<(), Error> {
+    fn try_block(&mut self, layout: impl Into<BlockRef>, bytes: &[u8]) -> Result<(), Error> {
+        let layout = layout.into();
         if bytes.len() != layout.size {
             return Err(Error::invalid_argument(format!(
                 "uniform block '{}' expects {} bytes, got {}",
@@ -402,7 +404,7 @@ impl Pushes {
                 bytes.len()
             )));
         }
-        if let Some((given, range)) = self.shared.iter().find(|(given, _)| same_block(given, layout)) {
+        if let Some((given, range)) = self.shared.iter().find(|(given, _)| same_block(given, &layout)) {
             if range.len() != bytes.len() {
                 return Err(Error::invalid_argument(format!(
                     "uniform block '{}' size {} conflicts with existing block '{}' of size {}",
@@ -469,7 +471,7 @@ impl Pushes {
             if std::mem::replace(&mut written[id], true) {
                 continue;
             }
-            match buffer.kind {
+            match &buffer.kind {
                 BufferKind::Uniform(block) => {
                     let Some((_, range)) = shared.iter().find(|(given, _)| same_block(given, block)) else {
                         debug_assert!(false, "draws of {} without their uniform block {}", of.program.name, block.name);
@@ -481,9 +483,9 @@ impl Pushes {
                     scratch.clear();
                     for &(_, index) in order {
                         let Pushed { program, blocks, .. } = pushed[index];
-                        let end = scratch.len() + stride;
-                        if let Some((offset, block)) = programs[program].at[id] {
-                            let at = blocks + offset;
+                        let end = scratch.len() + *stride;
+                        if let Some((offset, block)) = &programs[program].at[id] {
+                            let at = blocks + *offset;
                             scratch.extend_from_slice(&bytes[at..at + block.size]);
                         }
                         scratch.resize(end, 0);
@@ -491,14 +493,13 @@ impl Pushes {
                     buffers.write_storage(gpu, id, scratch, context.device());
                 }
                 BufferKind::DrawUniform(block) => {
-                    let mut own = order
-                        .iter()
-                        .map(|&(_, index)| &pushed[index])
-                        .filter(|draw| programs[draw.program].at[id].is_some_and(|(_, of)| same_block(of, block)));
+                    let mut own = order.iter().map(|&(_, index)| &pushed[index]).filter(|draw| {
+                        programs[draw.program].at[id].as_ref().is_some_and(|(_, of)| same_block(of, block))
+                    });
                     let Some(&Pushed { program, blocks, .. }) = own.next() else { continue };
                     debug_assert!(own.next().is_none(), "two draws of a block of {}'s own", block.name);
-                    if let Some((offset, _)) = programs[program].at[id] {
-                        let at = blocks + offset;
+                    if let Some((offset, _)) = &programs[program].at[id] {
+                        let at = blocks + *offset;
                         buffers.write_uniform(gpu, id, &bytes[at..at + block.size], context.device());
                     }
                 }
@@ -512,6 +513,7 @@ impl Pushes {
         if let Some(paint_params) = paint_params.filter(|_| reads_paint_params) {
             buffers.write_pod(gpu, PAINT_PARAMS_ID, paint_params, context.device());
         }
+        programs.retain(|of| of.drawn);
     }
 }
 
@@ -693,7 +695,7 @@ impl Group {
                 program.name
             )));
         }
-        let mut expected = program.buffers.iter().filter_map(|buffer| match buffer.kind {
+        let mut expected = program.buffers.iter().filter_map(|buffer| match &buffer.kind {
             BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) => Some(block),
             _ => None,
         });
@@ -726,7 +728,7 @@ impl Group {
         for &bytes in blocks {
             self.pushes.bytes.extend_from_slice(bytes);
         }
-        self.pushes.push_unchecked(program, projection, start);
+        self.pushes.push_unchecked(mesh.program(), projection, start);
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
@@ -741,7 +743,7 @@ impl Group {
     }
 
     /// Validated raw-bytes counterpart to [`block`](Self::block).
-    pub fn block_raw(&mut self, layout: &'static Block, bytes: &[u8]) -> Result<&mut Self, Error> {
+    pub fn block_raw(&mut self, layout: impl Into<BlockRef>, bytes: &[u8]) -> Result<&mut Self, Error> {
         self.pushes.try_block(layout, bytes)?;
         Ok(self)
     }
@@ -787,6 +789,7 @@ impl Group {
         self.order.sort_unstable();
         if self.order.is_empty() {
             self.projections.clear();
+            self.pushes.programs.clear();
         } else {
             self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
         }
@@ -1251,6 +1254,7 @@ impl Draws {
         self.reset();
         self.targets.clear();
         self.shadow = None;
+        self.main.pushes.programs.clear();
     }
 
     /// Drops the frame's draws and lends.
@@ -1502,7 +1506,7 @@ impl DrawOrder {
 #[cfg(test)]
 mod tests {
     use mln_gfx::projection_variant::ProjectionVariant;
-    use mln_gfx::shaders::program::{ProgramBuffer, Stages};
+    use mln_gfx::shaders::program::{Program, ProgramBuffer, Stages};
     use mln_gfx::shaders::source::Sources;
     use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 
@@ -1516,32 +1520,32 @@ mod tests {
     use crate::tests::with_context;
 
     static TEST_RAW_PROGRAM: Program = Program {
-        name: "TestRawProgram",
-        buffers: &[
+        name: std::borrow::Cow::Borrowed("TestRawProgram"),
+        buffers: std::borrow::Cow::Borrowed(&[
             ProgramBuffer::storage::<LayerCompositeUBO>("per_draw", Stages::Both),
             ProgramBuffer::uniform::<SkyPropsUBO>("group_block", 0, Stages::Fragment),
-        ],
+        ]),
         paint_params: None,
         projection: Projection::PerDraw,
         clip_layer_depth: false,
-        attributes: &[POS],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[],
+        attributes: std::borrow::Cow::Borrowed(&[POS]),
+        instance_attributes: std::borrow::Cow::Borrowed(&[]),
+        textures: std::borrow::Cow::Borrowed(&[]),
+        properties: std::borrow::Cow::Borrowed(&[]),
         defines: &[],
         sources: Sources::NONE,
     };
 
     static TEST_OWN_PROJ_PROGRAM: Program = Program {
-        name: "TestOwnProjProgram",
-        buffers: &[],
+        name: std::borrow::Cow::Borrowed("TestOwnProjProgram"),
+        buffers: std::borrow::Cow::Borrowed(&[]),
         paint_params: None,
         projection: Projection::Own,
         clip_layer_depth: false,
-        attributes: &[POS],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[],
+        attributes: std::borrow::Cow::Borrowed(&[POS]),
+        instance_attributes: std::borrow::Cow::Borrowed(&[]),
+        textures: std::borrow::Cow::Borrowed(&[]),
+        properties: std::borrow::Cow::Borrowed(&[]),
         defines: &[],
         sources: Sources::NONE,
     };
@@ -1617,11 +1621,7 @@ mod tests {
             let binding = crate::draw::vertex::VertexBinding::new(
                 &extra,
                 4,
-                vec![crate::draw::vertex::VertexAttribute {
-                    name: "pos",
-                    format: AttributeDataType::Short2,
-                    offset: 0,
-                }],
+                vec![crate::draw::vertex::VertexAttribute::new("pos", AttributeDataType::Short2, 0)],
             );
             mesh.bind_vertices(&mut res, &binding);
             mesh.upload(res.gpu, res.context);
@@ -1630,15 +1630,15 @@ mod tests {
     }
 
     static TEST_CLIP_DEPTH_PROGRAM: Program = Program {
-        name: "TestClipDepthProgram",
-        buffers: &[],
+        name: std::borrow::Cow::Borrowed("TestClipDepthProgram"),
+        buffers: std::borrow::Cow::Borrowed(&[]),
         paint_params: None,
         projection: Projection::PerDraw,
         clip_layer_depth: true,
-        attributes: &[POS],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[],
+        attributes: std::borrow::Cow::Borrowed(&[POS]),
+        instance_attributes: std::borrow::Cow::Borrowed(&[]),
+        textures: std::borrow::Cow::Borrowed(&[]),
+        properties: std::borrow::Cow::Borrowed(&[]),
         defines: &[],
         sources: Sources::NONE,
     };

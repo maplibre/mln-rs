@@ -1,6 +1,8 @@
 //! The WGSL of the terrain's programs, and the snippets of the ground that
 //! other programs include.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 pub(crate) use crate::terrain_wgsl_ground_height as ground_height;
@@ -56,7 +58,7 @@ macro_rules! terrain_wgsl_surface {
     };
     ($defs:expr, $shade:expr) => {
         mln_gfx::shaders::source::WgslSource {
-            vertex: Some(concat!(
+            vertex: Some(::std::borrow::Cow::Borrowed(concat!(
                 $crate::shadow_wgsl_project!(),
                 r"
 struct VertexOutput {
@@ -104,8 +106,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "
-            )),
-            fragment: Some(concat!(
+            ))),
+            fragment: Some(::std::borrow::Cow::Borrowed(concat!(
                 $defs,
                 $crate::shadow_wgsl_sample!(),
                 r"
@@ -134,8 +136,8 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(shaded, in.position.w);
 }
 "
-            )),
-            prelude: Some($crate::shaders::terrain::wgsl::TERRAIN_PRELUDE),
+            ))),
+            prelude: Some(::std::borrow::Cow::Borrowed($crate::shaders::terrain::wgsl::TERRAIN_PRELUDE)),
         }
     };
 }
@@ -150,7 +152,7 @@ pub(crate) const TERRAIN: WgslSource = terrain_wgsl_surface!();
 /// `TERRAIN` does, writing each pixel's eye distance, an `f32`'s bits,
 /// least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_DEPTH: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -171,8 +173,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@location(0) distance: f32) -> @location(0) vec4<f32> {
@@ -181,8 +183,8 @@ fn main(@location(0) distance: f32) -> @location(0) vec4<f32> {
     return vec4<f32>(bytes) / 255.0;
 }
 ",
-    ),
-    prelude: Some(TERRAIN_PRELUDE),
+    )),
+    prelude: Some(Cow::Borrowed(TERRAIN_PRELUDE)),
 };
 
 /// The surface's and the probe's prelude: the height rule, which the

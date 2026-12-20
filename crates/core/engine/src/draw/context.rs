@@ -19,7 +19,7 @@ use mln_gfx::gpu::{
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_gfx::shaders::bindings::BlockBinding;
-use mln_gfx::shaders::program::{Program, PropertySet};
+use mln_gfx::shaders::program::{ProgramRef, PropertySet};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
 use mln_style::hash::{HashMap, HashSet};
@@ -494,13 +494,15 @@ impl Context {
     /// The key of the variant of `program` that reads its properties of
     /// `uniforms` from their uniforms, for `projection`.
     #[expect(clippy::unused_self, reason = "a call on the context, as its other shader calls")]
+    #[expect(clippy::needless_pass_by_value, reason = "matches Resources::shader_key value ergonomics")]
     pub(crate) fn shader_key(
         &self,
-        program: &'static Program,
+        program: impl Into<ProgramRef>,
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {
-        let uniforms = PropertySet::of(program, |property| uniforms.contains(property.name));
+        let program = program.into();
+        let uniforms = PropertySet::of(&program, |property| uniforms.contains(&property.name));
         ShaderKey::variant(program, projection, uniforms)
     }
 
@@ -543,7 +545,7 @@ impl Context {
         if gpu.prepares_shaders() && !was_prepared {
             tracing::debug!(
                 target: log_target::RENDER,
-                program = key.program().name,
+                program = %key.program().name,
                 defines = ?key.define_values(),
                 "A draw compiles a shader that no layer prepared"
             );

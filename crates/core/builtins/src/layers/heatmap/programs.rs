@@ -1,7 +1,9 @@
 //! The heatmaps' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::POS;
-use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
+use mln_engine::draw::ground::GROUND_HEIGHT;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2};
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -24,46 +26,48 @@ const HEATMAP_ATTRIBUTES: &[Attribute] =
 const HEATMAP_PROPERTIES: &[Property] = &[Property::new("weight"), Property::new("radius")];
 
 pub static HEATMAP: Program = Program {
-    name: "HeatmapShader",
-    buffers: HEATMAP_BUFFERS,
+    name: Cow::Borrowed("HeatmapShader"),
+    buffers: Cow::Borrowed(HEATMAP_BUFFERS),
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: HEATMAP_ATTRIBUTES,
-    instance_attributes: &[],
-    textures: &[],
-    properties: HEATMAP_PROPERTIES,
+    attributes: Cow::Borrowed(HEATMAP_ATTRIBUTES),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[]),
+    properties: Cow::Borrowed(HEATMAP_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::HEATMAP)
         .msl(&msl::HEATMAP)
         .hlsl(&hlsl::HEATMAP)
         .glsl(&glsl::HEATMAP)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShader.br"))
-        .glsl_es(&glsl::HEATMAP_ES),
+        .glsl_es(&glsl::HEATMAP_ES)
+        .build(),
 };
 
 /// Draws each heatmap kernel as an instanced 3 by 3 grid whose per-vertex
 /// `extrude` coordinates curve over the globe, reading each point's position
 /// and paint attributes per instance from the bucket's quad buffers.
 pub static HEATMAP_GRID: Program = Program {
-    name: "HeatmapGridShader",
-    buffers: HEATMAP_BUFFERS,
+    name: Cow::Borrowed("HeatmapGridShader"),
+    buffers: Cow::Borrowed(HEATMAP_BUFFERS),
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: &[EXTRUDE],
-    instance_attributes: HEATMAP_ATTRIBUTES,
-    textures: &[],
-    properties: HEATMAP_PROPERTIES,
+    attributes: Cow::Borrowed(&[EXTRUDE]),
+    instance_attributes: Cow::Borrowed(HEATMAP_ATTRIBUTES),
+    textures: Cow::Borrowed(&[]),
+    properties: Cow::Borrowed(HEATMAP_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::HEATMAP_GRID)
         .msl(&msl::HEATMAP_GRID)
         .hlsl(&hlsl::HEATMAP_GRID)
         .glsl(&glsl::HEATMAP_GRID)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapGridShader.br"))
-        .glsl_es(&glsl::HEATMAP_GRID_ES),
+        .glsl_es(&glsl::HEATMAP_GRID_ES)
+        .build(),
 };
 
 const SHAPES_DEFINE: &str = "HEATMAP_SHAPES";
@@ -82,28 +86,29 @@ pub(crate) const SHAPES: Define = HEATMAP_TEXTURE.define(SHAPES_DEFINE);
 /// weights can only lower the result, which the ramp clamps to zero.
 /// Shapes can have signed contributions in the other channels.
 pub static HEATMAP_TEXTURE: Program = Program {
-    name: "HeatmapTextureShader",
-    buffers: &[ProgramBuffer::uniform::<HeatmapTexturePropsUBO>("ubo", 0, Stages::Both)],
+    name: Cow::Borrowed("HeatmapTextureShader"),
+    buffers: Cow::Borrowed(&[ProgramBuffer::uniform::<HeatmapTexturePropsUBO>("ubo", 0, Stages::Both)]),
     paint_params: Some(Stages::Both),
     projection: Projection::None,
     clip_layer_depth: false,
-    attributes: &[POS],
-    instance_attributes: &[],
-    textures: &[
+    attributes: Cow::Borrowed(&[POS]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[
         IMAGE,
         ProgramTexture::new("color_ramp", Stages::Fragment),
-        ProgramTexture { stages: Stages::Fragment, ..GROUND_DEPTH },
-    ],
-    properties: &[],
+        ProgramTexture::texels_in("ground_depth", Stages::Fragment, Variants::Standing),
+    ]),
+    properties: Cow::Borrowed(&[]),
     defines: &[SHAPES_DEFINE],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::HEATMAP_TEXTURE)
         .msl(&msl::HEATMAP_TEXTURE)
         .hlsl(&hlsl::HEATMAP_TEXTURE)
         .glsl(&glsl::HEATMAP_TEXTURE)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapTextureShader.br"))
         .glsl_es(&glsl::HEATMAP_TEXTURE_ES)
-        .defines(&[SHAPES_DEFINE]),
+        .defines(&[SHAPES_DEFINE])
+        .build(),
 };
 
 const POLYGON_DEFINE: &str = "HEATMAP_POLYGON";
@@ -116,25 +121,30 @@ pub(crate) const POLYGON: Define = HEATMAP_SHAPE.define(POLYGON_DEFINE);
 /// Draws the instanced shape templates: line segments by default, and
 /// polygons' fills and boundaries with the `HEATMAP_POLYGON` define.
 pub static HEATMAP_SHAPE: Program = Program {
-    name: "HeatmapShapeShader",
-    attributes: &[Attribute::new("corner", Short2)],
-    instance_attributes: &[
+    name: Cow::Borrowed("HeatmapShapeShader"),
+    buffers: Cow::Borrowed(HEATMAP_BUFFERS),
+    paint_params: None,
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: Cow::Borrowed(&[Attribute::new("corner", Short2)]),
+    instance_attributes: Cow::Borrowed(&[
         Attribute::new("start_pos", Short2),
         Attribute::new("end_pos", Short2),
         Attribute::new("third_pos", Short2),
-        Attribute::new("neighbor_pos", Short2).only_in(Variants::Standing),
+        Attribute::new_in("neighbor_pos", Short2, Variants::Standing),
         Attribute::new("weight", Float2),
         Attribute::new("radius", Float2),
-        Attribute::new("ground_height", Float4).only_in(Variants::Standing),
-    ],
-    textures: &[ProgramTexture::new("integral", Stages::Fragment).only_in(Variants::Defined(POLYGON_DEFINE))],
+        Attribute::new_in("ground_height", Float4, Variants::Standing),
+    ]),
+    textures: Cow::Borrowed(&[ProgramTexture::new_in("integral", Stages::Fragment, Variants::defined(POLYGON_DEFINE))]),
+    properties: Cow::Borrowed(HEATMAP_PROPERTIES),
     defines: &[POLYGON_DEFINE],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::HEATMAP_SHAPE)
         .msl(&msl::HEATMAP_SHAPE)
         .hlsl(&hlsl::HEATMAP_SHAPE)
         .glsl(&glsl::HEATMAP_SHAPE)
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeShader.br"))
-        .glsl_es(&glsl::HEATMAP_SHAPE_ES),
-    ..HEATMAP
+        .glsl_es(&glsl::HEATMAP_SHAPE_ES)
+        .build(),
 };

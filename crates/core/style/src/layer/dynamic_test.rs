@@ -119,7 +119,7 @@ fn validation_rejects_invalid_descriptors() {
         (
             "attribute on non-data-driven property",
             base_desc(vec![DynamicPropertyDesc {
-                attribute: Some("a_r"),
+                attribute: Some(Cow::Borrowed("a_r")),
                 ..prop("radius", PropertyScope::Paint, DynamicDefault::Float(1.0))
             }]),
             DynamicLayerError::InvalidAttribute {
@@ -131,7 +131,7 @@ fn validation_rejects_invalid_descriptors() {
             "attribute on unsupported type",
             base_desc(vec![DynamicPropertyDesc {
                 data_driven: true,
-                attribute: Some("a_label"),
+                attribute: Some(Cow::Borrowed("a_label")),
                 ..prop("label", PropertyScope::Paint, DynamicDefault::String(Cow::Borrowed("x")))
             }]),
             DynamicLayerError::InvalidAttribute {
@@ -143,7 +143,7 @@ fn validation_rejects_invalid_descriptors() {
             "empty attribute name",
             base_desc(vec![DynamicPropertyDesc {
                 data_driven: true,
-                attribute: Some(""),
+                attribute: Some(Cow::Borrowed("")),
                 ..prop("radius", PropertyScope::Paint, DynamicDefault::Float(1.0))
             }]),
             DynamicLayerError::InvalidAttribute {
@@ -156,12 +156,12 @@ fn validation_rejects_invalid_descriptors() {
             base_desc(vec![
                 DynamicPropertyDesc {
                     data_driven: true,
-                    attribute: Some("a_val"),
+                    attribute: Some(Cow::Borrowed("a_val")),
                     ..prop("radius", PropertyScope::Paint, DynamicDefault::Float(1.0))
                 },
                 DynamicPropertyDesc {
                     data_driven: true,
-                    attribute: Some("a_val"),
+                    attribute: Some(Cow::Borrowed("a_val")),
                     ..prop("width", PropertyScope::Paint, DynamicDefault::Float(2.0))
                 },
             ]),
@@ -206,7 +206,7 @@ fn validation_rejects_invalid_descriptors() {
         (
             "resource with an attribute",
             base_desc(vec![DynamicPropertyDesc {
-                attribute: Some("a_model"),
+                attribute: Some(Cow::Borrowed("a_model")),
                 ..resource(PropertyScope::Layout, DynamicDefault::String(Cow::Borrowed("")))
             }]),
             invalid_resource("resource properties take no attribute and don't lay out paint"),
@@ -233,13 +233,13 @@ fn all_types_layer_type() -> DynamicStyleLayerType {
         properties: vec![
             DynamicPropertyDesc {
                 data_driven: true,
-                attribute: Some("a_radius"),
+                attribute: Some(Cow::Borrowed("a_radius")),
                 ..prop("p-float", PropertyScope::Paint, DynamicDefault::Float(4.0))
             },
             prop("p-bool", PropertyScope::Paint, DynamicDefault::Bool(false)),
             DynamicPropertyDesc {
                 data_driven: true,
-                attribute: Some("a_color"),
+                attribute: Some(Cow::Borrowed("a_color")),
                 ..prop("p-color", PropertyScope::Paint, DynamicDefault::Color(Color::red()))
             },
             prop("p-vec2", PropertyScope::Paint, DynamicDefault::Vec2([1.0, 2.0])),
@@ -626,7 +626,7 @@ fn map_layer_type() -> DynamicStyleLayerType {
                 scope: PropertyScope::Paint,
                 data_driven: true,
                 default: DynamicDefault::Map(Box::new(DynamicDefault::Color(Color::NONE))),
-                attribute: Some("part_color"),
+                attribute: Some(Cow::Borrowed("part_color")),
                 paint_lays_out: false,
                 resource: None,
                 transitions: true,
@@ -636,7 +636,7 @@ fn map_layer_type() -> DynamicStyleLayerType {
                 scope: PropertyScope::Paint,
                 data_driven: true,
                 default: DynamicDefault::Map(Box::new(DynamicDefault::Float(1.0))),
-                attribute: Some("part_opacity"),
+                attribute: Some(Cow::Borrowed("part_opacity")),
                 paint_lays_out: false,
                 resource: None,
                 transitions: true,

@@ -133,7 +133,7 @@ impl AtlasBinding {
 
     /// Whether `program` samples the icon texture.
     fn samples_icon(&self, program: &Program) -> bool {
-        let textures = program.textures;
+        let textures = &program.textures;
         self.icon_slot.is_some_and(|slot| textures.get(slot.index()).is_some_and(|texture| !texture.is_unused()))
     }
 }

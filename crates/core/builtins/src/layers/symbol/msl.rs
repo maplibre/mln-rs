@@ -1,5 +1,7 @@
 //! The MSL of the symbols' programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
@@ -370,9 +372,9 @@ macro_rules! text_and_icon_branch {
 }
 
 pub(crate) const SYMBOL_ICON: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         symbol_vertex! {
             stage: symbol_icon_stage!(),
             params: "thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS",
@@ -395,14 +397,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(shaded, in.anchor_inv_w, paintParams));
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const SYMBOL_SDF: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         symbol_vertex! {
             stage: symbol_sdf_stage!(),
             params: "thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS",
@@ -413,14 +415,14 @@ pub(crate) const SYMBOL_SDF: MslSource = MslSource {
             result: symbol_sdf_result!(),
         },
         symbol_sdf_fragment!(""),
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         symbol_vertex! {
             stage: symbol_sdf_stage!("    bool is_icon [[flat]];\n"),
             params: "thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS",
@@ -431,6 +433,6 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
             result: symbol_sdf_result!("        .is_icon      = is_icon,\n"),
         },
         symbol_sdf_fragment!(text_and_icon_branch!()),
-    ),
+    )),
     fast_math: true,
 };

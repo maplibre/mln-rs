@@ -1,6 +1,8 @@
 //! WGSL snippets and shaders for shadow projection, sampling, and ground shadow
 //! rendering.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 use mln_plugin::shadow_sample_wgsl_body;
 
@@ -70,7 +72,7 @@ macro_rules! shadow_wgsl_sample {
 
 /// Engine ground-shadow pass over flat Mercator and globe surfaces.
 pub(crate) const GROUND_SHADOW: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         crate::shadow_wgsl_project_body!(),
         r"
 struct VertexOutput {
@@ -99,8 +101,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "
-    )),
-    fragment: Some(concat!(
+    ))),
+    fragment: Some(Cow::Borrowed(concat!(
         shadow_sample_wgsl_body!(),
         r"
 struct FragmentInput {
@@ -114,6 +116,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return vec4<f32>(factor, factor, factor, 1.0);
 }
 "
-    )),
+    ))),
     prelude: None,
 };

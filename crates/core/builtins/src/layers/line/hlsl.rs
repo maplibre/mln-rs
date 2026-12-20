@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 const PROJECT_LINE: &str = r"
@@ -58,7 +60,8 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
 ";
 
 pub(crate) const LINE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -80,9 +83,11 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(PROJECT_LINE),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifdef LINE_GRADIENT
@@ -122,8 +127,10 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -162,11 +169,13 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(color * (alpha * opacity), input.position);
 }
-"],
+",
+    )]),
 };
 
 pub(crate) const LINE_PATTERN: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -193,9 +202,11 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(PROJECT_LINE),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifndef HAS_UNIFORM_u_blur
@@ -244,8 +255,10 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -336,11 +349,13 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(color * (alpha * opacity), input.position);
 }
-"],
+",
+    )]),
 };
 
 pub(crate) const LINE_SDF: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -370,9 +385,11 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(PROJECT_LINE),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifdef LINE_GRADIENT
@@ -441,8 +458,10 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -504,5 +523,6 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(color * (alpha * opacity), input.position);
 }
-"],
+",
+    )]),
 };

@@ -157,21 +157,17 @@ pub(crate) fn screen_matrix(translation: [f32; 2]) -> DMat4 {
 ///
 /// [`SymbolLayoutVertex`]: crate::layers::symbol::bucket::SymbolLayoutVertex
 const LAYOUT: &[VertexAttribute] = &[
-    VertexAttribute { name: "pos_offset", format: AttributeDataType::Short4, offset: 0 },
-    VertexAttribute { name: "data", format: AttributeDataType::UShort4, offset: 8 },
-    VertexAttribute { name: "pixeloffset", format: AttributeDataType::Short4, offset: 16 },
-    VertexAttribute { name: "tex_origin", format: AttributeDataType::UShort2, offset: 24 },
+    VertexAttribute::new("pos_offset", AttributeDataType::Short4, 0),
+    VertexAttribute::new("data", AttributeDataType::UShort4, 8),
+    VertexAttribute::new("pixeloffset", AttributeDataType::Short4, 16),
+    VertexAttribute::new("tex_origin", AttributeDataType::UShort2, 24),
 ];
 /// The symbols' heights: the layout vertices' `symbol-height-offset`s, or
 /// those placement gave them over the ground, an `f32` a vertex.
-const HEIGHT_OFFSET: &[VertexAttribute] =
-    &[VertexAttribute { name: "height_offset", format: AttributeDataType::Float, offset: 28 }];
-const ELEVATION: &[VertexAttribute] =
-    &[VertexAttribute { name: "height_offset", format: AttributeDataType::Float, offset: 0 }];
-const PROJECTED_POS: &[VertexAttribute] =
-    &[VertexAttribute { name: "projected_pos", format: AttributeDataType::Float4, offset: 0 }];
-const FADE_OPACITY: &[VertexAttribute] =
-    &[VertexAttribute { name: "fade_opacity", format: AttributeDataType::Float, offset: 0 }];
+const HEIGHT_OFFSET: &[VertexAttribute] = &[VertexAttribute::new("height_offset", AttributeDataType::Float, 28)];
+const ELEVATION: &[VertexAttribute] = &[VertexAttribute::new("height_offset", AttributeDataType::Float, 0)];
+const PROJECTED_POS: &[VertexAttribute] = &[VertexAttribute::new("projected_pos", AttributeDataType::Float4, 0)];
+const FADE_OPACITY: &[VertexAttribute] = &[VertexAttribute::new("fade_opacity", AttributeDataType::Float, 0)];
 
 /// The size of a layout vertex.
 const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVertex>() as u32;
@@ -818,7 +814,7 @@ impl Layer for RenderSymbolLayer {
             cx.add(key);
         }
         if let Some(uniforms) = icon_uniforms {
-            let key = cx.res.shader_key(&programs::SYMBOL_ICON, uniforms, projection);
+            let key = cx.res.shader_key(&programs::SYMBOL_ICON, uniforms.clone(), projection);
             cx.add(key);
             if sdf_icon {
                 let key = cx.res.shader_key(&programs::SYMBOL_SDF, uniforms, projection);
@@ -1108,7 +1104,7 @@ impl Layer for RenderSymbolLayer {
                     segment: group.segment,
                 };
                 let res = &mut cx.res;
-                let shader = res.shader_key(program, shared.uniforms, symbol_projection_variant);
+                let shader = res.shader_key(program, shared.uniforms.clone(), symbol_projection_variant);
                 let textures = draw_atlases.textures(&shader);
                 let indexes = shared.indexes(res, indexes_slice, group.map_aligned);
                 let mesh = res.mesh(MeshDesc {

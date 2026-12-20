@@ -1,5 +1,7 @@
 //! The MSL of the programs that only the conformance cases draw with.
 
+use std::borrow::Cow;
+
 use mln_engine::shaders::terrain::msl::ground_height;
 use mln_gfx::shaders::source::MslSource;
 
@@ -7,9 +9,10 @@ use mln_gfx::shaders::source::MslSource;
 /// each vertex colored by the texel of `image` it names, which the vertex
 /// function reads.
 pub(crate) const VERTEX_TEXEL: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -27,6 +30,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(in.color);
 }
 ",
+    ),
     fast_math: true,
 };
 
@@ -35,9 +39,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 /// height at a place of a tile, and whose fragments write that height's bits,
 /// least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_PROBE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         ground_height!(),
         r"
 
@@ -59,7 +63,7 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
     return float4(bytes) / 255.0;
 }
 "
-    ),
+    )),
     // Fast math would let the compiler fuse or reorder the f32 operations of
     // the terrain's height rule, which the CPU does one at a time, in order
     // (`mln_engine::tile::dem`).
@@ -69,9 +73,10 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
 /// For the backend conformance cases: samples `shadow` with a hardware
 /// comparison sampler at reference depth 0.5.
 pub(crate) const DEPTH_COMPARE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -90,5 +95,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(lit, lit, lit, 1.0);
 }
 ",
+    ),
     fast_math: true,
 };

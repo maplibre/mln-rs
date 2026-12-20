@@ -1,11 +1,13 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the terrain's
 //! programs, and the snippets of the ground that other programs include.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 /// The DEM, which GL ES samples at `highp`.
-pub const TERRAIN_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["ground_dem"], ..GlslEsDeclarations::DEFAULT };
+pub static TERRAIN_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("ground_dem")]);
 
 /// The height rule of `crate::tile::dem`, over the DEM tile a draw reads: its
 /// RGBA8 texels behind a two-texel border, decoded by the terrain's uniform
@@ -85,7 +87,7 @@ macro_rules! terrain_glsl_surface {
     };
     ($defs:expr, $shade:expr) => {
         mln_gfx::shaders::source::GlslSource {
-            vertex: concat!(
+            vertex: ::std::borrow::Cow::Borrowed(concat!(
                 $crate::terrain_glsl_terrain_props!(),
                 $crate::shadow_glsl_project!(),
                 r"
@@ -129,8 +131,8 @@ void main() {
 #endif
 }
 "
-            ),
-            fragment: concat!(
+            )),
+            fragment: ::std::borrow::Cow::Borrowed(concat!(
                 $crate::shadow_glsl_sample!(),
                 r"
 
@@ -158,7 +160,7 @@ void main() {
     fragColor = mln_fog(shaded, gl_FragCoord.w);
 }
 "
-            ),
+            )),
         }
     };
 }
@@ -169,13 +171,13 @@ void main() {
 /// GL stores the drape's rows bottom first, so GL samples it at `1 - v`.
 pub(crate) const TERRAIN: GlslSource = terrain_glsl_surface!();
 
-pub(crate) const TERRAIN_ES: GlslEsSource = TERRAIN.es(&TERRAIN_DECLARATIONS);
+pub(crate) static TERRAIN_ES: GlslEsSource = TERRAIN.es(&TERRAIN_DECLARATIONS);
 
 /// The ground's depth: the surface's grid, raised and projected as
 /// `TERRAIN` does, writing each pixel's eye distance, an `f32`'s bits,
 /// least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_DEPTH: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         terrain_props!(),
         r"
 
@@ -190,8 +192,9 @@ void main() {
     v_distance = gl_Position.w;
 }
 "
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in highp float v_distance;
 
@@ -201,6 +204,7 @@ void main() {
     fragColor = vec4(bytes) / 255.0;
 }
 ",
+    ),
 };
 
-pub(crate) const TERRAIN_DEPTH_ES: GlslEsSource = TERRAIN_DEPTH.es(&TERRAIN_DECLARATIONS);
+pub(crate) static TERRAIN_DEPTH_ES: GlslEsSource = TERRAIN_DEPTH.es(&TERRAIN_DECLARATIONS);

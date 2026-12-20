@@ -78,39 +78,39 @@ uniform_block! {
 }
 
 const TEST_WGSL: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(std::borrow::Cow::Borrowed(
         r"
 @vertex
 fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return projectTileFor3D(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), 0.0, projectionVector[globalIndex.value]);
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(std::borrow::Cow::Borrowed(
         r"
 @fragment
 fn main() -> @location(0) vec4<f32> {
     return props.color;
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 /// The tests' layers' program, of WebGPU alone: a mesh of tile positions in
 /// one color.
 static TEST: Program = Program {
-    name: "TestShader",
-    buffers: &[ProgramBuffer::uniform::<TestPropsUBO>("props", 0, Stages::Fragment)],
+    name: std::borrow::Cow::Borrowed("TestShader"),
+    buffers: std::borrow::Cow::Borrowed(&[ProgramBuffer::uniform::<TestPropsUBO>("props", 0, Stages::Fragment)]),
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: &[POS],
-    instance_attributes: &[],
-    textures: &[],
-    properties: &[],
+    attributes: std::borrow::Cow::Borrowed(&[POS]),
+    instance_attributes: std::borrow::Cow::Borrowed(&[]),
+    textures: std::borrow::Cow::Borrowed(&[]),
+    properties: std::borrow::Cow::Borrowed(&[]),
     defines: &[],
-    sources: Sources::NONE.wgsl(&TEST_WGSL),
+    sources: Sources::builder().wgsl(&TEST_WGSL).build(),
 };
 
 /// Pushes a draw of `mesh` for each of `tiles` whose value is a mesh, and

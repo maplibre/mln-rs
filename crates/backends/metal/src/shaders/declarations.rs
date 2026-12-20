@@ -47,9 +47,9 @@ pub(crate) fn blocks(program: &Program) -> Result<String, GpuError> {
     let blocks = buffers.filter_map(|buffer| Some((buffer.block()?, buffer.stride())));
     for (block, stride) in engine.into_iter().chain(blocks) {
         let size = stride.unwrap_or(block.size);
-        if let Some(&(_, earlier)) = written.iter().find(|(name, _)| *name == block.name) {
+        if let Some(&(_, earlier)) = written.iter().find(|(name, _)| *name == block.name.as_ref()) {
             if earlier != size {
-                let name = program.name;
+                let name = &program.name;
                 return Err(GpuError::Invalid(format!(
                     "{name} reads {} with strides {earlier} and {size}",
                     block.name
@@ -57,7 +57,7 @@ pub(crate) fn blocks(program: &Program) -> Result<String, GpuError> {
             }
             continue;
         }
-        written.push((block.name, size));
+        written.push((&block.name, size));
         declare_struct(&mut out, block, size);
     }
     Ok(out)
@@ -66,10 +66,10 @@ pub(crate) fn blocks(program: &Program) -> Result<String, GpuError> {
 /// Writes the struct of `block`, padded to `size` bytes with `float4`s: a
 /// block's size is a multiple of 16.
 fn declare_struct(out: &mut String, block: &Block, size: usize) {
-    let name = block.name;
+    let name = &block.name;
     let _ = writeln!(out, "struct alignas(16) {name} {{");
-    for member in block.members {
-        let name = member.name;
+    for member in block.members.iter() {
+        let name = &member.name;
         let _ = match member.ty {
             MemberType::Float => writeln!(out, "    float {name};"),
             MemberType::Int => writeln!(out, "    int {name};"),
@@ -118,8 +118,8 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
             let _ = writeln!(out, ", device const uint32_t& uboIndex [[buffer({GLOBAL_INDEX_ID})]]");
             index = false;
         }
-        let (name, id) = (buffer.name, buffer.id);
-        let line = match buffer.kind {
+        let (name, id) = (&buffer.name, buffer.id);
+        let line = match &buffer.kind {
             BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                 format!(", device const {}& {name} [[buffer({id})]]\n", block.name)
             }
@@ -132,7 +132,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
                 format!(", device const {word}* {name} [[buffer({id})]]\n")
             }
         };
-        write_conditional(&mut out, program.variant_condition(buffer.variants).as_deref(), |out| {
+        write_conditional(&mut out, program.variant_condition(&buffer.variants).as_deref(), |out| {
             out.push_str(&line);
         });
     }
@@ -140,7 +140,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
         if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }
-        write_conditional(&mut out, program.variant_condition(texture.variants).as_deref(), |out| {
+        write_conditional(&mut out, program.variant_condition(&texture.variants).as_deref(), |out| {
             out.push_str(&texture_parameters(texture, slot));
         });
     }
@@ -150,7 +150,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
 /// The parameters of `texture`, at `slot`: the texture, and its sampler
 /// where a stage samples it.
 fn texture_parameters(texture: &ProgramTexture, slot: usize) -> String {
-    let name = texture.name;
+    let name = &texture.name;
     if texture.is_depth_compare() {
         format!(
             ", depth2d<float, access::sample> {name} [[texture({slot})]]\n, sampler {name}_sampler [[sampler({slot})]]\n"

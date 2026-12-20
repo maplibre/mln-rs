@@ -8,7 +8,7 @@ use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::validation::ShaderBinding;
 use mln_gfx::gpu::{FixedState, GpuError, ShaderKey, VertexBufferLayout, VertexStep};
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::ProgramRef;
 use mln_gfx::shaders::source::WgslSource;
 use mln_gfx::types::{
     ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType, StencilOpType,
@@ -204,7 +204,7 @@ pub(crate) struct ShaderProgram {
     /// [`index_group`](Self::index_group)).
     index_group: Option<u32>,
     pipeline_layout: wgpu::PipelineLayout,
-    program: &'static Program,
+    program: ProgramRef,
 }
 
 impl ShaderProgram {
@@ -219,10 +219,10 @@ impl ShaderProgram {
         index_layout: &wgpu::BindGroupLayout,
         vertex_source: &str,
         fragment_source: &str,
-        program: &'static Program,
+        program: ProgramRef,
         declaration: Declaration,
     ) -> Result<Self, GpuError> {
-        let name = program.name;
+        let name = program.name.as_ref();
         let create_module = |stage: &str, source: &str| -> Result<wgpu::ShaderModule, GpuError> {
             if source.trim_ascii().is_empty() {
                 return Err(GpuError::Invalid(format!("shader {name} has no {stage} stage")));
@@ -312,7 +312,7 @@ impl ShaderProgram {
     }
 
     pub(crate) fn name(&self) -> &str {
-        self.program.name
+        &self.program.name
     }
 
     /// The shader location of the program's attribute at `location`, if it
@@ -417,7 +417,7 @@ impl ShaderProgram {
         let device = &self.device;
         validated(device, || {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(self.program.name),
+                label: Some(&self.program.name),
                 layout: Some(&self.pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.vertex_shader_module,
@@ -449,10 +449,17 @@ pub(crate) fn compile(
     device: &wgpu::Device,
     index_layout: &wgpu::BindGroupLayout,
     key: &ShaderKey,
-    source: &'static WgslSource,
+    source: &WgslSource,
 ) -> Result<ShaderProgram, GpuError> {
     let shader = mln_gfx::webgpu::specialize(key, source, false)?;
-    ShaderProgram::new(device, index_layout, &shader.vertex, &shader.fragment, key.program(), shader.declaration)
+    ShaderProgram::new(
+        device,
+        index_layout,
+        &shader.vertex,
+        &shader.fragment,
+        key.program().clone(),
+        shader.declaration,
+    )
 }
 
 fn layout_entry(entry: &LayoutEntry) -> wgpu::BindGroupLayoutEntry {

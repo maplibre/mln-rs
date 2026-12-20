@@ -46,7 +46,7 @@ fn main() -> Result<(), String> {
                 let mut packs = Vec::new();
                 loop {
                     let Some((program, path)) = programs.lock().next() else { break };
-                    let name = program.name;
+                    let name = &program.name;
                     let keys = vulkan::variants(program, projection_variants(program))?;
                     let bytes = compiler::pack(program, &keys).map_err(|e| format!("{name}: {e}"))?;
                     packs.push((path, bytes));
@@ -92,9 +92,9 @@ impl mln_plugin::backend::HostBackend for PluginHost<'_> {
             fs::write(dest, pack).map_err(|e| mln_plugin::Error::native(e.to_string()))?;
         } else {
             let program = compiler::plugin_program(desc, src.vertex, src.fragment)?;
-            let stamp = vulkan::fingerprint(program).map_err(mln_plugin::Error::native)?;
+            let stamp = vulkan::fingerprint(&program).map_err(mln_plugin::Error::native)?;
             let pack = desc.spirv.ok_or_else(|| mln_plugin::Error::invalid_argument("missing Vulkan pack"))?;
-            mln_gfx::shaders::spirv::payload(program, pack).map_err(mln_plugin::Error::invalid_argument)?;
+            mln_gfx::shaders::spirv::payload(&program, pack).map_err(mln_plugin::Error::invalid_argument)?;
             if pack.get(4..36) != Some(stamp.as_slice()) {
                 return Err(mln_plugin::Error::invalid_argument(format!(
                     "{} needs mise run generate:spirv",

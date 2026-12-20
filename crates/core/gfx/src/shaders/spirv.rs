@@ -47,7 +47,7 @@ pub fn checksum(program: &Program, compressed: &[u8]) -> [u8; 32] {
         hash.update(number(s.len()));
         hash.update(s.as_bytes());
     };
-    let guard = |hash: &mut Sha256, variants| match variants {
+    let guard = |hash: &mut Sha256, variants: &Variants| match variants {
         Variants::All => hash.update([0]),
         Variants::Standing => hash.update([1]),
         Variants::PerVertex => hash.update([2]),
@@ -61,14 +61,14 @@ pub fn checksum(program: &Program, compressed: &[u8]) -> [u8; 32] {
     for buffer in program.all_buffers() {
         hash.update([1, buffer.stages as u8]);
         hash.update(number(buffer.id.index()));
-        text(&mut hash, buffer.name);
-        guard(&mut hash, buffer.variants);
-        let (kind, block, stride) = match buffer.kind {
+        text(&mut hash, &buffer.name);
+        guard(&mut hash, &buffer.variants);
+        let (kind, block, stride) = match &buffer.kind {
             BufferKind::Uniform(b) => (0, b, 0),
             BufferKind::DrawUniform(b) => (1, b, 0),
-            BufferKind::Storage { block, stride } => (2, block, stride),
+            BufferKind::Storage { block, stride } => (2, block, *stride),
             BufferKind::Vertices(word) => {
-                hash.update([3, word as u8]);
+                hash.update([3, *word as u8]);
                 continue;
             }
         };
@@ -76,8 +76,8 @@ pub fn checksum(program: &Program, compressed: &[u8]) -> [u8; 32] {
         hash.update(number(stride));
         hash.update(number(block.size));
         hash.update(number(block.members.len()));
-        for member in block.members {
-            text(&mut hash, member.name);
+        for member in block.members.iter() {
+            text(&mut hash, &member.name);
             hash.update(number(member.offset));
             match member.ty {
                 MemberType::Float => hash.update([0]),
@@ -101,18 +101,18 @@ pub fn checksum(program: &Program, compressed: &[u8]) -> [u8; 32] {
     for (location, _, attr) in program.locations() {
         hash.update(number(location));
         hash.update([attr.format as u8]);
-        text(&mut hash, attr.name);
-        guard(&mut hash, attr.variants);
+        text(&mut hash, &attr.name);
+        guard(&mut hash, &attr.variants);
     }
     hash.update(number(program.textures.len()));
-    for texture in program.textures {
-        text(&mut hash, texture.name);
+    for texture in program.textures.iter() {
+        text(&mut hash, &texture.name);
         hash.update([texture.read as u8, texture.stages as u8]);
-        guard(&mut hash, texture.variants);
+        guard(&mut hash, &texture.variants);
     }
     hash.update(number(program.properties.len()));
-    for property in program.properties {
-        text(&mut hash, property.name);
+    for property in program.properties.iter() {
+        text(&mut hash, &property.name);
     }
     hash.update(compressed);
     hash.finalize().into()

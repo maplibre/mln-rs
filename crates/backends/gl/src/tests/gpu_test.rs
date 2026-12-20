@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use glow::HasContext as _;
 use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::layers::background::programs::BACKGROUND;
@@ -441,17 +443,17 @@ fn reads_mesa_versions_from_gl_version_strings() {
 /// A program of `source` that reads no buffers, textures or attributes.
 const fn program(name: &'static str, source: &'static GlslEsSource) -> Program {
     Program {
-        name,
-        buffers: &[],
+        name: Cow::Borrowed(name),
+        buffers: Cow::Borrowed(&[]),
         paint_params: None,
         projection: Projection::None,
         clip_layer_depth: false,
-        attributes: &[],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[],
+        attributes: Cow::Borrowed(&[]),
+        instance_attributes: Cow::Borrowed(&[]),
+        textures: Cow::Borrowed(&[]),
+        properties: Cow::Borrowed(&[]),
         defines: &[],
-        sources: Sources::NONE.glsl_es(source),
+        sources: Sources::builder().glsl_es(source).build(),
     }
 }
 
@@ -465,13 +467,15 @@ void main() {
 static UNCOMPILED: Program = program(
     "UncompiledShader",
     &GlslEsSource {
-        vertex: VERTEX,
-        fragment: "
+        vertex: Cow::Borrowed(VERTEX),
+        fragment: Cow::Borrowed(
+            "
 void main() {
     fragColor = undeclared;
 }
 ",
-        declarations: &GlslEsDeclarations::DEFAULT,
+        ),
+        declarations: Cow::Borrowed(&GlslEsDeclarations::DEFAULT),
     },
 );
 
@@ -480,7 +484,8 @@ void main() {
 static UNLINKED: Program = program(
     "UnlinkedShader",
     &GlslEsSource {
-        vertex: "
+        vertex: Cow::Borrowed(
+            "
 out vec2 v_mismatched;
 
 void main() {
@@ -488,14 +493,17 @@ void main() {
     gl_Position = vec4(0.0);
 }
 ",
-        fragment: "
+        ),
+        fragment: Cow::Borrowed(
+            "
 in vec3 v_mismatched;
 
 void main() {
     fragColor = vec4(v_mismatched, 1.0);
 }
 ",
-        declarations: &GlslEsDeclarations::DEFAULT,
+        ),
+        declarations: Cow::Borrowed(&GlslEsDeclarations::DEFAULT),
     },
 );
 

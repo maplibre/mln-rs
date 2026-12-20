@@ -316,7 +316,7 @@ impl Layer for RenderHeatmapLayer {
     /// values from uniforms, and the color pass with and without a depth texture.
     fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
         let uniforms = HeatmapBinders::uniforms(&cx.values.evaluated.paint);
-        let kernels = cx.res.shader_key(&programs::HEATMAP, uniforms, cx.projection);
+        let kernels = cx.res.shader_key(&programs::HEATMAP, uniforms.clone(), cx.projection);
         cx.add(kernels);
         // Polygon mode draws line features as lines too.
         if uses_shapes(cx.values) {
@@ -684,8 +684,7 @@ impl RenderHeatmapLayer {
                         )
                     };
                     if let Some(buffer) = buffer {
-                        let attribute =
-                            VertexAttribute { name: "ground_height", format: AttributeDataType::Float4, offset: 0 };
+                        let attribute = VertexAttribute::new("ground_height", AttributeDataType::Float4, 0);
                         draw.mesh.set_paint(
                             res,
                             &VertexBinding::new(&buffer, size_of::<[f32; 4]>() as u32, vec![attribute]),

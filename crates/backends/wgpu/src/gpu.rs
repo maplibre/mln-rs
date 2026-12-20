@@ -1260,8 +1260,11 @@ impl Gpu for WebGpu {
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let declared = key.program();
-        let source =
-            declared.sources.wgsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", declared.name)))?;
+        let source = declared
+            .sources
+            .wgsl
+            .as_deref()
+            .ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", declared.name)))?;
         let program = shader_program::compile(self.device.device(), self.index_table.layout(), key, source)?;
         Ok(self.shaders.insert(program))
     }

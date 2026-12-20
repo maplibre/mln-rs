@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 use crate::render::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
@@ -44,7 +46,8 @@ float surface_height(float2 pos, float4 dem_coords) {
 ";
 
 pub(crate) const TERRAIN: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 drape_pos : TEXCOORD0;
@@ -55,13 +58,17 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        GROUND_HEIGHT,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(GROUND_HEIGHT),
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_PROJECT,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 #endif
 
 Varyings main(VertexInput input) {
@@ -91,13 +98,17 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[
+        Cow::Borrowed(
+            r"
 #ifdef SHADOWS
 ",
-        SHADOW_SAMPLE,
-        r"
+        ),
+        Cow::Borrowed(SHADOW_SAMPLE),
+        Cow::Borrowed(
+            r"
 #endif
 
 float4 main(Varyings input) : SV_Target {
@@ -112,19 +123,23 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(shaded, input.position);
 }
 ",
-    ],
+        ),
+    ]),
 };
 
 pub(crate) const TERRAIN_DEPTH: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float distance : TEXCOORD0;
 };
 ",
-    vertex: &[
-        GROUND_HEIGHT,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(GROUND_HEIGHT),
+        Cow::Borrowed(
+            r"
 // The eye distance, which interpolates exactly across a triangle.
 
 Varyings main(VertexInput input) {
@@ -137,12 +152,15 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
     uint bits = asuint(input.distance);
     uint4 bytes = uint4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & (uint4)255u;
     return float4(bytes) / 255.0;
 }
-"],
+",
+    )]),
 };

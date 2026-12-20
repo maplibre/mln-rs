@@ -29,7 +29,7 @@ use mln_gfx::shaders::layout::{
     self, DescriptorSetType, IMAGE_TEXTURE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, image_sampler_binding,
     image_texture_binding,
 };
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::ProgramRef;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
@@ -172,7 +172,7 @@ pub struct ImportedImage {
 
 /// A compiled program.
 pub(crate) struct Shader {
-    program: &'static Program,
+    program: ProgramRef,
     vertex: vk::ShaderModule,
     fragment: vk::ShaderModule,
     /// The bindings its stages use, by descriptor set.

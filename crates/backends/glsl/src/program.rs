@@ -14,8 +14,8 @@ use crate::prelude;
 /// give none.
 pub fn compose(source: &GlslSource, program: &Program, stage: Stage, defines: &str) -> Result<String, String> {
     let text = match stage {
-        Stage::Vertex => source.vertex,
-        Stage::Fragment => source.fragment,
+        Stage::Vertex => source.vertex.as_ref(),
+        Stage::Fragment => source.fragment.as_ref(),
     };
     let engine = crate::declarations::engine(program, stage)?;
     let declarations = crate::declarations::program(program, stage)?;

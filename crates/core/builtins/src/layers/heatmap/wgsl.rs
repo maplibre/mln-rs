@@ -1,5 +1,7 @@
 //! The WGSL of the heatmaps' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::wgsl::ground_visibility;
 use mln_gfx::shaders::source::WgslSource;
 
@@ -106,21 +108,21 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 ";
 
 pub(crate) const HEATMAP: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!(
+    vertex: Some(Cow::Borrowed(heatmap_vertex!(
         "    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0), vec2<f32>(-1.0, -1.0));"
-    )),
-    fragment: Some(HEATMAP_FRAGMENT),
+    ))),
+    fragment: Some(Cow::Borrowed(HEATMAP_FRAGMENT)),
     prelude: None,
 };
 
 pub(crate) const HEATMAP_GRID: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!("    let unscaled_extrude = in.extrude;")),
-    fragment: Some(HEATMAP_FRAGMENT),
+    vertex: Some(Cow::Borrowed(heatmap_vertex!("    let unscaled_extrude = in.extrude;"))),
+    fragment: Some(Cow::Borrowed(HEATMAP_FRAGMENT)),
     prelude: None,
 };
 
 pub(crate) const HEATMAP_TEXTURE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -140,8 +142,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(concat!(
+    )),
+    fragment: Some(Cow::Borrowed(concat!(
         r"
 struct FragmentInput {
     @location(0) tex_coord: vec2<f32>,
@@ -185,12 +187,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(color, inv_w);
 }
 "
-    )),
+    ))),
     prelude: None,
 };
 
 pub(crate) const HEATMAP_SHAPE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -350,8 +352,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 #ifdef HEATMAP_POLYGON
 fn mass(uv: vec2<f32>) -> f32 {
@@ -411,6 +413,6 @@ fn main(
     return vec4<f32>(0.0, whole, density - whole, 0.0);
 }
 ",
-    ),
+    )),
     prelude: None,
 };

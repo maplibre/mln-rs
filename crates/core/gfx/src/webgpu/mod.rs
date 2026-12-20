@@ -25,12 +25,14 @@ pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Res
     let declaration = Declaration::new(key, immediates)?;
     // The common prelude goes through the preprocessor with the program, so
     // its `#ifdef`s see the defines.
-    let shader_prelude = source.prelude.unwrap_or("");
+    let shader_prelude = source.prelude.as_deref().unwrap_or("");
     let declarations = &declaration.declarations;
     let vertex_input = &declaration.vertex_input;
-    let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
+    let vertex =
+        format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.as_deref().unwrap_or(""));
     let fog = if key.program().fragment_reads_paint_params() { prelude::FOG } else { "" };
-    let fragment = format!("{PRELUDE}\n{declarations}{fog}{shader_prelude}{}", source.fragment.unwrap_or(""));
+    let fragment =
+        format!("{PRELUDE}\n{declarations}{fog}{shader_prelude}{}", source.fragment.as_deref().unwrap_or(""));
     // WGSL's preprocessor supports only flag defines (`#ifdef NAME`), not
     // macro value substitution.
     let mut defines = HashMap::default();

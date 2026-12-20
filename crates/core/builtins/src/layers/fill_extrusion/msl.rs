@@ -1,5 +1,7 @@
 //! The MSL of the fill extrusions' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::shadow::msl::{shadow_project, shadow_sample};
 use mln_gfx::shaders::source::MslSource;
 
@@ -459,9 +461,9 @@ FragmentStage wall(thread const Vertex& vertx,
 // An instance of the instanced shaders is an outline vertex, and the vertex
 // after it.
 pub(crate) const FILL_EXTRUSION_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         wall_normal!(),
         r"
 
@@ -473,7 +475,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 }
 
 "
-    ),
+    )),
     fast_math: true,
 };
 
@@ -481,9 +483,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 // index, four vertices a wall, as storage buffers
 // (`FILL_EXTRUSION_PULLED`'s `wallVertices` and on).
 pub(crate) const FILL_EXTRUSION_PULLED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         wall_normal!(),
         r"
 
@@ -567,14 +569,14 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
     return wall(vertx, drawable, projectionVector[uboIndex], props);
 }
 "
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         pattern_pos!(),
         light_at!(),
         surface_lighting!(),
@@ -822,14 +824,14 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     return { half4(mln_fog(color, in.position.w, paintParams)) };
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         pattern_pos!(),
         light_at!(),
         surface_lighting!(),
@@ -1044,14 +1046,14 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     return { half4(mln_fog(color, in.position.w, paintParams)) };
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const FILL_EXTRUSION: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         plain_stage!(),
         r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -1128,7 +1130,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return out;
 }
 ",
-    ),
+    )),
     fast_math: true,
 };
 
@@ -1136,9 +1138,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 // ground around it. The resolve variant draws the quads onto the frame,
 // which darkens by what the other drew into the layer's target.
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 
 struct FragmentStage {
     float4 position [[position]];
@@ -1220,5 +1223,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
 }
 ",
+    ),
     fast_math: true,
 };

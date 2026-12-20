@@ -161,17 +161,13 @@ pub(crate) fn outline_paint_layout(paint: Option<&VertexBinding>) -> u32 {
 
 /// The attributes of an instanced outline's ends, which read the bucket's
 /// vertices and outline ends.
-const OUTLINE_POS: &[VertexAttribute] =
-    &[VertexAttribute { name: "outline_pos", format: AttributeDataType::Short2, offset: 0 }];
-const OUTLINE_END: &[VertexAttribute] =
-    &[VertexAttribute { name: "outline_end", format: AttributeDataType::Short2, offset: 0 }];
+const OUTLINE_POS: &[VertexAttribute] = &[VertexAttribute::new("outline_pos", AttributeDataType::Short2, 0)];
+const OUTLINE_END: &[VertexAttribute] = &[VertexAttribute::new("outline_end", AttributeDataType::Short2, 0)];
 
 /// The attributes of how an instanced outline's ends move with the corner
 /// distance, which read the bucket's arcs.
-const OUTLINE_POS_ARC: &[VertexAttribute] =
-    &[VertexAttribute { name: "outline_pos_arc", format: AttributeDataType::Short4, offset: 0 }];
-const OUTLINE_END_ARC: &[VertexAttribute] =
-    &[VertexAttribute { name: "outline_end_arc", format: AttributeDataType::Short4, offset: 0 }];
+const OUTLINE_POS_ARC: &[VertexAttribute] = &[VertexAttribute::new("outline_pos_arc", AttributeDataType::Short4, 0)];
+const OUTLINE_END_ARC: &[VertexAttribute] = &[VertexAttribute::new("outline_end_arc", AttributeDataType::Short4, 0)];
 
 /// Whether a fill of `paint`, with a `pattern` or not, covers what is under
 /// it: one opaque color, drawn straight onto the frame rather than through
@@ -386,9 +382,10 @@ impl TileBuilder<'_> {
         // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
         let hardware_line_outline = self.pulled_indexes.is_none() && self.outline_quad.is_none();
-        let fill_shader = fill_key(res, self.fill_program, uniforms, self.projection_variant);
-        let outline_shader = do_outline
-            .then(|| outline_key(res, self.outline_program, uniforms, self.projection_variant, hardware_line_outline));
+        let fill_shader = fill_key(res, self.fill_program, uniforms.clone(), self.projection_variant);
+        let outline_shader = do_outline.then(|| {
+            outline_key(res, self.outline_program, uniforms.clone(), self.projection_variant, hardware_line_outline)
+        });
 
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
         let opaque = self.opaque && uniform_paint;
@@ -712,7 +709,7 @@ impl Layer for RenderFillLayer {
         let uniforms = corner_uniforms(FillBinders::uniforms(paint), rounds_corners);
         let outline_is_fill_color = cx.values.transitioning.fill_outline_color.is_undefined();
         let do_outline = *paint.fill_antialias.uniform() && (!pattern || outline_is_fill_color);
-        let fill = fill_key(&mut cx.res, fill_program, uniforms, cx.projection);
+        let fill = fill_key(&mut cx.res, fill_program, uniforms.clone(), cx.projection);
         cx.add(fill);
         let lines = outlines == Outlines::Lines;
         if !shader_tile_clip(cx.res.caps(), cx.projection) || (do_outline && lines) {
@@ -1021,14 +1018,14 @@ mod tests {
             // A vertex's fill color, its opacity, then its outline color.
             let paint = res.vertices(&[[0f32; 5]]);
             let attributes = [("color", Float2, 0), ("opacity", Float, 8), ("outline_color", Float2, 12)]
-                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+                .map(|(name, format, offset)| VertexAttribute::new(name, format, offset));
             // Five words a vertex: the outline color at 3, the opacity at 2.
             let binding = VertexBinding::new(&paint, 20, attributes.to_vec());
             assert_eq!(outline_paint_layout(Some(&binding)), 0x0002_0305);
 
             // An interpolated outline color alone.
             let paint = res.vertices(&[[0f32; 4]]);
-            let outline_color = vec![VertexAttribute { name: "outline_color", format: Float4, offset: 0 }];
+            let outline_color = vec![VertexAttribute::new("outline_color", Float4, 0)];
             assert_eq!(outline_paint_layout(Some(&VertexBinding::new(&paint, 16, outline_color))), 4);
         });
     }

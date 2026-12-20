@@ -20,7 +20,7 @@ use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
 const SEGMENT_QUADS: usize = MAX_SEGMENT_VERTICES / 4;
 
 /// The attributes of position-only vertices, `[i16; 2]` each.
-const POSITION: &[VertexAttribute] = &[VertexAttribute { name: "pos", format: AttributeDataType::Short2, offset: 0 }];
+const POSITION: &[VertexAttribute] = &[VertexAttribute::new("pos", AttributeDataType::Short2, 0)];
 
 /// `buffer`'s position-only vertices, `[i16; 2]` each, as the attribute
 /// `pos`.

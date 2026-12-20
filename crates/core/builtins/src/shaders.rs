@@ -179,31 +179,33 @@ mod tests {
 
     fn target_defines(program: &Program) -> Vec<(&'static str, BTreeSet<String>)> {
         let mut targets = Vec::new();
-        if let Some(wgsl) = program.sources.wgsl {
+        if let Some(wgsl) = program.sources.wgsl.as_deref() {
             let mut set = BTreeSet::new();
-            for text in [wgsl.prelude, wgsl.vertex, wgsl.fragment].into_iter().flatten() {
+            for text in
+                [wgsl.prelude.as_deref(), wgsl.vertex.as_deref(), wgsl.fragment.as_deref()].into_iter().flatten()
+            {
                 set.extend(tested_defines(text));
             }
             targets.push(("wgsl", set));
         }
-        if let Some(msl) = program.sources.msl {
-            targets.push(("msl", tested_defines(msl.source)));
+        if let Some(msl) = program.sources.msl.as_deref() {
+            targets.push(("msl", tested_defines(&msl.source)));
         }
-        if let Some(hlsl) = program.sources.hlsl {
-            let mut set = tested_defines(hlsl.shared);
-            for section in hlsl.vertex.iter().chain(hlsl.fragment) {
+        if let Some(hlsl) = program.sources.hlsl.as_deref() {
+            let mut set = tested_defines(&hlsl.shared);
+            for section in hlsl.vertex.iter().chain(hlsl.fragment.iter()) {
                 set.extend(tested_defines(section));
             }
             targets.push(("hlsl", set));
         }
-        if let Some(glsl) = program.sources.glsl {
-            let mut set = tested_defines(glsl.vertex);
-            set.extend(tested_defines(glsl.fragment));
+        if let Some(glsl) = program.sources.glsl.as_deref() {
+            let mut set = tested_defines(&glsl.vertex);
+            set.extend(tested_defines(&glsl.fragment));
             targets.push(("glsl", set));
         }
-        if let Some(glsl_es) = program.sources.glsl_es {
-            let mut set = tested_defines(glsl_es.vertex);
-            set.extend(tested_defines(glsl_es.fragment));
+        if let Some(glsl_es) = program.sources.glsl_es.as_deref() {
+            let mut set = tested_defines(&glsl_es.vertex);
+            set.extend(tested_defines(&glsl_es.fragment));
             targets.push(("glsl_es", set));
         }
         targets

@@ -1,5 +1,7 @@
 //! The WGSL of the programs that only the conformance cases draw with.
 
+use std::borrow::Cow;
+
 use mln_engine::shaders::terrain::wgsl::TERRAIN_PRELUDE;
 use mln_gfx::shaders::source::WgslSource;
 
@@ -7,7 +9,7 @@ use mln_gfx::shaders::source::WgslSource;
 /// each vertex colored by the texel of `image` it names, which the
 /// vertex stage loads.
 pub(crate) const VERTEX_TEXEL: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -22,15 +24,15 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
     return color;
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
@@ -39,7 +41,7 @@ fn main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_PROBE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -54,8 +56,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@location(0) @interpolate(flat) height: f32) -> @location(0) vec4<f32> {
@@ -64,14 +66,14 @@ fn main(@location(0) @interpolate(flat) height: f32) -> @location(0) vec4<f32> {
     return vec4<f32>(bytes) / 255.0;
 }
 ",
-    ),
-    prelude: Some(TERRAIN_PRELUDE),
+    )),
+    prelude: Some(Cow::Borrowed(TERRAIN_PRELUDE)),
 };
 
 /// For the backend conformance cases: samples `shadow` with a hardware
 /// comparison sampler at reference depth 0.5.
 pub(crate) const DEPTH_COMPARE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -86,8 +88,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
@@ -95,6 +97,6 @@ fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(lit, lit, lit, 1.0);
 }
 ",
-    ),
+    )),
     prelude: None,
 };

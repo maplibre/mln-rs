@@ -1,18 +1,26 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the symbols'
 //! programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 /// The precisions of the icons' values.
-const SYMBOL_ICON_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { members: &[], attributes: &[(Low, &["opacity"])], highp_samplers: &["ground_depth"] };
+static SYMBOL_ICON_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[]),
+    attributes: Cow::Borrowed(&[(Low, Cow::Borrowed(&[Cow::Borrowed("opacity")]))]),
+    highp_samplers: Cow::Borrowed(&[Cow::Borrowed("ground_depth")]),
+};
 
 /// The precisions of the text's values.
-const SYMBOL_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[],
-    attributes: &[(Low, &["halo_blur", "halo_width", "opacity"])],
-    highp_samplers: &["ground_depth"],
+static SYMBOL_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[]),
+    attributes: Cow::Borrowed(&[(
+        Low,
+        Cow::Borrowed(&[Cow::Borrowed("halo_blur"), Cow::Borrowed("halo_width"), Cow::Borrowed("opacity")]),
+    )]),
+    highp_samplers: Cow::Borrowed(&[Cow::Borrowed("ground_depth")]),
 };
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
@@ -380,14 +388,15 @@ macro_rules! text_and_icon_branch {
 }
 
 pub(crate) const SYMBOL_ICON: GlslSource = GlslSource {
-    vertex: symbol_vertex! {
+    vertex: Cow::Borrowed(symbol_vertex! {
         decls: symbol_icon_decls!(),
         early_cull: "",
         pos_offset: "a_offset * max(vec4(a_pixeloffset).zw / 256.0, fontScale) / 32.0 + vec4(a_pixeloffset).xy / 16.0",
         texsize: "MLN_ELEM(drawableVector).texsize",
         tail: "",
-    },
-    fragment: r"
+    }),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(11) flat in highp float v_anchor_inv_w;
@@ -408,28 +417,29 @@ void main() {
     fragColor = mln_fog(texture(u_texture, atlas_pos(v_tex_origin, v_tex)) * opacity, v_anchor_inv_w);
 }
 ",
+    ),
 };
 
-pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_ICON_DECLARATIONS);
+pub(crate) static SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_ICON_DECLARATIONS);
 
 pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
-    vertex: symbol_vertex! {
+    vertex: Cow::Borrowed(symbol_vertex! {
         decls: concat!("#define SDF_PX 8.0\n", symbol_sdf_varyings!("out")),
         early_cull: symbol_sdf_instance!(),
         pos_offset: "a_offset / 32.0 * fontScale + vec2(a_pixeloffset.xy)",
         texsize: "MLN_ELEM(drawableVector).texsize",
         tail: symbol_sdf_vertex_tail!(),
-    },
-    fragment: symbol_sdf_fragment! {
+    }),
+    fragment: Cow::Borrowed(symbol_sdf_fragment! {
         decls: symbol_sdf_varyings!("in"),
         icon_branch: "",
-    },
+    }),
 };
 
-pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) static SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_SDF_DECLARATIONS);
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
-    vertex: symbol_vertex! {
+    vertex: Cow::Borrowed(symbol_vertex! {
         decls: concat!(
             "#define SDF_PX 8.0\n",
             symbol_sdf_varyings!("out", "MLN_LOC(10) flat out lowp int v_is_icon;\n"),
@@ -438,11 +448,11 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "is_icon ? MLN_ELEM(drawableVector).texsize_icon : MLN_ELEM(drawableVector).texsize",
         tail: symbol_sdf_vertex_tail!("    v_is_icon = int(is_icon);\n"),
-    },
-    fragment: symbol_sdf_fragment! {
+    }),
+    fragment: Cow::Borrowed(symbol_sdf_fragment! {
         decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in lowp int v_is_icon;\n"),
         icon_branch: text_and_icon_branch!(),
-    },
+    }),
 };
 
-pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) static SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_SDF_DECLARATIONS);

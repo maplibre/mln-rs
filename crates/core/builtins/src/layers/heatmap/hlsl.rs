@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
@@ -74,8 +76,7 @@ Varyings main(VertexInput input) {
 }
 ";
 
-pub(crate) const HEATMAP: HlslSource = HlslSource {
-    shared: r"
+const HEATMAP_SHARED: &str = r"
 struct Varyings {
     float4 position : SV_Position;
 #if !defined(HAS_UNIFORM_u_weight)
@@ -83,9 +84,10 @@ struct Varyings {
 #endif
     float2 extrude : TEXCOORD1;
 };
-",
-    vertex: &[PACKED, VERTEX],
-    fragment: &[r"
+";
+
+const HEATMAP_FRAGMENT: &[Cow<'static, str>] = &[Cow::Borrowed(
+    r"
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
 
@@ -107,23 +109,35 @@ float4 main(Varyings input) : SV_Target {
     }
     return float4(val, 0.0, 0.0, 0.0);
 }
-"],
+",
+)];
+
+pub(crate) const HEATMAP: HlslSource = HlslSource {
+    shared: Cow::Borrowed(HEATMAP_SHARED),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(PACKED), Cow::Borrowed(VERTEX)]),
+    fragment: Cow::Borrowed(HEATMAP_FRAGMENT),
 };
 
 pub(crate) const HEATMAP_GRID: HlslSource = HlslSource {
-    shared: HEATMAP.shared,
-    vertex: &["float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
-    fragment: HEATMAP.fragment,
+    shared: Cow::Borrowed(HEATMAP_SHARED),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed("float2 extrusion(VertexInput input) { return input.a_extrude; }"),
+        Cow::Borrowed(VERTEX),
+    ]),
+    fragment: Cow::Borrowed(HEATMAP_FRAGMENT),
 };
 
 pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     float2 pos = float2(input.a_pos);
@@ -132,10 +146,12 @@ Varyings main(VertexInput input) {
     output.pos = pos;
     return output;
 }
-"],
-    fragment: &[
-        GROUND_VISIBILITY,
-        r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[
+        Cow::Borrowed(GROUND_VISIBILITY),
+        Cow::Borrowed(
+            r"
 
 float4 main(Varyings input) : SV_Target {
     float4 heat = image_texture.Sample(image_sampler, input.pos);
@@ -171,11 +187,13 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(color, inv_w);
 }
 ",
-    ],
+        ),
+    ]),
 };
 
 pub(crate) const HEATMAP_SHAPE: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float4 edge : TEXCOORD0;
@@ -184,7 +202,9 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 // How far a strip reaches from its segment, in standard deviations: to
 // where the segment's tail, at most peak * exp(-d^2 / 2) at distance d and
 // over d more past a boundary's line (the normal tail's bound), no longer
@@ -329,8 +349,10 @@ Varyings main(VertexInput input) {
 #endif
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 #ifdef HEATMAP_POLYGON
 float mass(float2 uv) {
     float2 coord = (uv * 32.0 + 0.5) / 33.0;
@@ -385,5 +407,6 @@ float4 main(
     float whole = round(density * 256.0) / 256.0;
     return float4(0.0, whole, density - whole, 0.0);
 }
-"],
+",
+    )]),
 };

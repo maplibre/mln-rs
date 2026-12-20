@@ -3,6 +3,7 @@
 //! draw owns and uploads to a buffer of its own, or vertices of the context's
 //! store that other draws share.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_gfx::gfx_types::AttributeDataType;
@@ -125,17 +126,24 @@ impl AttributeSource {
 }
 
 /// The program properties a draw reads from their uniforms instead, by name.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Uniforms {
-    names: [&'static str; MAX_ATTRIBUTES],
+    names: [Cow<'static, str>; MAX_ATTRIBUTES],
     len: usize,
+}
+
+impl Default for Uniforms {
+    fn default() -> Self {
+        Uniforms { names: [const { Cow::Borrowed("") }; MAX_ATTRIBUTES], len: 0 }
+    }
 }
 
 impl Uniforms {
     /// Adds `name`: a draw of a program with a property of the name reads it
     /// from its uniform, and declares and binds no attribute of it.
-    pub fn insert(&mut self, name: &'static str) {
-        if self.contains(name) {
+    pub fn insert(&mut self, name: impl Into<Cow<'static, str>>) {
+        let name = name.into();
+        if self.contains(&name) {
             return;
         }
         debug_assert!(self.len < self.names.len(), "more uniforms than attributes");
@@ -147,7 +155,7 @@ impl Uniforms {
 
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
-        self.names[..self.len].contains(&name)
+        self.names[..self.len].iter().any(|kept| kept == name)
     }
 }
 
@@ -161,11 +169,23 @@ impl FromIterator<&'static str> for Uniforms {
     }
 }
 
+impl FromIterator<Cow<'static, str>> for Uniforms {
+    fn from_iter<I: IntoIterator<Item = Cow<'static, str>>>(names: I) -> Uniforms {
+        let mut uniforms = Uniforms::default();
+        for name in names {
+            uniforms.insert(name);
+        }
+        uniforms
+    }
+}
+
+type AttributeSlot = Box<(Cow<'static, str>, AttributeSource)>;
+
 /// Vertex attributes by the names of the program's attributes they bind to,
 /// each in a slot of the array, which `slot_of` finds.
 #[derive(Default)]
 pub(crate) struct VertexAttributeArray {
-    attrs: [Option<Box<(&'static str, AttributeSource)>>; MAX_ATTRIBUTES],
+    attrs: [Option<AttributeSlot>; MAX_ATTRIBUTES],
     /// Which names its slots hold ([`layout`](Self::layout)).
     layout: u64,
 }
@@ -218,21 +238,21 @@ impl VertexAttributeArray {
 
     /// Makes the attribute `name` read `bytes`, its own values of
     /// `data_type`.
-    pub(crate) fn set_own(&mut self, name: &'static str, data_type: AttributeDataType, bytes: Vec<u8>) {
+    pub(crate) fn set_own(&mut self, name: impl Into<Cow<'static, str>>, data_type: AttributeDataType, bytes: Vec<u8>) {
         let count = bytes.len().checked_div(data_type.stride()).unwrap_or(0);
-        self.set(name, AttributeSource::Own { data_type, count, values: OwnValues::Bytes(bytes) });
+        self.set(name.into(), AttributeSource::Own { data_type, count, values: OwnValues::Bytes(bytes) });
     }
 
     /// Makes the attribute `name` read vertices of the context's store as
     /// `shared` says.
-    pub(crate) fn set_shared(&mut self, name: &'static str, shared: SharedAttribute) {
-        let _slot = self.set(name, AttributeSource::Shared(shared));
+    pub(crate) fn set_shared(&mut self, name: impl Into<Cow<'static, str>>, shared: SharedAttribute) {
+        let _slot = self.set(name.into(), AttributeSource::Shared(shared));
     }
 
     /// Makes `attribute` the one of `name`, in its slot or the first empty
     /// one, and returns the slot.
-    fn set(&mut self, name: &'static str, attribute: AttributeSource) -> Option<usize> {
-        if let Some(slot) = self.slot_of(name) {
+    fn set(&mut self, name: Cow<'static, str>, attribute: AttributeSource) -> Option<usize> {
+        if let Some(slot) = self.slot_of(&name) {
             if let Some(Some(held)) = self.attrs.get_mut(slot) {
                 held.1 = attribute;
             }
@@ -248,7 +268,7 @@ impl VertexAttributeArray {
 
     /// Makes `attributes` the array's, in place of what it had: those of
     /// the names it has stay in their slots, and the others go.
-    pub(crate) fn replace(&mut self, attributes: impl IntoIterator<Item = (&'static str, SharedAttribute)>) {
+    pub(crate) fn replace(&mut self, attributes: impl IntoIterator<Item = (Cow<'static, str>, SharedAttribute)>) {
         let mut kept = [false; MAX_ATTRIBUTES];
         for (name, shared) in attributes {
             if let Some(slot) = self.set(name, AttributeSource::Shared(shared)) {
@@ -269,7 +289,7 @@ impl VertexAttributeArray {
     }
 
     /// The attributes, with their names.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &AttributeSource)> {
-        self.attrs.iter().filter_map(|attr| attr.as_ref().map(|attr| (attr.0, &attr.1)))
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &AttributeSource)> {
+        self.attrs.iter().filter_map(|attr| attr.as_ref().map(|attr| (attr.0.as_ref(), &attr.1)))
     }
 }

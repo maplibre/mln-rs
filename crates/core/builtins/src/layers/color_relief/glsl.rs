@@ -1,15 +1,18 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the color reliefs'
 //! program.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 /// The DEM and the color relief's elevations, which GL ES samples at
 /// `highp`.
-const COLOR_RELIEF_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["image", "elevation_stops"], ..GlslEsDeclarations::DEFAULT };
+static COLOR_RELIEF_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("image"), Cow::Borrowed("elevation_stops")]);
 
 pub(crate) const COLOR_RELIEF: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out vec2 v_pos;
 
@@ -26,7 +29,9 @@ void main() {
     if (float(a_pos.y) > 32766.5) v_pos.y = 1.0;
 }
 ",
-    fragment: r"#ifdef GL_ES
+    ),
+    fragment: Cow::Borrowed(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -72,6 +77,7 @@ void main() {
     fragColor = mln_fog(props.opacity * mix(color_l, color_r, t), gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const COLOR_RELIEF_ES: GlslEsSource = COLOR_RELIEF.es(&COLOR_RELIEF_DECLARATIONS);
+pub(crate) static COLOR_RELIEF_ES: GlslEsSource = COLOR_RELIEF.es(&COLOR_RELIEF_DECLARATIONS);

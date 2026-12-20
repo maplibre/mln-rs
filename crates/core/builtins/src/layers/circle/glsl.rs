@@ -1,26 +1,47 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the circles'
 //! program.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::glsl::ground_visibility;
-use mln_gfx::shaders::block::UniformBlock;
+use mln_gfx::shaders::block::{BlockRef, UniformBlock};
 use mln_gfx::shaders::source::Precision::{Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 
 /// The precisions of the circles' values.
-const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[
+static CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[
         (
-            CircleDrawableUBO::BLOCK,
+            BlockRef::Static(CircleDrawableUBO::BLOCK),
             Low,
-            &["color_t", "radius_t", "blur_t", "opacity_t", "stroke_color_t", "stroke_width_t", "stroke_opacity_t"],
+            Cow::Borrowed(&[
+                Cow::Borrowed("color_t"),
+                Cow::Borrowed("radius_t"),
+                Cow::Borrowed("blur_t"),
+                Cow::Borrowed("opacity_t"),
+                Cow::Borrowed("stroke_color_t"),
+                Cow::Borrowed("stroke_width_t"),
+                Cow::Borrowed("stroke_opacity_t"),
+            ]),
         ),
-        (CircleEvaluatedPropsUBO::BLOCK, Medium, &["radius", "stroke_width"]),
-        (CircleEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "stroke_opacity"]),
-    ],
-    attributes: &[(Medium, &["radius", "stroke_width"]), (Low, &["blur", "opacity", "stroke_opacity"])],
-    highp_samplers: &["ground_depth"],
+        (
+            BlockRef::Static(CircleEvaluatedPropsUBO::BLOCK),
+            Medium,
+            Cow::Borrowed(&[Cow::Borrowed("radius"), Cow::Borrowed("stroke_width")]),
+        ),
+        (
+            BlockRef::Static(CircleEvaluatedPropsUBO::BLOCK),
+            Low,
+            Cow::Borrowed(&[Cow::Borrowed("blur"), Cow::Borrowed("opacity"), Cow::Borrowed("stroke_opacity")]),
+        ),
+    ]),
+    attributes: Cow::Borrowed(&[
+        (Medium, Cow::Borrowed(&[Cow::Borrowed("radius"), Cow::Borrowed("stroke_width")])),
+        (Low, Cow::Borrowed(&[Cow::Borrowed("blur"), Cow::Borrowed("opacity"), Cow::Borrowed("stroke_opacity")])),
+    ]),
+    highp_samplers: Cow::Borrowed(&[Cow::Borrowed("ground_depth")]),
 };
 
 macro_rules! circle_vertex {
@@ -290,12 +311,16 @@ void main() {
 }
 ";
 
-pub(crate) const CIRCLE: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: CIRCLE_FRAGMENT };
+pub(crate) const CIRCLE: GlslSource = GlslSource {
+    vertex: Cow::Borrowed(circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;")),
+    fragment: Cow::Borrowed(CIRCLE_FRAGMENT),
+};
 
-pub(crate) const CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
+pub(crate) static CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
 
-pub(crate) const CIRCLE_GRID: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;"), fragment: CIRCLE_FRAGMENT };
+pub(crate) const CIRCLE_GRID: GlslSource = GlslSource {
+    vertex: Cow::Borrowed(circle_vertex!("    vec2 extrude = a_extrude;")),
+    fragment: Cow::Borrowed(CIRCLE_FRAGMENT),
+};
 
-pub(crate) const CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);
+pub(crate) static CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);

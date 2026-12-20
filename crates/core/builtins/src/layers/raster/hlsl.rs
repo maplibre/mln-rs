@@ -1,7 +1,10 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 pub(crate) const RASTER: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float3 pos0 : TEXCOORD0;
@@ -9,7 +12,9 @@ struct Varyings {
     float2 fade : TEXCOORD2;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 // How much of the parent's image shows, and the fading opacity.
 
 Varyings main(VertexInput input) {
@@ -45,8 +50,10 @@ Varyings main(VertexInput input) {
     output.fade = float2(drawableVector[ubo_index].fade_t, drawableVector[ubo_index].fade_opacity);
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float4 main(Varyings input) : SV_Target {
     // read and cross-fade colors from the main and parent tiles
     float4 color0 = image0_texture.Sample(image0_sampler, input.pos0.xy / input.pos0.z);
@@ -78,5 +85,6 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(float4(lerp(high_vec, low_vec, rgb) * alpha, alpha), input.position);
 }
-"],
+",
+    )]),
 };

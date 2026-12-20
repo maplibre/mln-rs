@@ -1,5 +1,7 @@
 //! The circles' program.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4};
@@ -40,44 +42,46 @@ const CIRCLE_PROPERTIES: &[Property] = &[
 ];
 
 pub static CIRCLE: Program = Program {
-    name: "CircleShader",
-    buffers: CIRCLE_BUFFERS,
+    name: Cow::Borrowed("CircleShader"),
+    buffers: Cow::Borrowed(CIRCLE_BUFFERS),
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: CIRCLE_ATTRIBUTES,
-    instance_attributes: &[],
-    textures: CIRCLE_TEXTURES,
-    properties: CIRCLE_PROPERTIES,
+    attributes: Cow::Borrowed(CIRCLE_ATTRIBUTES),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(CIRCLE_TEXTURES),
+    properties: Cow::Borrowed(CIRCLE_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::CIRCLE)
         .msl(&msl::CIRCLE)
         .hlsl(&hlsl::CIRCLE)
         .glsl(&glsl::CIRCLE)
         .spirv(mln_gfx::include_spirv!("../../spirv/CircleShader.br"))
-        .glsl_es(&glsl::CIRCLE_ES),
+        .glsl_es(&glsl::CIRCLE_ES)
+        .build(),
 };
 
 /// Draws each circle as an instanced 3 by 3 grid whose per-vertex `extrude`
 /// coordinates curve over the globe, reading each point's position and paint
 /// attributes per instance from the bucket's quad buffers.
 pub static CIRCLE_GRID: Program = Program {
-    name: "CircleGridShader",
-    buffers: CIRCLE_BUFFERS,
+    name: Cow::Borrowed("CircleGridShader"),
+    buffers: Cow::Borrowed(CIRCLE_BUFFERS),
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[EXTRUDE],
-    instance_attributes: CIRCLE_ATTRIBUTES,
-    textures: CIRCLE_TEXTURES,
-    properties: CIRCLE_PROPERTIES,
+    attributes: Cow::Borrowed(&[EXTRUDE]),
+    instance_attributes: Cow::Borrowed(CIRCLE_ATTRIBUTES),
+    textures: Cow::Borrowed(CIRCLE_TEXTURES),
+    properties: Cow::Borrowed(CIRCLE_PROPERTIES),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::CIRCLE_GRID)
         .msl(&msl::CIRCLE_GRID)
         .hlsl(&hlsl::CIRCLE_GRID)
         .glsl(&glsl::CIRCLE_GRID)
         .spirv(mln_gfx::include_spirv!("../../spirv/CircleGridShader.br"))
-        .glsl_es(&glsl::CIRCLE_GRID_ES),
+        .glsl_es(&glsl::CIRCLE_GRID_ES)
+        .build(),
 };

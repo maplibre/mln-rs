@@ -1,28 +1,34 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the backgrounds'
 //! programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use crate::layers::pattern::glsl::pattern_pos;
 
 pub(crate) const BACKGROUND: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 void main() {
     fragColor = mln_fog(props.color * props.opacity, gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const BACKGROUND_ES: GlslEsSource = BACKGROUND.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static BACKGROUND_ES: GlslEsSource = BACKGROUND.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const BACKGROUND_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         pattern_pos!(),
         r"
 
@@ -44,8 +50,9 @@ void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
 }
 ",
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 MLN_LOC(0) in highp vec2 v_pos_a;
 MLN_LOC(1) in highp vec2 v_pos_b;
 
@@ -67,6 +74,7 @@ void main() {
     fragColor = mln_fog(mix(color1, color2, props.mix) * props.opacity, gl_FragCoord.w);
 }
 ",
+    ),
 };
 
-pub(crate) const BACKGROUND_PATTERN_ES: GlslEsSource = BACKGROUND_PATTERN.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static BACKGROUND_PATTERN_ES: GlslEsSource = BACKGROUND_PATTERN.es(&GlslEsDeclarations::DEFAULT);

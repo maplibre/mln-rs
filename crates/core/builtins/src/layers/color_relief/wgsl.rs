@@ -1,9 +1,11 @@
 //! The WGSL of the color reliefs' program.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 pub(crate) const COLOR_RELIEF: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -30,8 +32,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -102,6 +104,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return mln_fog(vec4<f32>(final_color), in.position.w);
 }
 ",
-    ),
+    )),
     prelude: None,
 };

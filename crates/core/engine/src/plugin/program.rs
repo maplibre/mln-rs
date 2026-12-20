@@ -2,16 +2,17 @@
 //! `mln_plugin::ProgramDesc`.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
     BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
-use mln_gfx::shaders::block::{Block, Member, MemberType};
+use mln_gfx::shaders::block::{Block, BlockRef, Member, MemberType};
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Projection, Property, PropertySet, Stages,
-    TextureRead, Variants, VertexWord,
+    Attribute, BufferKind, Program, ProgramBuffer, ProgramRef, ProgramTexture, Projection, Property, PropertySet,
+    Stages, TextureRead, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::{
     GlslEsDeclarations, GlslEsSource, GlslSource, HlslSource, MslSource, Precision, Sources, WgslSource,
@@ -28,18 +29,18 @@ const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
 
 #[derive(Debug)]
 pub(crate) struct EngineProgram {
-    program: &'static Program,
+    program: Arc<Program>,
 }
 
 impl EngineProgram {
-    pub(crate) const fn inner(&self) -> &'static Program {
-        self.program
+    pub(crate) fn inner(&self) -> ProgramRef {
+        ProgramRef::Owned(Arc::clone(&self.program))
     }
 }
 
 impl ProgramHandle for EngineProgram {
     fn buffer_id(&self, name: &str) -> Result<u32> {
-        for buf in self.program.buffers {
+        for buf in self.program.buffers.iter() {
             if buf.name == name {
                 return Ok(buf.id.index() as u32);
             }
@@ -61,20 +62,20 @@ impl ProgramHandle for EngineProgram {
     }
 }
 
-pub fn resolve_attribute_name(program: &'static Program, name: &str) -> Result<&'static str> {
+pub fn resolve_attribute_name(program: &Program, name: &str) -> Result<Cow<'static, str>> {
     for attr in program.attributes.iter().chain(program.instance_attributes.iter()) {
         if attr.name == name {
-            return Ok(attr.name);
+            return Ok(attr.name.clone());
         }
     }
     Err(Error::invalid_argument(format!("program '{}' has no attribute named '{name}'", program.name)))
 }
 
-pub fn resolve_uniform_block(program: &'static Program, buffer_name: &str) -> Result<&'static Block> {
-    for buffer in program.buffers {
+pub fn resolve_uniform_block(program: &Program, buffer_name: &str) -> Result<BlockRef> {
+    for buffer in program.buffers.iter() {
         if buffer.name == buffer_name {
-            return match buffer.kind {
-                BufferKind::Uniform(block) => Ok(block),
+            return match &buffer.kind {
+                BufferKind::Uniform(block) => Ok(block.clone()),
                 _ => Err(Error::invalid_argument(format!(
                     "buffer '{buffer_name}' on program '{}' is not a shared layer uniform block",
                     program.name
@@ -317,38 +318,30 @@ fn validate_attributes(
     Ok(out)
 }
 
-fn leak_str(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
-fn leak_slice<T>(v: Vec<T>) -> &'static [T] {
-    Box::leak(v.into_boxed_slice())
-}
-
-fn leak_variants(v: ValidatedVariants) -> Variants {
+fn into_variants(v: ValidatedVariants) -> Variants {
     match v {
         ValidatedVariants::All => Variants::All,
         ValidatedVariants::Standing => Variants::Standing,
         ValidatedVariants::PerVertex => Variants::PerVertex,
-        ValidatedVariants::Defined(s) => Variants::Defined(leak_str(s)),
+        ValidatedVariants::Defined(s) => Variants::Defined(Cow::Owned(s)),
     }
 }
 
-fn leak_block(b: ValidatedBlock) -> &'static Block {
+fn build_block(b: ValidatedBlock) -> BlockRef {
     let members: Vec<Member> =
-        b.members.into_iter().map(|m| Member { name: leak_str(m.name), ty: m.ty, offset: m.offset }).collect();
-    Box::leak(Box::new(Block { name: leak_str(b.name), size: b.size, members: leak_slice(members) }))
+        b.members.into_iter().map(|m| Member { name: Cow::Owned(m.name), ty: m.ty, offset: m.offset }).collect();
+    BlockRef::Owned(Arc::new(Block { name: Cow::Owned(b.name), size: b.size, members: Cow::Owned(members) }))
 }
 
-/// Validates a [`ProgramDesc`] and leaks a static [`Program`] usable by the GPU
-/// backends.
-pub fn create_program_static(desc: &ProgramDesc<'_>) -> Result<&'static Program> {
+/// Validates a [`ProgramDesc`] and builds an owned [`Program`] usable by the
+/// GPU backends.
+pub fn build_program(desc: &ProgramDesc<'_>) -> Result<Arc<Program>> {
     program_with_source(desc, None)
 }
 
 /// Supplies the offline compiler with the same layout the renderer uses.
 #[doc(hidden)]
-pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslSource>) -> Result<&'static Program> {
+pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<GlslSource>) -> Result<Arc<Program>> {
     if desc.name.is_empty() {
         return Err(Error::invalid_argument("program.name must not be empty"));
     }
@@ -606,162 +599,159 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         }
     }
 
-    // Leak the validated static `Program`.
-    let mut block_cache: HashMap<String, &'static Block> = HashMap::default();
-    let mut leak_cached_block = |block: ValidatedBlock| -> &'static Block {
-        if let Some(&existing) = block_cache.get(&block.name) {
-            return existing;
+    // Build the owned `Program` without leaking.
+    let mut block_cache: HashMap<String, BlockRef> = HashMap::default();
+    let mut cached_block = |block: ValidatedBlock| -> BlockRef {
+        if let Some(existing) = block_cache.get(&block.name) {
+            return existing.clone();
         }
         let key = block.name.clone();
-        let leaked = leak_block(block);
-        block_cache.insert(key, leaked);
-        leaked
+        let built = build_block(block);
+        block_cache.insert(key, built.clone());
+        built
     };
 
-    let leaked_buffers: Vec<ProgramBuffer> = buffers
+    let built_buffers: Vec<ProgramBuffer> = buffers
         .into_iter()
         .map(|b| {
             let kind = match b.kind {
-                ValidatedBufferKind::Uniform(block) => BufferKind::Uniform(leak_cached_block(block)),
-                ValidatedBufferKind::DrawUniform(block) => BufferKind::DrawUniform(leak_cached_block(block)),
+                ValidatedBufferKind::Uniform(block) => BufferKind::Uniform(cached_block(block)),
+                ValidatedBufferKind::DrawUniform(block) => BufferKind::DrawUniform(cached_block(block)),
                 ValidatedBufferKind::Storage { block, stride } => {
-                    BufferKind::Storage { block: leak_cached_block(block), stride }
+                    BufferKind::Storage { block: cached_block(block), stride }
                 }
                 ValidatedBufferKind::Vertices(word) => BufferKind::Vertices(word),
             };
             ProgramBuffer {
                 id: b.id,
-                name: leak_str(b.name),
+                name: Cow::Owned(b.name),
                 kind,
                 stages: b.stages,
-                variants: leak_variants(b.variants),
+                variants: into_variants(b.variants),
             }
         })
         .collect();
 
-    let leaked_attrs: Vec<Attribute> = attributes
+    let built_attrs: Vec<Attribute> = attributes
         .into_iter()
-        .map(|a| Attribute { name: leak_str(a.name), format: a.format, variants: leak_variants(a.variants) })
+        .map(|a| Attribute { name: Cow::Owned(a.name), format: a.format, variants: into_variants(a.variants) })
         .collect();
 
-    let leaked_inst_attrs: Vec<Attribute> = instance_attributes
+    let built_inst_attrs: Vec<Attribute> = instance_attributes
         .into_iter()
-        .map(|a| Attribute { name: leak_str(a.name), format: a.format, variants: leak_variants(a.variants) })
+        .map(|a| Attribute { name: Cow::Owned(a.name), format: a.format, variants: into_variants(a.variants) })
         .collect();
 
-    let leaked_textures: Vec<ProgramTexture> = textures
+    let built_textures: Vec<ProgramTexture> = textures
         .into_iter()
         .map(|t| {
             if t.name.is_empty() {
                 ProgramTexture::UNUSED
             } else {
                 ProgramTexture {
-                    name: leak_str(t.name),
+                    name: Cow::Owned(t.name),
                     read: t.read,
                     stages: t.stages,
-                    variants: leak_variants(t.variants),
+                    variants: into_variants(t.variants),
                 }
             }
         })
         .collect();
 
-    let leaked_props: Vec<Property> = properties.into_iter().map(|p| Property { name: leak_str(p) }).collect();
+    let built_props: Vec<Property> = properties.into_iter().map(|p| Property { name: Cow::Owned(p) }).collect();
 
     let mut sources = Sources::NONE;
     if Sources::WGSL_ENABLED
         && let Some(w) = desc.wgsl
     {
-        let leaked = Box::leak(Box::new(WgslSource {
-            vertex: (!w.vertex.is_empty()).then(|| leak_str(w.vertex.to_owned())),
-            fragment: (!w.fragment.is_empty()).then(|| leak_str(w.fragment.to_owned())),
-            prelude: (!w.prelude.is_empty()).then(|| leak_str(w.prelude.to_owned())),
-        }));
-        sources = sources.wgsl(leaked);
+        sources = sources.with_wgsl(WgslSource {
+            vertex: (!w.vertex.is_empty()).then(|| Cow::Owned(w.vertex.to_owned())),
+            fragment: (!w.fragment.is_empty()).then(|| Cow::Owned(w.fragment.to_owned())),
+            prelude: (!w.prelude.is_empty()).then(|| Cow::Owned(w.prelude.to_owned())),
+        });
     }
     if Sources::MSL_ENABLED
         && let Some(m) = desc.msl
     {
-        let leaked = Box::leak(Box::new(MslSource {
-            vertex_main_function: leak_str(m.vertex_main_function.to_owned()),
-            fragment_main_function: leak_str(m.fragment_main_function.to_owned()),
-            source: leak_str(m.source.to_owned()),
+        sources = sources.with_msl(MslSource {
+            vertex_main_function: Cow::Owned(m.vertex_main_function.to_owned()),
+            fragment_main_function: Cow::Owned(m.fragment_main_function.to_owned()),
+            source: Cow::Owned(m.source.to_owned()),
             fast_math: m.fast_math,
-        }));
-        sources = sources.msl(leaked);
+        });
     }
     if Sources::HLSL_ENABLED
         && let Some(h) = desc.hlsl
     {
-        sources = sources.hlsl(Box::leak(Box::new(HlslSource {
-            shared: leak_str(h.shared.to_owned()),
-            vertex: leak_slice(vec![leak_str(h.vertex.to_owned())]),
-            fragment: leak_slice(vec![leak_str(h.fragment.to_owned())]),
-        })));
+        sources = sources.with_hlsl(HlslSource {
+            shared: Cow::Owned(h.shared.to_owned()),
+            vertex: Cow::Owned(vec![Cow::Owned(h.vertex.to_owned())]),
+            fragment: Cow::Owned(vec![Cow::Owned(h.fragment.to_owned())]),
+        });
     }
     if let Some(source) = source {
-        sources = sources.glsl(source);
+        sources = sources.with_glsl(source);
     } else if Sources::SPIRV_ENABLED
         && let Some(pack) = desc.spirv
     {
-        sources = sources.spirv(leak_slice(pack.to_vec()));
+        sources = sources.with_spirv(pack.to_vec());
     }
     if Sources::GLSL_ES_ENABLED
         && let Some(es) = desc.glsl_es
     {
-        let members: Vec<(&'static Block, Precision, &'static [&'static str])> = es
+        let members = es
             .member_precisions
             .iter()
             .filter_map(|mp| {
-                let block = *block_cache.get(mp.block_name)?;
-                let names: Vec<&'static str> = mp.member_names.iter().map(|s| leak_str((*s).to_owned())).collect();
-                Some((block, to_precision(mp.precision), leak_slice(names)))
+                let block = block_cache.get(mp.block_name)?.clone();
+                let names = mp.member_names.iter().map(|&s| Cow::Owned(s.to_owned())).collect();
+                Some((block, to_precision(mp.precision), Cow::Owned(names)))
             })
             .collect();
-        let attributes: Vec<(Precision, &'static [&'static str])> = es
+        let attributes = es
             .attribute_precisions
             .iter()
             .map(|ap| {
-                let names: Vec<&'static str> = ap.attribute_names.iter().map(|s| leak_str((*s).to_owned())).collect();
-                (to_precision(ap.precision), leak_slice(names))
+                let names = ap.attribute_names.iter().map(|&s| Cow::Owned(s.to_owned())).collect();
+                (to_precision(ap.precision), Cow::Owned(names))
             })
             .collect();
-        let highp_samplers: Vec<&'static str> = es.highp_samplers.iter().map(|s| leak_str((*s).to_owned())).collect();
-        let declarations: &'static GlslEsDeclarations = Box::leak(Box::new(GlslEsDeclarations {
-            members: leak_slice(members),
-            attributes: leak_slice(attributes),
-            highp_samplers: leak_slice(highp_samplers),
-        }));
-        let leaked = Box::leak(Box::new(GlslEsSource {
-            vertex: leak_str(es.vertex.to_owned()),
-            fragment: leak_str(es.fragment.to_owned()),
-            declarations,
-        }));
-        sources = sources.glsl_es(leaked);
+        let highp_samplers = es.highp_samplers.iter().map(|&s| Cow::Owned(s.to_owned())).collect();
+        sources = sources.with_glsl_es(GlslEsSource {
+            vertex: Cow::Owned(es.vertex.to_owned()),
+            fragment: Cow::Owned(es.fragment.to_owned()),
+            declarations: Cow::Owned(GlslEsDeclarations {
+                members: Cow::Owned(members),
+                attributes: Cow::Owned(attributes),
+                highp_samplers: Cow::Owned(highp_samplers),
+            }),
+        });
     }
 
-    Ok(Box::leak(Box::new(Program {
-        name: leak_str(desc.name.to_owned()),
-        buffers: leak_slice(leaked_buffers),
+    Ok(Arc::new(Program {
+        name: Cow::Owned(desc.name.to_owned()),
+        buffers: Cow::Owned(built_buffers),
         paint_params,
         projection,
         clip_layer_depth: false,
-        attributes: leak_slice(leaked_attrs),
-        instance_attributes: leak_slice(leaked_inst_attrs),
-        textures: leak_slice(leaked_textures),
-        properties: leak_slice(leaked_props),
+        attributes: Cow::Owned(built_attrs),
+        instance_attributes: Cow::Owned(built_inst_attrs),
+        textures: Cow::Owned(built_textures),
+        properties: Cow::Owned(built_props),
         defines: &[],
         sources,
-    })))
+    }))
 }
 
 /// Creates a handle for a validated plugin program.
 pub fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
-    let program = create_program_static(desc)?;
+    let program = build_program(desc)?;
     Ok(PluginProgram::from_handle(Arc::new(EngineProgram { program })))
 }
 
 #[cfg(test)]
 mod tests {
+    use mln_gfx::gpu::ShaderKey;
     use mln_plugin::{
         BlockMember, BufferDesc, GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource as PluginGlslEsSource,
         MslSource as PluginMslSource, WgslSource as PluginWgslSource,
@@ -788,10 +778,10 @@ mod tests {
     }
 
     #[test]
-    fn create_program_static_rejects_empty_shader_sources() {
+    fn build_program_rejects_empty_shader_sources() {
         let mut desc = empty_program();
         desc.wgsl = Some(PluginWgslSource { vertex: "", fragment: "", prelude: "" });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         let mut desc = empty_program();
         desc.msl = Some(PluginMslSource {
@@ -800,15 +790,15 @@ mod tests {
             source: "kernel",
             fast_math: true,
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         let mut desc = empty_program();
         desc.hlsl = Some(mln_plugin::HlslSource { shared: "", vertex: "void main() {}", fragment: "" });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         let mut desc = empty_program();
         desc.spirv = Some(&[]);
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         let mut desc = empty_program();
         desc.glsl_es = Some(PluginGlslEsSource {
@@ -818,11 +808,11 @@ mod tests {
             attribute_precisions: &[],
             highp_samplers: &[],
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
     }
 
     #[test]
-    fn create_program_static_rejects_unknown_glsl_es_precision_references() {
+    fn build_program_rejects_unknown_glsl_es_precision_references() {
         let block = BlockDesc {
             name: "Params",
             byte_size: 16,
@@ -851,7 +841,7 @@ mod tests {
             attribute_precisions: &[],
             highp_samplers: &[],
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         desc.glsl_es = Some(PluginGlslEsSource {
             vertex: "void main() {}",
@@ -864,7 +854,7 @@ mod tests {
             attribute_precisions: &[],
             highp_samplers: &[],
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         desc.glsl_es = Some(PluginGlslEsSource {
             vertex: "void main() {}",
@@ -876,7 +866,7 @@ mod tests {
             }],
             highp_samplers: &[],
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
 
         desc.glsl_es = Some(PluginGlslEsSource {
             vertex: "void main() {}",
@@ -885,6 +875,55 @@ mod tests {
             attribute_precisions: &[],
             highp_samplers: &["u_missing_tex"],
         });
-        assert!(create_program_static(&desc).is_err());
+        assert!(build_program(&desc).is_err());
+    }
+
+    #[test]
+    fn owned_plugin_program_and_shader_keys_drop_when_released() {
+        let block = BlockDesc {
+            name: "Params",
+            byte_size: 16,
+            members: &[
+                BlockMember { name: "u_alpha", ty: BlockMemberType::Float, offset: 0 },
+                BlockMember { name: "pad0", ty: BlockMemberType::Float, offset: 4 },
+                BlockMember { name: "pad1", ty: BlockMemberType::Vec2, offset: 8 },
+            ],
+        };
+        let buffers = [BufferDesc {
+            name: "params",
+            kind: PluginBufferKind::Uniform,
+            slot: 0,
+            stages: ShaderStages::Fragment,
+            variants: PluginVariants::All,
+            block: Some(block),
+            storage_stride: 0,
+        }];
+        let attrs = [AttributeDesc::new("pos", AttributeFormat::Float2)];
+        let mut desc = empty_program();
+        desc.buffers = &buffers;
+        desc.attributes = &attrs;
+        desc.wgsl = Some(PluginWgslSource { vertex: "fn vs() {}", fragment: "fn fs() {}", prelude: "" });
+
+        let program = build_program(&desc).expect("valid plugin program");
+        let weak = Arc::downgrade(&program);
+        assert_eq!(weak.strong_count(), 1);
+
+        let key_a = ShaderKey::new(&program);
+        let key_b = ShaderKey::new(ProgramRef::Owned(Arc::clone(&program)));
+        assert_eq!(key_a, key_b);
+        assert_eq!(weak.strong_count(), 3);
+
+        // Two distinct runtime builds have distinct pointer identity.
+        let other = build_program(&desc).expect("second plugin program");
+        assert_ne!(ShaderKey::new(&other), key_a);
+        drop(other);
+
+        drop(program);
+        assert_eq!(weak.strong_count(), 2);
+        drop(key_a);
+        assert_eq!(weak.strong_count(), 1);
+        drop(key_b);
+        assert_eq!(weak.strong_count(), 0);
+        assert!(weak.upgrade().is_none());
     }
 }

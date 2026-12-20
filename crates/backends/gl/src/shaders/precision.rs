@@ -18,26 +18,18 @@ pub(crate) fn member(declarations: &GlslEsDeclarations, block: &Block, member: &
     if is_pad(member) {
         return Low;
     }
-    declarations
-        .members
-        .iter()
-        .find(|(of, _, names)| of.name == block.name && names.contains(&member.name))
-        .map_or(High, |&(_, precision, _)| precision)
+    declarations.member_precision(block, member).unwrap_or(High)
 }
 
 /// The precision of `attribute`, of a program of `declarations`.
 pub(crate) fn attribute(declarations: &GlslEsDeclarations, attribute: &Attribute) -> Precision {
-    declarations
-        .attributes
-        .iter()
-        .find(|(_, names)| names.contains(&attribute.name))
-        .map_or(High, |&(precision, _)| precision)
+    declarations.attribute_precision(&attribute.name).unwrap_or(High)
 }
 
 /// The precision of the sampler of `texture`, of a program of
 /// `declarations`, where it isn't GL ES's default.
 pub(crate) fn sampler(declarations: &GlslEsDeclarations, texture: &ProgramTexture) -> Option<Precision> {
-    declarations.highp_samplers.contains(&texture.name).then_some(High)
+    declarations.is_highp_sampler(&texture.name).then_some(High)
 }
 
 #[cfg(test)]
@@ -50,20 +42,20 @@ mod tests {
     #[test]
     fn the_declarations_name_what_their_programs_have() {
         for program in every_program() {
-            let Some(source) = program.sources.glsl_es else {
+            let Some(source) = program.sources.glsl_es.as_deref() else {
                 continue;
             };
-            let declarations = source.declarations;
+            let declarations = &source.declarations;
             let blocks: Vec<_> =
-                std::iter::once(&PAINT_PARAMS).chain(program.buffers).filter_map(ProgramBuffer::block).collect();
-            for &(block, _, names) in declarations.members {
-                assert!(blocks.contains(&block), "{}: {} is none of its blocks", program.name, block.name);
-                for name in names {
+                std::iter::once(&PAINT_PARAMS).chain(program.buffers.iter()).filter_map(ProgramBuffer::block).collect();
+            for (block, _, names) in declarations.members.iter() {
+                assert!(blocks.contains(&block.as_ref()), "{}: {} is none of its blocks", program.name, block.name);
+                for name in names.iter() {
                     assert!(block.members.iter().any(|member| member.name == *name), "{}::{name}", block.name);
                 }
             }
-            for &(_, names) in declarations.attributes {
-                for name in names {
+            for (_, names) in declarations.attributes.iter() {
+                for name in names.iter() {
                     assert!(
                         program.locations().any(|(_, _, attribute)| attribute.name == *name),
                         "{}: {name}",
@@ -71,7 +63,7 @@ mod tests {
                     );
                 }
             }
-            for name in declarations.highp_samplers {
+            for name in declarations.highp_samplers.iter() {
                 assert!(program.textures.iter().any(|texture| texture.name == *name), "{}: {name}", program.name);
             }
         }

@@ -1,5 +1,7 @@
 //! The MSL of the heatmaps' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
@@ -115,23 +117,25 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 }
 
 pub(crate) const HEATMAP: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"),
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(heatmap_source!(
+        "    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"
+    )),
     fast_math: true,
 };
 
 pub(crate) const HEATMAP_GRID: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = vertx.extrude;"),
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(heatmap_source!("    const float2 unscaled_extrude = vertx.extrude;")),
     fast_math: true,
 };
 
 pub(crate) const HEATMAP_TEXTURE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(concat!(
         ground_visibility!(),
         r"
 
@@ -187,14 +191,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mln_fog(color, inv_w, paintParams));
 }
 "
-    ),
+    )),
     fast_math: true,
 };
 
 pub(crate) const HEATMAP_SHAPE: MslSource = MslSource {
-    vertex_main_function: "vertexMain",
-    fragment_main_function: "fragmentMain",
-    source: r"
+    vertex_main_function: Cow::Borrowed("vertexMain"),
+    fragment_main_function: Cow::Borrowed("fragmentMain"),
+    source: Cow::Borrowed(
+        r"
 struct FragmentStage {
     float4 position [[position, invariant]];
     float4 edge;
@@ -413,5 +418,6 @@ half4 fragment fragmentMain(
     return half4(0.0, whole, density - whole, 0.0);
 }
 ",
+    ),
     fast_math: true,
 };

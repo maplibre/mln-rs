@@ -1,5 +1,7 @@
 //! The backgrounds' programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
@@ -17,41 +19,43 @@ const BACKGROUND_PATTERN_BUFFERS: &[ProgramBuffer] = &[
 ];
 
 pub static BACKGROUND: Program = Program {
-    name: "BackgroundShader",
-    buffers: BACKGROUND_BUFFERS,
+    name: Cow::Borrowed("BackgroundShader"),
+    buffers: Cow::Borrowed(BACKGROUND_BUFFERS),
     paint_params: Some(Stages::Fragment),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[POS],
-    instance_attributes: &[],
-    textures: &[],
-    properties: &[],
+    attributes: Cow::Borrowed(&[POS]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[]),
+    properties: Cow::Borrowed(&[]),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::BACKGROUND)
         .msl(&msl::BACKGROUND)
         .hlsl(&hlsl::BACKGROUND)
         .glsl(&glsl::BACKGROUND)
         .spirv(mln_gfx::include_spirv!("../../spirv/BackgroundShader.br"))
-        .glsl_es(&glsl::BACKGROUND_ES),
+        .glsl_es(&glsl::BACKGROUND_ES)
+        .build(),
 };
 
 pub static BACKGROUND_PATTERN: Program = Program {
-    name: "BackgroundPatternShader",
-    buffers: BACKGROUND_PATTERN_BUFFERS,
+    name: Cow::Borrowed("BackgroundPatternShader"),
+    buffers: Cow::Borrowed(BACKGROUND_PATTERN_BUFFERS),
     paint_params: Some(Stages::Fragment),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
-    attributes: &[POS],
-    instance_attributes: &[],
-    textures: &[IMAGE],
-    properties: &[],
+    attributes: Cow::Borrowed(&[POS]),
+    instance_attributes: Cow::Borrowed(&[]),
+    textures: Cow::Borrowed(&[IMAGE]),
+    properties: Cow::Borrowed(&[]),
     defines: &[],
-    sources: Sources::NONE
+    sources: Sources::builder()
         .wgsl(&wgsl::BACKGROUND_PATTERN)
         .msl(&msl::BACKGROUND_PATTERN)
         .hlsl(&hlsl::BACKGROUND_PATTERN)
         .glsl(&glsl::BACKGROUND_PATTERN)
         .spirv(mln_gfx::include_spirv!("../../spirv/BackgroundPatternShader.br"))
-        .glsl_es(&glsl::BACKGROUND_PATTERN_ES),
+        .glsl_es(&glsl::BACKGROUND_PATTERN_ES)
+        .build(),
 };

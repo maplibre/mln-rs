@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 pub const SHADOW_PROJECT: &str = r"
@@ -39,15 +41,18 @@ float3 shadow_coord_3d(
 pub const SHADOW_SAMPLE: &str = mln_plugin::shadow_sample_hlsl_body!();
 
 pub(crate) const GROUND_SHADOW: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float3 shadow_coord : TEXCOORD0;
 };
 ",
-    vertex: &[
-        SHADOW_PROJECT,
-        r"
+    ),
+    vertex: Cow::Borrowed(&[
+        Cow::Borrowed(SHADOW_PROJECT),
+        Cow::Borrowed(
+            r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     float2 pos = float2(input.a_pos);
@@ -65,15 +70,18 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        SHADOW_SAMPLE,
-        r"
+        ),
+    ]),
+    fragment: Cow::Borrowed(&[
+        Cow::Borrowed(SHADOW_SAMPLE),
+        Cow::Borrowed(
+            r"
 float4 main(Varyings input) : SV_Target {
     float occluded = shadow_occluded(input.shadow_coord, props.shadow_params.y);
     float factor = 1.0 - props.shadow_params.x * occluded;
     return float4(factor, factor, factor, 1.0);
 }
 ",
-    ],
+        ),
+    ]),
 };

@@ -27,7 +27,7 @@ use crate::Id;
 
 /// Every program the renderer draws with that has MSL, with its MSL.
 fn sources() -> impl Iterator<Item = (&'static Program, &'static MslSource)> {
-    every_program().filter_map(|program| Some((program, program.sources.msl?)))
+    every_program().filter_map(|program| Some((program, program.sources.msl.as_deref()?)))
 }
 
 fn device() -> Id<dyn MTLDevice> {
@@ -108,7 +108,8 @@ fn every_shader_source_compiles() {
     let mut compiled = 0;
     for (program, source) in sources() {
         let text = full_source(program, source);
-        let properties: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_owned()).collect();
+        let properties: BTreeSet<String> =
+            program.properties.iter().map(|property| property.name.to_string()).collect();
         assert_eq!(
             uniform_properties(&text),
             properties,
@@ -129,7 +130,7 @@ fn every_shader_source_compiles() {
                 match compile(&device, &text, &defines, source.fast_math) {
                     Ok(library) => {
                         compiled += 1;
-                        for function in [source.vertex_main_function, source.fragment_main_function] {
+                        for function in [source.vertex_main_function.as_ref(), source.fragment_main_function.as_ref()] {
                             if library.newFunctionWithName(&NSString::from_str(function)).is_none() {
                                 failures.push(format!(
                                     "{} ({projection:?}, {variant}): no function {function}",
@@ -206,7 +207,8 @@ fn pipelines_build_with_the_programs_attributes() {
     let mut failures = Vec::new();
     for (program, source) in sources() {
         let text = full_source(program, source);
-        let properties: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_owned()).collect();
+        let properties: BTreeSet<String> =
+            program.properties.iter().map(|property| property.name.to_string()).collect();
         assert_eq!(
             uniform_properties(&text),
             properties,
@@ -232,8 +234,8 @@ fn pipelines_build_with_the_programs_attributes() {
             let library = compile(&device, &text, &defines, source.fast_math)
                 .unwrap_or_else(|error| panic!("{} ({variant}): {error}", program.name));
             let function = |name: &str| library.newFunctionWithName(&NSString::from_str(name)).unwrap();
-            let vertex = function(source.vertex_main_function);
-            let fragment = function(source.fragment_main_function);
+            let vertex = function(&source.vertex_main_function);
+            let fragment = function(&source.fragment_main_function);
             // A vertex function without `[[stage_in]]` has no attributes.
             let attributes = vertex.vertexAttributes().map(|attributes| attributes.to_vec()).unwrap_or_default();
             for attribute in attributes.iter().filter(|attribute| attribute.isActive()) {

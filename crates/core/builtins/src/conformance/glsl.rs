@@ -1,22 +1,24 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the programs that
 //! only the conformance cases draw with.
 
+use std::borrow::Cow;
+
 use mln_engine::shaders::terrain::glsl::terrain_props;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 /// The DEM, which GL ES samples at `highp`.
-const TERRAIN_PROBE_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["ground_dem"], ..GlslEsDeclarations::DEFAULT };
+static TERRAIN_PROBE_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("ground_dem")]);
 
 /// The texture, which GL ES samples at `highp`.
-const VERTEX_TEXEL_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["image"], ..GlslEsDeclarations::DEFAULT };
+static VERTEX_TEXEL_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("image")]);
 
 /// For the backend conformance cases: quads at clip positions,
 /// each vertex colored by the texel of `u_image` it names, which the vertex
 /// stage fetches without a sampler.
 pub(crate) const VERTEX_TEXEL: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out vec4 v_color;
 
@@ -25,7 +27,9 @@ void main() {
     gl_Position = vec4(vec2(a_pos_texel.xy), 0.0, 1.0);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in vec4 v_color;
 
@@ -33,16 +37,17 @@ void main() {
     fragColor = v_color;
 }
 ",
+    ),
 };
 
-pub(crate) const VERTEX_TEXEL_ES: GlslEsSource = VERTEX_TEXEL.es(&VERTEX_TEXEL_DECLARATIONS);
+pub(crate) static VERTEX_TEXEL_ES: GlslEsSource = VERTEX_TEXEL.es(&VERTEX_TEXEL_DECLARATIONS);
 
 /// For the backend conformance cases: probes of the terrain's
 /// height rule. Each probe is a quad at clip positions whose vertices read
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.
 pub(crate) const TERRAIN_PROBE: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         terrain_props!(),
         r"
 
@@ -53,8 +58,9 @@ void main() {
     gl_Position = vec4(a_pos.xy, 0.0, 1.0);
 }
 "
-    ),
-    fragment: r"
+    )),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) flat in highp float v_height;
 
@@ -66,14 +72,16 @@ void main() {
     fragColor = vec4(bytes) / 255.0;
 }
 ",
+    ),
 };
 
-pub(crate) const TERRAIN_PROBE_ES: GlslEsSource = TERRAIN_PROBE.es(&TERRAIN_PROBE_DECLARATIONS);
+pub(crate) static TERRAIN_PROBE_ES: GlslEsSource = TERRAIN_PROBE.es(&TERRAIN_PROBE_DECLARATIONS);
 
 /// For the backend conformance cases: samples `u_shadow` with a hardware
 /// comparison sampler at reference depth 0.5.
 pub(crate) const DEPTH_COMPARE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out vec2 v_uv;
 
@@ -82,7 +90,9 @@ void main() {
     gl_Position = vec4(a_pos_uv.xy, 0.0, 1.0);
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) in vec2 v_uv;
 
@@ -91,6 +101,7 @@ void main() {
     fragColor = vec4(lit, lit, lit, 1.0);
 }
 ",
+    ),
 };
 
-pub(crate) const DEPTH_COMPARE_ES: GlslEsSource = DEPTH_COMPARE.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static DEPTH_COMPARE_ES: GlslEsSource = DEPTH_COMPARE.es(&GlslEsDeclarations::DEFAULT);

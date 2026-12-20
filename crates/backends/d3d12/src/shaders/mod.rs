@@ -4,11 +4,12 @@ mod dxc;
 pub(crate) mod hlsl;
 mod prelude;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use mln_gfx::disk_cache::DiskCache;
 use mln_gfx::gpu::{CompileJob, GpuError, OnceCache, ShaderKey};
-use mln_gfx::shaders::program::{Program, Stage};
+use mln_gfx::shaders::program::{ProgramRef, Stage};
 use mln_gfx::shaders::source::HlslSource;
 
 use self::dxc::{Dxc, EntryPoint};
@@ -23,9 +24,9 @@ pub struct ShaderCompiler {
 /// A program compiled to DXIL.
 #[derive(Debug)]
 pub struct CompiledProgram {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The program it is compiled from.
-    pub program: &'static Program,
+    pub program: ProgramRef,
     pub vertex: Vec<u8>,
     pub fragment: Vec<u8>,
     /// Whether the vertex stage reads the draw's offsets.
@@ -34,14 +35,20 @@ pub struct CompiledProgram {
 
 static PROGRAMS: OnceCache<ShaderKey, CompiledProgram> = OnceCache::new();
 
-/// The program of `key`, which `compile` compiles once a process. A failure
-/// isn't kept: the next compile of `key` tries again, as does a caller that
-/// waited for another's compile that failed, with its own `compile`.
+/// The program of `key`, which `compile` compiles once a process for static
+/// programs. Runtime owned programs skip the process-wide static cache so
+/// they drop cleanly when released. A failure isn't kept: the next compile of
+/// `key` tries again, as does a caller that waited for another's compile that
+/// failed, with its own `compile`.
 fn compile_once(
     key: &ShaderKey,
     compile: impl FnOnce() -> Result<CompiledProgram, String>,
 ) -> Result<Arc<CompiledProgram>, GpuError> {
-    PROGRAMS.get_or_try_init(key, compile).map_err(GpuError::Invalid)
+    if key.program().is_static() {
+        PROGRAMS.get_or_try_init(key, compile).map_err(GpuError::Invalid)
+    } else {
+        compile().map(Arc::new).map_err(GpuError::Invalid)
+    }
 }
 
 impl ShaderCompiler {
@@ -57,8 +64,11 @@ impl ShaderCompiler {
     /// the same key share a successful compile and retry a failed one.
     pub fn compile(&self, key: &ShaderKey) -> Result<Arc<CompiledProgram>, GpuError> {
         let program = key.program();
-        let source =
-            program.sources.hlsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no HLSL", program.name)))?;
+        let source = program
+            .sources
+            .hlsl
+            .as_deref()
+            .ok_or_else(|| GpuError::Unsupported(format!("{} has no HLSL", program.name)))?;
         compile_once(key, || self.compile_uncached(key, source))
     }
 
@@ -66,10 +76,9 @@ impl ShaderCompiler {
     /// to run: it loads a DXC compiler of its own only on a disk-cache miss,
     /// since a DXC compiler stays on the thread that made it, and only where
     /// no other compile of `key` came first. `None` when `key` is already
-    /// compiled in this process.
+    /// compiled in this process or belongs to a runtime-owned program.
     pub(crate) fn prepare(&self, key: &ShaderKey) -> Option<CompileJob> {
-        let source = key.program().sources.hlsl?;
-        if PROGRAMS.contains(key) {
+        if !key.program().is_static() || key.program().sources.hlsl.is_none() || PROGRAMS.contains(key) {
             return None;
         }
         let key = key.clone();
@@ -80,6 +89,7 @@ impl ShaderCompiler {
             // compile again, on the thread that makes it.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 compile_once(&key, || {
+                    let source = key.program().sources.hlsl.as_deref().ok_or_else(|| "missing HLSL".to_owned())?;
                     let mut dxc = DxcProvider::Lazy(None);
                     compile_program(&key, source, &dxc_versions, cache.as_ref(), &mut dxc)
                 })
@@ -88,7 +98,7 @@ impl ShaderCompiler {
             {
                 tracing::error!(
                     target: crate::log_target::RENDER,
-                    program = key.program().name,
+                    program = %key.program().name,
                     "A prepared D3D12 shader compile panicked; create_shader compiles it"
                 );
             }
@@ -158,11 +168,11 @@ fn compile_program(
     let vertex = compile(Stage::Vertex)?;
     let fragment = compile(Stage::Fragment)?;
     Ok(CompiledProgram {
-        name: program.name,
-        program,
+        name: program.name.clone(),
+        program: key.program().clone(),
         vertex,
         fragment,
-        reads_draw_offsets: hlsl::uses_draw_offsets(source.vertex),
+        reads_draw_offsets: hlsl::uses_draw_offsets(source.vertex.iter()),
     })
 }
 
@@ -183,7 +193,7 @@ mod tests {
 
         for (program, expect_offsets) in [(&BACKGROUND, false), (&FILL_OUTLINE_PULLED, true)] {
             let key = program.variant_key([], ProjectionVariant::Mercator);
-            let source = program.sources.hlsl.expect("HLSL source");
+            let source = program.sources.hlsl.as_deref().expect("HLSL source");
             let mut loaded = DxcProvider::Loaded(&compiler.dxc);
             let compiled =
                 compile_program(&key, source, compiler.dxc.versions(), Some(&cache), &mut loaded).expect("compile");

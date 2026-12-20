@@ -10,7 +10,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::ProgramRef;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
 use mln_gfx::{Rgba, Size};
@@ -195,7 +195,7 @@ impl<'a> Resources<'a> {
     #[must_use]
     pub fn shader_key(
         &self,
-        program: &'static Program,
+        program: impl Into<ProgramRef>,
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {

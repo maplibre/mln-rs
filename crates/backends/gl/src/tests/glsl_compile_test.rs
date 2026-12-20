@@ -46,14 +46,14 @@ fn headless_backend(api: Api) -> Option<RendererBackend> {
 /// Every program the renderer draws with that has GLSL ES, with its GLSL
 /// ES.
 fn programs() -> impl Iterator<Item = (&'static Program, &'static GlslEsSource)> {
-    every_program().filter_map(|program| Some((program, program.sources.glsl_es?)))
+    every_program().filter_map(|program| Some((program, program.sources.glsl_es.as_deref()?)))
 }
 
 /// The names after `HAS_UNIFORM_u_` in a shader's GLSL.
 fn uniforms(source: &GlslEsSource) -> BTreeSet<String> {
     const PREFIX: &str = "HAS_UNIFORM_u_";
     let mut names = BTreeSet::new();
-    for glsl in [source.vertex, source.fragment] {
+    for glsl in [source.vertex.as_ref(), source.fragment.as_ref()] {
         for (start, _) in glsl.match_indices(PREFIX) {
             let rest = &glsl[start + PREFIX.len()..];
             let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
@@ -68,7 +68,7 @@ fn uniforms(source: &GlslEsSource) -> BTreeSet<String> {
 #[test]
 fn every_program_declares_the_properties_its_glsl_reads_from_uniforms() {
     for (program, source) in programs() {
-        let declared: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_owned()).collect();
+        let declared: BTreeSet<String> = program.properties.iter().map(|property| property.name.to_string()).collect();
         assert_eq!(uniforms(source), declared, "{}", program.name);
     }
 }
@@ -93,7 +93,7 @@ struct Variant {
 fn variants(program: &'static Program) -> Vec<Variant> {
     let mut property_sets = vec![&[][..]];
     if !program.properties.is_empty() {
-        property_sets.push(program.properties);
+        property_sets.push(program.properties.as_ref());
     }
     let mut variants = Vec::new();
     for &variant in projection_variants(program) {
@@ -288,7 +288,7 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
             for block in &compiled.blocks {
                 let (name, info) = blocks
                     .iter()
-                    .find_map(|(name, info)| info.filter(|info| info.id == block.id).map(|info| (name, info)))
+                    .find_map(|(name, info)| info.as_ref().filter(|info| info.id == block.id).map(|info| (name, info)))
                     .unwrap_or_else(|| panic!("{what}: block at {} without a buffer", block.id));
                 assert_eq!(
                     block.size.next_multiple_of(16),
@@ -309,9 +309,9 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
             // A variant that doesn't stand on terrain doesn't read the
             // ground's depth, whatever slot its program keeps for it, nor
             // does one read a texture outside the texture's variants.
-            let textures = TextureSlot::all().zip(program.textures);
+            let textures = TextureSlot::all().zip(program.textures.iter());
             for (slot, texture) in textures.filter(|(_, texture)| !(flat && texture.name == "ground_depth")) {
-                if !texture.is_unused() && key.includes(texture.variants) {
+                if !texture.is_unused() && key.includes(&texture.variants) {
                     assert!(compiled.textures.contains(&slot), "{what}: no sampler u_{}", texture.name);
                 }
             }

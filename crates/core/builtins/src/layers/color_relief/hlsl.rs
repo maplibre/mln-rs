@@ -1,13 +1,18 @@
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::HlslSource;
 
 pub(crate) const COLOR_RELIEF: HlslSource = HlslSource {
-    shared: r"
+    shared: Cow::Borrowed(
+        r"
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
 };
 ",
-    vertex: &[r"
+    ),
+    vertex: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 
@@ -23,8 +28,10 @@ Varyings main(VertexInput input) {
     if (float(input.a_pos.y) > 32766.5) output.pos.y = 1.0;
     return output;
 }
-"],
-    fragment: &[r"
+",
+    )]),
+    fragment: Cow::Borrowed(&[Cow::Borrowed(
+        r"
 float getElevationStop(int stop, int color_ramp_size) {
     // Elevation stops are plain float values, not terrain-RGB encoded
     float x = (float(stop) + 0.5) / float(color_ramp_size);
@@ -82,5 +89,6 @@ float4 main(Varyings input) : SV_Target {
 
     return mln_fog(props.opacity * lerp(color_l, color_r, t), input.position);
 }
-"],
+",
+    )]),
 };

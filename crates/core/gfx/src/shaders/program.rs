@@ -1,7 +1,10 @@
 //! What a program reads, the same on every backend, and the text it
 //! compiles from in each language.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::sync::Arc;
 use std::{fmt, ptr};
 
 use crate::gfx_types::AttributeDataType;
@@ -11,16 +14,17 @@ use crate::shaders::bindings::{
     BlockBinding, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_TEXTURES, PAINT_PARAMS_ID,
     PROJECTION_ID, TextureSlot, UNIFORM_SLOTS, VERTEX_DRAW_ID, VERTICES_SLOTS, VerticesBinding,
 };
-use crate::shaders::block::{Block, UniformBlock};
+use crate::shaders::block::{Block, BlockRef, UniformBlock};
 use crate::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use crate::shaders::source::Sources;
 
 /// A program: the buffers, attributes, textures and paint properties its
 /// shader reads, and the text its shaders compile from.
 ///
-/// A program is the `static` that declares it: two programs are equal only
-/// if they are the same `static`. A backend compiles it from its text in the
-/// backend's language ([`sources`](Program::sources)).
+/// Built-in programs are declared as `static`s and runtime plugin programs
+/// are held via [`ProgramRef::Owned`]. Two programs are equal only if they
+/// are the same instance (pointer identity). A backend compiles it from its
+/// text in the backend's language ([`sources`](Program::sources)).
 ///
 /// A buffer binds at the id of its [`ProgramBuffer`]
 /// ([`buffer_id`](Program::buffer_id)). A program reads the engine's paint
@@ -37,11 +41,12 @@ use crate::shaders::source::Sources;
 /// [`texture_slot`](Program::texture_slot)), and a backend binds each where
 /// its shaders read it, which is there unless its sources number them
 /// otherwise.
+#[derive(Clone)]
 pub struct Program {
     /// Its name, for logs and labels.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The buffers of its own that its shaders read.
-    pub buffers: &'static [ProgramBuffer],
+    pub buffers: Cow<'static, [ProgramBuffer]>,
     /// The stages that read the engine's paint parameters
     /// ([`PAINT_PARAMS`]), if any. The renderer binds them for every draw.
     pub paint_params: Option<Stages>,
@@ -53,21 +58,124 @@ pub struct Program {
     /// per-layer viewport depth range).
     pub clip_layer_depth: bool,
     /// The attributes that step once a vertex.
-    pub attributes: &'static [Attribute],
+    pub attributes: Cow<'static, [Attribute]>,
     /// The attributes that step once an instance.
-    pub instance_attributes: &'static [Attribute],
+    pub instance_attributes: Cow<'static, [Attribute]>,
     /// The textures it samples.
-    pub textures: &'static [ProgramTexture],
+    pub textures: Cow<'static, [ProgramTexture]>,
     /// The paint properties it reads: those whose `HAS_UNIFORM_u_<name>`
     /// its source tests, and no others, since a variant defines only these.
     /// At most [`PropertySet::CAPACITY`].
-    pub properties: &'static [Property],
+    pub properties: Cow<'static, [Property]>,
     /// The defines a draw may add to its key ([`define`](Program::define)):
     /// those of its [`Variants::Defined`] items, and those its sources test
     /// alone. At most [`Define::CAPACITY`].
     pub defines: &'static [&'static str],
     /// The text its shaders compile from, in each language it has.
     pub sources: Sources,
+}
+
+/// A handle to a [`Program`]: either a compile-time `static` program or a
+/// reference-counted runtime program (such as one created by a plugin).
+///
+/// Equality and hashing use pointer identity of the underlying [`Program`],
+/// matching [`Program`]'s own `PartialEq`/`Eq`/`Hash` semantics.
+#[derive(Clone)]
+pub enum ProgramRef {
+    Static(&'static Program),
+    Owned(Arc<Program>),
+}
+
+impl ProgramRef {
+    /// Whether this handle references a compile-time `static` [`Program`].
+    #[must_use]
+    pub const fn is_static(&self) -> bool {
+        matches!(self, ProgramRef::Static(_))
+    }
+
+    /// Raw pointer to the underlying [`Program`], used for pointer-identity
+    /// equality and hashing.
+    #[must_use]
+    pub fn as_ptr(&self) -> *const Program {
+        match self {
+            ProgramRef::Static(program) => *program,
+            ProgramRef::Owned(program) => Arc::as_ptr(program),
+        }
+    }
+
+    /// Whether both handles point to the exact same [`Program`] instance.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        ptr::eq(self.as_ptr(), other.as_ptr())
+    }
+
+    /// The key of the variant that reads `uniforms`, properties of the
+    /// program, from their uniforms, for `variant`'s projection.
+    #[must_use]
+    pub fn variant_key<'a>(
+        &self,
+        uniforms: impl IntoIterator<Item = &'a Property>,
+        variant: ProjectionVariant,
+    ) -> ShaderKey {
+        let names: Vec<&str> = uniforms.into_iter().map(|property| property.name.as_ref()).collect();
+        let uniforms = PropertySet::of(self, |property| names.contains(&property.name.as_ref()));
+        ShaderKey::variant(self.clone(), variant, uniforms)
+    }
+}
+
+impl Deref for ProgramRef {
+    type Target = Program;
+
+    fn deref(&self) -> &Program {
+        match self {
+            ProgramRef::Static(program) => program,
+            ProgramRef::Owned(program) => program,
+        }
+    }
+}
+
+impl AsRef<Program> for ProgramRef {
+    fn as_ref(&self) -> &Program {
+        self
+    }
+}
+
+impl From<&'static Program> for ProgramRef {
+    fn from(program: &'static Program) -> Self {
+        ProgramRef::Static(program)
+    }
+}
+
+impl From<Arc<Program>> for ProgramRef {
+    fn from(program: Arc<Program>) -> Self {
+        ProgramRef::Owned(program)
+    }
+}
+
+impl From<&Arc<Program>> for ProgramRef {
+    fn from(program: &Arc<Program>) -> Self {
+        ProgramRef::Owned(Arc::clone(program))
+    }
+}
+
+impl PartialEq for ProgramRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+}
+
+impl Eq for ProgramRef {}
+
+impl Hash for ProgramRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        ptr::hash(self.as_ptr(), state);
+    }
+}
+
+impl fmt::Debug for ProgramRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
 }
 
 /// How a [`Program`]'s vertex stage reads the draw's projection block, a
@@ -96,13 +204,13 @@ pub enum Projection {
 ///   the [`Stages`] that read it;
 /// - a vertex buffer that the vertex stage reads as a storage buffer, the
 ///   id of its slot ([`vertices`](ProgramBuffer::vertices)).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ProgramBuffer {
     /// The id a draw binds it at.
     pub id: BufferBinding,
     /// The name its shaders read it by: the variable of a block, or of an
     /// array of its elements or of the vertices.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub kind: BufferKind,
     /// The stages that read it.
     pub stages: Stages,
@@ -111,18 +219,18 @@ pub struct ProgramBuffer {
 }
 
 /// How a program reads a [`ProgramBuffer`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum BufferKind {
     /// A block that all of a layer's draws share.
-    Uniform(&'static Block),
+    Uniform(BlockRef),
     /// A block of the draw's own.
-    DrawUniform(&'static Block),
+    DrawUniform(BlockRef),
     /// An array of blocks, `stride` bytes apart, which a shader indexes by
     /// the draw's `globalIndex`
     /// ([`Draw::global_index`](crate::gpu::Draw::global_index)). A stride
     /// larger than the block's size is that of a union of the blocks of the
     /// layer's programs, whose draws write one buffer.
-    Storage { block: &'static Block, stride: usize },
+    Storage { block: BlockRef, stride: usize },
     /// A vertex buffer, which the vertex stage reads as a storage buffer of
     /// 32-bit words, by vertex index, where the backend binds one
     /// ([`Caps::binds_vertex_buffers`](crate::gpu::Caps::binds_vertex_buffers)).
@@ -205,7 +313,7 @@ impl Stages {
 
 /// The variants of a program that read an item of it, which a backend's
 /// source declares it in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Variants {
     /// All of them.
     All,
@@ -216,7 +324,15 @@ pub enum Variants {
     PerVertex,
     /// Those compiled with the define of this name, which a draw adds to
     /// its key ([`ShaderKey::with_define`]).
-    Defined(&'static str),
+    Defined(Cow<'static, str>),
+}
+
+impl Variants {
+    /// Shorthand for `Variants::Defined(Cow::Borrowed(name))` in `const` items.
+    #[must_use]
+    pub const fn defined(name: &'static str) -> Variants {
+        Variants::Defined(Cow::Borrowed(name))
+    }
 }
 
 impl ProgramBuffer {
@@ -226,14 +342,19 @@ impl ProgramBuffer {
     pub const fn uniform<T: UniformBlock>(name: &'static str, slot: usize, stages: Stages) -> ProgramBuffer {
         assert!(slot < UNIFORM_SLOTS, "a program has two uniform block slots");
         let id = BlockBinding(FIRST_UNIFORM_ID.0 + slot as u8);
-        ProgramBuffer::new(BufferBinding::Block(id), name, BufferKind::Uniform(T::BLOCK), stages)
+        ProgramBuffer::new(BufferBinding::Block(id), name, BufferKind::Uniform(BlockRef::Static(T::BLOCK)), stages)
     }
 
     /// The uniform block `name` of a `T` of a draw's own values, which
     /// `stages` read.
     #[must_use]
     pub const fn draw_uniform<T: UniformBlock>(name: &'static str, stages: Stages) -> ProgramBuffer {
-        ProgramBuffer::new(BufferBinding::Block(stages.id()), name, BufferKind::DrawUniform(T::BLOCK), stages)
+        ProgramBuffer::new(
+            BufferBinding::Block(stages.id()),
+            name,
+            BufferKind::DrawUniform(BlockRef::Static(T::BLOCK)),
+            stages,
+        )
     }
 
     /// The storage buffer `name` of a `T` per draw, which `stages` read.
@@ -248,7 +369,7 @@ impl ProgramBuffer {
     #[must_use]
     pub const fn union_storage<T: UniformBlock, U: bytemuck::Pod>(name: &'static str, stages: Stages) -> ProgramBuffer {
         assert!(size_of::<T>() <= size_of::<U>(), "a union is as large as its blocks");
-        let kind = BufferKind::Storage { block: T::BLOCK, stride: size_of::<U>() };
+        let kind = BufferKind::Storage { block: BlockRef::Static(T::BLOCK), stride: size_of::<U>() };
         ProgramBuffer::new(BufferBinding::Block(stages.id()), name, kind, stages)
     }
 
@@ -256,26 +377,32 @@ impl ProgramBuffer {
     /// buffer of `word`s, at vertex buffer slot `slot`, 0, 1 or 2.
     #[must_use]
     pub const fn vertices(name: &'static str, slot: usize, word: VertexWord) -> ProgramBuffer {
+        ProgramBuffer::vertices_in(name, slot, word, Variants::All)
+    }
+
+    /// Like [`vertices`](Self::vertices), read only in `variants`.
+    #[must_use]
+    pub const fn vertices_in(name: &'static str, slot: usize, word: VertexWord, variants: Variants) -> ProgramBuffer {
         assert!(slot < VERTICES_SLOTS, "a program has three vertex buffer slots");
         let id = VerticesBinding(FIRST_VERTICES_ID.0 + slot as u8);
-        ProgramBuffer::new(BufferBinding::Vertices(id), name, BufferKind::Vertices(word), Stages::Vertex)
+        ProgramBuffer {
+            id: BufferBinding::Vertices(id),
+            name: Cow::Borrowed(name),
+            kind: BufferKind::Vertices(word),
+            stages: Stages::Vertex,
+            variants,
+        }
     }
 
     const fn new(id: BufferBinding, name: &'static str, kind: BufferKind, stages: Stages) -> ProgramBuffer {
-        ProgramBuffer { id, name, kind, stages, variants: Variants::All }
-    }
-
-    /// It, read only in `variants`.
-    #[must_use]
-    pub const fn only_in(self, variants: Variants) -> ProgramBuffer {
-        ProgramBuffer { variants, ..self }
+        ProgramBuffer { id, name: Cow::Borrowed(name), kind, stages, variants: Variants::All }
     }
 
     /// The block the shaders read of it, or of each of its elements; `None`
     /// for a vertex buffer.
     #[must_use]
-    pub const fn block(&self) -> Option<&'static Block> {
-        match self.kind {
+    pub fn block(&self) -> Option<&Block> {
+        match &self.kind {
             BufferKind::Uniform(block) | BufferKind::DrawUniform(block) | BufferKind::Storage { block, .. } => {
                 Some(block)
             }
@@ -286,10 +413,10 @@ impl ProgramBuffer {
     /// Bytes needed for one block, one storage element including its padding,
     /// or one word of a vertex buffer.
     #[must_use]
-    pub const fn min_size(&self) -> usize {
-        match self.kind {
+    pub fn min_size(&self) -> usize {
+        match &self.kind {
             BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => block.size,
-            BufferKind::Storage { stride, .. } => stride,
+            BufferKind::Storage { stride, .. } => *stride,
             BufferKind::Vertices(_) => size_of::<u32>(),
         }
     }
@@ -308,27 +435,27 @@ impl ProgramBuffer {
 /// The paint parameters' block, which the renderer binds for every draw, and
 /// which the stages that a program's
 /// [`paint_params`](Program::paint_params) names read.
-pub const PAINT_PARAMS: ProgramBuffer = ProgramBuffer::new(
+pub static PAINT_PARAMS: ProgramBuffer = ProgramBuffer::new(
     BufferBinding::Block(PAINT_PARAMS_ID),
     "paintParams",
-    BufferKind::Uniform(GlobalPaintParamsUBO::BLOCK),
+    BufferKind::Uniform(BlockRef::Static(GlobalPaintParamsUBO::BLOCK)),
     Stages::Both,
 );
 
 /// The projection of each draw, a storage buffer that a layer writes from
 /// the tile projections of its draws.
-pub const PROJECTION: ProgramBuffer = ProgramBuffer::new(
+pub static PROJECTION: ProgramBuffer = ProgramBuffer::new(
     BufferBinding::Block(PROJECTION_ID),
     "projectionVector",
-    BufferKind::Storage { block: ProjectionUBO::BLOCK, stride: size_of::<ProjectionUBO>() },
+    BufferKind::Storage { block: BlockRef::Static(ProjectionUBO::BLOCK), stride: size_of::<ProjectionUBO>() },
     Stages::Vertex,
 );
 
 /// The projection of a draw's own.
-pub const OWN_PROJECTION: ProgramBuffer = ProgramBuffer::new(
+pub static OWN_PROJECTION: ProgramBuffer = ProgramBuffer::new(
     BufferBinding::Block(PROJECTION_ID),
     "projection",
-    BufferKind::DrawUniform(ProjectionUBO::BLOCK),
+    BufferKind::DrawUniform(BlockRef::Static(ProjectionUBO::BLOCK)),
     Stages::Vertex,
 );
 
@@ -336,9 +463,9 @@ pub const OWN_PROJECTION: ProgramBuffer = ProgramBuffer::new(
 /// reads (in GLSL and GLSL ES, as `a_<name>`): of a paint property's values
 /// where it has the property's name, which only the variants that read the
 /// property per vertex read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attribute {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The format a draw without data for it binds.
     pub format: AttributeDataType,
     /// The variants that read it.
@@ -348,20 +475,20 @@ pub struct Attribute {
 impl Attribute {
     #[must_use]
     pub const fn new(name: &'static str, format: AttributeDataType) -> Attribute {
-        Attribute { name, format, variants: Variants::All }
+        Attribute::new_in(name, format, Variants::All)
     }
 
-    /// It, read only in `variants`.
+    /// Like [`new`](Self::new), read only in `variants`.
     #[must_use]
-    pub const fn only_in(self, variants: Variants) -> Attribute {
-        Attribute { variants, ..self }
+    pub const fn new_in(name: &'static str, format: AttributeDataType, variants: Variants) -> Attribute {
+        Attribute { name: Cow::Borrowed(name), format, variants }
     }
 }
 
 /// A texture a program reads (in GLSL and GLSL ES, as `u_<name>`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramTexture {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub read: TextureRead,
     /// The stages that read it.
     pub stages: Stages,
@@ -386,38 +513,54 @@ pub enum TextureRead {
 impl ProgramTexture {
     /// A slot that the program's shaders don't read, which keeps the
     /// textures after it at the slots their sources name.
-    pub const UNUSED: ProgramTexture =
-        ProgramTexture { name: "", read: TextureRead::Filtered, stages: Stages::Both, variants: Variants::All };
+    pub const UNUSED: ProgramTexture = ProgramTexture {
+        name: Cow::Borrowed(""),
+        read: TextureRead::Filtered,
+        stages: Stages::Both,
+        variants: Variants::All,
+    };
 
     /// The texture `name`, which `stages` sample and may filter.
     #[must_use]
     pub const fn new(name: &'static str, stages: Stages) -> ProgramTexture {
-        ProgramTexture { name, read: TextureRead::Filtered, stages, variants: Variants::All }
+        ProgramTexture::new_in(name, stages, Variants::All)
+    }
+
+    /// Like [`new`](Self::new), read only in `variants`.
+    #[must_use]
+    pub const fn new_in(name: &'static str, stages: Stages, variants: Variants) -> ProgramTexture {
+        ProgramTexture { name: Cow::Borrowed(name), read: TextureRead::Filtered, stages, variants }
     }
 
     /// The texture `name`, which `stages` sample without filtering it.
     #[must_use]
     pub const fn unfilterable(name: &'static str, stages: Stages) -> ProgramTexture {
-        ProgramTexture { name, read: TextureRead::Unfiltered, stages, variants: Variants::All }
+        ProgramTexture { name: Cow::Borrowed(name), read: TextureRead::Unfiltered, stages, variants: Variants::All }
     }
 
     /// The texture `name`, whose texels `stages` read.
     #[must_use]
     pub const fn texels(name: &'static str, stages: Stages) -> ProgramTexture {
-        ProgramTexture { name, read: TextureRead::Texels, stages, variants: Variants::All }
+        ProgramTexture::texels_in(name, stages, Variants::All)
+    }
+
+    /// Like [`texels`](Self::texels), read only in `variants`.
+    #[must_use]
+    pub const fn texels_in(name: &'static str, stages: Stages, variants: Variants) -> ProgramTexture {
+        ProgramTexture { name: Cow::Borrowed(name), read: TextureRead::Texels, stages, variants }
     }
 
     /// The depth texture `name`, which `stages` sample with a hardware
     /// comparison sampler.
     #[must_use]
     pub const fn depth_compare(name: &'static str, stages: Stages) -> ProgramTexture {
-        ProgramTexture { name, read: TextureRead::DepthCompare, stages, variants: Variants::All }
+        ProgramTexture::depth_compare_in(name, stages, Variants::All)
     }
 
-    /// It, read only in `variants`.
+    /// Like [`depth_compare`](Self::depth_compare), read only in `variants`.
     #[must_use]
-    pub const fn only_in(self, variants: Variants) -> ProgramTexture {
-        ProgramTexture { variants, ..self }
+    pub const fn depth_compare_in(name: &'static str, stages: Stages, variants: Variants) -> ProgramTexture {
+        ProgramTexture { name: Cow::Borrowed(name), read: TextureRead::DepthCompare, stages, variants }
     }
 
     /// Whether a shader may filter it as a color texture.
@@ -442,22 +585,22 @@ impl ProgramTexture {
     /// Whether it is [`UNUSED`](Self::UNUSED).
     #[must_use]
     pub const fn is_unused(&self) -> bool {
-        self.name.is_empty()
+        cow_str(&self.name).is_empty()
     }
 }
 
 /// A paint property a program reads: from its uniform, `u_<name>`, in a
 /// variant that reads it from there, otherwise from the values a layer binds
 /// to the program's attribute of its name.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Property {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
 }
 
 impl Property {
     #[must_use]
     pub const fn new(name: &'static str) -> Property {
-        Property { name }
+        Property { name: Cow::Borrowed(name) }
     }
 }
 
@@ -529,10 +672,12 @@ impl Program {
     /// program has no such attribute, as the call does.
     #[must_use]
     pub const fn location(&self, name: &str) -> usize {
-        let location = match position(self.attributes, name) {
+        let attributes = cow_slice(&self.attributes);
+        let instance_attributes = cow_slice(&self.instance_attributes);
+        let location = match position(attributes, name) {
             Some(index) => Some(index),
-            None => match position(self.instance_attributes, name) {
-                Some(index) => Some(self.attributes.len() + index),
+            None => match position(instance_attributes, name) {
+                Some(index) => Some(attributes.len() + index),
                 None => None,
             },
         };
@@ -546,7 +691,7 @@ impl Program {
     /// The attribute at `location` ([`location`](Program::location)), and
     /// the step of its buffer.
     #[must_use]
-    pub fn attribute_at(&self, location: usize) -> Option<(VertexStep, &'static Attribute)> {
+    pub fn attribute_at(&self, location: usize) -> Option<(VertexStep, &Attribute)> {
         match location.checked_sub(self.attributes.len()) {
             None => Some((VertexStep::Vertex, &self.attributes[location])),
             Some(index) => self.instance_attributes.get(index).map(|attribute| (VertexStep::Instance, attribute)),
@@ -554,7 +699,7 @@ impl Program {
     }
 
     /// The attributes, each with its location and the step of its buffer.
-    pub fn locations(&self) -> impl Iterator<Item = (usize, VertexStep, &'static Attribute)> + use<> {
+    pub fn locations(&self) -> impl Iterator<Item = (usize, VertexStep, &Attribute)> {
         let vertex = self.attributes.iter().map(|attribute| (VertexStep::Vertex, attribute));
         let instance = self.instance_attributes.iter().map(|attribute| (VertexStep::Instance, attribute));
         vertex.chain(instance).enumerate().map(|(location, (step, attribute))| (location, step, attribute))
@@ -591,15 +736,15 @@ impl Program {
     /// ([`Variants::Defined`]), and those its sources test
     /// ([`Sources::defines`]), each once.
     #[must_use]
-    pub fn variant_defines(&self) -> Vec<&'static str> {
-        let buffers = self.buffers.iter().map(|buffer| buffer.variants);
-        let attributes = self.locations().map(|(_, _, attribute)| attribute.variants);
-        let textures = self.textures.iter().map(|texture| texture.variants);
-        let mut defines: Vec<&'static str> = buffers
+    pub fn variant_defines(&self) -> Vec<&str> {
+        let buffers = self.buffers.iter().map(|buffer| &buffer.variants);
+        let attributes = self.locations().map(|(_, _, attribute)| &attribute.variants);
+        let textures = self.textures.iter().map(|texture| &texture.variants);
+        let mut defines: Vec<&str> = buffers
             .chain(attributes)
             .chain(textures)
             .filter_map(|variants| match variants {
-                Variants::Defined(define) => Some(define),
+                Variants::Defined(define) => Some(define.as_ref()),
                 Variants::All | Variants::Standing | Variants::PerVertex => None,
             })
             .chain(self.sources.defines.iter().copied())
@@ -616,7 +761,7 @@ impl Program {
         let mut i = 0;
         while i < programs.len() {
             assert!(
-                programs[i].textures.len() <= MAX_TEXTURES,
+                cow_slice(&programs[i].textures).len() <= MAX_TEXTURES,
                 "a program has more textures than a program can sample"
             );
             i += 1;
@@ -627,7 +772,8 @@ impl Program {
     #[must_use]
     pub const fn is_depth_compare(&self, slot: TextureSlot) -> bool {
         let index = slot.index();
-        index < self.textures.len() && self.textures[index].is_depth_compare()
+        let textures = cow_slice(&self.textures);
+        index < textures.len() && textures[index].is_depth_compare()
     }
 
     /// The slot of the texture `name`, its index in
@@ -635,11 +781,12 @@ impl Program {
     /// where the program has no such texture, as the call does.
     #[must_use]
     pub const fn texture_slot(&self, name: &str) -> TextureSlot {
+        let textures = cow_slice(&self.textures);
         let mut slot = 0;
-        while slot < self.textures.len() && (self.textures[slot].is_unused() || !same(self.textures[slot].name, name)) {
+        while slot < textures.len() && (textures[slot].is_unused() || !same(cow_str(&textures[slot].name), name)) {
             slot += 1;
         }
-        assert!(slot < self.textures.len(), "the program has no texture of the name");
+        assert!(slot < textures.len(), "the program has no texture of the name");
         assert!(slot < MAX_TEXTURES, "the program has more textures than a program can sample");
         TextureSlot(slot as u8)
     }
@@ -649,12 +796,13 @@ impl Program {
     /// the call does.
     #[must_use]
     pub const fn buffer_id(&self, name: &str) -> BufferBinding {
+        let buffers = cow_slice(&self.buffers);
         let mut index = 0;
-        while index < self.buffers.len() && !same(self.buffers[index].name, name) {
+        while index < buffers.len() && !same(cow_str(&buffers[index].name), name) {
             index += 1;
         }
-        assert!(index < self.buffers.len(), "the program has no buffer of the name");
-        self.buffers[index].id
+        assert!(index < buffers.len(), "the program has no buffer of the name");
+        buffers[index].id
     }
 
     /// The id of the block `name` of [`buffers`](Program::buffers). For a
@@ -696,8 +844,8 @@ impl Program {
     /// Every buffer the program reads: the paint parameters (with the stages
     /// that read them), the projection buffer if any, and its own buffers.
     pub fn all_buffers(&self) -> impl Iterator<Item = ProgramBuffer> + use<'_> {
-        let paint_params = self.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS });
-        paint_params.into_iter().chain(self.projection_buffer().copied()).chain(self.buffers.iter().copied())
+        let paint_params = self.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS.clone() });
+        paint_params.into_iter().chain(self.projection_buffer().cloned()).chain(self.buffers.iter().cloned())
     }
 
     /// Whether `attribute` carries the per-vertex values of one of this
@@ -710,7 +858,7 @@ impl Program {
     /// The preprocessor `#if` directive that guards items read only in
     /// `variants`, or `None` when every variant reads them.
     #[must_use]
-    pub fn variant_condition(&self, variants: Variants) -> Option<String> {
+    pub fn variant_condition(&self, variants: &Variants) -> Option<String> {
         match variants {
             Variants::All => None,
             Variants::Standing => Some(format!("#if defined({TERRAIN_DEFINE})")),
@@ -734,7 +882,7 @@ impl Program {
     pub fn attribute_condition(&self, attribute: &Attribute) -> Option<String> {
         let property =
             self.is_property(attribute).then(|| format!("#if !defined({UNIFORM_DEFINE_PREFIX}{})", attribute.name));
-        match (self.variant_condition(attribute.variants), property) {
+        match (self.variant_condition(&attribute.variants), property) {
             (None, None) => None,
             (Some(condition), None) | (None, Some(condition)) => Some(condition),
             (Some(variants), Some(property)) => Some(format!("{variants}\n{property}")),
@@ -753,8 +901,8 @@ impl Program {
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let names: Vec<&str> = uniforms.into_iter().map(|property| property.name).collect();
-        let uniforms = PropertySet::of(self, |property| names.contains(&property.name));
+        let names: Vec<&str> = uniforms.into_iter().map(|property| property.name.as_ref()).collect();
+        let uniforms = PropertySet::of(self, |property| names.contains(&property.name.as_ref()));
         ShaderKey::variant(self, variant, uniforms)
     }
 }
@@ -786,11 +934,27 @@ pub fn try_write_conditional<E>(
     Ok(())
 }
 
+#[expect(clippy::ptr_arg, reason = "const fn cannot call Cow::deref")]
+const fn cow_str<'a>(s: &'a Cow<'static, str>) -> &'a str {
+    match s {
+        Cow::Borrowed(s) => s,
+        Cow::Owned(s) => s.as_str(),
+    }
+}
+
+#[expect(clippy::ptr_arg, reason = "const fn cannot call Cow::deref")]
+const fn cow_slice<'a, T: Clone>(s: &'a Cow<'static, [T]>) -> &'a [T] {
+    match s {
+        Cow::Borrowed(s) => s,
+        Cow::Owned(s) => s.as_slice(),
+    }
+}
+
 /// The index of the attribute `name` in `attributes`.
 const fn position(attributes: &[Attribute], name: &str) -> Option<usize> {
     let mut index = 0;
     while index < attributes.len() {
-        if same(attributes[index].name, name) {
+        if same(cow_str(&attributes[index].name), name) {
             return Some(index);
         }
         index += 1;
@@ -830,7 +994,7 @@ impl Hash for Program {
 
 impl fmt::Debug for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name)
+        f.write_str(&self.name)
     }
 }
 
@@ -846,20 +1010,20 @@ mod tests {
     }
 
     static TEST_PROGRAM: Program = Program {
-        name: "TestProgram",
-        buffers: &[ProgramBuffer::uniform::<SampleUBO>("sample", 0, Stages::Fragment)],
+        name: Cow::Borrowed("TestProgram"),
+        buffers: Cow::Borrowed(&[ProgramBuffer::uniform::<SampleUBO>("sample", 0, Stages::Fragment)]),
         paint_params: Some(Stages::Vertex),
         projection: Projection::PerDraw,
         clip_layer_depth: false,
-        attributes: &[
+        attributes: Cow::Borrowed(&[
             Attribute::new("pos", Float2),
             Attribute::new("opacity", Float),
-            Attribute::new("ground_height", Float).only_in(Variants::Standing),
-            Attribute::new("elevation", Float).only_in(Variants::Defined("ELEVATION_COLOR")),
-        ],
-        instance_attributes: &[],
-        textures: &[],
-        properties: &[Property::new("opacity"), Property::new("elevation")],
+            Attribute::new_in("ground_height", Float, Variants::Standing),
+            Attribute::new_in("elevation", Float, Variants::defined("ELEVATION_COLOR")),
+        ]),
+        instance_attributes: Cow::Borrowed(&[]),
+        textures: Cow::Borrowed(&[]),
+        properties: Cow::Borrowed(&[Property::new("opacity"), Property::new("elevation")]),
         defines: &["ELEVATION_COLOR"],
         sources: Sources::NONE,
     };
@@ -867,17 +1031,17 @@ mod tests {
     #[test]
     fn variant_defines_are_those_of_the_items_and_of_the_sources() {
         assert_eq!(TEST_PROGRAM.variant_defines(), ["ELEVATION_COLOR"]);
-        let sources = Sources::NONE.defines(&["WALL_OCCLUSION", "ELEVATION_COLOR"]);
+        let sources = Sources::builder().defines(&["WALL_OCCLUSION", "ELEVATION_COLOR"]).build();
         let program = Program {
-            name: "TestProgram",
-            buffers: &[],
+            name: Cow::Borrowed("TestProgram"),
+            buffers: Cow::Borrowed(&[]),
             paint_params: None,
             projection: Projection::None,
             clip_layer_depth: false,
-            attributes: TEST_PROGRAM.attributes,
-            instance_attributes: &[],
-            textures: &[],
-            properties: &[],
+            attributes: TEST_PROGRAM.attributes.clone(),
+            instance_attributes: Cow::Borrowed(&[]),
+            textures: Cow::Borrowed(&[]),
+            properties: Cow::Borrowed(&[]),
             defines: &["ELEVATION_COLOR", "WALL_OCCLUSION"],
             sources,
         };
@@ -902,23 +1066,27 @@ mod tests {
 
     #[test]
     fn all_buffers_lists_paint_params_projection_and_own_buffers() {
-        let names: Vec<(&str, Stages)> = TEST_PROGRAM.all_buffers().map(|b| (b.name, b.stages)).collect();
+        let names: Vec<(Cow<'static, str>, Stages)> = TEST_PROGRAM.all_buffers().map(|b| (b.name, b.stages)).collect();
         assert_eq!(
             names,
-            vec![("paintParams", Stages::Vertex), ("projectionVector", Stages::Vertex), ("sample", Stages::Fragment),]
+            vec![
+                (Cow::Borrowed("paintParams"), Stages::Vertex),
+                (Cow::Borrowed("projectionVector"), Stages::Vertex),
+                (Cow::Borrowed("sample"), Stages::Fragment),
+            ]
         );
     }
 
     #[test]
     fn variant_and_attribute_conditions_format_guards() {
-        assert_eq!(TEST_PROGRAM.variant_condition(Variants::All), None);
-        assert_eq!(TEST_PROGRAM.variant_condition(Variants::Standing).as_deref(), Some("#if defined(TERRAIN)"));
+        assert_eq!(TEST_PROGRAM.variant_condition(&Variants::All), None);
+        assert_eq!(TEST_PROGRAM.variant_condition(&Variants::Standing).as_deref(), Some("#if defined(TERRAIN)"));
         assert_eq!(
-            TEST_PROGRAM.variant_condition(Variants::PerVertex).as_deref(),
+            TEST_PROGRAM.variant_condition(&Variants::PerVertex).as_deref(),
             Some("#if !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_elevation)")
         );
         assert_eq!(
-            TEST_PROGRAM.variant_condition(Variants::Defined("ELEVATION_COLOR")).as_deref(),
+            TEST_PROGRAM.variant_condition(&Variants::defined("ELEVATION_COLOR")).as_deref(),
             Some("#if defined(ELEVATION_COLOR)")
         );
 

@@ -459,13 +459,13 @@ impl PaintRead {
         let attributes: Vec<VertexAttribute> = paint
             .attributes
             .iter()
-            .filter(|attribute| match attribute.name {
+            .filter(|attribute| match attribute.name.as_ref() {
                 "color" => !self.has_pattern,
                 "roof_color" => roofs && !self.has_pattern,
                 "roof_height" => self.pitched,
                 _ => true,
             })
-            .copied()
+            .cloned()
             .collect();
         VertexBinding { attributes: attributes.into(), ..paint.clone() }
     }
@@ -515,7 +515,7 @@ impl ExtrusionShaders {
         let uniforms = PaintRead { has_pattern: self.has_pattern, pitched: self.pitched }.uniforms(uniforms);
         let (roofs, walls) = extrusion_programs(self.has_pattern, self.walls);
         let key = |program: &'static Program, wall_occlusion: bool| {
-            let mut key = res.shader_key(program, uniforms, self.projection);
+            let mut key = res.shader_key(program, uniforms.clone(), self.projection);
             if self.pitched {
                 key = key.with_define(programs::PITCHED_ROOFS);
             }
@@ -577,7 +577,7 @@ fn read_quad_paint(paint: &VertexBinding, quad_paint: Option<&VertexBuffer>) -> 
 
 /// The attribute `name`, read as `format` at `offset`.
 const fn attribute(name: &'static str, format: AttributeDataType, offset: usize) -> VertexAttribute {
-    VertexAttribute { name, format, offset: offset as u32 }
+    VertexAttribute::new(name, format, offset as u32)
 }
 
 /// Reads each wall vertex's corner and its wall's outline vertex from
@@ -824,7 +824,7 @@ impl Layer for RenderFillExtrusionLayer {
                 shadows: false,
                 projection: cx.projection,
             };
-            let (roofs, walls) = shaders.keys(&mut cx.res, uniforms);
+            let (roofs, walls) = shaders.keys(&mut cx.res, uniforms.clone());
             cx.add(roofs);
             cx.add(walls);
         }
@@ -1237,13 +1237,13 @@ impl TileBuilder<'_> {
             shadows: has_shadows,
             projection: self.projection_variant,
         };
-        let (shader, wall_shader) = shaders.keys(res, paint_attributes.uniforms);
+        let (shader, wall_shader) = shaders.keys(res, paint_attributes.uniforms.clone());
         let (depth_shader, depth_wall_shader) = if has_shadows || elevation_colors.is_some() {
             // The pulled walls index the same height records in every pass.
             let wall_occlusion =
                 shaders.wall_occlusion && self.walls == Walls::Pulled && self.projection_variant.stands();
             ExtrusionShaders { shadows: false, wall_occlusion, by_elevation: false, ..shaders }
-                .keys(res, paint_attributes.uniforms)
+                .keys(res, paint_attributes.uniforms.clone())
         } else {
             (shader.clone(), wall_shader.clone())
         };
@@ -1757,7 +1757,7 @@ mod tests {
             // opacity.
             let paint = res.vertices(&[[0f32; 7]]);
             let attributes = [("base", Float, 0), ("color", Float4, 4), ("height", Float, 20), ("opacity", Float, 24)]
-                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+                .map(|(name, format, offset)| VertexAttribute::new(name, format, offset));
             // Seven words a vertex, six bits each: the base at 0, the height at
             // 5, the color at 1, the opacity at 6.
             let layout = 7 | 5 << 12 | 1 << 18 | 6 << 24;

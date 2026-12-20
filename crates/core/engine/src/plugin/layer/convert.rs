@@ -12,7 +12,7 @@ use mln_gfx::gpu::TextureFormat as GfxTextureFormat;
 use mln_gfx::projection_variant::ProjectionVariant as GfxProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::shaders::program::Program as GfxProgram;
+use mln_gfx::shaders::program::{Program as GfxProgram, ProgramRef};
 use mln_gfx::texture2d::SamplerState as GfxSamplerState;
 use mln_gfx::types::{
     CullFaceSideType, CullFaceWindingType, DepthMaskType, TextureChannelDataType, TextureFilterType, TextureWrapType,
@@ -443,7 +443,7 @@ pub(super) fn from_draw_range(r: DrawRange) -> PluginDrawRange {
 }
 
 pub(super) fn convert_vertex_binding(
-    program: &'static GfxProgram,
+    program: &GfxProgram,
     binding: &PluginVertexBinding<'_>,
 ) -> PluginResult<VertexBinding> {
     let buf = downcast_vertex_buffer(binding.buffer)?;
@@ -452,12 +452,8 @@ pub(super) fn convert_vertex_binding(
     }
     let mut attrs = Vec::with_capacity(binding.attributes.len());
     for attr in binding.attributes {
-        let static_name = resolve_attribute_name(program, attr.name)?;
-        attrs.push(VertexAttribute {
-            name: static_name,
-            format: to_attribute_format(attr.format),
-            offset: attr.offset,
-        });
+        let name = resolve_attribute_name(program, attr.name)?;
+        attrs.push(VertexAttribute { name, format: to_attribute_format(attr.format), offset: attr.offset });
     }
     Ok(VertexBinding::new(buf, binding.stride, attrs).starting_at(binding.first_vertex))
 }
@@ -573,7 +569,7 @@ impl GroundHeightsHandle for EngineGroundHeights {
 
 // Downcast helpers
 
-pub(super) fn downcast_program(p: &mln_plugin::Program) -> PluginResult<&'static GfxProgram> {
+pub(super) fn downcast_program(p: &mln_plugin::Program) -> PluginResult<ProgramRef> {
     p.handle()
         .as_any()
         .downcast_ref::<EngineProgram>()

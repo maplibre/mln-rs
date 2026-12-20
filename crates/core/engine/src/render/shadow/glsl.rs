@@ -1,6 +1,8 @@
 //! GLSL (Vulkan, OpenGL, and OpenGL ES) snippets and shaders for shadow
 //! projection, sampling, and ground shadow rendering.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 use mln_plugin::shadow_sample_glsl_body;
 
@@ -69,7 +71,7 @@ macro_rules! shadow_glsl_sample {
 
 /// Engine ground-shadow pass over flat Mercator and globe surfaces.
 pub(crate) const GROUND_SHADOW: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         crate::shadow_glsl_project_body!(),
         r"
 MLN_LOC(0) out highp vec3 v_shadow_coord;
@@ -89,8 +91,8 @@ void main() {
     );
 }
 "
-    ),
-    fragment: concat!(
+    )),
+    fragment: Cow::Borrowed(concat!(
         shadow_sample_glsl_body!(),
         r"
 MLN_LOC(0) in highp vec3 v_shadow_coord;
@@ -101,7 +103,7 @@ void main() {
     fragColor = vec4(factor, factor, factor, 1.0);
 }
 "
-    ),
+    )),
 };
 
-pub(crate) const GROUND_SHADOW_ES: GlslEsSource = GROUND_SHADOW.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static GROUND_SHADOW_ES: GlslEsSource = GROUND_SHADOW.es(&GlslEsDeclarations::DEFAULT);

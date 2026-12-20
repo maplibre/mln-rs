@@ -1184,7 +1184,8 @@ fn wall_frame(
     more: &[BindGroupEntry],
 ) -> Result<(Solid, ShaderId, BindingsId), GpuError> {
     let frame = solid(gpu, TextureFormat::Rgba8Unorm, [0.0, 0.0, 0.0, 0.0])?;
-    let uniforms = PropertySet::of(program, |property| ["color", "base", "height", "opacity"].contains(&property.name));
+    let uniforms =
+        PropertySet::of(program, |property| ["color", "base", "height", "opacity"].contains(&property.name.as_ref()));
     let shader = gpu.create_shader(&ShaderKey::new(program).with_uniforms(uniforms))?;
     // At clip depth 0.5.
     let s = 2.0 / EXTENT;

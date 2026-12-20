@@ -66,7 +66,7 @@ pub(crate) fn engine(program: &Program, stage: Stage, alignment: usize, packed: 
             Projection::None => {}
             Projection::Own => {
                 let _ = writeln!(out, "layout(std140) uniform {} {{", block.name);
-                for member in block.members {
+                for member in block.members.iter() {
                     declare_member(&mut out, declarations, block, member);
                 }
                 out.push_str("} projection;\n#define MLN_PROJECTION projection\n");
@@ -74,11 +74,11 @@ pub(crate) fn engine(program: &Program, stage: Stage, alignment: usize, packed: 
             Projection::PerDraw => {
                 let elements = ElementArray::for_context(block.size, alignment, packed)?;
                 if elements.is_window() {
-                    declare_elements(&mut out, declarations, block, PROJECTION.name, elements);
+                    declare_elements(&mut out, declarations, block, &PROJECTION.name, elements);
                     let _ = writeln!(out, "#define MLN_PROJECTION {}", PROJECTION.name);
                 } else {
                     let _ = writeln!(out, "layout(std140) uniform {} {{", block.name);
-                    for member in block.members {
+                    for member in block.members.iter() {
                         declare_member(&mut out, declarations, block, member);
                     }
                     out.push_str("} projection;\n#define MLN_PROJECTION projection\n");
@@ -140,35 +140,35 @@ pub(crate) fn program(
     let own = blocks(program).filter(|&(_, stages)| stages != Stages::Both && stage.reads(stages));
     for (buffer, _) in shared.chain(own) {
         let block = block(buffer)?;
-        let elements = match buffer.kind {
+        let elements = match &buffer.kind {
             BufferKind::Storage { stride, .. } => {
-                let array = ElementArray::for_context(stride, alignment, packed)?;
+                let array = ElementArray::for_context(*stride, alignment, packed)?;
                 array.is_window().then_some(array)
             }
             _ => None,
         };
-        write_conditional(&mut out, program.variant_condition(buffer.variants).as_deref(), |out| {
+        write_conditional(&mut out, program.variant_condition(&buffer.variants).as_deref(), |out| {
             if let Some(elements) = elements {
-                declare_elements(out, declarations, block, buffer.name, elements);
+                declare_elements(out, declarations, block, &buffer.name, elements);
             } else {
                 let _ = writeln!(out, "layout(std140) uniform {} {{", block.name);
-                for member in block.members {
+                for member in block.members.iter() {
                     declare_member(out, declarations, block, member);
                 }
                 let _ = writeln!(out, "}} {};", buffer.name);
             }
         });
     }
-    for texture in program.textures {
+    for texture in program.textures.iter() {
         if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }
-        write_conditional(&mut out, program.variant_condition(texture.variants).as_deref(), |out| {
+        write_conditional(&mut out, program.variant_condition(&texture.variants).as_deref(), |out| {
             if texture.is_depth_compare() {
                 // GLSL ES 3.00 has no default precision for `sampler2DShadow`.
                 let _ = writeln!(out, "uniform highp sampler2DShadow u_{};", texture.name);
             } else {
-                let sampler = if external(texture.name) { "samplerExternalOES" } else { "sampler2D" };
+                let sampler = if external(&texture.name) { "samplerExternalOES" } else { "sampler2D" };
                 let precision = precision::sampler(declarations, texture)
                     .map_or(String::new(), |precision| format!("{} ", precision.qualifier()));
                 let _ = writeln!(out, "uniform {precision}{sampler} u_{};", texture.name);
@@ -188,7 +188,7 @@ pub(crate) fn blocks(program: &Program) -> impl Iterator<Item = (&ProgramBuffer,
 
 /// The block of `buffer`. Fails for a vertex buffer, which GL ES binds as
 /// attributes.
-fn block(buffer: &ProgramBuffer) -> Result<&'static Block, String> {
+fn block(buffer: &ProgramBuffer) -> Result<&Block, String> {
     buffer.block().ok_or_else(|| format!("GL ES binds vertex buffer {} as attributes", buffer.name))
 }
 
@@ -204,7 +204,7 @@ fn declare_elements(
     elements: ElementArray,
 ) {
     let _ = writeln!(out, "struct {}Element {{", block.name);
-    for member in block.members {
+    for member in block.members.iter() {
         declare_member(out, declarations, block, member);
     }
     // `ElementArray::new` makes the stride a multiple of 16 past the block.
@@ -225,7 +225,7 @@ fn declare_elements(
 /// `declarations`.
 fn declare_member(out: &mut String, declarations: &GlslEsDeclarations, block: &Block, member: &Member) {
     let precision = precision::member(declarations, block, member).qualifier();
-    let name = member.name;
+    let name = &member.name;
     let _ = match member.ty {
         MemberType::Float => writeln!(out, "    {precision} float {name};"),
         MemberType::Int => writeln!(out, "    {precision} int {name};"),

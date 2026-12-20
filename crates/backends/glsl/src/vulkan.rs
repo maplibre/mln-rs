@@ -23,7 +23,7 @@ pub fn compose(source: &GlslSource, program: &Program, stage: Stage, defines: &s
 /// Identifies the composed stages, variant defines and paint bit order for
 /// freshness checks that run without the Vulkan SDK.
 pub fn fingerprint(program: &Program) -> Result<[u8; 32], String> {
-    let source = program.sources.glsl.ok_or("missing GLSL")?;
+    let source = program.sources.glsl.as_deref().ok_or("missing GLSL")?;
     let mut digest = Sha256::new();
     for stage in [Stage::Vertex, Stage::Fragment] {
         digest.update(compose(source, program, stage, "")?.replace("\r\n", "\n"));
@@ -35,8 +35,8 @@ pub fn fingerprint(program: &Program) -> Result<[u8; 32], String> {
         digest.update([0]);
     }
     digest.update([0]);
-    for property in program.properties {
-        digest.update(property.name);
+    for property in program.properties.iter() {
+        digest.update(property.name.as_ref());
         digest.update([0]);
     }
     Ok(digest.finalize().into())

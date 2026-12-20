@@ -1,6 +1,8 @@
 //! MSL snippets and shaders for shadow projection, sampling, and ground shadow
 //! rendering.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::MslSource;
 use mln_plugin::shadow_sample_msl_body;
 
@@ -70,9 +72,9 @@ macro_rules! shadow_msl_sample {
 
 /// Engine ground-shadow pass over flat Mercator and globe surfaces.
 pub(crate) const GROUND_SHADOW: MslSource = MslSource {
-    vertex_main_function: "vertexMain",
-    fragment_main_function: "fragmentMain",
-    source: concat!(
+    vertex_main_function: Cow::Borrowed("vertexMain"),
+    fragment_main_function: Cow::Borrowed("fragmentMain"),
+    source: Cow::Borrowed(concat!(
         crate::shadow_msl_project_body!(),
         shadow_sample_msl_body!(),
         r"
@@ -107,6 +109,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(factor, factor, factor, 1.0);
 }
 "
-    ),
+    )),
     fast_math: true,
 };

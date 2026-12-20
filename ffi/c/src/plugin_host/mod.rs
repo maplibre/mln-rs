@@ -857,17 +857,17 @@ impl<T> OwnedHandleMap<T> {
 /// table locks to avoid reentrancy deadlocks.
 #[cfg(any(target_family = "wasm", test))]
 pub(crate) fn drain_owner_handles(owner: HandleOwner) {
-    let (loaded, weak, exprs, after_gpus) = {
+    let (programs, loaded, weak, exprs, after_gpus) = {
         let mut tables = GLOBAL_HANDLES.lock();
-        let _ = tables.programs.drain_owner(owner);
         (
+            tables.programs.drain_owner(owner),
             tables.loaded_resources.drain_owner(owner),
             tables.weak_resources.drain_owner(owner),
             tables.compiled_exprs.drain_owner(owner),
             tables.after_gpus.drain_owner(owner),
         )
     };
-    drop((loaded, weak, exprs, after_gpus));
+    drop((programs, loaded, weak, exprs, after_gpus));
 
     let render_drained = with_render_handles(|tables| {
         (
@@ -884,7 +884,7 @@ pub(crate) fn drain_owner_handles(owner: HandleOwner) {
 }
 
 pub(crate) struct GlobalHandleTables {
-    pub(crate) programs: OwnedHandleMap<&'static Program>,
+    pub(crate) programs: OwnedHandleMap<Arc<Program>>,
     pub(crate) loaded_resources: OwnedHandleMap<Arc<HostLoadedResource>>,
     pub(crate) weak_resources: OwnedHandleMap<Weak<LayerResource>>,
     pub(crate) compiled_exprs: OwnedHandleMap<Arc<EngineCompiledExpr>>,

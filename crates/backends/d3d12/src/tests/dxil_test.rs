@@ -19,7 +19,7 @@ fn every_program_compiles_to_dxil() {
     for program in every_program() {
         for &projection in projection_variants(program) {
             let per_vertex = program.variant_key([], projection);
-            let mut keys = vec![per_vertex.clone(), program.variant_key(program.properties, projection)];
+            let mut keys = vec![per_vertex.clone(), program.variant_key(program.properties.iter(), projection)];
             keys.extend(program.properties.iter().map(|property| program.variant_key([property], projection)));
             for name in program.variant_defines() {
                 keys.push(per_vertex.clone().with_named_define(name, "").unwrap());
@@ -48,11 +48,11 @@ fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
     let compiler = compiler();
     for program in every_program() {
         for &projection in projection_variants(program) {
-            for uniforms in [&[][..], program.properties] {
+            for uniforms in [&[][..], program.properties.as_ref()] {
                 let key = program.variant_key(uniforms, projection);
                 let compiled = compiler.compile(&key).expect("the program");
                 let reads = program.name.contains("Pulled")
-                    || ["SymbolSDFShader", "SymbolTextAndIconShader"].contains(&program.name);
+                    || ["SymbolSDFShader", "SymbolTextAndIconShader"].contains(&program.name.as_ref());
                 assert_eq!(compiled.reads_draw_offsets, reads, "{} {projection:?}", program.name);
             }
         }

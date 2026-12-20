@@ -27,6 +27,8 @@
 //! are near the wall, into the layer's target, where the darkest stays, and
 //! again onto the frame, which darkens by what the target holds there.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::shadow::wgsl::shadow_sample;
 use mln_gfx::shaders::source::WgslSource;
 
@@ -715,7 +717,7 @@ macro_rules! wall {
 
 /// The fill extrusion roofs.
 pub(crate) const FILL_EXTRUSION: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         r#"
 "#,
         plain_declarations!(),
@@ -777,14 +779,14 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(SHADING),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_EXTRUSION_FRAGMENT)),
+    prelude: Some(Cow::Borrowed(SHADING)),
 };
 
 /// The instanced fill extrusion walls.
 pub(crate) const FILL_EXTRUSION_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         r#"
 "#,
         plain_declarations!(),
@@ -817,14 +819,14 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(SHADING),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_EXTRUSION_FRAGMENT)),
+    prelude: Some(Cow::Borrowed(SHADING)),
 };
 
 /// The pulled fill extrusion walls.
 pub(crate) const FILL_EXTRUSION_PULLED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         r#"
 // What the instanced walls read as attributes.
 struct VertexInput {
@@ -929,14 +931,14 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(SHADING),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_EXTRUSION_FRAGMENT)),
+    prelude: Some(Cow::Borrowed(SHADING)),
 };
 
 /// The fill extrusion pattern roofs.
 pub(crate) const FILL_EXTRUSION_PATTERN: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         pattern_pos!(),
         r#"
 "#,
@@ -971,14 +973,14 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
-    prelude: Some(SHADING),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_EXTRUSION_PATTERN_FRAGMENT)),
+    prelude: Some(Cow::Borrowed(SHADING)),
 };
 
 /// The instanced fill extrusion pattern walls.
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         pattern_pos!(),
         r#"
 "#,
@@ -1014,9 +1016,9 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
-    prelude: Some(SHADING),
+    ))),
+    fragment: Some(Cow::Borrowed(FILL_EXTRUSION_PATTERN_FRAGMENT)),
+    prelude: Some(Cow::Borrowed(SHADING)),
 };
 
 /// The ground's occlusion around the walls: an instance is a wall, as the
@@ -1026,7 +1028,7 @@ fn main(in: VertexInput) -> VertexOutput {
 /// variant (`OCCLUSION_RESOLVE`) draws the same quads onto the frame, which
 /// darkens by what the first drew into the layer's target at its pixel.
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: WgslSource = WgslSource {
-    vertex: Some(concat!(
+    vertex: Some(Cow::Borrowed(concat!(
         r#"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -1084,8 +1086,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 "#
-    )),
-    fragment: Some(
+    ))),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -1108,6 +1110,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #endif
 }
 ",
-    ),
+    )),
     prelude: None,
 };

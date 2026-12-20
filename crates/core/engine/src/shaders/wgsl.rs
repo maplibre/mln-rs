@@ -1,9 +1,11 @@
 //! The WGSL of the engine's programs.
 
+use std::borrow::Cow;
+
 use mln_gfx::shaders::source::WgslSource;
 
 pub(crate) const ATMOSPHERE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -22,8 +24,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @location(0) view_direction: vec3<f32>,
@@ -121,12 +123,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return vec4<f32>(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 pub(crate) const CLIPPING_MASK: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -140,20 +142,20 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 0.0);
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 pub(crate) const GLOBE_DEPTH: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -166,15 +168,15 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0);
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
@@ -182,7 +184,7 @@ fn main() -> @location(0) vec4<f32> {
 /// texel for texel, with its opacity and, for the blend modes that no blend
 /// function expresses, against a copy of the frame (`backdrop_texture`).
 pub(crate) const LAYER_COMPOSITE: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 @vertex
 fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
@@ -190,8 +192,8 @@ fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return vec4<f32>(pos * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 // The blend modes that no blend function expresses, of the W3C compositing
 // spec, on premultiplied colors.
@@ -311,12 +313,12 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return composite(src, textureLoad(backdrop, texel, 0), props.blend);
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
 pub(crate) const SKY: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -335,8 +337,8 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 struct FragmentInput {
     @location(0) pos: vec2<f32>,
@@ -381,7 +383,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return color * mix(1.0, opacity, sky.sky_blend);
 }
 ",
-    ),
+    )),
     prelude: None,
 };
 
@@ -389,7 +391,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 /// fragment samples the planes where its texel is, and turns a YUV sample
 /// into RGB.
 pub(crate) const VIDEO_FRAME: WgslSource = WgslSource {
-    vertex: Some(
+    vertex: Some(Cow::Borrowed(
         r"
 @vertex
 fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
@@ -397,8 +399,8 @@ fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return vec4<f32>(pos * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
-    ),
-    fragment: Some(
+    )),
+    fragment: Some(Cow::Borrowed(
         r"
 @fragment
 fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
@@ -422,6 +424,6 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 #endif
 }
 ",
-    ),
+    )),
     prelude: None,
 };

@@ -4,6 +4,8 @@
 //! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
 //! use each fragment's height above the ground to attenuate ambient light.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::shadow::glsl::{shadow_project, shadow_sample};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
@@ -393,7 +395,7 @@ void main() {
 );
 
 pub(crate) const FILL_EXTRUSION: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         plain_vertex!(),
         r"
 void main() {
@@ -480,11 +482,11 @@ void main() {
 #endif
 }
 "
-    ),
-    fragment: PLAIN_FRAGMENT,
+    )),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
-pub(crate) const FILL_EXTRUSION_ES: GlslEsSource = FILL_EXTRUSION.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static FILL_EXTRUSION_ES: GlslEsSource = FILL_EXTRUSION.es(&GlslEsDeclarations::DEFAULT);
 
 /// The body of the fill extrusion walls' vertex stages, with `$top`, the
 /// text that gives the wall's `top` ([`wall_top`]), which reads its
@@ -582,7 +584,7 @@ macro_rules! fill_extrusion_wall_main {
 }
 
 pub(crate) const FILL_EXTRUSION_INSTANCED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         wall_normal!(),
         plain_vertex!(),
         r"
@@ -591,18 +593,18 @@ void main() {
         fill_extrusion_wall_main!(wall_top!()),
         r"}
 "
-    ),
-    fragment: PLAIN_FRAGMENT,
+    )),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
-pub(crate) const FILL_EXTRUSION_INSTANCED_ES: GlslEsSource = FILL_EXTRUSION_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static FILL_EXTRUSION_INSTANCED_ES: GlslEsSource = FILL_EXTRUSION_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
 
 /// The walls of the instanced walls as quads without vertex
 /// inputs. A vertex reads its wall's outline vertices and paint values from
 /// storage buffers, by its index. (Vulkan only. GL ES vertex stages
 /// read no storage buffers.)
 pub(crate) const FILL_EXTRUSION_PULLED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         wall_normal!(),
         plain_vertex!(),
         r"
@@ -661,8 +663,8 @@ void main() {
         fill_extrusion_wall_main!(flat_wall_top!()),
         r"}
 "
-    ),
-    fragment: PLAIN_FRAGMENT,
+    )),
+    fragment: Cow::Borrowed(PLAIN_FRAGMENT),
 };
 
 /// The patterned roofs' and walls' fragment stage.
@@ -750,7 +752,7 @@ void main() {
 );
 
 pub(crate) const FILL_EXTRUSION_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         pattern_pos!(),
         r"
 invariant gl_Position;
@@ -900,14 +902,14 @@ void main() {
     v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos);
 }
 ",
-    ),
-    fragment: PATTERN_FRAGMENT,
+    )),
+    fragment: Cow::Borrowed(PATTERN_FRAGMENT),
 };
 
-pub(crate) const FILL_EXTRUSION_PATTERN_ES: GlslEsSource = FILL_EXTRUSION_PATTERN.es(&GlslEsDeclarations::DEFAULT);
+pub(crate) static FILL_EXTRUSION_PATTERN_ES: GlslEsSource = FILL_EXTRUSION_PATTERN.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: GlslSource = GlslSource {
-    vertex: concat!(
+    vertex: Cow::Borrowed(concat!(
         pattern_pos!(),
         wall_normal!(),
         r"
@@ -1086,11 +1088,11 @@ void main() {
     v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos);
 }
 ",
-    ),
-    fragment: PATTERN_FRAGMENT,
+    )),
+    fragment: Cow::Borrowed(PATTERN_FRAGMENT),
 };
 
-pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
+pub(crate) static FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
     FILL_EXTRUSION_PATTERN_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
 
 /// The ground's occlusion around the walls: an instance is a wall, as the
@@ -1100,7 +1102,8 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
 /// variant (`OCCLUSION_RESOLVE`) draws the same quads onto the frame, which
 /// darkens by what the first drew into the layer's target at its pixel.
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 #ifndef OCCLUSION_RESOLVE
 MLN_LOC(0) out highp vec2 v_from_wall;
 MLN_LOC(1) flat out highp vec2 v_wall;
@@ -1169,7 +1172,9 @@ void main() {
 #endif
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 #ifndef OCCLUSION_RESOLVE
 MLN_LOC(0) in highp vec2 v_from_wall;
 MLN_LOC(1) flat in highp vec2 v_wall;
@@ -1188,7 +1193,8 @@ void main() {
 #endif
 }
 ",
+    ),
 };
 
-pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource =
+pub(crate) static FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource =
     FILL_EXTRUSION_GROUND_OCCLUSION.es(&GlslEsDeclarations::DEFAULT);

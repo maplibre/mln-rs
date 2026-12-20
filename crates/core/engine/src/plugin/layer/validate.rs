@@ -151,10 +151,6 @@ pub(super) struct ValidatedProperty {
     pub(super) resource: Option<ResourceSpec>,
 }
 
-pub(super) fn leak_str(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
 /// A validated [`mln_plugin::LayerDesc`] ready to build a [`DynamicLayerType`].
 pub struct ValidatedLayerDesc {
     name: String,
@@ -194,7 +190,7 @@ impl ValidatedLayerDesc {
                     scope: p.scope,
                     data_driven: p.data_driven,
                     default,
-                    attribute: p.attribute.map(leak_str),
+                    attribute: p.attribute.map(Cow::Owned),
                     paint_lays_out: p.paint_lays_out,
                     resource: p.resource,
                     transitions: p.transitions,

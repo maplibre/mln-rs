@@ -12,11 +12,19 @@ use crate::draw::vertices::VertexBuffer;
 
 /// An attribute of a vertex layout: the program attribute `name`, read as
 /// `format` at `offset` bytes into each vertex.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VertexAttribute {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub format: AttributeDataType,
     pub offset: u32,
+}
+
+impl VertexAttribute {
+    /// A static attribute descriptor usable in `const` slices.
+    #[must_use]
+    pub const fn new(name: &'static str, format: AttributeDataType, offset: u32) -> Self {
+        VertexAttribute { name: Cow::Borrowed(name), format, offset }
+    }
 }
 
 /// A `#[repr(C)]` vertex type, and the attributes a program reads of it.
@@ -43,7 +51,7 @@ macro_rules! vertex_attributes {
         impl $crate::draw::Vertex for $vertex {
             const ATTRIBUTES: &'static [$crate::draw::VertexAttribute] = &[$(
                 $crate::draw::VertexAttribute {
-                    name: $name,
+                    name: ::std::borrow::Cow::Borrowed($name),
                     format: $crate::__private::mln_gfx::gfx_types::AttributeDataType::$format,
                     offset: ::core::mem::offset_of!($vertex, $field) as u32,
                 },
@@ -102,11 +110,11 @@ impl VertexBinding {
     }
 
     /// The attributes, as an attribute array holds them.
-    fn shared(&self) -> impl Iterator<Item = (&'static str, SharedAttribute)> + '_ {
+    fn shared(&self) -> impl Iterator<Item = (Cow<'static, str>, SharedAttribute)> + '_ {
         self.attributes.iter().map(|attribute| {
             let shared = SharedAttribute::new(self.buffer.clone(), attribute.format, attribute.offset, self.stride)
                 .starting_at(self.first_vertex);
-            (attribute.name, shared)
+            (attribute.name.clone(), shared)
         })
     }
 }

@@ -1,5 +1,7 @@
 //! The MSL of the circles' program.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
@@ -221,15 +223,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 }
 
 pub(crate) const CIRCLE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;"),
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;")),
     fast_math: true,
 };
 
 pub(crate) const CIRCLE_GRID: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = vertx.extrude;"),
+    vertex_main_function: Cow::Borrowed(r"vertexMain"),
+    fragment_main_function: Cow::Borrowed(r"fragmentMain"),
+    source: Cow::Borrowed(circle_source!("    const float2 extrude = vertx.extrude;")),
     fast_math: true,
 };

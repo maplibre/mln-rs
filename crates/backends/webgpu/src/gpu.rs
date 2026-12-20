@@ -16,7 +16,7 @@ use mln_gfx::gpu::{
     StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
     VertexBufferLayout, VertexStep, Wait,
 };
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::ProgramRef;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{
     ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType,
@@ -287,7 +287,7 @@ fn emit(buf: &mut Vec<u32>, words: &[u32]) {
 }
 
 struct Shader {
-    program: &'static Program,
+    program: ProgramRef,
     vs: Handle,
     fs: Handle,
     buffers: Option<Handle>,
@@ -1174,8 +1174,11 @@ impl Gpu for WebGpu {
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let program = key.program();
-        let source =
-            program.sources.wgsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", program.name)))?;
+        let source = program
+            .sources
+            .wgsl
+            .as_deref()
+            .ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", program.name)))?;
         let webgpu::Shader { vertex, fragment, declaration } =
             webgpu::specialize(key, source, self.device.limits().immediates)?;
         let dev = self.device.id();
@@ -1196,7 +1199,7 @@ impl Gpu for WebGpu {
         };
         let count = layouts.iter().rposition(|&id| id != 0).map_or(0, |i| i + 1);
         Ok(self.shaders.insert(Shader {
-            program,
+            program: key.program().clone(),
             vs: Handle::new(js::create_shader_module(dev, &vertex)),
             fs: Handle::new(js::create_shader_module(dev, &fragment)),
             buffers,

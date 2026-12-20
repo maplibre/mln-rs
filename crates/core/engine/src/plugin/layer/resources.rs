@@ -231,7 +231,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
 
         let mut vertices = Vec::with_capacity(desc.vertex_bindings.len() + 1);
         for binding in desc.vertex_bindings {
-            vertices.push(convert_vertex_binding(program, binding)?);
+            vertices.push(convert_vertex_binding(&program, binding)?);
         }
 
         let mut instances = if desc.instance_bindings.is_empty() {
@@ -239,7 +239,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         } else {
             let mut inst = Vec::with_capacity(desc.instance_bindings.len() + 1);
             for binding in desc.instance_bindings {
-                inst.push(convert_vertex_binding(program, binding)?);
+                inst.push(convert_vertex_binding(&program, binding)?);
             }
             Some(inst)
         };
@@ -247,7 +247,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         let mut uniforms = Uniforms::default();
         if let Some(paint) = desc.paint_attributes {
             let paint = downcast_paint_attributes(paint)?;
-            uniforms = paint.uniforms;
+            uniforms = paint.uniforms.clone();
             for paint_binding in paint.bindings() {
                 if let Some(ref mut inst) = instances {
                     inst.push(paint_binding.clone());

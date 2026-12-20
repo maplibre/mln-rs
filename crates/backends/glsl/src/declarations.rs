@@ -53,7 +53,7 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
     // The structs the stage declares.
     let mut structs: Vec<&str> = Vec::new();
     if stage == Stage::Vertex {
-        structs.push(ProjectionUBO::BLOCK.name);
+        structs.push(&ProjectionUBO::BLOCK.name);
         for (location, _, attribute) in program.locations() {
             let ty = input_type(attribute, program.is_property(attribute));
             let condition = program.attribute_condition(attribute);
@@ -69,10 +69,10 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
         out.push_str("layout(push_constant) uniform Constants {\n    int ubo_index;\n} constant;\n");
     }
     for buffer in buffers {
-        let condition = program.variant_condition(buffer.variants);
+        let condition = program.variant_condition(&buffer.variants);
         try_write_conditional(&mut out, condition.as_deref(), |out| declare_buffer(out, buffer, &structs))?;
-        if let BufferKind::Storage { block, .. } = buffer.kind {
-            structs.push(block.name);
+        if let BufferKind::Storage { block, .. } = &buffer.kind {
+            structs.push(&block.name);
         }
     }
     if stage == Stage::Vertex {
@@ -85,13 +85,13 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
         }
     }
     let image_set = DescriptorSetType::DrawableImage.set_index();
-    for (slot, texture) in TextureSlot::all().zip(program.textures) {
+    for (slot, texture) in TextureSlot::all().zip(program.textures.iter()) {
         if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }
-        let condition = program.variant_condition(texture.variants);
+        let condition = program.variant_condition(&texture.variants);
         write_conditional(&mut out, condition.as_deref(), |out| {
-            let (name, binding) = (texture.name, image_texture_binding(slot));
+            let (name, binding) = (texture.name.as_ref(), image_texture_binding(slot));
             let _ = writeln!(out, "layout(set = {image_set}, binding = {binding}) uniform texture2D {name}_texture;");
             if texture.is_depth_compare() {
                 let binding = image_sampler_binding(slot);
@@ -141,10 +141,10 @@ fn input_type(attribute: &Attribute, property: bool) -> &'static str {
 fn declare_buffer(out: &mut String, buffer: &ProgramBuffer, structs: &[&str]) -> Result<(), String> {
     let (set, binding) =
         buffer_binding(buffer).ok_or_else(|| format!("the layout has no binding for buffer {}", buffer.name))?;
-    let (set, name) = (set.set_index(), buffer.name);
-    match buffer.kind {
-        BufferKind::Uniform(block) | BufferKind::DrawUniform(block) if structs.contains(&block.name) => {
-            let block = block.name;
+    let (set, name) = (set.set_index(), buffer.name.as_ref());
+    match &buffer.kind {
+        BufferKind::Uniform(block) | BufferKind::DrawUniform(block) if structs.contains(&block.name.as_ref()) => {
+            let block = block.name.as_ref();
             let _ = writeln!(
                 out,
                 "layout(set = {set}, binding = {binding}) uniform {block}Block {{\n    {block} {name};\n}};"
@@ -156,10 +156,10 @@ fn declare_buffer(out: &mut String, buffer: &ProgramBuffer, structs: &[&str]) ->
             let _ = writeln!(out, "}} {name};");
         }
         BufferKind::Storage { block, stride } => {
-            if !structs.contains(&block.name) {
-                declare_struct(out, block, stride);
+            if !structs.contains(&block.name.as_ref()) {
+                declare_struct(out, block, *stride);
             }
-            let block = block.name;
+            let block = block.name.as_ref();
             let _ = writeln!(
                 out,
                 "layout(std140, set = {set}, binding = {binding}) readonly buffer {block}Vector {{\n    {block} elements[];\n}} {name};"
@@ -189,8 +189,8 @@ fn declare_struct(out: &mut String, block: &Block, stride: usize) {
 /// Writes the members of `block`, padded to `stride` bytes with `vec4`s: a
 /// block's size is a multiple of 16.
 fn members(out: &mut String, block: &Block, stride: usize) {
-    for member in block.members {
-        let name = member.name;
+    for member in block.members.iter() {
+        let name = member.name.as_ref();
         let _ = match member.ty {
             MemberType::Float => writeln!(out, "    float {name};"),
             MemberType::Int => writeln!(out, "    int {name};"),

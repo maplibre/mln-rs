@@ -1,18 +1,24 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the heatmaps'
 //! programs.
 
+use std::borrow::Cow;
+
 use mln_engine::draw::ground::glsl::ground_visibility;
-use mln_gfx::shaders::block::UniformBlock;
+use mln_gfx::shaders::block::{BlockRef, UniformBlock};
 use mln_gfx::shaders::source::Precision::{Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
 
 /// The precisions of the heatmaps' values.
-const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
-    attributes: &[(Medium, &["radius"])],
-    ..GlslEsDeclarations::DEFAULT
+static HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: Cow::Borrowed(&[(
+        BlockRef::Static(HeatmapDrawableUBO::BLOCK),
+        Low,
+        Cow::Borrowed(&[Cow::Borrowed("weight_t"), Cow::Borrowed("radius_t")]),
+    )]),
+    attributes: Cow::Borrowed(&[(Medium, Cow::Borrowed(&[Cow::Borrowed("radius")]))]),
+    highp_samplers: Cow::Borrowed(&[]),
 };
 
 macro_rules! heatmap_vertex {
@@ -133,19 +139,22 @@ void main() {
 ";
 
 pub(crate) const HEATMAP: GlslSource = GlslSource {
-    vertex: heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
-    fragment: HEATMAP_FRAGMENT,
+    vertex: Cow::Borrowed(heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;")),
+    fragment: Cow::Borrowed(HEATMAP_FRAGMENT),
 };
 
-pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
+pub(crate) static HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
 
-pub(crate) const HEATMAP_GRID: GlslSource =
-    GlslSource { vertex: heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;"), fragment: HEATMAP_FRAGMENT };
+pub(crate) const HEATMAP_GRID: GlslSource = GlslSource {
+    vertex: Cow::Borrowed(heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;")),
+    fragment: Cow::Borrowed(HEATMAP_FRAGMENT),
+};
 
-pub(crate) const HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
+pub(crate) static HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
 
 pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 
 MLN_LOC(0) out highp vec2 v_pos;
 
@@ -160,7 +169,8 @@ void main() {
 #endif
 }
 ",
-    fragment: concat!(
+    ),
+    fragment: Cow::Borrowed(concat!(
         r"
 
 MLN_LOC(0) in highp vec2 v_pos;
@@ -207,16 +217,19 @@ void main() {
     fragColor = mln_fog(color, inv_w);
 }
 "
-    ),
+    )),
 };
 
 /// The ground's depth is the bits of `f32`s, which only a `highp` sampler
 /// reads whole.
-pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource =
-    HEATMAP_TEXTURE.es(&GlslEsDeclarations { highp_samplers: &["ground_depth"], ..GlslEsDeclarations::DEFAULT });
+static HEATMAP_TEXTURE_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations::highp_samplers(&[Cow::Borrowed("ground_depth")]);
+
+pub(crate) static HEATMAP_TEXTURE_ES: GlslEsSource = HEATMAP_TEXTURE.es(&HEATMAP_TEXTURE_DECLARATIONS);
 
 pub(crate) const HEATMAP_SHAPE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: Cow::Borrowed(
+        r"
 MLN_LOC(0) out highp vec4 v_edge;
 #ifdef HEATMAP_POLYGON
 MLN_LOC(1) out highp float v_kind;
@@ -366,7 +379,9 @@ void main() {
 #endif
 }
 ",
-    fragment: r"
+    ),
+    fragment: Cow::Borrowed(
+        r"
 MLN_LOC(0) in highp vec4 v_edge;
 #ifdef HEATMAP_POLYGON
 MLN_LOC(1) in highp float v_kind;
@@ -418,6 +433,7 @@ void main() {
     }
 }
 ",
+    ),
 };
 
-pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_DECLARATIONS);
+pub(crate) static HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_DECLARATIONS);
