@@ -325,12 +325,11 @@ fn a_pitched_view_keeps_the_tiles_whose_content_rises_into_it() {
     }
 }
 
-/// At the default zoom tolerance, a view pitched as far as 60 degrees, no
-/// wider than 16:9, shows every tile at one zoom, the nominal one: on a map
-/// and a globe, on flat ground and over terrain. Turning terrain or the
-/// globe on changes no tile's zoom.
+/// At the default tolerance, pitching to 60 degrees keeps the nominal
+/// detail in a local view. On the globe the latitude scale can put tiles
+/// just below a whole zoom even when the center is exactly on it.
 #[test]
-fn the_default_tolerance_keeps_a_view_pitched_60_degrees_at_one_zoom() {
+fn the_default_tolerance_preserves_local_detail_at_60_degrees() {
     let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, overscale: false };
     let mut sea_level = ElevationRanges::default();
     sea_level.insert(cn(0, 0, 0), 0.0, 0.0);
@@ -355,7 +354,10 @@ fn the_default_tolerance_keeps_a_view_pitched_60_degrees_at_one_zoom() {
                     let zooms =
                         |tiles: &[OverscaledTileID]| tiles.iter().map(|tile| tile.canonical.z).collect::<Vec<_>>();
                     assert!(zooms(&cover(&by_size)).iter().any(|&zoom| zoom < z), "{case}, by size");
-                    assert!(zooms(&cover(&held)).iter().all(|&zoom| zoom == z), "{case}: {:?}", zooms(&cover(&held)));
+                    let held_zooms = zooms(&cover(&held));
+                    let split = transform.view().is_globe() && zoom.fract() == 0.0;
+                    assert!(held_zooms.contains(&z), "{case}: {held_zooms:?}");
+                    assert!(held_zooms.iter().all(|&i| i == z || (split && i == z - 1)), "{case}: {held_zooms:?}");
                 }
             }
         }
@@ -478,6 +480,20 @@ fn a_globe_view_covers_the_tiles_it_shows() {
     let polar_ring: Vec<_> = cover.iter().filter(|t| t.canonical.z == 5 && t.canonical.y == 31).collect();
     assert_eq!(32, polar_ring.len(), "all 32 tiles of the south polar ring");
     assert!(cover.iter().any(|t| t.canonical.z == 6), "wider lower-latitude tiles load finer: {cover:?}");
+}
+
+/// Moving the camera across the latitude of a tile can put the tile under
+/// the camera or well off center without changing the size of the globe.
+#[test]
+fn panning_across_florida_keeps_its_detail_at_a_fixed_globe_size() {
+    let projection = ViewProjection::vertical_perspective();
+    for lat in [10.0, 25.0, 33.0, 45.0, 50.0] {
+        let zoom = 4.1 + projection.zoom_delta_for_latitudes(0.0, lat);
+        let transform = globe(1024, &at(lat, -80.0, zoom));
+        let parameters = TileCoverParameters { requested_zoom: Some(transform.view().zoom()), ..params(&transform) };
+        let cover = tile_cover(&parameters, zoom.floor() as u8, ZOOM_RANGE, None);
+        assert!(cover.contains(&os(4, 4, 6)), "center {lat}°: {cover:?}");
+    }
 }
 
 /// Panning north/south on the globe at a constant apparent planet size keeps
