@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use geo_types::{Geometry, Polygon};
 use mln_style::feature::{
-    GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef, to_geometry_collection,
+    GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value, ValueRef, to_geometry_collection,
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
 use mln_style::sources::tileset::PromoteId;
@@ -75,7 +75,13 @@ impl TileData {
             }
             TileData::Features(features) => Some(TileLayer::Features(features, &[])),
             TileData::Parts(parts) => Some(TileLayer::Features(&parts.features, &parts.whole_polygons)),
-            TileData::Cut(data) => data.layer(name)?.map(TileLayer::Cut),
+            TileData::Cut(data) => match data.ancestor().data().layer(name)? {
+                Some(ancestor) => {
+                    let cut = data.layer_with(name, &ancestor)?;
+                    Some(TileLayer::Cut(cut, Box::new(ancestor)))
+                }
+                None => None,
+            },
         })
     }
 
@@ -129,6 +135,10 @@ impl<'a> TileLayers<'a> {
     pub(crate) fn new(data: &'a TileData) -> Self {
         let mvt = match data {
             TileData::Mvt(tile) => Some(MvtLayers::new(tile)),
+            TileData::Cut(cut) => match cut.ancestor().data() {
+                TileData::Mvt(tile) => Some(MvtLayers::new(tile)),
+                _ => None,
+            },
             _ => None,
         };
         TileLayers { inner: TileLayersInner::Raw { data, mvt } }
@@ -152,6 +162,15 @@ impl<'a> TileLayers<'a> {
         match &self.inner {
             TileLayersInner::Raw { data: TileData::Mvt(tile), mvt: Some(layers) } => {
                 Ok(layers.layer(name)?.map(|layer| TileLayer::Mvt(layer, id_property(tile.promote_id(), name))))
+            }
+            TileLayersInner::Raw { data: TileData::Cut(cut), mvt: Some(layers) } => {
+                let TileData::Mvt(tile) = cut.ancestor().data() else {
+                    return self.data().layer(name);
+                };
+                let Some(mvt_layer) = layers.layer(name)? else { return Ok(None) };
+                let ancestor = TileLayer::Mvt(mvt_layer, id_property(tile.promote_id(), name));
+                let cut_layer = cut.layer_with(name, &ancestor)?;
+                Ok(Some(TileLayer::Cut(cut_layer, Box::new(ancestor))))
             }
             TileLayersInner::Raw { data, .. } => data.layer(name),
             TileLayersInner::Overridden { inner, edits, .. } => {
@@ -188,9 +207,9 @@ pub enum TileLayer<'a> {
     /// Features, and the polygons of theirs that their source cut the tile
     /// through, whole ([`FeatureParts::whole_polygons`]).
     Features(&'a [GeoJsonFeature], &'a [WholePolygon]),
-    /// The features of an ancestor's layer that reach a cut tile, with their
-    /// geometry there.
-    Cut(Arc<CutLayer>),
+    /// The features of an ancestor's layer that reach a cut tile, paired with
+    /// the ancestor's layer for lazy property and geometry lookups.
+    Cut(Arc<CutLayer>, Box<TileLayer<'a>>),
     /// A base layer overlaid with sparse feature-transform edits.
     Transformed(Box<TileLayer<'a>>, Arc<TransformedFeatures>),
 }
@@ -242,7 +261,7 @@ impl TileLayer<'_> {
             TileLayer::Mvt(layer, _) => layer.name(),
             TileLayer::Mlt(layer, _) => layer.name(),
             TileLayer::Features(..) => "",
-            TileLayer::Cut(layer) => layer.name(),
+            TileLayer::Cut(layer, _) => layer.name(),
             TileLayer::Transformed(inner, _) => inner.name(),
         }
     }
@@ -254,7 +273,7 @@ impl TileLayer<'_> {
         match self {
             TileLayer::Mvt(layer, _) => layer.extent(),
             TileLayer::Mlt(layer, _) => layer.extent(),
-            TileLayer::Features(..) | TileLayer::Cut(_) => mln_style::constants::EXTENT as u32,
+            TileLayer::Features(..) | TileLayer::Cut(..) => mln_style::constants::EXTENT as u32,
             TileLayer::Transformed(inner, _) => inner.extent(),
         }
     }
@@ -266,7 +285,7 @@ impl TileLayer<'_> {
             TileLayer::Mvt(layer, _) => layer.len(),
             TileLayer::Mlt(layer, _) => layer.len(),
             TileLayer::Features(features, _) => features.len(),
-            TileLayer::Cut(layer) => layer.features().len(),
+            TileLayer::Cut(layer, _) => layer.features().len(),
             TileLayer::Transformed(inner, _) => inner.len(),
         }
     }
@@ -283,7 +302,7 @@ impl TileLayer<'_> {
     #[must_use]
     pub fn uncut(&self) -> Option<Uncut<'_>> {
         match self {
-            TileLayer::Cut(layer) => Some(layer.uncut()),
+            TileLayer::Cut(layer, ancestor) => Some(layer.uncut_with(ancestor)),
             TileLayer::Transformed(inner, _) => inner.uncut(),
             TileLayer::Mvt(..) | TileLayer::Mlt(..) | TileLayer::Features(..) => None,
         }
@@ -305,8 +324,20 @@ impl TileLayer<'_> {
                 }
                 None => Err(TileError::out_of_range(index, features.len())),
             },
-            TileLayer::Cut(layer) => match layer.features().get(index) {
-                Some(feature) => Ok(Feature::Cut(feature, layer)),
+            TileLayer::Cut(layer, ancestor) => match layer.features().get(index) {
+                Some(feature) => {
+                    let anc_idx = feature.ancestor_index();
+                    let source = match ancestor.as_ref() {
+                        TileLayer::Mvt(mvt, id) => CutAncestorFeature::Mvt(mvt.feature(anc_idx)?, *id),
+                        TileLayer::Mlt(mlt, id) => CutAncestorFeature::Mlt(mlt.feature(anc_idx)?, *id),
+                        TileLayer::Features(features, _) => match features.get(anc_idx) {
+                            Some(f) => CutAncestorFeature::Features(f),
+                            None => return Err(TileError::out_of_range(anc_idx, features.len())),
+                        },
+                        other => CutAncestorFeature::Nested(Box::new(other.feature(anc_idx)?)),
+                    };
+                    Ok(Feature::Cut(feature, layer, source))
+                }
                 None => Err(TileError::out_of_range(index, layer.features().len())),
             },
             TileLayer::Transformed(inner, edits) => {
@@ -326,7 +357,8 @@ impl TileLayer<'_> {
         match self {
             TileLayer::Mvt(layer, _) => layer.group_features(keys),
             TileLayer::Mlt(layer, _) => layer.group_features(keys),
-            TileLayer::Features(..) | TileLayer::Cut(_) | TileLayer::Transformed(..) => None,
+            TileLayer::Cut(layer, ancestor) => layer.group_features(ancestor, keys),
+            TileLayer::Features(..) | TileLayer::Transformed(..) => None,
         }
     }
 }
@@ -376,6 +408,58 @@ impl FeatureGroups {
     }
 }
 
+/// The underlying ancestor feature backing a [`Feature::Cut`], stored inline
+/// for non-nested tile formats to avoid per-feature heap allocation.
+pub enum CutAncestorFeature<'a> {
+    Mvt(MvtFeature<'a>, Option<&'a str>),
+    Mlt(MltFeature<'a>, Option<&'a str>),
+    Features(&'a GeoJsonFeature),
+    Nested(Box<Feature<'a>>),
+}
+
+impl CutAncestorFeature<'_> {
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        match self {
+            CutAncestorFeature::Mvt(feature, _) => feature.value_ref(key),
+            CutAncestorFeature::Mlt(feature, _) => feature.value_ref(key),
+            CutAncestorFeature::Features(feature) => {
+                feature.properties.get(key).filter(|value| !matches!(value, Value::Null)).map(ValueRef::from)
+            }
+            CutAncestorFeature::Nested(feature) => feature.value_ref(key),
+        }
+    }
+
+    fn properties(&self) -> Cow<'_, PropertyMap> {
+        match self {
+            CutAncestorFeature::Mvt(feature, _) => Cow::Owned(feature.properties()),
+            CutAncestorFeature::Mlt(feature, _) => Cow::Owned(feature.properties()),
+            CutAncestorFeature::Features(feature) => Cow::Borrowed(&feature.properties),
+            CutAncestorFeature::Nested(feature) => feature.properties(),
+        }
+    }
+
+    fn id(&self) -> Identifier {
+        match self {
+            CutAncestorFeature::Mvt(_, Some(property)) | CutAncestorFeature::Mlt(_, Some(property)) => {
+                Identifier::promoted(self.value_ref(property).map(Value::from).as_ref())
+            }
+            CutAncestorFeature::Mvt(feature, None) => feature.id(),
+            CutAncestorFeature::Mlt(feature, None) => feature.id(),
+            CutAncestorFeature::Features(feature) => feature.id.clone(),
+            CutAncestorFeature::Nested(feature) => feature.id(),
+        }
+    }
+
+    fn geometry(&self) -> Result<Cow<'_, GeometryCollection>, TileError> {
+        Ok(match self {
+            CutAncestorFeature::Mvt(feature, _) => Cow::Owned(feature.geometry()?),
+            CutAncestorFeature::Mlt(feature, _) => Cow::Owned(feature.geometry()?),
+            CutAncestorFeature::Features(feature) => Cow::Owned(to_geometry_collection(feature.geometry.as_ref())),
+            CutAncestorFeature::Nested(feature) => feature.geometry()?,
+        })
+    }
+}
+
 /// A feature of a [`TileLayer`]. Expressions and buckets read it as a
 /// [`GeometryTileFeature`]. An MVT or MLT feature has the property whose
 /// value is its id, if its source promotes one.
@@ -385,8 +469,9 @@ pub enum Feature<'a> {
     /// A feature, and the polygons of its that its source cut the tile
     /// through, whole.
     Features(&'a GeoJsonFeature, &'a [WholePolygon]),
-    /// A feature of a cut layer, and the layer, which holds it whole.
-    Cut(&'a CutFeature, &'a CutLayer),
+    /// A feature of a cut layer, its cut layer, and the underlying ancestor
+    /// feature for lazy property, id, and whole-geometry access.
+    Cut(&'a CutFeature, &'a CutLayer, CutAncestorFeature<'a>),
     /// A feature from a layer with active feature transforms, carrying an
     /// optional sparse edit. Suppresses `whole_polygons()` so an unedited
     /// neighbor tile cannot extrude a seam-crossing footprint back into a cut.
@@ -401,7 +486,7 @@ impl Feature<'_> {
             Feature::Mvt(feature, _) => Cow::Owned(feature.geometry()?),
             Feature::Mlt(feature, _) => Cow::Owned(feature.geometry()?),
             Feature::Features(feature, _) => Cow::Owned(to_geometry_collection(feature.geometry.as_ref())),
-            Feature::Cut(feature, _) => Cow::Borrowed(feature.geometry()),
+            Feature::Cut(feature, _, _) => Cow::Borrowed(feature.geometry()),
             Feature::Transformed(inner, None) => inner.geometry()?,
             Feature::Transformed(_, Some(FeatureEdit::Dropped)) => Cow::Owned(GeometryCollection::default()),
             Feature::Transformed(_, Some(FeatureEdit::Geometry { rings, .. })) => Cow::Borrowed(rings),
@@ -415,7 +500,7 @@ impl GeometryTileFeature for Feature<'_> {
             Feature::Mvt(feature, _) => feature.feature_type(),
             Feature::Mlt(feature, _) => feature.feature_type(),
             Feature::Features(feature, _) => to_feature_type(feature.geometry.as_ref()),
-            Feature::Cut(feature, _) => feature.feature_type(),
+            Feature::Cut(feature, _, _) => feature.feature_type(),
             Feature::Transformed(inner, None) => inner.feature_type(),
             Feature::Transformed(_, Some(FeatureEdit::Dropped)) => FeatureType::Unknown,
             Feature::Transformed(_, Some(FeatureEdit::Geometry { feature_type, .. })) => *feature_type,
@@ -427,7 +512,7 @@ impl GeometryTileFeature for Feature<'_> {
             Feature::Mvt(feature, _) => feature.value_ref(key),
             Feature::Mlt(feature, _) => feature.value_ref(key),
             Feature::Features(feature, _) => feature.properties.get(key).map(ValueRef::from),
-            Feature::Cut(feature, _) => feature.value_ref(key),
+            Feature::Cut(_, _, ancestor) => ancestor.value_ref(key),
             Feature::Transformed(inner, _) => inner.value_ref(key),
         }
     }
@@ -437,7 +522,7 @@ impl GeometryTileFeature for Feature<'_> {
             Feature::Mvt(feature, _) => Cow::Owned(feature.properties()),
             Feature::Mlt(feature, _) => Cow::Owned(feature.properties()),
             Feature::Features(feature, _) => Cow::Borrowed(&feature.properties),
-            Feature::Cut(feature, _) => feature.properties(),
+            Feature::Cut(_, _, ancestor) => ancestor.properties(),
             Feature::Transformed(inner, _) => inner.properties(),
         }
     }
@@ -450,7 +535,7 @@ impl GeometryTileFeature for Feature<'_> {
             Feature::Mvt(feature, None) => feature.id(),
             Feature::Mlt(feature, None) => feature.id(),
             Feature::Features(feature, _) => feature.id.clone(),
-            Feature::Cut(feature, _) => feature.id(),
+            Feature::Cut(_, _, ancestor) => ancestor.id(),
             Feature::Transformed(inner, _) => inner.id(),
         }
     }
@@ -463,7 +548,13 @@ impl GeometryTileFeature for Feature<'_> {
         match self {
             Feature::Mvt(..) | Feature::Mlt(..) | Feature::Transformed(..) => None,
             Feature::Features(feature, whole) => with_whole_polygons(feature, whole).map(Cow::Owned),
-            Feature::Cut(feature, layer) => layer.whole_polygons(feature).map(Cow::Owned),
+            Feature::Cut(feature, layer, ancestor) => {
+                if feature.feature_type() != FeatureType::Polygon {
+                    return None;
+                }
+                let whole = ancestor.geometry().ok()?;
+                layer.whole_polygons_with(feature, whole.as_ref()).map(Cow::Owned)
+            }
         }
     }
 }
@@ -542,7 +633,6 @@ impl Wire for TileData {
 mod tests {
     use std::path::Path;
 
-    use mln_style::feature::Value;
     use mln_style::geometry::Point;
 
     use super::*;
