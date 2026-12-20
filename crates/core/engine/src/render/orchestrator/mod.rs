@@ -34,7 +34,7 @@ use crate::layer::render_layer::{FrameSourceTiles, RenderLayer};
 use crate::placement::Placements;
 use crate::render::events::{RendererEvent, Repaint};
 use crate::render::frame::Frame;
-use crate::render::globe::depth_pass::GlobeDepthPass;
+use crate::render::globe::depth_pass::{GlobeDepthPass, GlobeGroundMeshes};
 use crate::render::paint_parameters::DrawFrameEpochs;
 use crate::render::shadow::{GroundShadowPass, ShadowPass};
 use crate::render::shared_targets::{Routing, SharedTargets};
@@ -134,6 +134,7 @@ pub(crate) struct RenderOrchestrator {
     last_camera: Option<mln_style::expression::CameraContext>,
     host_expression_epochs: Arc<HostExpressionEpochs>,
 
+    globe_ground_meshes: GlobeGroundMeshes,
     globe_depth_pass: GlobeDepthPass,
     sky_pass: crate::render::sky_pass::SkyPass,
     shadow_pass: ShadowPass,
@@ -243,6 +244,7 @@ impl RenderOrchestrator {
             global_state: None,
             last_camera: None,
             host_expression_epochs: Arc::default(),
+            globe_ground_meshes: GlobeGroundMeshes::default(),
             globe_depth_pass: GlobeDepthPass::default(),
             sky_pass: crate::render::sky_pass::SkyPass::default(),
             shadow_pass: ShadowPass::default(),
@@ -501,7 +503,8 @@ impl RenderOrchestrator {
         self.tile_store.images_mut().clear();
         self.tile_store.glyphs().evict(&VecSet::new());
         self.shadow_pass.clear();
-        self.ground_shadow_pass.clear();
+        self.ground_shadow_pass.clear(&mut self.globe_ground_meshes);
+        self.globe_ground_meshes.clear();
         self.terrain.clear_data(&mut self.events);
     }
 

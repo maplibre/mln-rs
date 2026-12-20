@@ -631,10 +631,12 @@ impl RenderOrchestrator {
         // sea-level planet would hide the ground below sea level and the
         // drawn ground's limb. The 3D layers before the first surface stand
         // behind the surface's depth, drawn first.
+        self.globe_ground_meshes.begin_frame(paint_parameters.view().is_globe());
         let needs_globe_depth = (needs_depth || self.sky_pass.has_atmosphere()) && !surface;
         let globe_cover = self.globe_depth_pass.update(
             gpu,
             paint_parameters.context,
+            &mut self.globe_ground_meshes,
             paint_parameters.view(),
             update_parameters,
             needs_globe_depth,
@@ -642,12 +644,14 @@ impl RenderOrchestrator {
         self.ground_shadow_pass.update(
             gpu,
             paint_parameters.context,
+            &mut self.globe_ground_meshes,
             paint_parameters.transform_params,
             update_parameters,
             paint_parameters.shadow.as_deref(),
             frame.terrain,
             &globe_cover,
         );
+        self.globe_ground_meshes.finish_frame();
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
         self.terrain.update_draws(
             gpu,
