@@ -3,6 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::hash::{HashMap, HashSet};
@@ -38,8 +39,8 @@ impl DemTextures {
         let (texture, _) = match self.textures.entry(id) {
             Entry::Occupied(entry) if entry.get().1 == generation => entry.into_mut(),
             entry => {
-                let image = dem.dem().image().clone();
-                let texture = context.add_texture_with(|texture| texture.set_image(Some(Rc::new(image))));
+                let image = Arc::clone(dem.dem().shared_image());
+                let texture = context.add_texture_with(|texture| texture.set_image(Some(image)));
                 entry.insert_entry((texture, generation)).into_mut()
             }
         };
@@ -124,5 +125,23 @@ mod tests {
         textures.finish_frame();
         assert_eq!(textures.textures.len(), 1);
         assert_ne!(textures.texture(&mut context, &dropped), dropped_texture);
+    }
+
+    #[test]
+    fn a_dem_texture_shares_its_dem_image_without_cloning_pixels() {
+        let mut context = context();
+        let mut textures = DemTextures::default();
+        let mut dem = dem();
+        assert_eq!(Arc::strong_count(dem.dem().shared_image()), 1);
+
+        let _first = textures.texture(&mut context, &dem);
+        assert_eq!(Arc::strong_count(dem.dem().shared_image()), 2);
+
+        // Backfilling before the GPU upload detaches via copy-on-write so the
+        // pending upload keeps the original pixels.
+        let original = Arc::clone(dem.dem().shared_image());
+        dem.backfill(&dem_filled([128, 0, 0, 255]), Offset { dx: 1, dy: 0 });
+        assert!(!Arc::ptr_eq(&original, dem.dem().shared_image()));
+        assert_eq!(Arc::strong_count(dem.dem().shared_image()), 1);
     }
 }

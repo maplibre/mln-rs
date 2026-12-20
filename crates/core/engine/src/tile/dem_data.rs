@@ -1,5 +1,5 @@
-// The DEM shares its image, which textures copy (`image`): the DEM crosses
-// from the workers, so it is Send, and textures live on the render thread. A
+// The DEM shares its image (`shared_image`) with textures and terrain
+// elevation lookups: the DEM crosses from the workers, so it is Send. A
 // backfill copies the image first if anything else holds it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -260,7 +260,7 @@ impl DEMData {
 
     /// The bordered image, to share: a backfill after copies it first.
     #[must_use]
-    pub(crate) fn shared_image(&self) -> &Arc<PremultipliedImage> {
+    pub fn shared_image(&self) -> &Arc<PremultipliedImage> {
         &self.image
     }
 }

@@ -3,6 +3,7 @@
 //! [`Texture`](crate::draw::store::Texture).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mln_gfx::Size;
 use mln_gfx::gpu::{Gpu, GpuError, SamplerId, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage};
@@ -323,6 +324,12 @@ impl<'a> TextureMut<'a> {
 impl From<Rc<PremultipliedImage>> for TextureImage {
     fn from(image: Rc<PremultipliedImage>) -> Self {
         TextureImage::Owned(image)
+    }
+}
+
+impl From<Arc<PremultipliedImage>> for TextureImage {
+    fn from(image: Arc<PremultipliedImage>) -> Self {
+        TextureImage::Raster(RasterImage::Pixels(image))
     }
 }
 
