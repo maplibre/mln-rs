@@ -264,16 +264,24 @@ impl LaidOut {
     }
 }
 
-/// The render tiles of `ids` in `view`, each with its matrices for the view,
-/// as a renderer finds them.
+/// The render and placed tiles of `ids` in `view`, with each tile's frame
+/// projection as a renderer computes it.
 #[must_use]
-pub fn render_tiles(ids: impl IntoIterator<Item = OverscaledTileID>, view: &View) -> Vec<RenderTile> {
+pub fn placed_tiles(
+    ids: impl IntoIterator<Item = OverscaledTileID>,
+    view: &View,
+) -> Vec<(RenderTile, crate::placement::PlacedTile)> {
     let transform = TransformParameters::new(view);
     ids.into_iter()
         .map(|id| {
-            let mut render_tile = RenderTile::of_tile_id(id.to_unwrapped(), id, false);
-            render_tile.set_projection(&transform);
-            render_tile
+            let render_tile = RenderTile::of_tile_id(id.to_unwrapped(), id, false);
+            let projection = crate::draw::projection::tile_projection_for_transform(
+                &render_tile.id(),
+                &transform,
+                crate::draw::projection::TileTransform::NONE,
+            );
+            let placed = crate::placement::PlacedTile::new(&render_tile, &projection);
+            (render_tile, placed)
         })
         .collect()
 }

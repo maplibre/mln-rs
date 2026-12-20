@@ -98,7 +98,6 @@ impl TileSource {
         &mut self,
         source: &SourceTiles,
         parent: OverscaledTileID,
-        parameters: &RenderTileParameters<'_>,
         tile_index: &mut HashMap<OverscaledTileID, usize>,
     ) -> Option<usize> {
         if let Some(&index) = tile_index.get(&parent) {
@@ -107,7 +106,6 @@ impl TileSource {
         let (slot, tile) = source.tile_at(&parent.data_id())?;
         let mut render_tile = RenderTile::new(parent.to_unwrapped(), tile, slot, false);
         render_tile.fade_parent_only = true;
-        render_tile.set_projection(parameters.transform);
         let index = self.render_tiles.len();
         self.render_tiles.push(render_tile);
         tile_index.insert(parent, index);
@@ -242,10 +240,9 @@ impl RenderSource {
                     ts.render_tiles.reserve(source.rendered_count());
                     let mut fades = Vec::new();
                     for rendered in source.rendered() {
-                        let mut render_tile =
+                        let render_tile =
                             RenderTile::new(*rendered.id, rendered.tile, rendered.slot, rendered.hold_for_fade)
                                 .with_mask(rendered.mask.clone());
-                        render_tile.set_projection(parameters.transform);
                         if let Some(fade) = rendered.fade {
                             fades.push((ts.render_tiles.len(), fade));
                         }
@@ -259,9 +256,9 @@ impl RenderSource {
                         }
                         for (index, fade) in fades {
                             let wrap = ts.render_tiles.get(index).map_or(0, |tile| tile.id().wrap);
-                            let parent = fade.parent.and_then(|parent| {
-                                ts.fade_parent(source, parent.unwrap_to(wrap), parameters, &mut tile_index)
-                            });
+                            let parent = fade
+                                .parent
+                                .and_then(|parent| ts.fade_parent(source, parent.unwrap_to(wrap), &mut tile_index));
                             if let Some(tile) = ts.render_tiles.get_mut(index) {
                                 tile.fade = Some(RenderFade { parent, elapsed: fade.elapsed, fade_in: fade.fade_in });
                             }
@@ -277,7 +274,7 @@ impl RenderSource {
                     ts.sort_by_y(-parameters.transform.view.bearing_rad());
                 }
             }
-            Self::Image(source) => source.update_render_tiles(parameters),
+            Self::Image(source) => source.update_render_tiles(),
         }
     }
 

@@ -33,11 +33,13 @@ use super::{
 };
 use crate::camera::{TileProjector, View};
 use crate::draw::identity::SimpleIdentity;
+use crate::draw::projection::{TileTransform, tile_projection_for_transform};
 use crate::layer::dynamic::{DynamicBucket, DynamicCollisionItem, DynamicPlacementState};
 use crate::layer::layer_drawing::BucketChanges;
 use crate::layer::render_layer::{DynamicPlacementParams, FrameSourceTiles, RenderLayer};
 use crate::map::MapMode;
 use crate::query::feature_index::{FeatureIndex, IndexedSubfeature};
+use crate::render::paint_parameters::TransformParameters;
 use crate::render::terrain::{TerrainElevation, TileGround};
 use crate::render::tile::{FoundTile, RenderTile, TileContent, ViewPlace};
 use crate::tile_store::contents::Contents;
@@ -365,6 +367,7 @@ impl ErasedPlacement for DynamicPlacement {
         layer: &dyn RenderLayer,
         tiles: Option<FrameSourceTiles<'_>>,
         source: Option<SourceKey>,
+        transform: &TransformParameters,
     ) -> bool {
         let base = layer.base();
         let Some(params) = base.evaluation.placement else {
@@ -411,7 +414,10 @@ impl ErasedPlacement for DynamicPlacement {
                 BucketKey { source, tile: render_tile.data_id(), slot: render_tile.slot(), bucket: laid.bucket_index };
             entry.buckets.push(BucketPlacementData {
                 bucket: bucket_key,
-                tile: PlacedTile::new(render_tile),
+                tile: PlacedTile::new(
+                    render_tile,
+                    &tile_projection_for_transform(&render_tile.id(), transform, TileTransform::NONE),
+                ),
                 feature_index: Some(Arc::clone(&geom.result.feature_index)),
                 source_layer: Arc::clone(&source_layer),
                 leader_id,

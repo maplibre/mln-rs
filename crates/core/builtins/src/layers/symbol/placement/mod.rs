@@ -609,7 +609,7 @@ impl Placement for SymbolPlacement {
                 bucket: bucket.bucket_index,
             };
             let feature_index = || Some(Arc::clone(bucket.feature_index()));
-            let placed_tile = PlacedTile::new(render_tile);
+            let placed_tile = layer.placed_tile(render_tile);
             symbol_layer.add_bucket(layer.values, &placed_tile, key, bucket.bucket, feature_index, translates);
         }
         !symbol_layer.placement_data.is_empty()

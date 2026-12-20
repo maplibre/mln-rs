@@ -13,10 +13,8 @@ use super::{SourceTest, edited};
 use crate::camera::constants::MAX_ZOOM;
 use crate::camera::{CameraLimits, ViewProjection};
 use crate::map::MapMode;
-use crate::render::paint_parameters::TransformParameters;
 use crate::render::tile::TileContent;
 use crate::source::render_image_source::RenderImageSource;
-use crate::source::render_source::RenderTileParameters;
 use crate::tests::types::image::set_image;
 
 /// A flat map `width` pixels wide and 256 high at `zoom`, centered at the
@@ -44,8 +42,7 @@ fn image_on(test: &SourceTest, corners: [[f64; 2]; 4]) -> RenderImageSource {
     let source = edited(&image_source("image", corners), set_image("image", image));
     let mut render_source = RenderImageSource::new(source.clone(), crate::tests::image_of(&source));
     render_source.update(source, true, &test.parameters(MapMode::Static, None));
-    let transform = TransformParameters::new(test.transform.state().view());
-    render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    render_source.update_render_tiles();
     render_source
 }
 
@@ -224,8 +221,7 @@ fn cached_geometry_updates_on_coordinate_and_projection_change() {
 
     let refresh = |render_source: &mut RenderImageSource, test: &SourceTest, source: &Source| {
         render_source.update(source.clone(), true, &test.parameters(MapMode::Static, None));
-        let transform = TransformParameters::new(test.transform.state().view());
-        render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+        render_source.update_render_tiles();
     };
 
     refresh(&mut render_source, &test, &source_a);
@@ -273,7 +269,6 @@ fn dynamic_image_source_refreshes_texture_in_place_without_changing_tile_identit
 
     let mut gpu = FakeGpu::default();
     let mut context = Context::new(*gpu.caps());
-    let transform = TransformParameters::new(test.transform.state().view());
 
     let src1 = GpuImage::new(StubImage);
     let weak1 = src1.downgrade();
@@ -281,7 +276,7 @@ fn dynamic_image_source_refreshes_texture_in_place_without_changing_tile_identit
     assert!(render_source.set_frame(Some(&frame1)));
     assert!(!render_source.set_frame(Some(&frame1)), "same frame must not mark dirty again");
     render_source.update(source.clone(), true, &test.parameters(MapMode::Continuous, None));
-    render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    render_source.update_render_tiles();
     render_source.upload(&mut gpu, &mut context);
 
     let (id1, stamp1, tex1) = {
@@ -302,7 +297,7 @@ fn dynamic_image_source_refreshes_texture_in_place_without_changing_tile_identit
     assert!(render_source.set_frame(Some(&frame2)));
     assert!(weak1.upgrade().is_none(), "superseded GPU frame must drop immediately");
     render_source.update(source.clone(), true, &test.parameters(MapMode::Continuous, None));
-    render_source.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    render_source.update_render_tiles();
     render_source.upload(&mut gpu, &mut context);
 
     let (id2, stamp2, tex2) = {
@@ -331,7 +326,7 @@ fn dynamic_image_source_refreshes_texture_in_place_without_changing_tile_identit
     ));
     assert!(fresh.set_frame(Some(&oversized)));
     fresh.update(source.clone(), true, &test.parameters(MapMode::Continuous, None));
-    fresh.update_render_tiles(&RenderTileParameters { transform: &transform, sort_by_y: false });
+    fresh.update_render_tiles();
     fresh.upload(&mut gpu, &mut context);
     assert!(context.device().take_failure().is_some());
     fresh.upload(&mut gpu, &mut context);

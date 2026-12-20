@@ -95,6 +95,17 @@ pub fn tile_projection_ubo_with_depth(
     tile_projection(tile_id, frame, transform).ubo_with_depth(setback, remap)
 }
 
+/// The [`ProjectionData`] of `tile_id` for `transform_params`, using the same
+/// per-frame cache as [`tile_projection`].
+#[must_use]
+pub(crate) fn tile_projection_for_transform(
+    tile_id: &UnwrappedTileID,
+    transform_params: &TransformParameters,
+    transform: TileTransform,
+) -> ProjectionData {
+    cached_tile_projection(tile_id, &transform_params.view, transform_params, transform, |entry| entry.data)
+}
+
 /// The shader block of `tile_id` for `transform_params` with no translation,
 /// using the same per-frame cache as [`tile_projection_ubo`].
 #[must_use]

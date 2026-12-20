@@ -34,13 +34,13 @@ pub struct PlacedTile {
 
 impl PlacedTile {
     #[must_use]
-    pub fn new(tile: &RenderTile) -> Self {
+    pub fn new(tile: &RenderTile, projection: &ProjectionData) -> Self {
         PlacedTile {
             id: tile.id(),
             overscaled_id: tile.overscaled_tile_id(),
             hold_for_fade: tile.hold_for_fade(),
-            projection: *tile.projection(),
-            matrix: *tile.matrix(),
+            matrix: projection.main_matrix,
+            projection: *projection,
         }
     }
 }

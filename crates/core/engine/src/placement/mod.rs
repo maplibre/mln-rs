@@ -75,16 +75,18 @@ pub(crate) use self::run::{ErasedPlacement, Placements, participant};
 #[cfg(feature = "bench")]
 pub(crate) use self::run::{place_alone, placing_layers};
 pub(crate) use self::schedule::{PlacementController, PlacementInputs};
-use crate::camera::View;
+use crate::camera::{ProjectionData, View};
 pub use crate::draw::identity::SimpleIdentity;
+use crate::draw::projection::{TileTransform, tile_projection_for_transform};
 use crate::layer::bucket::{Bucket, ErasedBucket};
 pub(crate) use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::render_layer::Layer;
 use crate::map::MapMode;
+use crate::render::paint_parameters::TransformParameters;
 use crate::render::terrain::TerrainElevation;
-use crate::render::tile::FrameTile;
-use crate::tile::DataTileID;
+use crate::render::tile::{FrameTile, RenderTile};
+use crate::tile::{DataTileID, UnwrappedTileID};
 pub use crate::worker::job::SourceKey;
 
 /// Drops inactive `(bucket_id, wrap)` entries from `states`.
@@ -191,6 +193,23 @@ pub struct CollectCx<'a, L: Layer> {
     pub values: &'a EvaluatedLayer<L::Style>,
     /// The tiles of the layer's source, if it has tiles.
     pub source: Option<SourceKey>,
+    pub(crate) transform: &'a TransformParameters,
+}
+
+impl<L: Layer> CollectCx<'_, L> {
+    /// The frame's [`ProjectionData`] for `tile_id`, cached on the frame's
+    /// transform for all layers that draw or place the tile.
+    #[must_use]
+    pub fn tile_projection(&self, tile_id: &UnwrappedTileID) -> ProjectionData {
+        tile_projection_for_transform(tile_id, self.transform, TileTransform::NONE)
+    }
+
+    /// Collects the tile metadata and cached frame projection that placement
+    /// reads for `tile`.
+    #[must_use]
+    pub fn placed_tile(&self, tile: &RenderTile) -> PlacedTile {
+        PlacedTile::new(tile, &self.tile_projection(&tile.id()))
+    }
 }
 
 /// A layer that places in the frame, as the engine gives it to a

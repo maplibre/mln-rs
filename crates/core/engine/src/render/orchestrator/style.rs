@@ -230,7 +230,13 @@ impl RenderOrchestrator {
             let tiles = source.map(|source| {
                 FrameSourceTiles::new(source.render_tiles(), source_contents, &self.found_tiles, occluders)
             });
-            self.placements.collect(index, &**render_layer, tiles, source.and_then(RenderSource::tiles));
+            self.placements.collect(
+                index,
+                &**render_layer,
+                tiles,
+                source.and_then(RenderSource::tiles),
+                &frame.transform,
+            );
         }
     }
 

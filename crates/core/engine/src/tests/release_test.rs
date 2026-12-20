@@ -24,7 +24,7 @@ fn bindings_and_geometry_go_before_what_they_were_made_of() {
     with_context(|gpu, context| {
         let projection = size_of::<ProjectionUBO>();
         let mut ubo = None;
-        context.device().write_uniforms(gpu, &mut ubo, &vec![0; projection], false);
+        context.device().write_uniforms(gpu, &mut ubo, &vec![0; projection], true);
         let ubo_id = ubo.as_ref().expect("a uniform buffer").id();
         let texture = context.add_texture_with(|texture| texture.set_size(Size::new(2, 2)));
         let (texture_id, sampler) = context.texture_binding(gpu, &texture, None).expect("the texture");
@@ -105,17 +105,17 @@ fn a_frames_bindings_of_a_mesh_go_with_the_mesh_and_with_its_buffers() {
             Mesh::new(context, shader, ColorMode::disabled(), CullFaceMode::disabled(), geometry, Textures::default());
         let (mut frame, mut other) = (DrawBuffers::default(), DrawBuffers::default());
         for buffers in [&mut frame, &mut other] {
-            buffers.write_pod(gpu, PROJECTION_ID, &ProjectionUBO::default(), context.device());
+            buffers.write_storage(gpu, PROJECTION_ID, bytemuck::bytes_of(&ProjectionUBO::default()), context.device());
         }
 
         let bound = frame.bind(gpu, context, &mesh).expect("the frame's bindings");
         assert_eq!(frame.bind(gpu, context, &mesh).expect("the frame's bindings"), bound);
         assert_ne!(other.bind(gpu, context, &mesh).expect("the other frame's bindings"), bound);
-        frame.write_pod(gpu, PROJECTION_ID, &ProjectionUBO::default(), context.device());
+        frame.write_storage(gpu, PROJECTION_ID, bytemuck::bytes_of(&ProjectionUBO::default()), context.device());
         assert_eq!(frame.bind(gpu, context, &mesh).expect("the frame's bindings"), bound, "a write that fits");
 
         // A larger value replaces the buffer, and the bindings made of it.
-        frame.write_pod(gpu, PROJECTION_ID, &[ProjectionUBO::default(); 2], context.device());
+        frame.write_storage(gpu, PROJECTION_ID, bytemuck::cast_slice(&[ProjectionUBO::default(); 2]), context.device());
         assert_eq!(frame.bound_meshes(), 0);
         frame.bind(gpu, context, &mesh).expect("the frame's new bindings");
         context.destroy_released(gpu);
