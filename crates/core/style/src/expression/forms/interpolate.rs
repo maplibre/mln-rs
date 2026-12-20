@@ -80,6 +80,16 @@ enum Located<'a> {
     Between(&'a Expr, &'a Expr, f64),
 }
 
+/// A single stop interval `(lower_index, lower_index + 1)` covering a zoom
+/// range `[min, max]`, with the precomputed interpolation factors at its
+/// endpoints.
+#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
+pub struct SingleStopInterval {
+    pub(crate) lower_index: usize,
+    pub(crate) t_min: f64,
+    pub(crate) t_max: f64,
+}
+
 impl Interpolate {
     pub(crate) fn ty(&self) -> &Type {
         &self.ty
@@ -88,6 +98,75 @@ impl Interpolate {
     #[must_use]
     pub(crate) fn input(&self) -> &Expr {
         &self.input
+    }
+
+    #[must_use]
+    pub(crate) fn interpolator(&self) -> Interpolator {
+        self.interpolator
+    }
+
+    #[must_use]
+    pub(crate) fn is_zoom_input(&self) -> bool {
+        self.input.as_compound().is_some_and(|z| z.overload().role == crate::expression::functions::Role::Zoom)
+    }
+
+    /// Whether every input in `[lower, upper]` resolves to the same single
+    /// stop output (at or before the first stop, or at or after the last stop).
+    #[must_use]
+    pub(crate) fn is_constant_over(&self, lower: f64, upper: f64) -> bool {
+        let len = self.stops.len();
+        if len == 0 {
+            return false;
+        }
+        if len == 1 {
+            return true;
+        }
+        upper <= self.stops.key(0) || lower >= self.stops.key(len - 1)
+    }
+
+    /// If `[lower, upper]` does not straddle an interior stop, returns the
+    /// single adjacent stop pair and precomputed factors `(t_min, t_max)` for
+    /// both endpoints so each stop output is evaluated at most once.
+    #[must_use]
+    pub(crate) fn single_stop_interval(&self, lower: f64, upper: f64) -> Option<SingleStopInterval> {
+        let len = self.stops.len();
+        if len < 2 || lower > upper || self.is_constant_over(lower, upper) {
+            return None;
+        }
+        let first = self.stops.key(0);
+        let (lower_index, t_min, t_max) = if lower <= first {
+            let next = self.stops.key(1);
+            if upper > next && len > 2 {
+                return None;
+            }
+            let t_max = if upper >= next { 1.0 } else { self.interpolation_factor(Range::new(first, next), upper) };
+            (0, 0.0, t_max)
+        } else {
+            let upper_it = self.stops.upper_bound(lower);
+            if upper_it == 0 || upper_it >= len {
+                return None;
+            }
+            let k = upper_it - 1;
+            let k_key = self.stops.key(k);
+            let next_key = self.stops.key(k + 1);
+            if upper > next_key && k + 1 < len - 1 {
+                return None;
+            }
+            let range = Range::new(k_key, next_key);
+            let t_min = self.interpolation_factor(range, lower);
+            let t_max = if upper >= next_key { 1.0 } else { self.interpolation_factor(range, upper) };
+            (k, t_min, t_max)
+        };
+        Some(SingleStopInterval { lower_index, t_min, t_max })
+    }
+
+    #[must_use]
+    pub(crate) fn interval_uses_zoom(&self, interval: SingleStopInterval) -> bool {
+        if interval.lower_index + 1 >= self.stops.len() {
+            return true;
+        }
+        self.stops.output(interval.lower_index).has(crate::expression::Dependency::ZOOM)
+            || self.stops.output(interval.lower_index + 1).has(crate::expression::Dependency::ZOOM)
     }
 
     #[must_use]
@@ -205,6 +284,93 @@ impl Interpolate {
             )));
         }
         self.interpolate_outputs(&lower, &upper, t)
+    }
+
+    fn resolve_interval_stops(&self, interval: SingleStopInterval) -> EvalResult<(&Expr, &Expr)> {
+        if interval.lower_index + 1 >= self.stops.len() {
+            return Err(EvaluationError::new("Stop interval out of bounds."));
+        }
+        Ok((self.stops.output(interval.lower_index), self.stops.output(interval.lower_index + 1)))
+    }
+
+    fn eval_pair_with<T: Clone>(
+        &self,
+        interval: SingleStopInterval,
+        eval: impl Fn(&Expr) -> EvalResult<T>,
+        mix: impl Fn(&T, &T, f64) -> EvalResult<T>,
+    ) -> (EvalResult<T>, EvalResult<T>) {
+        let (lower_expr, upper_expr) = match self.resolve_interval_stops(interval) {
+            Ok(pair) => pair,
+            Err(err) => return (Err(err.clone()), Err(err)),
+        };
+        let need_lower = interval.t_min != 1.0 || interval.t_max != 1.0;
+        let need_upper = interval.t_min != 0.0 || interval.t_max != 0.0;
+        let lower = if need_lower { Some(eval(lower_expr)) } else { None };
+        let both_need_lower = interval.t_min != 1.0 && interval.t_max != 1.0;
+        if both_need_lower && let Some(Err(err)) = &lower {
+            return (Err(err.clone()), Err(err.clone()));
+        }
+        let upper = if need_upper { Some(eval(upper_expr)) } else { None };
+        let at = |t: f64| -> EvalResult<T> {
+            if t == 0.0 {
+                lower.clone().unwrap_or_else(|| eval(lower_expr))
+            } else if t == 1.0 {
+                upper.clone().unwrap_or_else(|| eval(upper_expr))
+            } else {
+                let l = lower.clone().unwrap_or_else(|| eval(lower_expr))?;
+                let u = upper.clone().unwrap_or_else(|| eval(upper_expr))?;
+                mix(&l, &u, t)
+            }
+        };
+        (at(interval.t_min), at(interval.t_max))
+    }
+
+    pub(crate) fn eval_num_pair(
+        &self,
+        interval: SingleStopInterval,
+        params: &EvaluationContext<'_>,
+    ) -> (EvalResult<f64>, EvalResult<f64>) {
+        self.eval_pair_with(interval, |e| e.eval_num(params), |l, u, t| Ok(interpolate_double(*l, *u, t)))
+    }
+
+    pub(crate) fn eval_color_pair(
+        &self,
+        interval: SingleStopInterval,
+        params: &EvaluationContext<'_>,
+    ) -> (EvalResult<Color>, EvalResult<Color>) {
+        self.eval_pair_with(
+            interval,
+            |e| e.eval_color(params),
+            |l, u, t| Ok(Color::interpolate(l, u, t, self.color_space)),
+        )
+    }
+
+    pub(crate) fn eval_value_pair(
+        &self,
+        interval: SingleStopInterval,
+        params: &EvaluationContext<'_>,
+    ) -> (EvaluationResult, EvaluationResult) {
+        self.eval_pair_with(
+            interval,
+            |e| e.evaluate(params),
+            |lower, upper, t| {
+                if !self.output.holds(lower) {
+                    return Err(EvaluationError::new(format!(
+                        "Expected value to be of type {}, but found {} instead.",
+                        type_::to_string(&self.output.expression_type()),
+                        type_::to_string(&type_of(lower))
+                    )));
+                }
+                if !self.output.holds(upper) {
+                    return Err(EvaluationError::new(format!(
+                        "Expected value to be of type {}, but found {} instead.",
+                        type_::to_string(&self.output.expression_type()),
+                        type_::to_string(&type_of(upper))
+                    )));
+                }
+                self.interpolate_outputs(lower, upper, t)
+            },
+        )
     }
 
     fn interpolate_outputs(&self, lower: &Value, upper: &Value, t: f64) -> EvaluationResult {

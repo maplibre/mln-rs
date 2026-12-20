@@ -5,8 +5,8 @@ use mln_wire::shared;
 use crate::collections::VecSet;
 use crate::expression::value::from_expression_values;
 use crate::expression::{
-    Dependency, EvaluationContext, Expr, GlobalStateMap, Value, ValueConverter, ZoomCurve, collect_global_state_refs,
-    collect_host_function_refs, find_zoom_curve_checked,
+    CubicBezierInterpolator, Dependency, EvaluationContext, Expr, GlobalStateMap, Interpolator, SingleStopInterval,
+    Value, ValueConverter, ZoomCurve, collect_global_state_refs, collect_host_function_refs, find_zoom_curve_checked,
 };
 use crate::range::Range;
 use crate::wire::SharedExpression;
@@ -29,15 +29,47 @@ fn collect_host_function_refs_shared(expression: &Expr) -> Option<Arc<VecSet<Str
     Some(Arc::new(refs))
 }
 
-/// A shared expression plus its precomputed constness flags. The zoom curve
-/// isn't cached, since it would borrow from the expression:
-/// `zoom_curve` finds it each time.
+/// Compact cached zoom interpolator on [`PropertyExpressionBase`]: stores
+/// linear/exponential bases inline and boxes the larger cubic-bezier curves
+/// behind an `Arc` so property expressions stay small.
+#[derive(Clone, Debug)]
+enum CachedInterpolator {
+    None,
+    Exponential(f64),
+    CubicBezier(Arc<CubicBezierInterpolator>),
+}
+
+impl CachedInterpolator {
+    fn from_interpolator(interpolator: Interpolator) -> Self {
+        match interpolator {
+            Interpolator::Exponential(exp) => Self::Exponential(exp.base),
+            Interpolator::CubicBezier(bezier) => Self::CubicBezier(Arc::new(bezier)),
+        }
+    }
+
+    fn factor(&self, input_levels: Range<f64>, input_value: f64) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Exponential(base) => {
+                crate::interpolate::interpolation_factor(*base, input_levels, input_value) as f32
+            }
+            Self::CubicBezier(bezier) => bezier.interpolation_factor(input_levels, input_value) as f32,
+        }
+    }
+}
+
+/// A shared expression plus its precomputed constness flags and cached zoom
+/// interpolator. The zoom curve node itself isn't cached since it would borrow
+/// from the expression, so [`Self::covering_stops`] and [`Self::zoom_stops`]
+/// find it on demand, while [`Self::interpolation_factor`] reads the cached
+/// interpolator directly without walking the AST.
 #[derive(Clone, Debug)]
 pub struct PropertyExpressionBase {
     expression: Arc<Expr>,
     captured_global_state: Option<Arc<GlobalStateMap>>,
     global_state_refs: Option<Arc<VecSet<String>>>,
     host_function_refs: Option<Arc<VecSet<String>>>,
+    interpolator: CachedInterpolator,
     use_integer_zoom: bool,
     global_state_pinned: bool,
     is_zoom_constant: bool,
@@ -54,11 +86,20 @@ impl PropertyExpressionBase {
         let is_runtime_constant = !expression.has(
             Dependency::IMAGE | Dependency::GLOBAL_STATE | Dependency::CAMERA | Dependency::HOST | Dependency::TILE,
         );
+        let interpolator = if is_zoom_constant {
+            CachedInterpolator::None
+        } else {
+            match find_zoom_curve_checked(expression.as_ref()) {
+                Some(ZoomCurve::Interpolate(z)) => CachedInterpolator::from_interpolator(z.interpolator()),
+                Some(ZoomCurve::Step(_)) | None => CachedInterpolator::None,
+            }
+        };
         PropertyExpressionBase {
             expression,
             captured_global_state: None,
             global_state_refs,
             host_function_refs,
+            interpolator,
             use_integer_zoom: false,
             global_state_pinned: false,
             is_zoom_constant,
@@ -84,14 +125,39 @@ impl PropertyExpressionBase {
 
     #[must_use]
     pub fn interpolation_factor(&self, input_levels: Range<f64>, input_value: f64) -> f32 {
-        match self.zoom_curve() {
-            None => {
-                debug_assert!(false);
-                0.0
-            }
-            Some(ZoomCurve::Interpolate(z)) => z.interpolation_factor(input_levels, input_value) as f32,
-            Some(ZoomCurve::Step(_)) => 0.0,
+        self.interpolator.factor(input_levels, input_value)
+    }
+
+    /// Whether the expression's zoom curve selects the same single stop across
+    /// all of `[lower, upper]` (for example when `[lower, upper]` lies before
+    /// the first stop or past the last stop).
+    #[must_use]
+    pub fn is_constant_over_zoom_range(&self, lower: f64, upper: f64) -> bool {
+        if self.is_zoom_constant {
+            return true;
         }
+        match self.zoom_curve() {
+            Some(ZoomCurve::Interpolate(z)) => z.is_constant_over(lower, upper),
+            Some(ZoomCurve::Step(z)) => z.is_constant_over(lower, upper),
+            None => false,
+        }
+    }
+
+    /// If the expression is a top-level zoom `interpolate` whose `[lower, upper]`
+    /// falls within a single adjacent stop interval, returns the interval and
+    /// precomputed endpoint factors so each stop output is evaluated at most
+    /// once per feature.
+    #[must_use]
+    pub fn single_stop_interval(&self, lower: f64, upper: f64) -> Option<SingleStopInterval> {
+        let interpolate = self.expression.as_interpolate()?;
+        if !interpolate.is_zoom_input() {
+            return None;
+        }
+        let interval = interpolate.single_stop_interval(lower, upper)?;
+        if interpolate.interval_uses_zoom(interval) {
+            return None;
+        }
+        Some(interval)
     }
 
     #[must_use]
@@ -361,6 +427,37 @@ impl<T: Clone + ValueConverter> PropertyExpression<T> {
         T::evaluate(self.inner.base.expression(), &context)
             .or_else(|| self.inner.default_value.as_ref().and_then(T::from_expression_value))
             .unwrap_or(final_default_value)
+    }
+
+    /// Evaluates the expression at both endpoints of `zoom_range`. When
+    /// `interval` is provided for a top-level zoom `interpolate` covering a
+    /// single stop interval, each bounding stop expression is evaluated at most
+    /// once.
+    pub fn evaluate_zoom_range(
+        &self,
+        context: &EvaluationContext<'_>,
+        zoom_range: Range<f64>,
+        interval: Option<SingleStopInterval>,
+        final_default_value: T,
+    ) -> (T, T) {
+        if let Some(interval) = interval
+            && let Some(interpolate) = self.inner.base.expression().as_interpolate()
+        {
+            let context = self.inner.base.effective_context(context);
+            let (min, max) = T::evaluate_zoom_interval(interpolate, interval, &context);
+            let fallback = || {
+                self.inner
+                    .default_value
+                    .as_ref()
+                    .and_then(T::from_expression_value)
+                    .unwrap_or_else(|| final_default_value.clone())
+            };
+            return (min.unwrap_or_else(&fallback), max.unwrap_or_else(fallback));
+        }
+        let min =
+            self.evaluate(&EvaluationContext { zoom: Some(zoom_range.min), ..*context }, final_default_value.clone());
+        let max = self.evaluate(&EvaluationContext { zoom: Some(zoom_range.max), ..*context }, final_default_value);
+        (min, max)
     }
 
     pub(crate) fn possible_outputs(&self) -> Vec<Option<T>> {

@@ -36,6 +36,12 @@ impl Step {
         covering_stops(&self.stops, lower, upper)
     }
 
+    /// Whether every input in `[lower, upper]` selects the same step output.
+    #[must_use]
+    pub(crate) fn is_constant_over(&self, lower: f64, upper: f64) -> bool {
+        !self.stops.is_empty() && lower <= upper && self.stops.upper_bound(lower) == self.stops.upper_bound(upper)
+    }
+
     /// The inputs of the stops, in order.
     pub(crate) fn stop_inputs(&self) -> impl Iterator<Item = f64> + '_ {
         self.stops.iter().map(|(input, _)| input)

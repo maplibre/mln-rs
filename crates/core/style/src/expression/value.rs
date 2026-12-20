@@ -420,6 +420,18 @@ pub trait ValueConverter: Sized {
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         Self::from_expression_value(&expression.evaluate(context).ok()?)
     }
+    #[doc(hidden)]
+    fn evaluate_zoom_interval(
+        interpolate: &crate::expression::Interpolate,
+        interval: crate::expression::SingleStopInterval,
+        context: &EvaluationContext<'_>,
+    ) -> (Option<Self>, Option<Self>) {
+        let (min, max) = interpolate.eval_value_pair(interval, context);
+        (
+            min.ok().as_ref().and_then(Self::from_expression_value),
+            max.ok().as_ref().and_then(Self::from_expression_value),
+        )
+    }
 }
 
 #[must_use]
@@ -467,6 +479,14 @@ impl ValueConverter for f32 {
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         f64::evaluate(expression, context).map(|n| n as f32)
     }
+    fn evaluate_zoom_interval(
+        interpolate: &crate::expression::Interpolate,
+        interval: crate::expression::SingleStopInterval,
+        context: &EvaluationContext<'_>,
+    ) -> (Option<Self>, Option<Self>) {
+        let (min, max) = f64::evaluate_zoom_interval(interpolate, interval, context);
+        (min.map(|n| n as f32), max.map(|n| n as f32))
+    }
     fn to_expression_value(&self) -> Value {
         Value::Number(f64::from(*self))
     }
@@ -487,6 +507,21 @@ impl ValueConverter for f64 {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_num(context).ok().filter(|n| !n.is_nan())
+    }
+    fn evaluate_zoom_interval(
+        interpolate: &crate::expression::Interpolate,
+        interval: crate::expression::SingleStopInterval,
+        context: &EvaluationContext<'_>,
+    ) -> (Option<Self>, Option<Self>) {
+        if interpolate.ty() != &Type::Number {
+            let (min, max) = interpolate.eval_value_pair(interval, context);
+            return (
+                min.ok().as_ref().and_then(Self::from_expression_value),
+                max.ok().as_ref().and_then(Self::from_expression_value),
+            );
+        }
+        let (min, max) = interpolate.eval_num_pair(interval, context);
+        (min.ok().filter(|n| !n.is_nan()), max.ok().filter(|n| !n.is_nan()))
     }
     fn to_expression_value(&self) -> Value {
         Value::Number(*self)
@@ -552,6 +587,21 @@ impl ValueConverter for Color {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()
+    }
+    fn evaluate_zoom_interval(
+        interpolate: &crate::expression::Interpolate,
+        interval: crate::expression::SingleStopInterval,
+        context: &EvaluationContext<'_>,
+    ) -> (Option<Self>, Option<Self>) {
+        if interpolate.ty() != &Type::Color {
+            let (min, max) = interpolate.eval_value_pair(interval, context);
+            return (
+                min.ok().as_ref().and_then(Self::from_expression_value),
+                max.ok().as_ref().and_then(Self::from_expression_value),
+            );
+        }
+        let (min, max) = interpolate.eval_color_pair(interval, context);
+        (min.ok(), max.ok())
     }
     fn to_expression_value(&self) -> Value {
         Value::Color(*self)
@@ -636,6 +686,14 @@ impl ValueConverter for Rotation {
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         f64::evaluate(expression, context).map(Rotation::new)
+    }
+    fn evaluate_zoom_interval(
+        interpolate: &crate::expression::Interpolate,
+        interval: crate::expression::SingleStopInterval,
+        context: &EvaluationContext<'_>,
+    ) -> (Option<Self>, Option<Self>) {
+        let (min, max) = f64::evaluate_zoom_interval(interpolate, interval, context);
+        (min.map(Rotation::new), max.map(Rotation::new))
     }
     fn to_expression_value(&self) -> Value {
         self.angle().to_expression_value()

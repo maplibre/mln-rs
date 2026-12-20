@@ -11,7 +11,7 @@
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
-use mln_style::expression::{Dependency, EvaluationContext, Image, Value, ValueConverter};
+use mln_style::expression::{Dependency, EvaluationContext, Image, SingleStopInterval, Value, ValueConverter};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::hash::HashMap;
 use mln_style::property::evaluated::{Evaluated, Faded};
@@ -225,6 +225,9 @@ pub(crate) enum PaintPropertyBinderKind<T> {
     SourceFunction {
         expression: PropertyExpression<T>,
         default_value: T,
+        /// Fixed zoom for a zoom-dependent expression downgraded because it is
+        /// constant over the tile's `[zoom, zoom + 1]` range.
+        zoom: Option<f32>,
         feature_map: Option<Box<FeatureVertexRanges>>,
         vertex_data: InterleavedVertexData,
     },
@@ -232,6 +235,7 @@ pub(crate) enum PaintPropertyBinderKind<T> {
         expression: PropertyExpression<T>,
         default_value: T,
         zoom_range: Range<f32>,
+        single_stop_interval: Option<SingleStopInterval>,
         feature_map: Option<Box<FeatureVertexRanges>>,
         vertex_data: InterleavedVertexData,
     },
@@ -268,6 +272,45 @@ impl<T> PaintPropertyBinderKind<T> {
 }
 
 impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
+    fn from_evaluated(value: &Evaluated<T>, zoom: f32) -> Self {
+        match value {
+            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
+                Self::Constant { constant: constant.clone() }
+            }
+            Evaluated::PerFeature { expression, default } => {
+                let default_value = default.clone();
+                let zoom_min = f64::from(zoom);
+                let zoom_max = f64::from(zoom + 1.0);
+                if expression.is_zoom_constant() {
+                    Self::SourceFunction {
+                        expression: expression.clone(),
+                        default_value,
+                        zoom: None,
+                        feature_map: None,
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                } else if expression.is_constant_over_zoom_range(zoom_min, zoom_max) {
+                    Self::SourceFunction {
+                        expression: expression.clone(),
+                        default_value,
+                        zoom: Some(zoom),
+                        feature_map: None,
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                } else {
+                    Self::CompositeFunction {
+                        expression: expression.clone(),
+                        default_value,
+                        zoom_range: Range::new(zoom, zoom + 1.0),
+                        single_stop_interval: expression.single_stop_interval(zoom_min, zoom_max),
+                        feature_map: None,
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                }
+            }
+        }
+    }
+
     /// Reevaluate each changed feature at the same tile and zoom stops
     /// as in layout. A source function has only the first value.
     fn update(
@@ -276,14 +319,9 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
         layer: &TileLayer<'_>,
         mut write: impl FnMut(std::ops::Range<usize>, T, Option<T>),
     ) {
-        let (expression, default_value, feature_map, zoom) = match self {
+        let feature_map = match self {
             Self::Constant { .. } => return,
-            Self::SourceFunction { expression, default_value, feature_map, .. } => {
-                (expression, default_value, feature_map, None)
-            }
-            Self::CompositeFunction { expression, default_value, feature_map, zoom_range, .. } => {
-                (expression, default_value, feature_map, Some(zoom_range))
-            }
+            Self::SourceFunction { feature_map, .. } | Self::CompositeFunction { feature_map, .. } => feature_map,
         };
         let Some(map) = feature_map else { return };
         for (id, state) in states {
@@ -294,10 +332,25 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
                     .with_feature_state(Some(state))
                     .with_canonical_tile_id(Some(&map.canonical))
                     .with_world(Some(&map.world));
-                let evaluate = |zoom| expression.evaluate(&EvaluationContext { zoom, ..inputs }, default_value.clone());
-                let min = evaluate(zoom.map(|range| f64::from(range.min)));
-                let max = zoom.map(|range| evaluate(Some(f64::from(range.max))));
-                write(pos.start..pos.end, min, max);
+                match self {
+                    Self::Constant { .. } => return,
+                    Self::SourceFunction { expression, default_value, zoom, .. } => {
+                        let min = expression.evaluate(
+                            &EvaluationContext { zoom: zoom.map(f64::from), ..inputs },
+                            default_value.clone(),
+                        );
+                        write(pos.start..pos.end, min, None);
+                    }
+                    Self::CompositeFunction { expression, default_value, zoom_range, single_stop_interval, .. } => {
+                        let (min, max) = expression.evaluate_zoom_range(
+                            &inputs,
+                            Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max)),
+                            *single_stop_interval,
+                            default_value.clone(),
+                        );
+                        write(pos.start..pos.end, min, Some(max));
+                    }
+                }
             }
         }
     }
@@ -316,31 +369,10 @@ pub struct PaintPropertyBinder<T> {
 impl<T: BinderValue> PaintPropertyBinder<T> {
     /// The binder of `value`, a property evaluated for a tile at `zoom`.
     pub fn create(value: &Evaluated<T>, zoom: f32) -> Self {
-        let kind = match value {
-            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
-                PaintPropertyBinderKind::Constant { constant: constant.clone() }
-            }
-            Evaluated::PerFeature { expression, default } => {
-                let default_value = default.clone();
-                if expression.is_zoom_constant() {
-                    PaintPropertyBinderKind::SourceFunction {
-                        expression: expression.clone(),
-                        default_value,
-                        feature_map: None,
-                        vertex_data: InterleavedVertexData::Uninitialized,
-                    }
-                } else {
-                    PaintPropertyBinderKind::CompositeFunction {
-                        expression: expression.clone(),
-                        default_value,
-                        zoom_range: Range::new(zoom, zoom + 1.0),
-                        feature_map: None,
-                        vertex_data: InterleavedVertexData::Uninitialized,
-                    }
-                }
-            }
-        };
-        PaintPropertyBinder { kind, statistics: PaintPropertyStatistics::default() }
+        PaintPropertyBinder {
+            kind: PaintPropertyBinderKind::from_evaluated(value, zoom),
+            statistics: PaintPropertyStatistics::default(),
+        }
     }
 
     /// The size in bytes of the zoom-interpolated vertex: `2 * DIMENSIONS`
@@ -390,9 +422,11 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         let elements = self.vertex_count(buffer);
         let (expression, feature_map) = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated =
-                    expression.evaluate(&EvaluationContext { feature: Some(feature), ..inputs }, default_value.clone());
+            PaintPropertyBinderKind::SourceFunction { expression, default_value, zoom, feature_map, .. } => {
+                let evaluated = expression.evaluate(
+                    &EvaluationContext { zoom: zoom.map(f64::from), feature: Some(feature), ..inputs },
+                    default_value.clone(),
+                );
                 self.statistics.add(&evaluated);
                 let value = evaluated.attribute_value();
                 // The base attribute only.
@@ -400,12 +434,19 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 (expression, feature_map)
             }
             PaintPropertyBinderKind::CompositeFunction {
-                expression, default_value, zoom_range, feature_map, ..
+                expression,
+                default_value,
+                zoom_range,
+                single_stop_interval,
+                feature_map,
+                ..
             } => {
-                let at =
-                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..inputs };
-                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
-                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
+                let (min, max) = expression.evaluate_zoom_range(
+                    &EvaluationContext { feature: Some(feature), ..inputs },
+                    Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max)),
+                    *single_stop_interval,
+                    default_value.clone(),
+                );
                 self.statistics.add(&min);
                 self.statistics.add(&max);
                 let value = zoom_stop_values(&min, &max);
@@ -489,30 +530,11 @@ impl EnumPaintPropertyBinder {
     /// Creates an enum binder for `value` at tile `zoom`.
     #[must_use]
     pub fn create<S: AsRef<str>>(value: &Evaluated<String>, zoom: f32, variants: &[S], default_index: u32) -> Self {
-        let kind = match value {
-            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
-                PaintPropertyBinderKind::Constant { constant: constant.clone() }
-            }
-            Evaluated::PerFeature { expression, default } => {
-                if expression.is_zoom_constant() {
-                    PaintPropertyBinderKind::SourceFunction {
-                        expression: expression.clone(),
-                        default_value: default.clone(),
-                        feature_map: None,
-                        vertex_data: InterleavedVertexData::Uninitialized,
-                    }
-                } else {
-                    PaintPropertyBinderKind::CompositeFunction {
-                        expression: expression.clone(),
-                        default_value: default.clone(),
-                        zoom_range: Range::new(zoom, zoom + 1.0),
-                        feature_map: None,
-                        vertex_data: InterleavedVertexData::Uninitialized,
-                    }
-                }
-            }
-        };
-        Self { kind, variants: variants.iter().map(|s| s.as_ref().to_owned()).collect(), default_index }
+        Self {
+            kind: PaintPropertyBinderKind::from_evaluated(value, zoom),
+            variants: variants.iter().map(|s| s.as_ref().to_owned()).collect(),
+            default_index,
+        }
     }
 
     fn resolve(&self, label: &str) -> f32 {
@@ -560,20 +582,29 @@ impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
             |label: &str| variants.iter().position(|v| v == label).map_or(*default_index, |i| i as u32) as f32;
         let (expression, feature_map) = match kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated = expression
-                    .evaluate(&EvaluationContext { feature: Some(cx.feature), ..inputs }, default_value.clone());
+            PaintPropertyBinderKind::SourceFunction { expression, default_value, zoom, feature_map, .. } => {
+                let evaluated = expression.evaluate(
+                    &EvaluationContext { zoom: zoom.map(f64::from), feature: Some(cx.feature), ..inputs },
+                    default_value.clone(),
+                );
                 let val = [resolve(&evaluated)];
                 buffer.fill(elements..cx.length, vertex_offset, bytemuck::cast_slice(&val));
                 (expression, feature_map)
             }
             PaintPropertyBinderKind::CompositeFunction {
-                expression, default_value, zoom_range, feature_map, ..
+                expression,
+                default_value,
+                zoom_range,
+                single_stop_interval,
+                feature_map,
+                ..
             } => {
-                let at =
-                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(cx.feature), ..inputs };
-                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
-                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
+                let (min, max) = expression.evaluate_zoom_range(
+                    &EvaluationContext { feature: Some(cx.feature), ..inputs },
+                    Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max)),
+                    *single_stop_interval,
+                    default_value.clone(),
+                );
                 let vals = [resolve(&min), resolve(&max)];
                 buffer.fill(elements..cx.length, vertex_offset, bytemuck::cast_slice(&vals));
                 (expression, feature_map)
@@ -1207,3 +1238,164 @@ pub struct PatternDependency {
 
 /// Each layer's [`PatternDependency`] of a feature, by layer id.
 pub type PatternLayerMap = HashMap<String, PatternDependency>;
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use mln_style::conversion::Convertible;
+    use mln_style::expression::{Functions, ParsingContext, Type};
+    use mln_style::feature::{FeatureState, Identifier, PropertyMap, Value as FeatureValue};
+    use mln_wire::{Reader, Wire, Writer};
+
+    use super::*;
+    use crate::layer::bucket::FeatureStates;
+    use crate::tile::TileData;
+
+    struct FnCx(Arc<Functions>);
+    impl mln_wire::Context for FnCx {
+        fn provide<'a>(&'a mut self, request: &mut mln_wire::Request<'a>) {
+            request.give::<Functions>(&self.0);
+        }
+    }
+
+    fn parse_prop<T: ValueConverter>(functions: &Arc<Functions>, json: &serde_json::Value) -> PropertyExpression<T> {
+        let mut ctx = ParsingContext::with_expected(functions, T::expression_type());
+        let expr = ctx.parse_layer_property_expression(&Convertible::from(json)).expect("valid expression");
+        PropertyExpression::from_expr(expr)
+    }
+
+    fn make_tile_data(props: PropertyMap) -> TileData {
+        let geo_feature = crate::tile::GeoJsonFeature {
+            geometry: Some(geo_types::Geometry::Point(geo_types::Point::new(0i16, 0i16))),
+            properties: Arc::new(props),
+            id: Identifier::Uint(1),
+        };
+        TileData::Features(Arc::new(vec![geo_feature]))
+    }
+
+    #[test]
+    fn composite_expression_outside_stops_downgrades_to_source_function() {
+        let functions = Functions::with_builtins();
+        let expr = parse_prop::<f32>(
+            &functions,
+            &serde_json::json!([
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                5,
+                ["*", ["number", ["feature-state", "k"], 1.0], ["get", "a"]],
+                10,
+                ["*", ["number", ["feature-state", "k"], 1.0], ["get", "b"]]
+            ]),
+        );
+        let evaluated = Evaluated::PerFeature { expression: expr, default: 0.0 };
+
+        let mut props = PropertyMap::new();
+        props.insert("a".to_owned(), FeatureValue::Double(2.0));
+        props.insert("b".to_owned(), FeatureValue::Double(12.0));
+        let tile_data = make_tile_data(props);
+        let layer = tile_data.layer("pts").unwrap().unwrap();
+        let feature = layer.feature(0).unwrap();
+        let positions = ImagePositions::default();
+        let canonical = CanonicalTileID::new(0, 0, 0);
+        let world = WorldMapping::default();
+        let populate_cx = PopulateContext {
+            feature: &feature,
+            length: 1,
+            index: 0,
+            pattern_positions: &positions,
+            pattern_dependencies: None,
+            canonical: &canonical,
+            world: &world,
+            formatted_section: &Value::Null,
+        };
+
+        // Before first stop (z=3, [3, 4]) and touching first stop (z=4, [4, 5]) downgrade to SourceFunction.
+        for z in [3.0_f32, 4.0] {
+            let mut binder = PaintPropertyBinder::create(&evaluated, z);
+            assert!(!binder.is_interpolated(), "z={z} should downgrade");
+            assert_eq!(binder.interpolation_factor(z + 0.5), 0.0);
+            let mut buf = InterleavedVertexBuffer::default();
+            binder.set_interleaved(&mut buf);
+            buf.shared_vertex_vector.get_mut().resize(buf.stride, 0);
+            binder.populate(&mut buf, &populate_cx);
+            buf.vertex_count = 1;
+            let data = buf.shared_vertex_vector.data();
+            let floats: &[f32] = bytemuck::cast_slice(&data);
+            assert_eq!(floats[0], 2.0, "z={z}");
+            assert_eq!(binder.apply_paint_property(&buf), Some((AttributeDataType::Float, 0)));
+        }
+
+        // Past last stop (z=10, [10, 11] and z=14, [14, 15]) downgrades and evaluates the last stop,
+        // including after feature-state updates and Wire roundtrip.
+        let mut binder = PaintPropertyBinder::create(&evaluated, 10.0);
+        assert!(!binder.is_interpolated());
+        let mut buf = InterleavedVertexBuffer::default();
+        binder.set_interleaved(&mut buf);
+        buf.shared_vertex_vector.get_mut().resize(buf.stride, 0);
+        binder.populate(&mut buf, &populate_cx);
+        buf.vertex_count = 1;
+        assert_eq!(bytemuck::cast_slice::<u8, f32>(&buf.shared_vertex_vector.data())[0], 12.0);
+
+        let mut w = Writer::new();
+        binder.write(&mut w);
+        let bytes = w.finish().unwrap();
+        let mut cx = FnCx(Arc::clone(&functions));
+        let mut r = Reader::new(&bytes).with_context(&mut cx);
+        let mut decoded = PaintPropertyBinder::<f32>::read(&mut r).unwrap();
+        let mut states = FeatureStates::default();
+        let mut state = FeatureState::new();
+        state.insert("k".to_owned(), FeatureValue::Double(3.0));
+        states.insert("1".to_owned(), state);
+        decoded.update_vectors(&mut buf, &states, &layer);
+        assert_eq!(bytemuck::cast_slice::<u8, f32>(&buf.shared_vertex_vector.data())[0], 36.0);
+
+        // Inside (5, 10) at z=7 stays CompositeFunction with a precomputed SingleStopInterval.
+        let mut mid = PaintPropertyBinder::create(&evaluated, 7.0);
+        assert!(mid.is_interpolated());
+        assert!(matches!(mid.kind, PaintPropertyBinderKind::CompositeFunction { single_stop_interval: Some(_), .. }));
+        let mut mid_buf = InterleavedVertexBuffer::default();
+        mid.set_interleaved(&mut mid_buf);
+        mid_buf.shared_vertex_vector.get_mut().resize(mid_buf.stride, 0);
+        mid.populate(&mut mid_buf, &populate_cx);
+        mid_buf.vertex_count = 1;
+        let mid_data = mid_buf.shared_vertex_vector.data();
+        let mid_floats: &[f32] = bytemuck::cast_slice(&mid_data);
+        // Linear between 2.0 @ z=5 and 12.0 @ z=10 -> 6.0 @ z=7, 8.0 @ z=8.
+        assert!((mid_floats[0] - 6.0).abs() < 1e-5, "got {}", mid_floats[0]);
+        assert!((mid_floats[1] - 8.0).abs() < 1e-5, "got {}", mid_floats[1]);
+        assert_eq!(mid.interpolation_factor(7.5), 0.5);
+        mid.update_vectors(&mut mid_buf, &states, &layer);
+        let updated_data = mid_buf.shared_vertex_vector.data();
+        let updated: &[f32] = bytemuck::cast_slice(&updated_data);
+        assert!((updated[0] - 18.0).abs() < 1e-5, "got {}", updated[0]);
+        assert!((updated[1] - 24.0).abs() < 1e-5, "got {}", updated[1]);
+    }
+
+    #[test]
+    fn enum_binder_downgrades_constant_step_range_and_halves_stride() {
+        let functions = Functions::with_builtins();
+        let json = serde_json::json!(["step", ["zoom"], ["get", "low"], 6, ["get", "high"]]);
+        let mut ctx = ParsingContext::with_expected(&functions, Type::String);
+        let expr = PropertyExpression::<String>::from_expr(
+            ctx.parse_layer_property_expression(&Convertible::from(&json)).unwrap(),
+        );
+        let evaluated = Evaluated::PerFeature { expression: expr, default: "a".to_owned() };
+        let variants = ["a", "b", "c"];
+
+        // [6, 7] is past the last step threshold -> downgrades to SourceFunction (4 bytes, Float).
+        let mut downgraded = EnumPaintPropertyBinder::create(&evaluated, 6.0, &variants, 0);
+        let mut buf = InterleavedVertexBuffer::default();
+        downgraded.set_interleaved(&mut buf);
+        assert_eq!(buf.stride, size_of::<f32>());
+        assert_eq!(downgraded.attribute(&buf, 0), Some((AttributeDataType::Float, 0)));
+
+        // [5, 6] straddles threshold 6 -> stays CompositeFunction (8 bytes, Float2).
+        let mut straddling = EnumPaintPropertyBinder::create(&evaluated, 5.0, &variants, 0);
+        let mut buf2 = InterleavedVertexBuffer::default();
+        straddling.set_interleaved(&mut buf2);
+        assert_eq!(buf2.stride, 2 * size_of::<f32>());
+        assert_eq!(straddling.attribute(&buf2, 0), Some((AttributeDataType::Float2, 0)));
+    }
+}
