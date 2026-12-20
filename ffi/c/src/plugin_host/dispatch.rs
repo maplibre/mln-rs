@@ -36,6 +36,9 @@ pub(crate) fn handle_host_call(
         HostOp::GroundHeightsCreate => resources::ground_heights_create(owner, handle),
         HostOp::GroundHeightsRelease => Ok(resources::ground_heights_release(owner, handle)),
         HostOp::GroundHeightsApply => resources::ground_heights_apply(owner, handle, req, payload),
+        HostOp::GroundHeightsIsValid => resources::ground_heights_is_valid(owner, handle, req),
+        HostOp::GroundHeightsUpdate => resources::ground_heights_update(owner, handle, req, payload),
+        HostOp::GroundHeightsBind => resources::ground_heights_bind(owner, handle, req),
 
         // 0x0200: EvaluatedLayer & EvaluateCx
         HostOp::EvaluatedLayerId => context::evaluated_layer_id(handle),

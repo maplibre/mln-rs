@@ -623,8 +623,42 @@ impl GroundHeights {
 
     #[doc(hidden)]
     #[must_use]
+    pub fn handle(&self) -> &dyn GroundHeightsHandle {
+        &*self.inner
+    }
+
+    #[doc(hidden)]
+    #[must_use]
     pub fn handle_mut(&mut self) -> &mut dyn GroundHeightsHandle {
         &mut *self.inner
+    }
+
+    /// Returns whether cached terrain heights are already up to date for
+    /// `tile_id` in `frame`.
+    pub fn is_valid(&mut self, frame: Frame<'_>, tile_id: TileId) -> bool {
+        self.inner.is_valid(frame, tile_id)
+    }
+
+    /// Samples terrain heights at `centers` in `tile_id` when not already
+    /// valid, uploading them to this cache's GPU vertex buffer.
+    ///
+    /// Returns `Ok(true)` when a new GPU vertex buffer was allocated (callers
+    /// must bind or rebind every mesh sharing this cache with [`Self::bind`]),
+    /// or `Ok(false)` when the existing buffer was reused or unchanged.
+    pub fn update(
+        &mut self,
+        res: &mut Resources<'_>,
+        frame: Frame<'_>,
+        tile_id: TileId,
+        centers: &[PointI16],
+    ) -> Result<bool> {
+        res.backend.update_ground_heights(self, frame, tile_id, centers)
+    }
+
+    /// Binds this cache's current GPU height buffer (if populated) to
+    /// `attribute_name` on `mesh`.
+    pub fn bind(&self, mesh: &Mesh, res: &mut Resources<'_>, attribute_name: &str) -> Result<()> {
+        res.backend.bind_ground_heights(self, mesh, attribute_name)
     }
 
     /// Samples terrain heights at `centers` in `tile_id` and binds them to

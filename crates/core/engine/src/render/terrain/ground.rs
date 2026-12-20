@@ -150,6 +150,14 @@ impl GroundHeights {
         Some(vertices)
     }
 
+    /// The cached height buffer, if terrain heights have been sampled at least
+    /// once. Multiple meshes sharing the same sample centers can bind this
+    /// buffer directly.
+    #[must_use]
+    pub fn vertices(&self) -> Option<&VertexBuffer> {
+        self.0.as_ref().map(|cached| &cached.vertices)
+    }
+
     /// Over `ground`, makes them the heights of the ground under `centers`,
     /// points of `tile`, through `res`, unless they are valid for the tile
     /// still ([`is_valid_for`](Self::is_valid_for)). Returns the buffer for

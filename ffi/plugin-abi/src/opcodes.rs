@@ -20,6 +20,9 @@ pub enum HostOp {
     GroundHeightsCreate = 0x0105,
     GroundHeightsRelease = 0x0106,
     GroundHeightsApply = 0x0107,
+    GroundHeightsIsValid = 0x0108,
+    GroundHeightsUpdate = 0x0109,
+    GroundHeightsBind = 0x010A,
 
     // 0x0200: EvaluatedLayer & EvaluateCx
     EvaluatedLayerId = 0x0201,
@@ -195,6 +198,9 @@ impl HostOp {
             0x0105 => Some(Self::GroundHeightsCreate),
             0x0106 => Some(Self::GroundHeightsRelease),
             0x0107 => Some(Self::GroundHeightsApply),
+            0x0108 => Some(Self::GroundHeightsIsValid),
+            0x0109 => Some(Self::GroundHeightsUpdate),
+            0x010A => Some(Self::GroundHeightsBind),
 
             0x0201 => Some(Self::EvaluatedLayerId),
             0x0202 => Some(Self::EvaluatedLayerPaint),

@@ -19,7 +19,7 @@ use mln_plugin::{
 
 use super::convert::{
     EngineGroundHeights, EngineIndexBuffer, EngineMesh, EngineTarget, EngineTexture, EngineVertexBuffer,
-    convert_vertex_binding, downcast_ground_heights_mut, downcast_index_buffer, downcast_mesh,
+    convert_vertex_binding, downcast_ground_heights, downcast_ground_heights_mut, downcast_index_buffer, downcast_mesh,
     downcast_paint_attributes, downcast_program, downcast_target, downcast_texture, downcast_vertex_buffer,
     to_channel_type, to_color_mode, to_cull_face_mode, to_draw_mode, to_draw_range, to_projection_variant, to_sampler,
     to_texture_format, to_texture_slot, unwrapped_tile_id, validate_vertex_bytes,
@@ -332,6 +332,40 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         let mesh = downcast_mesh(mesh)?;
         let converted = convert_vertex_binding(mesh.program(), binding)?;
         mesh.bind_vertices(self.inner, &converted);
+        Ok(())
+    }
+
+    fn update_ground_heights(
+        &mut self,
+        heights: &mut PluginGroundHeights,
+        frame: PluginFrame<'_>,
+        tile_id: TileId,
+        centers: &[PointI16],
+    ) -> PluginResult<bool> {
+        let heights = downcast_ground_heights_mut(heights)?;
+        let tile = unwrapped_tile_id(tile_id)?;
+        let Some(token) = frame.backend().ground_token() else {
+            return Ok(false);
+        };
+        let Some(ground) = token.downcast_ref::<Rc<FrameGround>>() else {
+            return Err(PluginError::invalid_argument("frame does not belong to the mln_engine host"));
+        };
+        Ok(heights.stand(self.inner, ground, tile, centers.iter().map(|c| [c.x, c.y])).is_some())
+    }
+
+    fn bind_ground_heights(
+        &mut self,
+        heights: &PluginGroundHeights,
+        mesh: &PluginMesh,
+        attribute_name: &str,
+    ) -> PluginResult<()> {
+        let heights = downcast_ground_heights(heights)?;
+        let mesh = downcast_mesh(mesh)?;
+        let static_attr = resolve_attribute_name(mesh.program(), attribute_name)?;
+        if let Some(vb) = heights.vertices() {
+            let binding = height_binding(vb, static_attr);
+            mesh.set_paint(self.inner, &binding);
+        }
         Ok(())
     }
 

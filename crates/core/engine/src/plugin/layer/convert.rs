@@ -1,6 +1,7 @@
 //! Conversions, handle downcasts, and evaluated-layer adapters between `mln_plugin` and `mln_engine`.
 
 use std::any::Any;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,13 +25,13 @@ use mln_plugin::backend::{
 use mln_plugin::{
     Alignment, Color as PluginColor, ColorMode, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawMode,
     DrawOptions, DrawRange as PluginDrawRange, Error as PluginError, Evaluation as PluginEvaluation,
-    FeatureId as PluginFeatureId, FeatureType as PluginFeatureType, GroundFrame as PluginGroundFrame,
-    GroundHeights as PluginGroundHeights, IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend,
-    MapMode as PluginMapMode, Mesh as PluginMesh, OverlapMode, PaintAttributes as PluginPaintAttributes,
-    PlacementParams, ProjectionUbo, ProjectionVariant, RenderPass, RenderPasses, Result as PluginResult, SamplerState,
-    SubLayer as PluginSubLayer, Target as PluginTarget, Texture as PluginTexture, TextureChannelType, TextureFilter,
-    TextureFormat, TextureSlot as PluginTextureSlot, TextureWrap, TileId, Vec2 as PluginVec2,
-    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
+    FeatureId as PluginFeatureId, FeatureType as PluginFeatureType, Frame as PluginFrame,
+    GroundFrame as PluginGroundFrame, GroundHeights as PluginGroundHeights, IndexBuffer as PluginIndexBuffer,
+    LatLng as PluginLatLng, LayerBlend, MapMode as PluginMapMode, Mesh as PluginMesh, OverlapMode,
+    PaintAttributes as PluginPaintAttributes, PlacementParams, ProjectionUbo, ProjectionVariant, RenderPass,
+    RenderPasses, Result as PluginResult, SamplerState, SubLayer as PluginSubLayer, Target as PluginTarget,
+    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot,
+    TextureWrap, TileId, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
 };
 use mln_style::color::Color;
 use mln_style::crs::GroundFrame;
@@ -44,7 +45,7 @@ use mln_style::time::Instant;
 use mln_style::types::{AlignmentType, CirclePitchScaleType, LayerBlendType, TranslateAnchorType};
 
 use crate::draw::draws::SubLayer;
-use crate::draw::ground::GroundHeights;
+use crate::draw::ground::{FrameGround, GroundHeights};
 use crate::draw::{
     Depth, Draw, DrawRange, IndexBuffer, Mesh, Target, Texture, VertexAttribute, VertexBinding, VertexBuffer,
 };
@@ -566,6 +567,23 @@ impl std::fmt::Debug for EngineGroundHeights {
 }
 
 impl GroundHeightsHandle for EngineGroundHeights {
+    fn is_valid(&mut self, frame: PluginFrame<'_>, tile_id: TileId) -> bool {
+        let Ok(tile) = unwrapped_tile_id(tile_id) else {
+            return false;
+        };
+        let Some(token) = frame.backend().ground_token() else {
+            return false;
+        };
+        let Some(ground) = token.downcast_ref::<Rc<FrameGround>>() else {
+            return false;
+        };
+        self.inner.is_valid_for(ground, tile)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -629,6 +647,15 @@ pub(super) fn downcast_mesh(mesh: &PluginMesh) -> PluginResult<&Mesh> {
         .downcast_ref::<EngineMesh>()
         .map(|m| &m.inner)
         .ok_or_else(|| PluginError::invalid_argument("mesh was not created by the mln_engine host"))
+}
+
+pub(super) fn downcast_ground_heights(heights: &PluginGroundHeights) -> PluginResult<&GroundHeights> {
+    heights
+        .handle()
+        .as_any()
+        .downcast_ref::<EngineGroundHeights>()
+        .map(|h| &h.inner)
+        .ok_or_else(|| PluginError::invalid_argument("ground heights were not created by the mln_engine host"))
 }
 
 pub(super) fn downcast_ground_heights_mut(heights: &mut PluginGroundHeights) -> PluginResult<&mut GroundHeights> {

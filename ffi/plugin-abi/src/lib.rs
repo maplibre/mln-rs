@@ -147,6 +147,9 @@ mod tests {
             HostOp::GroundHeightsCreate,
             HostOp::GroundHeightsRelease,
             HostOp::GroundHeightsApply,
+            HostOp::GroundHeightsIsValid,
+            HostOp::GroundHeightsUpdate,
+            HostOp::GroundHeightsBind,
             HostOp::EvaluatedLayerId,
             HostOp::EvaluatedLayerPaint,
             HostOp::EvaluatedLayerMember,
@@ -770,7 +773,7 @@ mod tests {
                 guest_count += 1;
             }
         }
-        assert_eq!(host_count, 143, "HostOp count drifted from maplibre_plugin_abi.h");
+        assert_eq!(host_count, 146, "HostOp count drifted from maplibre_plugin_abi.h");
         assert_eq!(guest_count, 23, "GuestOp count drifted from maplibre_plugin_abi.h");
     }
 }

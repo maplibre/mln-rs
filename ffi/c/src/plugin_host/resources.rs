@@ -25,11 +25,12 @@ use mln_gfx::{Rgba, Size};
 use mln_plugin_abi::pod::{GpuEndPod, LendAtPod};
 use mln_plugin_abi::wire::{
     BoolReply, CreateTargetReq, CreateTextureReq, CreateVerticesReq, DrawsSetCompositeReq, GroundHeightsApplyReq,
-    HandleReq, MeshBindVerticesReq, MeshInfoReply, MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq,
-    SHADOW_DRAW_GROUP, TargetSetSizeReq, WireColorMode, WireCullFaceMode, WireCullFaceSide, WireCullFaceWinding,
-    WireDepthMode, WireDrawMode, WireDrawOptions, WireLayerBlend, WireMeshDesc, WireSamplerState,
-    WireTextureChannelType, WireTextureFilter, WireTextureFormat, WireTextureWrap, WireVertexBinding, WriteTextureReq,
-    decode_draws_push_borrowed, decode_draws_set_block_req_borrowed,
+    GroundHeightsBindReq, GroundHeightsIsValidReq, GroundHeightsUpdateReq, HandleReq, MeshBindVerticesReq,
+    MeshInfoReply, MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq, SHADOW_DRAW_GROUP, TargetSetSizeReq,
+    WireColorMode, WireCullFaceMode, WireCullFaceSide, WireCullFaceWinding, WireDepthMode, WireDrawMode,
+    WireDrawOptions, WireLayerBlend, WireMeshDesc, WireSamplerState, WireTextureChannelType, WireTextureFilter,
+    WireTextureFormat, WireTextureWrap, WireVertexBinding, WriteTextureReq, decode_draws_push_borrowed,
+    decode_draws_set_block_req_borrowed,
 };
 use mln_plugin_abi::{GuestOp, decode_wire, pod};
 #[cfg(target_family = "wasm")]
@@ -655,6 +656,86 @@ pub(crate) fn ground_heights_apply(
                 .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?;
             res.with_result(|r| Ok(heights.stand(r, ground, tile, centers)))?
         };
+        if let Some(vb) = vb {
+            let mesh = tables
+                .meshes
+                .get(owner, mesh_handle)
+                .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
+            let binding = height_binding(&vb, static_attr);
+            res.with_result(|r| {
+                mesh.set_paint(r, &binding);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })?;
+    Ok(HostReply::empty())
+}
+
+pub(crate) fn ground_heights_is_valid(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let GroundHeightsIsValidReq { frame_handle, tile_id } = decode_wire(req).map_err(abi_error)?;
+    let frame = borrow_frame(frame_handle)?;
+    let tile = unwrapped_tile_id(tile_id)?;
+    let Some(ground) = frame.inner.ground.as_deref() else {
+        return HostReply::wire(&BoolReply { value: false });
+    };
+    let valid = with_render_handles(|tables| -> Result<bool, Error> {
+        let heights = tables
+            .ground_heights
+            .get_mut(owner, handle)
+            .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?;
+        Ok(heights.is_valid_for(ground, tile))
+    })?;
+    HostReply::wire(&BoolReply { value: valid })
+}
+
+pub(crate) fn ground_heights_update(
+    owner: HandleOwner,
+    handle: u64,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
+    let GroundHeightsUpdateReq { resources_handle, frame_handle, tile_id } = decode_wire(req).map_err(abi_error)?;
+    let res = borrow_resources(resources_handle)?;
+    let frame = borrow_frame(frame_handle)?;
+    let tile = unwrapped_tile_id(tile_id)?;
+    let Some(ground) = frame.inner.ground.as_deref() else {
+        return HostReply::wire(&BoolReply { value: false });
+    };
+    let (chunks, rem) = payload.as_chunks::<4>();
+    if !rem.is_empty() {
+        return Err(Error::invalid_argument("invalid ground_heights centers payload stride"));
+    }
+    let centers = chunks.iter().map(|c| [i16::from_le_bytes([c[0], c[1]]), i16::from_le_bytes([c[2], c[3]])]);
+    let reallocated = with_render_handles(|tables| -> Result<bool, Error> {
+        let heights = tables
+            .ground_heights
+            .get_mut(owner, handle)
+            .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?;
+        let vb = res.with_result(|r| Ok(heights.stand(r, ground, tile, centers)))?;
+        Ok(vb.is_some())
+    })?;
+    HostReply::wire(&BoolReply { value: reallocated })
+}
+
+pub(crate) fn ground_heights_bind(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let GroundHeightsBindReq { mesh_handle, resources_handle, attribute_name } = decode_wire(req).map_err(abi_error)?;
+    let res = borrow_resources(resources_handle)?;
+    let program = with_render_handles(|tables| {
+        tables
+            .meshes
+            .get(owner, mesh_handle)
+            .map(Mesh::program)
+            .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))
+    })?;
+    let static_attr = resolve_attribute_name(program, &attribute_name)?;
+    with_render_handles(|tables| -> Result<(), Error> {
+        let vb = tables
+            .ground_heights
+            .get(owner, handle)
+            .ok_or_else(|| Error::invalid_argument(format!("unknown ground_heights handle {handle}")))?
+            .vertices()
+            .cloned();
         if let Some(vb) = vb {
             let mesh = tables
                 .meshes

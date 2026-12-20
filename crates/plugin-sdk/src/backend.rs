@@ -66,6 +66,8 @@ pub trait MeshHandle: Debug + Any {
 }
 
 pub trait GroundHeightsHandle: Debug + Any {
+    fn is_valid(&mut self, frame: Frame<'_>, tile_id: TileId) -> bool;
+    fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -383,6 +385,14 @@ pub trait ResourcesBackend {
     fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: TextureSlot, sampler: SamplerState) -> Result<()>;
     fn mesh_set_paint(&mut self, mesh: &Mesh, paint: &PaintAttributes) -> Result<()>;
     fn mesh_bind_vertices(&mut self, mesh: &Mesh, binding: &VertexBinding<'_>) -> Result<()>;
+    fn update_ground_heights(
+        &mut self,
+        heights: &mut GroundHeights,
+        frame: Frame<'_>,
+        tile_id: TileId,
+        centers: &[PointI16],
+    ) -> Result<bool>;
+    fn bind_ground_heights(&mut self, heights: &GroundHeights, mesh: &Mesh, attribute_name: &str) -> Result<()>;
     fn apply_ground_heights(
         &mut self,
         heights: &mut GroundHeights,

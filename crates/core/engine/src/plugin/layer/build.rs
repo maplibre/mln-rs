@@ -31,9 +31,23 @@ use crate::tile::{OverscaledTileID, TileLayer};
 // Tile-worker build backends
 
 pub(super) struct LoadedFeature<'a> {
+    pub(super) selected_index: usize,
     pub(super) feature_index: usize,
+    pub(super) feature_type: mln_plugin::FeatureType,
+    pub(super) id: Option<mln_plugin::FeatureId>,
     pub(super) feature: crate::tile::Feature<'a>,
     pub(super) geometry: GeometryCollection,
+}
+
+impl LoadedFeature<'_> {
+    fn info(&self) -> LoadedFeatureInfo {
+        LoadedFeatureInfo {
+            feature_index: self.feature_index,
+            feature_type: self.feature_type,
+            ring_count: self.geometry.len(),
+            id: self.id.clone(),
+        }
+    }
 }
 
 pub struct EngineTileBuildCx<'r, 'a> {
@@ -50,7 +64,15 @@ pub struct EngineTileBuildCx<'r, 'a> {
     layers: Vec<EngineArcEvaluatedLayer>,
     cx: &'r mut DynamicBuildCx<'a>,
     current: Option<LoadedFeature<'r>>,
+    /// Whether `populate_binders` or `index_current_feature` has been called
+    /// for `current`. Uncommitted features replaced by another `load_feature`
+    /// call are stashed in `pending` so two-pass builders (such as `gltf`)
+    /// decode each feature once instead of twice.
+    current_committed: bool,
+    pending: Vec<Option<LoadedFeature<'r>>>,
     layout_text: String,
+    /// Cached `eval_draw_resource` results for feature-constant layout slots.
+    tile_constant_draw_resources: Vec<((usize, u32), Option<u32>)>,
     /// The files the features draw with, for the bucket.
     draw_resources: DynamicBucket,
 }
@@ -81,7 +103,10 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
             layers,
             cx,
             current: None,
+            current_committed: false,
+            pending: Vec::new(),
             layout_text: String::new(),
+            tile_constant_draw_resources: Vec::new(),
             draw_resources: DynamicBucket::default(),
         }
     }
@@ -141,6 +166,11 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
         let (pv, default) = extract(prop, &desc.default).ok_or_else(|| {
             PluginError::invalid_argument(format!("layout slot {layout_slot} has mismatched property type"))
         })?;
+        match pv {
+            PropertyValue::Undefined => return Ok(default),
+            PropertyValue::Constant(val) => return Ok(val.clone()),
+            PropertyValue::Expression(_) => {}
+        }
         let evaluated = Evaluated::plain(pv, &self.params, default);
         if let Some(val) = evaluated.constant() {
             return Ok(val);
@@ -270,6 +300,38 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         layout_slot: u32,
         for_current_feature: bool,
     ) -> PluginResult<&str> {
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let prop = style
+            .layout
+            .get(slot)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+        let desc = style
+            .dynamic_type()
+            .layout_property(slot)
+            .ok_or_else(|| PluginError::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+        let (DynamicPropertyValue::String(pv), DynamicDefault::String(default)) = (prop, &desc.default) else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} has mismatched property type"
+            )));
+        };
+        match pv {
+            PropertyValue::Undefined => {
+                self.layout_text.clear();
+                self.layout_text.push_str(default);
+                return Ok(self.layout_text.as_str());
+            }
+            PropertyValue::Constant(val) => {
+                self.layout_text.clear();
+                self.layout_text.push_str(val);
+                return Ok(self.layout_text.as_str());
+            }
+            PropertyValue::Expression(_) => {}
+        }
         let val =
             self.eval_layout_value(layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, d.as_ref().to_owned())),
@@ -285,6 +347,11 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         layout_slot: u32,
         for_current_feature: bool,
     ) -> PluginResult<Option<u32>> {
+        if let Some((_, cached)) =
+            self.tile_constant_draw_resources.iter().find(|&&(key, _)| key == (layer_index, layout_slot))
+        {
+            return Ok(*cached);
+        }
         let layer = self
             .layers
             .get(layer_index)
@@ -305,15 +372,26 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
                 "layout slot {layout_slot} is not a draw resource property"
             )));
         }
+        let is_tile_constant = match prop {
+            DynamicPropertyValue::String(PropertyValue::Undefined | PropertyValue::Constant(_)) => true,
+            DynamicPropertyValue::String(PropertyValue::Expression(expr)) => expr.is_feature_constant(),
+            _ => false,
+        };
         let origin = prop.url_origin();
         let kind = spec.kind;
-        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?;
-        if url.is_empty() {
-            return Ok(None);
+        let result = {
+            let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature && !is_tile_constant)?;
+            if url.is_empty() {
+                None
+            } else {
+                let index = self.draw_resources.add_draw_resource(kind, &self.layout_text, origin);
+                Some(u32::try_from(index).map_err(|_| PluginError::invalid_state("too many draw resources"))?)
+            }
+        };
+        if is_tile_constant {
+            self.tile_constant_draw_resources.push(((layer_index, layout_slot), result));
         }
-        let url = url.to_owned();
-        let index = self.draw_resources.add_draw_resource(kind, &url, origin);
-        u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
+        Ok(result)
     }
 
     fn eval_layout_resource(
@@ -351,13 +429,13 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         }
         let kind = spec.kind;
         let origin = prop.url_origin();
-        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?.to_owned();
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?;
         if url.is_empty() {
             return Ok(None);
         }
         Ok(self
             .cx
-            .layer_resource(kind, &url, origin)
+            .layer_resource(kind, &self.layout_text, origin)
             .map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes }))
     }
 
@@ -392,10 +470,31 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
     }
 
     fn load_feature(&mut self, selected_index: usize) -> PluginResult<LoadedFeatureInfo> {
+        if let Some(current) = &self.current
+            && current.selected_index == selected_index
+        {
+            return Ok(current.info());
+        }
         let &feature_index = self
             .selected_features
             .get(selected_index)
             .ok_or_else(|| PluginError::not_found("selected_index out of range"))?;
+        if let Some(prev) = self.current.take()
+            && !self.current_committed
+        {
+            if self.pending.len() < self.selected_features.len() {
+                self.pending.resize_with(self.selected_features.len(), || None);
+            }
+            if let Some(slot) = self.pending.get_mut(prev.selected_index) {
+                *slot = Some(prev);
+            }
+        }
+        if let Some(cached) = self.pending.get_mut(selected_index).and_then(Option::take) {
+            let info = cached.info();
+            self.current = Some(cached);
+            self.current_committed = false;
+            return Ok(info);
+        }
         let feature = self
             .source_layer
             .feature(feature_index)
@@ -406,9 +505,11 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .geometry()
             .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?
             .into_owned();
-        let ring_count = geometry.len();
-        self.current = Some(LoadedFeature { feature_index, feature, geometry });
-        Ok(LoadedFeatureInfo { feature_index, feature_type, ring_count, id })
+        let loaded = LoadedFeature { selected_index, feature_index, feature_type, id, feature, geometry };
+        let info = loaded.info();
+        self.current = Some(loaded);
+        self.current_committed = false;
+        Ok(info)
     }
 
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>> {
@@ -435,6 +536,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .as_ref()
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
         self.cx.populate_binders(loaded.feature_index, &loaded.feature, vertex_count);
+        self.current_committed = true;
         Ok(())
     }
 
@@ -444,6 +546,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             .as_ref()
             .ok_or_else(|| PluginError::invalid_state("no feature loaded; call load_feature first"))?;
         self.cx.index_feature(loaded.feature_index, &loaded.geometry);
+        self.current_committed = true;
         Ok(())
     }
 

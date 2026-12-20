@@ -543,6 +543,29 @@ pub struct GroundHeightsApplyReq {
     pub attribute_name: String,
 }
 
+/// `HOST_OP_GROUND_HEIGHTS_IS_VALID`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub struct GroundHeightsIsValidReq {
+    pub frame_handle: u64,
+    pub tile_id: WireTileId,
+}
+
+/// `HOST_OP_GROUND_HEIGHTS_UPDATE` (`payload` holds packed `PointI16` centers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+pub struct GroundHeightsUpdateReq {
+    pub resources_handle: u64,
+    pub frame_handle: u64,
+    pub tile_id: WireTileId,
+}
+
+/// `HOST_OP_GROUND_HEIGHTS_BIND`.
+#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+pub struct GroundHeightsBindReq {
+    pub mesh_handle: u64,
+    pub resources_handle: u64,
+    pub attribute_name: String,
+}
+
 // EvaluatedLayer & EvaluateCx
 
 #[derive(Clone, Copy, Debug, PartialEq, Wire)]

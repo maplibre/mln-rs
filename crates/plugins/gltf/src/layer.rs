@@ -120,11 +120,8 @@ struct CachedModel {
 /// for a primitive of a model placed in a tile.
 struct TileDraw {
     mesh: Mesh,
-    ground_heights: GroundHeights,
     depth_mesh: Option<Mesh>,
-    depth_ground_heights: Option<GroundHeights>,
     shadow_mesh: Option<Mesh>,
-    shadow_ground_heights: Option<GroundHeights>,
     primitive: DecodedPrimitive,
     material_name: Option<String>,
 }
@@ -192,6 +189,8 @@ pub struct GltfTileResources {
     shadow_map_id: Option<u64>,
     groups: Vec<ResourceGroup>,
     anchors: Vec<PointI16>,
+    ground_heights: GroundHeights,
+    ground_heights_bound: bool,
     draws: Vec<TileDraw>,
 }
 
@@ -385,11 +384,10 @@ impl GltfInstance {
                 if prim.has_texture() {
                     let _ = mesh.set_sampler(res, self.programs.base_color_slot, prim.sampler_state());
                 }
-                let ground_heights = res.create_ground_heights()?;
 
                 let depth_defines: &[&str] = if is_mask { &[] } else { &[DEPTH_ONLY_DEFINE] };
                 let depth_textures = [(self.programs.base_color_slot, if is_mask { tex } else { &white })];
-                let make_depth_mesh = |res: &mut Resources<'_>| -> Result<(Mesh, GroundHeights)> {
+                let make_depth_mesh = |res: &mut Resources<'_>| -> Result<Mesh> {
                     let dm = res.create_mesh(&MeshDesc {
                         program: &self.programs.program,
                         projection_variant: variant,
@@ -408,33 +406,15 @@ impl GltfInstance {
                     if is_mask && prim.has_texture() {
                         let _ = dm.set_sampler(res, self.programs.base_color_slot, prim.sampler_state());
                     }
-                    Ok((dm, res.create_ground_heights()?))
+                    Ok(dm)
                 };
 
-                let (depth_mesh, depth_ground_heights) = if render_mode.use_depth_prepass && !is_blend {
-                    let (dm, gh) = make_depth_mesh(res)?;
-                    (Some(dm), Some(gh))
-                } else {
-                    (None, None)
-                };
+                let depth_mesh =
+                    if render_mode.use_depth_prepass && !is_blend { Some(make_depth_mesh(res)?) } else { None };
 
-                let (shadow_mesh, shadow_ground_heights) = if casts_shadow && !is_blend {
-                    let (sm, gh) = make_depth_mesh(res)?;
-                    (Some(sm), Some(gh))
-                } else {
-                    (None, None)
-                };
+                let shadow_mesh = if casts_shadow && !is_blend { Some(make_depth_mesh(res)?) } else { None };
 
-                draws.push(TileDraw {
-                    mesh,
-                    ground_heights,
-                    depth_mesh,
-                    depth_ground_heights,
-                    shadow_mesh,
-                    shadow_ground_heights,
-                    primitive: prim,
-                    material_name,
-                });
+                draws.push(TileDraw { mesh, depth_mesh, shadow_mesh, primitive: prim, material_name });
             }
         }
         Ok(draws)
@@ -490,71 +470,100 @@ impl LayerPlugin for GltfPlugin {
         let in_tile =
             |p: PointI16| (0..TILE_EXTENT).contains(&i32::from(p.x)) && (0..TILE_EXTENT).contains(&i32::from(p.y));
 
-        // Pass 1: collect (resource_idx, feature_idx, points) so features
-        // sharing a `.glb` URL can be grouped contiguously for GPU instancing.
-        let mut entries: Vec<(u32, usize, Vec<PointI16>)> = Vec::new();
+        // Pass 1: collect (resource_idx, feature_idx, point_range) into one
+        // flat point buffer so features sharing a `.glb` URL can be grouped
+        // contiguously for GPU instancing without per-feature Vec allocations.
+        let mut all_points: Vec<PointI16> = Vec::new();
+        let mut raw_entries: Vec<(u32, usize, usize, usize)> = Vec::new();
+        let mut last_loaded: Option<usize> = None;
         for feature_idx in 0..cx.feature_count() {
             let info = cx.load_feature(feature_idx)?;
+            last_loaded = Some(feature_idx);
             if info.feature_type != FeatureType::Point {
                 continue;
             }
             let Some(resource_idx) = cx.eval_draw_resource(0, LAYOUT_MODEL_URL, true)? else {
                 continue;
             };
-            let mut points = Vec::new();
+            let start = all_points.len();
             for ring_idx in 0..info.ring_count {
                 let Some(ring) = cx.feature_ring(ring_idx) else {
                     continue;
                 };
                 for &p in ring.as_ref() {
                     if all || in_tile(p) {
-                        points.push(p);
+                        all_points.push(p);
                     }
                 }
             }
-            if !points.is_empty() {
-                entries.push((resource_idx, feature_idx, points));
+            let count = all_points.len() - start;
+            if count > 0 {
+                raw_entries.push((resource_idx, feature_idx, start, count));
             }
         }
 
-        if entries.is_empty() {
+        if raw_entries.is_empty() {
             return Ok(());
         }
 
         // The ground frame at every point, in one call: a point where the
         // projection has none draws nothing, as its model has no size there.
-        let all_points: Vec<PointI16> = entries.iter().flat_map(|(_, _, points)| points.iter().copied()).collect();
-        let mut frames = cx.ground_frames(&all_points)?.into_iter();
-        let mut entries: Vec<(u32, usize, Vec<ModelInstance>)> = entries
-            .into_iter()
-            .map(|(resource_idx, feature_idx, points)| {
-                let placed = points
-                    .into_iter()
-                    .filter_map(|point| {
-                        let frame = frames.next().flatten()?;
-                        model_instance(point, frame)
-                    })
-                    .collect();
-                (resource_idx, feature_idx, placed)
-            })
-            .collect();
-        entries.retain(|(_, _, placed)| !placed.is_empty());
-        if entries.is_empty() {
+        let frames = cx.ground_frames(&all_points)?;
+        let mut all_placed: Vec<ModelInstance> = Vec::with_capacity(all_points.len());
+        let mut placed_entries: Vec<(u32, usize, usize, usize)> = Vec::with_capacity(raw_entries.len());
+        let mut sorted = true;
+        let mut prev_res: Option<u32> = None;
+        for (resource_idx, feature_idx, start, count) in raw_entries {
+            let placed_start = all_placed.len();
+            for (&point, frame) in all_points[start..start + count].iter().zip(&frames[start..start + count]) {
+                if let Some(frame) = *frame
+                    && let Some(inst) = model_instance(point, frame)
+                {
+                    all_placed.push(inst);
+                }
+            }
+            let placed_count = all_placed.len() - placed_start;
+            if placed_count > 0 {
+                if let Some(prev) = prev_res
+                    && resource_idx < prev
+                {
+                    sorted = false;
+                }
+                prev_res = Some(resource_idx);
+                placed_entries.push((resource_idx, feature_idx, placed_start, placed_count));
+            }
+        }
+        if placed_entries.is_empty() {
             return Ok(());
         }
 
-        entries.sort_by_key(|&(res_idx, feat_idx, _)| (res_idx, feat_idx));
+        if !sorted {
+            placed_entries.sort_by_key(|&(res_idx, feat_idx, _, _)| (res_idx, feat_idx));
+        }
 
         // Pass 2: emit contiguous instances and populate paint binders in the
         // exact same order so each resource group draws in one instanced range.
-        let mut instances: Vec<ModelInstance> = Vec::new();
+        // When `placed_entries` is already sorted (the common constant-URL
+        // case), `all_placed` is already contiguous and needs no second copy.
+        let mut reordered_instances: Vec<ModelInstance> =
+            if sorted { Vec::new() } else { Vec::with_capacity(all_placed.len()) };
+        let mut anchors: Vec<PointI16> = Vec::with_capacity(all_placed.len());
         let mut groups: Vec<ResourceGroup> = Vec::new();
-        for (resource_idx, feature_idx, placed) in entries {
-            cx.load_feature(feature_idx)?;
-            let first_instance = instances.len() as u32;
-            let count = placed.len() as u32;
-            instances.extend(placed);
-            cx.populate_binders(instances.len())?;
+        let mut emitted = 0usize;
+        for (resource_idx, feature_idx, placed_start, placed_count) in placed_entries {
+            if last_loaded != Some(feature_idx) {
+                cx.load_feature(feature_idx)?;
+                last_loaded = Some(feature_idx);
+            }
+            let first_instance = emitted as u32;
+            let count = placed_count as u32;
+            let slice = &all_placed[placed_start..placed_start + placed_count];
+            if !sorted {
+                reordered_instances.extend_from_slice(slice);
+            }
+            anchors.extend(slice.iter().map(|i| PointI16::new(i.anchor[0], i.anchor[1])));
+            emitted += placed_count;
+            cx.populate_binders(emitted)?;
             cx.index_current_feature()?;
             if let Some(last) = groups.last_mut()
                 && last.resource_idx == resource_idx
@@ -565,8 +574,8 @@ impl LayerPlugin for GltfPlugin {
             }
         }
 
-        out.add_vertices(bytemuck::cast_slice(&instances), instances.len(), size_of::<ModelInstance>() as u32)?;
-        let anchors: Vec<PointI16> = instances.iter().map(|i| PointI16::new(i.anchor[0], i.anchor[1])).collect();
+        let instances = if sorted { &all_placed } else { &reordered_instances };
+        out.add_vertices(bytemuck::cast_slice(instances), instances.len(), size_of::<ModelInstance>() as u32)?;
         out.set_metadata(&encode_tile_metadata(&groups, &anchors))?;
 
         // Conservative upper bound on content elevation for high-pitch tile cover.
@@ -709,6 +718,7 @@ impl LayerInstance for GltfInstance {
         let casts_shadow = has_shadows && meters_mode;
         let shadow_map_id = shadow_map.as_ref().map(Texture::id);
         let mut res = cx.resources();
+        let ground_heights = res.create_ground_heights()?;
         let draws = self.build_tile_draws(
             &mut res,
             tile,
@@ -727,6 +737,8 @@ impl LayerInstance for GltfInstance {
             shadow_map_id,
             groups,
             anchors,
+            ground_heights,
+            ground_heights_bound: false,
             draws,
         }))
     }
@@ -805,6 +817,7 @@ impl LayerInstance for GltfInstance {
                     tile_res.has_shadows = has_shadows;
                     tile_res.casts_shadow = casts_shadow;
                     tile_res.shadow_map_id = shadow_map_id;
+                    tile_res.ground_heights_bound = false;
                 }
             } else if changes.any_paint() {
                 let mut paint_cache = TilePaintCache::new(tile, &mut res, evaluated);
@@ -839,15 +852,24 @@ impl LayerInstance for GltfInstance {
             }
 
             if frame_info.has_ground {
-                for d in &mut tile_res.draws {
-                    let _ =
-                        d.ground_heights.apply(&d.mesh, &mut res, frame, draw_id, "ground_height", &tile_res.anchors);
-                    if let (Some(dm), Some(gh)) = (&d.depth_mesh, &mut d.depth_ground_heights) {
-                        let _ = gh.apply(dm, &mut res, frame, draw_id, "ground_height", &tile_res.anchors);
+                let update_res = if tile_res.ground_heights.is_valid(frame, draw_id) {
+                    Ok(false)
+                } else {
+                    tile_res.ground_heights.update(&mut res, frame, draw_id, &tile_res.anchors)
+                };
+                if let Ok(reallocated) = update_res
+                    && (reallocated || !tile_res.ground_heights_bound)
+                {
+                    for d in &tile_res.draws {
+                        let _ = tile_res.ground_heights.bind(&d.mesh, &mut res, "ground_height");
+                        if let Some(ref dm) = d.depth_mesh {
+                            let _ = tile_res.ground_heights.bind(dm, &mut res, "ground_height");
+                        }
+                        if let Some(ref sm) = d.shadow_mesh {
+                            let _ = tile_res.ground_heights.bind(sm, &mut res, "ground_height");
+                        }
                     }
-                    if let (Some(sm), Some(gh)) = (&d.shadow_mesh, &mut d.shadow_ground_heights) {
-                        let _ = gh.apply(sm, &mut res, frame, draw_id, "ground_height", &tile_res.anchors);
-                    }
+                    tile_res.ground_heights_bound = true;
                 }
             }
 

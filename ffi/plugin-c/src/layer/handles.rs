@@ -10,13 +10,16 @@ use mln_plugin::backend::{
     VertexBufferHandle, WeakResourceHandle,
 };
 use mln_plugin::{
-    AfterGpu, DecodedImage, Error, GpuEnd, GroundHeights, ImageAlpha, IndexBuffer, Mesh, PaintAttributes, Program,
-    ProgramDesc, ResourceId, Result, Target, Texture, VertexBuffer, WeakResource,
+    AfterGpu, DecodedImage, Error, Frame, GpuEnd, GroundHeights, ImageAlpha, IndexBuffer, Mesh, PaintAttributes,
+    Program, ProgramDesc, ResourceId, Result, Target, Texture, TileId, VertexBuffer, WeakResource,
 };
 use mln_plugin_abi::HostOp;
-use mln_plugin_abi::wire::{BoolReply, DecodedImageMeta, LoadedResourceMeta, TextureInfoReply, U32Reply, U32Req};
+use mln_plugin_abi::wire::{
+    BoolReply, DecodedImageMeta, GroundHeightsIsValidReq, LoadedResourceMeta, TextureInfoReply, U32Reply, U32Req,
+};
 
-use crate::convert::{image_alpha_from_wire, image_alpha_to_wire};
+use crate::convert::{image_alpha_from_wire, image_alpha_to_wire, tile_id_to_wire};
+use crate::layer::context::downcast_frame;
 use crate::program::{AbiProgram, create_program};
 use crate::transport::HostClient;
 
@@ -178,6 +181,23 @@ impl Drop for AbiGroundHeights {
 }
 
 impl GroundHeightsHandle for AbiGroundHeights {
+    fn is_valid(&mut self, frame: Frame<'_>, tile_id: TileId) -> bool {
+        if !frame.info().has_ground {
+            return false;
+        }
+        let Ok(frame_handle) = downcast_frame(frame) else {
+            return false;
+        };
+        let req = GroundHeightsIsValidReq { frame_handle, tile_id: tile_id_to_wire(tile_id) };
+        self.host
+            .call_wire::<_, BoolReply>(HostOp::GroundHeightsIsValid, self.handle, &req, &[])
+            .is_ok_and(|(reply, _)| reply.value)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
@@ -440,6 +460,15 @@ pub(crate) fn downcast_mesh(mesh: &Mesh) -> Result<u64> {
         .downcast_ref::<AbiMesh>()
         .map(|m| m.handle)
         .ok_or_else(|| Error::invalid_argument("mesh was not created by the Plugin ABI host"))
+}
+
+pub(crate) fn downcast_ground_heights(heights: &GroundHeights) -> Result<u64> {
+    heights
+        .handle()
+        .as_any()
+        .downcast_ref::<AbiGroundHeights>()
+        .map(|h| h.handle)
+        .ok_or_else(|| Error::invalid_argument("ground heights were not created by the Plugin ABI host"))
 }
 
 pub(crate) fn downcast_ground_heights_mut(heights: &mut GroundHeights) -> Result<u64> {

@@ -27,16 +27,17 @@ use mln_plugin::{
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
     CreateTextureReq, CreateVerticesReq, DrawsSetCompositeReq, EvalCompiledExprReq, EvaluatedPaintQuery,
-    EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req, GroundHeightsApplyReq, HandleReq, LayoutValueKind,
-    LoadedResourceMeta, MeshBindVerticesReq, MeshInfoReply, MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq,
-    NameReq, OptionalMemberValueReply, PrepareCxInfoReply, ProjectTilePointReq, PropertyValueReply, RasterTileMeta,
-    SHADOW_DRAW_GROUP, StringReply, StyleImageReq, TargetSetSizeReq, TextureInfoReply, TileBuildCxInfoReply,
-    TileBuildEvalLayoutReq, TileBuildResourceReq, TileDrawAt, TileGeometryInfoReply, TileInfoReply,
-    TilePaintAttributesReq, TilePointF64Req, TileProjectionReq, TileUnitTranslationReq, U32Reply, U32Req,
-    UpdateCxInfoReply, WireCollisionShape, WireFrameInfo, WireGroundFrame, WireLoadedFeatureInfo, WireMeshDesc,
-    WirePlacementItemState, WireProjectedPoint, WireProjectionUbo, WireSharedTargetInfo, WireStyleImageInfo,
-    WireTileId, WireVec2, WireVertexAttribute, WireVertexBinding, WireViewInfo, WriteTextureReq,
-    encode_binder_interp_req_into, encode_draws_push_req_into, encode_draws_set_block_req_into,
+    EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req, GroundHeightsApplyReq, GroundHeightsBindReq,
+    GroundHeightsUpdateReq, HandleReq, LayoutValueKind, LoadedResourceMeta, MeshBindVerticesReq, MeshInfoReply,
+    MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq, NameReq, OptionalMemberValueReply, PrepareCxInfoReply,
+    ProjectTilePointReq, PropertyValueReply, RasterTileMeta, SHADOW_DRAW_GROUP, StringReply, StyleImageReq,
+    TargetSetSizeReq, TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq, TileBuildResourceReq, TileDrawAt,
+    TileGeometryInfoReply, TileInfoReply, TilePaintAttributesReq, TilePointF64Req, TileProjectionReq,
+    TileUnitTranslationReq, U32Reply, U32Req, UpdateCxInfoReply, WireCollisionShape, WireFrameInfo, WireGroundFrame,
+    WireLoadedFeatureInfo, WireMeshDesc, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
+    WireSharedTargetInfo, WireStyleImageInfo, WireTileId, WireVec2, WireVertexAttribute, WireVertexBinding,
+    WireViewInfo, WriteTextureReq, encode_binder_interp_req_into, encode_draws_push_req_into,
+    encode_draws_set_block_req_into,
 };
 use mln_plugin_abi::{HostOp, pod};
 
@@ -54,8 +55,8 @@ use crate::convert::{
 use crate::extension::{MemberBorrowCache, downcast_compiled_expr, lookup_member_value};
 use crate::layer::handles::{
     AbiGroundHeights, AbiIndexBuffer, AbiLoadedResource, AbiMesh, AbiPaintAttributes, AbiTarget, AbiTexture,
-    AbiVertexBuffer, downcast_ground_heights_mut, downcast_index_buffer, downcast_mesh, downcast_paint_attributes,
-    downcast_program, downcast_target, downcast_texture, downcast_vertex_buffer,
+    AbiVertexBuffer, downcast_ground_heights, downcast_ground_heights_mut, downcast_index_buffer, downcast_mesh,
+    downcast_paint_attributes, downcast_program, downcast_target, downcast_texture, downcast_vertex_buffer,
 };
 use crate::program::create_program;
 use crate::transport::{HostClient, ScratchBuf};
@@ -1687,6 +1688,43 @@ impl ResourcesBackend for AbiResources {
         Ok(())
     }
 
+    fn update_ground_heights(
+        &mut self,
+        heights: &mut GroundHeights,
+        frame: Frame<'_>,
+        tile_id: TileId,
+        centers: &[PointI16],
+    ) -> Result<bool> {
+        if !frame.info().has_ground {
+            return Ok(false);
+        }
+        let gh_handle = downcast_ground_heights_mut(heights)?;
+        let frame_handle = downcast_frame(frame)?;
+        let req =
+            GroundHeightsUpdateReq { resources_handle: self.handle, frame_handle, tile_id: tile_id_to_wire(tile_id) };
+        let mut payload = ScratchBuf::take();
+        let buf = payload.vec_mut();
+        buf.reserve(centers.len() * 4);
+        for pt in centers {
+            buf.extend_from_slice(&pt.x.to_le_bytes());
+            buf.extend_from_slice(&pt.y.to_le_bytes());
+        }
+        let (reply, _): (BoolReply, _) = self.host.call_wire(HostOp::GroundHeightsUpdate, gh_handle, &req, &payload)?;
+        Ok(reply.value)
+    }
+
+    fn bind_ground_heights(&mut self, heights: &GroundHeights, mesh: &Mesh, attribute_name: &str) -> Result<()> {
+        let gh_handle = downcast_ground_heights(heights)?;
+        let mesh_handle = downcast_mesh(mesh)?;
+        let req = GroundHeightsBindReq {
+            mesh_handle,
+            resources_handle: self.handle,
+            attribute_name: attribute_name.to_owned(),
+        };
+        let _ = self.host.call_wire_no_reply(HostOp::GroundHeightsBind, gh_handle, &req, &[])?;
+        Ok(())
+    }
+
     fn apply_ground_heights(
         &mut self,
         heights: &mut GroundHeights,
@@ -1870,7 +1908,7 @@ fn downcast_evaluated(layer: EvaluatedLayer<'_>) -> Result<u64> {
         .ok_or_else(|| Error::invalid_argument("evaluated layer handle does not belong to the Plugin ABI host"))
 }
 
-fn downcast_frame(frame: Frame<'_>) -> Result<u64> {
+pub(crate) fn downcast_frame(frame: Frame<'_>) -> Result<u64> {
     frame
         .backend()
         .as_any()

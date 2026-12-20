@@ -337,6 +337,7 @@ impl LayerInstance for NgonInstance {
     fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileResources>, draws: &mut Draws<'_>) {
         let evaluated = cx.evaluated();
         let frame = cx.frame();
+        let has_ground = frame.info().has_ground;
         let ground_depth = frame.ground_depth_texture();
         let tile_count = cx.tile_count();
 
@@ -362,8 +363,11 @@ impl LayerInstance for NgonInstance {
             {
                 let _ = tile_res.mesh.set_paint(&mut res, &paint);
             }
-            let centers = decode_centers(geometry.metadata());
-            let _ = tile_res.ground_heights.apply(&tile_res.mesh, &mut res, frame, draw_id, "ground_height", &centers);
+            if has_ground && !tile_res.ground_heights.is_valid(frame, draw_id) {
+                let centers = decode_centers(geometry.metadata());
+                let _ =
+                    tile_res.ground_heights.apply(&tile_res.mesh, &mut res, frame, draw_id, "ground_height", &centers);
+            }
             let _ = tile_res.mesh.set_texture(&mut res, self.ground_depth_slot, ground_depth.as_ref());
             if let Ok((draw_ubo, projection)) = ngon_uniforms(evaluated, draw_id, geometry, frame) {
                 let _ = main.push_at(
