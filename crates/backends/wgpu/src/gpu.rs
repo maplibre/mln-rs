@@ -418,6 +418,9 @@ impl WebGpu {
         if let Some(reason) = self.device.lost() {
             return Err(GpuError::Invalid(reason.to_owned()));
         }
+        if let Some(error) = self.device.take_error() {
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -430,19 +433,23 @@ impl WebGpu {
         then(&mut encoder);
         #[cfg(feature = "bench")]
         let measured = self.queries.as_mut().and_then(|queries| queries.resolve(self.device.device(), &mut encoder));
-        let submission = {
-            // wgpu reports what it rejects in the passes when they finish. The
-            // writes stay for the next flush.
-            let command_buffer = self.validated("flush", |_| encoder.finish())?;
-            let device = self.device.device();
-            let queue = self.device.queue();
-            validated(device, || {
-                let writes = self.writes.encode(device);
-                queue.submit(writes.into_iter().chain([command_buffer]))
-            })
-            .map_err(|error| GpuError::Invalid(format!("submit: {error}")))?
+        // wgpu reports what it rejects in the passes when they finish through
+        // the device's uncaptured-error handler. Check before encoding writes
+        // so pending writes stay for the next flush on error.
+        let command_buffer = encoder.finish();
+        if let Some(error) = self.device.take_error() {
+            return Err(error);
+        }
+        let device = self.device.device();
+        let queue = self.device.queue();
+        let writes = self.writes.encode(device);
+        let submission = queue.submit(writes.into_iter().chain([command_buffer]));
+        let Some(submission) = submission else {
+            return Err(self
+                .device
+                .take_error()
+                .unwrap_or_else(|| GpuError::Invalid("WebGPU submission failed".to_owned())));
         };
-        let submission = submission.ok_or_else(|| GpuError::Invalid("WebGPU submission failed".to_owned()))?;
         self.writes.submitted();
         // Later writes on this queue now follow every copy of these images.
         self.image_sources.clear();
@@ -453,6 +460,7 @@ impl WebGpu {
         if let Some(measured) = measured {
             crate::bench::Queries::read_back(measured);
         }
+        self.take_error()?;
         Ok(submission)
     }
 
@@ -1239,22 +1247,20 @@ impl Gpu for WebGpu {
             TextureWrapType::Clamp => wgpu::AddressMode::ClampToEdge,
         };
         let mipmapped = state.uses_mipmaps();
-        let sampler = self.validated("sampler", |device| {
-            device.create_sampler(&wgpu::SamplerDescriptor {
-                label: None,
-                address_mode_u: address_mode(state.wrap_u),
-                address_mode_v: address_mode(state.wrap_v),
-                address_mode_w: wgpu::AddressMode::ClampToEdge,
-                mag_filter: filter,
-                min_filter: filter,
-                mipmap_filter: if mipmapped { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
-                // Without mips, level 0 only.
-                lod_max_clamp: if mipmapped { 32.0 } else { 0.0 },
-                compare: state.compare.map(shader_program::compare_function),
-                anisotropy_clamp: u16::from(state.anisotropy()),
-                ..Default::default()
-            })
-        })?;
+        let sampler = self.device.device().create_sampler(&wgpu::SamplerDescriptor {
+            label: None,
+            address_mode_u: address_mode(state.wrap_u),
+            address_mode_v: address_mode(state.wrap_v),
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: filter,
+            min_filter: filter,
+            mipmap_filter: if mipmapped { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
+            // Without mips, level 0 only.
+            lod_max_clamp: if mipmapped { 32.0 } else { 0.0 },
+            compare: state.compare.map(shader_program::compare_function),
+            anisotropy_clamp: u16::from(state.anisotropy()),
+            ..Default::default()
+        });
         Ok(self.samplers.insert((sampler, state.compare.is_some())))
     }
 
@@ -1340,13 +1346,11 @@ impl Gpu for WebGpu {
                     }
                 }
             }
-            let bind_group = self.validated(desc.label, |device| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(desc.label),
-                    layout,
-                    entries: &entries,
-                })
-            })?;
+            let bind_group = self.device.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(desc.label),
+                layout,
+                entries: &entries,
+            });
             groups.push(BindGroup { slot: group, group: bind_group, entries: bound });
         }
         let tags = BindingsTags { shader: desc.shader, elements };

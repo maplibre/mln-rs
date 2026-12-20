@@ -16,9 +16,11 @@
 use std::sync::{Arc, OnceLock};
 
 use mln_gfx::Error;
+use mln_gfx::gpu::GpuError;
 use parking_lot::Mutex;
 
 use crate::log_target;
+use crate::shaders::shader_program::wgpu_error;
 
 /// A WebGPU device that renderers on any thread share: the library's, or the
 /// host's. Clones share it.
@@ -35,6 +37,8 @@ pub struct Device {
     surface_format: Option<wgpu::TextureFormat>,
     /// Why the library's device was lost, once it is.
     lost: Arc<OnceLock<String>>,
+    /// The first uncaptured error on the library's device since the last drain.
+    error: Arc<Mutex<Option<GpuError>>>,
 }
 
 /// How to make the library's device.
@@ -188,11 +192,25 @@ impl Device {
     }
 
     fn library(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Device {
+        let recorded = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&recorded);
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             tracing::error!(target: log_target::RENDER, error = %error, "WebGPU uncaptured error");
+            let mut guard = slot.lock();
+            if guard.is_none() {
+                *guard = Some(wgpu_error("WebGPU", &error));
+            }
         }));
         let lost = watch_for_loss(&device);
-        Device { instance: Some(instance), adapter: Some(adapter), device, queue, surface_format: None, lost }
+        Device {
+            instance: Some(instance),
+            adapter: Some(adapter),
+            device,
+            queue,
+            surface_format: None,
+            lost,
+            error: recorded,
+        }
     }
 
     /// The host's device and queue. Window surfaces need the `instance` that
@@ -207,7 +225,7 @@ impl Device {
         queue: wgpu::Queue,
         surface_format: Option<wgpu::TextureFormat>,
     ) -> Device {
-        Device { instance, adapter: None, device, queue, surface_format, lost: Arc::default() }
+        Device { instance, adapter: None, device, queue, surface_format, lost: Arc::default(), error: Arc::default() }
     }
 
     #[must_use]
@@ -238,6 +256,13 @@ impl Device {
     #[must_use]
     pub fn lost(&self) -> Option<&str> {
         self.lost.get().map(String::as_str)
+    }
+
+    /// Takes the first uncaptured error on the library's device since the last
+    /// drain. The host's device keeps its own uncaptured-error handler, and
+    /// reports nothing here.
+    pub(crate) fn take_error(&self) -> Option<GpuError> {
+        self.error.lock().take()
     }
 
     /// The adapter the device is on (name, backend, driver).

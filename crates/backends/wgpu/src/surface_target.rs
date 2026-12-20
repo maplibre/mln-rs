@@ -11,7 +11,6 @@ use crate::device::Device;
 use crate::gpu::{WebGpu, from_wgpu_format};
 use crate::log_target;
 use crate::renderer_backend::RendererBackend;
-use crate::shaders::shader_program::validated;
 
 /// What an overlay draws into ([`SurfaceTarget::set_overlay`]): the frame's
 /// surface texture, after the map and before it is presented.
@@ -419,10 +418,11 @@ impl State {
             self.read_back(gpu, &current.texture);
             self.finish_readback(gpu, Wait::UntilDone);
         }
-        validated(self.device.device(), || self.device.queue().present(current)).map_err(|error| {
+        self.device.queue().present(current);
+        if let Some(error) = self.device.take_error() {
             tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
-            Error::failed(format!("Presenting the frame failed: {error}"))
-        })?;
+            return Err(Error::failed(format!("Presenting the frame failed: {error}")));
+        }
         if let Some(reason) = self.device.lost() {
             return Err(Error::failed(reason.to_owned()));
         }

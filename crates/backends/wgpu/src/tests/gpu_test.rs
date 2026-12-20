@@ -445,6 +445,28 @@ fn a_submit_error_fails_flush() {
 }
 
 #[test]
+fn an_encoder_error_fails_flush() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    let mut gpu = WebGpu::new(&device);
+    let buffer = device.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("small"),
+        size: 16,
+        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    gpu.lend(&mut |lent| {
+        let lent = lent.downcast_mut::<CustomLayerEncoder>().expect("encoder");
+        // Copying past the end of `buffer` makes `encoder.finish()` fail.
+        lent.encoder.copy_buffer_to_buffer(&buffer, 0, &buffer, 0, 64);
+    })
+    .expect("lend");
+    assert!(gpu.flush(Wait::No).is_err(), "encoder.finish error should fail flush");
+    gpu.flush(Wait::No).expect("subsequent flush succeeds");
+}
+
+#[test]
 fn a_lost_device_fails_flush() {
     let Ok(device) = Device::new(None) else {
         return;
