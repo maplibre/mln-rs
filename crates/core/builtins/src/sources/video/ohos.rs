@@ -1,9 +1,4 @@
-//! `OpenHarmony`'s player: its `AVCodec` API, from API level 20. A source
-//! reads the video through a [`ByteSource`], a demuxer feeds its first video
-//! track to a decoder in synchronous mode, and the decoder renders each frame
-//! at its time into a consumer surface, whose native buffers go to the map,
-//! or, once a renderer refuses those, decodes into memory, whose planes go to
-//! the map.
+//! `OpenHarmony` video playback with the synchronous `AVCodec` API (level 20).
 
 #![expect(unsafe_code, reason = "OpenHarmony's AVCodec API is the FFI here")]
 
@@ -18,8 +13,8 @@ use mln_engine::video::{
 };
 use mln_gfx::Size;
 
-use self::ffi::{Acquired, AvSource, BufferAttr, Demuxer, Format, Key, Output, Surface};
-use super::codec_player::{self, CodecBackend, DecodedOutput, Dequeue, Mode, Yuv420Format, Yuv420Layout, copy_yuv_420};
+use self::ffi::{Acquired, AvSource, BufferAttr, Demuxer, Format, Key, Surface};
+use super::codec_player::{self, CodecBackend, Dequeue, Mode, Yuv420Format, Yuv420Layout, copy_yuv_420};
 use crate::log_target;
 
 /// How long a rendered frame may take to reach the surface.
@@ -92,7 +87,6 @@ struct Decoder {
     // Before the surface, whose window it renders into.
     codec: ffi::Decoder,
     surface: Option<Arc<Surface>>,
-    mode: Mode,
     layout: Layout,
 }
 
@@ -118,7 +112,7 @@ impl Decoder {
             }
         };
         let layout = Layout::of(codec.output_format().as_ref(), width, height);
-        Ok(Decoder { codec, surface, mode, layout })
+        Ok(Decoder { codec, surface, layout })
     }
 }
 
@@ -164,17 +158,11 @@ impl CodecBackend for OhosBackend {
         })?;
         let width = format.int(Key::Width).ok_or("the video track has no width")?;
         let height = format.int(Key::Height).ok_or("the video track has no height")?;
-        let rotation = format.int(Key::Rotation).unwrap_or(0);
+        let rotation = format.int(Key::Rotation).unwrap_or(0).rem_euclid(360);
         let start_time_us = format.track_start_time_us().or_else(|| source.start_time_us());
         let demuxer = Demuxer::new(&source, track)?;
-        let decoder = if prefer_gpu {
-            Decoder::new(&format, width, height, Mode::Gpu).or_else(|error| {
-                tracing::info!(target: log_target::RENDER, error = %error, "Video frames go through memory");
-                Decoder::new(&format, width, height, Mode::Cpu)
-            })?
-        } else {
-            Decoder::new(&format, width, height, Mode::Cpu)?
-        };
+        let decoder =
+            codec_player::open_decoder(prefer_gpu, rotation, |mode| Decoder::new(&format, width, height, mode))?;
         let color = color(Some(&format), YuvColor::default_for_height(height.max(0) as u32));
         Ok(Self { decoder: Some(decoder), demuxer, source, format, width, height, start_time_us, rotation, color })
     }
@@ -188,7 +176,7 @@ impl CodecBackend for OhosBackend {
     }
 
     fn mode(&self) -> Mode {
-        self.decoder.as_ref().map_or(Mode::Cpu, |d| d.mode)
+        if self.decoder.as_ref().is_some_and(|d| d.surface.is_some()) { Mode::Gpu } else { Mode::Cpu }
     }
 
     fn recreate_decoder(&mut self, mode: Mode) -> Result<(), String> {
@@ -207,31 +195,12 @@ impl CodecBackend for OhosBackend {
         self.decoder()?.codec.flush()
     }
 
-    fn feed(&mut self) -> Result<(bool, bool), String> {
-        let (mut queued_any, mut ended) = (false, false);
-        while !ended {
-            match self.decoder()?.codec.queue_input(&self.demuxer).map_err(|error| self.explain(error))? {
-                None => break,
-                Some(eos) => {
-                    queued_any = true;
-                    ended = eos;
-                }
-            }
-        }
-        Ok((queued_any, ended))
+    fn queue_input(&mut self) -> Result<Option<bool>, String> {
+        self.decoder()?.codec.queue_input(&self.demuxer).map_err(|error| self.explain(error))
     }
 
     fn dequeue_output(&mut self, timeout: Duration) -> Result<Dequeue<Self::Buffer>, String> {
-        match self.decoder()?.codec.dequeue_output(timeout)? {
-            Output::Buffer(index, attr) => Ok(Dequeue::Buffer(DecodedOutput {
-                handle: (index, attr),
-                pts_us: attr.pts,
-                size: attr.size,
-                eos: attr.flags & ffi::END_OF_STREAM != 0,
-            })),
-            Output::FormatChanged => Ok(Dequeue::FormatChanged),
-            Output::None => Ok(Dequeue::None),
-        }
+        self.decoder()?.codec.dequeue_output(timeout)
     }
 
     fn on_format_changed(&mut self) -> bool {
@@ -249,46 +218,42 @@ impl CodecBackend for OhosBackend {
 
     fn publish_output(&mut self, (index, attr): Self::Buffer, time_us: i64) -> Result<Option<VideoFrame>, String> {
         let time = Some(time_us as f64 / 1e6);
-        let frame = match self.mode() {
-            Mode::Gpu => {
-                self.decoder()?.codec.render_output(index)?;
-                let surface = Arc::clone(self.decoder()?.surface.as_ref().ok_or("the decoder has no surface")?);
-                let mut buffer = match Surface::acquire(&surface, SURFACE_WAIT)? {
-                    Acquired::Buffer(buffer) => buffer,
-                    Acquired::TimedOut(reason) => {
-                        tracing::warn!(target: log_target::RENDER, reason, "Switching video frames to CPU path");
-                        return Ok(None);
-                    }
-                };
-                let layout = self.decoder()?.layout;
-                let (width, height) = buffer.size()?;
-                if (layout.left, layout.top, layout.width, layout.height) != (0, 0, width, height) {
-                    tracing::info!(
-                        target: log_target::RENDER,
-                        picture_width = layout.width,
-                        picture_height = layout.height,
-                        buffer_width = width,
-                        buffer_height = height,
-                        "Video frames go through memory: the picture is part of its buffer"
-                    );
+        let decoder = self.decoder()?;
+        let frame = if let Some(surface) = &decoder.surface {
+            decoder.codec.render_output(index)?;
+            let mut buffer = match Surface::acquire(surface, SURFACE_WAIT)? {
+                Acquired::Buffer(buffer) => buffer,
+                Acquired::TimedOut(reason) => {
+                    tracing::warn!(target: log_target::RENDER, reason, "Switching video frames to CPU path");
                     return Ok(None);
                 }
-                let native = buffer.reference_native_buffer()?;
-                let frame = GpuImage::new(GpuFrame::OhosNativeBuffer {
-                    // SAFETY: transfers the reference acquired for this frame.
-                    buffer: unsafe { mln_gfx::video::NativeBuffer::from_raw(native.cast()) },
-                    color: self.color,
-                })
-                .with_owner(Arc::new(buffer));
-                VideoFrame { size: Size::new(layout.width, layout.height), pixels: VideoPixels::gpu(frame), time }
+            };
+            let layout = decoder.layout;
+            let (width, height) = buffer.size()?;
+            if (layout.left, layout.top, layout.width, layout.height) != (0, 0, width, height) {
+                tracing::info!(
+                    target: log_target::RENDER,
+                    picture_width = layout.width,
+                    picture_height = layout.height,
+                    buffer_width = width,
+                    buffer_height = height,
+                    "Video frames go through memory: the picture is part of its buffer"
+                );
+                return Ok(None);
             }
-            Mode::Cpu => {
-                let decoder = self.decoder()?;
-                let yuv = decoder.layout.to_yuv420(self.color, self.rotation)?;
-                let copied = decoder.codec.output_bytes(index, attr).and_then(|bytes| copy_yuv_420(bytes, &yuv));
-                decoder.codec.free_output(index)?;
-                VideoFrame { size: yuv.display_size(), pixels: copied?, time }
-            }
+            let native = buffer.reference_native_buffer()?;
+            let frame = GpuImage::new(GpuFrame::OhosNativeBuffer {
+                // SAFETY: transfers the reference acquired for this frame.
+                buffer: unsafe { mln_gfx::video::NativeBuffer::from_raw(native.cast()) },
+                color: self.color,
+            })
+            .with_owner(Arc::new(buffer));
+            VideoFrame { size: Size::new(layout.width, layout.height), pixels: VideoPixels::gpu(frame), time }
+        } else {
+            let yuv = decoder.layout.to_yuv420(self.color, self.rotation)?;
+            let copied = decoder.codec.output_bytes(index, attr).and_then(|bytes| copy_yuv_420(bytes, &yuv));
+            decoder.codec.free_output(index)?;
+            VideoFrame { size: yuv.display_size(), pixels: copied?, time }
         };
         Ok(Some(frame))
     }

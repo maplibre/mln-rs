@@ -54,9 +54,9 @@ use ohos_window_sys::native_image::{
 use ohos_window_sys::native_window::OH_NativeWindow_NativeObjectUnreference;
 use parking_lot::Mutex;
 
-use crate::sources::video::codec_player::CallbackSignal;
+use crate::sources::video::codec_player::{CallbackSignal, DecodedOutput, Dequeue};
 
-pub(super) const END_OF_STREAM: u32 = OH_AVCodecBufferFlags::EOS.0;
+const END_OF_STREAM: u32 = OH_AVCodecBufferFlags::EOS.0;
 const MEDIA_TYPE_VIDEO: i32 = OH_MediaType::MEDIA_TYPE_VID.0.cast_signed();
 pub(super) const PIXEL_FORMAT_I420: i32 = OH_AVPixelFormat::AV_PIXEL_FORMAT_YUVI420.0.cast_signed();
 pub(super) const PIXEL_FORMAT_NV12: i32 = OH_AVPixelFormat::AV_PIXEL_FORMAT_NV12.0.cast_signed();
@@ -170,9 +170,6 @@ pub(super) struct AvSource {
     reader: Box<Reader>,
 }
 
-// SAFETY: the AVCodec objects may be used from any thread, one at a time.
-unsafe impl Send for AvSource {}
-
 impl AvSource {
     /// A source of `bytes`' video. Blocks while it resolves the size (if not
     /// reported up front) and reads the container's header.
@@ -251,9 +248,6 @@ pub(super) struct Format {
     raw: NonNull<OH_AVFormat>,
 }
 
-// SAFETY: as for `AvSource`.
-unsafe impl Send for Format {}
-
 impl Format {
     /// `key`'s value, of a key whose name the codec base library holds.
     fn int_key(&self, key: *const c_char) -> Option<i32> {
@@ -325,9 +319,6 @@ pub(super) struct Demuxer {
     pub(super) duration_us: Option<i64>,
 }
 
-// SAFETY: as for `AvSource`.
-unsafe impl Send for Demuxer {}
-
 impl Demuxer {
     /// A demuxer of `source`'s `track`; the source must outlive it.
     pub(super) fn new(source: &AvSource, track: u32) -> Result<Demuxer, String> {
@@ -366,24 +357,10 @@ impl Drop for Demuxer {
     }
 }
 
-/// What a decoder gave from its output.
-pub(super) enum Output {
-    /// A decoded buffer, by its index, which goes back to the decoder with
-    /// [`Decoder::render_output`] or [`Decoder::free_output`].
-    Buffer(u32, BufferAttr),
-    /// The output's format changed.
-    FormatChanged,
-    /// Nothing yet.
-    None,
-}
-
 /// A started `OH_AVCodec` video decoder in synchronous mode.
 pub(super) struct Decoder {
     raw: NonNull<OH_AVCodec>,
 }
-
-// SAFETY: as for `AvSource`.
-unsafe impl Send for Decoder {}
 
 impl Decoder {
     /// A decoder of `format`'s track into `pixel_format` (an
@@ -459,15 +436,15 @@ impl Decoder {
     }
 
     /// The next output, waiting up to `timeout` for one.
-    pub(super) fn dequeue_output(&self, timeout: Duration) -> Result<Output, String> {
+    pub(super) fn dequeue_output(&self, timeout: Duration) -> Result<Dequeue<(u32, BufferAttr)>, String> {
         let mut index = 0;
         let timeout = i64::try_from(timeout.as_micros()).unwrap_or(i64::MAX);
         // SAFETY: the decoder is alive.
         let status = unsafe { OH_VideoDecoder_QueryOutputBuffer(self.raw.as_ptr(), &raw mut index, timeout) };
         match status {
             OH_AVErrCode::AV_ERR_OK => {}
-            OH_AVErrCode::AV_ERR_TRY_AGAIN_LATER => return Ok(Output::None),
-            OH_AVErrCode::AV_ERR_STREAM_CHANGED => return Ok(Output::FormatChanged),
+            OH_AVErrCode::AV_ERR_TRY_AGAIN_LATER => return Ok(Dequeue::None),
+            OH_AVErrCode::AV_ERR_STREAM_CHANGED => return Ok(Dequeue::FormatChanged),
             status => return Err(format!("decoding failed: {}", status.0)),
         }
         let mut attr = empty_attr();
@@ -477,7 +454,12 @@ impl Decoder {
                 .ok_or("the decoder has no output buffer")?;
             check(OH_AVBuffer_GetBufferAttr(buffer.as_ptr(), &raw mut attr), "reading a frame's attributes")?;
         }
-        Ok(Output::Buffer(index, attr))
+        Ok(Dequeue::Buffer(DecodedOutput {
+            handle: (index, attr),
+            pts_us: attr.pts,
+            size: attr.size,
+            eos: attr.flags & END_OF_STREAM != 0,
+        }))
     }
 
     /// The bytes of output buffer `index`, of a decoder into memory, valid
@@ -640,11 +622,9 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        self.signal.unregister();
         let mut raw = self.raw.get_mut().0.as_ptr();
-        // SAFETY: `signal` is unregistered so any racing callback sees a miss;
-        // every `SurfaceBuffer` holds `Arc<Surface>` so none remain; unsetting
-        // the listener stops further callbacks before destroying the surface.
+        // SAFETY: every `SurfaceBuffer` holds an `Arc<Surface>`, so none remain.
+        // A racing callback only signals its ID.
         unsafe {
             OH_NativeImage_UnsetOnFrameAvailableListener(raw);
             OH_NativeImage_Destroy(&raw mut raw);
