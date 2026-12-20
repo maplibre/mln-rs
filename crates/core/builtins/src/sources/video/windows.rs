@@ -13,7 +13,6 @@
 
 use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -96,7 +95,7 @@ enum Command {
     Pause,
     Seek(Duration),
     RefuseGpuFrames,
-    Event(u64, EngineEvent),
+    Event(usize, EngineEvent),
     Stop,
 }
 
@@ -117,17 +116,14 @@ struct Control {
 }
 
 impl Control {
-    /// Makes `bytes` the ones the engine reads, cancelling the ones before,
-    /// and `bytes` too once the player is closed.
-    fn replace(&self, bytes: &Arc<ByteSource>) {
+    /// Publish the new stream unless shutdown raced engine creation.
+    fn attach(&self, bytes: &Arc<ByteSource>) {
         let mut reading = self.reading.lock();
         if reading.closed {
             bytes.cancel();
             return;
         }
-        if let Some(before) = reading.bytes.replace(Arc::clone(bytes)) {
-            before.cancel();
-        }
+        reading.bytes = Some(Arc::clone(bytes));
     }
 
     /// Cancels active reads and wakes any bounded wait on the player thread.
@@ -272,15 +268,10 @@ fn run(
     // SAFETY: a plain call, which the thread balances with MFShutdown.
     match unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
         Ok(()) => {
-            match Player::new(urls, file_source, frames, wake, control) {
-                Ok(mut player) => {
-                    let failure = player.play(commands);
-                    player.shutdown();
-                    if let Some(message) = failure {
-                        frames.fail(message);
-                    }
-                }
-                Err(message) => frames.fail(message),
+            let result = play_urls(urls, file_source, frames, commands, wake, control);
+            control.close();
+            if let Err(message) = result {
+                frames.fail(message);
             }
             // SAFETY: as for MFStartup.
             let _ = unsafe { MFShutdown() };
@@ -307,13 +298,9 @@ struct PlaybackState {
 
 /// The media engine of a player, and what it sends frames with.
 struct Player<'a> {
-    urls: &'a [String],
-    file_source: &'a Arc<dyn FileSource>,
     frames: &'a FrameSink,
     control: &'a Control,
     url: usize,
-    attempt: u64,
-    attempt_id: Arc<AtomicU64>,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     engine: IMFMediaEngine,
@@ -335,110 +322,101 @@ enum GpuFrameError {
     Fatal(String),
 }
 
-impl<'a> Player<'a> {
-    fn new(
-        urls: &'a [String],
-        file_source: &'a Arc<dyn FileSource>,
-        frames: &'a FrameSink,
-        wake: &Sender<Command>,
-        control: &'a Control,
-    ) -> Result<Player<'a>, String> {
-        let failed = |what: &'static str| move |error: windows::core::Error| format!("{what}: {error}");
-        let (device, context) = create_d3d11_device()?;
-        let attempt_id = Arc::new(AtomicU64::new(0));
-        let notify: IMFMediaEngineNotify = Notify::new(wake.clone(), Arc::clone(&attempt_id)).into();
+/// Each URL has its own engine and callback. Late events from a previous
+/// engine keep that URL's index even after the replacement has started.
+fn play_urls(
+    urls: &[String],
+    file_source: &Arc<dyn FileSource>,
+    frames: &FrameSink,
+    commands: &Receiver<Command>,
+    wake: &Sender<Command>,
+    control: &Control,
+) -> Result<(), String> {
+    let failed = |what: &'static str| move |error: windows::core::Error| format!("{what}: {error}");
+    let (device, context) = create_d3d11_device()?;
+    let mut token = 0;
+    let mut manager: Option<IMFDXGIDeviceManager> = None;
+    let mut query = None;
+    let desc = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+    // SAFETY: the device and context outlive the engines. Multithread
+    // protection serializes their use of the shared immediate context.
+    let (manager, factory) = unsafe {
+        let _ = context.cast::<ID3D11Multithread>().map_err(failed("ID3D11Multithread"))?.SetMultithreadProtected(true);
+        device.CreateQuery(&raw const desc, Some(&raw mut query)).map_err(failed("a D3D11 query"))?;
+        MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager).map_err(failed("MFCreateDXGIDeviceManager"))?;
+        let manager = manager.ok_or("Media Foundation made no DXGI device manager")?;
+        manager.ResetDevice(&device, token).map_err(failed("IMFDXGIDeviceManager::ResetDevice"))?;
+        let factory: IMFMediaEngineClassFactory =
+            CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)
+                .map_err(failed("Media Foundation has no media engine"))?;
+        (manager, factory)
+    };
+    let query = query.ok_or("D3D11 made no query")?;
+    let mut state = PlaybackState::default();
+    let mut last_error = "no URL left to play".to_owned();
+    for (index, url) in urls.iter().enumerate() {
+        if control.is_closed() {
+            return Ok(());
+        }
+        let notify: IMFMediaEngineNotify = Notify::new(wake.clone(), index).into();
         let mut attributes: Option<IMFAttributes> = None;
-        let mut token = 0;
-        let mut manager: Option<IMFDXGIDeviceManager> = None;
-        // SAFETY: plain calls of live objects, whose out-pointers outlive
-        // them. The engine's threads share the device's immediate context
-        // with this one, which the multithread protection serializes.
+        // SAFETY: the callback and DXGI manager are live COM objects.
         let engine = unsafe {
-            let _ =
-                context.cast::<ID3D11Multithread>().map_err(failed("ID3D11Multithread"))?.SetMultithreadProtected(true);
-            MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager).map_err(failed("MFCreateDXGIDeviceManager"))?;
-            let manager = manager.ok_or("Media Foundation made no DXGI device manager")?;
-            manager.ResetDevice(&device, token).map_err(failed("IMFDXGIDeviceManager::ResetDevice"))?;
             MFCreateAttributes(&raw mut attributes, 3).map_err(failed("MFCreateAttributes"))?;
             let attributes = attributes.ok_or("Media Foundation made no attributes")?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager).map_err(failed("the DXGI manager"))?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify).map_err(failed("the engine's callback"))?;
-            // An output format puts the engine in frame-server mode.
             attributes
                 .SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)
                 .map_err(failed("the engine's output format"))?;
-            let factory: IMFMediaEngineClassFactory =
-                CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)
-                    .map_err(failed("Media Foundation has no media engine"))?;
-            let engine = factory.CreateInstance(0, &attributes).map_err(failed("the media engine didn't start"))?;
-            engine.SetMuted(true).map_err(failed("muting the video"))?;
-            engine.SetLoop(true).map_err(failed("looping the video"))?;
-            engine.SetAutoPlay(true).map_err(failed("playing the video"))?;
-            engine
+            factory.CreateInstance(0, &attributes).map_err(failed("the media engine didn't start"))?
         };
-        let mut query = None;
-        let desc = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
-        // SAFETY: the description outlives the call, which fills `query`.
-        unsafe { device.CreateQuery(&raw const desc, Some(&raw mut query)) }.map_err(failed("a D3D11 query"))?;
-        let query = query.ok_or("D3D11 made no query")?;
+        let bytes = Arc::new(ByteSource::new(Arc::clone(file_source), url));
+        control.attach(&bytes);
         let mut player = Player {
-            urls,
-            file_source,
             frames,
             control,
-            url: 0,
-            attempt: 0,
-            attempt_id,
-            device,
-            context,
+            url: index,
+            device: device.clone(),
+            context: context.clone(),
             engine,
             cpu_textures: None,
-            query,
-            state: PlaybackState::default(),
+            query: query.clone(),
+            state,
         };
-        if let Err(error) = player.open_from(0) {
-            player.shutdown();
+        let failure = match player.open(url, &bytes) {
+            Ok(()) => player.play(commands),
+            Err(error) => Some(error),
+        };
+        bytes.cancel();
+        // SAFETY: no pending read can hold up shutdown, and this engine is never reused.
+        let _ = unsafe { player.engine.Shutdown() };
+        let Some(error) = failure else { return Ok(()) };
+        if player.state.sent_any {
             return Err(error);
         }
-        Ok(player)
+        last_error = error;
+        state = PlaybackState {
+            paused: player.state.paused,
+            startup_seek: player.state.startup_seek.map(|(position, _)| (position, true)),
+            ..PlaybackState::default()
+        };
     }
+    Err(last_error)
+}
 
-    /// Has the engine play the first of `urls[first..]` that opens; fails
-    /// with the last URL's error if none does.
-    fn open_from(&mut self, first: usize) -> Result<(), String> {
-        let mut result = Err("no URL left to play".to_owned());
-        for index in first..self.urls.len() {
-            result = self.open(index);
-            if result.is_ok() {
-                break;
-            }
-        }
-        result
-    }
-
-    /// Has the engine play `urls[index]`.
-    fn open(&mut self, index: usize) -> Result<(), String> {
-        let url = &self.urls[index];
-        self.url = index;
-        self.attempt += 1;
-        self.attempt_id.store(self.attempt, Ordering::Release);
-        self.state.sent_any = false;
-        if let Some((_, needs_apply)) = &mut self.state.startup_seek {
-            *needs_apply = true;
-        }
-        let bytes = Arc::new(ByteSource::new(Arc::clone(self.file_source), url.clone()));
-        self.control.replace(&bytes);
-        let stream: IMFByteStream = com::ByteStream::new(bytes).into();
-        let hint = source_url_hint(url);
-        // SAFETY: plain calls of the live engine; the URL hint tells the engine
-        // the container by its extension. Retain the desired paused state across
-        // fallback attempts.
+impl Player<'_> {
+    fn open(&self, url: &str, bytes: &Arc<ByteSource>) -> Result<(), String> {
+        let stream: IMFByteStream = com::ByteStream::new(Arc::clone(bytes)).into();
+        // SAFETY: these calls configure a fresh engine before playback starts.
         unsafe {
-            let _ = self.engine.SetAutoPlay(!self.state.paused);
+            self.engine.SetMuted(true).map_err(|error| format!("muting the video: {error}"))?;
+            self.engine.SetLoop(true).map_err(|error| format!("looping the video: {error}"))?;
+            self.engine.SetAutoPlay(!self.state.paused).map_err(|error| format!("playing the video: {error}"))?;
             let engine: IMFMediaEngineEx = self.engine.cast().map_err(|error| format!("IMFMediaEngineEx: {error}"))?;
             engine
-                .SetSourceFromByteStream(&stream, &BSTR::from(hint))
-                .map_err(|error| format!("{hint} can't be opened: {error}"))?;
+                .SetSourceFromByteStream(&stream, &BSTR::from(source_url_hint(url)))
+                .map_err(|error| format!("opening video {}: {error}", self.url))?;
         }
         Ok(())
     }
@@ -531,7 +509,7 @@ impl<'a> Player<'a> {
                 Ok(())
             }
             Command::Event(attempt, event) => {
-                if attempt == self.attempt {
+                if attempt == self.url {
                     self.event(event);
                 }
                 return;
@@ -563,16 +541,12 @@ impl<'a> Player<'a> {
                     5 => "it's encrypted",
                     _ => "the media engine failed",
                 };
-                self.try_next_or_fail(format!(
-                    "{} doesn't play: {reason} ({})",
-                    source_url_hint(&self.urls[self.url]),
-                    status.message()
-                ));
+                self.state.failure = Some(format!("video {} failed: {reason} ({})", self.url, status.message()));
             }
             event if event == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA.0 => {
                 // SAFETY: a plain query of the live engine.
                 if !unsafe { self.engine.HasVideo() }.as_bool() {
-                    self.try_next_or_fail(format!("{} has no video track", source_url_hint(&self.urls[self.url])));
+                    self.state.failure = Some(format!("video {} has no video track", self.url));
                     return;
                 }
                 if self.state.paused {
@@ -601,20 +575,6 @@ impl<'a> Player<'a> {
             event if event == MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY.0 => self.state.due = true,
             _ => {}
         }
-    }
-
-    /// Gives way to the next URL if no frame has been delivered for the
-    /// current one yet; otherwise records `message` as a terminal failure.
-    fn try_next_or_fail(&mut self, message: String) {
-        if !self.state.sent_any && self.url + 1 < self.urls.len() {
-            self.state.seeking = false;
-            self.state.due = false;
-            if let Err(error) = self.open_from(self.url + 1) {
-                self.state.failure = Some(error);
-            }
-            return;
-        }
-        self.state.failure = Some(message);
     }
 
     /// Sends the engine's frame, if a new one is due.
@@ -680,7 +640,7 @@ impl<'a> Player<'a> {
                 self.state.startup_seek = None;
                 self.frames.push(VideoFrame { size, pixels, time: Some(time) });
             }
-            Err(error) if !self.control.is_closed() => self.try_next_or_fail(error),
+            Err(error) if !self.control.is_closed() => self.state.failure = Some(error),
             Err(_) => {}
         }
     }
@@ -852,14 +812,6 @@ impl<'a> Player<'a> {
             }
         }
     }
-
-    fn shutdown(&self) {
-        // Cancel pending ByteSource reads before shutting down the engine so
-        // IMFMediaEngine::Shutdown never blocks on an in-flight read.
-        self.control.close();
-        // SAFETY: a plain call of the live engine, which no call uses after.
-        let _ = unsafe { self.engine.Shutdown() };
-    }
 }
 
 /// The COM objects that Media Foundation calls, in a module of their own for
@@ -875,18 +827,19 @@ mod com {
     use std::io;
     use std::mem::MaybeUninit;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Sender};
     use std::thread::{JoinHandle, ThreadId};
 
-    use mln_engine::video::ByteSource;
+    use mln_engine::video::{ByteRead, ByteSource};
     use mln_style::hash::HashMap;
     use parking_lot::{Condvar, Mutex};
     use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_INVALIDARG, E_NOTIMPL};
     use windows::Win32::Media::MediaFoundation::{
         IMFAsyncCallback, IMFAsyncResult, IMFByteStream, IMFByteStream_Impl, IMFMediaEngineNotify,
-        IMFMediaEngineNotify_Impl, MFBYTESTREAM_IS_READABLE, MFBYTESTREAM_IS_SEEKABLE, MFBYTESTREAM_SEEK_ORIGIN,
-        MFCreateAsyncResult, MFInvokeCallback, msoBegin, msoCurrent,
+        IMFMediaEngineNotify_Impl, MFBYTESTREAM_IS_READABLE, MFBYTESTREAM_IS_SEEKABLE,
+        MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, MFBYTESTREAM_SEEK_ORIGIN, MFCreateAsyncResult, MFInvokeCallback,
+        msoBegin, msoCurrent,
     };
     use windows::core::{BOOL, Error, IUnknown, Interface as _, Ref, Result, implement};
 
@@ -895,21 +848,20 @@ mod com {
     /// Sends the engine's events to the player's command channel.
     #[implement(IMFMediaEngineNotify)]
     pub(super) struct Notify {
-        commands: Mutex<Sender<Command>>,
-        attempt: Arc<AtomicU64>,
+        commands: Sender<Command>,
+        attempt: usize,
     }
 
     impl Notify {
-        pub(super) fn new(commands: Sender<Command>, attempt: Arc<AtomicU64>) -> Self {
-            Self { commands: Mutex::new(commands), attempt }
+        pub(super) fn new(commands: Sender<Command>, attempt: usize) -> Self {
+            Self { commands, attempt }
         }
     }
 
     impl IMFMediaEngineNotify_Impl for Notify_Impl {
         fn EventNotify(&self, event: u32, param1: usize, param2: u32) -> Result<()> {
             catch_com("IMFMediaEngineNotify::EventNotify", || {
-                let attempt = self.attempt.load(Ordering::Acquire);
-                let _ = self.commands.lock().send(Command::Event(attempt, (event, param1, param2)));
+                let _ = self.commands.send(Command::Event(self.attempt, (event, param1, param2)));
                 Ok(())
             })
         }
@@ -919,12 +871,43 @@ mod com {
     struct Cursor {
         position: u64,
         ended: bool,
+        revision: u64,
+    }
+
+    impl Cursor {
+        fn seek(&mut self, position: u64) {
+            self.position = position;
+            self.ended = false;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Only the last reservation may adjust the cursor on a short read.
+    /// Seeking back to the same offset also invalidates that reservation.
+    struct Reservation {
+        offset: u64,
+        revision: u64,
+        read: ByteRead,
+    }
+
+    impl Reservation {
+        fn fill(&self, cursor: &Mutex<Cursor>, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
+            let count = self.read.read_full_uninit(self.offset, buf)?;
+            if count < buf.len() {
+                let mut cursor = cursor.lock();
+                if cursor.revision == self.revision {
+                    cursor.position = self.offset.saturating_add(count as u64);
+                    cursor.ended = count == 0;
+                }
+            }
+            Ok(count)
+        }
     }
 
     struct Job {
         buffer: *mut u8,
         len: usize,
-        offset: u64,
+        reservation: Reservation,
         result: IMFAsyncResult,
     }
 
@@ -963,19 +946,6 @@ mod com {
         Error::new(code, error.to_string())
     }
 
-    fn read_full_uninit(bytes: &ByteSource, offset: u64, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
-        let mut filled = 0;
-        while filled < buf.len() {
-            let Some(next) = offset.checked_add(filled as u64) else { break };
-            let count = bytes.read_uninit(next, &mut buf[filled..])?;
-            if count == 0 {
-                break;
-            }
-            filled += count;
-        }
-        Ok(filled)
-    }
-
     impl ByteStream {
         pub(super) fn new(bytes: Arc<ByteSource>) -> ByteStream {
             ByteStream {
@@ -988,14 +958,15 @@ mod com {
             }
         }
 
-        fn reserve(&self, len: u32) -> Result<u64> {
+        fn reserve(&self, len: u32) -> Result<Reservation> {
             if self.closed.load(Ordering::Acquire) {
                 return Err(Error::new(E_ABORT, "the video's stream is closed"));
             }
             let mut cursor = self.cursor.lock();
             let offset = cursor.position;
             cursor.position = cursor.position.saturating_add(u64::from(len));
-            Ok(offset)
+            cursor.revision = cursor.revision.wrapping_add(1);
+            Ok(Reservation { offset, revision: cursor.revision, read: self.bytes.begin_read() })
         }
 
         fn enqueue(&self, job: Job) -> Result<()> {
@@ -1005,8 +976,7 @@ mod com {
                 ReadWorker::Running(sender) => sender.clone(),
                 ReadWorker::Idle => {
                     let (sender, receiver) = mpsc::channel::<Job>();
-                    let (bytes, cursor, done) =
-                        (Arc::clone(&self.bytes), Arc::clone(&self.cursor), Arc::clone(&self.done));
+                    let (cursor, done) = (Arc::clone(&self.cursor), Arc::clone(&self.done));
                     let (closed, exited_state) = (Arc::clone(&self.closed), Arc::clone(&self.worker_exited));
                     *self.worker_exited.0.lock() = false;
                     let spawned = std::thread::Builder::new().name("mln-video-read".to_owned()).spawn(move || {
@@ -1030,9 +1000,8 @@ mod com {
                             let buffer = unsafe {
                                 std::slice::from_raw_parts_mut(job.buffer.cast::<MaybeUninit<u8>>(), job.len)
                             };
-                            match read_full_uninit(&bytes, job.offset, buffer) {
+                            match job.reservation.fill(&cursor, buffer) {
                                 Ok(count) => {
-                                    finish_read(&cursor, job.offset, job.len, count);
                                     done.lock().insert(job.result.as_raw() as usize, count as u32);
                                 }
                                 Err(error) => {
@@ -1083,16 +1052,6 @@ mod com {
         }
     }
 
-    fn finish_read(cursor: &Mutex<Cursor>, offset: u64, len: usize, count: usize) {
-        let mut cursor = cursor.lock();
-        if count < len && cursor.position == offset.saturating_add(len as u64) {
-            cursor.position = offset.saturating_add(count as u64);
-        }
-        if count == 0 && len > 0 {
-            cursor.ended = true;
-        }
-    }
-
     impl Drop for ByteStream {
         fn drop(&mut self) {
             let _ = mln_engine::exec::panic::catch(|| self.close_worker());
@@ -1120,15 +1079,16 @@ mod com {
 
         fn SetCurrentPosition(&self, position: u64) -> Result<()> {
             catch_com("IMFByteStream::SetCurrentPosition", || {
-                *self.cursor.lock() = Cursor { position, ended: false };
+                self.cursor.lock().seek(position);
                 Ok(())
             })
         }
 
         fn IsEndOfStream(&self) -> Result<BOOL> {
             catch_com("IMFByteStream::IsEndOfStream", || {
+                let size = self.bytes.size();
                 let cursor = self.cursor.lock();
-                let ended = match self.bytes.size() {
+                let ended = match size {
                     Ok(Some(size)) => cursor.position >= size,
                     _ => cursor.ended,
                 };
@@ -1141,12 +1101,11 @@ mod com {
                 if buffer.is_null() || read.is_null() {
                     return Err(E_INVALIDARG.into());
                 }
-                let offset = self.reserve(len)?;
+                let reservation = self.reserve(len)?;
                 // SAFETY: the caller passes a buffer of `len` bytes, which may be
                 // uninitialized; `MaybeUninit<u8>` avoids creating `&mut [u8]` over it.
                 let slice = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<MaybeUninit<u8>>(), len as usize) };
-                let count = read_full_uninit(&self.bytes, offset, slice).map_err(|error| failed(&error))?;
-                finish_read(&self.cursor, offset, len as usize, count);
+                let count = reservation.fill(&self.cursor, slice).map_err(|error| failed(&error))?;
                 // SAFETY: the caller passes a place for the count.
                 unsafe { *read = count as u32 };
                 Ok(())
@@ -1169,8 +1128,8 @@ mod com {
                 }
                 // SAFETY: a plain call; the result holds the callback and state.
                 let result = unsafe { MFCreateAsyncResult(None, callback.as_ref(), state.as_ref()) }?;
-                let offset = self.reserve(len)?;
-                self.enqueue(Job { buffer, len: len as usize, offset, result })
+                let reservation = self.reserve(len)?;
+                self.enqueue(Job { buffer, len: len as usize, reservation, result })
             })
         }
 
@@ -1201,7 +1160,7 @@ mod com {
             catch_com("IMFByteStream::EndWrite", || Err(E_NOTIMPL.into()))
         }
 
-        fn Seek(&self, origin: MFBYTESTREAM_SEEK_ORIGIN, offset: i64, _flags: u32) -> Result<u64> {
+        fn Seek(&self, origin: MFBYTESTREAM_SEEK_ORIGIN, offset: i64, flags: u32) -> Result<u64> {
             catch_com("IMFByteStream::Seek", || {
                 let mut cursor = self.cursor.lock();
                 let base = if origin == msoBegin {
@@ -1212,7 +1171,10 @@ mod com {
                     return Err(E_INVALIDARG.into());
                 };
                 let position = base.checked_add_signed(offset).ok_or_else(|| Error::from(E_INVALIDARG))?;
-                *cursor = Cursor { position, ended: false };
+                if flags & MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO != 0 {
+                    self.bytes.cancel_pending();
+                }
+                cursor.seek(position);
                 Ok(position)
             })
         }
@@ -1229,6 +1191,28 @@ mod com {
         }
     }
 
+    #[test]
+    fn a_late_short_read_cannot_rewind_a_seek_to_the_reserved_end() {
+        use mln_engine::storage::{FileSource, Resource, Responder, Response};
+
+        struct ShortFile;
+        impl FileSource for ShortFile {
+            fn load(&self, _: &Resource, responder: Responder) {
+                responder.send(Response::ok(Arc::new(vec![1])));
+            }
+
+            fn can_request(&self, _: &Resource) -> bool {
+                true
+            }
+        }
+
+        let stream = ByteStream::new(Arc::new(ByteSource::new(Arc::new(ShortFile), "https://video")));
+        let read = stream.reserve(64).unwrap();
+        stream.cursor.lock().seek(64);
+        assert_eq!(read.fill(&stream.cursor, &mut [MaybeUninit::uninit(); 64]).unwrap(), 1);
+        assert_eq!(stream.cursor.lock().position, 64);
+    }
+
     #[cfg(test)]
     #[implement(IMFAsyncCallback)]
     pub(super) struct TestCallback(pub(super) Mutex<Option<mpsc::SyncSender<windows::core::HRESULT>>>);
@@ -1240,15 +1224,18 @@ mod com {
         }
 
         fn Invoke(&self, result: Ref<'_, IMFAsyncResult>) -> Result<()> {
-            let status = result.as_ref().map_or(E_FAIL, |result| match unsafe { result.GetStatus() } {
-                Ok(()) => windows::Win32::Foundation::S_OK,
-                Err(error) => error.code(),
-            });
-            let tx = self.0.lock().take();
-            if let Some(tx) = tx {
-                let _ = tx.try_send(status);
-            }
-            Ok(())
+            catch_com("IMFAsyncCallback::Invoke", || {
+                // SAFETY: the callback holds the result for this call.
+                let status = result.as_ref().map_or(E_FAIL, |result| match unsafe { result.GetStatus() } {
+                    Ok(()) => windows::Win32::Foundation::S_OK,
+                    Err(error) => error.code(),
+                });
+                let tx = self.0.lock().take();
+                if let Some(tx) = tx {
+                    let _ = tx.try_send(status);
+                }
+                Ok(())
+            })
         }
     }
 }
@@ -1281,15 +1268,16 @@ mod tests {
     }
 
     #[test]
-    fn byte_stream_close_cancels_inflight_read_and_rejects_new_reads() {
+    fn seek_cancels_pending_reads_and_only_close_rejects_new_reads() {
         use windows::Win32::Foundation::E_ABORT;
-        use windows::Win32::Media::MediaFoundation::IMFAsyncCallback;
+        use windows::Win32::Media::MediaFoundation::{
+            IMFAsyncCallback, MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, msoBegin,
+        };
 
-        struct Stalled(Mutex<mpsc::SyncSender<()>>);
+        struct Stalled(Sender<Responder>);
         impl FileSource for Stalled {
             fn load(&self, _resource: &Resource, responder: Responder) {
-                std::mem::forget(responder);
-                let _ = self.0.lock().try_send(());
+                self.0.send(responder).unwrap();
             }
 
             fn can_request(&self, _resource: &Resource) -> bool {
@@ -1300,9 +1288,9 @@ mod tests {
         // SAFETY: balanced with CoUninitialize / MFShutdown below.
         let com_inited = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.expect("Media Foundation");
-        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (started_tx, started_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::sync_channel(1);
-        let source: Arc<dyn FileSource> = Arc::new(Stalled(Mutex::new(started_tx)));
+        let source: Arc<dyn FileSource> = Arc::new(Stalled(started_tx));
         let bytes = Arc::new(ByteSource::new(source, "https://example.com/stalled.mp4".to_owned()));
         let stream: IMFByteStream = com::ByteStream::new(bytes).into();
         let callback: IMFAsyncCallback = com::TestCallback(Mutex::new(Some(done_tx))).into();
@@ -1310,7 +1298,18 @@ mod tests {
         assert!(unsafe { stream.BeginRead(&mut buffer, None, None) }.is_err());
         // SAFETY: `buffer` stays alive until `Close` joins the reader thread.
         unsafe { stream.BeginRead(&mut buffer, &callback, None) }.expect("BeginRead");
-        started_rx.recv().expect("read started");
+        let pending = started_rx.recv().expect("read started");
+        // SAFETY: the original buffer stays live until the aborted read completes.
+        let position = unsafe { stream.Seek(msoBegin, 64, MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO) }.unwrap();
+        assert_eq!(position, 64);
+        assert_eq!(done_rx.recv().unwrap(), E_ABORT);
+        assert!(pending.is_cancelled());
+        assert_eq!(unsafe { stream.GetCurrentPosition() }.unwrap(), 64);
+
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let callback: IMFAsyncCallback = com::TestCallback(Mutex::new(Some(done_tx))).into();
+        unsafe { stream.BeginRead(&mut buffer, &callback, None) }.expect("read after seek");
+        let _pending = started_rx.recv().unwrap();
 
         // SAFETY: closes the stream and joins `mln-video-read`.
         unsafe { stream.Close() }.expect("Close");
