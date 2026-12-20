@@ -1,6 +1,6 @@
 //! The GStreamer player, playing small videos that a test file source
-//! serves. Each test passes, saying it was skipped, where GStreamer 1.x
-//! isn't installed.
+//! serves. Set `MLN_REQUIRE_GSTREAMER` to fail instead of skipping
+//! playback tests when GStreamer is unavailable.
 //!
 //! The fixtures (testdata/video) are WebM videos of 64 by 48 pixels at 10
 //! frames a second: half a second of red, then of green, then of blue. They
@@ -18,8 +18,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use mln_engine::storage::response::Reason;
-use mln_engine::storage::{FileSource, Resource, ResourceError, Responder, Response};
+use mln_engine::storage::{FileSource, Resource, Responder, Response};
 use mln_engine::video::{
     CpuPlane, FrameSink, FrameSlot, GpuFrame, Newest, OpenRequest, VideoFrame, VideoPixels, VideoPlayer, VideoPlayers,
     YuvColor,
@@ -33,42 +32,6 @@ const VP8: &[u8] = include_bytes!("../../../../testdata/video/colors-vp8.webm");
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
 const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
-
-/// Serves only the requested bytes that exist in each file.
-struct Files(Vec<(String, Vec<u8>)>);
-
-impl FileSource for Files {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        let file = self.0.iter().find(|(url, _)| *url == resource.url).map(|(_, bytes)| bytes);
-        let response = match (file, resource.data_range) {
-            (Some(bytes), Some((first, last))) => {
-                let data: Vec<u8> =
-                    bytes.iter().copied().skip(first as usize).take((last - first + 1) as usize).collect();
-                Response {
-                    body: mln_engine::storage::ResponseBody::Data(Arc::new(data)),
-                    total_size: Some(bytes.len() as u64),
-                    ..Response::default()
-                }
-            }
-            _ => Response {
-                body: mln_engine::storage::ResponseBody::Error(Box::new(ResourceError::new(
-                    Reason::NotFound,
-                    "not found",
-                ))),
-                ..Response::default()
-            },
-        };
-        responder.send(response);
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
-}
-
-fn files(entries: &[(&str, &[u8])]) -> Arc<dyn FileSource> {
-    Arc::new(Files(entries.iter().map(|(url, bytes)| ((*url).to_owned(), bytes.to_vec())).collect()))
-}
 
 /// A player of `urls`, sending frames in memory unless `gpu`, or `None`
 /// where GStreamer isn't installed.
@@ -85,7 +48,10 @@ fn open(file_source: Arc<dyn FileSource>, urls: &[&str], gpu: bool) -> Option<(B
     };
     match GstreamerPlayers.open(request) {
         Ok(player) => Some((player, slot)),
-        Err(error) if error.contains("isn't installed") => {
+        Err(error)
+            if error.contains("GStreamer 1.x isn't installed")
+                && std::env::var_os("MLN_REQUIRE_GSTREAMER").is_none() =>
+        {
             eprintln!("skipped: {error}");
             None
         }
@@ -114,25 +80,25 @@ fn paused_at(bytes: &[u8], millis: u64, gpu: bool) -> Option<(Box<dyn VideoPlaye
     Some((player, slot))
 }
 
-fn changes(slot: &FrameSlot) -> mpsc::Receiver<()> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    slot.set_waker(Some(Arc::new(move || {
-        let _ = tx.try_send(());
-    })));
-    rx
+/// Capture frames at publication, even if the player loops before the test runs.
+fn frames(slot: &Arc<FrameSlot>) -> impl Iterator<Item = Result<Newest, String>> {
+    let (tx, rx) = mpsc::channel();
+    let weak = Arc::downgrade(slot);
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let Some(slot) = weak.upgrade() else { return };
+        if let Some(why) = slot.failure() {
+            let _ = tx.send(Err(why));
+        } else if let Some(newest) = slot.newest() {
+            let _ = tx.send(Ok(newest));
+        }
+    });
+    slot.set_waker(Some(Arc::clone(&wake)));
+    wake();
+    rx.into_iter()
 }
 
-fn wait_for(slot: &FrameSlot, wanted: impl Fn(&VideoFrame) -> bool) -> Newest {
-    let changed = changes(slot);
-    loop {
-        if let Some(failure) = slot.failure() {
-            panic!("the video failed: {failure}");
-        }
-        if let Some(newest) = slot.newest().filter(|newest| wanted(&newest.frame)) {
-            return newest;
-        }
-        changed.recv().unwrap();
-    }
+fn wait_for(slot: &Arc<FrameSlot>, wanted: impl Fn(&VideoFrame) -> bool) -> Newest {
+    frames(slot).map(Result::unwrap).find(|newest| wanted(&newest.frame)).unwrap()
 }
 
 fn time_between(frame: &VideoFrame, start: f64, end: f64) -> bool {
@@ -188,9 +154,12 @@ fn frames_arrive_in_memory_at_the_videos_size_and_colors() {
 
 #[test]
 fn the_video_loops() {
-    let Some((_player, slot)) = open(files(&[("v", VP9)]), &["v"], false) else { return };
-    wait_for(&slot, |frame| time_between(frame, 1.3, 2.0));
-    let again = wait_for(&slot, |frame| time_between(frame, 0.0, 0.3));
+    let Some((mut player, slot)) = paused_at(VP9, 1400, false) else { return };
+    let mut frames = frames(&slot).map(Result::unwrap);
+    let last = frames.next().unwrap();
+    assert_color(&last.frame, BLUE);
+    player.play();
+    let again = frames.find(|next| next.generation != last.generation).unwrap();
     assert_color(&again.frame, RED);
 }
 
@@ -209,28 +178,32 @@ fn a_paused_video_seeks_and_resumes_from_the_new_position() {
     wait_for(&slot, |frame| time_between(frame, 0.75, 2.0));
 }
 
+fn fail_first_two(reads: &mpsc::Receiver<Responder>) {
+    reads.recv().unwrap().send(Response::not_found("not found"));
+    reads.recv().unwrap().send(Response::ok(Arc::new(b"this isn't a video".repeat(100))));
+}
+
 #[test]
-fn the_first_url_that_plays_plays() {
-    let source = files(&[
-        ("not-video", b"this isn't a video, but text: a video player can't play it".repeat(50).as_slice()),
-        ("v", VP9),
-    ]);
-    let Some((_player, slot)) = open(source, &["missing", "not-video", "v"], false) else { return };
-    let first = wait_for(&slot, |frame| time_between(frame, 0.0, 0.4));
-    assert_color(&first.frame, RED);
+fn a_paused_seek_survives_url_fallback() {
+    let (tx, reads) = mpsc::channel();
+    let Some((mut player, slot)) = open(Arc::new(Pending(tx)), &["missing", "not-video", "v"], false) else { return };
+    player.pause();
+    player.seek(Duration::from_millis(600));
+    fail_first_two(&reads);
+    reads.recv().unwrap().send(Response::ok(Arc::new(VP9.to_vec())));
+    let first = wait_for(&slot, |_| true);
+    assert_eq!(first.generation, 1);
+    assert_color(&first.frame, GREEN);
 }
 
 #[test]
 fn a_video_without_a_url_that_plays_fails_through_the_sink() {
-    let source = files(&[("not-video", b"this isn't a video".repeat(100).as_slice())]);
-    let Some((_player, slot)) = open(source, &["missing?token=private", "not-video"], false) else { return };
-    let changed = changes(&slot);
-    let failure = loop {
-        if let Some(failure) = slot.failure() {
-            break failure;
-        }
-        changed.recv().unwrap();
+    let (tx, reads) = mpsc::channel();
+    let Some((_player, slot)) = open(Arc::new(Pending(tx)), &["missing?token=private", "not-video"], false) else {
+        return;
     };
+    fail_first_two(&reads);
+    let failure = frames(&slot).next().unwrap().unwrap_err();
     assert!(failure.contains("video URL 1: ") && failure.contains("video URL 2: "), "{failure}");
     assert!(!failure.contains("private"));
     assert!(slot.newest().is_none());

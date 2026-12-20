@@ -28,6 +28,7 @@ pub(super) const CLOCK_TIME_NONE: u64 = u64::MAX;
 
 pub(super) const MESSAGE_EOS: c_uint = 1 << 0;
 pub(super) const MESSAGE_ERROR: c_uint = 1 << 1;
+pub(super) const MESSAGE_APPLICATION: c_uint = 1 << 14;
 pub(super) const MESSAGE_ELEMENT: c_uint = 1 << 15;
 pub(super) const MESSAGE_ASYNC_DONE: c_uint = 1 << 21;
 pub(super) const MESSAGE_STREAM_COLLECTION: c_uint = (1 << 31) + 4;
@@ -250,7 +251,7 @@ pub(super) struct Api {
     pub(super) app_sink_set_callbacks:
         unsafe extern "C" fn(*mut c_void, *mut AppSinkCallbacks, *mut c_void, Option<DestroyNotify>),
     pub(super) app_sink_set_caps: unsafe extern "C" fn(*mut c_void, *const c_void),
-    pub(super) app_sink_pull_sample: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub(super) app_sink_try_pull_sample: unsafe extern "C" fn(*mut c_void, u64) -> *mut c_void,
     pub(super) app_sink_try_pull_preroll: unsafe extern "C" fn(*mut c_void, u64) -> *mut c_void,
 
     pub(super) buffer_get_video_meta: unsafe extern "C" fn(*mut c_void) -> *mut VideoMeta,
@@ -309,7 +310,7 @@ impl Api {
                 // SAFETY: the field's type is the signature that the
                 // function has in its library's headers.
                 *unsafe { $library.get(concat!($name, "\0").as_bytes()) }
-                    .map_err(|error| format!("GStreamer 1.x isn't installed: {error}"))?
+                    .map_err(|error| format!("GStreamer lacks {}: {error}", $name))?
             };
         }
         let api = Api {
@@ -383,7 +384,7 @@ impl Api {
             app_src_end_of_stream: symbol!(app, "gst_app_src_end_of_stream"),
             app_sink_set_callbacks: symbol!(app, "gst_app_sink_set_callbacks"),
             app_sink_set_caps: symbol!(app, "gst_app_sink_set_caps"),
-            app_sink_pull_sample: symbol!(app, "gst_app_sink_pull_sample"),
+            app_sink_try_pull_sample: symbol!(app, "gst_app_sink_try_pull_sample"),
             app_sink_try_pull_preroll: symbol!(app, "gst_app_sink_try_pull_preroll"),
 
             buffer_get_video_meta: symbol!(video, "gst_buffer_get_video_meta"),

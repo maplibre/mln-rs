@@ -40,10 +40,6 @@ use self::ffi::{Api, MiniRef, Object};
 use self::frames::Converted;
 use crate::log_target;
 
-/// How long the driver waits for a message before it checks whether
-/// renderers refused its GPU frames.
-const POLL_NANOS: u64 = 100_000_000;
-
 /// The bytes a read asks for when GStreamer asks for any.
 const DEFAULT_READ: usize = 64 * 1024;
 
@@ -69,7 +65,7 @@ impl VideoPlayers for GstreamerPlayers {
                 shared.wake();
             }
         });
-        let driver = Driver { api, shared: Arc::clone(&shared), file_source, playing: true, seek: None };
+        let driver = Driver { api, shared: Arc::clone(&shared), file_source, playing: true, target: None };
         let urls = request.urls;
         let thread = std::thread::Builder::new()
             .name("mln-video".to_owned())
@@ -190,8 +186,8 @@ struct Driver {
     shared: Arc<Shared>,
     file_source: Arc<dyn FileSource>,
     playing: bool,
-    /// Where to seek once the pipeline can.
-    seek: Option<Duration>,
+    /// Keep the target across retries until a frame reaches the sink.
+    target: Option<Duration>,
 }
 
 impl Driver {
@@ -245,13 +241,13 @@ impl Driver {
         let mut gpu = !self.shared.frames.gpu_frames_refused();
         let mut committed = false;
         loop {
-            let pipeline = match Pipeline::new(self.api, &self.shared, bytes, size, gpu) {
+            let mut pipeline = match Pipeline::new(self.api, &self.shared, bytes, size, gpu) {
                 Ok(pipeline) => pipeline,
                 Err(why) => return if committed { Ended::Terminal(why) } else { Ended::Failed(why) },
             };
-            *self.shared.bus.lock() = Some(pipeline.bus());
-            let drove = self.drive(&pipeline, gpu);
-            committed |= pipeline.sink.published_any_frame.load(Ordering::Acquire);
+            *self.shared.bus.lock() = Some(pipeline.bus.clone());
+            let drove = self.drive(&mut pipeline, gpu);
+            committed |= pipeline.last.is_some();
             *self.shared.bus.lock() = None;
             // Stopping a pipeline joins its streaming threads. Wake blocked
             // reads first, retaining the same resource for a CPU retry.
@@ -266,20 +262,21 @@ impl Driver {
                 Drove::Failed(why) => return if committed { Ended::Terminal(why) } else { Ended::Failed(why) },
                 Drove::NeedsMemory(position) => {
                     gpu = false;
-                    self.seek = self.seek.or(position);
+                    self.target = self.target.or(position);
                 }
                 Drove::Restart => {
-                    self.seek = None;
+                    self.target = None;
                 }
             }
         }
     }
 
     /// Steers `pipeline` until it ends, as the player asks.
-    fn drive(&mut self, pipeline: &Pipeline, gpu: bool) -> Drove {
+    fn drive(&mut self, pipeline: &mut Pipeline, gpu: bool) -> Drove {
         if !pipeline.set_state(ffi::STATE_PAUSED) {
             return Drove::Failed("GStreamer's pipeline doesn't start".to_owned());
         }
+        let mut pending_seek = self.target;
         let mut prerolled = false;
         let mut missing_plugin = None;
         loop {
@@ -289,54 +286,60 @@ impl Driver {
             let requests = std::mem::take(&mut *self.shared.requests.lock());
             if let Some(playing) = requests.playing {
                 self.playing = playing;
-                if prerolled {
-                    pipeline.set_state(if playing { ffi::STATE_PLAYING } else { ffi::STATE_PAUSED });
+                if prerolled && !pipeline.set_state(if playing { ffi::STATE_PLAYING } else { ffi::STATE_PAUSED }) {
+                    return Drove::Failed("GStreamer could not change playback state".to_owned());
                 }
             }
             if requests.seek.is_some() {
-                self.seek = requests.seek;
+                self.target = requests.seek;
+                pending_seek = requests.seek;
             }
-            if gpu && (self.shared.frames.gpu_frames_refused() || pipeline.sink.unshareable.load(Ordering::Relaxed)) {
+            if gpu && self.shared.frames.gpu_frames_refused() {
                 return Drove::NeedsMemory(pipeline.position());
             }
             if prerolled
-                && let Some(position) = self.seek.take()
+                && let Some(position) = pending_seek.take()
                 && !pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE)
             {
                 return Drove::Failed("GStreamer refused the seek".to_owned());
             }
-            let Some(message) = pipeline.pop(POLL_NANOS) else { continue };
+            let Some(message) = pipeline.pop() else { continue };
             // SAFETY: a message from the bus, whose type is its header's.
             let kind = unsafe { (*message.as_ptr().cast::<ffi::Message>()).type_ };
-            match kind {
+            let sample = match kind {
+                ffi::MESSAGE_APPLICATION if prerolled && self.playing => pipeline.sample(false),
                 ffi::MESSAGE_ASYNC_DONE => {
                     // The first preroll of a replacement pipeline is at zero.
                     // Stay paused until the flushing seek has prerolled again.
-                    if !prerolled && let Some(position) = self.seek.take().filter(|p| !p.is_zero()) {
-                        if !pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE) {
-                            self.seek = Some(position);
-                            return Drove::Failed("GStreamer could not restore playback position".to_owned());
+                    if !prerolled {
+                        if let Some(position) = pending_seek.take().filter(|p| !p.is_zero()) {
+                            if !pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE) {
+                                return Drove::Failed("GStreamer could not restore playback position".to_owned());
+                            }
+                            continue;
                         }
+                        if self.playing && !pipeline.set_state(ffi::STATE_PLAYING) {
+                            return Drove::Failed("GStreamer could not start playback".to_owned());
+                        }
+                        prerolled = true;
+                    }
+                    if self.playing {
                         continue;
                     }
-                    if !self.playing {
-                        pipeline.publish_preroll();
-                    } else if !prerolled {
-                        pipeline.set_state(ffi::STATE_PLAYING);
-                    }
-                    prerolled = true;
+                    pipeline.sample(true)
                 }
                 ffi::MESSAGE_EOS => {
                     let failed = pipeline.source.error.lock().take();
                     if let Some(why) = failed {
                         return Drove::Failed(why);
                     }
-                    if !prerolled || !pipeline.sink.published_any_frame.load(Ordering::Acquire) {
+                    if pipeline.last.is_none() {
                         return Drove::Failed("the video ended without a frame".to_owned());
                     }
                     if !pipeline.seek(Duration::ZERO, ffi::SEEK_FLAG_KEY_UNIT) {
                         return Drove::Restart;
                     }
+                    continue;
                 }
                 ffi::MESSAGE_ERROR => {
                     let why = pipeline
@@ -353,8 +356,15 @@ impl Driver {
                     if let Some(name) = self.missing_plugin(&message) {
                         missing_plugin = Some(format!("GStreamer has no {name} installed"));
                     }
+                    continue;
                 }
-                _ => {}
+                _ => continue,
+            };
+            if let Some(sample) = sample {
+                if let Err(outcome) = pipeline.publish(sample, &self.shared.frames) {
+                    return outcome;
+                }
+                self.target = None;
             }
         }
     }
@@ -406,7 +416,8 @@ struct Pipeline {
     bus: Object,
     appsink: Object,
     source: Arc<SourceState>,
-    sink: Arc<SinkState>,
+    /// Playing after a paused preroll delivers the same buffer and timestamp twice.
+    last: Option<(usize, u64)>,
     decoding: Arc<Decoding>,
 }
 
@@ -443,30 +454,14 @@ impl Pipeline {
             offset: AtomicU64::new(0),
             error: Mutex::new(None),
         });
-        let sink_state = Arc::new(SinkState {
-            api,
-            shared: Arc::clone(shared),
-            gpu,
-            unshareable: AtomicBool::new(false),
-            published_any_frame: AtomicBool::new(false),
-            failed: AtomicBool::new(false),
-            last: Mutex::new(None),
-        });
         let decoding = Arc::new(Decoding {
             decodebin: decode.as_ptr() as usize,
             no_video: AtomicBool::new(false),
             video_pad: Mutex::new(None),
             video_media_type: Mutex::new(None),
         });
-        let built = Pipeline {
-            api,
-            pipeline,
-            bus,
-            appsink: sink.clone(),
-            source: Arc::clone(&source),
-            sink: Arc::clone(&sink_state),
-            decoding,
-        };
+        let built =
+            Pipeline { api, pipeline, bus, appsink: sink.clone(), source: Arc::clone(&source), last: None, decoding };
 
         let elements = [Some(&src), Some(&decode), convert.as_ref(), Some(&sink)];
         // SAFETY: live elements, which the pipeline adds a reference on.
@@ -522,8 +517,8 @@ impl Pipeline {
             (api.app_sink_set_callbacks)(
                 sink.as_ptr(),
                 &raw mut callbacks,
-                Arc::into_raw(sink_state).cast_mut().cast(),
-                Some(release_arc::<SinkState>),
+                Arc::into_raw(Arc::clone(shared)).cast_mut().cast(),
+                Some(release_arc::<Shared>),
             );
 
             let pad_added: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) = pad_added;
@@ -563,17 +558,33 @@ impl Pipeline {
         Ok(built)
     }
 
-    fn publish_preroll(&self) {
-        // SAFETY: the appsink is live. A newer seek may already have flushed
-        // the sample, so take an owned reference only if one is ready.
-        let sample = unsafe { MiniRef::take(self.api, (self.api.app_sink_try_pull_preroll)(self.appsink.as_ptr(), 0)) };
-        if let Some(sample) = sample {
-            self.sink.on_sample(sample);
-        }
+    fn sample(&self, preroll: bool) -> Option<MiniRef> {
+        // A seek may have flushed the sample since its wake was posted.
+        let pull = if preroll { self.api.app_sink_try_pull_preroll } else { self.api.app_sink_try_pull_sample };
+        // SAFETY: the appsink is live and returns an owned sample, if ready.
+        unsafe { MiniRef::take(self.api, pull(self.appsink.as_ptr(), 0)) }
     }
 
-    fn bus(&self) -> Object {
-        self.bus.clone()
+    fn publish(&mut self, sample: MiniRef, sink: &FrameSink) -> Result<(), Drove> {
+        // SAFETY: the sample owns its buffer until conversion.
+        let key = unsafe {
+            let buffer = (self.api.sample_get_buffer)(sample.as_ptr());
+            (!buffer.is_null()).then(|| (buffer as usize, (*buffer.cast::<ffi::Buffer>()).pts))
+        };
+        if key.is_some() && self.last == key {
+            return Ok(());
+        }
+        match frames::convert(self.api, sample).map_err(Drove::Failed)? {
+            Converted::Frame(frame) => {
+                sink.push(frame);
+                self.last = key;
+                Ok(())
+            }
+            Converted::Unshareable(why) => {
+                tracing::info!(target: log_target::RENDER, reason = %why, "Video frames go through memory");
+                Err(Drove::NeedsMemory(self.position()))
+            }
+        }
     }
 
     /// Whether the pipeline took the state, or is taking it.
@@ -606,10 +617,9 @@ impl Pipeline {
         known.then(|| u64::try_from(nanos).ok().map(Duration::from_nanos)).flatten()
     }
 
-    /// The bus's next message, waiting up to `nanos` for one.
-    fn pop(&self, nanos: u64) -> Option<MiniRef> {
+    fn pop(&self) -> Option<MiniRef> {
         // SAFETY: a live bus; the message is a new reference.
-        unsafe { MiniRef::take(self.api, (self.api.bus_timed_pop)(self.bus.as_ptr(), nanos)) }
+        unsafe { MiniRef::take(self.api, (self.api.bus_timed_pop)(self.bus.as_ptr(), ffi::CLOCK_TIME_NONE)) }
     }
 }
 
@@ -705,70 +715,12 @@ unsafe extern "C" fn seek_data(_appsrc: *mut c_void, offset: u64, data: *mut c_v
     })
 }
 
-/// What the appsink's callbacks share with the driver.
-struct SinkState {
-    api: &'static Api,
-    shared: Arc<Shared>,
-    /// Whether the appsink accepts dmabufs.
-    gpu: bool,
-    /// Whether a frame came in GPU memory that doesn't share as a dmabuf.
-    unshareable: AtomicBool,
-    /// Whether at least one usable frame has been pushed to `FrameSink`.
-    published_any_frame: AtomicBool,
-    /// Whether a frame failed to convert, which logs once.
-    failed: AtomicBool,
-    /// The buffer and time of the last frame handed over: a pipeline that
-    /// starts playing renders the frame it prerolled with again.
-    last: Mutex<Option<(usize, u64)>>,
-}
-
-impl SinkState {
-    fn on_sample(&self, sample: MiniRef) {
-        if self.gpu && self.shared.frames.gpu_frames_refused() {
-            self.shared.wake();
-            return;
-        }
-        // SAFETY: the sample's buffer, live while the sample is.
-        let key = unsafe {
-            let buffer = (self.api.sample_get_buffer)(sample.as_ptr());
-            (!buffer.is_null()).then(|| (buffer as usize, (*buffer.cast::<ffi::Buffer>()).pts))
-        };
-        {
-            let mut last = self.last.lock();
-            if key.is_some() && *last == key {
-                return;
-            }
-            *last = key;
-        }
-        match frames::convert(self.api, sample) {
-            Ok(Converted::Frame(frame)) => {
-                self.shared.frames.push(frame);
-                self.published_any_frame.store(true, Ordering::Release);
-            }
-            Ok(Converted::Unshareable(why)) => {
-                tracing::info!(target: log_target::RENDER, reason = %why, "Video frames go through memory");
-                self.unshareable.store(true, Ordering::Relaxed);
-                self.shared.wake();
-            }
-            Err(why) => {
-                if !self.failed.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(target: log_target::RENDER, reason = %why, "A video frame was dropped");
-                }
-            }
-        }
-    }
-}
-
-/// Hands over the frame that the appsink renders now.
-unsafe extern "C" fn new_sample(appsink: *mut c_void, data: *mut c_void) -> c_int {
+/// The driver pulls both playing and paused frames, so only it can commit
+/// to a URL or decide to try the next one.
+unsafe extern "C" fn new_sample(_appsink: *mut c_void, data: *mut c_void) -> c_int {
     crate::sources::video::callback(ffi::FLOW_ERROR, || {
-        // SAFETY: the appsink holds the callback data and returns an owned sample.
-        unsafe {
-            let state = &*data.cast::<SinkState>();
-            if let Some(sample) = MiniRef::take(state.api, (state.api.app_sink_pull_sample)(appsink)) {
-                state.on_sample(sample);
-            }
-        }
+        // SAFETY: the appsink holds a reference to Shared until callbacks are released.
+        unsafe { &*data.cast::<Shared>() }.wake();
         ffi::FLOW_OK
     })
 }
@@ -776,11 +728,15 @@ unsafe extern "C" fn new_sample(appsink: *mut c_void, data: *mut c_void) -> c_in
 /// Tells the decoder that the appsink reads video metas, so that it may
 /// hand over frames with padded rows, and dmabufs, which VA-API decoders
 /// hand over only with them. GStreamer calls this from 1.24.
-unsafe extern "C" fn propose_allocation(_appsink: *mut c_void, query: *mut c_void, data: *mut c_void) -> ffi::GBoolean {
+unsafe extern "C" fn propose_allocation(
+    _appsink: *mut c_void,
+    query: *mut c_void,
+    _data: *mut c_void,
+) -> ffi::GBoolean {
     crate::sources::video::callback(0, || {
-        // SAFETY: as for `new_sample`; the query is an allocation query.
+        let Ok(api) = ffi::api() else { return 0 };
+        // SAFETY: the query is an allocation query.
         unsafe {
-            let api = (*data.cast::<SinkState>()).api;
             (api.query_add_allocation_meta)(query, (api.video_meta_api_get_type)(), ptr::null());
         }
         1
