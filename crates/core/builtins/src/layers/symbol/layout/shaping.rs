@@ -4,9 +4,14 @@ use std::sync::Arc;
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::constants::ONE_EM;
 use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
-use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
+use mln_engine::text::shaping::{
+    PositionedIcon, ShapingOptions, anchor_justification, shape_text, shape_text_unjustified,
+};
 use mln_engine::text::tagged_string::{Section, SectionIndex};
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, TextOrientation, starts_right_to_left};
+use mln_engine::tile::TileLayer;
+use mln_style::error::Error;
+use mln_style::feature::GeometryTileFeature;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::{
     AnchorOffsetPair, SymbolAnchorType, SymbolPlacementType, TextJustifyType, TextRotationAlignmentType,
@@ -15,7 +20,7 @@ use mln_style::types::{
 use mln_style::{StyleValue as _, i18n};
 
 use super::{SymbolLayout, evaluate_size, feature_context};
-use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
+use crate::layers::symbol::feature::VerticalText;
 use crate::layers::symbol::instance::{Justification, ShapedTextOrientations};
 
 // The radial offset is to the edge of the text box. In the horizontal
@@ -99,7 +104,7 @@ impl SymbolLayout {
     /// The feature's variable anchors and offsets, from either
     /// `text-variable-anchor` or `text-variable-anchor-offset`, with the
     /// offsets converted from ems to pixels.
-    fn text_variable_anchor_offset(&self, feature: &SymbolFeature) -> Option<VariableAnchorOffsetCollection> {
+    fn text_variable_anchor_offset(&self, feature: &dyn GeometryTileFeature) -> Option<VariableAnchorOffsetCollection> {
         let zoom = self.zoom;
         let (canonical, world) = (&self.canonical_id, &self.world);
         // If style specifies text-variable-anchor-offset, just return it
@@ -185,7 +190,12 @@ impl SymbolLayout {
     }
 
     /// Prepares the symbols once their glyphs and images are available.
-    pub(super) fn prepare_symbols(&mut self, glyphs: &GlyphPositions, icons: &ImagePositions) {
+    pub(super) fn prepare_symbols(
+        &mut self,
+        source_layer: &TileLayer<'_>,
+        glyphs: &GlyphPositions,
+        icons: &ImagePositions,
+    ) -> Result<(), Error> {
         let layout = Arc::clone(&self.layout);
         let zoom = self.zoom;
         let canonical = self.canonical_id;
@@ -199,6 +209,7 @@ impl SymbolLayout {
             if feature.geometry().is_empty() {
                 continue;
             }
+            let tile_feature = source_layer.feature(feature.index)?;
 
             let mut shaped_text_orientations = ShapedTextOrientations::default();
             let mut shaped_icon: Option<PositionedIcon> = None;
@@ -207,17 +218,17 @@ impl SymbolLayout {
             let mut variable_anchors = None;
             let layout_text_size = evaluate_size(
                 &self.text_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
+                &feature_context(zoom + 1.0, &tile_feature, &canonical, &world),
                 SymbolLayoutProperties::default_text_size(),
             );
             let layout_text_size_at_bucket_zoom_level = evaluate_size(
                 &self.text_size,
-                &feature_context(zoom, feature, &canonical, &world),
+                &feature_context(zoom, &tile_feature, &canonical, &world),
                 SymbolLayoutProperties::default_text_size(),
             );
             let layout_icon_size = evaluate_size(
                 &self.icon_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
+                &feature_context(zoom + 1.0, &tile_feature, &canonical, &world),
                 SymbolLayoutProperties::default_icon_size(),
             );
             let shaping_text_size =
@@ -233,26 +244,28 @@ impl SymbolLayout {
             {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
                 let spacing = if i18n::allows_letter_spacing(text.logical_text()) {
-                    layout.text_letter_spacing.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
+                    layout.text_letter_spacing.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world))
+                        * ONE_EM
                 } else {
                     0.0
                 };
                 let max_width = if is_point_placement {
-                    layout.text_max_width.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
+                    layout.text_max_width.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world)) * ONE_EM
                 } else {
                     // A label along a line stays on one line.
                     f32::INFINITY
                 };
 
-                variable_anchors = self.text_variable_anchor_offset(feature);
-                let text_anchor = layout.text_anchor.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                variable_anchors = self.text_variable_anchor_offset(&tile_feature);
+                let text_anchor =
+                    layout.text_anchor.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world));
                 if variable_anchors.as_ref().is_none_or(VariableAnchorOffsetCollection::is_empty) {
                     // Layers with variable anchors use the
                     // `text-radial-offset` property and the [x, y] offset
                     // vector is calculated at placement time instead of
                     // layout time
                     let radial_offset =
-                        layout.text_radial_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                        layout.text_radial_offset.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world));
                     if radial_offset > 0.0 {
                         // The style spec says don't use `text-offset` and
                         // `text-radial-offset` together but doesn't actually
@@ -260,24 +273,23 @@ impl SymbolLayout {
                         // the radial offset.
                         text_offset = evaluate_radial_offset(text_anchor, radial_offset * ONE_EM);
                     } else {
-                        let offset = layout.text_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                        let offset =
+                            layout.text_offset.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world));
                         text_offset = [offset[0] * ONE_EM, offset[1] * ONE_EM];
                     }
                 }
                 let mut text_justify = if text_along_line {
                     TextJustifyType::Center
                 } else {
-                    layout.text_justify.evaluate(&feature_context(zoom, feature, &canonical, &world))
+                    layout.text_justify.evaluate(&feature_context(zoom, &tile_feature, &canonical, &world))
                 };
 
                 let allow_vertical_placement = self.allow_vertical_placement;
-                let apply_shaping = |formatted_text: &TaggedString,
-                                     writing_mode: TextWritingModeType,
-                                     anchor: SymbolAnchorType,
-                                     justify: TextJustifyType,
-                                     offset: &[f32; 2]|
-                 -> Shaping {
-                    let options = ShapingOptions {
+                let shaping_options = |writing_mode: TextWritingModeType,
+                                       anchor: SymbolAnchorType,
+                                       justify: TextJustifyType,
+                                       offset: &[f32; 2]| {
+                    ShapingOptions {
                         max_width,
                         line_height,
                         anchor,
@@ -288,7 +300,15 @@ impl SymbolLayout {
                         allow_vertical_placement,
                         text_size: shaping_text_size,
                         text_size_at_bucket_zoom: shaping_bucket_text_size,
-                    };
+                    }
+                };
+                let apply_shaping = |formatted_text: &TaggedString,
+                                     writing_mode: TextWritingModeType,
+                                     anchor: SymbolAnchorType,
+                                     justify: TextJustifyType,
+                                     offset: &[f32; 2]|
+                 -> Shaping {
+                    let options = shaping_options(writing_mode, anchor, justify, offset);
                     shape_text(formatted_text, &options, glyphs, icons)
                 };
 
@@ -297,38 +317,51 @@ impl SymbolLayout {
                 };
 
                 // If this layer uses text-variable-anchor, generate shapings
-                // for all justification possibilities.
+                // for all justification possibilities while running line
+                // breaking, BiDi, and glyph layout only once.
                 if !text_along_line
                     && let Some(variable_anchor_offsets) = variable_anchors.as_ref().filter(|v| !v.is_empty())
                 {
-                    let mut justifications: Vec<TextJustifyType> = Vec::new();
+                    let mut needed = [false; 3];
+                    let mut order: smallvec::SmallVec<[Justification; 3]> = smallvec::SmallVec::new();
+                    let mut push_justify = |justify: TextJustifyType| {
+                        if let Some(justification) = Justification::of(justify)
+                            && !needed[justification as usize]
+                        {
+                            needed[justification as usize] = true;
+                            order.push(justification);
+                        }
+                    };
                     if text_justify == TextJustifyType::Auto {
                         for anchor_offset in variable_anchor_offsets {
-                            justifications.push(anchor_justification(anchor_offset.anchor_type));
+                            push_justify(anchor_justification(anchor_offset.anchor_type));
                         }
                     } else {
-                        justifications.push(text_justify);
+                        push_justify(text_justify);
                     }
-                    for justification in justifications.into_iter().filter_map(Justification::of) {
-                        if !shaped_text_orientations.get(justification).is_empty() {
-                            continue;
-                        }
+                    if !order.is_empty() {
                         // If using text-variable-anchor for the layer, we use
                         // a center anchor for all shapings and apply the
                         // offsets for the anchor in the placement step.
-                        let shaping = apply_shaping(
-                            formatted_text,
+                        let options = shaping_options(
                             TextWritingModeType::Horizontal,
                             SymbolAnchorType::Center,
-                            justification.into(),
+                            TextJustifyType::Center,
                             &text_offset,
                         );
-                        if !shaping.is_empty() {
-                            let single = shaping.lines.len() == 1;
-                            *shaped_text_orientations.get_mut(justification) = shaping;
-                            if single {
-                                shaped_text_orientations.single_line = true;
-                                break;
+                        let positioned = shape_text_unjustified(formatted_text, &options, glyphs, icons);
+                        if !positioned.is_empty() {
+                            if positioned.line_count() == 1 {
+                                if let Some(&first) = order.first() {
+                                    *shaped_text_orientations.get_mut(first) = positioned.into_justified(first.into());
+                                    shaped_text_orientations.single_line = true;
+                                }
+                            } else if let Some((&last, rest)) = order.split_last() {
+                                for &justification in rest {
+                                    *shaped_text_orientations.get_mut(justification) =
+                                        positioned.justified(justification.into());
+                                }
+                                *shaped_text_orientations.get_mut(last) = positioned.into_justified(last.into());
                             }
                         }
                     }
@@ -388,7 +421,7 @@ impl SymbolLayout {
             if let Some(icon) = &feature.icon
                 && let Some(image) = icons.get(icon.id())
             {
-                let context = feature_context(zoom, feature, &canonical, &world);
+                let context = feature_context(zoom, &tile_feature, &canonical, &world);
                 icon_offset = layout.icon_offset.evaluate(&context);
                 shaped_icon = Some(PositionedIcon::new(image, icon_offset, layout.icon_anchor.evaluate(&context)));
                 if image.pixel_ratio != self.pixel_ratio || layout.icon_rotate.constant_or(&1.0) != 0.0 {
@@ -408,12 +441,13 @@ impl SymbolLayout {
                     text_size: shaping_text_size,
                     icon_size: layout_icon_size,
                 };
-                self.add_feature(feature_index, feature, shaped, icons);
+                self.add_feature(feature_index, feature, &tile_feature, shaped, icons);
             }
         }
         self.features = features;
 
         self.compare_text.clear();
+        Ok(())
     }
 }
 

@@ -57,7 +57,10 @@ pub use glyph_cache::GlyphCache;
 #[cfg(feature = "font-face-shaper")]
 pub use shaper::Shaper;
 pub use shaper::{GlyphAdjust, ShapeDirection, ShapedText};
-pub use shaping::{PositionedIcon, ShapingOptions, anchor_alignment, anchor_justification, shape_text};
+pub use shaping::{
+    PositionedIcon, PositionedText, ShapingOptions, anchor_alignment, anchor_justification, shape_text,
+    shape_text_unjustified,
+};
 pub use tagged_string::{Section, SectionOptions, TaggedString};
 
 #[cfg(test)]

@@ -125,6 +125,7 @@ impl Placer<'_> {
         if place_text && let Some(text) = &symbol.text {
             collision::insert_feature(
                 self.index,
+                symbol,
                 text.collision(text_vertical),
                 &self.run.text_boxes,
                 ctx.text_overlap_mode,
@@ -136,6 +137,7 @@ impl Placer<'_> {
         if place_icon && let Some(icon) = &symbol.icon {
             collision::insert_feature(
                 self.index,
+                symbol,
                 icon.collision(icon_vertical),
                 &self.run.icon_boxes,
                 ctx.icon_overlap_mode,

@@ -24,9 +24,9 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
-use mln_style::feature::{GeometryCollection, GeometryTileFeature as _};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature};
 use mln_style::geometry::FeatureType;
-use mln_style::hash::HashSet;
+use mln_style::hash::{HashMap, HashSet};
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::evaluated::Evaluated;
@@ -154,7 +154,7 @@ fn create_layout(
 /// `canonical` of the world square of `world`.
 fn feature_context<'a>(
     zoom: f64,
-    feature: &'a SymbolFeature,
+    feature: &'a dyn GeometryTileFeature,
     canonical: &'a CanonicalTileID,
     world: &'a WorldMapping,
 ) -> EvaluationContext<'a> {
@@ -180,7 +180,7 @@ pub(crate) struct SymbolLayout {
     symbol_instance_pools: SymbolInstancePools,
     pub(crate) sort_key_ranges: Vec<SortKeyRange>,
 
-    compare_text: VecMap<String, Vec<Anchor>>,
+    compare_text: HashMap<String, Vec<Anchor>>,
 
     /// The source layer's name, shared like `bucket_leader_id`.
     source_layer_name: Arc<str>,
@@ -248,7 +248,7 @@ impl SymbolLayout {
             symbols: Vec::new(),
             symbol_instance_pools: SymbolInstancePools::default(),
             sort_key_ranges: Vec::new(),
-            compare_text: VecMap::new(),
+            compare_text: HashMap::default(),
             source_layer_name: Arc::from(cx.source_layer_name()),
             camera_filter: None,
             overscaling,
@@ -339,228 +339,196 @@ impl SymbolLayout {
         let placement = *layout.symbol_placement.uniform();
         let uncut = geometry_layer.uncut();
         this.cut = uncut.map(|uncut| CutTransform { scale: uncut.scale(), origin: uncut.to_cut([0.0, 0.0]) });
-        // A feature that only joins the lines of those in the tile: its own
-        // lines don't reach it, so it takes none of its symbols.
-        let mut joining = Vec::new();
-        let nearby = uncut
-            .filter(|_| placement == SymbolPlacementType::Line)
-            .into_iter()
-            .flat_map(|uncut| joinable(uncut, geometry_layer.len(), |i| !geometry_layer.is_feature_edited(i)))
-            .filter(|feature| selection.evaluates(*feature))
-            .map(|feature| {
-                let mut ft = SymbolFeature::new(feature, GeometryCollection::default());
-                ft.set_geometry(feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned));
-                ft.in_ancestor_units = true;
-                (ft, true)
-            });
-        let in_tile = selection.candidates(geometry_layer.len()).filter_map(|i| {
-            let feature = match geometry_layer.feature(i) {
-                Ok(feature) => feature,
-                Err(error) => return Some(Err(error)),
-            };
-            if !selection.selects(&feature) {
+        // Vertical layout reads the runs of a label that stands upright in
+        // places, such as digits among CJK, a character at a time: where the
+        // layer can lay text out vertically, the device's fonts shape only
+        // such a label's complex scripts.
+        let may_be_vertical = this.allow_vertical_placement
+            || (*layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport
+                && placement != SymbolPlacementType::Point);
+        let allow_vertical_placement = this.allow_vertical_placement;
+        let can_verticalize_layout = *layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport
+            && placement != SymbolPlacementType::Point;
+
+        let evaluate_text = |feature: &dyn GeometryTileFeature,
+                             cx: &mut LayoutCx<'_, Symbol>,
+                             glyph_type_tables: &mut GlyphTypeTables,
+                             has_font_text: &mut bool|
+         -> Option<(TaggedString, Option<Box<VerticalText>>)> {
+            let formatted = layout.text_field.evaluate(
+                &EvaluationContext::with_zoom_feature(zoom, Some(feature))
+                    .with_available_images(Some(available_images))
+                    .with_unavailable_images(Some(unavailable_images))
+                    .with_canonical_tile_id(Some(&canonical_id))
+                    .with_world(Some(world))
+                    .with_font_faces(font_faces.map(|faces| &**faces)),
+            );
+            if formatted.is_empty() {
                 return None;
             }
-            let mut ft = match feature.geometry() {
-                Ok(geometry) => SymbolFeature::new(&feature, geometry.into_owned()),
-                Err(error) => return Some(Err(error)),
+            let text_transform = layout.text_transform.evaluate(&feature_context(zoom, feature, &canonical_id, world));
+            let base_font_stack: Cow<'_, [String]> = if layout.text_font.is_constant() {
+                Cow::Borrowed(layout.text_font.uniform())
+            } else {
+                Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, feature, &canonical_id, world)))
             };
-            ft.index = i;
-            // A cut tile lays labels out along its unedited lines, and in its
-            // unedited polygons, whole: in the ancestor's units. Features
-            // edited by a transform stay in the cut tile's units.
-            if !geometry_layer.is_feature_edited(i)
-                && let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))
-                && (placement != SymbolPlacementType::Point || ft.feature_type() == FeatureType::Polygon)
-            {
-                ft.set_geometry(whole.clone());
-                ft.in_ancestor_units = true;
-            }
-            Some(Ok((ft, false)))
-        });
-        for item in in_tile.chain(nearby.map(Ok)) {
-            let (mut ft, joins) = item?;
 
-            if has_text {
-                let formatted = layout.text_field.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
-                        .with_available_images(Some(available_images))
-                        .with_unavailable_images(Some(unavailable_images))
-                        .with_canonical_tile_id(Some(&canonical_id))
-                        .with_world(Some(world))
-                        .with_font_faces(font_faces.map(|faces| &**faces)),
-                );
-                let text_transform = layout.text_transform.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
-                let base_font_stack: Cow<'_, [String]> = if layout.text_font.is_constant() {
-                    Cow::Borrowed(layout.text_font.uniform())
-                } else {
-                    Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world)))
+            let mut formatted_text = TaggedString::default();
+            let upright = may_be_vertical
+                && formatted
+                    .sections
+                    .iter()
+                    .any(|section| section.text.chars().any(i18n::has_upright_vertical_orientation));
+
+            for section in &formatted.sections {
+                if let Some(image) = &section.image {
+                    // An empty image name means no image, so it is not an image
+                    // dependency.
+                    if !image.is_empty() {
+                        cx.need_image(image.id(), ImageType::Icon);
+                    }
+                    formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
+                    continue;
+                }
+                let text = match text_transform {
+                    TextTransformType::Uppercase => Cow::Owned(section.text.to_uppercase()),
+                    TextTransformType::Lowercase => Cow::Owned(section.text.to_lowercase()),
+                    TextTransformType::None => Cow::Borrowed(section.text.as_str()),
                 };
 
-                let mut formatted_text = TaggedString::default();
-                // Vertical layout reads the runs of a label that stands
-                // upright in places, such as digits among CJK, a character
-                // at a time: where the layer can lay text out vertically,
-                // the device's fonts shape only such a label's complex
-                // scripts.
-                let may_be_vertical = this.allow_vertical_placement
-                    || (*layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport
-                        && *layout.symbol_placement.uniform() != SymbolPlacementType::Point);
-                let upright = may_be_vertical
-                    && formatted
-                        .sections
-                        .iter()
-                        .any(|section| section.text.chars().any(i18n::has_upright_vertical_orientation));
+                // Only the sections that draw from glyph PBFs take their
+                // Arabic presentation forms. A font file needs the
+                // letters themselves, to apply its own joining rules.
+                let chars: Vec<char> = text.chars().collect();
+                let section_scale = section.font_scale.unwrap_or(1.0);
+                let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
+                let glyph_types = glyph_type_tables.get(section_font_stack);
+                let char_types = glyph_types.assign(&chars, upright);
+                let mut sub_string: Vec<char> = Vec::new();
+                let mut sub_string_type = char_types.first().copied().unwrap_or(GlyphFont::FontPBF);
 
-                for section in &formatted.sections {
-                    if let Some(image) = &section.image {
-                        // An empty image name means no image, so it is not an image
-                        // dependency.
-                        if !image.is_empty() {
-                            cx.need_image(image.id(), ImageType::Icon);
-                        }
-                        formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
-                        continue;
+                let mut add_sub_string = |sub_string: &mut Vec<char>,
+                                          sub_string_type: GlyphFont,
+                                          key_section: bool,
+                                          formatted_text: &mut TaggedString| {
+                    if sub_string.is_empty() {
+                        return;
                     }
-                    let text = match text_transform {
-                        TextTransformType::Uppercase => Cow::Owned(section.text.to_uppercase()),
-                        TextTransformType::Lowercase => Cow::Owned(section.text.to_lowercase()),
-                        TextTransformType::None => Cow::Borrowed(section.text.as_str()),
-                    };
+                    if sub_string_type == GlyphFont::FontPBF
+                        && let Cow::Owned(shaped) = shape_arabic(sub_string)
+                    {
+                        *sub_string = shaped;
+                    }
+                    let mut options = SectionOptions::new(
+                        section_scale as f32,
+                        section_font_stack.to_vec(),
+                        sub_string_type,
+                        section.text_color,
+                    );
+                    options.key_section = key_section;
+                    options.vertical_align = section.vertical_align.unwrap_or_default();
+                    formatted_text.add_text_section(sub_string, options);
+                    if sub_string_type != GlyphFont::FontPBF {
+                        cx.glyphs()
+                            .shapes
+                            .entry(section_font_stack.to_vec())
+                            .or_default()
+                            .entry((sub_string_type, TextOrientation::Horizontal))
+                            .or_default()
+                            .insert(sub_string.clone());
+                    }
+                };
 
-                    // Only the sections that draw from glyph PBFs take their
-                    // Arabic presentation forms. A font file needs the
-                    // letters themselves, to apply its own joining rules.
-                    let chars: Vec<char> = text.chars().collect();
-                    let section_scale = section.font_scale.unwrap_or(1.0);
-                    let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
-                    let glyph_types = glyph_type_tables.get(section_font_stack);
-                    let char_types = glyph_types.assign(&chars, upright);
-                    let mut sub_string: Vec<char> = Vec::new();
-                    let mut sub_string_type = char_types.first().copied().unwrap_or(GlyphFont::FontPBF);
-
-                    let mut add_sub_string =
-                        |sub_string: &mut Vec<char>,
-                         sub_string_type: GlyphFont,
-                         key_section: bool,
-                         formatted_text: &mut TaggedString| {
-                            if sub_string.is_empty() {
-                                return;
-                            }
-                            if sub_string_type == GlyphFont::FontPBF
-                                && let Cow::Owned(shaped) = shape_arabic(sub_string)
-                            {
-                                *sub_string = shaped;
-                            }
-                            let mut options = SectionOptions::new(
-                                section_scale as f32,
-                                section_font_stack.to_vec(),
-                                sub_string_type,
-                                section.text_color,
-                            );
-                            options.key_section = key_section;
-                            options.vertical_align = section.vertical_align.unwrap_or_default();
-                            formatted_text.add_text_section(sub_string, options);
-                            if sub_string_type != GlyphFont::FontPBF {
-                                cx.glyphs()
-                                    .shapes
-                                    .entry(section_font_stack.to_vec())
-                                    .or_default()
-                                    .entry((sub_string_type, TextOrientation::Horizontal))
-                                    .or_default()
-                                    .insert(sub_string.clone());
-                            }
-                        };
-
-                    for (ch, ch_type) in chars.into_iter().zip(char_types) {
-                        if ch_type != sub_string_type {
-                            add_sub_string(&mut sub_string, sub_string_type, false, &mut formatted_text);
-                            sub_string.clear();
-                            sub_string_type = ch_type;
-                        }
-
-                        sub_string.push(ch);
+                for (ch, ch_type) in chars.into_iter().zip(char_types) {
+                    if ch_type != sub_string_type {
+                        add_sub_string(&mut sub_string, sub_string_type, false, &mut formatted_text);
+                        sub_string.clear();
+                        sub_string_type = ch_type;
                     }
 
-                    add_sub_string(&mut sub_string, sub_string_type, true, &mut formatted_text);
+                    sub_string.push(ch);
                 }
 
-                // A label that font faces shape and that may be laid out
-                // vertically also shapes its font sections' runs for that
-                // layout: the runs that stand upright top to bottom.
-                if may_be_vertical
-                    && formatted_text.has_font_sections()
-                    && formatted_text.allows_vertical_writing_mode()
-                {
-                    let upright = upright_characters(formatted_text.text(), this.allow_vertical_placement, |i| {
-                        !matches!(
-                            formatted_text.sections()[usize::from(formatted_text.section_index(i))],
-                            Section::Image { .. }
-                        )
-                    });
-                    for (range, section_index, orientation) in shaping::vertical_runs(&formatted_text, &upright) {
-                        if let Some(section) = formatted_text.sections()[usize::from(section_index)].options()
-                            && section.font != GlyphFont::FontPBF
-                        {
-                            cx.glyphs()
-                                .shapes
-                                .entry(section.font_stack.clone())
-                                .or_default()
-                                .entry((section.font, orientation))
-                                .or_default()
-                                .insert(formatted_text.text()[range].to_vec());
-                        }
-                    }
-                    ft.vertical_text = Some(Box::new(VerticalText::Upright(upright)));
-                }
-
-                let can_verticalize_text = *layout.text_rotation_alignment.uniform()
-                    != TextRotationAlignmentType::Viewport
-                    && *layout.symbol_placement.uniform() != SymbolPlacementType::Point
-                    && formatted_text.allows_vertical_writing_mode();
-                let allows_vertical = formatted_text.allows_vertical_writing_mode();
-
-                // Collect the glyphs of each run of characters in one
-                // section, looking up the run's font stack once.
-                let styled = formatted_text.styled_text();
-                let mut start = 0;
-                for run in styled.styles.chunk_by(|a, b| a == b) {
-                    let chars = &styled.text[start..start + run.len()];
-                    start += run.len();
-                    let Some(section) = formatted_text.sections()[usize::from(run[0])].options() else {
-                        continue;
-                    };
-                    let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
-                    if section.font == GlyphFont::FontPBF {
-                        // Glyph PBFs have no glyphs beyond the BMP.
-                        for &c in chars {
-                            dependencies.extend(GlyphID::from_char(c));
-                            if can_verticalize_text || (this.allow_vertical_placement && allows_vertical) {
-                                dependencies.extend(i18n::verticalize_punctuation(c).and_then(GlyphID::from_char));
-                            }
-                        }
-                    } else {
-                        // A face's glyph 0 stands for its font file; the
-                        // device's fonts have none to load.
-                        if section.font != GlyphFont::SYSTEM {
-                            dependencies.insert(GlyphID::with_type(0, section.font));
-                        }
-                        this.has_font_text = true;
-                    }
-                }
-                ft.formatted_text = Some(formatted_text);
+                add_sub_string(&mut sub_string, sub_string_type, true, &mut formatted_text);
             }
 
-            if joins {
-                if ft.formatted_text.is_some() {
-                    joining.push(ft);
+            // A label that font faces shape and that may be laid out
+            // vertically also shapes its font sections' runs for that
+            // layout: the runs that stand upright top to bottom.
+            let mut vertical_text = None;
+            if may_be_vertical && formatted_text.has_font_sections() && formatted_text.allows_vertical_writing_mode() {
+                let upright = upright_characters(formatted_text.text(), allow_vertical_placement, |i| {
+                    !matches!(
+                        formatted_text.sections()[usize::from(formatted_text.section_index(i))],
+                        Section::Image { .. }
+                    )
+                });
+                for (range, section_index, orientation) in shaping::vertical_runs(&formatted_text, &upright) {
+                    if let Some(section) = formatted_text.sections()[usize::from(section_index)].options()
+                        && section.font != GlyphFont::FontPBF
+                    {
+                        cx.glyphs()
+                            .shapes
+                            .entry(section.font_stack.clone())
+                            .or_default()
+                            .entry((section.font, orientation))
+                            .or_default()
+                            .insert(formatted_text.text()[range].to_vec());
+                    }
                 }
+                vertical_text = Some(Box::new(VerticalText::Upright(upright)));
+            }
+
+            let allows_vertical = formatted_text.allows_vertical_writing_mode();
+            let can_verticalize_text = can_verticalize_layout && allows_vertical;
+
+            // Collect the glyphs of each run of characters in one
+            // section, looking up the run's font stack once.
+            let styled = formatted_text.styled_text();
+            let mut start = 0;
+            for run in styled.styles.chunk_by(|a, b| a == b) {
+                let chars = &styled.text[start..start + run.len()];
+                start += run.len();
+                let Some(section) = formatted_text.sections()[usize::from(run[0])].options() else {
+                    continue;
+                };
+                let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
+                if section.font == GlyphFont::FontPBF {
+                    // Glyph PBFs have no glyphs beyond the BMP.
+                    for &c in chars {
+                        dependencies.extend(GlyphID::from_char(c));
+                        if can_verticalize_text || (allow_vertical_placement && allows_vertical) {
+                            dependencies.extend(i18n::verticalize_punctuation(c).and_then(GlyphID::from_char));
+                        }
+                    }
+                } else {
+                    // A face's glyph 0 stands for its font file; the
+                    // device's fonts have none to load.
+                    if section.font != GlyphFont::SYSTEM {
+                        dependencies.insert(GlyphID::with_type(0, section.font));
+                    }
+                    *has_font_text = true;
+                }
+            }
+            Some((formatted_text, vertical_text))
+        };
+
+        for i in selection.candidates(geometry_layer.len()) {
+            let feature = geometry_layer.feature(i)?;
+            if !selection.selects(&feature) {
                 continue;
             }
-
-            if has_icon {
+            let (formatted_text, vertical_text) = if has_text {
+                match evaluate_text(&feature, cx, &mut glyph_type_tables, &mut this.has_font_text) {
+                    Some((text, vertical)) => (Some(text), vertical),
+                    None => (None, None),
+                }
+            } else {
+                (None, None)
+            };
+            let icon = if has_icon {
                 let icon = layout.icon_image.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
+                    &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
                         .with_available_images(Some(available_images))
                         .with_unavailable_images(Some(unavailable_images))
                         .with_canonical_tile_id(Some(&canonical_id))
@@ -568,17 +536,63 @@ impl SymbolLayout {
                 );
                 // An empty icon name means no icon, so it is not an image
                 // dependency.
-                if !icon.is_empty() {
+                if icon.is_empty() {
+                    None
+                } else {
                     cx.need_image(icon.id(), ImageType::Icon);
-                    ft.icon = Some(icon);
+                    Some(icon)
                 }
+            } else {
+                None
+            };
+            if formatted_text.is_none() && icon.is_none() {
+                continue;
             }
+            // A cut tile lays labels out along its unedited lines, and in its
+            // unedited polygons, whole: in the ancestor's units. Features
+            // edited by a transform stay in the cut tile's units.
+            let feature_type = feature.feature_type();
+            let (geometry, in_ancestor_units) = if !geometry_layer.is_feature_edited(i)
+                && let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))
+                && (placement != SymbolPlacementType::Point || feature_type == FeatureType::Polygon)
+            {
+                (whole.clone(), true)
+            } else {
+                (feature.geometry()?.into_owned(), false)
+            };
+            let mut ft = SymbolFeature::new(feature_type, geometry);
+            ft.index = i;
+            ft.in_ancestor_units = in_ancestor_units;
+            ft.formatted_text = formatted_text;
+            ft.vertical_text = vertical_text;
+            ft.icon = icon;
+            if this.sort_features_by_key {
+                ft.sort_key = layout.symbol_sort_key.evaluate(&feature_context(zoom, &feature, &canonical_id, world));
+            }
+            this.features.push(ft);
+        }
 
-            if ft.formatted_text.is_some() || ft.icon.is_some() {
-                if this.sort_features_by_key {
-                    ft.sort_key = layout.symbol_sort_key.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
+        // Features beyond a cut tile that only join the lines of those in it:
+        // their own lines don't reach the tile, so they take none of its
+        // symbols.
+        let mut joining = Vec::new();
+        if placement == SymbolPlacementType::Line
+            && has_text
+            && let Some(uncut) = uncut
+        {
+            for feature in joinable(uncut, geometry_layer.len(), |i| !geometry_layer.is_feature_edited(i))
+                .filter(|feature| selection.evaluates(*feature))
+            {
+                if let Some((formatted_text, vertical_text)) =
+                    evaluate_text(feature, cx, &mut glyph_type_tables, &mut this.has_font_text)
+                {
+                    let geometry = feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned);
+                    let mut ft = SymbolFeature::new(feature.feature_type(), geometry);
+                    ft.in_ancestor_units = true;
+                    ft.formatted_text = Some(formatted_text);
+                    ft.vertical_text = vertical_text;
+                    joining.push(ft);
                 }
-                this.features.push(ft);
             }
         }
         drop(geometry_layer);
@@ -610,16 +624,20 @@ impl Layout<Symbol> for SymbolLayout {
     /// With `resolved`, applies the shaping of the text that font faces
     /// draw and prepares the symbols, and has no bucket without symbols.
     fn build(mut self, cx: &mut BuildCx<'_, Symbol>) -> Result<Option<SymbolBucket>, Error> {
+        if self.features.is_empty() {
+            return Ok(None);
+        }
+        let source_layer = cx.source_layer()?;
         if let Some(resolved) = cx.resolved() {
             if self.has_font_text {
                 self.finalize_symbols(resolved.shaping());
             }
-            self.prepare_symbols(resolved.glyphs(), resolved.icons());
+            self.prepare_symbols(&source_layer, resolved.glyphs(), resolved.icons())?;
             if self.symbols.is_empty() {
                 return Ok(None);
             }
         }
-        let bucket = self.build_bucket(cx.first_load(), cx.canonical(), cx.world());
+        let bucket = self.build_bucket(&source_layer, cx.first_load(), cx.canonical(), cx.world())?;
         Ok(bucket.has_data().then_some(bucket))
     }
 }
@@ -629,7 +647,7 @@ mod tests {
     use geo_types::{Geometry, LineString};
     use mln_engine::tile::TileData;
     use mln_engine::tile::cut::{Ancestor, Cut, CutData};
-    use mln_style::feature::{Feature, GeometryTileFeature, Identifier, PropertyMap};
+    use mln_style::feature::{Feature, Identifier, PropertyMap};
 
     use super::*;
 

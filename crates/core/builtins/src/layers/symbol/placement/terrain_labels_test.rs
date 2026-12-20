@@ -1,13 +1,10 @@
 //! Labels along lines over terrain: their glyphs draw where placement
 //! stands their collision circles.
 
-use std::sync::Arc;
-
 use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::camera::{TileProjector, TransformState};
 use mln_engine::placement::{CollisionGroup, CollisionIndex, Overlap, Shape};
-use mln_engine::query::IndexedSubfeature;
 use mln_engine::tile::OverscaledTileID;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
@@ -195,20 +192,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch: Alignme
         collision_group: CollisionGroup::ALL,
         every_circle: false,
     };
-    let feature = CollisionFeature {
-        boxes: PoolRange::default(),
-        indexed_feature: IndexedSubfeature {
-            index: 0,
-            source_layer_name: Arc::from(""),
-            bucket_leader_id: Arc::from(""),
-            sort_index: 0,
-            bucket_instance_id: 0,
-            collision_group_id: 0,
-            overlap_mode: Overlap::Always,
-            stands_at: None,
-        },
-        line_collision: LineCollision::Prebuilt,
-    };
+    let feature = CollisionFeature { boxes: PoolRange::default(), line_collision: LineCollision::Prebuilt };
     let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
     let mut shapes = Vec::new();
     collision::place_feature(&index, &part, &feature, &circles, &run, None, &mut shapes, &mut scratch);

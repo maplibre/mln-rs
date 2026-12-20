@@ -1,5 +1,4 @@
 use glam::Vec2;
-use mln_engine::query::IndexedSubfeature;
 use mln_engine::text::PositionedIcon;
 use mln_engine::text::glyph::Shaping;
 use mln_style::feature::GeometryCoordinate;
@@ -46,11 +45,10 @@ pub(crate) enum LineCollision {
     AlongPath { radius: f32 },
 }
 
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, mln_wire::Wire)]
 pub(crate) struct CollisionFeature {
     /// The feature's boxes, in its bucket's `SymbolInstancePools`.
     pub(crate) boxes: PoolRange,
-    pub(crate) indexed_feature: IndexedSubfeature,
     pub(crate) line_collision: LineCollision,
 }
 
@@ -94,13 +92,12 @@ impl CollisionFeature {
         shaped_text: &Shaping,
         along_line: Option<AlongLine<'_>>,
         layout: &BoxLayout,
-        indexed_feature: &IndexedSubfeature,
         pool: &mut Vec<CollisionBox>,
     ) -> Self {
         let bounds = shaped_text.bounds;
         let label = LabelBox::new(bounds.left, bounds.top, bounds.right, bounds.bottom)
             .map(|label| label.scaled(layout.scale).padded(&layout.padding));
-        Self::new(anchor, label, along_line, layout, indexed_feature, pool)
+        Self::new(anchor, label, along_line, layout, pool)
     }
 
     /// The collision feature of a shaped icon: a box around `anchor`, also
@@ -112,7 +109,6 @@ impl CollisionFeature {
         anchor: &Anchor,
         shaped_icon: Option<&PositionedIcon>,
         layout: &BoxLayout,
-        indexed_feature: &IndexedSubfeature,
         pool: &mut Vec<CollisionBox>,
     ) -> Self {
         let label = shaped_icon.and_then(|shaped_icon| {
@@ -128,7 +124,7 @@ impl CollisionFeature {
                 ))
             })
         });
-        Self::new(anchor, label, None, layout, indexed_feature, pool)
+        Self::new(anchor, label, None, layout, pool)
     }
 
     fn new(
@@ -136,7 +132,6 @@ impl CollisionFeature {
         label: Option<LabelBox>,
         along_line: Option<AlongLine<'_>>,
         layout: &BoxLayout,
-        indexed_feature: &IndexedSubfeature,
         pool: &mut Vec<CollisionBox>,
     ) -> Self {
         let (boxes, line_collision) = match (label, along_line) {
@@ -170,7 +165,7 @@ impl CollisionFeature {
                 )
             }
         };
-        CollisionFeature { boxes, indexed_feature: indexed_feature.clone(), line_collision }
+        CollisionFeature { boxes, line_collision }
     }
 }
 
@@ -324,23 +319,10 @@ mod tests {
 
     #[test]
     fn off_centre_or_offset_line_labels_use_along_path_collision() {
-        use std::sync::Arc;
-
-        use mln_engine::placement::Overlap;
         use mln_engine::text::glyph::Bounds;
 
         let line = [Point::new(0, 0), Point::new(100, 0)];
         let layout = BoxLayout { scale: 1.0, padding: Padding::uniform(2.0), rotate: 0.0 };
-        let indexed = IndexedSubfeature {
-            index: 0,
-            source_layer_name: Arc::from(""),
-            bucket_leader_id: Arc::from(""),
-            sort_index: 0,
-            bucket_instance_id: 0,
-            collision_group_id: 0,
-            overlap_mode: Overlap::Never,
-            stands_at: None,
-        };
         let shaping = |left: f32, right: f32| Shaping {
             bounds: Bounds { left, top: -12.0, right, bottom: 12.0 },
             ..Shaping::default()
@@ -366,7 +348,6 @@ mod tests {
                 &shaping(left, right),
                 Some(AlongLine { line: &line, overscaling: 1.0, offset }),
                 &layout,
-                &indexed,
                 &mut pool,
             );
             if expect_along_path {

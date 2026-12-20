@@ -608,16 +608,70 @@ impl LineShaper<'_> {
     }
 }
 
-/// Places the glyphs of `lines` and aligns them on the anchor.
-fn shape_lines(
+/// A label whose lines have been broken, reordered, and positioned vertically,
+/// ready to be justified horizontally for one or more [`TextJustifyType`]s
+/// without repeating line breaking, BiDi, or glyph lookup.
+#[derive(Clone, Debug)]
+pub struct PositionedText {
+    lines: Vec<PositionedLine>,
+    bounds: Bounds,
+    max_line_length: f32,
+    alignment_x: f32,
+    verticalizable: bool,
+    icons_in_text: bool,
+}
+
+impl PositionedText {
+    /// Whether the label produced no glyphs.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.lines.iter().all(|line| line.glyphs.is_empty())
+    }
+
+    /// Number of broken lines.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Applies `justify` horizontally to a clone of these lines.
+    #[must_use]
+    pub fn justified(&self, justify: TextJustifyType) -> Shaping {
+        self.clone().into_justified(justify)
+    }
+
+    /// Consumes these lines and applies `justify` horizontally in place.
+    #[must_use]
+    pub fn into_justified(mut self, justify: TextJustifyType) -> Shaping {
+        let justify = justify_factor(justify);
+        let shift_x = (justify - self.alignment_x) * self.max_line_length;
+        for line in &mut self.lines {
+            if !line.glyphs.is_empty() {
+                justify_line(&mut line.glyphs, justify);
+                for glyph in &mut line.glyphs {
+                    glyph.x += shift_x;
+                }
+            }
+        }
+        Shaping {
+            lines: self.lines,
+            bounds: self.bounds,
+            verticalizable: self.verticalizable,
+            icons_in_text: self.icons_in_text,
+        }
+    }
+}
+
+/// Places the glyphs of `lines` and aligns them vertically on the anchor,
+/// leaving horizontal justification to [`PositionedText::into_justified`].
+fn position_lines(
     lines: &[StyledText],
     sections: &[Section],
     options: &ShapingOptions,
     glyphs: &GlyphPositions,
     images: &ImagePositions,
-) -> Shaping {
+) -> PositionedText {
     let shaper = LineShaper { options, glyphs, images };
-    let justify = justify_factor(options.justify);
     let mut positioned_lines = Vec::with_capacity(lines.len());
     let mut y = Shaping::Y_OFFSET;
     let mut max_line_length = 0.0_f32;
@@ -633,11 +687,10 @@ fn shape_lines(
         }
 
         let max_scale = line.max_scale();
-        let ShapedLine { glyphs: mut line_glyphs, end_x, image_overflow } = shaper.shape_line(line, y, max_scale);
+        let ShapedLine { glyphs: line_glyphs, end_x, image_overflow } = shaper.shape_line(line, y, max_scale);
         if !line_glyphs.is_empty() {
             // Not counting the spacing after the last glyph.
             max_line_length = max_line_length.max(end_x - options.spacing);
-            justify_line(&mut line_glyphs, justify);
         }
 
         let line_height = options.line_height * max_scale + image_overflow;
@@ -654,12 +707,10 @@ fn shape_lines(
     } else {
         -height * alignment.y - Shaping::Y_OFFSET
     };
-    let shift = Vec2::new((justify - alignment.x) * max_line_length, shift_y);
     let mut verticalizable = false;
     let mut icons_in_text = false;
     for glyph in positioned_lines.iter_mut().flat_map(|line| &mut line.glyphs) {
-        glyph.x += shift.x;
-        glyph.y += shift.y;
+        glyph.y += shift_y;
         verticalizable |= glyph.vertical;
         icons_in_text |= matches!(glyph.content, PositionedContent::Image(_));
     }
@@ -667,9 +718,11 @@ fn shape_lines(
     let [x, y] = options.offset;
     let left = x - alignment.x * max_line_length;
     let top = y - alignment.y * height;
-    Shaping {
+    PositionedText {
         lines: positioned_lines,
         bounds: Bounds { left, top, right: left + max_line_length, bottom: top + height },
+        max_line_length,
+        alignment_x: alignment.x,
         verticalizable,
         icons_in_text,
     }
@@ -722,6 +775,21 @@ fn break_lines(
     }
 }
 
+/// Shapes `text` with `options`, stopping before horizontal justification so
+/// callers that need several justifications (such as variable-anchor labels
+/// with `text-justify: auto`) can reuse line breaking, BiDi, and glyph layout.
+#[must_use]
+pub fn shape_text_unjustified(
+    text: &TaggedString,
+    options: &ShapingOptions,
+    glyphs: &GlyphPositions,
+    images: &ImagePositions,
+) -> PositionedText {
+    debug_assert!(options.text_size != 0.0);
+    let lines = break_lines(text, options, glyphs, images);
+    position_lines(&lines, text.sections(), options, glyphs, images)
+}
+
 /// Shapes `text` with `options`, from the glyphs and images it draws.
 #[must_use]
 pub fn shape_text(
@@ -730,9 +798,7 @@ pub fn shape_text(
     glyphs: &GlyphPositions,
     images: &ImagePositions,
 ) -> Shaping {
-    debug_assert!(options.text_size != 0.0);
-    let lines = break_lines(text, options, glyphs, images);
-    shape_lines(&lines, text.sections(), options, glyphs, images)
+    shape_text_unjustified(text, options, glyphs, images).into_justified(options.justify)
 }
 
 #[cfg(test)]
@@ -785,5 +851,63 @@ mod tests {
             assert_eq!(anchor_alignment(anchor).x, justify_factor(anchor_justification(anchor)));
         }
         assert_eq!(anchor_alignment(A::BottomLeft), Vec2::new(0.0, 1.0));
+    }
+
+    #[test]
+    fn unjustified_shaping_matches_shape_text_across_justifications() {
+        use std::collections::BTreeMap;
+
+        use crate::text::atlas::RectU16;
+        use crate::text::glyph::GlyphPosition;
+        use crate::text::tagged_string::SectionOptions;
+
+        let font_stack = vec!["Test".to_owned()];
+        let section = SectionOptions::new(1.0, font_stack, GlyphFont::FontPBF, None);
+        let mut glyph_map = BTreeMap::new();
+        for c in "hello world multi line".chars() {
+            if let Some(id) = GlyphID::from_char(c) {
+                glyph_map.insert(
+                    id,
+                    Some(GlyphPosition {
+                        rect: RectU16 { x: 0, y: 0, w: 12, h: 24 },
+                        metrics: GlyphMetrics {
+                            width: 12,
+                            height: 24,
+                            left: 0.0,
+                            top: 0.0,
+                            advance: if c == ' ' { 6 } else { 12 },
+                            is_double_resolution: false,
+                        },
+                    }),
+                );
+            }
+        }
+        let mut glyphs = GlyphPositions::default();
+        glyphs.insert(section.font_stack_hash, glyph_map);
+        let images = ImagePositions::default();
+        let text = TaggedString::new(u("hello world multi line"), section);
+        let base_options = ShapingOptions {
+            max_width: 80.0,
+            line_height: 24.0,
+            anchor: SymbolAnchorType::Center,
+            justify: TextJustifyType::Center,
+            spacing: 0.0,
+            offset: [1.0, 2.0],
+            writing_mode: TextWritingModeType::Horizontal,
+            allow_vertical_placement: false,
+            text_size: 16.0,
+            text_size_at_bucket_zoom: 16.0,
+        };
+        let positioned = shape_text_unjustified(&text, &base_options, &glyphs, &images);
+        assert!(positioned.line_count() > 1, "expected multi-line text");
+
+        for justify in [TextJustifyType::Left, TextJustifyType::Center, TextJustifyType::Right] {
+            let expected = shape_text(&text, &ShapingOptions { justify, ..base_options }, &glyphs, &images);
+            assert_eq!(positioned.justified(justify), expected);
+        }
+        assert_eq!(
+            positioned.into_justified(TextJustifyType::Right),
+            shape_text(&text, &ShapingOptions { justify: TextJustifyType::Right, ..base_options }, &glyphs, &images),
+        );
     }
 }

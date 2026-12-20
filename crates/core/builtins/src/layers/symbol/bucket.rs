@@ -470,6 +470,7 @@ pub(crate) struct SymbolBucketStyle<'a> {
     pub(crate) canonical: CanonicalTileID,
     pub(crate) tile_pixel_ratio: f32,
     pub(crate) leader_id: Arc<str>,
+    pub(crate) source_layer_name: Arc<str>,
     pub(crate) camera_filter: Option<Box<CameraFilter>>,
 }
 
@@ -525,6 +526,7 @@ impl mln_wire::Wire for JustReloaded {
 pub(crate) struct SymbolBucket {
     pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
     pub(crate) bucket_leader_id: Arc<str>,
+    pub(crate) source_layer_name: Arc<str>,
 
     // Flags
     pub(crate) icons_need_linear: bool,
@@ -581,6 +583,7 @@ impl SymbolBucket {
             canonical,
             tile_pixel_ratio,
             leader_id,
+            source_layer_name,
             camera_filter,
         } = style;
         let icon_size_data_driven_or_zoom =
@@ -597,6 +600,7 @@ impl SymbolBucket {
         SymbolBucket {
             layout,
             bucket_leader_id: leader_id,
+            source_layer_name,
             icons_need_linear: flags.icons_need_linear || icon_size_data_driven_or_zoom,
             sort_features_by_y: flags.sort_features_by_y,
             icons_in_text: flags.icons_in_text,

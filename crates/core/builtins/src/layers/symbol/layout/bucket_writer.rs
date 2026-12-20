@@ -4,13 +4,16 @@ use glam::Vec2;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::tagged_string::Section;
+use mln_engine::tile::TileLayer;
 use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
+use mln_style::error::Error;
 use mln_style::expression::Value;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
-use mln_style::feature::GeometryCoordinate;
+use mln_style::feature::{GeometryCoordinate, GeometryTileFeature};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::{SymbolPlacementType, TextRotationAlignmentType};
 
 use super::SymbolLayout;
 use crate::layers::segments::Indexed;
@@ -21,7 +24,7 @@ use crate::layers::symbol::bucket::{
     SymbolSizeBinder, max_height_offset,
 };
 use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
-use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstance, WritingMode};
+use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstance, SymbolQuadSet, WritingMode};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
@@ -56,17 +59,41 @@ fn tile_distances(line: &[GeometryCoordinate], anchor: &Anchor) -> Vec<f32> {
     distances
 }
 
+/// Appends `quads.line` to `buffer.pools.lines` once per shared `Arc<SymbolQuadSet>`
+/// run, reusing the cached `PoolRange` across all anchors sharing the same line.
+fn line_range(
+    buffer: &mut Buffer,
+    cache: &mut Option<(Arc<SymbolQuadSet>, PoolRange)>,
+    quads: &Arc<SymbolQuadSet>,
+) -> PoolRange {
+    if let Some((cached, range)) = cache
+        && Arc::ptr_eq(cached, quads)
+    {
+        return *range;
+    }
+    let range = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
+    *cache = Some((Arc::clone(quads), range));
+    range
+}
+
 /// Adds laid-out symbols' quads to a bucket's buffers, as runs.
 struct BucketWriter<'a> {
     text: &'a mut Buffer,
     icon: &'a mut Buffer,
     sdf_icon: &'a mut Buffer,
+    text_last_line: Option<(Arc<SymbolQuadSet>, PoolRange)>,
+    icon_last_line: Option<(Arc<SymbolQuadSet>, PoolRange)>,
+    sdf_icon_last_line: Option<(Arc<SymbolQuadSet>, PoolRange)>,
     paint_properties: &'a mut VecMap<String, PaintProperties>,
     text_size: &'a SymbolSizeBinder,
     icon_size: &'a SymbolSizeBinder,
     /// The text's paint varies by section, so binders take each section's.
     section_overrides: bool,
     allow_vertical_placement: bool,
+    /// Whether `symbol-placement` is along lines (`line` or `line-center`).
+    along_line: bool,
+    /// Whether text runs follow lines (`along_line` and not viewport-aligned).
+    text_along_line: bool,
     canonical: &'a CanonicalTileID,
     world: &'a WorldMapping,
 }
@@ -89,7 +116,12 @@ struct RunInfo {
 
 impl BucketWriter<'_> {
     /// Adds `laid_out`'s runs, and returns its symbol with them set.
-    fn add(&mut self, laid_out: LaidOutSymbol, feature: &SymbolFeature) -> SymbolInstance {
+    fn add(
+        &mut self,
+        laid_out: LaidOutSymbol,
+        feature: &SymbolFeature,
+        tile_feature: &dyn GeometryTileFeature,
+    ) -> SymbolInstance {
         let LaidOutSymbol { mut symbol, quads, text_offset, icon_offset, .. } = laid_out;
         let (anchor, height_offset) = (symbol.anchor, symbol.height_offset);
         let allow_vertical_placement = self.allow_vertical_placement;
@@ -112,11 +144,19 @@ impl BucketWriter<'_> {
 
         // Icons go first, so that a text's runs follow its icon's.
         if let Some(icon) = &mut symbol.icon {
-            let size = self.icon_size.vertex_size_data(feature, self.canonical);
-            let buffer = if icon.sdf { &mut *self.sdf_icon } else { &mut *self.icon };
+            let size = self.icon_size.vertex_size_data(tile_feature, self.canonical);
+            let (buffer, last_line) = if icon.sdf {
+                (&mut *self.sdf_icon, &mut self.sdf_icon_last_line)
+            } else {
+                (&mut *self.icon, &mut self.icon_last_line)
+            };
             let map_aligned = icon.rotation == Alignment::Map;
+            let line = if self.along_line && map_aligned {
+                line_range(buffer, last_line, &quads)
+            } else {
+                PoolRange::default()
+            };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
-                let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
                 add_run(buffer, &info, run_quads, |_, _| {})
             };
@@ -125,7 +165,7 @@ impl BucketWriter<'_> {
             let length = buffer.attribute_data.len();
             let positions = ImagePositions::default();
             let cx = mln_engine::layer::binders::PopulateContext {
-                feature,
+                feature: tile_feature,
                 length,
                 index: symbol.data_feature_index,
                 pattern_positions: &positions,
@@ -142,12 +182,26 @@ impl BucketWriter<'_> {
         if let Some(text) = &mut symbol.text
             && let Some(formatted_text) = &feature.formatted_text
         {
-            let size = self.text_size.vertex_size_data(feature, self.canonical);
-            let BucketWriter { text: buffer, paint_properties, canonical, world, section_overrides, .. } = self;
+            let size = self.text_size.vertex_size_data(tile_feature, self.canonical);
+            let BucketWriter {
+                text: buffer,
+                text_last_line,
+                paint_properties,
+                canonical,
+                world,
+                section_overrides,
+                text_along_line,
+                ..
+            } = self;
             // The text's runs share its line and the distances along it.
-            let distances = tile_distances(&quads.line, &anchor);
-            let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
-            let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
+            let (line, tile_distances) = if *text_along_line {
+                let distances = tile_distances(&quads.line, &anchor);
+                let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
+                let line = line_range(buffer, text_last_line, &quads);
+                (line, tile_distances)
+            } else {
+                (PoolRange::default(), PoolRange::default())
+            };
 
             // A label laid out vertically can have sections of its own:
             // font faces shape its upright and sideways runs apart.
@@ -163,7 +217,7 @@ impl BucketWriter<'_> {
                 );
                 let positions = ImagePositions::default();
                 let cx = mln_engine::layer::binders::PopulateContext {
-                    feature,
+                    feature: tile_feature,
                     length,
                     index: feature.index,
                     pattern_positions: &positions,
@@ -282,10 +336,11 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
 impl SymbolLayout {
     pub(super) fn build_bucket(
         &mut self,
+        source_layer: &TileLayer<'_>,
         first_load: bool,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
-    ) -> SymbolBucket {
+    ) -> Result<SymbolBucket, Error> {
         let style = SymbolBucketStyle {
             layout: Arc::clone(&self.layout),
             paint_properties: &self.layer_paint_properties,
@@ -295,6 +350,7 @@ impl SymbolLayout {
             canonical: *canonical,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
+            source_layer_name: Arc::clone(&self.source_layer_name),
             camera_filter: self.camera_filter.take(),
         };
         let flags = SymbolLayoutFlags {
@@ -307,29 +363,43 @@ impl SymbolLayout {
         let pools = std::mem::take(&mut self.symbol_instance_pools);
         let mut bucket = SymbolBucket::new(style, flags, Vec::new(), pools, std::mem::take(&mut self.sort_key_ranges));
         let section_overrides = bucket.has_format_section_overrides();
+        let along_line = *bucket.layout.symbol_placement.uniform() != SymbolPlacementType::Point;
+        let text_along_line =
+            along_line && *bucket.layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport;
         let mut writer = BucketWriter {
             text: &mut bucket.text,
             icon: &mut bucket.icon,
             sdf_icon: &mut bucket.sdf_icon,
+            text_last_line: None,
+            icon_last_line: None,
+            sdf_icon_last_line: None,
             paint_properties: &mut bucket.paint_properties,
             text_size: &bucket.text_size_binder,
             icon_size: &bucket.icon_size_binder,
             section_overrides,
             allow_vertical_placement: self.allow_vertical_placement,
+            along_line,
+            text_along_line,
             canonical,
             world,
         };
-        let symbols: Vec<SymbolInstance> = std::mem::take(&mut self.symbols)
-            .into_iter()
-            .map(|laid_out| {
-                let feature = &self.features[laid_out.feature];
-                writer.add(laid_out, feature)
-            })
-            .collect();
+        let laid_out_symbols = std::mem::take(&mut self.symbols);
+        let mut symbols = Vec::with_capacity(laid_out_symbols.len());
+        let mut current_feature: Option<(usize, mln_engine::tile::Feature<'_>)> = None;
+        for laid_out in laid_out_symbols {
+            let feature_idx = laid_out.feature;
+            let feature = &self.features[feature_idx];
+            if current_feature.as_ref().is_none_or(|(idx, _)| *idx != feature_idx) {
+                current_feature = Some((feature_idx, source_layer.feature(feature.index)?));
+            }
+            if let Some((_, tile_feature)) = &current_feature {
+                symbols.push(writer.add(laid_out, feature, tile_feature));
+            }
+        }
         bucket.max_height_offset = max_height_offset(&symbols);
         bucket.symbol_instances = symbols;
         bucket.just_reloaded = crate::layers::symbol::bucket::JustReloaded::new(!first_load);
-        bucket
+        Ok(bucket)
     }
 }
 
