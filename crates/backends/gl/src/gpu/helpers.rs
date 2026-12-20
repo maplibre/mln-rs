@@ -211,7 +211,7 @@ pub(super) fn build_error(gl: &Gl, message: String) -> GpuError {
 /// Takes the errors GL recorded, which waits for GL to run every call so far.
 /// GL keeps one flag per kind of error, so there are only a few; a lost
 /// context can report one on every call, so this stops after a handful.
-pub(crate) fn take_errors(gl: &Gl) -> impl Iterator<Item = u32> + '_ {
+pub(super) fn take_errors(gl: &Gl) -> impl Iterator<Item = u32> + '_ {
     // SAFETY: no preconditions.
     core::iter::from_fn(|| Some(unsafe { gl.get_error() }).filter(|&error| error != glow::NO_ERROR)).take(8)
 }

@@ -7,13 +7,13 @@
 // as exported_target/hardware_buffer.rs looks them up.
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 use glow::HasContext;
 use khronos_egl as egl;
 use mln_gfx::gpu::GpuError;
 
-use crate::log_target;
 use crate::state::{State, TEXTURE_EXTERNAL_OES};
 use crate::types::{Gl, TextureID};
 
@@ -27,7 +27,7 @@ type ImageTargetTexture = unsafe extern "system" fn(u32, *mut c_void);
 
 /// The `EGLImage` entry points shared by platform video frame imports
 /// (`EGL_KHR_image_base` and `GL_OES_EGL_image`).
-pub(crate) struct EglImageFunctions {
+struct EglImageFunctions {
     create_image: CreateImage,
     destroy_image: DestroyImage,
     image_target_texture: ImageTargetTexture,
@@ -35,7 +35,7 @@ pub(crate) struct EglImageFunctions {
 
 impl EglImageFunctions {
     /// Loads the process's `EGLImage` functions once, or returns why EGL has none.
-    pub(crate) fn load() -> Result<&'static EglImageFunctions, String> {
+    fn load() -> Result<&'static EglImageFunctions, String> {
         static FUNCTIONS: OnceLock<Result<EglImageFunctions, String>> = OnceLock::new();
         FUNCTIONS
             .get_or_init(|| {
@@ -68,7 +68,7 @@ impl EglImageFunctions {
     /// # Safety
     /// `display` is live, `attributes` is terminated by `EGL_NONE`, and `buffer`
     /// satisfies `target`'s extension contract.
-    pub(crate) unsafe fn create(
+    unsafe fn create(
         &self,
         display: egl::Display,
         target: egl::Enum,
@@ -78,31 +78,31 @@ impl EglImageFunctions {
         // SAFETY: the caller's contract.
         let image =
             unsafe { (self.create_image)(display.as_ptr(), std::ptr::null_mut(), target, buffer, attributes.as_ptr()) };
-        (!image.is_null()).then_some(EglImage { display: display.as_ptr(), image, destroy: self.destroy_image })
+        Some(EglImage { display: display.as_ptr(), image: NonNull::new(image)?, destroy: self.destroy_image })
     }
 
     /// Attaches `image` to the texture currently bound to `target`.
     ///
     /// # Safety
     /// The display's context is current with a live texture bound to `target`.
-    pub(crate) unsafe fn bind_texture_target(&self, target: u32, image: &EglImage) {
+    unsafe fn bind_texture_target(&self, target: u32, image: &EglImage) {
         // SAFETY: the caller's contract.
-        unsafe { (self.image_target_texture)(target, image.image) };
+        unsafe { (self.image_target_texture)(target, image.image.as_ptr()) };
     }
 }
 
 /// An owned `EGLImageKHR`, destroyed when dropped: the textures over it keep
 /// its storage.
-pub(crate) struct EglImage {
+struct EglImage {
     display: *mut c_void,
-    image: *mut c_void,
+    image: NonNull<c_void>,
     destroy: DestroyImage,
 }
 
 impl Drop for EglImage {
     fn drop(&mut self) {
         // SAFETY: the image belongs to `self.display` and is owned solely by `self`.
-        unsafe { (self.destroy)(self.display, self.image) };
+        unsafe { (self.destroy)(self.display, self.image.as_ptr()) };
     }
 }
 
@@ -137,31 +137,12 @@ fn external_texture(
     state: &mut State,
     image: &EglImage,
     functions: &EglImageFunctions,
-    unsupported: impl Fn(String) -> GpuError,
 ) -> Result<TextureID, GpuError> {
-    // SAFETY: the context is current, and the texture is new; the image is
-    // alive.
-    unsafe {
-        let texture = gl.create_texture().map_err(GpuError::Invalid)?;
+    crate::gpu::video_texture(gl, state, |state, texture| {
         state.activate_external_texture(gl, 0, Some(texture));
-        // Errors of earlier calls aren't the import's: log and drain them so
-        // the check after `bind_texture_target` sees only this import's error.
-        for error in crate::gpu::take_errors(gl) {
-            tracing::error!(
-                target: log_target::GRAPHICS_BACKEND,
-                error = %format_args!("{error:#x}"),
-                "OpenGL error before importing a video frame"
-            );
-        }
-        functions.bind_texture_target(TEXTURE_EXTERNAL_OES, image);
-        let error = gl.get_error();
-        if error != glow::NO_ERROR {
-            state.forget_texture(texture);
-            gl.delete_texture(texture);
-            return Err(unsupported(format!("OpenGL ES samples no such image: {error:#x}")));
-        }
-        Ok(texture)
-    }
+        // SAFETY: the external texture is bound and the image is live.
+        unsafe { functions.bind_texture_target(TEXTURE_EXTERNAL_OES, image) };
+    })
 }
 
 #[cfg(target_os = "android")]
@@ -176,7 +157,7 @@ mod android {
     use mln_gfx::Size;
     use mln_gfx::gpu::GpuError;
 
-    use super::{EglImage, IMAGE_PRESERVED, external_texture, prepare};
+    use super::{IMAGE_PRESERVED, external_texture, prepare};
     use crate::state::State;
     use crate::types::{Gl, TextureID};
 
@@ -242,15 +223,8 @@ mod android {
         GpuError::Unsupported(format!("importing Android hardware buffer video frames: {why}"))
     }
 
-    /// An external texture over `buffer`, an `AHardwareBuffer*`, the
-    /// `EGLImage` it samples (which the caller may destroy once bound), and
-    /// the buffer's size. Call it with the context current; the texture stays
-    /// bound to unit 0's external target.
-    pub(crate) fn import(
-        gl: &Gl,
-        state: &mut State,
-        buffer: *mut c_void,
-    ) -> Result<(TextureID, EglImage, Size), GpuError> {
+    /// Binds the hardware buffer to an external texture in the current context.
+    pub(crate) fn import(gl: &Gl, state: &mut State, buffer: *mut c_void) -> Result<(TextureID, Size), GpuError> {
         let extensions = ["EGL_ANDROID_image_native_buffer", "EGL_ANDROID_get_native_client_buffer"];
         let (display, images) = prepare(gl, &extensions, unsupported)?;
         let functions = functions().map_err(unsupported)?;
@@ -268,13 +242,12 @@ mod android {
         // image takes a reference to.
         let Some(image) = (unsafe { images.create(display, NATIVE_BUFFER_ANDROID, client, &attributes) }) else {
             let error = crate::egl::library().map_err(unsupported)?.get_error();
-            return Err(unsupported(format!(
-                "EGL makes no image of a hardware buffer of format {:#x}: {error:?}",
-                desc.format
-            )));
+            return Err(crate::gpu::image_error(
+                error,
+                format!("importing an Android hardware buffer of format {:#x}: {error:?}", desc.format),
+            ));
         };
-        let what = |why: String| unsupported(format!("a hardware buffer of format {:#x}: {why}", desc.format));
-        let texture = external_texture(gl, state, &image, images, what)?;
-        Ok((texture, image, Size::new(desc.width, desc.height)))
+        let texture = external_texture(gl, state, &image, images)?;
+        Ok((texture, Size::new(desc.width, desc.height)))
     }
 }

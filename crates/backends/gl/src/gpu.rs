@@ -33,9 +33,9 @@ use mln_gfx::video::{GpuFrame, ImportedPlanes, PlaneLayout};
 use self::elements::{Buffer, BufferObject, Elements, ElementsId};
 use self::helpers::{
     attribute_pointers, buffer_target, build_error, delete_buffer, delete_program, delete_vertex_arrays,
-    discarded_attachments, set_state, texture_format,
+    discarded_attachments, set_state, take_errors, texture_format,
 };
-pub(crate) use self::helpers::{mesa_version, read_pixels, take_errors};
+pub(crate) use self::helpers::{mesa_version, read_pixels};
 use crate::bytes::Bytes;
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
 use crate::enums::{self, AttributeFormat};
@@ -50,7 +50,7 @@ use crate::types::{
     BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
 };
 #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
-use crate::video_import::{DmaBufImages, texture_error};
+use crate::video_import::DmaBufImages;
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -929,35 +929,19 @@ impl GlGpu {
             let images = *gpu.dma_buf_images.get_or_init(|| DmaBufImages::load(gpu.context.gl(), gpu.device.as_ref()));
             let images = images.ok_or_else(|| GpuError::Unsupported("dmabufs on this EGL display".to_owned()))?;
             let (gl, state) = gpu.context.parts();
-            // Drain pre-existing GL errors so an unrelated earlier error does
-            // not spuriously fail this import.
-            for error in take_errors(gl) {
-                tracing::error!(
-                    target: log_target::GRAPHICS_BACKEND,
-                    error = %format_args!("{error:#x}"),
-                    "OpenGL error before importing a dmabuf plane"
-                );
-            }
             let mut created = Vec::with_capacity(formats.len());
             for (plane, fmt) in planes.iter().zip(formats) {
                 let plane_size = fmt.size(size);
-                let format = fmt.fourcc;
-                let tex_format = fmt.format;
-                // SAFETY: the context is current; `EglImage` drops on scope exit or error.
-                let step = images.create(plane, format, modifier, plane_size).and_then(|image| unsafe {
-                    let texture = gl
-                        .create_texture()
-                        .map_err(|message| texture_error(take_errors(gl)).unwrap_or(GpuError::Invalid(message)))?;
-                    state.activate_texture(gl, 0, Some(texture));
-                    image.bind();
-                    drop(image);
-                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
-                    if let Some(error) = texture_error(take_errors(gl)) {
-                        state.forget_texture(texture);
-                        gl.delete_texture(texture);
-                        return Err(error);
-                    }
-                    Ok((texture, plane_size, tex_format))
+                let step = images.create(plane, fmt.fourcc, modifier, plane_size).and_then(|image| {
+                    let texture = video_texture(gl, state, |state, texture| {
+                        state.activate_texture(gl, 0, Some(texture));
+                        // SAFETY: the context is current with the new texture bound.
+                        unsafe {
+                            image.bind();
+                            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
+                        }
+                    })?;
+                    Ok((texture, plane_size, fmt.format))
                 });
                 match step {
                     Ok(entry) => created.push(entry),
@@ -999,9 +983,7 @@ impl GlGpu {
         }
         let (name, size) = self.current(|gpu| {
             let (gl, state) = gpu.context.parts();
-            let (name, image, size) = crate::video_frame::import(gl, state, buffer)?;
-            drop(image);
-            Ok((name, size))
+            crate::video_frame::import(gl, state, buffer)
         })?;
         let object = Object::Video { name, external: true, lease };
         let usage = TextureUsage { sampled: true, ..TextureUsage::default() };
@@ -2609,4 +2591,56 @@ impl Drop for CurrentGpu<'_> {
 fn unpack_parameter(webgl2: &web_sys::WebGl2RenderingContext, name: u32) -> Option<i32> {
     let value = webgl2.get_parameter(name).ok()?;
     value.as_bool().map(i32::from).or_else(|| value.as_f64().map(|value| value as i32))
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub(crate) fn image_error(error: Option<khronos_egl::Error>, message: String) -> GpuError {
+    match error {
+        Some(khronos_egl::Error::BadAlloc) => GpuError::OutOfMemory(message),
+        _ => GpuError::Unsupported(message),
+    }
+}
+
+/// The context is current and `bind` attaches the image to the new texture.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+pub(crate) fn video_texture(
+    gl: &Gl,
+    state: &mut State,
+    bind: impl FnOnce(&mut State, TextureID),
+) -> Result<TextureID, GpuError> {
+    for error in take_errors(gl) {
+        tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before importing a video frame");
+    }
+    // SAFETY: the context is current, and the texture is owned here until success.
+    let texture = unsafe { gl.create_texture() }
+        .map_err(|message| texture_error(take_errors(gl)).unwrap_or(GpuError::Invalid(message)))?;
+    bind(state, texture);
+    if let Some(error) = texture_error(take_errors(gl)) {
+        state.forget_texture(texture);
+        // SAFETY: the texture was created above and did not escape.
+        unsafe { gl.delete_texture(texture) };
+        return Err(error);
+    }
+    Ok(texture)
+}
+
+#[cfg(any(test, all(unix, not(target_vendor = "apple"))))]
+/// GL reports errors in arbitrary order. Allocation failure is retryable
+/// even when another error flag is also set.
+fn texture_error(errors: impl Iterator<Item = u32>) -> Option<GpuError> {
+    let error = errors.max_by_key(|&e| e == glow::OUT_OF_MEMORY)?;
+    let message = format!("importing a video texture: OpenGL error {error:#x}");
+    Some(if error == glow::OUT_OF_MEMORY { GpuError::OutOfMemory(message) } else { GpuError::Unsupported(message) })
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn allocation_failure_does_not_rule_out_future_imports() {
+        let errors = [glow::INVALID_OPERATION, glow::OUT_OF_MEMORY, glow::INVALID_VALUE];
+        assert!(matches!(texture_error(errors.into_iter()), Some(GpuError::OutOfMemory(_))));
+        assert!(matches!(texture_error([glow::INVALID_OPERATION].into_iter()), Some(GpuError::Unsupported(_))));
+    }
 }
