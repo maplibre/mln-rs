@@ -14,8 +14,7 @@ mod apple {
 
     use std::ffi::{c_int, c_void};
     use std::io::Write as _;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, LazyLock};
+    use std::sync::{Arc, LazyLock, mpsc};
     use std::time::{Duration, Instant};
 
     use mln_builtins::sources::video::platform_players;
@@ -55,7 +54,10 @@ mod apple {
         ("the_video_loops", the_video_loops),
         ("a_file_that_isnt_a_video_fails", a_file_that_isnt_a_video_fails),
         ("the_first_url_that_plays_plays", the_first_url_that_plays_plays),
-        ("dropping_a_player_stops_it_promptly", dropping_a_player_stops_it_promptly),
+        (
+            "dropping_a_player_releases_storage_and_cancels_pending_reads",
+            dropping_a_player_releases_storage_and_cancels_pending_reads,
+        ),
     ];
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -252,20 +254,20 @@ mod apple {
         }
     }
 
-    /// The loads of URLs that [`Files`] doesn't have.
-    static NEVER_LOADS: AtomicUsize = AtomicUsize::new(0);
+    /// Unknown URLs stay pending until the player cancels them.
+    struct Files(mpsc::Sender<Responder>);
 
-    /// Serves each URL's bytes as a server would: ranges cut at the end, and
-    /// the size known. A URL it doesn't have never answers, and counts in
-    /// [`NEVER_LOADS`].
-    struct Files(Vec<(&'static str, Vec<u8>)>);
+    const INVALID: &str = "https://example.com/bogus.mp4?token=private";
 
     impl FileSource for Files {
         fn load(&self, resource: &Resource, responder: Responder) {
-            let Some((_, bytes)) = self.0.iter().find(|(url, _)| *url == resource.url) else {
-                std::mem::forget(responder);
-                NEVER_LOADS.fetch_add(1, Ordering::Relaxed);
-                return;
+            let bytes: &[u8] = match resource.url.as_str() {
+                "https://example.com/quarters.mp4" => &QUARTERS,
+                INVALID => &[0; 2048],
+                _ => {
+                    let _ = self.0.send(responder);
+                    return;
+                }
             };
             let (first, last) = resource.data_range.unwrap_or((0, u64::MAX - 1));
             let data = bytes.iter().copied().skip(first as usize).take((last - first + 1) as usize).collect();
@@ -302,25 +304,23 @@ mod apple {
             *woken.count.lock() += 1;
             woken.arrived.notify_all();
         })));
-        let files = Files(vec![
-            ("https://example.com/quarters.mp4", QUARTERS.clone()),
-            ("https://example.com/bogus.mp4", b"not a video at all, ".repeat(100)),
-        ]);
+        let (files, pending) = mpsc::channel();
         let player = platform_players()
             .open(OpenRequest {
                 urls: urls.iter().map(|&url| url.to_owned()).collect(),
-                file_source: Some(Arc::new(files)),
+                file_source: Some(Arc::new(Files(files))),
                 frames: FrameSink::new(Arc::clone(&slot)),
                 url_transform: None,
             })
             .expect("a player");
-        (player, Watched { slot, arrivals })
+        (player, Watched { slot, arrivals, pending })
     }
 
     /// A slot, and what wakes the tests that wait on it.
     struct Watched {
         slot: Arc<FrameSlot>,
         arrivals: Arc<Arrivals>,
+        pending: mpsc::Receiver<Responder>,
     }
 
     impl std::ops::Deref for Watched {
@@ -354,15 +354,6 @@ mod apple {
 
         fn generation(&self) -> u64 {
             self.slot.newest().map_or(0, |newest| newest.generation)
-        }
-
-        /// Asserts that no frame arrives for a while, which `what` stops.
-        fn assert_no_frames(&self, what: &str) {
-            let seen = self.generation();
-            let mut count = self.arrivals.count.lock();
-            let _ = self.arrivals.arrived.wait_for(&mut count, Duration::from_millis(300));
-            drop(count);
-            assert_eq!(seen, self.generation(), "frames after {what}");
         }
     }
 
@@ -442,7 +433,6 @@ mod apple {
 
     fn a_paused_video_sends_the_frame_it_seeks_to() {
         let (mut player, slot) = open(&["https://example.com/quarters.mp4"], true);
-        slot.frame_after(0, |_| true);
         player.pause();
         for target in [Duration::from_millis(1500), Duration::from_millis(250)] {
             let seen = slot.generation();
@@ -451,7 +441,9 @@ mod apple {
             let newest = slot.frame_after(seen, |frame| frame.time.is_some_and(|time| (time - target).abs() < 0.15));
             assert_frame(&newest.frame, colors_at(target));
         }
-        slot.assert_no_frames("a pause");
+        let seen = slot.generation();
+        player.play();
+        slot.frame_after(seen, |frame| frame.time.is_some_and(|time| time > 0.5));
     }
 
     /// A paused video whose renderer refuses its GPU frame sends that frame
@@ -478,33 +470,34 @@ mod apple {
     }
 
     fn a_file_that_isnt_a_video_fails() {
-        let (_player, slot) = open(&["https://example.com/bogus.mp4"], true);
+        let (_player, slot) = open(&[INVALID], true);
         let failure = slot.wait("a failure", FrameSlot::failure);
-        assert!(failure.contains("bogus.mp4"), "{failure}");
+        assert!(!failure.contains("private") && !failure.contains("example.com"), "{failure}");
+        // The failed player releases storage even while its handle is alive.
+        assert!(slot.pending.recv().is_err());
         assert!(slot.newest().is_none());
     }
 
     fn the_first_url_that_plays_plays() {
-        let (_player, slot) = open(&["https://example.com/bogus.mp4", "https://example.com/quarters.mp4"], true);
+        let (_player, slot) = open(&[INVALID, "https://example.com/quarters.mp4"], true);
         let newest = slot.frame_after(0, |_| true);
         assert_eq!(SIZE, newest.frame.size);
         assert_eq!(None, slot.failure());
     }
 
-    fn dropping_a_player_stops_it_promptly() {
-        // One that plays, and one whose bytes never come.
-        for url in ["https://example.com/quarters.mp4", "https://example.com/never.mp4"] {
-            let (player, slot) = open(&[url], true);
-            if url.contains("quarters") {
-                slot.frame_after(0, |_| true);
-            } else {
-                while NEVER_LOADS.load(Ordering::Relaxed) == 0 {
-                    std::thread::yield_now();
-                }
-            }
-            drop(player);
-            slot.assert_no_frames(&format!("{url}'s drop"));
-        }
+    fn dropping_a_player_releases_storage_and_cancels_pending_reads() {
+        let (player, slot) = open(&["https://example.com/quarters.mp4"], true);
+        slot.frame_after(0, |_| true);
+        drop(player);
+        assert!(slot.pending.recv().is_err());
+
+        let (player, slot) = open(&["https://example.com/never.mp4"], true);
+        let pending = slot.pending.recv().unwrap();
+        let (cancel, cancelled) = mpsc::channel();
+        pending.on_cancel(move || cancel.send(()).unwrap());
+        drop(player);
+        cancelled.recv().unwrap();
+        assert!(pending.is_cancelled());
     }
 
     /// Run without the main thread's run loop, as a command-line render

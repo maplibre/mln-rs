@@ -17,9 +17,10 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use mln_engine::storage::FileSource;
 use mln_engine::video::{
@@ -83,31 +84,44 @@ impl VideoPlayers for AvFoundationPlayers {
         let file_source = file_source.ok_or_else(|| "AVFoundation video playback requires a file source".to_owned())?;
         let shared = Arc::new(Shared {
             frames,
-            closed: AtomicBool::new(false),
-            opened: AtomicBool::new(false),
+            phase: Mutex::new(Phase::Opening),
             stepping: AtomicBool::new(false),
             published_any_frame: AtomicBool::new(false),
             source: Mutex::default(),
             output: Mutex::default(),
             video: Mutex::default(),
         });
-        let opening = Arc::clone(&shared);
-        on_main(move |mtm| {
-            if !opening.closed.load(Ordering::Relaxed) {
-                let mut video = Video::new(mtm, urls, file_source);
-                video.open_next(&opening);
-                *opening.video.lock() = Some(Confined(video));
-            }
-            opening.opened.store(true, Ordering::Relaxed);
-        });
         let thread = std::thread::Builder::new()
             .name("mln-video".to_owned())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || poll_frames(&shared)
+                move || {
+                    poll_frames(&shared);
+                    shared.cancel_source();
+                    on_main(move |_| {
+                        let video = shared.video.lock().take();
+                        if let Some(Confined(mut video)) = video {
+                            video.detach_item(&shared);
+                        }
+                    });
+                }
             })
             .map_err(|error| format!("no thread for the video player: {error}"))?;
         let wake = thread.thread().clone();
+        let opening = Arc::clone(&shared);
+        let worker = wake.clone();
+        on_main(move |mtm| {
+            {
+                let mut phase = opening.phase.lock();
+                if *phase != Phase::Opening {
+                    return;
+                }
+                *phase = Phase::Playing;
+            }
+            let mut video = Video::new(mtm, urls, file_source, worker);
+            video.open_next(&opening);
+            *opening.video.lock() = Some(Confined(video));
+        });
         shared.frames.on_gpu_frames_refused(move |_| wake.unpark());
         Ok(Box::new(AvFoundationPlayer { shared, thread: Some(thread) }))
     }
@@ -134,15 +148,21 @@ unsafe impl<T> Send for Confined<T> {}
 // SAFETY: as above.
 unsafe impl<T> Sync for Confined<T> {}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Opening,
+    Playing,
+    Paused,
+    Closed,
+}
+
 /// What the player's handle, its frame thread and the main queue share.
 struct Shared {
     frames: FrameSink,
-    closed: AtomicBool,
-    /// Whether the main queue opened the video.
-    opened: AtomicBool,
+    phase: Mutex<Phase>,
     /// Whether a step of the player waits on the main queue.
     stepping: AtomicBool,
-    /// Whether the current URL attempt has already published a frame.
+    /// After the first frame, a failure ends playback instead of trying another URL.
     published_any_frame: AtomicBool,
     /// The active URL attempt's byte source, cancelled when replaced or closed.
     source: Mutex<Option<Arc<ByteSource>>>,
@@ -168,7 +188,12 @@ impl Shared {
     }
 
     fn closed(&self) -> bool {
-        self.closed.load(Ordering::Relaxed)
+        *self.phase.lock() == Phase::Closed
+    }
+
+    fn fail(&self, message: impl AsRef<str>) {
+        *self.phase.lock() = Phase::Closed;
+        self.frames.fail(message);
     }
 
     /// Runs `step` on the video on the main queue, unless it closed.
@@ -195,11 +220,11 @@ struct AvFoundationPlayer {
 
 impl VideoPlayer for AvFoundationPlayer {
     fn play(&mut self) {
-        self.shared.on_video(|video, _| video.play(true));
+        self.shared.on_video(|video, shared| video.play(shared, true));
     }
 
     fn pause(&mut self) {
-        self.shared.on_video(|video, _| video.play(false));
+        self.shared.on_video(|video, shared| video.play(shared, false));
     }
 
     fn seek(&mut self, position: Duration) {
@@ -211,20 +236,11 @@ impl Drop for AvFoundationPlayer {
     /// Stops the video: ends its reads, joins its frame thread, and has the
     /// main queue let go of the player, without waiting for it.
     fn drop(&mut self) {
-        self.shared.closed.store(true, Ordering::Relaxed);
-        self.shared.cancel_source();
+        *self.shared.phase.lock() = Phase::Closed;
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             let _ = thread.join();
         }
-        let shared = Arc::clone(&self.shared);
-        on_main(move |_| {
-            *shared.output.lock() = None;
-            let video = shared.video.lock().take();
-            if let Some(Confined(video)) = video {
-                video.close();
-            }
-        });
     }
 }
 
@@ -232,20 +248,24 @@ impl Drop for AvFoundationPlayer {
 /// frame of its output, until the player closes.
 fn poll_frames(shared: &Arc<Shared>) {
     let started = Instant::now();
+    let mut phase = shared.phase.lock();
+    while *phase == Phase::Opening {
+        let Some(remaining) = MAIN_QUEUE_TIMEOUT.checked_sub(started.elapsed()) else {
+            *phase = Phase::Closed;
+            drop(phase);
+            shared.frames.fail("AVFoundation needs a running main thread run loop to open a video");
+            return;
+        };
+        drop(phase);
+        std::thread::park_timeout(remaining);
+        phase = shared.phase.lock();
+    }
+    drop(phase);
     let mut last_time: Option<f64> = None;
     let mut last_gpu: Option<(Retained<CVPixelBuffer>, Option<f64>)> = None;
     let mut poll = DEFAULT_POLL;
     while !shared.closed() {
-        if !shared.opened.load(Ordering::Relaxed) && started.elapsed() > MAIN_QUEUE_TIMEOUT {
-            shared.frames.fail(
-                "AVFoundation plays video only in a process whose main thread runs its run loop, and the main \
-                 queue didn't open the video",
-            );
-            return;
-        }
-        // One step at a time waits on the main queue, once it opened the
-        // video.
-        if shared.opened.load(Ordering::Relaxed) && !shared.stepping.swap(true, Ordering::Relaxed) {
+        if !shared.stepping.swap(true, Ordering::Relaxed) {
             shared.on_video(|video, shared| {
                 video.step(shared);
                 shared.stepping.store(false, Ordering::Relaxed);
@@ -272,10 +292,17 @@ fn poll_frames(shared: &Arc<Shared>) {
                     shared.frames.push(frame);
                 }
                 Ok(_) => {}
-                Err(message) => shared.frames.fail(message),
+                Err(message) => shared.fail(message),
             }
         });
-        std::thread::park_timeout(poll);
+        // A paused player needs its first frame, then only seek completion,
+        // resume, GPU refusal or shutdown can require another read.
+        let phase = *shared.phase.lock();
+        match phase {
+            Phase::Closed => return,
+            Phase::Paused if shared.published_any_frame.load(Ordering::Acquire) => std::thread::park(),
+            _ => std::thread::park_timeout(poll),
+        }
     }
 }
 
@@ -298,7 +325,6 @@ fn new_buffer(shared: &Shared) -> Option<(Retained<CVPixelBuffer>, Option<f64>)>
 
 /// The URL being opened or played.
 struct Item {
-    url: String,
     item: Retained<AVPlayerItem>,
     /// The loader of a URL read through the map's storage, and its queue.
     loader: (Retained<Loader>, DispatchRetained<DispatchQueue>),
@@ -324,15 +350,13 @@ struct Video {
     urls: std::vec::IntoIter<String>,
     file_source: Arc<dyn FileSource>,
     item: Option<Item>,
-    /// Why each URL so far failed.
-    failures: Vec<String>,
-    playing: bool,
+    worker: Thread,
     /// A seek asked for before the item was ready.
     pending_seek: Option<Duration>,
 }
 
 impl Video {
-    fn new(mtm: MainThreadMarker, urls: Vec<String>, file_source: Arc<dyn FileSource>) -> Video {
+    fn new(mtm: MainThreadMarker, urls: Vec<String>, file_source: Arc<dyn FileSource>, worker: Thread) -> Video {
         // SAFETY: an empty player, which plays nothing yet.
         let player = unsafe { AVPlayer::playerWithPlayerItem(None, mtm) };
         // SAFETY: plain property setters, the second one where the OS has
@@ -344,16 +368,7 @@ impl Video {
                 player.setPreventsDisplaySleepDuringVideoPlayback(false);
             }
         }
-        Video {
-            mtm,
-            player,
-            urls: urls.into_iter(),
-            file_source,
-            item: None,
-            failures: Vec::new(),
-            playing: true,
-            pending_seek: None,
-        }
+        Video { mtm, player, urls: urls.into_iter(), file_source, item: None, worker, pending_seek: None }
     }
 
     fn detach_item(&mut self, shared: &Shared) {
@@ -369,45 +384,46 @@ impl Video {
     /// Opens the next URL, or reports that none plays.
     fn open_next(&mut self, shared: &Shared) {
         self.detach_item(shared);
-        shared.published_any_frame.store(false, Ordering::Release);
-        let Some(url) = self.urls.next() else {
-            shared.frames.fail(format!("no URL of the video plays: {}", self.failures.join("; ")));
-            return;
-        };
-        match self.open(&url, shared) {
-            Ok((item, output)) => {
-                // SAFETY: the player takes the item, and plays it once it's
-                // ready.
-                unsafe {
-                    self.player.replaceCurrentItemWithPlayerItem(Some(&item.item));
-                    if self.playing {
-                        self.player.play();
-                    }
+        for url in self.urls.by_ref() {
+            let source = Arc::new(ByteSource::new(Arc::clone(&self.file_source), &url));
+            let Some((item, output)) = Self::open(self.mtm, &url, &source) else {
+                continue;
+            };
+            *shared.source.lock() = Some(source);
+            let phase = *shared.phase.lock();
+            if phase == Phase::Closed {
+                shared.cancel_source();
+                item.close();
+                return;
+            }
+            // SAFETY: the player takes the item on the main queue.
+            unsafe {
+                self.player.replaceCurrentItemWithPlayerItem(Some(&item.item));
+                if phase == Phase::Playing {
+                    self.player.play();
                 }
-                *shared.output.lock() = Some(Output(output));
-                self.item = Some(item);
             }
-            Err(message) => {
-                self.failures.push(format!("{url}: {message}"));
-                self.open_next(shared);
-            }
+            *shared.output.lock() = Some(Output(output));
+            self.item = Some(item);
+            self.worker.unpark();
+            return;
         }
+        shared.fail("no URL of the video plays");
+        self.worker.unpark();
     }
 
-    fn open(&self, url: &str, shared: &Shared) -> Result<(Item, Retained<AVPlayerItemVideoOutput>), String> {
-        let source = Arc::new(ByteSource::new(Arc::clone(&self.file_source), url));
-        *shared.source.lock() = Some(Arc::clone(&source));
-        if shared.closed() {
-            source.cancel();
-        }
+    fn open(
+        mtm: MainThreadMarker,
+        url: &str,
+        source: &Arc<ByteSource>,
+    ) -> Option<(Item, Retained<AVPlayerItemVideoOutput>)> {
         let extension = extension(url);
         let dot = if extension.is_empty() { "" } else { "." };
         let loader_url = format!("{SCHEME}://video/video{dot}{extension}");
-        let ns_url =
-            NSURL::URLWithString(&NSString::from_str(&loader_url)).ok_or_else(|| format!("no URL of {loader_url}"))?;
+        let ns_url = NSURL::URLWithString(&NSString::from_str(&loader_url))?;
         // SAFETY: a URL asset of a valid URL, without options.
         let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&ns_url, None) };
-        let loader = Loader::new(source, content_type(extension));
+        let loader = Loader::new(Arc::clone(source), content_type(extension));
         let queue = DispatchQueue::new("mln-video-loader", DispatchQueueAttr::SERIAL);
         // SAFETY: the item keeps the delegate, which the loader holds
         // weakly, and the queue, alive.
@@ -415,15 +431,22 @@ impl Video {
             asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(&queue));
         }
         // SAFETY: an item of the asset, on the main thread.
-        let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, self.mtm) };
+        let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, mtm) };
         let output = video_output();
         // SAFETY: a new output, of no item yet.
         unsafe { item.addOutput(&output) };
-        Ok((Item { url: url.to_owned(), item, loader: (loader, queue), ready: false }, output))
+        Some((Item { item, loader: (loader, queue), ready: false }, output))
     }
 
-    fn play(&mut self, playing: bool) {
-        self.playing = playing;
+    fn play(&self, shared: &Shared, playing: bool) {
+        {
+            let mut phase = shared.phase.lock();
+            if *phase == Phase::Closed {
+                return;
+            }
+            *phase = if playing { Phase::Playing } else { Phase::Paused };
+        }
+        self.worker.unpark();
         // SAFETY: plays or pauses the current item, or the next one once
         // ready.
         unsafe {
@@ -440,16 +463,26 @@ impl Video {
             self.seek(position);
         } else {
             self.pending_seek = Some(position);
+            self.worker.unpark();
         }
     }
 
     /// Seeks to the frame at `position`, exactly, so that a paused video
     /// shows that frame.
     fn seek(&self, position: Duration) {
-        // SAFETY: CoreMedia's zero time, and a time of a finite number.
+        let worker = self.worker.clone();
+        let completed = RcBlock::new(move |_: objc2::runtime::Bool| {
+            super::callback((), || worker.unpark());
+        });
+        // SAFETY: valid times and a sendable block holding only the thread handle.
         unsafe {
             let time = CMTime::with_seconds(position.as_secs_f64(), 600);
-            self.player.seekToTime_toleranceBefore_toleranceAfter(time, kCMTimeZero, kCMTimeZero);
+            self.player.seekToTime_toleranceBefore_toleranceAfter_completionHandler(
+                time,
+                kCMTimeZero,
+                kCMTimeZero,
+                &completed,
+            );
         }
     }
 
@@ -462,15 +495,16 @@ impl Video {
         // SAFETY: property reads of the item.
         let status = unsafe { item.item.status() };
         if status == AVPlayerItemStatus::Failed {
-            // SAFETY: as above.
-            let message = unsafe { item.item.error() }
-                .map_or_else(|| "the video failed".to_owned(), |error| error.localizedDescription().to_string());
-            let url = item.url.clone();
             if shared.published_any_frame.load(Ordering::Acquire) {
-                self.detach_item(shared);
-                shared.frames.fail(format!("{url}: {message}"));
+                // Native descriptions and the source URL can contain credentials.
+                // SAFETY: property read of the failed item on the main queue.
+                let message = unsafe { item.item.error() }.map_or_else(
+                    || "AVFoundation video playback failed".to_owned(),
+                    |error| format!("AVFoundation video playback failed (error {})", error.code()),
+                );
+                shared.fail(message);
+                self.worker.unpark();
             } else {
-                self.failures.push(format!("{url}: {message}"));
                 self.open_next(shared);
             }
             return;
@@ -480,8 +514,6 @@ impl Video {
         }
         if !item.ready {
             if !has_video_track(&item.item) {
-                let url = item.url.clone();
-                self.failures.push(format!("{url}: the media has no enabled video track"));
                 self.open_next(shared);
                 return;
             }
@@ -496,22 +528,10 @@ impl Video {
         // SAFETY: property reads of the item and the player.
         let (now, duration, rate) = unsafe { (item.item.currentTime(), item.item.duration(), self.player.rate()) };
         let ended = seconds(duration).is_some_and(|end| seconds(now).is_some_and(|time| time >= end));
-        if self.playing && rate == 0.0 && ended {
+        if rate == 0.0 && ended && *shared.phase.lock() == Phase::Playing {
             self.seek(Duration::ZERO);
             // SAFETY: plays the item again from its start.
             unsafe { self.player.play() };
-        }
-    }
-
-    /// Stops the video and lets go of its item.
-    fn close(mut self) {
-        // SAFETY: the player stops and drops its item.
-        unsafe {
-            self.player.pause();
-            self.player.replaceCurrentItemWithPlayerItem(None);
-        }
-        if let Some(item) = self.item.take() {
-            item.close();
         }
     }
 }
