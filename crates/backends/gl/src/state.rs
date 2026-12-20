@@ -85,6 +85,8 @@ pub(crate) struct State {
     line_width: Cached<f32>,
     pixel_store_pack_alignment: Cached<i32>,
     pixel_store_unpack_alignment: Cached<i32>,
+    #[cfg(target_family = "wasm")]
+    bitmap_unpack: Cached<bool>,
 }
 
 impl State {
@@ -409,6 +411,19 @@ impl State {
         if changed(&mut self.pixel_store_unpack_alignment, alignment) {
             // SAFETY: an alignment GL defines.
             unsafe { gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, alignment) };
+        }
+    }
+
+    /// Sets WebGL's `ImageBitmap` unpack parameters once per clean state on a
+    /// non-shared context, avoiding per-upload `getParameter` and `pixelStorei`
+    /// round-trips.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn set_bitmap_unpack(&mut self, webgl2: &web_sys::WebGl2RenderingContext) {
+        use web_sys::WebGl2RenderingContext as Gl;
+        if changed(&mut self.bitmap_unpack, true) {
+            webgl2.pixel_storei(Gl::UNPACK_FLIP_Y_WEBGL, 0);
+            webgl2.pixel_storei(Gl::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+            webgl2.pixel_storei(Gl::UNPACK_COLORSPACE_CONVERSION_WEBGL, Gl::NONE as i32);
         }
     }
 

@@ -35,6 +35,15 @@ struct CanvasContext {
 /// the context last.
 const LAST_USER: &str = "mlnLastUser";
 
+/// Passes a cached JS string for [`LAST_USER`] to `f`, avoiding per-call JS
+/// string allocation across the Wasm boundary.
+pub(crate) fn with_last_user_key<R>(f: impl FnOnce(&JsValue) -> R) -> R {
+    thread_local! {
+        static KEY: JsValue = JsValue::from_str(LAST_USER);
+    }
+    KEY.with(f)
+}
+
 /// The property of a canvas that holds how many times the browser has lost
 /// its context, once [`watch_for_loss`] counts them.
 const LOSSES: &str = "mlnLosses";
@@ -65,13 +74,14 @@ impl PlatformContext for CanvasContext {
     fn done_current(&mut self) {}
 
     fn take_state_lost(&mut self) -> bool {
-        let key = JsValue::from_str(LAST_USER);
         let user = JsValue::from(self.user);
-        if js_sys::Reflect::get(&self.webgl2, &key).is_ok_and(|last| last == user) {
-            return false;
-        }
-        let _ = js_sys::Reflect::set(&self.webgl2, &key, &user);
-        true
+        with_last_user_key(|key| {
+            if js_sys::Reflect::get(&self.webgl2, key).is_ok_and(|last| last == user) {
+                return false;
+            }
+            let _ = js_sys::Reflect::set(&self.webgl2, key, &user);
+            true
+        })
     }
 }
 
@@ -167,7 +177,10 @@ pub(crate) fn watch_for_loss(webgl2: &WebGl2RenderingContext, restore: bool) {
 
 /// The loss count on `canvas`, undefined until [`watch_for_loss`] counts.
 fn count(canvas: &JsValue) -> JsValue {
-    js_sys::Reflect::get(canvas, &JsValue::from_str(LOSSES)).unwrap_or(JsValue::UNDEFINED)
+    thread_local! {
+        static KEY: JsValue = JsValue::from_str(LOSSES);
+    }
+    KEY.with(|key| js_sys::Reflect::get(canvas, key).unwrap_or(JsValue::UNDEFINED))
 }
 
 /// How many times the browser has lost `webgl2` since [`watch_for_loss`]

@@ -98,6 +98,13 @@ impl GlContext {
         &self.webgl2
     }
 
+    /// Ensures WebGL's `ImageBitmap` unpack parameters are configured once per
+    /// clean state on a non-shared context.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn set_bitmap_unpack(&mut self) {
+        self.state.set_bitmap_unpack(&self.webgl2);
+    }
+
     /// The GL functions, and the GL state last set on the context, which
     /// calls through them set.
     pub(crate) fn parts(&mut self) -> (&Gl, &mut State) {
@@ -247,11 +254,9 @@ impl RendererBackend {
     pub fn with_webgl2<R>(&self, f: impl FnOnce(&web_sys::WebGl2RenderingContext) -> R) -> R {
         let gl = self.gpu.context().webgl2();
         let result = f(gl);
-        let _ = js_sys::Reflect::set(
-            gl,
-            &wasm_bindgen::JsValue::from_str("mlnLastUser"),
-            &wasm_bindgen::JsValue::from(0u32),
-        );
+        crate::canvas_target::with_last_user_key(|key| {
+            let _ = js_sys::Reflect::set(gl, key, &wasm_bindgen::JsValue::from(0u32));
+        });
         result
     }
 

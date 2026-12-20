@@ -1130,10 +1130,12 @@ impl GlGpu {
     /// shader defaults to highp floats if `highp_fragment`, and to mediump
     /// otherwise.
     fn compile(&mut self, key: &ShaderKey, highp_fragment: bool) -> Result<Program, GpuError> {
-        // Errors recorded before the build belong to other calls: they're
-        // logged, so that a failed build's (`build_error`) are its own.
-        for error in take_errors(self.context.gl()) {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before a shader build");
+        if cfg!(debug_assertions) {
+            // Errors recorded before the build belong to other calls: they're
+            // logged, so that a failed build's (`build_error`) are its own.
+            for error in take_errors(self.context.gl()) {
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before a shader build");
+            }
         }
         let build = self.start_build(key, highp_fragment)?;
         let object = self.linked(key, build).map_err(|message| build_error(self.context.gl(), message))?;
@@ -1244,63 +1246,73 @@ impl GlGpu {
         let mut program = Program {
             name,
             object,
-            blocks: Vec::new(),
+            blocks: Vec::with_capacity(declared.buffers.len() + 2),
             global_index: None,
             textures: Vec::with_capacity(declared.textures.len()),
-            reads: Vec::with_capacity(declared.buffers.len() + declared.textures.len()),
+            reads: Vec::with_capacity(declared.buffers.len() + 2 + declared.textures.len()),
             vertex_locations: Vec::with_capacity(declared.attributes.len()),
             instance_locations: Vec::with_capacity(declared.instance_attributes.len()),
         };
         // A closure, so that its early returns reach the program's deletion
         // below.
         let mut describe = || -> Result<(), GpuError> {
-            // SAFETY: the program is alive and linked, and the indexes and
-            // names asked about are the ones it reports or its sources declare.
+            // SAFETY: the program is alive and linked, and the names asked
+            // about are the ones its sources declare.
             unsafe {
-                let block_count = gl.get_program_parameter_i32(object, glow::ACTIVE_UNIFORM_BLOCKS).max(0) as u32;
-                (0..block_count).try_for_each(|index| {
-                    let block_name = gl.get_active_uniform_block_name(object, index);
-                    let info = uniform_block(declared, &block_name, alignment, packed).ok_or_else(|| {
-                        GpuError::Invalid(format!("{name}'s uniform block {block_name} has no buffer"))
+                let mut has_windowed_elements = false;
+                for buffer in key.buffers() {
+                    let Some(block) = buffer.block() else {
+                        continue;
+                    };
+                    let Some(index) = gl.get_uniform_block_index(object, block.name) else {
+                        continue;
+                    };
+                    let info = uniform_block(declared, block.name, alignment, packed).ok_or_else(|| {
+                        GpuError::Invalid(format!("{name}'s uniform block {} has no buffer", block.name))
                     })?;
-                    let size = gl.get_active_uniform_block_parameter_i32(object, index, glow::UNIFORM_BLOCK_DATA_SIZE);
                     gl.uniform_block_binding(object, index, info.id.index() as u32);
                     let elements = info.elements.map(|(size, windows)| {
+                        if windows.is_window() {
+                            has_windowed_elements = true;
+                        }
                         let offset = windows
                             .is_window()
                             .then(|| gl.get_uniform_location(object, &element_offset(info.buffer)))
                             .flatten();
                         BlockElements { size, windows, offset: offset.map(IntUniform::new) }
                     });
-                    let block_size = size.max(0) as usize;
+                    let block_size = info.size;
                     let min_size = elements.as_ref().map_or(block_size, |e| e.size) as u64;
                     program.reads.push(ShaderBinding::Buffer { id: info.id.into(), min_size });
                     program.blocks.push(Block { id: info.id, size: block_size, elements });
-                    Ok(())
-                })?;
-                program.global_index =
-                    packed.then(|| gl.get_uniform_location(object, GLOBAL_INDEX)).flatten().map(IntUniform::new);
+                }
+                program.global_index = has_windowed_elements
+                    .then(|| gl.get_uniform_location(object, GLOBAL_INDEX))
+                    .flatten()
+                    .map(IntUniform::new);
 
-                state.use_program(gl, Some(object));
-                for (slot, texture) in
-                    TextureSlot::all().zip(declared.textures).filter(|(_, texture)| !texture.is_unused())
-                {
+                for (slot, texture) in key.textures() {
                     if let Some(location) = gl.get_uniform_location(object, &format!("u_{}", texture.name)) {
                         if slot.index() >= MAX_ACTIVE_TEXTURE_UNITS as usize {
                             return Err(GpuError::Unsupported(format!("{name} samples texture slot {slot}")));
                         }
+                        state.use_program(gl, Some(object));
                         gl.uniform_1_i32(Some(&location), slot.index() as i32);
                         program.textures.push(slot);
                         program.reads.push(ShaderBinding::Texture { slot, depth_compare: texture.is_depth_compare() });
                     }
                 }
+                // `declarations::program` pins each declared attribute with
+                // `layout(location = {location})`, so the GL location matches
+                // the program's location without querying `getAttribLocation`.
                 for (location, step, attribute) in declared.locations() {
-                    if let Some(gl_location) = gl.get_attrib_location(object, &format!("a_{}", attribute.name)) {
+                    if key.reads(attribute) {
                         let locations = match step {
                             VertexStep::Vertex => &mut program.vertex_locations,
                             VertexStep::Instance => &mut program.instance_locations,
                         };
-                        locations.push((location as u32, gl_location));
+                        let location = location as u32;
+                        locations.push((location, location));
                     }
                 }
                 Ok(())
@@ -1821,10 +1833,10 @@ impl Gpu for GlGpu {
     }
 
     /// Writes the bitmap with `texSubImage2D`, which takes an `ImageBitmap`'s
-    /// texels as they are. WebGL ignores the unpack flip, premultiplication
-    /// and colour conversion for one, but they're set for it anyway, as for
-    /// texels to take as they are, and then set back to what they were, for
-    /// a host that shares the context.
+    /// texels as they are. On a context shared with a host, saves and restores
+    /// WebGL's unpack flip, premultiplication and colour-conversion flags; on
+    /// an owned context, configures them once per clean state to avoid
+    /// per-upload `getParameter` and `pixelStorei` round-trips.
     #[cfg(target_family = "wasm")]
     fn write_texture_from_bitmap(
         &mut self,
@@ -1848,8 +1860,21 @@ impl Gpu for GlGpu {
         let (_, gl_format, kind) = texture_format(entry.format).ok_or(GpuError::UnknownId("texture"))?;
         self.current(|gpu| {
             use web_sys::WebGl2RenderingContext as Gl;
+            let shared = gpu.context.shared_with_host();
             let (gl, state) = gpu.context.parts();
             state.activate_texture(gl, 0, Some(object));
+            if !shared {
+                gpu.context.set_bitmap_unpack();
+                return gpu.context.webgl2().tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
+                    glow::TEXTURE_2D,
+                    0,
+                    x as i32,
+                    y as i32,
+                    gl_format,
+                    kind,
+                    bitmap,
+                );
+            }
             let webgl2 = gpu.context.webgl2();
             // Texels already premultiplied stay as they are with the
             // premultiplication on: off, a browser would unpremultiply them.
