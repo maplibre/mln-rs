@@ -25,7 +25,7 @@ use crate::image::ImageFrame;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::log_target;
 use crate::render::tile::{RenderTile, TileContent};
-use crate::source::render_source::{RenderSourceBase, RenderTileParameters, UploadStatus};
+use crate::source::render_source::{RenderSourceBase, UploadStatus};
 use crate::source::video_texture::VideoTexture;
 use crate::source::{ImageOf, SourceImage, SourcePixels};
 use crate::tile::UnwrappedTileID;
@@ -810,7 +810,7 @@ impl RenderImageSource {
 
     /// Makes a render tile of each tile the image draws in, once it has
     /// arrived. An image shrunk out of sight or out of view draws in none.
-    pub(crate) fn update_render_tiles(&mut self, parameters: &RenderTileParameters<'_>) {
+    pub(crate) fn update_render_tiles(&mut self) {
         self.render_tiles.clear();
         self.order.clear();
         // A playing video source can keep drawing its last frame while the
@@ -819,8 +819,7 @@ impl RenderImageSource {
             return;
         }
         for (index, id) in self.tile_ids.iter().enumerate() {
-            let mut tile = RenderTile::of_tile_id(*id, id.overscale_to(id.canonical.z), false);
-            tile.set_projection(parameters.transform);
+            let tile = RenderTile::of_tile_id(*id, id.overscale_to(id.canonical.z), false);
             self.render_tiles.push(tile);
             self.order.push(index);
         }

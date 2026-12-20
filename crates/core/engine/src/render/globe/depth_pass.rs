@@ -27,10 +27,12 @@ use mln_style::tile_id::CanonicalTileID;
 use crate::camera::{VerticalPerspectiveProjection, View};
 use crate::draw::context::Context;
 use crate::draw::draws::{Depth, Draw, Group};
-use crate::draw::indexes::DrawIndexes;
-use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
+use crate::draw::indexes::{DrawIndexes, Indexes};
+use crate::draw::objects::{DrawGeometry, Mesh, Textures};
 use crate::draw::range::DrawRange;
-use crate::draw::vertex_attribute::Uniforms;
+use crate::draw::store::IndexBuffer;
+use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+use crate::draw::vertices::VertexBuffer;
 use crate::render::globe::tile_mesh::tile_mesh;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::update_parameters::UpdateParameters;
@@ -38,16 +40,144 @@ use crate::shaders::programs;
 use crate::tile::OverscaledTileID;
 use crate::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 
+/// Shared GPU geometry for one subdivided globe surface tile key, reused by
+/// both [`GlobeDepthPass`] and [`GroundShadowPass`](crate::render::shadow::GroundShadowPass)
+/// so they upload a single vertex/index buffer pair per `(zoom, touches_north, touches_south)`.
+struct GlobeGroundGeometry {
+    vertices: VertexBuffer,
+    indexes: IndexBuffer,
+    vertex_count: usize,
+    index_count: usize,
+}
+
+impl GlobeGroundGeometry {
+    fn new(context: &mut Context, canonical: &CanonicalTileID) -> Self {
+        let mesh = tile_mesh(canonical, true, SubdivisionGranularitySetting::globe().tile);
+        let vertex_count = mesh.vertices.len();
+        let vertices = context.add_vertices(mesh.vertices);
+        let indices = mesh.triangles.as_flattened().to_vec();
+        let index_count = indices.len();
+        let indexes = context.add_indexes(Indexes::new(indices));
+        GlobeGroundGeometry { vertices, indexes, vertex_count, index_count }
+    }
+
+    fn draw_geometry(&self) -> DrawGeometry {
+        let mut vertices = VertexAttributeArray::new();
+        vertices.set_shared(
+            "pos",
+            SharedAttribute::new(self.vertices.clone(), AttributeDataType::Short2, 0, size_of::<[i16; 2]>() as u32),
+        );
+        DrawGeometry {
+            vertices,
+            vertex_count: self.vertex_count,
+            mode: DrawMode::Triangles(),
+            ranges: vec![DrawRange::indexes(self.index_count)],
+            indexes: DrawIndexes::Shared(self.indexes.clone()),
+            instances: None,
+        }
+    }
+}
+
+struct GroundMeshEntry {
+    geometry: GlobeGroundGeometry,
+    depth_mesh: Option<Mesh>,
+    shadow_mesh: Option<Mesh>,
+    last_drawn: u64,
+}
+
+/// Shared cache of subdivided globe ground geometry and per-pass [`Mesh`]es
+/// used by [`GlobeDepthPass`] and [`GroundShadowPass`](crate::render::shadow::GroundShadowPass).
+#[derive(Default)]
+pub(crate) struct GlobeGroundMeshes {
+    entries: BTreeMap<MeshKey, GroundMeshEntry>,
+    frames: u64,
+}
+
+impl GlobeGroundMeshes {
+    /// Advances the frame counter on the globe, or releases cached meshes when
+    /// leaving globe projection.
+    pub(crate) fn begin_frame(&mut self, is_globe: bool) {
+        if !is_globe {
+            self.clear();
+            return;
+        }
+        self.frames += 1;
+    }
+
+    /// Returns the globe-depth [`Mesh`] for `canonical`, sharing its GPU
+    /// geometry buffers with the ground-shadow pass.
+    pub(crate) fn depth_mesh(
+        &mut self,
+        context: &mut Context,
+        shader: &ShaderKey,
+        canonical: &CanonicalTileID,
+    ) -> &Mesh {
+        let frame = self.frames;
+        let entry = self.entry(context, canonical, frame);
+        let geometry = &entry.geometry;
+        entry.depth_mesh.get_or_insert_with(|| globe_depth_mesh(context, shader, geometry.draw_geometry()))
+    }
+
+    /// Returns the ground-shadow [`Mesh`] for `canonical`, sharing its GPU
+    /// geometry buffers with [`GlobeDepthPass`].
+    pub(crate) fn shadow_mesh(
+        &mut self,
+        context: &mut Context,
+        canonical: &CanonicalTileID,
+        make: impl FnOnce(&mut Context, DrawGeometry) -> Mesh,
+    ) -> &Mesh {
+        let frame = self.frames;
+        let entry = self.entry(context, canonical, frame);
+        let geometry = &entry.geometry;
+        entry.shadow_mesh.get_or_insert_with(|| make(context, geometry.draw_geometry()))
+    }
+
+    /// Releases cached depth meshes while preserving shared geometry and shadow
+    /// meshes.
+    pub(crate) fn clear_depth(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.depth_mesh = None;
+        }
+    }
+
+    /// Releases cached shadow meshes (and their shadow-map texture references)
+    /// while preserving shared geometry and depth meshes.
+    pub(crate) fn clear_shadow(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.shadow_mesh = None;
+        }
+    }
+
+    /// Drops entries no longer held by any pass, then evicts the least recently
+    /// drawn entries beyond [`MAX_MESHES`].
+    pub(crate) fn finish_frame(&mut self) {
+        self.entries.retain(|_, entry| entry.depth_mesh.is_some() || entry.shadow_mesh.is_some());
+        evict_meshes(&mut self.entries, self.frames, |entry| entry.last_drawn);
+    }
+
+    /// Releases all cached geometry and meshes.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn entry(&mut self, context: &mut Context, canonical: &CanonicalTileID, frame: u64) -> &mut GroundMeshEntry {
+        let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
+        let entry = self.entries.entry(key).or_insert_with(|| GroundMeshEntry {
+            geometry: GlobeGroundGeometry::new(context, canonical),
+            depth_mesh: None,
+            shadow_mesh: None,
+            last_drawn: frame,
+        });
+        entry.last_drawn = frame;
+        entry
+    }
+}
+
 /// Writes the planet into the depth buffer ahead of the translucent pass, so
 /// that 3D geometry behind the horizon is hidden by the globe the way the 2D
 /// layers are by their clip Z.
 #[derive(Default)]
 pub(crate) struct GlobeDepthPass {
-    /// The planet's meshes by [`MeshKey`], each drawn for every tile of the
-    /// cover that has its key, with the frame it was last drawn in.
-    meshes: BTreeMap<MeshKey, (Mesh, u64)>,
-    /// The frames the pass has drawn.
-    frames: u64,
     /// The frame's draws of them, which draw into depth in the translucent
     /// pass.
     frame: Group,
@@ -69,28 +199,22 @@ impl GlobeDepthPass {
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
+        meshes: &mut GlobeGroundMeshes,
         state: &View,
         update_parameters: &UpdateParameters,
         needed: bool,
     ) -> Vec<OverscaledTileID> {
         if !state.is_globe() || !needed {
             self.frame.clear();
-            self.meshes.clear();
+            meshes.clear_depth();
             return Vec::new();
         }
 
         let shader = context.shader_key(&programs::GLOBE_DEPTH, Uniforms::default(), ProjectionVariant::Globe);
-        self.frames += 1;
-        let frame = self.frames;
-
         let cover = globe_ground_cover(state, update_parameters);
 
         for tile_id in &cover {
-            let canonical = &tile_id.canonical;
-            let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
-            let (draw, last_drawn) =
-                self.meshes.entry(key).or_insert_with(|| (globe_depth_mesh(context, &shader, canonical), frame));
-            *last_drawn = frame;
+            let draw = meshes.depth_mesh(context, &shader, &tile_id.canonical);
             let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
             let projection = globe_ground_projection(state, None, tile_id, DEPTH_SETBACK);
             // The draws draw in the order their meshes were made, and those of
@@ -99,7 +223,6 @@ impl GlobeDepthPass {
             self.frame.push_at(draw, *tile_id, &projection, frame_draw, ());
         }
         self.frame.finish(gpu, context, None, []);
-        evict_meshes(&mut self.meshes, frame);
         cover
     }
 
@@ -133,22 +256,6 @@ pub(crate) fn globe_ground_cover(view: &View, update_parameters: &UpdateParamete
     )
 }
 
-/// Subdivided globe surface geometry for `canonical`.
-pub(crate) fn globe_ground_geometry(canonical: &CanonicalTileID) -> DrawGeometry {
-    let mesh = tile_mesh(canonical, true, SubdivisionGranularitySetting::globe().tile);
-    let vertex_count = mesh.vertices.len();
-    let bytes = bytemuck::cast_slice(&mesh.vertices).to_vec();
-    let indices = mesh.triangles.as_flattened().to_vec();
-    DrawGeometry {
-        vertices: raw_vertices("pos", bytes, vertex_count, AttributeDataType::Short2),
-        vertex_count,
-        mode: DrawMode::Triangles(),
-        ranges: vec![DrawRange::indexes(indices.len())],
-        indexes: DrawIndexes::new(indices),
-        instances: None,
-    }
-}
-
 /// Projects `tile_id` onto the globe surface pushed back by [`ground_setback`]
 /// and clip-depth `depth_setback`.
 pub(crate) fn globe_ground_projection(
@@ -175,28 +282,21 @@ pub(crate) fn globe_ground_projection(
     projection.ubo_with_depth(depth_setback, false)
 }
 
-/// The planet's depth mesh of the tiles with the key of `canonical`.
-fn globe_depth_mesh(context: &mut Context, shader: &ShaderKey, canonical: &CanonicalTileID) -> Mesh {
+/// The planet's depth mesh for shared globe ground `geometry`.
+fn globe_depth_mesh(context: &mut Context, shader: &ShaderKey, geometry: DrawGeometry) -> Mesh {
     // The far hemisphere is clockwise on screen on every backend, Vulkan
     // included, since its shaders flip Y.
-    Mesh::new(
-        context,
-        shader.clone(),
-        ColorMode::disabled(),
-        CullFaceMode::back_ccw(),
-        globe_ground_geometry(canonical),
-        Textures::default(),
-    )
+    Mesh::new(context, shader.clone(), ColorMode::disabled(), CullFaceMode::back_ccw(), geometry, Textures::default())
 }
 
 /// Drops the meshes drawn longest ago, never one drawn in `frame`, until at
 /// most [`MAX_MESHES`] remain.
-pub(crate) fn evict_meshes<T>(meshes: &mut BTreeMap<MeshKey, (T, u64)>, frame: u64) {
+fn evict_meshes<T>(meshes: &mut BTreeMap<MeshKey, T>, frame: u64, last_drawn: impl Fn(&T) -> u64) {
     while meshes.len() > MAX_MESHES {
         let oldest = meshes
             .iter()
-            .filter(|(_, (_, last_drawn))| *last_drawn < frame)
-            .min_by_key(|(_, (_, last_drawn))| *last_drawn)
+            .filter(|(_, entry)| last_drawn(entry) < frame)
+            .min_by_key(|(_, entry)| last_drawn(entry))
             .map(|(key, _)| *key);
         let Some(oldest) = oldest else {
             break;

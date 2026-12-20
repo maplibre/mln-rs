@@ -1,25 +1,23 @@
-// A render tile is a tile as a frame draws it: where it draws, its
-// matrices, and what it copies of the tile and its render entry (its id,
-// hold-for-fade state and whether it draws a visible layer) when the
-// frame's update makes it. It lives in its render source, apart from the
-// tile store. The frame's phases look the tile's contents up through its
-// source, in the store by the tile's slot and id (`TileContent`, `FrameTile`);
-// the store changes them only in the frame's update, before the layers read
-// them.
+// A render tile is a tile as a frame draws it: what it copies of the tile
+// and its render entry (its id, hold-for-fade state and whether it draws a
+// visible layer) when the frame's update makes it. It lives in its render
+// source, apart from the tile store. The frame's phases look the tile's
+// contents up through its source, in the store by the tile's slot and id
+// (`TileContent`, `FrameTile`); the store changes them only in the frame's
+// update, before the layers read them.
 
 use std::time::Duration;
 
-use glam::{DMat4, Vec2};
+use glam::Vec2;
 use mln_style::constants;
 use mln_style::types::TranslateAnchorType;
 
-use crate::camera::{ProjectionData, View};
+use crate::camera::View;
 use crate::draw::identity::SimpleIdentity;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::layer::render_layer::Layer;
 use crate::layer::tile_input::TileData;
 use crate::layer::tile_input::input::Find;
-use crate::render::paint_parameters::TransformParameters;
 use crate::render::pass::{Pass, Passes};
 use crate::source::render_image_source::ImageTile;
 use crate::tile::{DataTileID, OverscaledTileID, UnwrappedTileID};
@@ -27,13 +25,10 @@ use crate::tile_store::contents::Contents;
 use crate::tile_store::tile::Tile;
 use crate::tile_store::tile_mask::TileMask;
 
-/// A tile of a source that the frame draws: its id, its projection, and
-/// what of its contents the layers draw.
+/// A tile of a source that the frame draws: its id and what of its contents
+/// the layers draw.
 pub struct RenderTile {
     pub(crate) id: UnwrappedTileID,
-    /// The projection contract for this tile; `matrix` is its main matrix.
-    pub(crate) projection: ProjectionData,
-    pub(crate) matrix: DMat4,
 
     /// The overscaled zoom level at which this tile's data was laid out
     /// (`>= id.canonical.z`).
@@ -75,9 +70,6 @@ impl RenderTile {
         debug_assert_eq!(id.canonical, data_id.canonical);
         RenderTile {
             id,
-            projection: ProjectionData::default(),
-            // `set_projection` sets it.
-            matrix: DMat4::ZERO,
             overscaled_z: data_id.overscaled_z,
             tile_hold_for_fade: hold_for_fade,
             slot: None,
@@ -146,29 +138,11 @@ impl RenderTile {
         self.tile_hold_for_fade
     }
 
-    /// The tile's projection in the frame.
-    #[must_use]
-    pub fn projection(&self) -> &ProjectionData {
-        &self.projection
-    }
-
-    /// The tile's main matrix in the frame: its projection's.
-    #[must_use]
-    pub fn matrix(&self) -> &DMat4 {
-        &self.matrix
-    }
-
     /// The parts of the tile's extent that should be drawn, omitting sub-tiles
     /// covered by finer rendered tiles.
     #[must_use]
     pub fn mask(&self) -> &TileMask {
         &self.mask
-    }
-
-    /// Sets the tile's projection and its standard matrix for `transform`.
-    pub(crate) fn set_projection(&mut self, transform: &TransformParameters) {
-        self.projection = transform.view.projection_data_with(&self.id, &transform.proj_matrix);
-        self.matrix = self.projection.main_matrix;
     }
 }
 

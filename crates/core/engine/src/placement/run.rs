@@ -20,6 +20,7 @@ use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::render_layer::{FrameSourceTiles, Layer, RenderLayer};
 use crate::map::MapMode;
 use crate::placement::CollisionIndex;
+use crate::render::paint_parameters::TransformParameters;
 use crate::render::terrain::TerrainElevation;
 use crate::render::update_parameters::UpdateParameters;
 use crate::worker::job::SourceKey;
@@ -39,6 +40,7 @@ pub(crate) trait ErasedPlacement {
         layer: &dyn RenderLayer,
         tiles: Option<FrameSourceTiles<'_>>,
         source: Option<SourceKey>,
+        transform: &TransformParameters,
     ) -> bool;
     fn prepare(&mut self, layers: &[PlacingLayer], cx: &mut PrepareCx<'_>) -> Prepared;
     fn begin(&mut self, cx: &mut PlaceCx<'_>);
@@ -72,6 +74,7 @@ impl<P: Placement> ErasedPlacement for P {
         layer: &dyn RenderLayer,
         tiles: Option<FrameSourceTiles<'_>>,
         source: Option<SourceKey>,
+        transform: &TransformParameters,
     ) -> bool {
         let base = layer.base();
         let any: &dyn Any = &*base.evaluated_properties;
@@ -82,7 +85,7 @@ impl<P: Placement> ErasedPlacement for P {
         let tiles = tiles
             .map(|tiles| tiles.at::<P::Layer>(tiles.found(base.found()), &base.style.base().id))
             .unwrap_or_default();
-        Placement::collect(self, &CollectCx { key, values, source }, &tiles)
+        Placement::collect(self, &CollectCx { key, values, source, transform }, &tiles)
     }
 
     fn prepare(&mut self, layers: &[PlacingLayer], cx: &mut PrepareCx<'_>) -> Prepared {
@@ -211,13 +214,14 @@ impl Placements {
         layer: &dyn RenderLayer,
         tiles: Option<FrameSourceTiles<'_>>,
         source: Option<SourceKey>,
+        transform: &TransformParameters,
     ) {
         let style = &layer.base().style;
         let name = style.type_name();
         let Some(index) = self.participants.iter().position(|participant| participant.layer_type() == name) else {
             return;
         };
-        if self.participants[index].collect(key, layer, tiles, source) {
+        if self.participants[index].collect(key, layer, tiles, source, transform) {
             self.layers.push(FrameLayer { participant: index, key, style: Arc::clone(style) });
         }
     }

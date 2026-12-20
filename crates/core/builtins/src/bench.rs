@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use mln_engine::UpdateParameters;
-use mln_engine::bench::{HeldBuckets, LaidOut, PlacingLayers, place_alone, placing_layers, render_tiles};
+use mln_engine::bench::{HeldBuckets, LaidOut, PlacingLayers, place_alone, placed_tiles, placing_layers};
 use mln_engine::placement::LaidBuckets;
 use mln_style::error::Error;
 use mln_style::layer::LayerStyle;
@@ -18,7 +18,7 @@ use mln_style::types::VisibilityType;
 use crate::layers::symbol::bucket::SymbolBucket;
 use crate::layers::symbol::layer::RenderSymbolLayer;
 use crate::layers::symbol::placement::cross_tile_index::CrossTileSymbolIndex;
-use crate::layers::symbol::placement::{PlacedTile, SymbolLayer, SymbolPlacement, symbol_translates};
+use crate::layers::symbol::placement::{SymbolLayer, SymbolPlacement, symbol_translates};
 
 /// The symbols of laid-out tiles in a view, as a renderer finds which to
 /// show: the buckets its symbol layers place and draw, each tile's matrices
@@ -50,7 +50,7 @@ impl SymbolView {
     /// takes from a map: a comparison builds this module against libraries
     /// whose updates have other fields.
     pub fn new(source: &str, tiles: &[&LaidOut], update: UpdateParameters) -> Result<SymbolView, Error> {
-        let render_tiles = render_tiles(tiles.iter().map(|laid_out| laid_out.id()), &update.view);
+        let tiles_with_placed = placed_tiles(tiles.iter().map(|laid_out| laid_out.id()), &update.view);
 
         let parameters = PropertyEvaluationParameters::new(update.view.zoom());
         let mut layers = Vec::new();
@@ -68,13 +68,13 @@ impl SymbolView {
             let translates = symbol_translates(&values);
             let mut symbol_layer = SymbolLayer::new(layers.len(), Arc::clone(&values.style));
             let mut buckets = HeldBuckets::take();
-            for (laid_out, tile) in tiles.iter().zip(&render_tiles) {
+            for (laid_out, (tile, placed)) in tiles.iter().zip(&tiles_with_placed) {
                 let Some(key) = buckets.hold::<SymbolBucket>(laid_out, layer.id(), tile) else { continue };
                 held.push(key);
                 let laid: &dyn LaidBuckets = &buckets;
                 let Some(bucket) = laid.get::<SymbolBucket>(&key) else { continue };
                 let feature_index = || Some(Arc::clone(laid_out.feature_index()));
-                symbol_layer.add_bucket(&values, &PlacedTile::new(tile), key, bucket, feature_index, translates);
+                symbol_layer.add_bucket(&values, placed, key, bucket, feature_index, translates);
             }
             buckets.restore();
             if !symbol_layer.is_empty() {
