@@ -104,13 +104,13 @@ impl FrameSlot {
         self.wake();
     }
 
-    pub(crate) fn fail(&self, message: String) {
+    fn fail(&self, message: &str) {
         {
             let mut state = self.state.lock();
             if state.failure.is_some() {
                 return;
             }
-            state.failure = Some(message.clone());
+            state.failure = Some(message.to_owned());
         }
         tracing::warn!(target: crate::log_target::STYLE, reason = %message, "A video source failed");
         self.wake();
@@ -155,8 +155,8 @@ impl FrameSink {
     /// Tells the map that the video can't play, and why: none of its URLs
     /// plays, or the player broke. Any frame already uploaded stays drawn,
     /// and only the first failure counts.
-    pub fn fail(&self, message: impl Into<String>) {
-        self.slot.fail(message.into());
+    pub fn fail(&self, message: impl AsRef<str>) {
+        self.slot.fail(message.as_ref());
     }
 }
 
