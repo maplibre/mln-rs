@@ -12,6 +12,7 @@ use std::cell::OnceCell;
 #[cfg(test)]
 use std::collections::BTreeSet;
 use std::ops::{Deref, Range};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
@@ -119,7 +120,7 @@ impl MvtTile {
     /// The first layer named `name`, decoded; `None` if there is none.
     pub(crate) fn layer(&self, name: &str) -> Result<Option<MvtLayer<'_>>, TileError> {
         let Some((_, data)) = self.find(name)? else { return Ok(None) };
-        Ok(Some(MvtLayer { layer: Decoded::Owned(MvtLazyLayer::decode(data)?) }))
+        Ok(Some(MvtLayer { layer: Decoded::Owned(DecodedLayer::decode(data)?) }))
     }
 
     /// Whether the tile has a layer named `name`, found without decoding it.
@@ -141,7 +142,7 @@ impl MvtTile {
 pub(crate) struct MvtLayers<'a> {
     tile: &'a MvtTile,
     /// By place among the tile's layers.
-    decoded: Box<[OnceCell<MvtLazyLayer<'a>>]>,
+    decoded: Box<[OnceCell<DecodedLayer<'a>>]>,
 }
 
 impl<'a> MvtLayers<'a> {
@@ -159,11 +160,60 @@ impl<'a> MvtLayers<'a> {
         let layer = if let Some(layer) = cell.get() {
             layer
         } else {
-            let layer = MvtLazyLayer::decode(data)?;
+            let layer = DecodedLayer::decode(data)?;
             cell.get_or_init(|| layer)
         };
         Ok(Some(MvtLayer { layer: Decoded::Kept(layer) }))
     }
+}
+
+/// A decoded MVT layer together with a flag set once every feature's tags have
+/// been verified by a full layer scan.
+struct DecodedLayer<'a> {
+    layer: MvtLazyLayer<'a>,
+    /// Set once every feature in `layer` has had its tags verified.
+    all_tags_valid: AtomicBool,
+}
+
+impl<'a> DecodedLayer<'a> {
+    fn decode(data: &'a [u8]) -> Result<Self, TileError> {
+        Ok(DecodedLayer { layer: MvtLazyLayer::decode(data)?, all_tags_valid: AtomicBool::new(false) })
+    }
+
+    fn ensure_tags_valid(&self, feature: &MvtLazyFeature<'_, '_>) -> Result<(), TileError> {
+        if self.all_tags_valid.load(Ordering::Relaxed) || !feature.has_properties() {
+            return Ok(());
+        }
+        validate_tags(&self.layer, feature)
+    }
+}
+
+/// Verifies that `feature`'s packed tags have even length and in-bounds key
+/// and value indices, without reading the key or value tables on the valid
+/// path.
+fn validate_tags(layer: &MvtLazyLayer<'_>, feature: &MvtLazyFeature<'_, '_>) -> Result<(), TileError> {
+    let key_count = layer.keys().len();
+    let value_count = layer.values().len();
+    let mut tags = feature.tags();
+    while let Some(key_idx) = tags.next() {
+        let Some(value_idx) = tags.next() else {
+            return fail_tag_validation(feature);
+        };
+        if key_idx as usize >= key_count || value_idx as usize >= value_count {
+            return fail_tag_validation(feature);
+        }
+    }
+    Ok(())
+}
+
+/// Produces fast-mvt's exact error for a feature whose tags failed
+/// [`validate_tags`].
+#[cold]
+fn fail_tag_validation(feature: &MvtLazyFeature<'_, '_>) -> Result<(), TileError> {
+    for property in feature.properties() {
+        property?;
+    }
+    Ok(())
 }
 
 /// A layer of an [`MvtTile`], decoded.
@@ -173,14 +223,14 @@ pub struct MvtLayer<'a> {
 
 /// A decoded layer, its own or one that [`MvtLayers`] keeps.
 enum Decoded<'a> {
-    Owned(MvtLazyLayer<'a>),
-    Kept(&'a MvtLazyLayer<'a>),
+    Owned(DecodedLayer<'a>),
+    Kept(&'a DecodedLayer<'a>),
 }
 
 impl<'a> Deref for Decoded<'a> {
-    type Target = MvtLazyLayer<'a>;
+    type Target = DecodedLayer<'a>;
 
-    fn deref(&self) -> &MvtLazyLayer<'a> {
+    fn deref(&self) -> &DecodedLayer<'a> {
         match self {
             Decoded::Owned(layer) => layer,
             Decoded::Kept(layer) => layer,
@@ -217,21 +267,27 @@ impl ValueCode {
 
 impl MvtLayer<'_> {
     pub(crate) fn name(&self) -> &str {
-        self.layer.name()
+        self.layer.layer.name()
     }
 
     pub(crate) fn extent(&self) -> u32 {
-        self.layer.extent()
+        self.layer.layer.extent()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.layer.feature_count()
+        self.layer.layer.feature_count()
+    }
+
+    /// Whether the layer's key table contains `key`.
+    #[must_use]
+    pub fn has_key(&self, key: &str) -> bool {
+        self.layer.layer.keys().contains(&key)
     }
 
     /// The decoded value-table entry at `index`; `None` for out-of-range or
     /// null.
     pub(crate) fn value_at(&self, index: u32) -> Option<ValueRef<'_>> {
-        match to_value_ref(*self.layer.values().get(index as usize)?) {
+        match to_value_ref(*self.layer.layer.values().get(index as usize)?) {
             ValueRef::Null => None,
             value => Some(value),
         }
@@ -241,23 +297,22 @@ impl MvtLayer<'_> {
     /// [`TileError::OutOfRange`] past the end, and with fast-mvt's error for
     /// a feature it can't decode or a malformed tag.
     pub(crate) fn feature(&self, i: usize) -> Result<MvtFeature<'_>, TileError> {
-        let feature = match self.layer.feature(i) {
+        let feature = match self.layer.layer.feature(i) {
             Some(feature) => feature?,
-            None => return Err(TileError::out_of_range(i, self.layer.feature_count())),
+            None => return Err(TileError::out_of_range(i, self.layer.layer.feature_count())),
         };
-        for property in feature.properties() {
-            property?;
-        }
-        Ok(MvtFeature { layer: &self.layer, feature })
+        self.layer.ensure_tags_valid(&feature)?;
+        Ok(MvtFeature { layer: &self.layer.layer, feature })
     }
 
     /// Extracts raw geometry types and value-table indices for every key in
     /// `keys` not yet present in `target`, scanning the layer's features at
     /// most once. Returns `false` if any feature or tag is malformed.
     pub(crate) fn extract_key_codes(&self, keys: &[String], target: &mut MvtKeyCodes) -> bool {
-        let need_geom = target.geom_types.is_empty() && self.layer.feature_count() > 0;
+        let raw = &self.layer.layer;
+        let need_geom = target.geom_types.is_empty() && raw.feature_count() > 0;
         let mut missing_present: Vec<String> = Vec::new();
-        let layer_keys = self.layer.keys();
+        let layer_keys = raw.keys();
         for key in keys {
             if target.columns.contains_key(key) {
                 continue;
@@ -271,14 +326,14 @@ impl MvtLayer<'_> {
         if !need_geom && missing_present.is_empty() {
             return true;
         }
-        let count = self.layer.feature_count();
-        let value_count = self.layer.values().len();
+        let count = raw.feature_count();
+        let value_count = raw.values().len();
         let slots: Vec<Option<usize>> =
             layer_keys.iter().map(|key| missing_present.iter().position(|k| k == key)).collect();
         let mut geom_types = if need_geom { vec![0u8; count] } else { Vec::new() };
         let mut cols: Vec<Vec<ValueCode>> =
             (0..missing_present.len()).map(|_| vec![ValueCode::ABSENT; count]).collect();
-        for (i, feature) in self.layer.features().enumerate() {
+        for (i, feature) in raw.features().enumerate() {
             let Ok(feature) = feature else { return false };
             if need_geom {
                 geom_types[i] = feature.geom_type_value().unwrap_or(0) as u8;
@@ -297,6 +352,7 @@ impl MvtLayer<'_> {
                 }
             }
         }
+        self.layer.all_tags_valid.store(true, Ordering::Relaxed);
         if need_geom {
             target.geom_types = geom_types.into_boxed_slice();
         }
@@ -312,17 +368,17 @@ impl MvtLayer<'_> {
     /// malformed feature, leaving its error to `feature`.
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         const ABSENT: u32 = ValueCode::ABSENT.0;
-        let count = self.layer.feature_count();
+        let raw = &self.layer.layer;
+        let count = raw.feature_count();
         // Grouping costs about as much as evaluating each feature once.
         let limit = count / 4 + 8;
-        let value_count = self.layer.values().len();
-        let slots: Vec<Option<usize>> =
-            (self.layer.keys().iter()).map(|key| keys.iter().position(|k| k == key)).collect();
+        let value_count = raw.values().len();
+        let slots: Vec<Option<usize>> = (raw.keys().iter()).map(|key| keys.iter().position(|k| k == key)).collect();
         let mut index: HashMap<Box<[u32]>, u32> = HashMap::default();
         let mut codes = vec![ABSENT; keys.len() + 1];
         let mut of_feature = Vec::with_capacity(count);
         let mut first = Vec::new();
-        for (i, feature) in self.layer.features().enumerate() {
+        for (i, feature) in raw.features().enumerate() {
             let feature = feature.ok()?;
             codes.fill(ABSENT);
             codes[keys.len()] = feature.geom_type_value().unwrap_or(0) as u32;
@@ -352,6 +408,7 @@ impl MvtLayer<'_> {
             };
             of_feature.push(group);
         }
+        self.layer.all_tags_valid.store(true, Ordering::Relaxed);
         Some(FeatureGroups::from_assignments(&of_feature, first))
     }
 }
@@ -420,6 +477,9 @@ impl MvtFeature<'_> {
     /// The value of the first tag whose key is `key`; `None` for none or a
     /// null value.
     pub(crate) fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        if !self.feature.has_properties() {
+            return None;
+        }
         let (_, value) = self.tags().find(|&(tag_key, _)| tag_key == key)?;
         match to_value_ref(value) {
             ValueRef::Null => None,
@@ -431,8 +491,10 @@ impl MvtFeature<'_> {
     /// sorted by key before they are copied, so that the map is built by
     /// appending and a repeated key is copied once.
     pub(crate) fn properties(&self) -> PropertyMap {
-        // A feature seldom has a key twice: room for one tag per key.
-        let mut tags = Vec::with_capacity(self.layer.keys().len());
+        if !self.feature.has_properties() {
+            return PropertyMap::new();
+        }
+        let mut tags = Vec::with_capacity(self.feature.properties().len());
         tags.extend(self.tags());
         // Stable, so the first of a repeated key stays first and is kept.
         tags.sort_by_key(|&(key, _)| key);
@@ -561,7 +623,7 @@ mod tests {
     #[test]
     fn layers_decode_each_layer_once() {
         fn decoded<'a>(layer: &'a MvtLayer<'a>) -> *const MvtLazyLayer<'a> {
-            &raw const *layer.layer
+            &raw const layer.layer.layer
         }
         let tile = MvtTile::new(Arc::new(MVT.clone()));
         let layers = MvtLayers::new(&tile);
@@ -597,5 +659,88 @@ mod tests {
         assert_eq!(error(&[3], 1.0), "unknown command");
         assert_eq!(error(&[17, 2, 4, 2], 1.0), "geometry command parameters past the end");
         assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");
+    }
+
+    #[test]
+    fn layer_reports_present_and_absent_keys() {
+        let tile = MvtTile::new(Arc::new(MVT.clone()));
+        let admin = tile.layer("admin").unwrap().unwrap();
+        assert!(admin.has_key("disputed"));
+        assert!(admin.has_key("admin_level"));
+        assert!(!admin.has_key("mapbox_clip_start"));
+        assert!(!admin.has_key("mapbox_clip_end"));
+    }
+
+    #[test]
+    fn repeated_feature_reads_keep_values_and_tag_errors() {
+        use std::sync::atomic::Ordering;
+
+        use mln_style::hash::HashMap;
+
+        use super::MvtKeyCodes;
+        use crate::tile::vector_tile_test::{bytes_field, varint, varint_field};
+
+        let make_tile = |keys: &[&[u8]], tags: &[u64]| {
+            let mut packed_tags = Vec::new();
+            for &tag in tags {
+                varint(&mut packed_tags, tag);
+            }
+            let mut feature = Vec::new();
+            varint_field(&mut feature, 1, 1);
+            bytes_field(&mut feature, 2, &packed_tags);
+            varint_field(&mut feature, 3, 1);
+            bytes_field(&mut feature, 4, &[9, 0, 0]);
+            let mut value = Vec::new();
+            bytes_field(&mut value, 1, b"v");
+            let mut layer = Vec::new();
+            varint_field(&mut layer, 15, 2);
+            bytes_field(&mut layer, 1, b"l");
+            bytes_field(&mut layer, 2, &feature);
+            for key in keys {
+                bytes_field(&mut layer, 3, key);
+            }
+            bytes_field(&mut layer, 4, &value);
+            varint_field(&mut layer, 5, 4096);
+            let mut tile = Vec::new();
+            bytes_field(&mut tile, 3, &layer);
+            MvtTile::new(Arc::new(tile))
+        };
+
+        // Empty key table and untagged feature.
+        let empty = make_tile(&[], &[]);
+        let layer = empty.layer("l").unwrap().unwrap();
+        assert!(!layer.has_key("k"));
+        let feature = layer.feature(0).unwrap();
+        assert_eq!(feature.value_ref("k"), None);
+        assert!(feature.properties().is_empty());
+
+        // Valid layer: extract_key_codes marks all tags valid; repeated reads keep values.
+        let valid = make_tile(&[b"k"], &[0, 0]);
+        let layers = MvtLayers::new(&valid);
+        let layer = layers.layer("l").unwrap().unwrap();
+        let mut codes = MvtKeyCodes { geom_types: Box::new([]), columns: HashMap::default() };
+        assert!(layer.extract_key_codes(&["k".to_owned()], &mut codes));
+        assert!(layer.layer.all_tags_valid.load(Ordering::Relaxed));
+        let again = layers.layer("l").unwrap().unwrap();
+        assert_eq!(again.feature(0).unwrap().value_ref("k"), Some(mln_style::feature::ValueRef::String("v")));
+        assert_eq!(again.feature(0).unwrap().value_ref("missing"), None);
+
+        // Malformed tags: failed scan does not cache validity, and repeated
+        // feature reads keep fast-mvt's exact error.
+        for (tags, expected) in [
+            (&[5, 0][..], "invalid key index 5"),
+            (&[0, 5][..], "invalid value index 5"),
+            (&[0][..], "invalid feature tags length: 1"),
+        ] {
+            let bad = make_tile(&[b"k"], tags);
+            let layers = MvtLayers::new(&bad);
+            let layer = layers.layer("l").unwrap().unwrap();
+            let mut codes = MvtKeyCodes { geom_types: Box::new([]), columns: HashMap::default() };
+            assert!(!layer.extract_key_codes(&["k".to_owned()], &mut codes));
+            assert!(layer.group_features(&["k".to_owned()]).is_none());
+            assert!(!layer.layer.all_tags_valid.load(Ordering::Relaxed));
+            assert_eq!(layer.feature(0).err().unwrap().to_string(), expected);
+            assert_eq!(layer.feature(0).err().unwrap().to_string(), expected);
+        }
     }
 }

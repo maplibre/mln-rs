@@ -747,7 +747,11 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         0.0
     }
 
-    fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, FillExtrusion>) -> FillExtrusionBucket {
+    fn create_bucket(
+        layout: &Self::Layout,
+        cx: &BuildCx<'_, FillExtrusion>,
+        _source_layer: &mln_engine::tile::TileLayer<'_>,
+    ) -> FillExtrusionBucket {
         let units_per_meter = tile_units_per_ground_meter(cx.world(), cx.canonical());
         let mut bucket =
             FillExtrusionBucket::new(layout.clone(), cx.binders(), cx.subdivision_granularity(), units_per_meter);

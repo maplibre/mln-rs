@@ -6,12 +6,11 @@ use mln_engine::layer::binders::{
 };
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::OverscaledTileID;
-use mln_engine::tile::feature::numeric_value_f64;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image};
-use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
+use mln_style::feature::{GeometryCoordinates, GeometryTileFeature, ValueRef};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
@@ -166,6 +165,10 @@ pub(crate) struct LineBucket {
     /// How many times the tile is magnified past its data's zoom.
     pub(crate) overscaling: u32,
     subdivision_granularity: SubdivisionGranularitySetting,
+    /// Whether the source layer may carry `mapbox_clip_start`/`mapbox_clip_end`
+    /// properties; only read while building the bucket.
+    #[wire(skip)]
+    may_clip: bool,
 }
 
 impl LineBucket {
@@ -194,7 +197,16 @@ impl LineBucket {
             zoom: f32::from(tile.overscaled_z),
             overscaling: tile.overscale_factor(),
             subdivision_granularity,
+            may_clip: true,
         }
+    }
+
+    /// Sets whether features added to this bucket may carry
+    /// `mapbox_clip_start`/`mapbox_clip_end`.
+    #[must_use]
+    pub(crate) fn with_may_clip(mut self, may_clip: bool) -> Self {
+        self.may_clip = may_clip;
+        self
     }
 
     /// How far outside a feature a query for `layer` still hits it, from
@@ -296,9 +308,12 @@ impl LineBucket {
         canonical: &CanonicalTileID,
         world: &WorldMapping,
     ) -> LineOptions {
-        let clip = match (feature.value("mapbox_clip_start"), feature.value("mapbox_clip_end")) {
-            (Some(start), Some(end)) => numeric_value_f64(&start).zip(numeric_value_f64(&end)),
-            _ => None,
+        let clip = if self.may_clip {
+            feature.value_ref("mapbox_clip_start").and_then(numeric_value_ref_f64).and_then(|start| {
+                feature.value_ref("mapbox_clip_end").and_then(numeric_value_ref_f64).map(|end| (start, end))
+            })
+        } else {
+            None
         };
         let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
             .with_canonical_tile_id(Some(canonical))
@@ -312,6 +327,15 @@ impl LineBucket {
             overscaling: self.overscaling,
             clip: clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 }),
         }
+    }
+}
+
+fn numeric_value_ref_f64(value: ValueRef<'_>) -> Option<f64> {
+    match value {
+        ValueRef::Uint(t) => Some(t as f64),
+        ValueRef::Int(t) => Some(t as f64),
+        ValueRef::Double(t) => Some(t),
+        _ => None,
     }
 }
 

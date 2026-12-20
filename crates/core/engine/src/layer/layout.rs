@@ -264,7 +264,7 @@ impl Selection<'_> {
     /// The indexes of the selected features of `layer`, in feature order,
     /// decoding only those that the filter evaluates.
     pub fn indexes(&self, layer: &TileLayer<'_>) -> Result<Vec<usize>, Error> {
-        if self.selected.is_some() {
+        if self.selected.is_some() || self.filter.expression.is_none() {
             return Ok(self.candidates(layer.len()).collect());
         }
         let mut indexes = Vec::new();

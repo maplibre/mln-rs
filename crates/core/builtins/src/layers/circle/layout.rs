@@ -22,57 +22,74 @@ pub(crate) struct CircleFeature {
     pub(crate) sort_key: f32,
 }
 
+enum SelectedCircles {
+    /// No `circle-sort-key`: features draw in source order with sort key 0.
+    Unsorted(Vec<usize>),
+    /// Features sorted by `circle-sort-key`.
+    Sorted(Vec<CircleFeature>),
+}
+
+impl SelectedCircles {
+    fn is_empty(&self) -> bool {
+        match self {
+            SelectedCircles::Unsorted(indexes) => indexes.is_empty(),
+            SelectedCircles::Sorted(features) => features.is_empty(),
+        }
+    }
+}
+
 /// The features a tile's circles draw, in `circle-sort-key` order.
 pub(crate) struct CircleLayout {
-    pub(crate) features: Vec<CircleFeature>,
+    features: SelectedCircles,
 }
 
 impl Layout<Circle> for CircleLayout {
     type Bucket = CircleBucket;
 
     fn new(cx: &mut LayoutCx<'_, Circle>) -> Result<Self, Error> {
-        let zoom = cx.zoom();
-        let canonical = cx.tile().canonical;
-        let world = cx.world();
         let unevaluated_layout = &cx.layers()[0].style.layout;
         let sort_features_by_key = !unevaluated_layout.circle_sort_key.is_undefined();
-        let layout = unevaluated_layout.evaluate(&cx.parameters());
-        let sort_key_property = &layout.circle_sort_key;
 
-        let mut features: Vec<CircleFeature> = Vec::new();
         let tile_layer = cx.source_layer()?;
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
-        for i in selection.candidates(tile_layer.len()) {
-            let feature = tile_layer.feature(i)?;
-            if !selection.selects(&feature) {
-                continue;
-            }
-            let sort_key = if sort_features_by_key {
-                sort_key_property.evaluate(
+        let features = if sort_features_by_key {
+            let zoom = cx.zoom();
+            let canonical = cx.tile().canonical;
+            let world = cx.world();
+            let layout = unevaluated_layout.evaluate(&cx.parameters());
+            let sort_key_property = &layout.circle_sort_key;
+            let mut features: Vec<CircleFeature> = Vec::new();
+            for i in selection.candidates(tile_layer.len()) {
+                let feature = tile_layer.feature(i)?;
+                if !selection.selects(&feature) {
+                    continue;
+                }
+                let sort_key = sort_key_property.evaluate(
                     &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
                         .with_canonical_tile_id(Some(&canonical))
                         .with_world(Some(world)),
-                )
-            } else {
-                0.0
-            };
-            features.push(CircleFeature { i, sort_key });
-        }
-        if sort_features_by_key {
+                );
+                features.push(CircleFeature { i, sort_key });
+            }
             sort_by_sort_key(&mut features, |f| f.sort_key);
-        }
+            SelectedCircles::Sorted(features)
+        } else {
+            SelectedCircles::Unsorted(selection.indexes(&tile_layer)?)
+        };
 
         Ok(CircleLayout { features })
     }
 
     fn build(self, cx: &mut BuildCx<'_, Circle>) -> Result<Option<CircleBucket>, Error> {
+        if self.features.is_empty() {
+            return Ok(None);
+        }
         let source_layer = cx.source_layer()?;
         let mut bucket = CircleBucket { paint_property_binders: cx.binders(), ..CircleBucket::default() };
         let mode = cx.mode();
 
-        for circle_feature in &self.features {
-            let i = circle_feature.i;
+        let mut add = |i: usize, sort_key: f32| -> Result<(), Error> {
             let feature = source_layer.feature(i)?;
             let geometry = feature.geometry()?;
 
@@ -83,13 +100,26 @@ impl Layout<Circle> for CircleLayout {
             let in_tile =
                 |p: &&Point<i16>| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
             let points = geometry.iter().flatten().filter(|p| mode == MapMode::Tile || in_tile(p)).copied();
-            let sort_key = circle_feature.sort_key;
             add_point_quads(bucket.vertices.get_mut(), &mut bucket.segments, sort_key, points, |a1| {
                 CircleLayoutVertex { a1 }
             });
             cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
 
             cx.index(i, &geometry);
+            Ok(())
+        };
+
+        match &self.features {
+            SelectedCircles::Unsorted(indexes) => {
+                for &i in indexes {
+                    add(i, 0.0)?;
+                }
+            }
+            SelectedCircles::Sorted(features) => {
+                for circle_feature in features {
+                    add(circle_feature.i, circle_feature.sort_key)?;
+                }
+            }
         }
 
         Ok((!bucket.segments.is_empty()).then_some(bucket))

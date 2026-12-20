@@ -12,6 +12,7 @@ use std::sync::Arc;
 use mln_engine::image::ImageType;
 use mln_engine::layer::binders::{PatternDependency, PatternLayerMap};
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
+use mln_engine::tile::TileLayer;
 use mln_style::PropertyEvaluationParameters;
 #[cfg(any(feature = "layer-fill", feature = "layer-line"))]
 use mln_style::StyleValue as _;
@@ -88,7 +89,8 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
         world: &WorldMapping,
     ) -> f32;
     /// The bucket of the layout, with no features yet.
-    fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Self::Type>) -> Self::Bucket;
+    fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Self::Type>, source_layer: &TileLayer<'_>)
+    -> Self::Bucket;
     /// Adds `feature`, the feature at `index`, with its `geometry` and the
     /// patterns of its layers, to `bucket`.
     fn add_feature(
@@ -107,8 +109,25 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
     fn record_sdf_pattern(_bucket: &mut Self::Bucket, _layer_id: &str, _sdf: bool) {}
 }
 
+enum SelectedFeatures {
+    /// No data-driven pattern or sort key; `S::draws` is checked in `build`.
+    Indexes(Vec<usize>),
+    /// Features with per-feature patterns and/or sort keys, already filtered by
+    /// `S::draws`.
+    Evaluated(Vec<PatternFeature>),
+}
+
+impl SelectedFeatures {
+    fn is_empty(&self) -> bool {
+        match self {
+            SelectedFeatures::Indexes(indexes) => indexes.is_empty(),
+            SelectedFeatures::Evaluated(features) => features.is_empty(),
+        }
+    }
+}
+
 pub(crate) struct PatternLayout<S: PatternLayoutSpec> {
-    pub(crate) features: Vec<PatternFeature>,
+    features: SelectedFeatures,
     pub(crate) layout: S::Layout,
 }
 
@@ -132,78 +151,90 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
         let world = cx.world();
         let layout = S::evaluate_layout(&group[0], &cx.parameters());
 
-        let has_pattern = uses_pattern::<S>(group);
+        let mut has_data_driven_pattern = false;
         for layer_properties in group {
             let pattern_property = S::pattern_property(layer_properties);
-            let constant_pattern = pattern_property.faded();
-            // Add the constant pattern dependencies.
-            if pattern_property.is_constant() && !constant_pattern.to.id().is_empty() {
-                cx.need_image(constant_pattern.to.id(), ImageType::Pattern);
-                cx.need_image(constant_pattern.from.id(), ImageType::Pattern);
+            if pattern_property.is_constant() {
+                let constant_pattern = pattern_property.faded();
+                // Add the constant pattern dependencies.
+                if !constant_pattern.to.id().is_empty() {
+                    cx.need_image(constant_pattern.to.id(), ImageType::Pattern);
+                    cx.need_image(constant_pattern.from.id(), ImageType::Pattern);
+                }
+            } else {
+                has_data_driven_pattern = true;
             }
         }
-        let layer_properties_map = layers_by_id(group);
 
-        let mut features: Vec<PatternFeature> = Vec::new();
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
-        for i in selection.candidates(tile_layer.len()) {
-            let feature = tile_layer.feature(i)?;
-            if !S::draws(&feature) || !selection.selects(&feature) {
-                continue;
-            }
-            let mut pattern_dependency_map = PatternLayerMap::default();
-            if has_pattern {
-                for layer_properties in group {
-                    let layer_id = &layer_properties.style.id;
-                    if let Some(properties) = layer_properties_map.get(layer_id) {
-                        let pattern_property = S::pattern_property(properties);
-                        if !pattern_property.is_constant() {
-                            // For layers with non-data-constant pattern
-                            // properties, evaluate their expression and add
-                            // the patterns to the dependency vector
-                            let at = |zoom| {
-                                pattern_property.evaluate_faded(
-                                    &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
-                                        .with_available_images(Some(available_images))
-                                        .with_unavailable_images(Some(unavailable_images))
-                                        .with_canonical_tile_id(Some(&canonical))
-                                        .with_world(Some(world)),
-                                )
-                            };
-                            let [min, mid, max] = [at(zoom - 1.0), at(zoom), at(zoom + 1.0)];
+        let features = if !has_data_driven_pattern && !sorted {
+            SelectedFeatures::Indexes(selection.indexes(&tile_layer)?)
+        } else {
+            let layer_properties_map = has_data_driven_pattern.then(|| layers_by_id(group));
+            let mut features: Vec<PatternFeature> = Vec::new();
+            for i in selection.candidates(tile_layer.len()) {
+                let feature = tile_layer.feature(i)?;
+                if !S::draws(&feature) || !selection.selects(&feature) {
+                    continue;
+                }
+                let mut pattern_dependency_map = PatternLayerMap::default();
+                if let Some(layer_properties_map) = &layer_properties_map {
+                    for layer_properties in group {
+                        let layer_id = &layer_properties.style.id;
+                        if let Some(properties) = layer_properties_map.get(layer_id) {
+                            let pattern_property = S::pattern_property(properties);
+                            if !pattern_property.is_constant() {
+                                // For layers with non-data-constant pattern
+                                // properties, evaluate their expression and add
+                                // the patterns to the dependency vector
+                                let at = |zoom| {
+                                    pattern_property.evaluate_faded(
+                                        &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
+                                            .with_available_images(Some(available_images))
+                                            .with_unavailable_images(Some(unavailable_images))
+                                            .with_canonical_tile_id(Some(&canonical))
+                                            .with_world(Some(world)),
+                                    )
+                                };
+                                let [min, mid, max] = [at(zoom - 1.0), at(zoom), at(zoom + 1.0)];
 
-                            // An empty pattern name means no pattern, so it is not an
-                            // image dependency.
-                            for pattern in [&min, &mid, &max] {
-                                if !pattern.to.is_empty() {
-                                    cx.need_image(pattern.to.id(), ImageType::Pattern);
+                                // An empty pattern name means no pattern, so it is not an
+                                // image dependency.
+                                for pattern in [&min, &mid, &max] {
+                                    if !pattern.to.is_empty() {
+                                        cx.need_image(pattern.to.id(), ImageType::Pattern);
+                                    }
                                 }
+                                pattern_dependency_map.entry(layer_id.clone()).or_insert(PatternDependency {
+                                    min: min.to.id().to_owned(),
+                                    mid: mid.to.id().to_owned(),
+                                    max: max.to.id().to_owned(),
+                                });
                             }
-                            pattern_dependency_map.entry(layer_id.clone()).or_insert(PatternDependency {
-                                min: min.to.id().to_owned(),
-                                mid: mid.to.id().to_owned(),
-                                max: max.to.id().to_owned(),
-                            });
                         }
                     }
                 }
-            }
 
-            let sort_key = if sorted { S::sort_key(&layout, &feature, zoom, &canonical, world) } else { 0.0 };
-            features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
-        }
-        if sorted {
-            sort_by_sort_key(&mut features, |f| f.sort_key);
-        }
+                let sort_key = if sorted { S::sort_key(&layout, &feature, zoom, &canonical, world) } else { 0.0 };
+                features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
+            }
+            if sorted {
+                sort_by_sort_key(&mut features, |f| f.sort_key);
+            }
+            SelectedFeatures::Evaluated(features)
+        };
 
         Ok(PatternLayout { features, layout })
     }
 
     fn build(self, cx: &mut BuildCx<'_, S::Type>) -> Result<Option<S::Bucket>, Error> {
+        if self.features.is_empty() {
+            return Ok(None);
+        }
         let pattern_positions = cx.pattern_positions();
         let source_layer = cx.source_layer()?;
-        let mut bucket = S::create_bucket(&self.layout, cx);
+        let mut bucket = S::create_bucket(&self.layout, cx, &source_layer);
 
         let record_sdf_pattern = |bucket: &mut S::Bucket, layer_id: &str, image_id: &str| {
             if let Some(position) = pattern_positions.get(image_id) {
@@ -211,30 +242,48 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
             }
         };
 
-        for (layer_id, layer_properties) in &cx.layers_by_id() {
-            let pattern_property = S::pattern_property(layer_properties);
-            if pattern_property.is_constant() {
-                let pattern = pattern_property.faded();
-                record_sdf_pattern(&mut bucket, layer_id, pattern.from.id());
-                record_sdf_pattern(&mut bucket, layer_id, pattern.to.id());
+        if !pattern_positions.is_empty() {
+            for (layer_id, layer_properties) in &cx.layers_by_id() {
+                let pattern_property = S::pattern_property(layer_properties);
+                if pattern_property.is_constant() {
+                    let pattern = pattern_property.faded();
+                    record_sdf_pattern(&mut bucket, layer_id, pattern.from.id());
+                    record_sdf_pattern(&mut bucket, layer_id, pattern.to.id());
+                }
             }
         }
 
         Tessellator::with_shared(|tessellator| {
-            for pattern_feature in &self.features {
-                let i = pattern_feature.i;
-                let feature = source_layer.feature(i)?;
-                let patterns = pattern_feature.patterns();
-                let geometries = feature.geometry()?;
-
-                for (layer_id, pattern) in patterns {
-                    record_sdf_pattern(&mut bucket, layer_id, &pattern.min);
-                    record_sdf_pattern(&mut bucket, layer_id, &pattern.mid);
-                    record_sdf_pattern(&mut bucket, layer_id, &pattern.max);
+            match &self.features {
+                SelectedFeatures::Indexes(indexes) => {
+                    let empty_patterns = PatternLayerMap::default();
+                    for &i in indexes {
+                        let feature = source_layer.feature(i)?;
+                        if !S::draws(&feature) {
+                            continue;
+                        }
+                        let geometries = feature.geometry()?;
+                        cx.index(i, &geometries);
+                        S::add_feature(&mut bucket, cx, i, &feature, &geometries, &empty_patterns, tessellator);
+                    }
                 }
+                SelectedFeatures::Evaluated(features) => {
+                    for pattern_feature in features {
+                        let i = pattern_feature.i;
+                        let feature = source_layer.feature(i)?;
+                        let patterns = pattern_feature.patterns();
+                        let geometries = feature.geometry()?;
 
-                cx.index(i, &geometries);
-                S::add_feature(&mut bucket, cx, i, &feature, &geometries, patterns, tessellator);
+                        for (layer_id, pattern) in patterns {
+                            record_sdf_pattern(&mut bucket, layer_id, &pattern.min);
+                            record_sdf_pattern(&mut bucket, layer_id, &pattern.mid);
+                            record_sdf_pattern(&mut bucket, layer_id, &pattern.max);
+                        }
+
+                        cx.index(i, &geometries);
+                        S::add_feature(&mut bucket, cx, i, &feature, &geometries, patterns, tessellator);
+                    }
+                }
             }
             Ok::<_, Error>(())
         })?;
@@ -274,7 +323,7 @@ impl PatternLayoutSpec for FillLayoutSpec {
                 .with_world(Some(world)),
         )
     }
-    fn create_bucket(_layout: &Self::Layout, cx: &BuildCx<'_, Fill>) -> FillBucket {
+    fn create_bucket(_layout: &Self::Layout, cx: &BuildCx<'_, Fill>, _source_layer: &TileLayer<'_>) -> FillBucket {
         // Layers that differ in whether they round or outline lay out apart.
         let rounds_corners = cx.layers().first().is_some_and(|leader| rounds_corners(&leader.style));
         let needs_outlines = cx.layers().iter().any(|layer| needs_outlines(&layer.style));
@@ -335,8 +384,9 @@ impl PatternLayoutSpec for LineLayoutSpec {
                 .with_world(Some(world)),
         )
     }
-    fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Line>) -> LineBucket {
+    fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Line>, source_layer: &TileLayer<'_>) -> LineBucket {
         LineBucket::new(layout.clone(), cx.binders(), cx.tile(), cx.subdivision_granularity())
+            .with_may_clip(source_layer_may_have_clip(source_layer))
     }
     fn add_feature(
         bucket: &mut LineBucket,
@@ -363,4 +413,16 @@ pub(crate) fn uses_pattern<S: PatternLayoutSpec>(group: &[Arc<EvaluatedLayer<S::
         let pattern_property = S::pattern_property(layer_properties);
         !pattern_property.is_constant() || !pattern_property.faded().to.id().is_empty()
     })
+}
+
+/// Whether `layer` may carry both `mapbox_clip_start` and `mapbox_clip_end`.
+/// For MVT layers this is answered in O(1) from the layer's key table so lines
+/// skip per-feature clip lookups when the keys are absent.
+#[cfg(feature = "layer-line")]
+fn source_layer_may_have_clip(layer: &TileLayer<'_>) -> bool {
+    match layer {
+        TileLayer::Mvt(mvt, _) => mvt.has_key("mapbox_clip_start") && mvt.has_key("mapbox_clip_end"),
+        TileLayer::Transformed(inner, _) => source_layer_may_have_clip(inner),
+        _ => true,
+    }
 }
