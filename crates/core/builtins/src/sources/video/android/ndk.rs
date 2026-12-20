@@ -12,7 +12,7 @@ use libloading::Library;
 use mln_engine::video::ByteSource;
 use parking_lot::Mutex;
 
-use crate::sources::video::codec_player::{CallbackSignal, read_full_uninit};
+use crate::sources::video::codec_player::CallbackSignal;
 
 type Status = c_int;
 
@@ -108,6 +108,7 @@ functions!(Media from "libmediandk.so" {
     extractor_seek_to = "AMediaExtractor_seekTo": fn(*mut AMediaExtractor, i64, c_int) -> Status;
 
     format_delete = "AMediaFormat_delete": fn(*mut AMediaFormat) -> Status;
+    format_get_int64 = "AMediaFormat_getInt64": fn(*mut AMediaFormat, *const c_char, *mut i64) -> bool;
     format_get_int32 = "AMediaFormat_getInt32": fn(*mut AMediaFormat, *const c_char, *mut i32) -> bool;
     format_get_rect = "AMediaFormat_getRect": fn(*mut AMediaFormat, *const c_char, *mut i32, *mut i32, *mut i32, *mut i32) -> bool;
     format_get_string = "AMediaFormat_getString": fn(*mut AMediaFormat, *const c_char, *mut *const c_char) -> bool;
@@ -207,7 +208,7 @@ unsafe extern "C" fn read_at(userdata: *mut c_void, offset: i64, buffer: *mut c_
         let Ok(offset) = u64::try_from(offset) else { return -1 };
         // SAFETY: the extractor supplies `size` writable bytes until this callback returns.
         let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<MaybeUninit<u8>>(), size) };
-        match read_full_uninit(&reader.bytes, offset, buf) {
+        match reader.bytes.begin_read().read_full_uninit(offset, buf) {
             Ok(count) => isize::try_from(count).unwrap_or(-1),
             Err(error) => {
                 *reader.error.lock() = Some(error);
@@ -278,6 +279,14 @@ pub(super) struct Format {
 }
 
 impl Format {
+    pub(super) fn duration_us(&self) -> Option<i64> {
+        let mut value = 0;
+        // SAFETY: live track format and the NDK's AMEDIAFORMAT_KEY_DURATION.
+        let known =
+            unsafe { (self.ndk.media.format_get_int64)(self.raw.as_ptr(), c"durationUs".as_ptr(), &raw mut value) };
+        (known && value > 0).then_some(value)
+    }
+
     pub(super) fn int32(&self, key: &str) -> Option<i32> {
         let key = CString::new(key).ok()?;
         let mut value = 0;

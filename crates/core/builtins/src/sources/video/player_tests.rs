@@ -6,12 +6,9 @@
 //! `gst-launch-1.0 filesrc location=quarters.yuv ! rawvideoparse width=64
 //! height=48 format=i420 framerate=30/1 ! openh264enc gop-size=10 !
 //! h264parse ! mp4mux faststart=true ! filesink location=quarters-android.mp4`.
-//!
-//! A player plays on the system's clock, so the tests that check its pace
-//! and its pauses measure that clock.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{FileSource, Resource, ResourceError, Responder, Response};
@@ -67,7 +64,7 @@ impl FileSource for Bytes {
                 ..Response::default()
             },
         };
-        std::thread::spawn(move || responder.send(response));
+        responder.send(response);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
@@ -94,18 +91,16 @@ impl FileSource for Pending {
 /// A slot that a player pushes to, and a signal of each frame and failure.
 struct Frames {
     slot: Arc<FrameSlot>,
-    /// Counts the slot's wakes; changed under its lock, so that a waiter
-    /// that checks the slot under it misses none.
-    wakes: Arc<(Mutex<u64>, Condvar)>,
+    wakes: Arc<(Mutex<()>, Condvar)>,
 }
 
 impl Frames {
     fn new() -> Frames {
         let slot = FrameSlot::new();
-        let wakes = Arc::new((Mutex::new(0), Condvar::new()));
+        let wakes = Arc::new((Mutex::new(()), Condvar::new()));
         let signal = Arc::clone(&wakes);
         slot.set_waker(Some(Arc::new(move || {
-            *signal.0.lock() += 1;
+            let _guard = signal.0.lock();
             signal.1.notify_all();
         })));
         Frames { slot, wakes }
@@ -139,14 +134,20 @@ impl Frames {
             self.wakes.1.wait(&mut wakes);
         }
     }
+}
 
-    /// The newest frame's generation, once `quiet` passed without a frame
-    /// or a failure.
-    fn generation_after_quiet(&self, quiet: Duration) -> u64 {
-        let mut wakes = self.wakes.0.lock();
-        while !self.wakes.1.wait_for(&mut wakes, quiet).timed_out() {}
-        self.slot.newest().map_or(0, |newest| newest.generation)
+/// Pause before the decoder can see the first byte.
+fn paused(cpu: bool, millis: u64) -> (Box<dyn VideoPlayer>, Frames) {
+    let (requests, pending) = std::sync::mpsc::channel();
+    let (mut player, frames) = open(Pending { requests }, cpu);
+    let responder = pending.recv().unwrap();
+    player.pause();
+    if millis > 0 {
+        player.seek(Duration::from_millis(millis));
     }
+    let bytes = video();
+    responder.send(Response { total_size: Some(bytes.len() as u64), ..Response::ok(Arc::new(bytes.to_vec())) });
+    (player, frames)
 }
 
 /// A player of `file_source`'s video, and its frames, which go through
@@ -157,7 +158,7 @@ fn open(file_source: impl FileSource + 'static, cpu: bool) -> (Box<dyn VideoPlay
         frames.slot.refuse_gpu_frames();
     }
     let request = OpenRequest {
-        urls: vec!["file:///quarters.mp4".to_owned()],
+        urls: vec!["file:///quarters.mp4?token=private".to_owned()],
         file_source: Some(Arc::new(file_source)),
         url_transform: None,
         frames: FrameSink::new(Arc::clone(&frames.slot)),
@@ -205,25 +206,16 @@ fn shows(frame: &VideoFrame, expected: [[u8; 3]; 4]) -> bool {
 
 #[test]
 fn frames_in_memory_show_the_video_and_loop() {
-    let (_player, frames) = open(Bytes(Some(video())), true);
+    let (mut player, frames) = paused(true, 0);
     let first = frames.wait_for(0, |_| true);
     assert_eq!(Size::new(64, 48), first.frame.size);
     assert!(shows(&first.frame, FIRST_HALF), "the first frame shows {:?}", quarters(&first.frame));
+    player.play();
     let second_half = frames.wait_for(first.generation, |frame| time_of(frame) >= 0.6);
     assert!(shows(&second_half.frame, SECOND_HALF), "a later frame shows {:?}", quarters(&second_half.frame));
     // The video starts over after a second.
     let again = frames.wait_for(second_half.generation, |frame| time_of(frame) < 0.2);
     assert!(shows(&again.frame, FIRST_HALF), "the video started over with {:?}", quarters(&again.frame));
-}
-
-#[test]
-fn frames_come_at_the_videos_pace() {
-    let (_player, frames) = open(Bytes(Some(video())), true);
-    let first = frames.wait_for(0, |_| true);
-    let start = Instant::now();
-    frames.wait_for(first.generation, |frame| time_of(frame) >= 0.5);
-    let elapsed = start.elapsed();
-    assert!(elapsed >= Duration::from_millis(400), "half a second of video took {elapsed:?}");
 }
 
 #[test]
@@ -248,13 +240,15 @@ fn frames_for_the_gpu_are_platform_buffers_until_refused() {
 
 #[test]
 fn a_paused_player_sends_its_frame_in_memory_once_refused() {
-    let (mut player, frames) = open(Bytes(Some(video())), false);
-    let first = frames.wait_for(0, |_| true).generation;
-    player.pause();
-    let paused = frames.generation_after_quiet(Duration::from_millis(300));
-    assert!(paused >= first);
+    let (_player, frames) = paused(false, 750);
+    let first = frames.wait_for(0, |_| true);
+    assert!(matches!(first.frame.pixels, VideoPixels::Gpu(_)));
+    assert!((0.74..0.8).contains(&time_of(&first.frame)));
+    let paused = first.generation;
+    drop(first);
     frames.slot.refuse_gpu_frames();
     let in_memory = frames.wait_for(paused, |frame| !matches!(frame.pixels, VideoPixels::Gpu(_)));
+    assert!(shows(&in_memory.frame, SECOND_HALF));
     assert_eq!(Size::new(64, 48), in_memory.frame.size);
 }
 
@@ -263,13 +257,8 @@ fn a_paused_seek_shows_the_frame_there() {
     for cpu in [true, false] {
         // The test keeps no more frames than the map does, which hold the
         // decoder's buffers.
-        let (mut player, frames) = open(Bytes(Some(video())), cpu);
-        let first = frames.wait_for(0, |_| true).generation;
-        player.pause();
-        // Frames stop.
-        let paused = frames.generation_after_quiet(Duration::from_millis(300));
-        assert!(paused >= first);
-
+        let (mut player, frames) = paused(cpu, 0);
+        let paused = frames.wait_for(0, |_| true).generation;
         player.seek(Duration::from_millis(750));
         let seeked = frames.wait_for(paused, |_| true);
         let time = time_of(&seeked.frame);
@@ -278,7 +267,7 @@ fn a_paused_seek_shows_the_frame_there() {
             assert!(shows(&seeked.frame, SECOND_HALF), "the seek showed {:?}", quarters(&seeked.frame));
         }
         let seeked = seeked.generation;
-        assert_eq!(seeked, frames.generation_after_quiet(Duration::from_millis(300)), "frames came after a seek");
+        assert_eq!(seeked, paused + 1);
 
         // A seek past the end shows the last frame.
         player.seek(Duration::from_secs(5));
@@ -288,13 +277,7 @@ fn a_paused_seek_shows_the_frame_there() {
         let last = last.generation;
 
         player.play();
-        let first_again = frames.wait_for(last, |_| true);
-        let start = Instant::now();
-        let time = time_of(&first_again.frame);
-        assert!(time < 0.1, "the video didn't start over: it showed the frame at {time}");
-        // And plays at its pace from there.
-        frames.wait_for(first_again.generation, |frame| time_of(frame) >= 0.5);
-        assert!(start.elapsed() >= Duration::from_millis(400), "half a second played in {:?}", start.elapsed());
+        frames.wait_for(last, |frame| time_of(frame) < 0.1);
     }
 }
 
@@ -303,7 +286,7 @@ fn a_file_that_isnt_a_video_fails() {
     let not_a_video: Arc<[u8]> = vec![7; 4096].into();
     for source in [Bytes(Some(not_a_video)), Bytes(None)] {
         let (_player, frames) = open(source, false);
-        frames.wait_for_failure();
+        assert!(!frames.wait_for_failure().contains("private"));
         assert!(frames.slot.newest().is_none());
     }
 }

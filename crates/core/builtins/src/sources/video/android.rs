@@ -86,6 +86,7 @@ struct AndroidBackend {
     width: i32,
     height: i32,
     output_layout: Option<OutputLayout>,
+    rotation: i32,
 }
 
 impl AndroidBackend {
@@ -114,7 +115,9 @@ impl AndroidBackend {
             ))
         });
         let (left, top, crop_w, crop_h) = match crop {
-            Some((l, t, r, b)) if l >= 0 && t >= 0 && r >= l && b >= t => {
+            Some((l, t, r, b))
+                if l >= 0 && t >= 0 && r >= l && b >= t && (r as usize) < width && (b as usize) < height =>
+            {
                 (l as usize, t as usize, (r - l + 1) as usize, (b - t + 1) as usize)
             }
             _ => (0, 0, width, height),
@@ -165,11 +168,26 @@ impl CodecBackend for AndroidBackend {
         } else {
             open_decoder(ndk, &format, width, height, Mode::Cpu)?
         };
-        Ok(Self { decoder: Some(decoder), extractor, source, ndk, format, width, height, output_layout: None })
+        let rotation = format.int32("rotation-degrees").unwrap_or(0);
+        Ok(Self {
+            decoder: Some(decoder),
+            extractor,
+            source,
+            ndk,
+            format,
+            width,
+            height,
+            output_layout: None,
+            rotation,
+        })
     }
 
     fn start_time_us(&self) -> Option<i64> {
         None
+    }
+
+    fn duration_us(&self) -> Option<i64> {
+        self.format.duration_us()
     }
 
     fn mode(&self) -> Mode {
@@ -272,11 +290,13 @@ impl CodecBackend for AndroidBackend {
                 top: l.top,
                 size: l.size,
                 color: l.color,
+                rotation: self.rotation,
             };
             let codec = &self.decoder()?.codec;
             let pixels = codec.read_output_buffer(index, size, |bytes| copy_yuv_420(bytes, &yuv));
             let released = codec.release_output(index, false);
-            VideoFrame { size: l.size, pixels: pixels.and_then(|p| released.map(|()| p))?, time }
+            released?;
+            VideoFrame { size: yuv.display_size(), pixels: pixels?, time }
         };
         Ok(Some(frame))
     }

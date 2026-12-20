@@ -2,8 +2,6 @@
 //! `MediaCodec` and `OpenHarmony` `AVCodec`).
 
 use std::ffi::c_void;
-use std::io;
-use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread::JoinHandle;
@@ -51,6 +49,7 @@ pub(super) trait CodecBackend: Sized {
     /// Track start PTS in microseconds if known up front, or `None` to learn it
     /// from the first decoded frame.
     fn start_time_us(&self) -> Option<i64>;
+    fn duration_us(&self) -> Option<i64>;
     fn mode(&self) -> Mode;
     fn recreate_decoder(&mut self, mode: Mode) -> Result<(), String>;
     fn seek_demuxer(&mut self, time_us: i64, origin_us: i64) -> Result<(), String>;
@@ -170,8 +169,9 @@ fn run<B: CodecBackend>(request: OpenRequest, shared: &Shared) {
     };
     let mut errors = Vec::new();
     let mut pending_seek = None;
-    for url in urls {
-        let bytes = Arc::new(ByteSource::new(Arc::clone(&file_source), &url));
+    for (index, url) in urls.into_iter().enumerate() {
+        let attempt = index + 1;
+        let bytes = Arc::new(ByteSource::new(Arc::clone(&file_source), url));
         *shared.bytes.lock() = Some(Arc::clone(&bytes));
         if shared.closed() {
             bytes.cancel();
@@ -185,20 +185,20 @@ fn run<B: CodecBackend>(request: OpenRequest, shared: &Shared) {
                 if shared.closed() {
                     return;
                 }
-                errors.push(format!("{url}: {error}"));
+                errors.push(format!("video URL {attempt}: {error}"));
                 continue;
             }
         };
-        let mut playback = Playback::new(backend, frames.clone(), shared, pending_seek);
-        match playback.run() {
+        let mut playback = Playback::new(backend, frames.clone(), shared);
+        match playback.run(pending_seek) {
             Ok(()) => return,
             Err(_) if shared.closed() => return,
             Err(error) if !playback.published_any_frame => {
-                pending_seek = playback.pending_seek;
-                errors.push(format!("{url}: {error}"));
+                pending_seek = playback.seeking_to.filter(|&position| position > 0);
+                errors.push(format!("video URL {attempt}: {error}"));
             }
             Err(error) => {
-                frames.fail(format!("{url}: {error}"));
+                frames.fail(format!("video URL {attempt}: {error}"));
                 return;
             }
         }
@@ -210,38 +210,38 @@ fn run<B: CodecBackend>(request: OpenRequest, shared: &Shared) {
     }
 }
 
-/// Wall-clock presentation pacing with explicit timeline discontinuities so
-/// seeks and loop wraps never corrupt `frame_interval_us`.
+/// Maps video timestamps to deadlines. Seeks and loop boundaries are
+/// discontinuities, so only adjacent frames estimate the last frame's length.
 #[derive(Default)]
 struct Clock {
     anchor: Option<(Instant, i64)>,
-    last_pts_us: Option<i64>,
-    frame_interval_us: i64,
+    position_us: i64,
+    interval_us: Option<i64>,
 }
 
 impl Clock {
     fn due(&mut self, time_us: i64, now: Instant) -> Instant {
         let (start, origin_us) = *self.anchor.get_or_insert((now, time_us));
-        start + Duration::from_micros(time_us.saturating_sub(origin_us).max(0) as u64)
+        let elapsed = Duration::from_micros(time_us.saturating_sub(origin_us).max(0) as u64);
+        start.checked_add(elapsed).unwrap_or(now)
     }
 
     fn on_publish(&mut self, time_us: i64, now: Instant, from_seek: bool) {
         if from_seek {
             self.anchor = Some((now, time_us));
-        } else if let Some(prev) = self.last_pts_us
-            && time_us > prev
-        {
-            self.frame_interval_us = time_us - prev;
+        } else if time_us > self.position_us {
+            self.interval_us = Some(time_us - self.position_us);
         }
-        self.last_pts_us = Some(time_us);
+        self.position_us = time_us;
     }
 
-    fn wrap_to_start(&mut self, last_position_us: i64) {
-        self.last_pts_us = None;
-        if let Some((start, origin_us)) = self.anchor.take() {
-            let next = last_position_us.saturating_add(self.frame_interval_us);
-            self.anchor = Some((start + Duration::from_micros(next.saturating_sub(origin_us).max(0) as u64), 0));
-        }
+    fn wrap_to_start(&mut self, duration_us: Option<i64>, now: Instant) {
+        // A one-frame track has no timestamp delta. If it also lacks
+        // duration metadata, hold it for a second instead of busy-looping.
+        let end = duration_us
+            .filter(|&d| d > self.position_us)
+            .unwrap_or_else(|| self.position_us.saturating_add(self.interval_us.unwrap_or(1_000_000)));
+        self.anchor = Some((self.due(end, now), 0));
     }
 }
 
@@ -258,18 +258,17 @@ struct Playback<'a, B: CodecBackend> {
     clock: Clock,
     playing: bool,
     pts_origin_us: Option<i64>,
-    position_us: i64,
+    duration_us: Option<i64>,
     seeking_to: Option<i64>,
-    deferred_seek: Option<i64>,
-    pending_seek: Option<Duration>,
     shown_since_start: bool,
     published_any_frame: bool,
 }
 
 impl<'a, B: CodecBackend> Playback<'a, B> {
-    fn new(backend: B, frames: FrameSink, shared: &'a Shared, pending_seek: Option<Duration>) -> Self {
+    fn new(backend: B, frames: FrameSink, shared: &'a Shared) -> Self {
         Self {
             pts_origin_us: backend.start_time_us(),
+            duration_us: backend.duration_us(),
             backend,
             frames,
             shared,
@@ -280,10 +279,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
             skipped: None,
             clock: Clock::default(),
             playing: false,
-            position_us: 0,
             seeking_to: Some(0),
-            deferred_seek: None,
-            pending_seek,
             shown_since_start: false,
             published_any_frame: false,
         }
@@ -302,8 +298,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         Ok(())
     }
 
-    fn run(&mut self) -> Result<(), String> {
-        let mut initial_seek = self.pending_seek;
+    fn run(&mut self, mut initial_seek: Option<i64>) -> Result<(), String> {
         loop {
             let (playing, seek, refused) = {
                 let mut control = self.shared.control.lock();
@@ -312,33 +307,21 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
                 }
                 (control.playing, control.seek.take(), control.gpu_frames_refused)
             };
-            let seek = seek.or(initial_seek.take());
-            if let Some(position) = seek {
-                self.pending_seek = Some(position);
-            }
+            let seek = seek.map(micros).or(initial_seek.take());
             if playing && !self.playing {
-                self.clock.anchor = None;
+                self.clock.anchor = Some((Instant::now(), self.clock.position_us));
             }
             self.playing = playing;
             if self.backend.mode() == Mode::Gpu && refused {
-                let target = if self.pts_origin_us.is_none() {
-                    if let Some(position) = seek {
-                        let us = micros(position);
-                        self.deferred_seek = (us > 0).then_some(us);
-                    }
-                    0
-                } else {
-                    seek.map(micros).or(self.seeking_to).unwrap_or(self.position_us)
-                };
+                let target = seek.or(self.seeking_to).unwrap_or(self.clock.position_us);
                 self.recreate_decoder(Mode::Cpu)?;
                 self.seek(target)?;
-            } else if let Some(position) = seek {
-                let target = micros(position);
-                if self.pts_origin_us.is_none() && target > 0 {
-                    self.deferred_seek = Some(target);
-                } else {
-                    self.deferred_seek = None;
+            } else if let Some(target) = seek {
+                if self.pts_origin_us.is_some() {
                     self.seek(target)?;
+                } else {
+                    // Decode the first timestamp before translating a relative seek.
+                    self.seeking_to = Some(target);
                 }
             }
             if !self.playing && self.seeking_to.is_none() {
@@ -359,7 +342,9 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
     }
 
     fn seek(&mut self, time_us: i64) -> Result<(), String> {
-        self.backend.seek_demuxer(time_us, self.pts_origin_us.unwrap_or(0))?;
+        self.seeking_to = Some(time_us);
+        let (target, origin) = self.pts_origin_us.map_or((0, 0), |origin| (time_us, origin));
+        self.backend.seek_demuxer(target, origin)?;
         if self.samples_queued {
             if self.saw_output_or_format {
                 self.backend.flush_decoder()?;
@@ -373,8 +358,6 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         self.pending = None;
         self.skipped = None;
         self.input_ended = false;
-        self.clock.last_pts_us = None;
-        self.seeking_to = Some(time_us);
         Ok(())
     }
 
@@ -390,7 +373,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
                     self.saw_output_or_format = true;
                     if self.backend.on_format_changed() {
                         self.recreate_decoder(Mode::Cpu)?;
-                        self.seek(self.seeking_to.unwrap_or(self.position_us))?;
+                        self.seek(self.seeking_to.unwrap_or(self.clock.position_us))?;
                     }
                     return Ok(());
                 }
@@ -408,7 +391,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         }
         if self.pts_origin_us.is_none() {
             self.pts_origin_us = Some(output.pts_us);
-            if let Some(target) = self.deferred_seek.take() {
+            if let Some(target) = self.seeking_to.filter(|&target| target > 0) {
                 self.backend.discard_output(output.handle)?;
                 return self.seek(target);
             }
@@ -457,10 +440,8 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
             self.seeking_to = None;
         }
         self.clock.on_publish(time_us, Instant::now(), from_seek);
-        self.position_us = time_us;
         self.shown_since_start = true;
         self.published_any_frame = true;
-        self.pending_seek = None;
         Ok(true)
     }
 
@@ -473,7 +454,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         self.seek(0)?;
         if !seeking {
             self.seeking_to = None;
-            self.clock.wrap_to_start(self.position_us);
+            self.clock.wrap_to_start(self.duration_us, Instant::now());
         }
         Ok(())
     }
@@ -481,20 +462,6 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
 
 fn micros(position: Duration) -> i64 {
     i64::try_from(position.as_micros()).unwrap_or(i64::MAX)
-}
-
-/// Fills `buf` from `offset`, across chunks, without pre-zeroing `buf`.
-pub(super) fn read_full_uninit(bytes: &ByteSource, offset: u64, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        let Some(next) = offset.checked_add(filled as u64) else { break };
-        let count = bytes.read_uninit(next, &mut buf[filled..])?;
-        if count == 0 {
-            break;
-        }
-        filled += count;
-    }
-    Ok(filled)
 }
 
 #[derive(Default)]
@@ -572,28 +539,57 @@ pub(super) struct Yuv420Layout {
     pub(super) top: usize,
     pub(super) size: Size,
     pub(super) color: YuvColor,
+    /// Clockwise track rotation. Only a surface decoder applies it itself.
+    pub(super) rotation: i32,
 }
 
-pub(super) fn copy_rows(
+impl Yuv420Layout {
+    pub(super) fn display_size(&self) -> Size {
+        match self.rotation {
+            90 | 270 => Size::new(self.size.height, self.size.width),
+            _ => self.size,
+        }
+    }
+}
+
+/// Copy the crop directly into display order. An interleaved UV pair
+/// moves as one sample, even when a quarter turn exchanges rows and columns.
+fn copy_plane<const N: usize>(
     data: &[u8],
-    row_stride: usize,
-    (left_bytes, top): (usize, usize),
-    (row_bytes, rows): (usize, usize),
+    stride: usize,
+    (left, top): (usize, usize),
+    (width, height): (usize, usize),
+    rotation: i32,
 ) -> Result<CpuPlane, String> {
-    if row_bytes == 0 || rows == 0 {
-        return Err("a decoded frame has empty dimensions".to_owned());
+    let invalid = || "a decoded frame's crop exceeds its plane".to_owned();
+    if width == 0 || height == 0 || left.checked_add(width).is_none_or(|end| end > stride / N) {
+        return Err(invalid());
     }
-    let mut out = Vec::with_capacity(row_bytes.checked_mul(rows).ok_or("a decoded frame's size overflows")?);
-    for row in 0..rows {
-        let start = top
-            .checked_add(row)
-            .and_then(|y| y.checked_mul(row_stride))
-            .and_then(|base| base.checked_add(left_bytes))
-            .ok_or("a decoded frame's offset overflows")?;
-        let end = start.checked_add(row_bytes).ok_or("a decoded frame's row overflows")?;
-        out.extend_from_slice(data.get(start..end).ok_or("a decoded frame is shorter than its rows")?);
+    let start = top.checked_mul(stride).and_then(|n| n.checked_add(left * N)).ok_or_else(invalid)?;
+    let len = (height - 1).checked_mul(stride).and_then(|n| n.checked_add(width * N)).ok_or_else(invalid)?;
+    let crop = data.get(start..).and_then(|d| d.get(..len)).ok_or_else(invalid)?;
+    let mut out = Vec::with_capacity(width * height * N);
+    if rotation == 0 {
+        for row in crop.chunks(stride) {
+            out.extend_from_slice(&row[..width * N]);
+        }
+    } else {
+        let (cols, rows) = if rotation == 180 { (width, height) } else { (height, width) };
+        for y in 0..rows {
+            for x in 0..cols {
+                let (sx, sy) = match rotation {
+                    90 => (y, height - 1 - x),
+                    180 => (width - 1 - x, height - 1 - y),
+                    270 => (width - 1 - y, x),
+                    _ => return Err("invalid video rotation".to_owned()),
+                };
+                let offset = sy * stride + sx * N;
+                out.extend_from_slice(&crop[offset..offset + N]);
+            }
+        }
     }
-    Ok(CpuPlane { data: out, stride: row_bytes })
+    let stride = if matches!(rotation, 90 | 270) { height } else { width } * N;
+    Ok(CpuPlane { data: out, stride })
 }
 
 /// Copies a 4:2:0 YUV frame (NV12, NV21 with chroma-pair swap, or I420).
@@ -601,12 +597,12 @@ pub(super) fn copy_yuv_420(data: &[u8], layout: &Yuv420Layout) -> Result<VideoPi
     let (width, height) = (layout.size.width as usize, layout.size.height as usize);
     let (chroma_w, chroma_h) = (width.div_ceil(2), height.div_ceil(2));
     let (cx, cy) = (layout.left / 2, layout.top / 2);
-    let y = copy_rows(data, layout.stride, (layout.left, layout.top), (width, height))?;
+    let y = copy_plane::<1>(data, layout.stride, (layout.left, layout.top), (width, height), layout.rotation)?;
     let chroma_offset = layout.stride.checked_mul(layout.slice_height).ok_or("YUV chroma offset overflows")?;
     let chroma = data.get(chroma_offset..).ok_or("YUV output buffer is shorter than its luma plane")?;
     match layout.format {
         Yuv420Format::Nv12 | Yuv420Format::Nv21 => {
-            let mut uv = copy_rows(chroma, layout.stride, (cx * 2, cy), (chroma_w * 2, chroma_h))?;
+            let mut uv = copy_plane::<2>(chroma, layout.stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
             if layout.format == Yuv420Format::Nv21 {
                 for pair in uv.data.as_chunks_mut::<2>().0 {
                     pair.swap(0, 1);
@@ -618,9 +614,65 @@ pub(super) fn copy_yuv_420(data: &[u8], layout: &Yuv420Layout) -> Result<VideoPi
             let (c_stride, c_slice) = (layout.stride.div_ceil(2), layout.slice_height.div_ceil(2));
             let v_offset = c_stride.checked_mul(c_slice).ok_or("YUV V plane offset overflows")?;
             let v_plane = chroma.get(v_offset..).ok_or("YUV output buffer is shorter than its U plane")?;
-            let u = copy_rows(chroma, c_stride, (cx, cy), (chroma_w, chroma_h))?;
-            let v = copy_rows(v_plane, c_stride, (cx, cy), (chroma_w, chroma_h))?;
+            let u = copy_plane::<1>(chroma, c_stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
+            let v = copy_plane::<1>(v_plane, c_stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
             Ok(VideoPixels::I420 { y, u, v, color: layout.color })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeks_reset_the_deadline_without_changing_the_frame_interval() {
+        let now = Instant::now();
+        let mut clock = Clock::default();
+        clock.on_publish(0, now, true);
+        assert_eq!(clock.due(40_000, now), now + Duration::from_millis(40));
+        clock.on_publish(40_000, now, false);
+        clock.on_publish(900_000, now, true);
+        clock.wrap_to_start(None, now);
+        assert_eq!(clock.due(0, now), now + Duration::from_millis(40));
+    }
+
+    #[test]
+    fn a_single_frame_lasts_the_tracks_duration_on_every_loop() {
+        let now = Instant::now();
+        let mut clock = Clock::default();
+        clock.on_publish(0, now, true);
+        for n in 1..=3 {
+            clock.wrap_to_start(Some(750_000), now);
+            let deadline = clock.due(0, now);
+            assert_eq!(deadline, now + Duration::from_millis(n * 750));
+            clock.on_publish(0, deadline, false);
+        }
+    }
+
+    #[test]
+    fn a_frame_without_duration_or_neighbors_has_a_future_deadline() {
+        let now = Instant::now();
+        let mut clock = Clock::default();
+        clock.on_publish(0, now, true);
+        clock.wrap_to_start(None, now);
+        assert!(clock.due(0, now) > now);
+    }
+
+    #[test]
+    fn rotation_preserves_interleaved_chroma_pairs_and_skips_padding() {
+        let data = [1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0, 9, 10, 11, 12];
+        let turn = |angle| copy_plane::<2>(&data, 6, (0, 0), (2, 3), angle).unwrap();
+        assert_eq!(turn(0).data, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(turn(90).stride, 6);
+        assert_eq!(turn(90).data, [9, 10, 5, 6, 1, 2, 11, 12, 7, 8, 3, 4]);
+        assert_eq!(turn(180).data, [11, 12, 9, 10, 7, 8, 5, 6, 3, 4, 1, 2]);
+        assert_eq!(turn(270).data, [3, 4, 7, 8, 11, 12, 1, 2, 5, 6, 9, 10]);
+    }
+
+    #[test]
+    fn a_crop_cannot_cross_a_row_or_run_past_the_buffer() {
+        assert!(copy_plane::<1>(&[0; 8], 4, (2, 0), (3, 1), 0).is_err());
+        assert!(copy_plane::<2>(&[0; 7], 4, (0, 0), (2, 2), 90).is_err());
     }
 }
