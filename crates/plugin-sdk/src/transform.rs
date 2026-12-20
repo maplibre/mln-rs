@@ -128,6 +128,17 @@ impl<'a> FeatureTransformCx<'a> {
         self.backend.aux_feature_count()
     }
 
+    /// Opaque tile-scoped key identifying this auxiliary feature set within a
+    /// tile layout pass, or `0` when no cache key is available.
+    ///
+    /// Two invocations with the same non-zero key see identical auxiliary
+    /// features and may reuse derived data (such as a unioned clip mask)
+    /// without re-decoding the auxiliary features.
+    #[must_use]
+    pub fn aux_cache_key(&self) -> u64 {
+        self.backend.aux_cache_key()
+    }
+
     /// Loads auxiliary feature `index` (0..[`Self::aux_feature_count`]) as the
     /// active auxiliary feature for [`Self::aux_feature_ring`].
     pub fn load_aux_feature(&mut self, index: usize) -> Result<TransformFeatureInfo> {

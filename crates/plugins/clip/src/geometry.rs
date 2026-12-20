@@ -6,7 +6,8 @@ use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::i_float::int::point::IntPoint;
 use i_overlay::i_shape::int::path::IntPath;
 use i_overlay::i_shape::int::shape::IntShape;
-use i_overlay::string::clip::{ClipRule, IntClip};
+use i_overlay::string::clip::ClipRule;
+use i_overlay::string::overlay::StringOverlay;
 use mln_plugin::PointI16;
 
 use crate::members::ClipMode;
@@ -153,33 +154,51 @@ impl ClipMask {
 
     /// Clips a point or multipoint feature.
     pub(crate) fn clip_points(&self, rings: &[Vec<PointI16>], mode: ClipMode) -> ClipOutcome {
-        let mut out_rings: Vec<Vec<PointI16>> = Vec::with_capacity(rings.len());
-        let mut changed = false;
+        let mut out_rings: Option<Vec<Vec<PointI16>>> = None;
         let include_boundary = mode == ClipMode::Include;
-        for ring in rings {
-            let mut kept = Vec::with_capacity(ring.len());
-            for &pt in ring {
+        for (ring_idx, ring) in rings.iter().enumerate() {
+            let mut ring_changed = false;
+            let mut kept: Option<Vec<PointI16>> = None;
+            for (pt_idx, &pt) in ring.iter().enumerate() {
                 let inside = self.contains_point(pt, include_boundary);
                 let keep = match mode {
                     ClipMode::Exclude => !inside,
                     ClipMode::Include => inside,
                 };
                 if keep {
-                    kept.push(pt);
+                    if let Some(k) = &mut kept {
+                        k.push(pt);
+                    }
                 } else {
-                    changed = true;
+                    ring_changed = true;
+                    if kept.is_none() {
+                        let mut k = Vec::with_capacity(ring.len());
+                        k.extend_from_slice(&ring[..pt_idx]);
+                        kept = Some(k);
+                    }
                 }
             }
-            if !kept.is_empty() {
-                out_rings.push(kept);
+            if ring_changed {
+                let out = out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..ring_idx].iter().cloned());
+                    v
+                });
+                if let Some(k) = kept
+                    && !k.is_empty()
+                {
+                    out.push(k);
+                }
+            } else if let Some(out) = &mut out_rings
+                && !ring.is_empty()
+            {
+                out.push(ring.clone());
             }
         }
-        if !changed {
-            ClipOutcome::Unchanged
-        } else if out_rings.is_empty() {
-            ClipOutcome::Dropped
-        } else {
-            ClipOutcome::Replaced(out_rings)
+        match out_rings {
+            None => ClipOutcome::Unchanged,
+            Some(out) if out.is_empty() => ClipOutcome::Dropped,
+            Some(out) => ClipOutcome::Replaced(out),
         }
     }
 
@@ -189,50 +208,82 @@ impl ClipMask {
             ClipMode::Exclude => ClipRule { invert: true, boundary_included: false },
             ClipMode::Include => ClipRule { invert: false, boundary_included: true },
         };
-        let mut out_rings: Vec<Vec<PointI16>> = Vec::with_capacity(rings.len());
-        let mut changed = false;
-        for ring in rings {
+        let mut out_rings: Option<Vec<Vec<PointI16>>> = None;
+        let mut overlapping: Vec<usize> = Vec::new();
+        let mut path: IntPath<i32> = Vec::new();
+        for (ring_idx, ring) in rings.iter().enumerate() {
             if ring.len() < 2 {
-                changed = true;
+                out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..ring_idx].iter().cloned());
+                    v
+                });
                 continue;
             }
             let Some(bbox) = ring_bbox(ring) else {
-                changed = true;
+                out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..ring_idx].iter().cloned());
+                    v
+                });
                 continue;
             };
-            let overlapping: Vec<&IntShape<i32>> = self
-                .shapes
-                .iter()
-                .zip(&self.bboxes)
-                .filter_map(|(shape, &clip_bbox)| bboxes_overlap(bbox, clip_bbox).then_some(shape))
-                .collect();
+            overlapping.clear();
+            let mut clip_pts = 0usize;
+            for (idx, &clip_bbox) in self.bboxes.iter().enumerate() {
+                if bboxes_overlap(bbox, clip_bbox) {
+                    overlapping.push(idx);
+                    clip_pts += self.shapes[idx].iter().map(Vec::len).sum::<usize>();
+                }
+            }
             if overlapping.is_empty() {
                 match mode {
-                    ClipMode::Exclude => out_rings.push(ring.clone()),
-                    ClipMode::Include => changed = true,
+                    ClipMode::Exclude => {
+                        if let Some(out) = &mut out_rings {
+                            out.push(ring.clone());
+                        }
+                    }
+                    ClipMode::Include => {
+                        out_rings.get_or_insert_with(|| {
+                            let mut v = Vec::with_capacity(rings.len());
+                            v.extend(rings[..ring_idx].iter().cloned());
+                            v
+                        });
+                    }
                 }
                 continue;
             }
-            let path: IntPath<i32> = ring.iter().map(|p| IntPoint::new(i32::from(p.x), i32::from(p.y))).collect();
-            let clip_subset: Vec<IntShape<i32>> = overlapping.into_iter().cloned().collect();
-            let clipped = clip_subset.clip_path(&path, FillRule::NonZero, rule);
+            path.clear();
+            path.extend(ring.iter().map(|p| IntPoint::new(i32::from(p.x), i32::from(p.y))));
+            let mut overlay = StringOverlay::new(clip_pts + path.len());
+            for &clip_idx in &overlapping {
+                for contour in &self.shapes[clip_idx] {
+                    overlay.add_shape_contour(contour);
+                }
+            }
+            overlay.add_string_path(&path);
+            let clipped = overlay.clip_string_lines(FillRule::NonZero, rule);
             if clipped.len() == 1 && clipped[0] == path {
-                out_rings.push(ring.clone());
+                if let Some(out) = &mut out_rings {
+                    out.push(ring.clone());
+                }
             } else {
-                changed = true;
+                let out = out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..ring_idx].iter().cloned());
+                    v
+                });
                 for piece in clipped {
                     if piece.len() >= 2 {
-                        out_rings.push(piece.into_iter().map(clamp_point).collect());
+                        out.push(piece.into_iter().map(clamp_point).collect());
                     }
                 }
             }
         }
-        if !changed {
-            ClipOutcome::Unchanged
-        } else if out_rings.is_empty() {
-            ClipOutcome::Dropped
-        } else {
-            ClipOutcome::Replaced(out_rings)
+        match out_rings {
+            None => ClipOutcome::Unchanged,
+            Some(out) if out.is_empty() => ClipOutcome::Dropped,
+            Some(out) => ClipOutcome::Replaced(out),
         }
     }
 
@@ -259,51 +310,76 @@ impl ClipMask {
             return self.clip_polygon_slice(rings, rule);
         };
 
-        let mut out_rings: Vec<Vec<PointI16>> = Vec::with_capacity(rings.len());
-        let mut any_modified = false;
+        let mut out_rings: Option<Vec<Vec<PointI16>>> = None;
+        let mut overlapping: Vec<usize> = Vec::new();
 
         for range in polygons {
+            let poly_start = range.start;
             let poly = &rings[range];
             let Some(bbox) = ring_bbox(&poly[0]) else {
-                any_modified = true;
+                out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..poly_start].iter().cloned());
+                    v
+                });
                 continue;
             };
-            let overlapping: Vec<usize> = self
-                .bboxes
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, &clip_bbox)| bboxes_overlap(bbox, clip_bbox).then_some(idx))
-                .collect();
+            overlapping.clear();
+            for (idx, &clip_bbox) in self.bboxes.iter().enumerate() {
+                if bboxes_overlap(bbox, clip_bbox) {
+                    overlapping.push(idx);
+                }
+            }
             if overlapping.is_empty() {
                 match mode {
-                    ClipMode::Exclude => out_rings.extend(poly.iter().cloned()),
-                    ClipMode::Include => any_modified = true,
+                    ClipMode::Exclude => {
+                        if let Some(out) = &mut out_rings {
+                            out.extend(poly.iter().cloned());
+                        }
+                    }
+                    ClipMode::Include => {
+                        out_rings.get_or_insert_with(|| {
+                            let mut v = Vec::with_capacity(rings.len());
+                            v.extend(rings[..poly_start].iter().cloned());
+                            v
+                        });
+                    }
                 }
                 continue;
             }
 
             let clipped = self.run_polygon_overlay(poly, &overlapping, rule);
             if clipped == poly {
-                out_rings.extend(poly.iter().cloned());
+                if let Some(out) = &mut out_rings {
+                    out.extend(poly.iter().cloned());
+                }
             } else {
-                any_modified = true;
-                out_rings.extend(clipped);
+                let out = out_rings.get_or_insert_with(|| {
+                    let mut v = Vec::with_capacity(rings.len());
+                    v.extend(rings[..poly_start].iter().cloned());
+                    v
+                });
+                out.extend(clipped);
             }
         }
 
-        if !any_modified {
-            ClipOutcome::Unchanged
-        } else if out_rings.is_empty() {
-            ClipOutcome::Dropped
-        } else {
-            ClipOutcome::Replaced(out_rings)
+        match out_rings {
+            None => ClipOutcome::Unchanged,
+            Some(out) if out.is_empty() => ClipOutcome::Dropped,
+            Some(out) => ClipOutcome::Replaced(out),
         }
     }
 
     fn clip_polygon_slice(&self, rings: &[Vec<PointI16>], rule: OverlayRule) -> ClipOutcome {
         let all_clip: Vec<usize> = (0..self.shapes.len()).collect();
         let clipped = self.run_polygon_overlay(rings, &all_clip, rule);
-        if clipped.is_empty() { ClipOutcome::Dropped } else { ClipOutcome::Replaced(clipped) }
+        if clipped.is_empty() {
+            ClipOutcome::Dropped
+        } else if clipped == rings {
+            ClipOutcome::Unchanged
+        } else {
+            ClipOutcome::Replaced(clipped)
+        }
     }
 
     fn run_polygon_overlay(
@@ -585,5 +661,31 @@ mod tests {
         assert_eq!(included.len(), 1);
         let inc_len: i32 = (included[0][1].x - included[0][0].x).abs().into();
         assert_eq!(inc_len, 100);
+    }
+
+    #[test]
+    fn clip_lines_handles_holes_and_preserves_untouched_rings() {
+        let mask = ClipMask::from_rings(&[rect(100, 0, 400, 400), hole_rect(200, 100, 300, 300)]);
+        // A line entirely outside all clip shapes returns Unchanged.
+        let outside = vec![vec![PointI16::new(0, 500), PointI16::new(500, 500)]];
+        assert_eq!(mask.clip_lines(&outside, ClipMode::Exclude), ClipOutcome::Unchanged);
+
+        // A line passing through the mask and its hole at y=200 splits into
+        // three excluded pieces: [0..100], [200..300] (inside hole), [400..500].
+        let crossing = vec![vec![PointI16::new(0, 200), PointI16::new(500, 200)]];
+        let ClipOutcome::Replaced(pieces) = mask.clip_lines(&crossing, ClipMode::Exclude) else {
+            panic!("expected Replaced for line crossing shape with hole");
+        };
+        assert_eq!(pieces.len(), 3);
+        let total_len: i32 = pieces.iter().map(|seg| i32::from((seg[1].x - seg[0].x).abs())).sum();
+        assert_eq!(total_len, 300);
+    }
+
+    #[test]
+    fn exclude_leaves_multipolygon_unchanged_when_inside_union_bbox_but_disjoint_from_shapes() {
+        // Two disjoint clip shapes create a wide union bbox covering [0..1000, 0..1000].
+        let mask = ClipMask::from_rings(&[rect(0, 0, 100, 100), rect(900, 900, 1000, 1000)]);
+        let middle = vec![rect(300, 300, 400, 400), rect(500, 500, 600, 600)];
+        assert_eq!(mask.clip_polygons(&middle, ClipMode::Exclude), ClipOutcome::Unchanged);
     }
 }

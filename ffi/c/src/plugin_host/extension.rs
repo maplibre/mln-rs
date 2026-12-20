@@ -414,6 +414,7 @@ pub(crate) fn transform_cx_info(handle: u64) -> Result<HostReply, Error> {
         zoom: cx.zoom(),
         feature_count: u32::try_from(cx.feature_count()).unwrap_or(u32::MAX),
         aux_feature_count: u32::try_from(cx.aux_feature_count()).unwrap_or(u32::MAX),
+        aux_cache_key: cx.aux_cache_key(),
     };
     HostReply::wire_with_payload(&reply, cx.config().to_vec())
 }

@@ -8,6 +8,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
@@ -313,6 +314,7 @@ pub struct TransformContext<'a> {
     prior_edits: Option<&'a TransformedFeatures>,
     aux_layer: Option<&'a TileLayer<'a>>,
     aux_indices: &'a [usize],
+    aux_cache_key: u64,
     loaded_target: Option<LoadedFeature>,
     loaded_aux: Option<LoadedFeature>,
 }
@@ -392,6 +394,11 @@ impl<'a> TransformContext<'a> {
     #[must_use]
     pub fn aux_feature_count(&self) -> usize {
         self.aux_indices.len()
+    }
+
+    #[must_use]
+    pub fn aux_cache_key(&self) -> u64 {
+        self.aux_cache_key
     }
 
     pub fn load_aux_feature(&mut self, index: usize) -> Result<TransformFeatureMeta, Error> {
@@ -971,61 +978,105 @@ pub(crate) struct TransformChainInput<'a> {
     pub(crate) world: &'a WorldMapping,
 }
 
+/// Monotonic key generator for tile-scoped auxiliary feature sets.
+fn next_aux_cache_key() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    loop {
+        let key = NEXT.fetch_add(1, Ordering::Relaxed);
+        if key != 0 {
+            return key;
+        }
+    }
+}
+
+struct ResolvedAux<'a> {
+    aux: AttachedAux,
+    cache_key: u64,
+    layer: Option<TileLayer<'a>>,
+    indices: Vec<usize>,
+}
+
+/// Tile-scoped cache of decoded auxiliary layers and filtered feature indices,
+/// shared across all target source layers laid out in one tile pass.
+#[derive(Default)]
+pub(crate) struct TransformAuxCache<'a> {
+    entries: Vec<ResolvedAux<'a>>,
+}
+
+impl<'a> TransformAuxCache<'a> {
+    fn resolve(
+        &mut self,
+        aux: &AttachedAux,
+        input: &TransformChainInput<'a>,
+    ) -> Result<(u64, Option<&TileLayer<'a>>, &[usize]), Error> {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.aux == *aux) {
+            let entry = &self.entries[pos];
+            return Ok((entry.cache_key, entry.layer.as_ref(), &entry.indices));
+        }
+        let aux_data = if aux.source == input.primary_source {
+            Some(input.primary_data)
+        } else {
+            input.aux_tiles.iter().find(|(key, _)| *key == aux.source).and_then(|(_, data)| data.as_ref())
+        };
+        let layer = match aux_data {
+            Some(data) => data.layer(&aux.source_layer)?,
+            None => None,
+        };
+        let mut indices = Vec::new();
+        if let Some(aux_layer) = &layer {
+            let zoom = f64::from(input.tile_id.overscaled_z);
+            let filter_ctx = EvaluationContext::new(zoom)
+                .with_canonical_tile_id(Some(&input.tile_id.canonical))
+                .with_world(Some(input.world))
+                .with_global_state(input.global_state);
+            for i in 0..aux_layer.len() {
+                if let Some(filter) = &aux.filter {
+                    let feature = aux_layer.feature(i)?;
+                    if !filter.evaluate(&EvaluationContext { feature: Some(&feature), ..filter_ctx }) {
+                        continue;
+                    }
+                }
+                indices.push(i);
+            }
+        }
+        let cache_key = if indices.is_empty() { 0 } else { next_aux_cache_key() };
+        self.entries.push(ResolvedAux { aux: aux.clone(), cache_key, layer, indices });
+        let entry = self.entries.last().ok_or_else(|| Error::failed("missing resolved aux entry"))?;
+        Ok((entry.cache_key, entry.layer.as_ref(), &entry.indices))
+    }
+}
+
 /// Runs `chain` over `base_layer` for tile `input.tile_id`, returning
 /// `Some(edits)` when at least one feature was modified or dropped.
-pub(crate) fn run_transform_chain(
+pub(crate) fn run_transform_chain<'a>(
     chain: &[AttachedTransform],
     base_layer: &TileLayer<'_>,
-    input: &TransformChainInput<'_>,
+    input: &TransformChainInput<'a>,
+    aux_cache: &mut TransformAuxCache<'a>,
 ) -> Result<Option<Arc<TransformedFeatures>>, Error> {
     let tile_id = input.tile_id;
-    let zoom = f64::from(tile_id.overscaled_z);
     let mut accumulated: Option<Arc<TransformedFeatures>> = None;
 
     for attached in chain {
-        let aux_data: Option<&TileData>;
-        let aux_layer_owned: Option<TileLayer<'_>>;
-        let mut aux_indices: Vec<usize> = Vec::new();
-
-        if let Some(aux) = &attached.aux {
-            aux_data = if aux.source == input.primary_source {
-                Some(input.primary_data)
-            } else {
-                input.aux_tiles.iter().find(|(key, _)| *key == aux.source).and_then(|(_, data)| data.as_ref())
-            };
-            aux_layer_owned = match aux_data {
-                Some(data) => data.layer(&aux.source_layer)?,
-                None => None,
-            };
-            if let Some(aux_layer) = &aux_layer_owned {
-                let filter_ctx = EvaluationContext::new(zoom)
-                    .with_canonical_tile_id(Some(&tile_id.canonical))
-                    .with_world(Some(input.world))
-                    .with_global_state(input.global_state);
-                for i in 0..aux_layer.len() {
-                    if let Some(filter) = &aux.filter {
-                        let feature = aux_layer.feature(i)?;
-                        if !filter.evaluate(&EvaluationContext { feature: Some(&feature), ..filter_ctx }) {
-                            continue;
-                        }
-                    }
-                    aux_indices.push(i);
+        let (aux_cache_key, aux_layer, aux_indices): (u64, Option<&TileLayer<'_>>, &[usize]) =
+            if let Some(aux) = &attached.aux {
+                let resolved = aux_cache.resolve(aux, input)?;
+                if resolved.2.is_empty() && attached.empty_aux == EmptyAuxBehavior::PassThrough {
+                    continue;
                 }
-            }
-            if aux_indices.is_empty() && attached.empty_aux == EmptyAuxBehavior::PassThrough {
-                continue;
-            }
-        } else {
-            aux_layer_owned = None;
-        }
+                resolved
+            } else {
+                (0, None, &[])
+            };
 
         let mut cx = TransformContext {
             tile_id,
             config: &attached.config,
             target_layer: base_layer,
             prior_edits: accumulated.as_deref(),
-            aux_layer: aux_layer_owned.as_ref(),
-            aux_indices: &aux_indices,
+            aux_layer,
+            aux_indices,
+            aux_cache_key,
             loaded_target: None,
             loaded_aux: None,
         };

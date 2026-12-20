@@ -16,7 +16,9 @@ use mln_wire::sorted;
 
 use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::feature_transform::{AttachedTransform, SourceTransforms, TransformedFeatures, run_transform_chain};
+use crate::layer::feature_transform::{
+    AttachedTransform, SourceTransforms, TransformAuxCache, TransformedFeatures, run_transform_chain,
+};
 use crate::layer::filter_groups::FilterGroups;
 use crate::layer::group_by_layout::LayerGroup;
 use crate::layer::layer_resource::{LayoutResource, LayoutResourceKey};
@@ -306,6 +308,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
         world: input.world,
     };
     let mut transform_cache: Vec<CachedTransform> = Vec::new();
+    let mut aux_cache = TransformAuxCache::default();
     for layers in active_groups {
         let base = layers[0].style().base();
         let transformed = if let Some(chain) = input.transforms.for_layer(&base.id) {
@@ -315,7 +318,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                 cached.edits.clone()
             } else {
                 let edits = match tile_layers.layer(&base.source_layer)? {
-                    Some(layer) => run_transform_chain(chain, &layer, &chain_input)?,
+                    Some(layer) => run_transform_chain(chain, &layer, &chain_input, &mut aux_cache)?,
                     None => None,
                 };
                 // Even when a transform produced no edits on this tile, keep an

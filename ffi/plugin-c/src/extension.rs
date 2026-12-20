@@ -315,6 +315,7 @@ struct AbiTransformCx {
     zoom: f64,
     feature_count: usize,
     aux_feature_count: usize,
+    aux_cache_key: u64,
     config: Vec<u8>,
 }
 
@@ -328,6 +329,7 @@ impl AbiTransformCx {
             zoom: info.zoom,
             feature_count: info.feature_count as usize,
             aux_feature_count: info.aux_feature_count as usize,
+            aux_cache_key: info.aux_cache_key,
             config,
         })
     }
@@ -370,6 +372,10 @@ impl FeatureTransformCxBackend for AbiTransformCx {
 
     fn aux_feature_count(&self) -> usize {
         self.aux_feature_count
+    }
+
+    fn aux_cache_key(&self) -> u64 {
+        self.aux_cache_key
     }
 
     fn load_aux_feature(&mut self, index: usize) -> Result<TransformFeatureInfo> {

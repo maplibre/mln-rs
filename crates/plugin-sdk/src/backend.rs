@@ -133,6 +133,9 @@ pub trait FeatureTransformCxBackend {
     fn load_feature(&mut self, index: usize) -> Result<TransformFeatureInfo>;
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;
     fn aux_feature_count(&self) -> usize;
+    fn aux_cache_key(&self) -> u64 {
+        0
+    }
     fn load_aux_feature(&mut self, index: usize) -> Result<TransformFeatureInfo>;
     fn aux_feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;
 }

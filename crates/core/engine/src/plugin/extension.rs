@@ -370,6 +370,10 @@ impl FeatureTransformCxBackend for EngineTransformCx<'_, '_> {
         self.cx.aux_feature_count()
     }
 
+    fn aux_cache_key(&self) -> u64 {
+        self.cx.aux_cache_key()
+    }
+
     fn load_aux_feature(&mut self, index: usize) -> PluginResult<TransformFeatureInfo> {
         let meta = self.cx.load_aux_feature(index).map_err(|err| PluginError::invalid_argument(err.to_string()))?;
         Ok(TransformFeatureInfo {

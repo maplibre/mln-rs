@@ -1074,6 +1074,7 @@ pub struct TransformCxInfoReply {
     pub zoom: f64,
     pub feature_count: u32,
     pub aux_feature_count: u32,
+    pub aux_cache_key: u64,
 }
 
 /// Reply for `HOST_OP_TRANSFORM_CX_LOAD_FEATURE` and
