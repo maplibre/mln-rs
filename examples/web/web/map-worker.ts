@@ -989,8 +989,14 @@ async function run({
           break;
         case "videoFrame": {
           const video = videos.get(data.id);
-          if (video) video.onFrame(data.frame, data.time);
-          else data.frame.close(); // closed since the page sent it
+          if (video) {
+            video.onFrame(data.frame, data.time);
+            post({
+              type: "videoControl",
+              id: data.id,
+              control: "frameConsumed",
+            });
+          } else data.frame.close(); // closed since the page sent it
           break;
         }
         case "videoError":

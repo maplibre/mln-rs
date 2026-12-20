@@ -23,7 +23,7 @@ import type { ToMap, VideoRequest } from "./protocol.ts";
 export function serveVideos(
   post: (message: ToMap, transfer?: Transferable[]) => void,
 ): { handle: (request: VideoRequest) => void; closeAll: () => void } {
-  const videos = new Map<number, VideoHandle>();
+  const videos = new Map<number, PageVideo>();
   const handle = (request: VideoRequest) => {
     const { id } = request;
     if (request.type === "videoOpen") {
@@ -66,8 +66,8 @@ class PageVideo implements VideoHandle {
   readonly #onFrame: OnFrame;
   readonly #onError: OnError;
   #closed = false;
-  /** A frame is being read, and whether another came meanwhile. */
-  #reading = false;
+  /** One frame at a time, from capture until the worker consumes it. */
+  #busy = false;
   #again = false;
   /** The pending requestVideoFrameCallback or requestAnimationFrame. */
   #callback = 0;
@@ -163,35 +163,35 @@ class PageVideo implements VideoHandle {
     this.#callback = requestAnimationFrame(poll);
   }
 
-  /** Sends the frame the video shows now, once the frame before was read. */
-  #read() {
+  frameConsumed() {
+    this.#busy = false;
+    if (this.#again) {
+      this.#again = false;
+      this.#read();
+    }
+  }
+
+  async #read() {
     const video = this.#video;
     if (this.#closed || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
       return;
-    if (this.#reading) {
+    if (this.#busy) {
       this.#again = true;
       return;
     }
-    this.#reading = true;
+    this.#busy = true;
     const time = video.currentTime;
-    createImageBitmap(video, { premultiplyAlpha: "premultiply" }).then(
-      (frame) => {
-        this.#reading = false;
-        if (this.#closed) {
-          frame.close();
-          return;
-        }
-        this.#onFrame(frame, time);
-        if (this.#again) {
-          this.#again = false;
-          this.#read();
-        }
-      },
-      (error: unknown) => {
-        this.#reading = false;
-        this.#fail(`the page can't read the video's frames: ${String(error)}`);
-      },
-    );
+    let frame: ImageBitmap | undefined;
+    try {
+      frame = await createImageBitmap(video, {
+        premultiplyAlpha: "premultiply",
+      });
+      if (this.#closed) frame.close();
+      else this.#onFrame(frame, time);
+    } catch (error) {
+      frame?.close();
+      this.#fail(`the page can't send the video's frames: ${String(error)}`);
+    }
   }
 
   #fail(message: string) {

@@ -343,7 +343,11 @@ export type ToMap =
  */
 export type VideoRequest =
   | { type: "videoOpen"; id: number; urls: string[] }
-  | { type: "videoControl"; id: number; control: "play" | "pause" | "close" }
+  | {
+      type: "videoControl";
+      id: number;
+      control: "play" | "pause" | "close" | "frameConsumed";
+    }
   | { type: "videoSeek"; id: number; seconds: number };
 
 export interface Loaded {
