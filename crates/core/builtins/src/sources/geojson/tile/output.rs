@@ -7,7 +7,9 @@ use mln_engine::tile::WholePolygon;
 use mln_style::feature::{Feature as TileFeature, PropertyMap, Value};
 
 use super::TileId;
-use super::geometry::{Feature, Geometry as VtGeometry, Line, Parts, Polygon as VtPolygon, Ring, Vertex, Whole};
+use super::geometry::{
+    Feature, Geometry as VtGeometry, Line, Parts, Polygon as VtPolygon, Ring, SharedFeature, Vertex, Whole,
+};
 use crate::sources::geojson::TileFeatures;
 
 /// A tile's features.
@@ -17,8 +19,6 @@ pub(super) struct Tile {
     /// The polygons that the tile holds a part of, whole
     /// ([`FeatureParts::whole_polygons`](mln_engine::tile::FeatureParts::whole_polygons)).
     pub(super) whole_polygons: Vec<WholePolygon>,
-    /// The points of the features it was written from.
-    pub(super) num_points: u32,
 }
 
 impl Tile {
@@ -28,7 +28,7 @@ impl Tile {
     /// less than `whole_under` across (in the unit square), is written whole
     /// as well.
     pub(super) fn new(
-        features: &[Feature],
+        features: &[SharedFeature],
         id: TileId,
         extent: u16,
         tolerance: f64,
@@ -47,7 +47,6 @@ impl Tile {
         };
         let mut tile = Tile { features: Vec::with_capacity(features.len()), ..Tile::default() };
         for feature in features {
-            tile.num_points += feature.num_points;
             writer.write(feature, &mut tile);
         }
         tile

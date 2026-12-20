@@ -7,7 +7,7 @@ use geo_types::{Coord, Geometry as GeoGeometry};
 use mln_style::feature::{Identifier, PropertyMap};
 use smallvec::smallvec;
 
-use super::geometry::{Feature, Geometry, Line, Polygon, Ring, Vertex};
+use super::geometry::{Feature, Geometry, Line, Polygon, Ring, SharedFeature, Vertex};
 use super::simplify::simplify;
 
 /// The features of `features`, whose positions are in the world square,
@@ -19,13 +19,38 @@ pub(super) fn convert(
     features: &[mln_style::feature::Feature<f64>],
     tolerance: f64,
     line_metrics: bool,
-) -> Vec<Feature> {
+) -> Vec<SharedFeature> {
     let mut converted = Vec::with_capacity(features.len());
     for f in features {
         if let Some(geometry) = &f.geometry {
             let properties = Arc::new(f.properties.clone());
-            Converter { tolerance, line_metrics, properties: &properties, id: &f.id, features: &mut converted }
-                .geometry(geometry);
+            Converter {
+                tolerance,
+                line_metrics,
+                properties: &properties,
+                id: Some(f.id.clone()),
+                features: &mut converted,
+            }
+            .geometry(geometry);
+        }
+    }
+    converted
+}
+
+/// Like [`convert`], taking ownership of `features` so each feature's
+/// [`PropertyMap`] and [`Identifier`] are moved into the tile features without
+/// cloning.
+pub(super) fn convert_owned(
+    features: Vec<mln_style::feature::Feature<f64>>,
+    tolerance: f64,
+    line_metrics: bool,
+) -> Vec<SharedFeature> {
+    let mut converted = Vec::with_capacity(features.len());
+    for f in features {
+        if let Some(geometry) = f.geometry {
+            let properties = Arc::new(f.properties);
+            Converter { tolerance, line_metrics, properties: &properties, id: Some(f.id), features: &mut converted }
+                .geometry(&geometry);
         }
     }
     converted
@@ -35,46 +60,93 @@ struct Converter<'a> {
     tolerance: f64,
     line_metrics: bool,
     properties: &'a Arc<PropertyMap>,
-    id: &'a Identifier,
-    features: &'a mut Vec<Feature>,
+    /// Moved out on the single-feature fast path; borrowed/cloned when one
+    /// source feature splits into multiple output features.
+    id: Option<Identifier>,
+    features: &'a mut Vec<SharedFeature>,
 }
 
 impl Converter<'_> {
     fn geometry(&mut self, geometry: &GeoGeometry) {
         match geometry {
-            GeoGeometry::Point(p) => self.push(Geometry::Points(smallvec![vertex(p.0)])),
+            GeoGeometry::Point(p) => self.push(Geometry::Points(smallvec![vertex(p.0)]), true),
             GeoGeometry::MultiPoint(points) => {
-                self.push(Geometry::Points(points.iter().map(|p| vertex(p.0)).collect()));
+                self.push(Geometry::Points(points.iter().map(|p| vertex(p.0)).collect()), true);
             }
-            GeoGeometry::Line(line) => self.push(Geometry::Lines(smallvec![self.line(&[line.start, line.end])])),
-            GeoGeometry::LineString(line) => self.push(Geometry::Lines(smallvec![self.line(&line.0)])),
+            GeoGeometry::Line(line) => {
+                self.push(Geometry::Lines(smallvec![self.line(&[line.start, line.end])]), true);
+            }
+            GeoGeometry::LineString(line) => self.push(Geometry::Lines(smallvec![self.line(&line.0)]), true),
             GeoGeometry::MultiLineString(lines) if self.line_metrics => {
                 for line in lines {
-                    self.push(Geometry::Lines(smallvec![self.line(&line.0)]));
+                    self.push(Geometry::Lines(smallvec![self.line(&line.0)]), false);
                 }
             }
             GeoGeometry::MultiLineString(lines) => {
-                self.push(Geometry::Lines(lines.iter().map(|line| self.line(&line.0)).collect()));
+                self.push(Geometry::Lines(lines.iter().map(|line| self.line(&line.0)).collect()), true);
             }
-            GeoGeometry::Polygon(polygon) => self.push(Geometry::Polygons(smallvec![self.polygon(polygon)])),
+            GeoGeometry::Polygon(polygon) => self.push(Geometry::Polygons(smallvec![self.polygon(polygon)]), true),
             GeoGeometry::MultiPolygon(polygons) => {
-                self.push(Geometry::Polygons(polygons.iter().map(|p| self.polygon(p)).collect()));
+                self.push(Geometry::Polygons(polygons.iter().map(|p| self.polygon(p)).collect()), true);
             }
-            GeoGeometry::Rect(rect) => self.push(Geometry::Polygons(smallvec![self.polygon(&rect.to_polygon())])),
+            GeoGeometry::Rect(rect) => {
+                self.push(Geometry::Polygons(smallvec![self.polygon(&rect.to_polygon())]), true);
+            }
             GeoGeometry::Triangle(triangle) => {
-                self.push(Geometry::Polygons(smallvec![self.polygon(&triangle.to_polygon())]));
+                self.push(Geometry::Polygons(smallvec![self.polygon(&triangle.to_polygon())]), true);
             }
             GeoGeometry::GeometryCollection(geometries) => {
                 for geometry in geometries {
-                    self.geometry(geometry);
+                    self.geometry_split(geometry);
                 }
             }
         }
     }
 
-    fn push(&mut self, geometry: Geometry) {
-        if let Some(feature) = Feature::new(geometry, Arc::clone(self.properties), self.id.clone()) {
-            self.features.push(feature);
+    fn geometry_split(&mut self, geometry: &GeoGeometry) {
+        match geometry {
+            GeoGeometry::Point(p) => self.push(Geometry::Points(smallvec![vertex(p.0)]), false),
+            GeoGeometry::MultiPoint(points) => {
+                self.push(Geometry::Points(points.iter().map(|p| vertex(p.0)).collect()), false);
+            }
+            GeoGeometry::Line(line) => {
+                self.push(Geometry::Lines(smallvec![self.line(&[line.start, line.end])]), false);
+            }
+            GeoGeometry::LineString(line) => self.push(Geometry::Lines(smallvec![self.line(&line.0)]), false),
+            GeoGeometry::MultiLineString(lines) if self.line_metrics => {
+                for line in lines {
+                    self.push(Geometry::Lines(smallvec![self.line(&line.0)]), false);
+                }
+            }
+            GeoGeometry::MultiLineString(lines) => {
+                self.push(Geometry::Lines(lines.iter().map(|line| self.line(&line.0)).collect()), false);
+            }
+            GeoGeometry::Polygon(polygon) => self.push(Geometry::Polygons(smallvec![self.polygon(polygon)]), false),
+            GeoGeometry::MultiPolygon(polygons) => {
+                self.push(Geometry::Polygons(polygons.iter().map(|p| self.polygon(p)).collect()), false);
+            }
+            GeoGeometry::Rect(rect) => {
+                self.push(Geometry::Polygons(smallvec![self.polygon(&rect.to_polygon())]), false);
+            }
+            GeoGeometry::Triangle(triangle) => {
+                self.push(Geometry::Polygons(smallvec![self.polygon(&triangle.to_polygon())]), false);
+            }
+            GeoGeometry::GeometryCollection(geometries) => {
+                for geometry in geometries {
+                    self.geometry_split(geometry);
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, geometry: Geometry, take_id: bool) {
+        let id = if take_id {
+            self.id.take().unwrap_or(Identifier::Null)
+        } else {
+            self.id.clone().unwrap_or(Identifier::Null)
+        };
+        if let Some(feature) = Feature::new(geometry, Arc::clone(self.properties), id) {
+            self.features.push(Arc::new(feature));
         }
     }
 

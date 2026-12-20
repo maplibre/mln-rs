@@ -132,6 +132,38 @@ impl<K, V> VecMap<K, V> {
 }
 
 impl<K: Ord, V> VecMap<K, V> {
+    /// Builds a `VecMap` from `(key, value)` pairs in O(n) when strictly
+    /// ascending, or O(n log n) otherwise. For duplicate keys, the first key
+    /// and last value are kept, matching repeated [`insert`](Self::insert).
+    #[must_use]
+    pub fn from_pairs(mut pairs: Vec<(K, V)>) -> Self {
+        if pairs.is_empty() {
+            return Self::new();
+        }
+        let strictly_sorted = pairs.windows(2).all(|w| w[0].0 < w[1].0);
+        let mut keys = Vec::with_capacity(pairs.len());
+        let mut values = Vec::with_capacity(pairs.len());
+        if strictly_sorted {
+            for (k, v) in pairs {
+                keys.push(k);
+                values.push(v);
+            }
+        } else {
+            pairs.sort_by(|a, b| a.0.cmp(&b.0));
+            for (k, v) in pairs {
+                if keys.last() == Some(&k) {
+                    if let Some(last) = values.last_mut() {
+                        *last = v;
+                    }
+                } else {
+                    keys.push(k);
+                    values.push(v);
+                }
+            }
+        }
+        VecMap { keys, values }
+    }
+
     fn search<Q: Ord + ?Sized>(&self, key: &Q) -> Result<usize, usize>
     where
         K: Borrow<Q>,
@@ -605,6 +637,17 @@ mod tests {
     fn index_panics_on_a_missing_key() {
         let map: VecMap<String, u32> = [("a".to_owned(), 1)].into();
         let _ = map["c"];
+    }
+
+    #[test]
+    fn from_pairs_matches_insert_on_sorted_unsorted_and_duplicate_keys() {
+        let sorted = VecMap::from_pairs(vec![("a", 1), ("b", 2), ("c", 3)]);
+        assert!(sorted.iter().eq([(&"a", &1), (&"b", &2), (&"c", &3)]));
+
+        let unsorted = VecMap::from_pairs(vec![("c", 1), ("a", 2), ("b", 3), ("a", 4), ("c", 5)]);
+        assert!(unsorted.iter().eq([(&"a", &4), (&"b", &3), (&"c", &5)]));
+
+        assert!(VecMap::<String, u32>::from_pairs(Vec::new()).is_empty());
     }
 
     #[test]

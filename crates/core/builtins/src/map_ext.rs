@@ -8,6 +8,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Functions;
+use mln_style::feature::geojson::{GeoJsonKind, ParsedGeoJson};
 use mln_style::geo::LatLng;
 use mln_style::hash::HashMap;
 use mln_style::source::SourceData;
@@ -18,7 +19,9 @@ use mln_style::sources::image::ImageSourceOptions;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType};
 use mln_style::{Edit, Source, SourceInstance};
 
-use crate::sources::geojson::{ClusterQueries, Features, GeoJSONData, Page, create_geojson_data_in, set_data};
+use crate::sources::geojson::{
+    ClusterQueries, Features, GeoJSONData, Page, create_geojson_data_in, create_parsed_geojson_data_in, set_data,
+};
 use crate::sources::image::set_image;
 
 /// Source settings that style JSON does not fix, applied by
@@ -222,6 +225,65 @@ pub fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error>
     }
 }
 
+fn parse_geojson_direct(json: &str) -> Result<ParsedGeoJson, Error> {
+    mln_style::feature::geojson::parse_str(json).map_err(|error| {
+        let what = if error.is_data() { "invalid" } else { "not valid JSON" };
+        Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
+    })
+}
+
+fn geometry_type_name(geometry: &geo_types::Geometry<f64>) -> &'static str {
+    match geometry {
+        geo_types::Geometry::Point(_) => "Point",
+        geo_types::Geometry::MultiPoint(_) => "MultiPoint",
+        geo_types::Geometry::Line(_) | geo_types::Geometry::LineString(_) => "LineString",
+        geo_types::Geometry::MultiLineString(_) => "MultiLineString",
+        geo_types::Geometry::Polygon(_) | geo_types::Geometry::Rect(_) | geo_types::Geometry::Triangle(_) => "Polygon",
+        geo_types::Geometry::MultiPolygon(_) => "MultiPolygon",
+        geo_types::Geometry::GeometryCollection(_) => "GeometryCollection",
+    }
+}
+
+fn check_parsed_clusterable(parsed: &ParsedGeoJson, filtered: bool) -> Result<(), Error> {
+    match parsed.kind {
+        GeoJsonKind::FeatureCollection => {}
+        GeoJsonKind::Feature => {
+            return Err(Error::invalid_argument(
+                "clustered GeoJSON data requires a feature collection; the data is a single feature",
+            ));
+        }
+        GeoJsonKind::Geometry => {
+            return Err(Error::invalid_argument(
+                "clustered GeoJSON data requires a feature collection; the data is a bare geometry",
+            ));
+        }
+    }
+    if filtered {
+        return Ok(());
+    }
+    let is_point =
+        |feature: &mln_style::feature::Feature<f64>| matches!(feature.geometry, Some(geo_types::Geometry::Point(_)));
+    match parsed.features.iter().position(|feature| !is_point(feature)) {
+        None => Ok(()),
+        Some(index) => Err(Error::invalid_argument(format!(
+            "clustered GeoJSON data requires point geometry on every feature; feature {index} has {} geometry",
+            parsed.features[index].geometry.as_ref().map_or("no", geometry_type_name)
+        ))),
+    }
+}
+
+fn build_geojson_str(
+    json: &str,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
+    let parsed = parse_geojson_direct(json)?;
+    if options.cluster {
+        check_parsed_clusterable(&parsed, options.filter.is_some())?;
+    }
+    create_parsed_geojson_data_in(parsed, options, world)
+}
+
 fn require_loaded(map: &Map) -> Result<(), Error> {
     if map.style_document_loaded() { Ok(()) } else { Err(Error::invalid_state("style is not loaded")) }
 }
@@ -369,7 +431,7 @@ pub struct GeoJsonBuildJob {
     load: u64,
     options: Arc<GeoJSONOptions>,
     world: WorldMapping,
-    geojson: GeoJson,
+    json: String,
 }
 
 /// Completed background GeoJSON build ready for [`CoalescedGeoJson::finish`].
@@ -381,10 +443,11 @@ pub struct GeoJsonBuilt {
 }
 
 impl GeoJsonBuildJob {
-    /// Builds the tiled/clustered GeoJSON data on any thread.
+    /// Parses, validates, and builds the tiled/clustered GeoJSON data on any
+    /// thread.
     #[must_use]
     pub fn build(self) -> GeoJsonBuilt {
-        let data = create_geojson_data_in(self.geojson, &self.options, &self.world);
+        let data = build_geojson_str(&self.json, &self.options, &self.world);
         GeoJsonBuilt { source_id: self.source_id, build_id: self.build_id, load: self.load, data }
     }
 }
@@ -417,7 +480,7 @@ pub struct GeoJsonFinished<C> {
 struct GeoJsonEntry<C> {
     instance: SourceInstance,
     building: Option<(u64, C)>,
-    waiting: Option<(GeoJson, C)>,
+    waiting: Option<(String, C)>,
 }
 
 /// Latest-wins background GeoJSON tiling coordinator for one [`Map`].
@@ -457,15 +520,17 @@ impl<C> CoalescedGeoJson<C> {
 
     /// Submits raw GeoJSON `json` for `source_id`.
     ///
-    /// Parses and validates the GeoJSON on the calling thread; returns `(error,
-    /// callback)` on failure so the caller can deliver the error (`NotFound`
-    /// when no such source exists, `InvalidState` when no style is loaded, or
-    /// `InvalidArgument` when the source is not GeoJSON or `json` is invalid).
+    /// Validates the map and source on the calling thread (`NotFound` when no
+    /// such source exists, `InvalidState` when no style is loaded, or
+    /// `InvalidArgument` when the source is not GeoJSON). For synchronous
+    /// sources, parses, validates, builds, and installs inline; for
+    /// asynchronous sources, defers JSON parsing and building to
+    /// [`GeoJsonBuildJob::build`] on a worker thread.
     pub fn submit(
         &mut self,
         map: &mut Map,
         source_id: &str,
-        json: &str,
+        json: impl Into<String>,
         callback: C,
     ) -> Result<GeoJsonSubmission<C>, (Error, C)> {
         let prepared = (|| {
@@ -475,21 +540,18 @@ impl<C> CoalescedGeoJson<C> {
                 .ok_or_else(|| Error::not_found(format!("source \"{source_id}\" does not exist")))?;
             let data = SourceData::<GeoJsonSourceType>::recover(source)
                 .ok_or_else(|| Error::invalid_argument(format!("source \"{source_id}\" is not a GeoJSON source")))?;
-            let geojson = parse_geojson(json)?;
-            if data.options.options.cluster {
-                check_clusterable(&geojson, data.options.options.filter.is_some())?;
-            }
             let instance = source.instance();
             let options = Arc::clone(&data.options.options);
             let world = map.transform_state().view().world().clone();
-            Ok((instance, data.load, options, world, data.options.synchronous_update, geojson))
+            Ok((instance, data.load, options, world, data.options.synchronous_update))
         })();
-        let (instance, load, options, world, synchronous, geojson) = match prepared {
+        let (instance, load, options, world, synchronous) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return Err((error, callback)),
         };
+        let json = json.into();
         if synchronous {
-            return match create_geojson_data_in(geojson, &options, &world) {
+            return match build_geojson_str(&json, &options, &world) {
                 Ok(data) => match map.edit_style(|style| style.apply(set_data(source_id, Some(data)))) {
                     Ok(()) => {
                         let mut cancelled = Vec::new();
@@ -526,7 +588,7 @@ impl<C> CoalescedGeoJson<C> {
                     load,
                     options,
                     world,
-                    geojson,
+                    json,
                 }),
                 cancelled: stale_cancelled,
             })
@@ -536,7 +598,7 @@ impl<C> CoalescedGeoJson<C> {
                 building: None,
                 waiting: None,
             });
-            let superseded = entry.waiting.replace((geojson, callback)).map(|(_, cb)| cb);
+            let superseded = entry.waiting.replace((json, callback)).map(|(_, cb)| cb);
             Ok(GeoJsonSubmission::Queued { superseded })
         }
     }
@@ -604,7 +666,7 @@ impl<C> CoalescedGeoJson<C> {
             });
         let waiting = self.entries.get_mut(&source_id).and_then(|entry| entry.waiting.take());
         let (next, cancelled_waiting) = match (waiting, current_for_next) {
-            (Some((geojson, next_cb)), Some((options, world, next_load))) => {
+            (Some((json, next_cb)), Some((options, world, next_load))) => {
                 let next_id = self.next_build_id();
                 if let Some(entry) = self.entries.get_mut(&source_id) {
                     entry.building = Some((next_id, next_cb));
@@ -616,7 +678,7 @@ impl<C> CoalescedGeoJson<C> {
                         load: next_load,
                         options,
                         world,
-                        geojson,
+                        json,
                     })),
                     None,
                 )
@@ -925,5 +987,35 @@ mod tests {
         let data = geojson_data(map.source("pts").expect("source exists")).expect("GeoJSON data");
         let tile = data.tile(&CanonicalTileID::new(0, 0, 0));
         assert_eq!(tile[0].properties.get("name"), Some(&mln_style::feature::Value::String("b".to_owned())));
+    }
+
+    #[test]
+    fn coalesced_geojson_reports_parse_and_cluster_errors_on_background_job() {
+        let ctx = Context::with_registry(&ContextOptions::default(), crate::registry()).expect("context");
+        let mut map = ctx.create_map(MapOptions::default()).expect("map");
+        map.set_style_json(EMPTY_STYLE).expect("empty style");
+        let clustered = GeoJsonSourceOptions { cluster: true, ..GeoJsonSourceOptions::default() };
+        map.add_geojson_source("pts", parse_geojson(POINT_A).expect("GeoJSON"), &clustered)
+            .expect("add clustered source");
+
+        let mut coalesced = CoalescedGeoJson::<u32>::default();
+        let GeoJsonSubmission::Start { job, .. } = coalesced.submit(&mut map, "pts", "{not json", 1).expect("submit")
+        else {
+            panic!("expected async job");
+        };
+        let finished = coalesced.finish(&mut map, job.build());
+        let (cb, err) = finished.finished.expect("finished callback");
+        assert_eq!(cb, 1);
+        assert_eq!(err.unwrap_err().kind, ErrorKind::InvalidArgument);
+
+        let GeoJsonSubmission::Start { job, .. } = coalesced.submit(&mut map, "pts", LINE, 2).expect("submit") else {
+            panic!("expected async job");
+        };
+        let finished = coalesced.finish(&mut map, job.build());
+        let (cb, err) = finished.finished.expect("finished callback");
+        assert_eq!(cb, 2);
+        let err = err.unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        assert!(err.message.contains("feature 0 has LineString geometry"), "{}", err.message);
     }
 }

@@ -35,10 +35,20 @@ pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Featur
         feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &range));
     }
     let mut finite = true;
-    convert(&mut features, |coords, places| {
-        world.world_from_lat_lngs(coords, places);
-        finite = places.iter().all(|place| place[0].is_finite() && place[1].is_finite());
-    });
+    if world.is_mercator() {
+        for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
+            for_each_position(geometry, &mut |position| {
+                let [x, y] = WorldMapping::mercator_world_from_lat_lng(position.y, position.x);
+                finite &= x.is_finite() && y.is_finite();
+                *position = Coord { x, y };
+            });
+        }
+    } else {
+        convert(&mut features, |coords, places| {
+            world.world_from_lat_lngs(coords, places);
+            finite = places.iter().all(|place| place[0].is_finite() && place[1].is_finite());
+        });
+    }
     if !finite {
         for feature in &mut features {
             feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &Finite));
@@ -183,9 +193,11 @@ impl Positions for OntoLatitudeRange {
         is_lng_lat(position).then_some(position)
     }
 
-    fn line(&self, mut positions: Vec<Coord>) -> Vec<Coord> {
-        if positions.iter().all(|position| position.y >= self.south && position.y <= self.north) {
-            positions.retain(|&position| is_lng_lat(position));
+    fn line(&self, positions: Vec<Coord>) -> Vec<Coord> {
+        if positions
+            .iter()
+            .all(|position| position.y >= self.south && position.y <= self.north && position.x.is_finite())
+        {
             return positions;
         }
         let mut line = Vec::with_capacity(positions.len());

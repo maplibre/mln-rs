@@ -273,6 +273,27 @@ impl WorldMapping {
         WorldMapping(Plane::Crs(Arc::new(CrsMapping::new(crs))))
     }
 
+    /// Whether this mapping is Web Mercator.
+    #[must_use]
+    pub(crate) fn is_mercator(&self) -> bool {
+        self.0 == Plane::Mercator
+    }
+
+    /// Web Mercator's place in the `[0, 1] × [0, 1]` world square for a
+    /// geographic coordinate, matching [`world_from_lat_lngs`](Self::world_from_lat_lngs).
+    #[must_use]
+    pub(crate) fn mercator_world_from_lat_lng(latitude: f64, longitude: f64) -> [f64; 2] {
+        let coord = CrsLatLng::new(latitude, longitude);
+        if !coord.is_finite() {
+            return NO_WORLD;
+        }
+        let mut place = mercator_point(CrsLatLng::new(mercator_latitude(latitude), longitude));
+        if place[1].is_finite() {
+            place[1] = clamp_f64(place[1], 0.0, 1.0);
+        }
+        place
+    }
+
     /// `mercator`, or the registered projection's name.
     #[must_use]
     pub fn name(&self) -> &str {

@@ -16,6 +16,7 @@
 pub mod cluster;
 pub mod tile;
 
+use std::borrow::Cow;
 use std::sync::{Arc, Weak};
 
 use geojson::GeoJson;
@@ -30,10 +31,9 @@ use mln_engine::storage::Data;
 use mln_engine::tile::{FeatureParts, TileData};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::{
-    EvaluationContext, Expr, evaluate_accumulated, from_expression_value, with_geojson_feature,
-};
-use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+use mln_style::expression::{EvaluationContext, Expr, from_expression_value, with_geojson_feature};
+use mln_style::feature::geojson::{GeoJsonKind, ParsedGeoJson};
+use mln_style::feature::{Feature, FeatureType, GeometryTileFeature, Identifier, PropertyMap, Value, ValueRef};
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, features_to_world};
@@ -193,8 +193,27 @@ impl ClusterQueries for ClusterData {
     }
 }
 
-fn evaluate_feature(f: &Feature<f64>, expression: &Arc<Expr>, accumulated: Option<&Value>) -> Value {
-    if let Ok(result) = evaluate_accumulated(expression.as_ref(), accumulated, f)
+/// A [`GeometryTileFeature`] view borrowing a [`PropertyMap`] so
+/// `clusterProperties` map/reduce expressions evaluate without cloning it.
+struct PropertiesFeature<'a>(&'a PropertyMap);
+
+impl GeometryTileFeature for PropertiesFeature<'_> {
+    fn feature_type(&self) -> FeatureType {
+        FeatureType::Unknown
+    }
+
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.0.get(key).map(ValueRef::from)
+    }
+
+    fn properties(&self) -> Cow<'_, PropertyMap> {
+        Cow::Borrowed(self.0)
+    }
+}
+
+fn evaluate_properties(feature: &PropertiesFeature<'_>, expression: &Expr, accumulated: Option<&Value>) -> Value {
+    let context = EvaluationContext { accumulated, feature: Some(feature), ..Default::default() };
+    if let Ok(result) = expression.evaluate(&context)
         && let Some(typed) = from_expression_value::<Value>(&result)
     {
         return typed;
@@ -209,22 +228,26 @@ struct ClusterExpressions<'a>(&'a ClusterProperties);
 impl cluster::Aggregate for ClusterExpressions<'_> {
     fn map(&self, properties: &PropertyMap) -> PropertyMap {
         let mut mapped = PropertyMap::new();
-        let feature = Feature { properties: properties.clone(), ..Feature::default() };
+        let feature = PropertiesFeature(properties);
         for (key, (map_expression, _)) in self.0 {
-            mapped.insert(key.clone(), evaluate_feature(&feature, map_expression, None));
+            mapped.insert(key.clone(), evaluate_properties(&feature, map_expression, None));
         }
         mapped
     }
 
     fn reduce(&self, accumulated: &mut PropertyMap, other: &PropertyMap) {
-        let feature = Feature { properties: other.clone(), ..Feature::default() };
+        let feature = PropertiesFeature(other);
         for (key, (_, reduce_expression)) in self.0 {
             if !other.contains_key(key) {
                 continue;
             }
-            let value =
-                evaluate_feature(&feature, reduce_expression, Some(accumulated.get(key).unwrap_or(&Value::Null)));
-            accumulated.insert(key.clone(), value);
+            if let Some(slot) = accumulated.get_mut(key) {
+                let value = evaluate_properties(&feature, reduce_expression, Some(slot));
+                *slot = value;
+            } else {
+                let value = evaluate_properties(&feature, reduce_expression, Some(&Value::Null));
+                accumulated.insert(key.clone(), value);
+            }
         }
     }
 }
@@ -266,7 +289,7 @@ fn create(
         wrap: world.wraps(),
         ..Default::default()
     };
-    let index = tile::TileIndex::new(&features_to_world(features, world), tile_options);
+    let index = tile::TileIndex::from_features(features_to_world(features, world), tile_options);
     Ok(Arc::new(IndexData { index, world: world.clone() }))
 }
 
@@ -344,9 +367,24 @@ pub fn create_geojson_data_in(
     options: &Arc<GeoJSONOptions>,
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
-    let collection = matches!(geojson, GeoJson::FeatureCollection(_));
-    let mut features =
+    let kind = match &geojson {
+        GeoJson::FeatureCollection(_) => GeoJsonKind::FeatureCollection,
+        GeoJson::Feature(_) => GeoJsonKind::Feature,
+        GeoJson::Geometry(_) => GeoJsonKind::Geometry,
+    };
+    let features =
         mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
+    create_parsed_geojson_data_in(ParsedGeoJson { kind, features }, options, world)
+}
+
+/// Like [`create_geojson_data_in`], from directly deserialized [`ParsedGeoJson`].
+pub(crate) fn create_parsed_geojson_data_in(
+    parsed: ParsedGeoJson,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
+    let collection = parsed.kind == GeoJsonKind::FeatureCollection;
+    let mut features = parsed.features;
     if let Some(filter) = &options.filter {
         features.retain(|feature| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx)));
     }
@@ -371,8 +409,14 @@ fn assign_ids(features: &mut Features, options: &GeoJSONOptions) {
 /// The data of GeoJSON text `data`, built with `options`. Text that isn't
 /// GeoJSON, or GeoJSON that can't be built, is logged and builds nothing.
 fn build_geojson(data: &[u8], options: &GeoJsonSourceOptions, world: &WorldMapping) -> Option<Arc<dyn GeoJSONData>> {
-    match serde_json::from_slice(data) {
-        Ok(geojson) => build_logged(geojson, options, world),
+    match mln_style::feature::geojson::parse_slice(data) {
+        Ok(parsed) => match create_parsed_geojson_data_in(parsed, &options.options, world) {
+            Ok(data) => Some(data),
+            Err(e) => {
+                tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+                None
+            }
+        },
         Err(e) => {
             tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use smallvec::smallvec;
 
-use super::geometry::{Bbox, Feature, Geometry, Line, Parts, Polygon, Ring, Vertex, Whole, X};
+use super::geometry::{Bbox, Feature, Geometry, Line, Parts, Polygon, Ring, SharedFeature, Vertex, Whole, X};
 
 /// The parts of `features` between `k1` and `k2` on `AXIS`. `min` and `max`
 /// bound all of them on that axis: if they lie inside, they come back
@@ -16,14 +16,14 @@ use super::geometry::{Bbox, Feature, Geometry, Line, Parts, Polygon, Ring, Verte
 /// `line_metrics`, each piece of a cut line becomes a feature of its own, so
 /// that each has its own metrics.
 pub(super) fn clip<const AXIS: usize>(
-    features: &[Feature],
+    features: &[SharedFeature],
     k1: f64,
     k2: f64,
     min: f64,
     max: f64,
     whole_under: f64,
     line_metrics: bool,
-) -> Cow<'_, [Feature]> {
+) -> Cow<'_, [SharedFeature]> {
     if min >= k1 && max < k2 {
         return Cow::Borrowed(features);
     }
@@ -35,7 +35,7 @@ pub(super) fn clip<const AXIS: usize>(
     for feature in features {
         let (min, max) = feature.bbox.range::<AXIS>();
         if min >= k1 && max < k2 {
-            clipped.push(feature.clone());
+            clipped.push(Arc::clone(feature));
             continue;
         }
         if max < k1 || min >= k2 {
@@ -53,11 +53,13 @@ pub(super) fn clip<const AXIS: usize>(
                 }
                 if line_metrics {
                     for piece in pieces {
-                        clipped.extend(Feature::new(
+                        if let Some(f) = Feature::new(
                             Geometry::Lines(smallvec![piece]),
                             Arc::clone(&feature.properties),
                             feature.id.clone(),
-                        ));
+                        ) {
+                            clipped.push(Arc::new(f));
+                        }
                     }
                     continue;
                 }
@@ -67,7 +69,9 @@ pub(super) fn clip<const AXIS: usize>(
                 polygons.iter().filter_map(|polygon| clip_polygon::<AXIS>(polygon, k1, k2, whole_under)).collect(),
             ),
         };
-        clipped.extend(Feature::new(geometry, Arc::clone(&feature.properties), feature.id.clone()));
+        if let Some(f) = Feature::new(geometry, Arc::clone(&feature.properties), feature.id.clone()) {
+            clipped.push(Arc::new(f));
+        }
     }
     Cow::Owned(clipped)
 }
@@ -228,7 +232,7 @@ fn intersect<const AXIS: usize>(a: Vertex, b: Vertex, k: f64, t: f64) -> Vertex 
 /// `features` with a copy of what lies within `buffer` (in the unit square)
 /// past either side of the world on the other side, so that tiles at the
 /// antimeridian get what crosses it.
-pub(super) fn wrap(features: Vec<Feature>, buffer: f64, line_metrics: bool) -> Vec<Feature> {
+pub(super) fn wrap(features: Vec<SharedFeature>, buffer: f64, line_metrics: bool) -> Vec<SharedFeature> {
     let left = clip::<X>(&features, -1.0 - buffer, buffer, -1.0, 2.0, NONE_WHOLE, line_metrics);
     let right = clip::<X>(&features, 1.0 - buffer, 2.0 + buffer, -1.0, 2.0, NONE_WHOLE, line_metrics);
     if left.is_empty() && right.is_empty() {
@@ -239,10 +243,10 @@ pub(super) fn wrap(features: Vec<Feature>, buffer: f64, line_metrics: bool) -> V
     let center = clip::<X>(&features, -buffer, 1.0 + buffer, -1.0, 2.0, NONE_WHOLE, line_metrics);
 
     for f in &mut left {
-        f.shift_x(1.0);
+        Arc::make_mut(f).shift_x(1.0);
     }
     for f in &mut right {
-        f.shift_x(-1.0);
+        Arc::make_mut(f).shift_x(-1.0);
     }
     let mut merged = left;
     merged.extend(center.into_owned());
@@ -253,10 +257,10 @@ pub(super) fn wrap(features: Vec<Feature>, buffer: f64, line_metrics: bool) -> V
 /// `features` without what lies past `buffer` (in the unit square) beyond
 /// the world's edges on `AXIS`.
 pub(super) fn clip_to_world<const AXIS: usize>(
-    features: Vec<Feature>,
+    features: Vec<SharedFeature>,
     buffer: f64,
     line_metrics: bool,
-) -> Vec<Feature> {
+) -> Vec<SharedFeature> {
     let mut bbox = Bbox::EMPTY;
     for feature in &features {
         bbox.extend(feature.bbox);

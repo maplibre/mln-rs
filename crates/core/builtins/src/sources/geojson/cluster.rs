@@ -14,6 +14,7 @@ use geo_index::kdtree::{KDTree, KDTreeBuilder, KDTreeIndex};
 use geo_types::{Coord, Geometry, Point};
 use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+use smallvec::SmallVec;
 
 use crate::sources::geojson::{Page, TileFeatures};
 
@@ -139,14 +140,104 @@ impl Level {
         Level { nodes, tree }
     }
 
-    /// The indices of the nodes within `r` of `pos`.
-    fn within(&self, pos: Coord, r: f64) -> Vec<u32> {
-        self.tree.as_ref().map_or_else(Vec::new, |tree| tree.within(pos.x, pos.y, r))
+    /// Appends the indices of the nodes within `r` of `pos` that satisfy
+    /// `keep` into `out`, reusing `out`'s allocation.
+    fn within_into(&self, pos: Coord, r: f64, out: &mut Vec<usize>, mut keep: impl FnMut(usize) -> bool) {
+        out.clear();
+        let Some(tree) = &self.tree else { return };
+        let indices = tree.indices();
+        if indices.is_empty() {
+            return;
+        }
+        let coords = tree.coords();
+        let node_size = usize::from(tree.node_size()).max(1);
+        let (qx, qy) = (pos.x, pos.y);
+        let r2 = r * r;
+
+        let mut stack: SmallVec<[(usize, usize, usize); 32]> = SmallVec::new();
+        stack.push((0, indices.len() - 1, 0));
+
+        while let Some((left, right, axis)) = stack.pop() {
+            if right - left <= node_size {
+                for i in left..=right {
+                    let dx = coords[2 * i] - qx;
+                    let dy = coords[2 * i + 1] - qy;
+                    if dx * dx + dy * dy <= r2 {
+                        let idx = indices.get(i);
+                        if keep(idx) {
+                            out.push(idx);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            let m = usize::midpoint(left, right);
+            let x = coords[2 * m];
+            let y = coords[2 * m + 1];
+            let dx = x - qx;
+            let dy = y - qy;
+            if dx * dx + dy * dy <= r2 {
+                let idx = indices.get(m);
+                if keep(idx) {
+                    out.push(idx);
+                }
+            }
+
+            let lte = if axis == 0 { qx - r <= x } else { qy - r <= y };
+            if lte {
+                stack.push((left, m - 1, 1 - axis));
+            }
+            let gte = if axis == 0 { qx + r >= x } else { qy + r >= y };
+            if gte {
+                stack.push((m + 1, right, 1 - axis));
+            }
+        }
     }
 
-    /// The indices of the nodes in the box from `min` to `max`.
-    fn range(&self, min: Coord, max: Coord) -> Vec<u32> {
-        self.tree.as_ref().map_or_else(Vec::new, |tree| tree.range(min.x, min.y, max.x, max.y))
+    /// Appends the indices of the nodes in the box from `min` to `max` into
+    /// `out`, reusing `out`'s allocation.
+    fn range_into(&self, min: Coord, max: Coord, out: &mut Vec<usize>) {
+        out.clear();
+        let Some(tree) = &self.tree else { return };
+        let indices = tree.indices();
+        if indices.is_empty() {
+            return;
+        }
+        let coords = tree.coords();
+        let node_size = usize::from(tree.node_size()).max(1);
+
+        let mut stack: SmallVec<[(usize, usize, usize); 32]> = SmallVec::new();
+        stack.push((0, indices.len() - 1, 0));
+
+        while let Some((left, right, axis)) = stack.pop() {
+            if right - left <= node_size {
+                for i in left..=right {
+                    let x = coords[2 * i];
+                    let y = coords[2 * i + 1];
+                    if x >= min.x && x <= max.x && y >= min.y && y <= max.y {
+                        out.push(indices.get(i));
+                    }
+                }
+                continue;
+            }
+
+            let m = usize::midpoint(left, right);
+            let x = coords[2 * m];
+            let y = coords[2 * m + 1];
+            if x >= min.x && x <= max.x && y >= min.y && y <= max.y {
+                out.push(indices.get(m));
+            }
+
+            let lte = if axis == 0 { min.x <= x } else { min.y <= y };
+            if lte {
+                stack.push((left, m - 1, 1 - axis));
+            }
+            let gte = if axis == 0 { max.x >= x } else { max.y >= y };
+            if gte {
+                stack.push((m + 1, right, 1 - axis));
+            }
+        }
     }
 }
 
@@ -224,9 +315,11 @@ impl Clusters {
 
         let mut levels = Vec::with_capacity(usize::from(options.max_zoom) + 2);
         let mut above = Level::new(points);
+        let mut taken = Vec::with_capacity(above.nodes.len());
+        let mut neighbors = Vec::new();
         for zoom in (0..=options.max_zoom).rev() {
             let r = options.radius / (f64::from(options.extent) * 2f64.powi(i32::from(zoom)));
-            let level = cluster(&mut above, zoom, r, options.min_points, aggregate);
+            let level = cluster(&mut above, zoom, r, options.min_points, aggregate, &mut taken, &mut neighbors);
             levels.push(std::mem::replace(&mut above, level));
         }
         levels.push(above);
@@ -252,10 +345,13 @@ impl Clusters {
         let (top, bottom) = ((y - r) / z2, (y + 1.0 + r) / z2);
 
         let mut features = TileFeatures::new();
-        // Adds the nodes `ids` of tile column `tile_x`.
-        let mut add = |ids: Vec<u32>, tile_x: f64| {
-            for id in ids {
-                let node = &level.nodes[id as usize];
+        let mut ids = Vec::new();
+        // Adds the nodes in `[min, max]` of tile column `tile_x`.
+        let mut add = |min: Coord, max: Coord, tile_x: f64| {
+            level.range_into(min, max, &mut ids);
+            features.reserve(ids.len());
+            for &id in &ids {
+                let node = &level.nodes[id];
                 let point = Point::new(
                     (extent * (node.pos.x * z2 - tile_x)).round() as i16,
                     (extent * (node.pos.y * z2 - y)).round() as i16,
@@ -264,12 +360,12 @@ impl Clusters {
             }
         };
 
-        add(level.range(Coord { x: (x - r) / z2, y: top }, Coord { x: (x + 1.0 + r) / z2, y: bottom }), x);
+        add(Coord { x: (x - r) / z2, y: top }, Coord { x: (x + 1.0 + r) / z2, y: bottom }, x);
         if wrap && x == 0.0 {
-            add(level.range(Coord { x: 1.0 - r / z2, y: top }, Coord { x: 1.0, y: bottom }), z2);
+            add(Coord { x: 1.0 - r / z2, y: top }, Coord { x: 1.0, y: bottom }, z2);
         }
         if wrap && x == z2 - 1.0 {
-            add(level.range(Coord { x: 0.0, y: top }, Coord { x: r / z2, y: bottom }), -1.0);
+            add(Coord { x: 0.0, y: top }, Coord { x: r / z2, y: bottom }, -1.0);
         }
         features
     }
@@ -311,12 +407,9 @@ impl Clusters {
         let level = self.levels.get(zoom).filter(|_| zoom > 0).ok_or(Error::NoSuchCluster)?;
         let origin = level.nodes.get(id.origin()).ok_or(Error::NoSuchCluster)?;
         let r = self.options.radius / (f64::from(self.options.extent) * 2f64.powi(zoom as i32 - 1));
-        let children: Vec<&Node> = level
-            .within(origin.pos, r)
-            .into_iter()
-            .map(|i| &level.nodes[i as usize])
-            .filter(|node| node.parent == Some(id))
-            .collect();
+        let mut found = Vec::new();
+        level.within_into(origin.pos, r, &mut found, |i| level.nodes[i].parent == Some(id));
+        let children: Vec<&Node> = found.into_iter().map(|i| &level.nodes[i]).collect();
         if children.is_empty() { Err(Error::NoSuchCluster) } else { Ok(children) }
     }
 
@@ -399,8 +492,17 @@ impl Clusters {
 }
 
 /// Clusters the nodes of the zoom above `zoom`, setting their parents.
-fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Option<&dyn Aggregate>) -> Level {
-    let mut taken = vec![false; above.nodes.len()];
+fn cluster(
+    above: &mut Level,
+    zoom: u8,
+    r: f64,
+    min_points: usize,
+    aggregate: Option<&dyn Aggregate>,
+    taken: &mut Vec<bool>,
+    neighbors: &mut Vec<usize>,
+) -> Level {
+    taken.clear();
+    taken.resize(above.nodes.len(), false);
     let mut nodes = Vec::new();
     for i in 0..above.nodes.len() {
         if taken[i] {
@@ -408,14 +510,13 @@ fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Op
         }
         taken[i] = true;
         let origin = &above.nodes[i];
-        let neighbors: Vec<usize> =
-            above.within(origin.pos, r).into_iter().map(|n| n as usize).filter(|&n| !taken[n]).collect();
+        above.within_into(origin.pos, r, neighbors, |n| !taken[n]);
         let num_points = origin.num_points() + neighbors.iter().map(|&n| above.nodes[n].num_points()).sum::<u32>();
 
         if neighbors.is_empty() || (num_points as usize) < min_points {
             // Nothing to merge, or too few points: they stay as they are.
             nodes.push(Node { parent: None, ..origin.clone() });
-            for n in neighbors {
+            for &n in neighbors.iter() {
                 taken[n] = true;
                 nodes.push(Node { parent: None, ..above.nodes[n].clone() });
             }
@@ -426,7 +527,7 @@ fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Op
         let mut weighted = origin.pos * f64::from(origin.num_points());
         let mut properties = aggregate.map(|_| origin.properties.as_deref().cloned().unwrap_or_default());
         above.nodes[i].parent = Some(id);
-        for n in neighbors {
+        for &n in neighbors.iter() {
             taken[n] = true;
             let node = &mut above.nodes[n];
             node.parent = Some(id);

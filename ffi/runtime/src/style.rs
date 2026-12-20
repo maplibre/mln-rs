@@ -146,12 +146,11 @@ impl Map {
     /// Replaces the data of a GeoJSON source with the GeoJSON text `json`, a
     /// feature collection, feature or geometry.
     ///
-    /// The runtime's thread parses the data, and a background thread prepares
-    /// it with the source's options; the command completes once the source
-    /// holds it. Later commands don't wait for it. While the source is still
-    /// preparing earlier data, only the newest data waits to follow it. With
-    /// synchronous tiling on, the command prepares the data before later
-    /// commands run.
+    /// A background thread parses and prepares the data with the source's
+    /// options; the command completes once the source holds it. Later commands
+    /// don't wait for it. While the source is still preparing earlier data,
+    /// only the newest data waits to follow it. With synchronous tiling on, the
+    /// command prepares the data before later commands run.
     ///
     /// Completes with [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when
     /// the style has no such source, with `InvalidArgument` when it isn't a
@@ -177,7 +176,7 @@ impl Map {
                 id,
                 sequence,
                 outbox,
-                move |entry, outbox| match entry.geojson_updates.submit(&mut entry.map, &source_id, &json, resolver) {
+                move |entry, outbox| match entry.geojson_updates.submit(&mut entry.map, &source_id, json, resolver) {
                     Ok(GeoJsonSubmission::Installed { callback, cancelled }) => {
                         for superseded in cancelled {
                             outbox.resolve(superseded, Err(Error::cancelled("newer data for the source replaced it")));

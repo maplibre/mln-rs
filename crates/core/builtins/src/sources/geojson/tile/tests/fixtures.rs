@@ -271,3 +271,43 @@ fn cut_tile_gives_a_lines_pieces_where_along_the_line_they_lie() {
     assert_abs_diff_eq!(right_start, 0.40349, epsilon = 1e-5);
     assert_ulps_eq!(right_end, 1.0);
 }
+
+#[test]
+fn tile_output_is_materialized_lazily_only_for_requested_tiles() {
+    let geojson = read("us-states.json");
+    let index = TileIndex::new(&geojson, Options::default());
+    // Up-front index nodes haven't materialized output tiles yet.
+    assert!(index.tiles.read().values().all(|node| node.parts.get().is_none()));
+
+    let target = index.tile(9, 148, 192).unwrap();
+    assert!(!target.is_empty());
+    let materialized = index.tiles.read().values().filter(|node| node.parts.get().is_some()).count();
+    assert_eq!(materialized, 1, "only the requested tile should materialize output coordinates");
+}
+
+#[test]
+fn dynamic_tiles_evict_under_cap_and_recut_identically() {
+    let geojson = read("us-states.json");
+    let full = TileIndex::new(&geojson, Options::default());
+    let bounded = TileIndex::with_max_dynamic_tiles(&geojson, Options::default(), 16);
+    let pinned_count = bounded.tiles.read().len();
+
+    let tiles: Vec<(u8, u32, u32)> = (34..42).flat_map(|x| (45..52).map(move |y| (7, x, y))).collect();
+    for &(z, x, y) in &tiles {
+        let expected = full.tile(z, x, y).unwrap();
+        let actual = bounded.tile(z, x, y).unwrap();
+        assert_eq!(actual, expected, "first pass {z}/{x}/{y}");
+    }
+    let after_first_pass = bounded.tiles.read().len();
+    assert!(
+        after_first_pass <= pinned_count + 16,
+        "cached tiles ({after_first_pass}) should stay within pinned ({pinned_count}) + cap (16)"
+    );
+
+    // Re-requesting evicted tiles re-cuts them cleanly from pinned ancestors.
+    for &(z, x, y) in &tiles {
+        let expected = full.tile(z, x, y).unwrap();
+        let actual = bounded.tile(z, x, y).unwrap();
+        assert_eq!(actual, expected, "re-cut pass {z}/{x}/{y}");
+    }
+}

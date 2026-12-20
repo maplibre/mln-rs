@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use geojson::GeoJson;
 use mln_engine::source::{TileReply, TileRequest, TileSourceOptions, TileTimes};
 use mln_engine::tile::{MltTile, MvtTile, TileData};
 use mln_style::constants;
@@ -190,11 +189,11 @@ pub fn deliver(
     let reply = match (kind, response) {
         (_, Response::Empty) | (SourceKind::Geometry, Response::Mvt([]) | Response::Mlt([])) => TileReply::Empty,
         (SourceKind::Geometry, Response::GeoJson(json)) => {
-            let geojson = parse_tile_geojson(json)?;
+            let features = parse_tile_geojson(json)?;
             let geometry = options.geometry;
             let size = options.grid.tile_size;
             request.build(times, move |req| {
-                let features = tile_features(geojson, &req.canonical(), &geometry, size, req.world());
+                let features = tile_features(features, &req.canonical(), &geometry, size, req.world());
                 TileReply::Data(mln_engine::source::TilePayload::Geometry(TileData::Features(Arc::new(features))))
             });
             return Ok(());
@@ -215,24 +214,17 @@ pub fn deliver(
     Ok(())
 }
 
-/// Cuts `geojson` for `tile_id` in the world square of `world`.
+/// Cuts `features` for `tile_id` in the world square of `world`.
 fn tile_features(
-    geojson: GeoJson,
+    features: Vec<mln_style::feature::Feature<f64>>,
     tile_id: &CanonicalTileID,
     options: &GeometryOptions,
     tile_size: u16,
     world: &WorldMapping,
 ) -> TileFeatures {
-    if !matches!(&geojson, GeoJson::FeatureCollection(c) if !c.features.is_empty()) {
+    if features.is_empty() {
         return TileFeatures::new();
     }
-    let features = match mln_style::feature::geojson::features(geojson) {
-        Ok(features) => features,
-        Err(e) => {
-            tracing::error!(target: super::geojson::GENERAL, error = %e, "Invalid plugin source GeoJSON tile data");
-            return TileFeatures::new();
-        }
-    };
     let scale = f64::from(constants::EXTENT / i32::from(tile_size.max(1)));
     let tile_options = tile::TileOptions {
         extent: constants::EXTENT as u16,
@@ -242,24 +234,20 @@ fn tile_features(
     };
     let wrap = options.wrap && world.wraps();
     let features = features_to_world(features, world);
-    tile::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
+    tile::cut_tile_owned(features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
 }
 
-/// Parses UTF-8 GeoJSON text (`FeatureCollection`, Feature, or Geometry) into a
-/// `FeatureCollection`.
-fn parse_tile_geojson(json: &str) -> Result<GeoJson, Error> {
+/// Parses UTF-8 GeoJSON text (`FeatureCollection`, Feature, or Geometry) into
+/// features.
+fn parse_tile_geojson(json: &str) -> Result<Vec<mln_style::feature::Feature<f64>>, Error> {
     if json.is_empty() {
         return Err(Error::invalid_argument("GeoJSON data must not be empty"));
     }
-    let geojson: GeoJson = serde_json::from_str(json).map_err(|error| {
+    let parsed = mln_style::feature::geojson::parse_str(json).map_err(|error| {
         let what = if error.is_data() { "invalid" } else { "not valid JSON" };
         Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
     })?;
-    Ok(match geojson {
-        GeoJson::FeatureCollection(_) => geojson,
-        GeoJson::Feature(feature) => GeoJson::from(vec![feature]),
-        GeoJson::Geometry(geometry) => GeoJson::from(vec![geojson::Feature::from(geometry)]),
-    })
+    Ok(parsed.features)
 }
 
 #[cfg(test)]
@@ -268,11 +256,12 @@ mod tests {
 
     use super::*;
 
-    fn box_from_the_host() -> GeoJson {
-        r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
-            "geometry": {"type": "Polygon", "coordinates": [[[0, 20], [20, 20], [20, 40], [0, 40], [0, 20]]]}}]}"#
-            .parse()
-            .unwrap()
+    fn box_from_the_host() -> Vec<mln_style::feature::Feature<f64>> {
+        parse_tile_geojson(
+            r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 20], [20, 20], [20, 40], [0, 40], [0, 20]]]}}]}"#,
+        )
+        .unwrap()
     }
 
     fn box_corners(features: &TileFeatures) -> [(i16, i16); 2] {

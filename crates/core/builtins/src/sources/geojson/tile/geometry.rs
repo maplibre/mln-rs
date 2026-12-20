@@ -161,6 +161,10 @@ impl Bbox {
     }
 }
 
+/// An immutable, reference-counted feature so unclipped features passing
+/// through X and Y tile clips clone in O(1) instead of deep-cloning vertices.
+pub(super) type SharedFeature = Arc<Feature>;
+
 /// A feature with at least one point.
 #[derive(Clone, Debug)]
 pub(super) struct Feature {
