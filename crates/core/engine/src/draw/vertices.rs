@@ -17,7 +17,7 @@ use crate::draw::buffer::Buffer;
 use crate::draw::owned::Held;
 use crate::draw::release::ReleaseQueue;
 use crate::draw::resources::Device;
-use crate::draw::store::{Shared, Store, VerticesKey};
+use crate::draw::store::{Shared, Store, VerticesKey, WeakShared};
 
 /// Where the vertices' bytes are: in the vector of the alignment of their
 /// type, which a vector of vertices moves into without a copy, or of
@@ -52,7 +52,7 @@ pub(crate) struct Vertices {
     data: VertexData,
     count: usize,
     vertex_size: usize,
-    buffer: Option<Buffer>,
+    buffer: Option<Rc<Buffer>>,
     /// The bounding byte span where dynamic vertices' bytes differ from their
     /// buffer's, which the next upload writes in one buffer write.
     dirty: Option<Range<usize>>,
@@ -170,6 +170,12 @@ impl Vertices {
         self.count() * self.vertex_size()
     }
 
+    /// The GPU buffer of the vertices, once uploaded.
+    #[must_use]
+    pub(crate) fn gpu_buffer(&self) -> Option<&Rc<Buffer>> {
+        self.buffer.as_ref()
+    }
+
     /// Whether the next upload writes the vertices: they are new, or
     /// updated since the last upload, which wrote their bytes. A draw bound
     /// before then binds them again, and its other attributes with them.
@@ -277,7 +283,7 @@ impl Vertices {
             }
         };
         let id = buffer.id();
-        self.buffer = Some(buffer);
+        self.buffer = Some(Rc::new(buffer));
         self.written();
         Ok(Some(id))
     }
@@ -380,6 +386,12 @@ impl VertexBuffer {
     /// What geometry made of the vertices holds.
     pub(crate) fn held(&self) -> Held {
         Held::Vertices(self.handle.clone())
+    }
+
+    /// A weak handle to track whether any owner still holds these vertices.
+    #[must_use]
+    pub(crate) fn downgrade(&self) -> WeakShared<VerticesKey> {
+        self.handle.downgrade()
     }
 
     /// The entry's key in the store.

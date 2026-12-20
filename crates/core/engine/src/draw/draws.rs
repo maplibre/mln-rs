@@ -766,6 +766,10 @@ impl Group {
         self.buffers.sweep();
     }
 
+    pub(crate) fn clear_bindings(&mut self) {
+        self.buffers.clear_bindings();
+    }
+
     fn clear_pushed(&mut self) {
         self.pending.clear();
         self.order.clear();
@@ -804,7 +808,11 @@ impl Group {
         self.projections_dirty = !self.projections.is_empty();
         self.uploaded_clip_depth = None;
         self.meshes_dirty = !self.draws.is_empty();
-        self.buffers.sweep();
+        if self.draws.is_empty() {
+            self.buffers.clear_bindings();
+        } else {
+            self.buffers.sweep();
+        }
         self.clear_pushed();
     }
 
@@ -852,6 +860,7 @@ impl Group {
     /// draws, in drawing order. Skips work when the group's draws and
     /// `clip_depth` haven't changed since the previous upload.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
+        self.buffers.sweep();
         if !self.projections.is_empty() && (self.projections_dirty || self.uploaded_clip_depth != clip_depth) {
             let mut changed = self.projections_dirty;
             for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
@@ -1249,6 +1258,7 @@ impl Draws {
     /// The main group keeps its place.
     pub(crate) fn clear(&mut self) {
         self.reset();
+        self.main.clear_bindings();
         self.targets.clear();
         self.shadow = None;
     }

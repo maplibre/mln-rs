@@ -244,7 +244,15 @@ impl Texture2D {
     /// Lets go of the backend's texture, which goes once the bindings made
     /// of it do.
     fn release(&mut self) {
-        self.texture = None;
+        if let Some(texture) = self.texture.take() {
+            texture.retire();
+        }
+    }
+}
+
+impl Drop for Texture2D {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 

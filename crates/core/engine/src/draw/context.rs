@@ -231,15 +231,9 @@ impl Context {
         self.indexes.add(indexes, &self.device.queue)
     }
 
-    /// Keeps the objects that `make` makes, given the handle of their
-    /// entry, while a clone of the returned handle lasts.
-    pub(crate) fn add_mesh_with(&mut self, make: impl FnOnce(&Shared<MeshKey>) -> DrawObjects) -> Shared<MeshKey> {
-        let key = self.meshes.add(None, &self.device.queue);
-        let objects = make(&key);
-        if let Some(slot) = self.meshes.get_mut(&key) {
-            *slot = Some(Box::new(objects));
-        }
-        key
+    /// Keeps `objects` while a clone of the returned handle lasts.
+    pub(crate) fn add_mesh(&mut self, objects: DrawObjects) -> Shared<MeshKey> {
+        self.meshes.add(Some(Box::new(objects)), &self.device.queue)
     }
 
     /// The objects of `mesh`.

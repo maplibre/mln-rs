@@ -14,6 +14,7 @@
 //! indexes itself (`Mesh::read_as_storage`).
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
@@ -26,7 +27,9 @@ use mln_gfx::gpu::{
     StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferBinding,
     VertexBufferLayout, VertexStep,
 };
-use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
+use mln_gfx::shaders::bindings::{
+    BUFFER_IDS, BlockBinding, FIRST_VERTICES_ID, MAX_TEXTURES, PerTexture, TextureSlot, VERTICES_SLOTS, VerticesBinding,
+};
 use mln_gfx::shaders::program::{Define, Program};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
@@ -39,8 +42,8 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::owned::{Held, Owned};
 use crate::draw::range::DrawRange;
-use crate::draw::resources::{Device, Resources};
-use crate::draw::store::{IndexBuffer, MeshKey, Shared, Texture, WeakShared};
+use crate::draw::resources::{Device, Resources, SharedGpuTexture};
+use crate::draw::store::{IndexBuffer, MeshKey, Shared, Texture, TextureKey, VerticesKey, WeakShared};
 use crate::draw::uniform_buffer::UniformBufferArray;
 use crate::draw::upload::{self, AttributeBindingArray, AttributeSlots};
 use crate::draw::vertex::{VertexBinding, attributes_of, replace_attributes};
@@ -90,7 +93,7 @@ pub(crate) fn raw_vertices(
 }
 
 /// The most vertices a draw's shader reads as storage buffers.
-const MAX_STORAGE_VERTICES: usize = 3;
+const MAX_STORAGE_VERTICES: usize = VERTICES_SLOTS;
 
 /// The most entries bindings have.
 const MAX_ENTRIES: usize = BUFFER_IDS + MAX_STORAGE_VERTICES + MAX_TEXTURES;
@@ -187,34 +190,57 @@ struct VertexSlot {
     layout: VertexBufferLayout,
 }
 
-/// What a mesh's bindings were made of besides its frame's buffers: the
-/// epoch of the global uniform buffers, how often the buffers of the
-/// vertices the mesh reads as storage buffers changed, and the texture and
-/// sampler it bound at each texture slot.
-#[derive(Clone, Copy, PartialEq)]
-struct BindingsStamp {
-    global: u64,
-    storage: u64,
+/// What a frame's cached bindings were made of besides the frame's and
+/// context's uniform buffers (whose changes are tracked by epoch).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct BindingsKey {
+    shader: ShaderId,
     textures: PerTexture<Option<(TextureId, SamplerId)>>,
+    storage_vertices: [Option<BufferId>; VERTICES_SLOTS],
 }
 
-/// The bindings a frame made of a mesh, while the mesh lasts.
-struct MeshBindings {
-    mesh: WeakShared<MeshKey>,
+/// A lightweight liveness token for a texture or storage vertex buffer
+/// referenced by a cached [`BindingsId`].
+enum BindingDep {
+    Texture(WeakShared<TextureKey>, SharedGpuTexture),
+    Vertices(WeakShared<VerticesKey>),
+}
+
+impl BindingDep {
+    fn is_live(&self) -> bool {
+        match self {
+            BindingDep::Texture(handle, gpu) => handle.is_held() && !gpu.is_retired(),
+            BindingDep::Vertices(handle) => handle.is_held(),
+        }
+    }
+}
+
+/// Bindings cached by content in [`DrawBuffers`], together with liveness
+/// tokens so [`DrawBuffers::sweep`] evicts entries whose textures or storage
+/// vertex buffers were dropped or replaced.
+struct CachedBindings {
     bindings: Owned<BindingsId>,
-    stamp: BindingsStamp,
+    deps: SmallVec<[BindingDep; MAX_TEXTURES]>,
+}
+
+impl CachedBindings {
+    fn is_live(&self) -> bool {
+        self.deps.iter().all(BindingDep::is_live)
+    }
 }
 
 /// The uniform and storage buffers that a frame's draws bind, by id, and
-/// the bindings of each mesh the draws drew, made of them, of the context's
-/// global buffers and of the mesh's textures and vertices read as storage
-/// buffers. The bindings of a mesh go when the mesh drops, by the next
-/// [`sweep`](Self::sweep), and all of them when a buffer is made or
-/// replaced, before the buffer they were made of goes.
+/// the bindings cached by content (shader, textures, and storage vertex
+/// buffers), made of them and the context's global buffers. Meshes sharing
+/// the same binding contents share a single [`BindingsId`]. Entries whose
+/// textures or storage vertex buffers drop or are replaced go by the next
+/// [`sweep`](Self::sweep), and all entries go whenever a frame or global
+/// buffer is made or replaced, before the replaced buffer goes.
 #[derive(Default)]
 pub(crate) struct DrawBuffers {
     buffers: UniformBufferArray,
-    bindings: HashMap<SimpleIdentity, MeshBindings>,
+    global_epoch: u64,
+    bindings: HashMap<BindingsKey, CachedBindings>,
 }
 
 impl DrawBuffers {
@@ -256,15 +282,22 @@ impl DrawBuffers {
         }
     }
 
-    /// Drops the bindings of the meshes that dropped.
+    /// Drops cached bindings whose referenced textures or storage vertex
+    /// buffers were dropped or replaced.
     pub(crate) fn sweep(&mut self) {
-        self.bindings.retain(|_, made| made.mesh.is_held());
+        self.bindings.retain(|_, cached| cached.is_live());
+    }
+
+    /// Drops all cached bindings, releasing every texture and storage vertex
+    /// buffer they hold.
+    pub(crate) fn clear_bindings(&mut self) {
+        self.bindings.clear();
     }
 
     /// The bindings of what `mesh`'s shader, `shader_id` on `gpu`, reads of
     /// the context's global buffers, the frame's buffers, and the mesh's
-    /// textures and vertices read as storage buffers, made again where one
-    /// of them changed since the frame last drew the mesh.
+    /// textures and vertices read as storage buffers, shared across all
+    /// meshes with identical binding contents.
     fn bindings(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -279,14 +312,25 @@ impl DrawBuffers {
                 textures[slot] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot])?);
             }
         }
-        let global = context.global_uniform_buffers();
-        let stamp = BindingsStamp { global: global.epoch(), storage: mesh.storage_epoch, textures };
-        if let Some(made) = self.bindings.get(&mesh.id)
-            && made.stamp == stamp
-        {
-            return Ok(made.bindings.id());
+        let mut storage_vertices = [None; VERTICES_SLOTS];
+        for (id, vertices, buffer) in &mesh.storage_vertices {
+            let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
+            if let Some(buffer) = buffer.filter(|_| size > 0)
+                && let Some(slot) = id.index().checked_sub(FIRST_VERTICES_ID.index()).filter(|&s| s < VERTICES_SLOTS)
+            {
+                storage_vertices[slot] = Some(buffer);
+            }
         }
-        self.bindings.remove(&mesh.id);
+        let global = context.global_uniform_buffers();
+        let global_epoch = global.epoch();
+        if self.global_epoch != global_epoch {
+            self.bindings.clear();
+            self.global_epoch = global_epoch;
+        }
+        let key = BindingsKey { shader: shader_id, textures, storage_vertices };
+        if let Some(cached) = self.bindings.get(&key) {
+            return Ok(cached.bindings.id());
+        }
         let mut entries = Entries::new();
         for id in BlockBinding::all() {
             // The frame's buffer wins over the global one.
@@ -301,11 +345,16 @@ impl DrawBuffers {
             }
         }
         let mut held = Vec::new();
+        let mut deps = SmallVec::new();
         for (id, vertices, buffer) in &mesh.storage_vertices {
-            let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
-            if let Some(buffer) = buffer.filter(|_| size > 0) {
+            let Some(stored) = context.vertices(vertices) else { continue };
+            let size = stored.count() * stored.vertex_size();
+            if let Some(buffer) = buffer.filter(|_| size > 0)
+                && let Some(gpu_buffer) = stored.gpu_buffer()
+            {
                 entries.push(BindGroupEntry::Buffer { id: (*id).into(), buffer, offset: 0, size: size as u64 });
-                held.push(vertices.held());
+                held.push(Held::Buffer(Rc::clone(gpu_buffer)));
+                deps.push(BindingDep::Vertices(vertices.downgrade()));
             }
         }
         for (slot, binding) in textures.iter() {
@@ -313,14 +362,18 @@ impl DrawBuffers {
                 entries.push(BindGroupEntry::Texture { slot, texture, sampler });
             }
         }
-        held.extend(
-            sampled_slots(program)
-                .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
-        );
+        for slot in sampled_slots(program) {
+            if let Some(texture) = mesh.textures[slot].as_ref()
+                && let Some(gpu_texture) = context.gpu_texture(texture)
+            {
+                held.push(Held::Texture(Rc::clone(gpu_texture)));
+                deps.push(BindingDep::Texture(texture.downgrade(), Rc::clone(gpu_texture)));
+            }
+        }
         let bindings =
             gpu.create_bindings(&BindingsDesc { label: program.name, shader: shader_id, entries: entries.as_slice() })?;
-        let made = MeshBindings { mesh: mesh.handle.clone(), bindings: context.own(bindings, held), stamp };
-        self.bindings.insert(mesh.id, made);
+        let cached = CachedBindings { bindings: context.own(bindings, held), deps };
+        self.bindings.insert(key, cached);
         Ok(bindings)
     }
 
@@ -339,9 +392,9 @@ impl DrawBuffers {
         bound
     }
 
-    /// How many meshes the frame keeps bindings of.
+    /// How many distinct bindings the frame keeps cached.
     #[cfg(test)]
-    pub(crate) fn bound_meshes(&self) -> usize {
+    pub(crate) fn cached_bindings(&self) -> usize {
         self.bindings.len()
     }
 }
@@ -370,12 +423,6 @@ pub(crate) struct DrawAt {
 /// of changes. The frames that draw it bind it with their buffers
 /// ([`DrawBuffers`]).
 pub(crate) struct DrawObjects {
-    /// Tells the mesh apart from the others, and orders it after those made
-    /// before it.
-    id: SimpleIdentity,
-    /// The mesh's handles, which the frames' bindings of it last while one
-    /// does.
-    handle: WeakShared<MeshKey>,
     shader: ShaderKey,
     vertex_attributes: VertexAttributeArray,
     /// The attributes of each instance, for a draw of instances.
@@ -398,8 +445,6 @@ pub(crate) struct DrawObjects {
     /// The vertices the shader reads as storage buffers, each with the
     /// buffer id it binds at and its buffer as of the last upload.
     storage_vertices: Vec<(VerticesBinding, VertexBuffer, Option<BufferId>)>,
-    /// How often a buffer of `storage_vertices` changed.
-    storage_epoch: u64,
     color_mode: ColorMode,
     cull_face_mode: CullFaceMode,
 
@@ -448,8 +493,6 @@ impl DrawObjects {
     ) -> Self {
         let DrawGeometry { vertices, vertex_count, mode, indexes, ranges, instances } = geometry;
         DrawObjects {
-            id: SimpleIdentity::new(),
-            handle: WeakShared::default(),
             shader,
             vertex_attributes: vertices,
             instance_attributes: instances,
@@ -460,7 +503,6 @@ impl DrawObjects {
             textures,
             samplers: PerTexture::default(),
             storage_vertices: Vec::new(),
-            storage_epoch: 0,
             color_mode,
             cull_face_mode,
             mode,
@@ -548,11 +590,7 @@ impl DrawObjects {
         self.instance_attributes_changed = false;
 
         for (_, vertices, bound) in &mut self.storage_vertices {
-            let buffer = context.upload_vertices(gpu, vertices)?;
-            if *bound != buffer {
-                *bound = buffer;
-                self.storage_epoch += 1;
-            }
+            *bound = context.upload_vertices(gpu, vertices)?;
         }
 
         for texture in self.textures.iter().filter_map(|(_, texture)| texture.as_ref()) {
@@ -798,7 +836,6 @@ impl DrawObjects {
         if let Some(vertices) = vertices {
             self.storage_vertices.push((id, vertices, None));
         }
-        self.storage_epoch += 1;
     }
 
     /// The buffer the draws bind as the storage buffer `id`, of the
@@ -870,8 +907,8 @@ impl DrawObjects {
     }
 
     /// Toggles `define` on the mesh's shader key, keeping the same program and
-    /// attributes. Invalidates cached pipelines, geometry, and bindings only
-    /// when the define's presence changes.
+    /// attributes. Invalidates cached pipelines and geometry only when the
+    /// define's presence changes.
     pub(crate) fn set_shader_define(&mut self, define: Define, enabled: bool) {
         if !self.shader.set_define(define, enabled) {
             return;
@@ -879,7 +916,6 @@ impl DrawObjects {
         self.shader_id = None;
         self.pipelines.clear();
         self.geometry = None;
-        self.storage_epoch += 1;
     }
 }
 
@@ -958,12 +994,10 @@ impl Mesh {
         geometry: DrawGeometry,
         textures: Textures,
     ) -> Self {
-        let mut objects = DrawObjects::new(shader, color_mode, cull_face_mode, geometry, textures);
-        let (id, program) = (objects.id, objects.program());
-        let key = context.add_mesh_with(|key| {
-            objects.handle = key.downgrade();
-            objects
-        });
+        let objects = DrawObjects::new(shader, color_mode, cull_face_mode, geometry, textures);
+        let id = SimpleIdentity::new();
+        let program = objects.program();
+        let key = context.add_mesh(objects);
         Mesh { key, id, program }
     }
 

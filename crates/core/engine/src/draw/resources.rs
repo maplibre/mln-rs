@@ -3,6 +3,7 @@
 //! go to when they drop, and the handle a layer makes its meshes and
 //! targets with ([`Resources`]).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use mln_gfx::gpu::{
@@ -221,6 +222,9 @@ pub(crate) struct GpuTexture {
     id: TextureId,
     /// The bytes the rendering stats count it with, `None` where they don't.
     counted: Option<usize>,
+    /// Set when its owning [`Texture2D`](crate::draw::texture2d::Texture2D)
+    /// drops or replaces this GPU texture, so cached bindings can evict it.
+    retired: Cell<bool>,
     queue: Rc<ReleaseQueue>,
 }
 
@@ -228,6 +232,15 @@ impl GpuTexture {
     #[must_use]
     pub(crate) fn id(&self) -> TextureId {
         self.id
+    }
+
+    pub(crate) fn retire(&self) {
+        self.retired.set(true);
+    }
+
+    #[must_use]
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.get()
     }
 }
 
@@ -417,7 +430,7 @@ impl Device {
             self.stats.num_active_textures += 1;
             self.stats.mem_textures = self.stats.mem_textures.saturating_add(bytes);
         }
-        Ok(GpuTexture { id, counted, queue: Rc::clone(&self.queue) })
+        Ok(GpuTexture { id, counted, retired: Cell::new(false), queue: Rc::clone(&self.queue) })
     }
 
     /// A texture of `size` and `format` that passes draw into and nothing
