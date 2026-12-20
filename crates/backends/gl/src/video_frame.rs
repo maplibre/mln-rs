@@ -29,6 +29,7 @@ type ImageTargetTexture = unsafe extern "system" fn(u32, *mut c_void);
 /// The `EGLImage` entry points shared by platform video frame imports
 /// (`EGL_KHR_image_base` and `GL_OES_EGL_image`).
 struct EglImageFunctions {
+    egl: &'static crate::egl::Egl,
     create_image: CreateImage,
     destroy_image: DestroyImage,
     image_target_texture: ImageTargetTexture,
@@ -49,6 +50,7 @@ impl EglImageFunctions {
                 // SAFETY: each function has its extension's type.
                 unsafe {
                     Ok(EglImageFunctions {
+                        egl,
                         create_image: std::mem::transmute::<*const c_void, CreateImage>(lookup("eglCreateImageKHR")?),
                         destroy_image: std::mem::transmute::<*const c_void, DestroyImage>(lookup(
                             "eglDestroyImageKHR",
@@ -63,23 +65,24 @@ impl EglImageFunctions {
             .map_err(Clone::clone)
     }
 
-    /// Creates an `EGLImageKHR` on `display` for `target` and `buffer` with
-    /// `EGL_NONE`-terminated `attributes`.
-    ///
     /// # Safety
-    /// `display` is live, `attributes` is terminated by `EGL_NONE`, and `buffer`
-    /// satisfies `target`'s extension contract.
+    /// `display` is live and `buffer` satisfies `target`'s extension contract.
     unsafe fn create(
         &self,
         display: egl::Display,
         target: egl::Enum,
         buffer: *mut c_void,
-        attributes: &[egl::Int],
-    ) -> Option<EglImage> {
-        // SAFETY: the caller's contract.
-        let image =
+        format: impl std::fmt::LowerHex,
+    ) -> Result<EglImage, GpuError> {
+        let attributes = [IMAGE_PRESERVED, egl::TRUE as egl::Int, egl::NONE];
+        // SAFETY: the caller's contract and the EGL_NONE terminator above.
+        let raw =
             unsafe { (self.create_image)(display.as_ptr(), std::ptr::null_mut(), target, buffer, attributes.as_ptr()) };
-        Some(EglImage { display: display.as_ptr(), image: NonNull::new(image)?, destroy: self.destroy_image })
+        let image = NonNull::new(raw).ok_or_else(|| {
+            let error = self.egl.get_error();
+            crate::gpu::image_error(error, format!("importing a native video buffer of format {format:#x}: {error:?}"))
+        })?;
+        Ok(EglImage { display: display.as_ptr(), image, destroy: self.destroy_image })
     }
 
     /// Attaches `image` to the texture currently bound to `target`.
@@ -119,7 +122,7 @@ fn prepare(
         return Err(unsupported("OpenGL ES has no GL_OES_EGL_image_external_essl3".to_owned()));
     }
     let functions = EglImageFunctions::load().map_err(&unsupported)?;
-    let egl = crate::egl::library().map_err(&unsupported)?;
+    let egl = functions.egl;
     let display = egl.get_current_display().ok_or_else(|| unsupported("no EGL display is current".to_owned()))?;
     if !extensions.is_empty() {
         let available =
@@ -163,7 +166,7 @@ mod android {
     use mln_gfx::Size;
     use mln_gfx::gpu::GpuError;
 
-    use super::{IMAGE_PRESERVED, external_texture, prepare};
+    use super::{external_texture, prepare};
     use crate::state::State;
     use crate::types::{Gl, TextureID};
 
@@ -243,16 +246,9 @@ mod android {
         if client.is_null() {
             return Err(unsupported("EGL has no client buffer of the hardware buffer"));
         }
-        let attributes = [IMAGE_PRESERVED, egl::TRUE as egl::Int, egl::NONE];
         // SAFETY: the client buffer of the live hardware buffer, which the
         // image takes a reference to.
-        let Some(image) = (unsafe { images.create(display, NATIVE_BUFFER_ANDROID, client, &attributes) }) else {
-            let error = crate::egl::library().map_err(unsupported)?.get_error();
-            return Err(crate::gpu::image_error(
-                error,
-                format!("importing an Android hardware buffer of format {:#x}: {error:?}", desc.format),
-            ));
-        };
+        let image = unsafe { images.create(display, NATIVE_BUFFER_ANDROID, client, desc.format) }?;
         let texture = external_texture(gl, state, &image, images)?;
         Ok((texture, Size::new(desc.width, desc.height)))
     }
@@ -272,7 +268,7 @@ mod ohos {
         OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer, OH_NativeWindow_DestroyNativeWindowBuffer,
     };
 
-    use super::{IMAGE_PRESERVED, external_texture, prepare};
+    use super::{external_texture, prepare};
     use crate::state::State;
     use crate::types::{Gl, TextureID};
 
@@ -311,18 +307,10 @@ mod ohos {
         };
         let window_buffer = window_buffer.ok_or_else(|| unsupported("the native buffer has no window buffer"))?;
         let window_buffer = WindowBuffer(window_buffer);
-        let attributes = [IMAGE_PRESERVED, egl::TRUE as egl::Int, egl::NONE];
         // SAFETY: the window buffer of the live native buffer, which
         // outlives the image.
-        let Some(egl_image) =
-            (unsafe { images.create(display, NATIVE_BUFFER_OHOS, window_buffer.0.as_ptr().cast(), &attributes) })
-        else {
-            let error = crate::egl::library().map_err(unsupported)?.get_error();
-            return Err(unsupported(format!(
-                "EGL makes no image of a native buffer of format {:#x}: {error:?}",
-                config.format
-            )));
-        };
+        let egl_image =
+            unsafe { images.create(display, NATIVE_BUFFER_OHOS, window_buffer.0.as_ptr().cast(), config.format) }?;
         let texture = external_texture(gl, state, &egl_image, images)?;
         let size = Size::new(config.width.max(0) as u32, config.height.max(0) as u32);
         Ok((texture, size))
