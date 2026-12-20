@@ -905,18 +905,7 @@ impl GlGpu {
         planes: &[DmaBufPlane],
         lease: &mln_gfx::gpu::GpuImage,
     ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
-        if size.width == 0 || size.height == 0 {
-            return Err(GpuError::Invalid("an empty dmabuf video frame".to_owned()));
-        }
-        let (layout, formats) = crate::video_import::plane_formats(fourcc)
-            .ok_or_else(|| GpuError::Unsupported(format!("dmabufs of the fourcc {fourcc:#x}")))?;
-        if planes.len() != formats.len() {
-            return Err(GpuError::Invalid(format!(
-                "a dmabuf of {} planes for {fourcc:#x} (expected {})",
-                planes.len(),
-                formats.len()
-            )));
-        }
+        let (layout, formats) = mln_gfx::video::validate_dma_buf(fourcc, modifier, size, planes.len())?;
         let created = self.current(|gpu| {
             let images = *gpu.dma_buf_images.get_or_init(|| DmaBufImages::load(gpu.context.gl(), gpu.device.as_ref()));
             let images = images.ok_or_else(|| GpuError::Unsupported("dmabufs on this EGL display".to_owned()))?;
@@ -931,13 +920,10 @@ impl GlGpu {
                 );
             }
             let mut created = Vec::with_capacity(formats.len());
-            for (index, (plane, &(format, divisor))) in planes.iter().zip(formats).enumerate() {
-                let plane_size = Size::new(size.width.div_ceil(divisor), size.height.div_ceil(divisor));
-                let tex_format = match (layout, index) {
-                    (PlaneLayout::Nv12, 0) => TextureFormat::R8Unorm,
-                    (PlaneLayout::Nv12, _) => TextureFormat::Rg8Unorm,
-                    _ => TextureFormat::Rgba8Unorm,
-                };
+            for (plane, fmt) in planes.iter().zip(formats) {
+                let plane_size = fmt.size(size);
+                let format = fmt.fourcc;
+                let tex_format = fmt.format;
                 // SAFETY: the context is current; `EglImage` drops on scope exit or error.
                 let step = images.create(plane, format, modifier, plane_size).and_then(|image| unsafe {
                     let texture = gl

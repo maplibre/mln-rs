@@ -9,7 +9,7 @@ use glow::HasContext as _;
 use khronos_egl as egl;
 use mln_gfx::Size;
 use mln_gfx::gpu::GpuError;
-use mln_gfx::video::{DmaBufPlane, PlaneLayout};
+use mln_gfx::video::DmaBufPlane;
 
 use crate::device::Device;
 use crate::egl::Egl;
@@ -38,22 +38,7 @@ const PLANE0_PITCH: egl::Int = 0x3274;
 const PLANE0_MODIFIER_LO: egl::Int = 0x3443;
 const PLANE0_MODIFIER_HI: egl::Int = 0x3444;
 
-const fn fourcc(code: [u8; 4]) -> u32 {
-    u32::from_le_bytes(code)
-}
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
-
-/// Plane layout and per-plane `(drm_fourcc, size_divisor)` for `fourcc`.
-pub(crate) fn plane_formats(format: u32) -> Option<(PlaneLayout, &'static [(u32, u32)])> {
-    Some(match format {
-        f if f == fourcc(*b"NV12") => (PlaneLayout::Nv12, const { &[(fourcc(*b"R8  "), 1), (fourcc(*b"GR88"), 2)] }),
-        f if f == fourcc(*b"AR24") => (PlaneLayout::Rgba, const { &[(fourcc(*b"AR24"), 1)] }),
-        f if f == fourcc(*b"XR24") => (PlaneLayout::Rgba, const { &[(fourcc(*b"XR24"), 1)] }),
-        f if f == fourcc(*b"AB24") => (PlaneLayout::Rgba, const { &[(fourcc(*b"AB24"), 1)] }),
-        f if f == fourcc(*b"XB24") => (PlaneLayout::Rgba, const { &[(fourcc(*b"XB24"), 1)] }),
-        _ => return None,
-    })
-}
 
 /// GL reports errors in arbitrary order. Allocation failure is retryable
 /// even when another error flag is also set.
@@ -143,23 +128,23 @@ impl DmaBufImages {
     /// Whether every plane format of `fourcc` can be imported with `modifier`
     /// and bound to `GL_TEXTURE_2D` (i.e. not `external_only`).
     pub(crate) fn supports_format(self, fourcc: u32, modifier: u64) -> bool {
-        let Some((_, formats)) = plane_formats(fourcc) else { return false };
+        let Some((_, formats)) = mln_gfx::video::dma_buf_plane_formats(fourcc) else { return false };
         if modifier == DRM_FORMAT_MOD_INVALID {
             return true;
         }
         let Some(query) = self.query_modifiers else { return false };
         let dpy = self.display;
-        formats.iter().all(|&(fmt, _)| {
+        formats.iter().all(|plane| {
+            let fmt = plane.fourcc as egl::Int;
             let mut count = 0;
             // SAFETY: querying modifier count with null output buffers.
-            let ok =
-                unsafe { query(dpy, fmt as egl::Int, 0, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut count) };
+            let ok = unsafe { query(dpy, fmt, 0, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut count) };
             if ok != egl::TRUE || count <= 0 {
                 return false;
             }
             let (mut mods, mut ext, mut n) = (vec![0u64; count as usize], vec![egl::TRUE; count as usize], 0);
             // SAFETY: output buffers hold `count` entries.
-            let ok = unsafe { query(dpy, fmt as egl::Int, count, mods.as_mut_ptr(), ext.as_mut_ptr(), &raw mut n) };
+            let ok = unsafe { query(dpy, fmt, count, mods.as_mut_ptr(), ext.as_mut_ptr(), &raw mut n) };
             ok == egl::TRUE
                 && (0..(n.max(0) as usize).min(mods.len())).any(|i| mods[i] == modifier && ext[i] == egl::FALSE)
         })
