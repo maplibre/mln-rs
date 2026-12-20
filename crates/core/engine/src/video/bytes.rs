@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex};
 
+use crate::storage::chrono::{Timestamp, now};
 use crate::storage::response::Reason;
 use crate::storage::{Data, FileSource, LoadingMethod, Request, Resource, Response};
 
@@ -19,6 +20,10 @@ const CACHED_CHUNKS: usize = 8;
 /// map's, in aligned chunks fetched through a [`FileSource`] with range
 /// requests. Treating the URL as a `Kind::Source` resource applies the map's
 /// URL transforms, header rules, provider routes and cache to video too.
+///
+/// The first read selects the live resource or, if unavailable, the cached
+/// copy for the entire session. A change in validators or length fails the
+/// read. A provider without validators must keep its bytes stable.
 pub struct ByteSource {
     file_source: Arc<dyn FileSource>,
     url: String,
@@ -26,22 +31,13 @@ pub struct ByteSource {
     wake: Arc<Condvar>,
 }
 
-/// What a source knows of its resource's size.
-#[derive(Clone, Copy, Default)]
-enum Size {
-    #[default]
-    Unasked,
-    Known(u64),
-    Unknown,
-}
-
-impl Size {
-    fn known(self) -> Option<u64> {
-        match self {
-            Size::Known(size) => Some(size),
-            Size::Unasked | Size::Unknown => None,
-        }
-    }
+/// Ranges already handed to the decoder cannot be replaced. Every later
+/// range must come from the same source and agree with its validators.
+#[derive(PartialEq, Eq)]
+struct Version {
+    method: LoadingMethod,
+    etag: Option<String>,
+    modified: Option<Timestamp>,
 }
 
 enum FetchState {
@@ -52,8 +48,8 @@ enum FetchState {
 
 #[derive(Default)]
 struct State {
-    size: Size,
-    network_only: bool,
+    version: Option<Version>,
+    size: Option<u64>,
     cancelled: bool,
     chunks: Vec<(u64, Data)>,
     next_fetch: u64,
@@ -121,9 +117,8 @@ impl ByteSource {
         &self.url
     }
 
-    /// The resource's size in bytes, or `None` when no source knows it (a
-    /// cached response, and no network): then reads end at the first short
-    /// chunk.
+    /// The resource's size in bytes, or `None` when storage supplies no
+    /// length and the end hasn't been read yet.
     ///
     /// # Errors
     ///
@@ -134,35 +129,12 @@ impl ByteSource {
             if state.cancelled {
                 return Err(interrupted());
             }
-            if !matches!(state.size, Size::Unasked) {
-                return Ok(state.size.known());
+            if state.version.is_some() || state.size.is_some() {
+                return Ok(state.size);
             }
         }
-        let chunk = self.chunk(0)?;
-        let size = self.state.lock().size;
-        if !matches!(size, Size::Unasked) {
-            return Ok(size.known());
-        }
-        // A cached first chunk omits total_size; probe the network and, if it
-        // answers, lock subsequent chunks to NetworkOnly so a changed video
-        // never mixes stale cached chunks with a newer version.
-        let probed = self.fetch(0, LoadingMethod::NetworkOnly).ok();
-        let mut state = self.state.lock();
-        if state.cancelled {
-            return Err(interrupted());
-        }
-        if matches!(state.size, Size::Unasked) {
-            if let Some((net_data, Some(net_size))) = probed {
-                state.size = Size::Known(net_size);
-                state.network_only = true;
-                state.chunks.clear();
-                state.put_chunk(0, &net_data);
-            } else {
-                let len = chunk.len() as u64;
-                state.size = if len < CHUNK_SIZE { Size::Known(len) } else { Size::Unknown };
-            }
-        }
-        Ok(state.size.known())
+        self.chunk(0)?;
+        Ok(self.state.lock().size)
     }
 
     /// The resource's total size in bytes, stepping through chunks if storage
@@ -179,22 +151,19 @@ impl ByteSource {
         if let Some(size) = self.size()? {
             return Ok(Some(size));
         }
-        let mut total = 0u64;
-        let mut index = 0u64;
+        let mut index = 0;
         loop {
             if is_cancelled() {
                 return Ok(None);
             }
             let chunk = self.chunk(index)?;
-            let known = self.state.lock().size.known();
-            if let Some(size) = known {
-                return Ok(Some(size));
+            let mut state = self.state.lock();
+            if chunk.is_empty() {
+                // A sequential scan can also recognize an exact chunk boundary.
+                state.size.get_or_insert(index.saturating_mul(CHUNK_SIZE));
             }
-            let len = chunk.len() as u64;
-            total = total.saturating_add(len);
-            if len < CHUNK_SIZE {
-                self.state.lock().size = Size::Known(total);
-                return Ok(Some(total));
+            if state.size.is_some() {
+                return Ok(state.size);
             }
             index += 1;
         }
@@ -260,7 +229,7 @@ impl ByteSource {
             if state.cancelled {
                 return Err(interrupted());
             }
-            if max_len == 0 || state.size.known().is_some_and(|size| offset >= size) {
+            if max_len == 0 || state.size.is_some_and(|size| offset >= size) {
                 return Ok(None);
             }
         }
@@ -270,52 +239,76 @@ impl ByteSource {
         let Some(available) = chunk.get(start..) else {
             return Ok(None);
         };
-        let limit = self
-            .state
-            .lock()
-            .size
-            .known()
-            .map_or(usize::MAX, |size| usize::try_from(size.saturating_sub(offset)).unwrap_or(usize::MAX));
-        let count = available.len().min(max_len).min(limit);
+        let count = available.len().min(max_len);
         Ok((count > 0).then_some((chunk, start, count)))
     }
 
     /// Chunk `index`, from memory or storage, cut at the resource's end.
     fn chunk(&self, index: u64) -> io::Result<Data> {
-        loop {
-            let method = {
-                let mut state = self.state.lock();
-                if state.cancelled {
-                    return Err(interrupted());
-                }
-                if let Some(data) = state.get_chunk(index) {
-                    return Ok(data);
-                }
-                if state.network_only { LoadingMethod::NetworkOnly } else { LoadingMethod::All }
-            };
-            let (data, fetched_size) = self.fetch(index.saturating_mul(CHUNK_SIZE), method)?;
+        let method = {
             let mut state = self.state.lock();
             if state.cancelled {
                 return Err(interrupted());
             }
-            if method == LoadingMethod::All && state.network_only {
-                continue;
+            if let Some(data) = state.get_chunk(index) {
+                return Ok(data);
             }
-            if let Some(total) = fetched_size {
-                state.size = Size::Known(total);
-                if !state.network_only {
-                    state.network_only = true;
-                    state.chunks.clear();
-                }
+            state.version.as_ref().map(|version| version.method)
+        };
+        let offset = index.saturating_mul(CHUNK_SIZE);
+        let mut selected = method.unwrap_or(LoadingMethod::NetworkOnly);
+        let response = match self.fetch(offset, selected) {
+            Ok(response) => response,
+            Err(error)
+                if method.is_none()
+                    && error.kind() == io::ErrorKind::ConnectionAborted
+                    && self.file_source.supports_cache_only() =>
+            {
+                selected = LoadingMethod::CacheOnly;
+                self.fetch(offset, selected)?
             }
-            state.put_chunk(index, &data);
-            return Ok(data);
+            Err(error) => return Err(error),
+        };
+        if selected == LoadingMethod::CacheOnly && !response.caching.is_usable(now()) {
+            return Err(io::Error::other("the cached video range requires revalidation"));
         }
+        let mut state = self.state.lock();
+        if state.cancelled {
+            return Err(interrupted());
+        }
+        let data = response.data().cloned().unwrap_or_default();
+        let len = data.len() as u64;
+        let total = response.total_size.or(state.size);
+        let expected = total.map(|size| size.saturating_sub(offset).min(CHUNK_SIZE));
+        let version = Version { method: selected, etag: response.etag, modified: response.modified };
+        // Concurrent first reads also have to agree before either can add
+        // to the cache. A past-end response may omit its validators.
+        if len > CHUNK_SIZE
+            || expected.is_some_and(|expected| len != expected)
+            || state.size.is_some() && total != state.size
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "inconsistent video range length"));
+        }
+        if !data.is_empty() {
+            if state.version.as_ref().is_some_and(|pinned| *pinned != version) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "video changed during playback"));
+            }
+            state.version.get_or_insert(version);
+        }
+        state.size =
+            total.or_else(|| (len < CHUNK_SIZE && (len > 0 || offset == 0)).then(|| offset.saturating_add(len)));
+        state.put_chunk(index, &data);
+        Ok(data)
     }
 
-    /// One response for the chunk at `offset`, loaded by `method`: its data
-    /// and the resource's size, if the response knows it.
-    fn fetch(&self, offset: u64, method: LoadingMethod) -> io::Result<(Data, Option<u64>)> {
+    /// One response for the chunk at `offset`.
+    fn fetch(&self, offset: u64, method: LoadingMethod) -> io::Result<Response> {
+        let mut resource = Resource::source(&self.url);
+        resource.data_range = Some((offset, offset.saturating_add(CHUNK_SIZE - 1)));
+        resource.loading_method = method;
+        if method == LoadingMethod::NetworkOnly && !self.file_source.can_request(&resource) {
+            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "no route to the video resource"));
+        }
         let id = {
             let mut state = self.state.lock();
             if state.cancelled {
@@ -326,9 +319,6 @@ impl ByteSource {
             state.in_flight.push((id, FetchState::Pending));
             id
         };
-        let mut resource = Resource::source(&self.url);
-        resource.data_range = Some((offset, offset.saturating_add(CHUNK_SIZE - 1)));
-        resource.loading_method = method;
         let mut pending = Pending(Some((id, Arc::clone(&self.state), Arc::clone(&self.wake))));
         let (request, responder) = Request::once(move |response| pending.finish(FetchState::Ready(response)));
         self.file_source.load(&resource, responder);
@@ -353,7 +343,7 @@ impl ByteSource {
         };
         if let Some(error) = response.error_ref() {
             if response.total_size.is_some_and(|total| offset >= total) {
-                return Ok((Data::default(), response.total_size));
+                return Ok(response);
             }
             let (kind, message) = match error.reason {
                 Reason::NotFound => (io::ErrorKind::NotFound, "the video resource was not found"),
@@ -364,7 +354,7 @@ impl ByteSource {
             };
             return Err(io::Error::new(kind, message));
         }
-        Ok((response.data().cloned().unwrap_or_default(), response.total_size))
+        Ok(response)
     }
 }
 
@@ -378,7 +368,7 @@ mod tests {
     enum Mode {
         Known,
         CachedWithNetwork(Vec<u8>),
-        CachedOffline,
+        CacheOnly,
     }
 
     /// Serves `bytes` with `total_size` under `Mode::Known`, or serves `bytes`
@@ -395,9 +385,8 @@ mod tests {
             let known_size = matches!(self.mode, Mode::Known) || net;
             let source = match (&self.mode, net) {
                 (Mode::CachedWithNetwork(fresh), true) => fresh.as_slice(),
-                (Mode::CachedOffline, true) => {
-                    let err = Response::error(ResourceError::new(Reason::Connection, "offline"));
-                    std::thread::spawn(move || responder.send(err));
+                (Mode::CacheOnly, true) => {
+                    responder.send(Response::error(ResourceError::new(Reason::Other, "unsupported request")));
                     return;
                 }
                 _ => self.bytes.as_slice(),
@@ -422,7 +411,11 @@ mod tests {
             std::thread::spawn(move || responder.send(response));
         }
 
-        fn can_request(&self, _resource: &Resource) -> bool {
+        fn can_request(&self, resource: &Resource) -> bool {
+            !matches!(self.mode, Mode::CacheOnly) || resource.loading_method.allows_cache()
+        }
+
+        fn supports_cache_only(&self) -> bool {
             true
         }
     }
@@ -455,23 +448,73 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_resource_learns_its_size_from_the_network() {
+    fn the_first_read_uses_one_version_even_without_a_size_query() {
         let cached = vec![1u8; CHUNK_SIZE as usize + 100];
         let fresh = vec![2u8; CHUNK_SIZE as usize + 250];
         let source = ByteSource::new(
             Arc::new(Bytes { bytes: cached, mode: Mode::CachedWithNetwork(fresh.clone()) }),
             "https://video",
         );
-        assert_eq!(Some(fresh.len() as u64), source.size().unwrap());
         let mut buf = [0u8; 4];
         assert_eq!(4, source.read_full(CHUNK_SIZE - 2, &mut buf).unwrap());
         assert_eq!([2, 2, 2, 2], buf);
+        assert_eq!(Some(fresh.len() as u64), source.size().unwrap());
     }
 
     #[test]
-    fn resolve_size_probes_chunks_when_storage_omits_total_size() {
+    fn a_changed_etag_rejects_the_next_range_even_at_the_same_size() {
+        struct Replaced;
+        impl FileSource for Replaced {
+            fn load(&self, resource: &Resource, responder: Responder) {
+                let (start, _) = resource.data_range.unwrap();
+                responder.send(Response {
+                    etag: Some(if start == 0 { "old" } else { "new" }.into()),
+                    total_size: Some(2 * CHUNK_SIZE),
+                    ..Response::ok(Arc::new(vec![0; CHUNK_SIZE as usize]))
+                });
+            }
+            fn can_request(&self, _: &Resource) -> bool {
+                true
+            }
+        }
+        let source = ByteSource::new(Arc::new(Replaced), "https://video");
+        let error = source.read_full(CHUNK_SIZE - 1, &mut [0; 2]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_missing_offline_chunk_cannot_be_filled_from_a_newer_video() {
+        struct Prefix;
+        impl FileSource for Prefix {
+            fn load(&self, resource: &Resource, responder: Responder) {
+                let (start, _) = resource.data_range.unwrap();
+                let response = match (start, resource.loading_method) {
+                    (0, LoadingMethod::NetworkOnly) => {
+                        Response::error(ResourceError::new(Reason::Connection, "offline"))
+                    }
+                    (0, _) => Response::ok(Arc::new(vec![1; CHUNK_SIZE as usize])),
+                    (_, LoadingMethod::CacheOnly) => Response::not_found("missing chunk"),
+                    _ => Response::ok(Arc::new(vec![2; CHUNK_SIZE as usize])),
+                };
+                responder.send(response);
+            }
+            fn can_request(&self, _: &Resource) -> bool {
+                true
+            }
+            fn supports_cache_only(&self) -> bool {
+                true
+            }
+        }
+        let source = ByteSource::new(Arc::new(Prefix), "https://video");
+        assert_eq!(None, source.size().unwrap());
+        let error = source.read_full(CHUNK_SIZE - 1, &mut [0; 2]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn resolve_size_reads_to_the_end_of_a_cache_only_source_without_a_length() {
         let cached = bytes(CHUNK_SIZE as usize + 123);
-        let source = ByteSource::new(Arc::new(Bytes { bytes: cached.clone(), mode: Mode::CachedOffline }), "https://v");
+        let source = ByteSource::new(Arc::new(Bytes { bytes: cached.clone(), mode: Mode::CacheOnly }), "https://v");
         assert_eq!(None, source.size().unwrap());
         assert_eq!(None, source.resolve_size(|| true).unwrap());
         assert_eq!(Some(cached.len() as u64), source.resolve_size(|| false).unwrap());
