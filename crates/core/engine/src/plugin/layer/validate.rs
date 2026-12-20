@@ -1,7 +1,7 @@
 //! Layer descriptor schema validation and [`DynamicLayerType`] construction.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use mln_plugin::{
     Error as PluginError, LayerInput, PropertyDefault, PropertyScope, Result as PluginResult, TerrainMode,
@@ -16,6 +16,7 @@ use mln_style::layer::dynamic::{
 };
 use mln_style::layer::{LayerTypeInfo, PropertyScope as StylePropertyScope, SourceKind};
 use mln_style::types::Rotation;
+use parking_lot::Mutex;
 
 use super::convert::{to_color, to_lat_lng};
 use crate::layer::dynamic::{DynamicLayerConfig, DynamicLayerHandler, DynamicLayerType};
@@ -151,8 +152,16 @@ pub(super) struct ValidatedProperty {
     pub(super) resource: Option<ResourceSpec>,
 }
 
-pub(super) fn leak_str(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+static INTERNED_STRINGS: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
+
+pub(super) fn intern_str(s: String) -> &'static str {
+    let mut set = INTERNED_STRINGS.lock();
+    if let Some(&existing) = set.get(s.as_str()) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(s.into_boxed_str());
+    set.insert(leaked);
+    leaked
 }
 
 /// A validated [`mln_plugin::LayerDesc`] ready to build a [`DynamicLayerType`].
@@ -194,7 +203,7 @@ impl ValidatedLayerDesc {
                     scope: p.scope,
                     data_driven: p.data_driven,
                     default,
-                    attribute: p.attribute.map(leak_str),
+                    attribute: p.attribute.map(intern_str),
                     paint_lays_out: p.paint_lays_out,
                     resource: p.resource,
                     transitions: p.transitions,
@@ -434,4 +443,18 @@ pub fn validate_layer_desc(desc: &mln_plugin::LayerDesc<'_>) -> PluginResult<Val
         participates_in_placement: desc.participates_in_placement,
         properties,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::intern_str;
+
+    #[test]
+    fn intern_str_reuses_static_allocation_for_identical_names() {
+        let first = intern_str("a_intern_test_attr".to_owned());
+        let second = intern_str("a_intern_test_attr".to_owned());
+        assert!(std::ptr::eq(first, second));
+        let other = intern_str("a_intern_test_attr_other".to_owned());
+        assert!(!std::ptr::eq(first, other));
+    }
 }

@@ -2,7 +2,10 @@
 //! `mln_plugin::ProgramDesc`.
 
 use std::any::Any;
-use std::sync::Arc;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::mem::discriminant;
+use std::sync::{Arc, LazyLock};
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
@@ -23,6 +26,7 @@ use mln_plugin::{
     Variants as PluginVariants,
 };
 use mln_style::hash::{HashMap, HashSet};
+use parking_lot::Mutex;
 
 const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
 
@@ -317,6 +321,348 @@ fn validate_attributes(
     Ok(out)
 }
 
+static INTERNED_PROGRAMS: LazyLock<Mutex<HashMap<u64, Vec<&'static Program>>>> = LazyLock::new(Mutex::default);
+
+struct ValidatedProgram {
+    paint_params: Option<Stages>,
+    projection: Projection,
+    buffers: Vec<ValidatedBuffer>,
+    attributes: Vec<ValidatedAttribute>,
+    instance_attributes: Vec<ValidatedAttribute>,
+    textures: Vec<ValidatedTexture>,
+    properties: Vec<String>,
+}
+
+fn hash_variants(v: &ValidatedVariants, state: &mut impl Hasher) {
+    discriminant(v).hash(state);
+    if let ValidatedVariants::Defined(s) = v {
+        s.hash(state);
+    }
+}
+
+fn hash_block(b: &ValidatedBlock, state: &mut impl Hasher) {
+    b.name.hash(state);
+    b.size.hash(state);
+    b.members.len().hash(state);
+    for m in &b.members {
+        m.name.hash(state);
+        discriminant(&m.ty).hash(state);
+        if let MemberType::Vec4Array(n) = m.ty {
+            n.hash(state);
+        }
+        m.offset.hash(state);
+    }
+}
+
+fn hash_program(validated: &ValidatedProgram, desc: &ProgramDesc<'_>, source: Option<&'static GlslSource>) -> u64 {
+    let mut state = DefaultHasher::new();
+    desc.name.hash(&mut state);
+    validated.paint_params.map(|s| discriminant(&s)).hash(&mut state);
+    discriminant(&validated.projection).hash(&mut state);
+
+    validated.buffers.len().hash(&mut state);
+    for b in &validated.buffers {
+        b.id.index().hash(&mut state);
+        b.name.hash(&mut state);
+        discriminant(&b.stages).hash(&mut state);
+        hash_variants(&b.variants, &mut state);
+        discriminant(&b.kind).hash(&mut state);
+        match &b.kind {
+            ValidatedBufferKind::Uniform(block) | ValidatedBufferKind::DrawUniform(block) => {
+                hash_block(block, &mut state);
+            }
+            ValidatedBufferKind::Storage { block, stride } => {
+                hash_block(block, &mut state);
+                stride.hash(&mut state);
+            }
+            ValidatedBufferKind::Vertices(word) => discriminant(word).hash(&mut state),
+        }
+    }
+
+    for attrs in [&validated.attributes, &validated.instance_attributes] {
+        attrs.len().hash(&mut state);
+        for a in attrs {
+            a.name.hash(&mut state);
+            discriminant(&a.format).hash(&mut state);
+            hash_variants(&a.variants, &mut state);
+        }
+    }
+
+    validated.textures.len().hash(&mut state);
+    for t in &validated.textures {
+        if t.name.is_empty() {
+            false.hash(&mut state);
+        } else {
+            true.hash(&mut state);
+            t.name.hash(&mut state);
+            discriminant(&t.read).hash(&mut state);
+            discriminant(&t.stages).hash(&mut state);
+            hash_variants(&t.variants, &mut state);
+        }
+    }
+
+    validated.properties.hash(&mut state);
+
+    if Sources::WGSL_ENABLED
+        && let Some(w) = desc.wgsl
+    {
+        true.hash(&mut state);
+        w.vertex.hash(&mut state);
+        w.fragment.hash(&mut state);
+        w.prelude.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    if Sources::MSL_ENABLED
+        && let Some(m) = desc.msl
+    {
+        true.hash(&mut state);
+        m.vertex_main_function.hash(&mut state);
+        m.fragment_main_function.hash(&mut state);
+        m.source.hash(&mut state);
+        m.fast_math.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    if Sources::HLSL_ENABLED
+        && let Some(h) = desc.hlsl
+    {
+        true.hash(&mut state);
+        h.shared.hash(&mut state);
+        h.vertex.hash(&mut state);
+        h.fragment.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    if Sources::GLSL_ENABLED
+        && let Some(g) = source
+    {
+        true.hash(&mut state);
+        g.vertex.hash(&mut state);
+        g.fragment.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    if source.is_none()
+        && Sources::SPIRV_ENABLED
+        && let Some(pack) = desc.spirv
+    {
+        true.hash(&mut state);
+        pack.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    if Sources::GLSL_ES_ENABLED
+        && let Some(es) = desc.glsl_es
+    {
+        true.hash(&mut state);
+        es.vertex.hash(&mut state);
+        es.fragment.hash(&mut state);
+        es.member_precisions.len().hash(&mut state);
+        for mp in es.member_precisions {
+            mp.block_name.hash(&mut state);
+            discriminant(&mp.precision).hash(&mut state);
+            mp.member_names.hash(&mut state);
+        }
+        es.attribute_precisions.len().hash(&mut state);
+        for ap in es.attribute_precisions {
+            discriminant(&ap.precision).hash(&mut state);
+            ap.attribute_names.hash(&mut state);
+        }
+        es.highp_samplers.hash(&mut state);
+    } else {
+        false.hash(&mut state);
+    }
+
+    state.finish()
+}
+
+fn variants_match(existing: Variants, expected: &ValidatedVariants) -> bool {
+    match (existing, expected) {
+        (Variants::All, ValidatedVariants::All)
+        | (Variants::Standing, ValidatedVariants::Standing)
+        | (Variants::PerVertex, ValidatedVariants::PerVertex) => true,
+        (Variants::Defined(a), ValidatedVariants::Defined(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn block_matches(existing: &Block, expected: &ValidatedBlock) -> bool {
+    existing.name == expected.name
+        && existing.size == expected.size
+        && existing.members.len() == expected.members.len()
+        && existing
+            .members
+            .iter()
+            .zip(&expected.members)
+            .all(|(a, b)| a.name == b.name && a.ty == b.ty && a.offset == b.offset)
+}
+
+fn attributes_match(existing: &[Attribute], expected: &[ValidatedAttribute]) -> bool {
+    existing.len() == expected.len()
+        && existing
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| a.name == b.name && a.format == b.format && variants_match(a.variants, &b.variants))
+}
+
+fn program_matches(
+    existing: &Program,
+    validated: &ValidatedProgram,
+    desc: &ProgramDesc<'_>,
+    source: Option<&'static GlslSource>,
+) -> bool {
+    if existing.name != desc.name
+        || existing.paint_params != validated.paint_params
+        || existing.projection != validated.projection
+        || existing.clip_layer_depth
+        || !existing.defines.is_empty()
+        || existing.buffers.len() != validated.buffers.len()
+        || existing.textures.len() != validated.textures.len()
+        || existing.properties.len() != validated.properties.len()
+    {
+        return false;
+    }
+
+    if !existing.buffers.iter().zip(&validated.buffers).all(|(a, b)| {
+        a.id == b.id
+            && a.name == b.name
+            && a.stages == b.stages
+            && variants_match(a.variants, &b.variants)
+            && match (a.kind, &b.kind) {
+                (BufferKind::Uniform(ab), ValidatedBufferKind::Uniform(bb))
+                | (BufferKind::DrawUniform(ab), ValidatedBufferKind::DrawUniform(bb)) => block_matches(ab, bb),
+                (
+                    BufferKind::Storage { block: ab, stride: astride },
+                    ValidatedBufferKind::Storage { block: bb, stride: bstride },
+                ) => astride == *bstride && block_matches(ab, bb),
+                (BufferKind::Vertices(aw), ValidatedBufferKind::Vertices(bw)) => aw == *bw,
+                _ => false,
+            }
+    }) {
+        return false;
+    }
+
+    if !attributes_match(existing.attributes, &validated.attributes)
+        || !attributes_match(existing.instance_attributes, &validated.instance_attributes)
+    {
+        return false;
+    }
+
+    if !existing.textures.iter().zip(&validated.textures).all(|(a, b)| {
+        if b.name.is_empty() {
+            *a == ProgramTexture::UNUSED
+        } else {
+            a.name == b.name && a.read == b.read && a.stages == b.stages && variants_match(a.variants, &b.variants)
+        }
+    }) {
+        return false;
+    }
+
+    if !existing.properties.iter().zip(&validated.properties).all(|(a, b)| a.name == b) {
+        return false;
+    }
+
+    let wgsl_ok = if Sources::WGSL_ENABLED {
+        match (existing.sources.wgsl, desc.wgsl) {
+            (Some(a), Some(b)) => {
+                a.vertex == (!b.vertex.is_empty()).then_some(b.vertex)
+                    && a.fragment == (!b.fragment.is_empty()).then_some(b.fragment)
+                    && a.prelude == (!b.prelude.is_empty()).then_some(b.prelude)
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    } else {
+        existing.sources.wgsl.is_none()
+    };
+    if !wgsl_ok {
+        return false;
+    }
+
+    let msl_ok = if Sources::MSL_ENABLED {
+        match (existing.sources.msl, desc.msl) {
+            (Some(a), Some(b)) => {
+                a.vertex_main_function == b.vertex_main_function
+                    && a.fragment_main_function == b.fragment_main_function
+                    && a.source == b.source
+                    && a.fast_math == b.fast_math
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    } else {
+        existing.sources.msl.is_none()
+    };
+    if !msl_ok {
+        return false;
+    }
+
+    let hlsl_ok = if Sources::HLSL_ENABLED {
+        match (existing.sources.hlsl, desc.hlsl) {
+            (Some(a), Some(b)) => a.shared == b.shared && a.vertex == [b.vertex] && a.fragment == [b.fragment],
+            (None, None) => true,
+            _ => false,
+        }
+    } else {
+        existing.sources.hlsl.is_none()
+    };
+    if !hlsl_ok {
+        return false;
+    }
+
+    let glsl_ok = if Sources::GLSL_ENABLED {
+        match (existing.sources.glsl, source) {
+            (Some(a), Some(b)) => a.vertex == b.vertex && a.fragment == b.fragment,
+            (None, None) => true,
+            _ => false,
+        }
+    } else {
+        existing.sources.glsl.is_none()
+    };
+    if !glsl_ok {
+        return false;
+    }
+
+    let spirv_ok = if source.is_none() && Sources::SPIRV_ENABLED {
+        existing.sources.spirv == desc.spirv
+    } else {
+        existing.sources.spirv.is_none()
+    };
+    if !spirv_ok {
+        return false;
+    }
+
+    if Sources::GLSL_ES_ENABLED {
+        match (existing.sources.glsl_es, desc.glsl_es) {
+            (Some(a), Some(b)) => {
+                a.vertex == b.vertex
+                    && a.fragment == b.fragment
+                    && a.declarations.members.len() == b.member_precisions.len()
+                    && a.declarations.members.iter().zip(b.member_precisions).all(|((block, prec, names), mp)| {
+                        block.name == mp.block_name && *prec == to_precision(mp.precision) && *names == mp.member_names
+                    })
+                    && a.declarations.attributes.len() == b.attribute_precisions.len()
+                    && a.declarations
+                        .attributes
+                        .iter()
+                        .zip(b.attribute_precisions)
+                        .all(|((prec, names), ap)| *prec == to_precision(ap.precision) && *names == ap.attribute_names)
+                    && a.declarations.highp_samplers == b.highp_samplers
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    } else {
+        existing.sources.glsl_es.is_none()
+    }
+}
+
 fn leak_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
@@ -606,7 +952,18 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         }
     }
 
-    // Leak the validated static `Program`.
+    let validated =
+        ValidatedProgram { paint_params, projection, buffers, attributes, instance_attributes, textures, properties };
+
+    let hash = hash_program(&validated, desc, source);
+    let mut cache = INTERNED_PROGRAMS.lock();
+    if let Some(bucket) = cache.get(&hash)
+        && let Some(&existing) = bucket.iter().find(|&&p| program_matches(p, &validated, desc, source))
+    {
+        return Ok(existing);
+    }
+
+    // Intern a new static `Program` for this content.
     let mut block_cache: HashMap<String, &'static Block> = HashMap::default();
     let mut leak_cached_block = |block: ValidatedBlock| -> &'static Block {
         if let Some(&existing) = block_cache.get(&block.name) {
@@ -618,7 +975,8 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         leaked
     };
 
-    let leaked_buffers: Vec<ProgramBuffer> = buffers
+    let leaked_buffers: Vec<ProgramBuffer> = validated
+        .buffers
         .into_iter()
         .map(|b| {
             let kind = match b.kind {
@@ -639,17 +997,20 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         })
         .collect();
 
-    let leaked_attrs: Vec<Attribute> = attributes
+    let leaked_attrs: Vec<Attribute> = validated
+        .attributes
         .into_iter()
         .map(|a| Attribute { name: leak_str(a.name), format: a.format, variants: leak_variants(a.variants) })
         .collect();
 
-    let leaked_inst_attrs: Vec<Attribute> = instance_attributes
+    let leaked_inst_attrs: Vec<Attribute> = validated
+        .instance_attributes
         .into_iter()
         .map(|a| Attribute { name: leak_str(a.name), format: a.format, variants: leak_variants(a.variants) })
         .collect();
 
-    let leaked_textures: Vec<ProgramTexture> = textures
+    let leaked_textures: Vec<ProgramTexture> = validated
+        .textures
         .into_iter()
         .map(|t| {
             if t.name.is_empty() {
@@ -665,7 +1026,8 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         })
         .collect();
 
-    let leaked_props: Vec<Property> = properties.into_iter().map(|p| Property { name: leak_str(p) }).collect();
+    let leaked_props: Vec<Property> =
+        validated.properties.into_iter().map(|p| Property { name: leak_str(p) }).collect();
 
     let mut sources = Sources::NONE;
     if Sources::WGSL_ENABLED
@@ -739,11 +1101,11 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         sources = sources.glsl_es(leaked);
     }
 
-    Ok(Box::leak(Box::new(Program {
+    let program: &'static Program = Box::leak(Box::new(Program {
         name: leak_str(desc.name.to_owned()),
         buffers: leak_slice(leaked_buffers),
-        paint_params,
-        projection,
+        paint_params: validated.paint_params,
+        projection: validated.projection,
         clip_layer_depth: false,
         attributes: leak_slice(leaked_attrs),
         instance_attributes: leak_slice(leaked_inst_attrs),
@@ -751,7 +1113,9 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         properties: leak_slice(leaked_props),
         defines: &[],
         sources,
-    })))
+    }));
+    cache.entry(hash).or_default().push(program);
+    Ok(program)
 }
 
 /// Creates a handle for a validated plugin program.
@@ -886,5 +1250,46 @@ mod tests {
             highp_samplers: &["u_missing_tex"],
         });
         assert!(create_program_static(&desc).is_err());
+    }
+
+    #[test]
+    fn create_program_static_interns_identical_descriptors() {
+        let block = BlockDesc {
+            name: "InternBlock",
+            byte_size: 16,
+            members: &[BlockMember { name: "u_scale", ty: BlockMemberType::Vec4, offset: 0 }],
+        };
+        let buffers = [BufferDesc {
+            name: "params",
+            kind: PluginBufferKind::Uniform,
+            slot: 0,
+            stages: ShaderStages::Both,
+            variants: PluginVariants::All,
+            block: Some(block),
+            storage_stride: 0,
+        }];
+        let attributes = [AttributeDesc::new("pos", AttributeFormat::Float2)];
+
+        let mut desc = empty_program();
+        desc.name = "intern-test-program";
+        desc.buffers = &buffers;
+        desc.attributes = &attributes;
+        desc.wgsl = Some(PluginWgslSource { vertex: "fn v() {}", fragment: "fn f() {}", prelude: "" });
+        desc.glsl_es = Some(PluginGlslEsSource {
+            vertex: "void main() {}",
+            fragment: "void main() {}",
+            member_precisions: &[],
+            attribute_precisions: &[],
+            highp_samplers: &[],
+        });
+
+        let first = create_program_static(&desc).unwrap();
+        let second = create_program_static(&desc).unwrap();
+        assert!(std::ptr::eq(first, second), "identical program descriptors must reuse the same static Program");
+
+        let mut different = desc;
+        different.name = "intern-test-program-other";
+        let third = create_program_static(&different).unwrap();
+        assert!(!std::ptr::eq(first, third), "distinct program descriptors must allocate a separate static Program");
     }
 }
