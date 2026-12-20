@@ -12,7 +12,7 @@ use libloading::Library;
 use mln_engine::video::ByteSource;
 use parking_lot::Mutex;
 
-use crate::sources::video::codec_player::CallbackSignal;
+use crate::sources::video::codec_player::{CallbackSignal, DecodedOutput, Dequeue};
 
 type Status = c_int;
 
@@ -22,7 +22,7 @@ const MAX_IMAGES_ACQUIRED: Status = -30002;
 const TRY_AGAIN_LATER: isize = -1;
 const OUTPUT_FORMAT_CHANGED: isize = -2;
 const OUTPUT_BUFFERS_CHANGED: isize = -3;
-pub(super) const END_OF_STREAM: u32 = 4;
+const END_OF_STREAM: u32 = 4;
 const SEEK_PREVIOUS_SYNC: c_int = 0;
 const YUV_420_888: i32 = 0x23;
 const USAGE_GPU_SAMPLED_IMAGE: u64 = 1 << 8;
@@ -37,11 +37,11 @@ pub(super) type HardwareBuffer = c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct BufferInfo {
+struct BufferInfo {
     _offset: i32,
-    pub(super) size: i32,
-    pub(super) presentation_time_us: i64,
-    pub(super) flags: u32,
+    size: i32,
+    presentation_time_us: i64,
+    flags: u32,
 }
 
 #[repr(C)]
@@ -328,9 +328,6 @@ pub(super) struct Extractor {
     raw: NonNull<AMediaExtractor>,
 }
 
-// SAFETY: NDK media objects may be moved across threads and used from one thread at a time.
-unsafe impl Send for Extractor {}
-
 impl Extractor {
     pub(super) fn new(ndk: &'static Ndk, source: &DataSource) -> Result<Extractor, String> {
         let m = &ndk.media;
@@ -378,19 +375,10 @@ impl Drop for Extractor {
     }
 }
 
-pub(super) enum Output {
-    Buffer(usize, BufferInfo),
-    FormatChanged,
-    None,
-}
-
 pub(super) struct Codec {
     ndk: &'static Ndk,
     raw: NonNull<AMediaCodec>,
 }
-
-// SAFETY: as for `Extractor`.
-unsafe impl Send for Codec {}
 
 impl Codec {
     pub(super) fn decoder(
@@ -460,15 +448,22 @@ impl Codec {
         Ok(Some(ended))
     }
 
-    pub(super) fn dequeue_output(&self, timeout: Duration) -> Result<Output, String> {
+    pub(super) fn dequeue_output(&self, timeout: Duration) -> Result<Dequeue<(usize, i32)>, String> {
         let mut info = BufferInfo::default();
         let timeout = i64::try_from(timeout.as_micros()).unwrap_or(i64::MAX);
         // SAFETY: live codec.
         match unsafe { (self.ndk.media.codec_dequeue_output)(self.raw.as_ptr(), &raw mut info, timeout) } {
-            TRY_AGAIN_LATER | OUTPUT_BUFFERS_CHANGED => Ok(Output::None),
-            OUTPUT_FORMAT_CHANGED => Ok(Output::FormatChanged),
+            TRY_AGAIN_LATER | OUTPUT_BUFFERS_CHANGED => Ok(Dequeue::None),
+            OUTPUT_FORMAT_CHANGED => Ok(Dequeue::FormatChanged),
             index => usize::try_from(index)
-                .map(|index| Output::Buffer(index, info))
+                .map(|index| {
+                    Dequeue::Buffer(DecodedOutput {
+                        handle: (index, info.size),
+                        pts_us: info.presentation_time_us,
+                        size: info.size,
+                        eos: info.flags & END_OF_STREAM != 0,
+                    })
+                })
                 .map_err(|_| format!("decoding failed: {index}")),
         }
     }
@@ -526,7 +521,7 @@ pub(super) struct ImageReader {
     signal: CallbackSignal,
 }
 
-// SAFETY: as for `Extractor`.
+// SAFETY: the reader is internally synchronized and can be released from any thread.
 unsafe impl Send for ImageReader {}
 // SAFETY: `AImageReader` locks internally and `CallbackSignal` is synchronized.
 unsafe impl Sync for ImageReader {}
@@ -580,9 +575,7 @@ impl ImageReader {
 
 impl Drop for ImageReader {
     fn drop(&mut self) {
-        self.signal.unregister();
-        // SAFETY: unregistering `signal` ensures any racing callback sees a miss
-        // before clearing the listener and deleting the reader.
+        // SAFETY: sole owner of the reader. A racing callback only signals its ID.
         unsafe {
             (self.ndk.media.reader_set_listener)(self.raw.as_ptr(), std::ptr::null_mut());
             (self.ndk.media.reader_delete)(self.raw.as_ptr());
@@ -595,7 +588,7 @@ pub(super) struct Image {
     raw: NonNull<AImage>,
 }
 
-// SAFETY: as for `Extractor`.
+// SAFETY: the owner can release its acquired image on any thread.
 unsafe impl Send for Image {}
 
 impl Image {

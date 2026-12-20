@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,22 @@ const OUTPUT_WAIT: Duration = Duration::from_millis(10);
 pub(super) enum Mode {
     Gpu,
     Cpu,
+}
+
+/// Native buffer imports bypass the surface transform. Decode rotated
+/// tracks to memory so the plane copy can apply their rotation.
+pub(super) fn open_decoder<T>(
+    prefer_gpu: bool,
+    rotation: i32,
+    open: impl Fn(Mode) -> Result<T, String>,
+) -> Result<T, String> {
+    if prefer_gpu && rotation == 0 {
+        match open(Mode::Gpu) {
+            Ok(decoder) => return Ok(decoder),
+            Err(error) => tracing::info!(target: crate::log_target::RENDER, %error, "Video frames go through memory"),
+        }
+    }
+    open(Mode::Cpu)
 }
 
 pub(super) struct DecodedOutput<H> {
@@ -54,8 +70,8 @@ pub(super) trait CodecBackend: Sized {
     fn recreate_decoder(&mut self, mode: Mode) -> Result<(), String>;
     fn seek_demuxer(&mut self, time_us: i64, origin_us: i64) -> Result<(), String>;
     fn flush_decoder(&mut self) -> Result<(), String>;
-    /// Feeds demuxer samples into free input buffers; returns `(queued_any, input_ended)`.
-    fn feed(&mut self) -> Result<(bool, bool), String>;
+    /// Queues one sample, returning whether it ended the track, or `None` if no input buffer is free.
+    fn queue_input(&mut self) -> Result<Option<bool>, String>;
     fn dequeue_output(&mut self, timeout: Duration) -> Result<Dequeue<Self::Buffer>, String>;
     /// Refreshes output metadata; returns `true` if GPU output must fall back to CPU.
     fn on_format_changed(&mut self) -> bool;
@@ -68,20 +84,17 @@ pub(super) trait CodecBackend: Sized {
 /// Spawns a player thread driving `B` for `request`.
 pub(super) fn spawn<B: CodecBackend + 'static>(request: OpenRequest) -> Result<Box<dyn VideoPlayer>, String> {
     let shared = Arc::new(Shared {
-        control: Mutex::new(Control {
-            playing: true,
-            seek: None,
-            closed: false,
-            gpu_frames_refused: request.frames.gpu_frames_refused(),
-        }),
+        control: Mutex::new(Control { playing: true, seek: None, closed: false }),
         changed: Condvar::new(),
         bytes: Mutex::new(None),
     });
     // Wake a paused player immediately when GPU frames are refused.
-    let refused: Weak<Shared> = Arc::downgrade(&shared);
+    let refused = Arc::downgrade(&shared);
     request.frames.on_gpu_frames_refused(move |_| {
         if let Some(shared) = refused.upgrade() {
-            shared.update(|control| control.gpu_frames_refused = true);
+            // Pair with the worker's refusal check so the wakeup cannot race its wait.
+            let _guard = shared.control.lock();
+            shared.changed.notify_one();
         }
     });
     let thread_shared = Arc::clone(&shared);
@@ -94,16 +107,6 @@ struct Control {
     playing: bool,
     seek: Option<Duration>,
     closed: bool,
-    gpu_frames_refused: bool,
-}
-
-impl Control {
-    fn unchanged(&self, playing: bool, mode: Mode) -> bool {
-        !self.closed
-            && self.playing == playing
-            && self.seek.is_none()
-            && !(mode == Mode::Gpu && self.gpu_frames_refused)
-    }
 }
 
 struct Shared {
@@ -115,7 +118,7 @@ struct Shared {
 impl Shared {
     fn update(&self, f: impl FnOnce(&mut Control)) {
         f(&mut self.control.lock());
-        self.changed.notify_all();
+        self.changed.notify_one();
     }
 
     fn closed(&self) -> bool {
@@ -177,9 +180,7 @@ fn run<B: CodecBackend>(request: OpenRequest, shared: &Shared) {
             bytes.cancel();
             return;
         }
-        let is_cancelled = || shared.closed();
-        let prefer_gpu = !frames.gpu_frames_refused() && !shared.control.lock().gpu_frames_refused;
-        let backend = match B::open(ctx, bytes, &is_cancelled, prefer_gpu) {
+        let backend = match B::open(ctx, bytes, &|| shared.closed(), !frames.gpu_frames_refused()) {
             Ok(backend) => backend,
             Err(error) => {
                 if shared.closed() {
@@ -258,7 +259,6 @@ struct Playback<'a, B: CodecBackend> {
     clock: Clock,
     playing: bool,
     pts_origin_us: Option<i64>,
-    duration_us: Option<i64>,
     seeking_to: Option<i64>,
     shown_since_start: bool,
     published_any_frame: bool,
@@ -268,7 +268,6 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
     fn new(backend: B, frames: FrameSink, shared: &'a Shared) -> Self {
         Self {
             pts_origin_us: backend.start_time_us(),
-            duration_us: backend.duration_us(),
             backend,
             frames,
             shared,
@@ -298,21 +297,37 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         Ok(())
     }
 
+    fn needs_cpu(&self) -> bool {
+        self.backend.mode() == Mode::Gpu && self.frames.gpu_frames_refused()
+    }
+
+    fn wait(&self, deadline: Option<Instant>) {
+        let mut control = self.shared.control.lock();
+        if control.closed || control.playing != self.playing || control.seek.is_some() || self.needs_cpu() {
+            return;
+        }
+        if let Some(deadline) = deadline {
+            self.shared.changed.wait_until(&mut control, deadline);
+        } else {
+            self.shared.changed.wait(&mut control);
+        }
+    }
+
     fn run(&mut self, mut initial_seek: Option<i64>) -> Result<(), String> {
         loop {
-            let (playing, seek, refused) = {
+            let (playing, seek) = {
                 let mut control = self.shared.control.lock();
                 if control.closed {
                     return Ok(());
                 }
-                (control.playing, control.seek.take(), control.gpu_frames_refused)
+                (control.playing, control.seek.take())
             };
             let seek = seek.map(micros).or(initial_seek.take());
             if playing && !self.playing {
                 self.clock.anchor = Some((Instant::now(), self.clock.position_us));
             }
             self.playing = playing;
-            if self.backend.mode() == Mode::Gpu && refused {
+            if self.needs_cpu() {
                 let target = seek.or(self.seeking_to).unwrap_or(self.clock.position_us);
                 self.recreate_decoder(Mode::Cpu)?;
                 self.seek(target)?;
@@ -325,17 +340,13 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
                 }
             }
             if !self.playing && self.seeking_to.is_none() {
-                let mode = self.backend.mode();
-                let mut control = self.shared.control.lock();
-                if control.unchanged(self.playing, mode) {
-                    self.shared.changed.wait(&mut control);
-                }
+                self.wait(None);
                 continue;
             }
-            if !self.input_ended {
-                let (queued, ended) = self.backend.feed()?;
-                self.samples_queued |= queued;
-                self.input_ended |= ended;
+            while !self.input_ended {
+                let Some(ended) = self.backend.queue_input()? else { break };
+                self.samples_queued = true;
+                self.input_ended = ended;
             }
             self.step()?;
         }
@@ -414,11 +425,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
             let due = self.clock.due(time_us, now);
             if now < due {
                 self.pending = Some(output);
-                let mode = self.backend.mode();
-                let mut control = self.shared.control.lock();
-                if control.unchanged(self.playing, mode) {
-                    self.shared.changed.wait_until(&mut control, due);
-                }
+                self.wait(Some(due));
                 return Ok(());
             }
             false
@@ -454,7 +461,7 @@ impl<'a, B: CodecBackend> Playback<'a, B> {
         self.seek(0)?;
         if !seeking {
             self.seeking_to = None;
-            self.clock.wrap_to_start(self.duration_us, Instant::now());
+            self.clock.wrap_to_start(self.backend.duration_us(), Instant::now());
         }
         Ok(())
     }
@@ -470,13 +477,13 @@ struct Signal {
     changed: Condvar,
 }
 
-fn callback_signals() -> &'static Mutex<HashMap<usize, Weak<Signal>>> {
-    static SIGNALS: OnceLock<Mutex<HashMap<usize, Weak<Signal>>>> = OnceLock::new();
+fn callback_signals() -> &'static Mutex<HashMap<usize, Arc<Signal>>> {
+    static SIGNALS: OnceLock<Mutex<HashMap<usize, Arc<Signal>>>> = OnceLock::new();
     SIGNALS.get_or_init(|| Mutex::new(HashMap::default()))
 }
 
-/// Opaque callback signal backed by a `Weak` registry, avoiding UAF when a
-/// platform listener callback races with teardown.
+/// Native listeners receive an opaque ID. A callback racing teardown can
+/// only reach the signal, never the reader or surface being destroyed.
 pub(super) struct CallbackSignal {
     id: usize,
     signal: Arc<Signal>,
@@ -487,7 +494,7 @@ impl CallbackSignal {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
         let signal = Arc::new(Signal::default());
         let id = std::iter::repeat_with(|| NEXT_ID.fetch_add(1, Ordering::Relaxed)).find(|&id| id != 0).unwrap_or(1);
-        callback_signals().lock().insert(id, Arc::downgrade(&signal));
+        callback_signals().lock().insert(id, Arc::clone(&signal));
         Self { id, signal }
     }
 
@@ -505,21 +512,17 @@ impl CallbackSignal {
     }
 
     pub(super) fn notify(context: *mut c_void) {
-        let signal = callback_signals().lock().get(&context.addr()).and_then(Weak::upgrade);
+        let signal = callback_signals().lock().get(&context.addr()).cloned();
         if let Some(signal) = signal {
             *signal.ready.lock() = true;
-            signal.changed.notify_all();
+            signal.changed.notify_one();
         }
-    }
-
-    pub(super) fn unregister(&self) {
-        callback_signals().lock().remove(&self.id);
     }
 }
 
 impl Drop for CallbackSignal {
     fn drop(&mut self) {
-        self.unregister();
+        callback_signals().lock().remove(&self.id);
     }
 }
 
@@ -539,7 +542,7 @@ pub(super) struct Yuv420Layout {
     pub(super) top: usize,
     pub(super) size: Size,
     pub(super) color: YuvColor,
-    /// Clockwise track rotation. Only a surface decoder applies it itself.
+    /// Clockwise track rotation in degrees.
     pub(super) rotation: i32,
 }
 
@@ -597,9 +600,10 @@ pub(super) fn copy_yuv_420(data: &[u8], layout: &Yuv420Layout) -> Result<VideoPi
     let (width, height) = (layout.size.width as usize, layout.size.height as usize);
     let (chroma_w, chroma_h) = (width.div_ceil(2), height.div_ceil(2));
     let (cx, cy) = (layout.left / 2, layout.top / 2);
-    let y = copy_plane::<1>(data, layout.stride, (layout.left, layout.top), (width, height), layout.rotation)?;
     let chroma_offset = layout.stride.checked_mul(layout.slice_height).ok_or("YUV chroma offset overflows")?;
-    let chroma = data.get(chroma_offset..).ok_or("YUV output buffer is shorter than its luma plane")?;
+    let (luma, chroma) =
+        data.split_at_checked(chroma_offset).ok_or("YUV output buffer is shorter than its luma plane")?;
+    let y = copy_plane::<1>(luma, layout.stride, (layout.left, layout.top), (width, height), layout.rotation)?;
     match layout.format {
         Yuv420Format::Nv12 | Yuv420Format::Nv21 => {
             let mut uv = copy_plane::<2>(chroma, layout.stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
@@ -613,8 +617,9 @@ pub(super) fn copy_yuv_420(data: &[u8], layout: &Yuv420Layout) -> Result<VideoPi
         Yuv420Format::I420 => {
             let (c_stride, c_slice) = (layout.stride.div_ceil(2), layout.slice_height.div_ceil(2));
             let v_offset = c_stride.checked_mul(c_slice).ok_or("YUV V plane offset overflows")?;
-            let v_plane = chroma.get(v_offset..).ok_or("YUV output buffer is shorter than its U plane")?;
-            let u = copy_plane::<1>(chroma, c_stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
+            let (u_plane, v_plane) =
+                chroma.split_at_checked(v_offset).ok_or("YUV output buffer is shorter than its U plane")?;
+            let u = copy_plane::<1>(u_plane, c_stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
             let v = copy_plane::<1>(v_plane, c_stride, (cx, cy), (chroma_w, chroma_h), layout.rotation)?;
             Ok(VideoPixels::I420 { y, u, v, color: layout.color })
         }
@@ -668,6 +673,21 @@ mod tests {
         assert_eq!(turn(90).data, [9, 10, 5, 6, 1, 2, 11, 12, 7, 8, 3, 4]);
         assert_eq!(turn(180).data, [11, 12, 9, 10, 7, 8, 5, 6, 3, 4, 1, 2]);
         assert_eq!(turn(270).data, [3, 4, 7, 8, 11, 12, 1, 2, 5, 6, 9, 10]);
+    }
+
+    #[test]
+    fn a_luma_crop_cannot_read_into_chroma() {
+        let layout = Yuv420Layout {
+            format: Yuv420Format::Nv12,
+            stride: 2,
+            slice_height: 2,
+            left: 0,
+            top: 1,
+            size: Size::new(2, 2),
+            color: YuvColor::default(),
+            rotation: 0,
+        };
+        assert!(copy_yuv_420(&[10, 11, 12, 13, 128, 129], &layout).is_err());
     }
 
     #[test]

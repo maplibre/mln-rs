@@ -13,8 +13,8 @@ use mln_engine::video::{
 };
 use mln_gfx::Size;
 
-use self::ndk::{Codec, DataSource, Extractor, Format, Image, ImageReader, Ndk, Output};
-use super::codec_player::{self, CodecBackend, DecodedOutput, Dequeue, Mode, Yuv420Format, Yuv420Layout, copy_yuv_420};
+use self::ndk::{Codec, DataSource, Extractor, Format, Image, ImageReader, Ndk};
+use super::codec_player::{self, CodecBackend, Dequeue, Mode, Yuv420Format, Yuv420Layout, copy_yuv_420};
 use crate::log_target;
 
 const FRAMES_IN_FLIGHT: usize = 3;
@@ -45,12 +45,14 @@ struct Decoder {
     reader: Option<Arc<ImageReader>>,
 }
 
-fn open_decoder(ndk: &'static Ndk, format: &Format, width: i32, height: i32, mode: Mode) -> Result<Decoder, String> {
-    let reader = (mode == Mode::Gpu)
-        .then(|| ImageReader::new(ndk, width, height, (FRAMES_IN_FLIGHT + 2) as i32).map(Arc::new))
-        .transpose()?;
-    let codec = Codec::decoder(ndk, format, reader.as_deref().map(ImageReader::window))?;
-    Ok(Decoder { codec, reader })
+impl Decoder {
+    fn new(ndk: &'static Ndk, format: &Format, width: i32, height: i32, mode: Mode) -> Result<Decoder, String> {
+        let reader = (mode == Mode::Gpu)
+            .then(|| ImageReader::new(ndk, width, height, (FRAMES_IN_FLIGHT + 2) as i32).map(Arc::new))
+            .transpose()?;
+        let codec = Codec::decoder(ndk, format, reader.as_deref().map(ImageReader::window))?;
+        Ok(Decoder { codec, reader })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -122,7 +124,7 @@ impl AndroidBackend {
             }
             _ => (0, 0, width, height),
         };
-        let default = YuvColor::default_for_height(format.int32("height").unwrap_or(self.height).max(0) as u32);
+        let default = YuvColor::default_for_height(height as u32);
         let matrix = match format.int32("color-standard") {
             Some(1) => YuvMatrix::Bt709,
             Some(2 | 4) => YuvMatrix::Bt601,
@@ -160,15 +162,9 @@ impl CodecBackend for AndroidBackend {
             None => error,
         })?;
         let (format, width, height) = extractor.select_video_track()?;
-        let decoder = if prefer_gpu {
-            open_decoder(ndk, &format, width, height, Mode::Gpu).or_else(|error| {
-                tracing::info!(target: log_target::RENDER, error = %error, "Video frames go through memory");
-                open_decoder(ndk, &format, width, height, Mode::Cpu)
-            })?
-        } else {
-            open_decoder(ndk, &format, width, height, Mode::Cpu)?
-        };
-        let rotation = format.int32("rotation-degrees").unwrap_or(0);
+        let rotation = format.int32("rotation-degrees").unwrap_or(0).rem_euclid(360);
+        let decoder =
+            codec_player::open_decoder(prefer_gpu, rotation, |mode| Decoder::new(ndk, &format, width, height, mode))?;
         Ok(Self {
             decoder: Some(decoder),
             extractor,
@@ -197,7 +193,7 @@ impl CodecBackend for AndroidBackend {
     fn recreate_decoder(&mut self, mode: Mode) -> Result<(), String> {
         self.decoder = None;
         self.output_layout = None;
-        self.decoder = Some(open_decoder(self.ndk, &self.format, self.width, self.height, mode)?);
+        self.decoder = Some(Decoder::new(self.ndk, &self.format, self.width, self.height, mode)?);
         Ok(())
     }
 
@@ -212,31 +208,12 @@ impl CodecBackend for AndroidBackend {
         self.decoder()?.codec.flush()
     }
 
-    fn feed(&mut self) -> Result<(bool, bool), String> {
-        let (mut queued_any, mut ended) = (false, false);
-        while !ended {
-            match self.decoder()?.codec.queue_input(&self.extractor, &self.source)? {
-                None => break,
-                Some(eos) => {
-                    queued_any = true;
-                    ended = eos;
-                }
-            }
-        }
-        Ok((queued_any, ended))
+    fn queue_input(&mut self) -> Result<Option<bool>, String> {
+        self.decoder()?.codec.queue_input(&self.extractor, &self.source)
     }
 
     fn dequeue_output(&mut self, timeout: Duration) -> Result<Dequeue<Self::Buffer>, String> {
-        match self.decoder()?.codec.dequeue_output(timeout)? {
-            Output::Buffer(index, info) => Ok(Dequeue::Buffer(DecodedOutput {
-                handle: (index, info.size),
-                pts_us: info.presentation_time_us,
-                size: info.size,
-                eos: info.flags & ndk::END_OF_STREAM != 0,
-            })),
-            Output::FormatChanged => Ok(Dequeue::FormatChanged),
-            Output::None => Ok(Dequeue::None),
-        }
+        self.decoder()?.codec.dequeue_output(timeout)
     }
 
     fn on_format_changed(&mut self) -> bool {
@@ -294,8 +271,7 @@ impl CodecBackend for AndroidBackend {
             };
             let codec = &self.decoder()?.codec;
             let pixels = codec.read_output_buffer(index, size, |bytes| copy_yuv_420(bytes, &yuv));
-            let released = codec.release_output(index, false);
-            released?;
+            codec.release_output(index, false)?;
             VideoFrame { size: yuv.display_size(), pixels: pixels?, time }
         };
         Ok(Some(frame))

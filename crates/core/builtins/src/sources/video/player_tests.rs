@@ -7,16 +7,14 @@
 //! height=48 format=i420 framerate=30/1 ! openh264enc gop-size=10 !
 //! h264parse ! mp4mux faststart=true ! filesink location=quarters-android.mp4`.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use mln_engine::storage::response::Reason;
-use mln_engine::storage::{FileSource, Resource, ResourceError, Responder, Response};
+use mln_engine::storage::{FileSource, Resource, Responder, Response};
 use mln_engine::video::{
     FrameSink, FrameSlot, GpuFrame, Newest, OpenRequest, VideoFrame, VideoPixels, VideoPlayer, YuvColor,
 };
 use mln_gfx::Size;
-use parking_lot::{Condvar, Mutex};
 
 use super::platform_players;
 
@@ -25,10 +23,10 @@ const SECOND_HALF: [[u8; 3]; 4] = [[0, 255, 255], [255, 0, 255], [255, 255, 0], 
 
 /// The video's bytes, read from the package's directory, which a device has
 /// a copy of.
-fn video() -> Arc<[u8]> {
+fn video() -> Vec<u8> {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("the package's directory"))
         .join("testdata/video/quarters-android.mp4");
-    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())).into()
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// Whether `frame` is one of the platform's buffers, as its player decodes
@@ -41,46 +39,12 @@ fn is_platform_buffer(frame: &GpuFrame) -> bool {
     }
 }
 
-/// Serves the bytes for every URL as a local file would, or fails each load
-/// when it has none.
-struct Bytes(Option<Arc<[u8]>>);
-
-impl FileSource for Bytes {
-    fn load(&self, resource: &Resource, responder: Responder) {
-        let response = match (&self.0, resource.data_range) {
-            (Some(bytes), Some((first, last))) => {
-                let data = bytes.iter().copied().skip(first as usize).take((last - first + 1) as usize).collect();
-                Response {
-                    body: mln_engine::storage::ResponseBody::Data(Arc::new(data)),
-                    total_size: Some(bytes.len() as u64),
-                    ..Response::default()
-                }
-            }
-            _ => Response {
-                body: mln_engine::storage::ResponseBody::Error(Box::new(ResourceError::new(
-                    Reason::NotFound,
-                    "no such video",
-                ))),
-                ..Response::default()
-            },
-        };
-        responder.send(response);
-    }
-
-    fn can_request(&self, _resource: &Resource) -> bool {
-        true
-    }
-}
-
-/// Holds each incoming load without answering, handing its responder to the
-/// test so the test can wait until the player's worker is blocked on a read.
-struct Pending {
-    requests: std::sync::mpsc::Sender<Responder>,
-}
+/// Each fixture fits in the first range. The test controls when the decoder gets it.
+struct Pending(mpsc::Sender<Responder>);
 
 impl FileSource for Pending {
     fn load(&self, _resource: &Resource, responder: Responder) {
-        let _ = self.requests.send(responder);
+        let _ = self.0.send(responder);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
@@ -91,17 +55,15 @@ impl FileSource for Pending {
 /// A slot that a player pushes to, and a signal of each frame and failure.
 struct Frames {
     slot: Arc<FrameSlot>,
-    wakes: Arc<(Mutex<()>, Condvar)>,
+    wakes: mpsc::Receiver<()>,
 }
 
 impl Frames {
     fn new() -> Frames {
         let slot = FrameSlot::new();
-        let wakes = Arc::new((Mutex::new(()), Condvar::new()));
-        let signal = Arc::clone(&wakes);
+        let (signal, wakes) = mpsc::sync_channel(1);
         slot.set_waker(Some(Arc::new(move || {
-            let _guard = signal.0.lock();
-            signal.1.notify_all();
+            let _ = signal.try_send(());
         })));
         Frames { slot, wakes }
     }
@@ -109,7 +71,6 @@ impl Frames {
     /// The first frame after generation `seen` that `accept` takes.
     #[track_caller]
     fn wait_for(&self, seen: u64, accept: impl Fn(&VideoFrame) -> bool) -> Newest {
-        let mut wakes = self.wakes.0.lock();
         loop {
             if let Some(failure) = self.slot.failure() {
                 panic!("the video failed: {failure}");
@@ -120,51 +81,47 @@ impl Frames {
             {
                 return newest;
             }
-            self.wakes.1.wait(&mut wakes);
+            self.wakes.recv().unwrap();
         }
     }
 
     /// Waits until the slot fails.
     fn wait_for_failure(&self) -> String {
-        let mut wakes = self.wakes.0.lock();
         loop {
             if let Some(failure) = self.slot.failure() {
                 return failure;
             }
-            self.wakes.1.wait(&mut wakes);
+            self.wakes.recv().unwrap();
         }
     }
 }
 
 /// Pause before the decoder can see the first byte.
 fn paused(cpu: bool, millis: u64) -> (Box<dyn VideoPlayer>, Frames) {
-    let (requests, pending) = std::sync::mpsc::channel();
-    let (mut player, frames) = open(Pending { requests }, cpu);
-    let responder = pending.recv().unwrap();
+    let (mut player, frames, responder) = open(cpu);
     player.pause();
     if millis > 0 {
         player.seek(Duration::from_millis(millis));
     }
-    let bytes = video();
-    responder.send(Response { total_size: Some(bytes.len() as u64), ..Response::ok(Arc::new(bytes.to_vec())) });
+    responder.send(Response::ok(Arc::new(video())));
     (player, frames)
 }
 
-/// A player of `file_source`'s video, and its frames, which go through
-/// memory with `cpu`.
-fn open(file_source: impl FileSource + 'static, cpu: bool) -> (Box<dyn VideoPlayer>, Frames) {
+/// Opens the player and holds its first read.
+fn open(cpu: bool) -> (Box<dyn VideoPlayer>, Frames, Responder) {
+    let (requests, pending) = mpsc::channel();
     let frames = Frames::new();
     if cpu {
         frames.slot.refuse_gpu_frames();
     }
     let request = OpenRequest {
         urls: vec!["file:///quarters.mp4?token=private".to_owned()],
-        file_source: Some(Arc::new(file_source)),
+        file_source: Some(Arc::new(Pending(requests))),
         url_transform: None,
         frames: FrameSink::new(Arc::clone(&frames.slot)),
     };
     let player = platform_players().open(request).unwrap();
-    (player, frames)
+    (player, frames, pending.recv().unwrap())
 }
 
 fn time_of(frame: &VideoFrame) -> f64 {
@@ -220,7 +177,8 @@ fn frames_in_memory_show_the_video_and_loop() {
 
 #[test]
 fn frames_for_the_gpu_are_platform_buffers_until_refused() {
-    let (_player, frames) = open(Bytes(Some(video())), false);
+    let (_player, frames, read) = open(false);
+    read.send(Response::ok(Arc::new(video())));
     let first = frames.wait_for(0, |_| true);
     assert_eq!(Size::new(64, 48), first.frame.size);
     match &first.frame.pixels {
@@ -236,6 +194,23 @@ fn frames_for_the_gpu_are_platform_buffers_until_refused() {
     frames.slot.refuse_gpu_frames();
     let in_memory = frames.wait_for(later.generation, |frame| !matches!(frame.pixels, VideoPixels::Gpu(_)));
     assert_eq!(Size::new(64, 48), in_memory.frame.size);
+}
+
+#[test]
+fn a_rotated_track_displays_upright_even_when_the_renderer_accepts_gpu_frames() {
+    let (mut player, frames, read) = open(false);
+    player.pause();
+    let mut bytes = video();
+    // In this MP4's version-0 track header the display matrix starts 44 bytes
+    // after the tkhd tag. Give it a clockwise quarter turn in 16.16 fixed point.
+    let matrix = bytes.windows(4).position(|tag| tag == b"tkhd").unwrap() + 44;
+    let turn = [0_i32, 1, 0, -1, 0].map(|n| (n << 16).to_be_bytes());
+    bytes[matrix..matrix + 20].copy_from_slice(turn.as_flattened());
+    read.send(Response::ok(Arc::new(bytes)));
+    let first = frames.wait_for(0, |_| true);
+    let [red, green, blue, white] = FIRST_HALF;
+    assert_eq!(first.frame.size, Size::new(48, 64));
+    assert!(shows(&first.frame, [blue, red, white, green]));
 }
 
 #[test]
@@ -283,9 +258,9 @@ fn a_paused_seek_shows_the_frame_there() {
 
 #[test]
 fn a_file_that_isnt_a_video_fails() {
-    let not_a_video: Arc<[u8]> = vec![7; 4096].into();
-    for source in [Bytes(Some(not_a_video)), Bytes(None)] {
-        let (_player, frames) = open(source, false);
+    for response in [Response::ok(Arc::new(vec![7; 4096])), Response::not_found("no such video")] {
+        let (_player, frames, read) = open(false);
+        read.send(response);
         assert!(!frames.wait_for_failure().contains("private"));
         assert!(frames.slot.newest().is_none());
     }
@@ -293,14 +268,12 @@ fn a_file_that_isnt_a_video_fails() {
 
 #[test]
 fn dropping_the_player_is_prompt() {
-    let (requests, pending) = std::sync::mpsc::channel();
-    let (player, _frames) = open(Pending { requests }, false);
-    // Wait until the worker has issued its read and hold the responder alive
-    // so the read stays blocked until dropping the player cancels it.
-    let _responder = pending.recv().expect("the player started reading");
+    let (player, _frames, read) = open(false);
     drop(player);
+    assert!(read.is_cancelled());
 
-    let (player, frames) = open(Bytes(Some(video())), false);
+    let (player, frames, read) = open(false);
+    read.send(Response::ok(Arc::new(video())));
     frames.wait_for(0, |_| true);
     drop(player);
 }
