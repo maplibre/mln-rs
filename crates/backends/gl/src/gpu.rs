@@ -46,7 +46,7 @@ use crate::types::{
     BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
 };
 #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
-use crate::video_import::DmaBufImages;
+use crate::video_import::{DmaBufImages, texture_error};
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -940,17 +940,17 @@ impl GlGpu {
                 };
                 // SAFETY: the context is current; `EglImage` drops on scope exit or error.
                 let step = images.create(plane, format, modifier, plane_size).and_then(|image| unsafe {
-                    let texture = gl.create_texture().map_err(GpuError::Invalid)?;
+                    let texture = gl
+                        .create_texture()
+                        .map_err(|message| texture_error(take_errors(gl)).unwrap_or(GpuError::Invalid(message)))?;
                     state.activate_texture(gl, 0, Some(texture));
                     image.bind();
                     drop(image);
                     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
-                    if let Some(error) = take_errors(gl).next() {
+                    if let Some(error) = texture_error(take_errors(gl)) {
                         state.forget_texture(texture);
                         gl.delete_texture(texture);
-                        return Err(GpuError::Unsupported(format!(
-                            "sampling a dmabuf plane as {tex_format:?}: OpenGL error {error:#x}"
-                        )));
+                        return Err(error);
                     }
                     Ok((texture, plane_size, tex_format))
                 });
