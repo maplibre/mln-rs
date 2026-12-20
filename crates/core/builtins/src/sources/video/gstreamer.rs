@@ -33,7 +33,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use mln_engine::storage::FileSource;
-use mln_engine::video::{ByteSource, FrameSink, OpenRequest, VideoPlayer, VideoPlayers};
+use mln_engine::video::{ByteRead, ByteSource, FrameSink, OpenRequest, VideoPlayer, VideoPlayers};
 use parking_lot::Mutex;
 
 use self::ffi::{Api, MiniRef, Object};
@@ -197,8 +197,9 @@ struct Driver {
 impl Driver {
     fn run(mut self, urls: Vec<String>) {
         let mut failures = Vec::new();
-        for url in urls {
-            let bytes = Arc::new(ByteSource::new(Arc::clone(&self.file_source), url.clone()));
+        for (index, url) in urls.into_iter().enumerate() {
+            let attempt = index + 1;
+            let bytes = Arc::new(ByteSource::new(Arc::clone(&self.file_source), url));
             {
                 let mut current = self.shared.bytes.lock();
                 if self.shared.stopped.load(Ordering::Relaxed) {
@@ -208,11 +209,11 @@ impl Driver {
             }
             match self.play(&bytes) {
                 Ended::Stopped => return,
-                Ended::Failed(why) => failures.push(format!("{url}: {why}")),
+                Ended::Failed(why) => failures.push(format!("video URL {attempt}: {why}")),
                 Ended::Terminal(why) => {
                     bytes.cancel();
                     if !self.stopped() {
-                        self.shared.frames.fail(format!("{url}: {why}"));
+                        self.shared.frames.fail(format!("video URL {attempt}: {why}"));
                     }
                     return;
                 }
@@ -252,6 +253,9 @@ impl Driver {
             let drove = self.drive(&pipeline, gpu);
             committed |= pipeline.sink.published_any_frame.load(Ordering::Acquire);
             *self.shared.bus.lock() = None;
+            // Stopping a pipeline joins its streaming threads. Wake blocked
+            // reads first, retaining the same resource for a CPU retry.
+            bytes.cancel_pending();
             drop(pipeline);
             match drove {
                 Drove::Stopped => return Ended::Stopped,
@@ -292,24 +296,35 @@ impl Driver {
             if requests.seek.is_some() {
                 self.seek = requests.seek;
             }
-            if prerolled && let Some(position) = self.seek.take() {
-                pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE);
-            }
             if gpu && (self.shared.frames.gpu_frames_refused() || pipeline.sink.unshareable.load(Ordering::Relaxed)) {
                 return Drove::NeedsMemory(pipeline.position());
+            }
+            if prerolled
+                && let Some(position) = self.seek.take()
+                && !pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE)
+            {
+                return Drove::Failed("GStreamer refused the seek".to_owned());
             }
             let Some(message) = pipeline.pop(POLL_NANOS) else { continue };
             // SAFETY: a message from the bus, whose type is its header's.
             let kind = unsafe { (*message.as_ptr().cast::<ffi::Message>()).type_ };
             match kind {
-                ffi::MESSAGE_ASYNC_DONE if !prerolled => {
-                    prerolled = true;
-                    if let Some(position) = self.seek.take() {
-                        pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE);
+                ffi::MESSAGE_ASYNC_DONE => {
+                    // The first preroll of a replacement pipeline is at zero.
+                    // Stay paused until the flushing seek has prerolled again.
+                    if !prerolled && let Some(position) = self.seek.take().filter(|p| !p.is_zero()) {
+                        if !pipeline.seek(position, ffi::SEEK_FLAG_ACCURATE) {
+                            self.seek = Some(position);
+                            return Drove::Failed("GStreamer could not restore playback position".to_owned());
+                        }
+                        continue;
                     }
-                    if self.playing {
+                    if !self.playing {
+                        pipeline.publish_preroll();
+                    } else if !prerolled {
                         pipeline.set_state(ffi::STATE_PLAYING);
                     }
+                    prerolled = true;
                 }
                 ffi::MESSAGE_EOS => {
                     let failed = pipeline.source.error.lock().take();
@@ -389,6 +404,7 @@ struct Pipeline {
     api: &'static Api,
     pipeline: Object,
     bus: Object,
+    appsink: Object,
     source: Arc<SourceState>,
     sink: Arc<SinkState>,
     decoding: Arc<Decoding>,
@@ -422,7 +438,7 @@ impl Pipeline {
         let bus = unsafe { Object::take(api, (api.element_get_bus)(pipeline.as_ptr())) }
             .ok_or_else(|| "GStreamer's pipeline has no bus".to_owned())?;
         let source = Arc::new(SourceState {
-            bytes: Arc::clone(bytes),
+            read: bytes.begin_read(),
             size,
             offset: AtomicU64::new(0),
             error: Mutex::new(None),
@@ -442,8 +458,15 @@ impl Pipeline {
             video_pad: Mutex::new(None),
             video_media_type: Mutex::new(None),
         });
-        let built =
-            Pipeline { api, pipeline, bus, source: Arc::clone(&source), sink: Arc::clone(&sink_state), decoding };
+        let built = Pipeline {
+            api,
+            pipeline,
+            bus,
+            appsink: sink.clone(),
+            source: Arc::clone(&source),
+            sink: Arc::clone(&sink_state),
+            decoding,
+        };
 
         let elements = [Some(&src), Some(&decode), convert.as_ref(), Some(&sink)];
         // SAFETY: live elements, which the pipeline adds a reference on.
@@ -490,7 +513,7 @@ impl Pipeline {
             api.set(&sink, c"enable-last-sample", "false");
             let mut callbacks = ffi::AppSinkCallbacks {
                 eos: None,
-                new_preroll: Some(new_preroll),
+                new_preroll: None,
                 new_sample: Some(new_sample),
                 new_event: None,
                 propose_allocation: Some(propose_allocation),
@@ -538,6 +561,15 @@ impl Pipeline {
             return Err("GStreamer can't link its pipeline".to_owned());
         }
         Ok(built)
+    }
+
+    fn publish_preroll(&self) {
+        // SAFETY: the appsink is live. A newer seek may already have flushed
+        // the sample, so take an owned reference only if one is ready.
+        let sample = unsafe { MiniRef::take(self.api, (self.api.app_sink_try_pull_preroll)(self.appsink.as_ptr(), 0)) };
+        if let Some(sample) = sample {
+            self.sink.on_sample(sample);
+        }
     }
 
     fn bus(&self) -> Object {
@@ -595,7 +627,7 @@ impl Drop for Pipeline {
 
 /// What the appsrc's callbacks read.
 struct SourceState {
-    bytes: Arc<ByteSource>,
+    read: ByteRead,
     size: Option<u64>,
     offset: AtomicU64,
     /// Why a read failed, which the driver reports over GStreamer's error.
@@ -618,7 +650,7 @@ unsafe extern "C" fn need_data(appsrc: *mut c_void, length: c_uint, data: *mut c
             .map_or(length, |size| length.min(usize::try_from(size.saturating_sub(offset)).unwrap_or(length)))
             .max(1);
         // SAFETY: a new buffer of `length` bytes, mapped for writing while the
-        // bytes are read into uninitialized memory via `read_uninit`; the
+        // bytes are read into uninitialized memory via `ByteRead`; the
         // appsrc takes it, or it is released.
         unsafe {
             let buffer = (api.buffer_new_allocate)(ptr::null_mut(), length, ptr::null_mut());
@@ -641,18 +673,7 @@ unsafe extern "C" fn need_data(appsrc: *mut c_void, length: c_uint, data: *mut c
             } else {
                 std::slice::from_raw_parts_mut(info.data.cast::<std::mem::MaybeUninit<u8>>(), info.size)
             };
-            let mut filled = 0;
-            let read: io::Result<usize> = loop {
-                if filled >= dst.len() {
-                    break Ok(filled);
-                }
-                let Some(next) = offset.checked_add(filled as u64) else { break Ok(filled) };
-                match state.bytes.read_uninit(next, &mut dst[filled..]) {
-                    Ok(0) => break Ok(filled),
-                    Ok(count) => filled += count,
-                    Err(error) => break Err(error),
-                }
-            };
+            let read = state.read.read_full_uninit(offset, dst);
             (api.buffer_unmap)(buffer, &raw mut info);
             match read {
                 Ok(count) if count > 0 => {
@@ -738,25 +759,10 @@ impl SinkState {
     }
 }
 
-/// Hands over the frame that the appsink prerolled with.
-unsafe extern "C" fn new_preroll(appsink: *mut c_void, data: *mut c_void) -> c_int {
-    crate::sources::video::callback(ffi::FLOW_ERROR, || {
-        // SAFETY: the data is the `SinkState` that the callbacks were set with,
-        // alive until they are released; the sample is a new reference.
-        unsafe {
-            let state = &*data.cast::<SinkState>();
-            if let Some(sample) = MiniRef::take(state.api, (state.api.app_sink_pull_preroll)(appsink)) {
-                state.on_sample(sample);
-            }
-        }
-        ffi::FLOW_OK
-    })
-}
-
 /// Hands over the frame that the appsink renders now.
 unsafe extern "C" fn new_sample(appsink: *mut c_void, data: *mut c_void) -> c_int {
     crate::sources::video::callback(ffi::FLOW_ERROR, || {
-        // SAFETY: as for `new_preroll`.
+        // SAFETY: the appsink holds the callback data and returns an owned sample.
         unsafe {
             let state = &*data.cast::<SinkState>();
             if let Some(sample) = MiniRef::take(state.api, (state.api.app_sink_pull_sample)(appsink)) {
@@ -772,7 +778,7 @@ unsafe extern "C" fn new_sample(appsink: *mut c_void, data: *mut c_void) -> c_in
 /// hand over only with them. GStreamer calls this from 1.24.
 unsafe extern "C" fn propose_allocation(_appsink: *mut c_void, query: *mut c_void, data: *mut c_void) -> ffi::GBoolean {
     crate::sources::video::callback(0, || {
-        // SAFETY: as for `new_preroll`; the query is an allocation query.
+        // SAFETY: as for `new_sample`; the query is an allocation query.
         unsafe {
             let api = (*data.cast::<SinkState>()).api;
             (api.query_add_allocation_meta)(query, (api.video_meta_api_get_type)(), ptr::null());

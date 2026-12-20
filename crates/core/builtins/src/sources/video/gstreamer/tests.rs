@@ -34,8 +34,7 @@ const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
 const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 
-/// Serves files by URL as a local file source does: ranges padded with
-/// zeros, the size known. Other URLs aren't found.
+/// Serves only the requested bytes that exist in each file.
 struct Files(Vec<(String, Vec<u8>)>);
 
 impl FileSource for Files {
@@ -43,9 +42,8 @@ impl FileSource for Files {
         let file = self.0.iter().find(|(url, _)| *url == resource.url).map(|(_, bytes)| bytes);
         let response = match (file, resource.data_range) {
             (Some(bytes), Some((first, last))) => {
-                let mut data: Vec<u8> =
+                let data: Vec<u8> =
                     bytes.iter().copied().skip(first as usize).take((last - first + 1) as usize).collect();
-                data.resize((last - first + 1) as usize, 0);
                 Response {
                     body: mln_engine::storage::ResponseBody::Data(Arc::new(data)),
                     total_size: Some(bytes.len() as u64),
@@ -60,7 +58,7 @@ impl FileSource for Files {
                 ..Response::default()
             },
         };
-        std::thread::spawn(move || responder.send(response));
+        responder.send(response);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
@@ -93,6 +91,27 @@ fn open(file_source: Arc<dyn FileSource>, urls: &[&str], gpu: bool) -> Option<(B
         }
         Err(error) => panic!("the player didn't open: {error}"),
     }
+}
+
+struct Pending(mpsc::Sender<Responder>);
+impl FileSource for Pending {
+    fn load(&self, _resource: &Resource, responder: Responder) {
+        self.0.send(responder).unwrap();
+    }
+    fn can_request(&self, _resource: &Resource) -> bool {
+        true
+    }
+}
+
+/// Hold the first read until the driver has both playback commands.
+fn paused_at(bytes: &[u8], millis: u64, gpu: bool) -> Option<(Box<dyn VideoPlayer>, Arc<FrameSlot>)> {
+    let (tx, rx) = mpsc::channel();
+    let (mut player, slot) = open(Arc::new(Pending(tx)), &["v"], gpu)?;
+    let responder = rx.recv().unwrap();
+    player.pause();
+    player.seek(Duration::from_millis(millis));
+    responder.send(Response { total_size: Some(bytes.len() as u64), ..Response::ok(Arc::new(bytes.to_vec())) });
+    Some((player, slot))
 }
 
 fn changes(slot: &FrameSlot) -> mpsc::Receiver<()> {
@@ -152,15 +171,16 @@ fn assert_color(frame: &VideoFrame, expected: [f32; 3]) {
 
 #[test]
 fn frames_arrive_in_memory_at_the_videos_size_and_colors() {
-    for (name, bytes) in [("vp9", VP9), ("vp8", VP8)] {
-        let url = format!("https://example.com/{name}.webm");
-        let Some((_player, slot)) = open(files(&[(&url, bytes)]), &[&url], false) else { return };
+    for bytes in [VP9, VP8] {
+        let Some((mut player, slot)) = paused_at(bytes, 0, false) else { return };
         let first = wait_for(&slot, |_| true);
         assert_eq!((64, 48), (first.frame.size.width, first.frame.size.height));
         assert!(!matches!(first.frame.pixels, VideoPixels::Gpu(_)));
         assert_color(&first.frame, RED);
+        player.seek(Duration::from_millis(600));
         let green = wait_for(&slot, |frame| time_between(frame, 0.55, 0.95));
         assert_color(&green.frame, GREEN);
+        player.seek(Duration::from_millis(1200));
         let blue = wait_for(&slot, |frame| time_between(frame, 1.05, 1.45));
         assert_color(&blue.frame, BLUE);
     }
@@ -176,11 +196,10 @@ fn the_video_loops() {
 
 #[test]
 fn a_paused_video_seeks_and_resumes_from_the_new_position() {
-    let Some((mut player, slot)) = open(files(&[("v", VP9)]), &["v"], false) else { return };
-    wait_for(&slot, |_| true);
-    player.pause();
-    player.seek(Duration::from_millis(1200));
-    let there = wait_for(&slot, |frame| time_between(frame, 1.15, 1.25));
+    let Some((mut player, slot)) = paused_at(VP9, 1200, false) else { return };
+    let there = wait_for(&slot, |_| true);
+    assert_eq!(there.generation, 1);
+    assert!(time_between(&there.frame, 1.15, 1.25));
     assert_color(&there.frame, BLUE);
 
     player.seek(Duration::from_millis(600));
@@ -197,14 +216,14 @@ fn the_first_url_that_plays_plays() {
         ("v", VP9),
     ]);
     let Some((_player, slot)) = open(source, &["missing", "not-video", "v"], false) else { return };
-    let first = wait_for(&slot, |_| true);
+    let first = wait_for(&slot, |frame| time_between(frame, 0.0, 0.4));
     assert_color(&first.frame, RED);
 }
 
 #[test]
 fn a_video_without_a_url_that_plays_fails_through_the_sink() {
     let source = files(&[("not-video", b"this isn't a video".repeat(100).as_slice())]);
-    let Some((_player, slot)) = open(source, &["missing", "not-video"], false) else { return };
+    let Some((_player, slot)) = open(source, &["missing?token=private", "not-video"], false) else { return };
     let changed = changes(&slot);
     let failure = loop {
         if let Some(failure) = slot.failure() {
@@ -212,21 +231,13 @@ fn a_video_without_a_url_that_plays_fails_through_the_sink() {
         }
         changed.recv().unwrap();
     };
-    assert!(failure.contains("missing: ") && failure.contains("not-video: "), "{failure}");
+    assert!(failure.contains("video URL 1: ") && failure.contains("video URL 2: "), "{failure}");
+    assert!(!failure.contains("private"));
     assert!(slot.newest().is_none());
 }
 
 #[test]
 fn dropping_a_player_cancels_an_outstanding_read() {
-    struct Pending(mpsc::Sender<Responder>);
-    impl FileSource for Pending {
-        fn load(&self, _resource: &Resource, responder: Responder) {
-            self.0.send(responder).unwrap();
-        }
-        fn can_request(&self, _resource: &Resource) -> bool {
-            true
-        }
-    }
     let (tx, rx) = mpsc::channel();
     let Some((player, slot)) = open(Arc::new(Pending(tx)), &["v"], false) else { return };
     let pending = rx.recv().unwrap();
@@ -247,7 +258,7 @@ fn a_va_decoder_sends_dmabufs_until_a_renderer_refuses_them() {
         eprintln!("skipped: GStreamer has no VA-API VP9 decoder");
         return;
     }
-    let Some((_player, slot)) = open(files(&[("v", VP9)]), &["v"], true) else { return };
+    let Some((_player, slot)) = paused_at(VP9, 1200, true) else { return };
     let first = wait_for(&slot, |_| true);
     let VideoPixels::Gpu(native) = &first.frame.pixels else { panic!("expected a GPU frame") };
     let Some(GpuFrame::DmaBuf { fourcc, modifier, planes, .. }) = native.downcast_ref::<GpuFrame>() else {
@@ -263,13 +274,7 @@ fn a_va_decoder_sends_dmabufs_until_a_renderer_refuses_them() {
     slot.refuse_gpu_frames();
     let in_memory = wait_for(&slot, |frame| !matches!(frame.pixels, VideoPixels::Gpu(_)));
     assert_eq!((64, 48), (in_memory.frame.size.width, in_memory.frame.size.height));
-    let time = in_memory.frame.time.expect("a time");
-    let expected = if time < 0.5 {
-        RED
-    } else if time < 1.0 {
-        GREEN
-    } else {
-        BLUE
-    };
-    assert_color(&in_memory.frame, expected);
+    assert_eq!(in_memory.generation, first.generation + 1);
+    assert!(time_between(&in_memory.frame, 1.15, 1.25));
+    assert_color(&in_memory.frame, BLUE);
 }

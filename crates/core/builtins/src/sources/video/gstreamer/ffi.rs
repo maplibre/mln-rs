@@ -251,7 +251,7 @@ pub(super) struct Api {
         unsafe extern "C" fn(*mut c_void, *mut AppSinkCallbacks, *mut c_void, Option<DestroyNotify>),
     pub(super) app_sink_set_caps: unsafe extern "C" fn(*mut c_void, *const c_void),
     pub(super) app_sink_pull_sample: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pub(super) app_sink_pull_preroll: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub(super) app_sink_try_pull_preroll: unsafe extern "C" fn(*mut c_void, u64) -> *mut c_void,
 
     pub(super) buffer_get_video_meta: unsafe extern "C" fn(*mut c_void) -> *mut VideoMeta,
     pub(super) video_meta_api_get_type: unsafe extern "C" fn() -> GType,
@@ -384,7 +384,7 @@ impl Api {
             app_sink_set_callbacks: symbol!(app, "gst_app_sink_set_callbacks"),
             app_sink_set_caps: symbol!(app, "gst_app_sink_set_caps"),
             app_sink_pull_sample: symbol!(app, "gst_app_sink_pull_sample"),
-            app_sink_pull_preroll: symbol!(app, "gst_app_sink_pull_preroll"),
+            app_sink_try_pull_preroll: symbol!(app, "gst_app_sink_try_pull_preroll"),
 
             buffer_get_video_meta: symbol!(video, "gst_buffer_get_video_meta"),
             video_meta_api_get_type: symbol!(video, "gst_video_meta_api_get_type"),
