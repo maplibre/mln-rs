@@ -24,11 +24,7 @@ use mln_gfx::gpu::{
     Wait, WindowRing,
 };
 use mln_gfx::prepared::Prepared;
-use mln_gfx::shaders::bindings::TextureSlot;
-use mln_gfx::shaders::layout::{
-    self, DescriptorSetType, IMAGE_TEXTURE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, image_sampler_binding,
-    image_texture_binding,
-};
+use mln_gfx::shaders::layout::{self, DescriptorSetType, IMAGE_TEXTURE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -226,6 +222,11 @@ pub(crate) struct Shader {
     fragment: vk::ShaderModule,
     /// The bindings its stages use, by descriptor set.
     bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT],
+    /// Bitmask of descriptor bindings statically declared in SPIR-V but not
+    /// used by this specialization (e.g. specialization-constant-disabled
+    /// property buffers), which still need a placeholder descriptor for
+    /// Vulkan static-use validation.
+    unused_descriptors: [u32; DescriptorSetType::COUNT],
     /// What its stages read from its bindings.
     reads: Vec<ShaderBinding>,
     /// Bit i selects the uniform for property i in the offline stages.
@@ -257,14 +258,58 @@ enum Resource {
     Buffer(BufferRange),
     Texture(TextureId),
     Sampler(SamplerId),
+    /// Placeholder buffer for a SPIR-V-declared buffer binding that this
+    /// specialization does not dynamically read.
+    PlaceholderBuffer,
 }
 
-/// What a descriptor set is made from. The bindings its shader doesn't use
-/// bind placeholders.
+/// What a descriptor set is made from. Only the bindings the shader reads are
+/// written into the set.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SetKey {
     set: DescriptorSetType,
     resources: Vec<(u32, Resource)>,
+}
+
+/// Stack capacity for [`vk::WriteDescriptorSet`] entries written in one
+/// `vkUpdateDescriptorSets` call; standard sets have at most 8 bindings.
+const STACK_DESCRIPTOR_WRITES: usize = 16;
+
+const _: () = assert!(
+    DescriptorSetType::Global.set_index() == 0
+        && DescriptorSetType::Layer.set_index() == 1
+        && DescriptorSetType::DrawableUniform.set_index() == 2
+        && DescriptorSetType::DrawableImage.set_index() == 3
+        && DescriptorSetType::COUNT == 4
+);
+
+/// Reusable scratch buffers for [`VulkanGpu::descriptor_set`], avoiding
+/// per-window heap allocations when populating active descriptor writes.
+#[derive(Default)]
+struct DescriptorScratch {
+    buffer_infos: Vec<vk::DescriptorBufferInfo>,
+    window_infos: Vec<vk::DescriptorBufferInfo>,
+    strides: Vec<u64>,
+    image_infos: Vec<vk::DescriptorImageInfo>,
+    descriptors: Vec<(u32, vk::DescriptorType)>,
+}
+
+/// A texture currently in `TRANSFER_DST_OPTIMAL` in [`VulkanGpu::uploads`],
+/// awaiting its batched transition back to its resting layout before submit.
+struct PendingTextureUpload {
+    texture: TextureId,
+    image: vk::Image,
+    layout: vk::ImageLayout,
+    aspect: vk::ImageAspectFlags,
+    /// Sub-rectangles written since the last `TRANSFER -> TRANSFER` barrier.
+    regions: Vec<TextureRegion>,
+}
+
+fn regions_overlap(a: TextureRegion, b: TextureRegion) -> bool {
+    a.x < b.x.saturating_add(b.size.width)
+        && b.x < a.x.saturating_add(a.size.width)
+        && a.y < b.y.saturating_add(b.size.height)
+        && b.y < a.y.saturating_add(a.size.height)
 }
 
 /// A descriptor set that bindings of the same resources share, which goes
@@ -423,11 +468,9 @@ pub struct VulkanGpu {
     /// The widths that lines may be drawn at, where the device draws wide
     /// lines.
     line_widths: Option<(f32, f32)>,
-    /// Bound where a descriptor set has a binding its shader doesn't use,
-    /// and destroyed in `drop`.
+    /// Zero-stride vertex buffer bound where a pipeline declares unused
+    /// SPIR-V vertex inputs, destroyed in `drop`.
     placeholder_buffer: ManuallyDrop<BufferAllocation>,
-    placeholder_image: ManuallyDrop<ImageAllocation>,
-    placeholder_sampler: vk::Sampler,
 
     /// The serial of the next submit.
     next_serial: u64,
@@ -461,6 +504,8 @@ pub struct VulkanGpu {
     /// The descriptor sets of the live bindings, by what they bind, which
     /// bindings of equal resources share.
     descriptor_sets: HashMap<SetKey, DescriptorSet>,
+    /// Reusable scratch storage for writing active descriptor bindings.
+    descriptor_scratch: DescriptorScratch,
     render_passes: HashMap<RenderPassKey, vk::RenderPass>,
     framebuffers: HashMap<FramebufferKey, vk::Framebuffer>,
 
@@ -471,6 +516,9 @@ pub struct VulkanGpu {
     /// A number that changes at each barrier between writes in `uploads`,
     /// so that a write to a buffer written since the last one barriers.
     uploads_epoch: u64,
+    /// Textures currently in `TRANSFER_DST_OPTIMAL` in `uploads`, transitioned
+    /// back to their resting layouts in one batched barrier before submit.
+    uploading_textures: Vec<PendingTextureUpload>,
     /// The commands of the passes since the last flush.
     frame: Option<vk::CommandBuffer>,
     /// The textures that passes since the last flush drew into, which go
@@ -522,30 +570,6 @@ impl VulkanGpu {
             "Gpu_PlaceholderBuffer",
         )
         .ok_or_else(|| GpuError::Invalid("Vulkan couldn't make the placeholder buffer".to_owned()))?;
-        let placeholder_image = ImageAllocation::create(
-            raw,
-            &mut allocator,
-            &vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::R8G8B8A8_UNORM)
-                .extent(vk::Extent3D { width: 1, height: 1, depth: 1 })
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(vk::ImageUsageFlags::SAMPLED),
-            MemoryLocation::GpuOnly,
-            "Gpu_PlaceholderImage",
-        );
-        let Some(mut placeholder_image) = placeholder_image else {
-            placeholder_buffer.destroy(raw, &mut allocator);
-            return Err(GpuError::Invalid("Vulkan couldn't make the placeholder image".to_owned()));
-        };
-        if !placeholder_image.create_view(raw, vk::Format::R8G8B8A8_UNORM, vk::ImageAspectFlags::COLOR, 1) {
-            placeholder_image.destroy(raw, &mut allocator);
-            placeholder_buffer.destroy(raw, &mut allocator);
-            return Err(GpuError::Invalid("Vulkan couldn't make the placeholder image's view".to_owned()));
-        }
 
         // SAFETY: plain queries of the GPU.
         let d24s8 = unsafe {
@@ -619,8 +643,6 @@ impl VulkanGpu {
             depth16_linear_filtering,
             line_widths,
             placeholder_buffer: ManuallyDrop::new(placeholder_buffer),
-            placeholder_image: ManuallyDrop::new(placeholder_image),
-            placeholder_sampler: vk::Sampler::null(),
             next_serial: 1,
             garbage: Vec::new(),
             staging: StagingPages::default(),
@@ -638,11 +660,13 @@ impl VulkanGpu {
             geometries: SlotMap::with_key(),
             dependents: validation::Dependents::default(),
             descriptor_sets: HashMap::default(),
+            descriptor_scratch: DescriptorScratch::default(),
             render_passes: HashMap::default(),
             framebuffers: HashMap::default(),
             windows: WindowRing::new(window_count),
             uploads: None,
             uploads_epoch: 0,
+            uploading_textures: Vec::new(),
             frame: None,
             drawn: Vec::new(),
             #[cfg(unix)]
@@ -677,19 +701,6 @@ impl VulkanGpu {
             build_pipeline_layout(device, &gpu.set_layouts, UBO_INDEX_PUSH_CONSTANT_SIZE, "Gpu_PipelineLayout")
                 .map_err(GpuError::Invalid)?;
         gpu.pipeline_cache = shared.pipeline_cache().map_err(vk_error("the pipeline cache"))?;
-        // SAFETY: the create info is valid for the device.
-        gpu.placeholder_sampler = unsafe { gpu.vk().create_sampler(&vk::SamplerCreateInfo::default(), None) }
-            .map_err(vk_error("the placeholder sampler"))?;
-        let uploads = gpu.uploads()?;
-        transition_image(
-            gpu.vk(),
-            uploads,
-            gpu.placeholder_image.image(),
-            levels(vk::ImageAspectFlags::COLOR, 0, 1),
-            (vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-            (vk::AccessFlags::empty(), vk::AccessFlags::SHADER_READ),
-            (vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS),
-        );
         Ok(gpu)
     }
 
@@ -1264,110 +1275,134 @@ impl VulkanGpu {
             return Ok(());
         }
         let kind = key.set;
-        let resource = |binding: u32| key.resources.iter().find(|(b, _)| *b == binding).map(|&(_, resource)| resource);
+        let scratch = &mut self.descriptor_scratch;
+        scratch.buffer_infos.clear();
+        scratch.strides.clear();
+        scratch.image_infos.clear();
+        scratch.descriptors.clear();
 
-        let mut buffer_infos = Vec::new();
-        // The bytes between the windows of each buffer, 0 for one without.
-        let mut strides = Vec::new();
-        let mut image_infos = Vec::new();
-        // The descriptors in binding order: (binding, type, index into the
-        // infos).
-        let mut descriptors = Vec::new();
         if kind == DescriptorSetType::DrawableImage {
-            for index in TextureSlot::all() {
-                for (binding, descriptor_type) in [
-                    (image_texture_binding(index), vk::DescriptorType::SAMPLED_IMAGE),
-                    (image_sampler_binding(index), vk::DescriptorType::SAMPLER),
-                ] {
-                    let info = match resource(binding) {
-                        Some(Resource::Texture(id)) => {
-                            let texture = self.textures.get(id).ok_or(GpuError::UnknownId("texture"))?;
+            for &(binding, resource) in &key.resources {
+                let (descriptor_type, info) = match resource {
+                    Resource::Texture(id) => {
+                        let texture = self.textures.get(id).ok_or(GpuError::UnknownId("texture"))?;
+                        (
+                            vk::DescriptorType::SAMPLED_IMAGE,
                             vk::DescriptorImageInfo::default()
                                 .image_view(texture.image.image_view())
-                                .image_layout(texture.layout)
-                        }
-                        Some(Resource::Sampler(id)) => {
-                            let (sampler, _) = *self.samplers.get(id).ok_or(GpuError::UnknownId("sampler"))?;
-                            vk::DescriptorImageInfo::default().sampler(sampler)
-                        }
-                        _ if descriptor_type == vk::DescriptorType::SAMPLER => {
-                            vk::DescriptorImageInfo::default().sampler(self.placeholder_sampler)
-                        }
-                        _ => vk::DescriptorImageInfo::default()
-                            .image_view(self.placeholder_image.image_view())
-                            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-                    };
-                    descriptors.push((binding, descriptor_type, image_infos.len()));
-                    image_infos.push(info);
-                }
+                                .image_layout(texture.layout),
+                        )
+                    }
+                    Resource::Sampler(id) => {
+                        let (sampler, _) = *self.samplers.get(id).ok_or(GpuError::UnknownId("sampler"))?;
+                        (vk::DescriptorType::SAMPLER, vk::DescriptorImageInfo::default().sampler(sampler))
+                    }
+                    Resource::Buffer(_) | Resource::PlaceholderBuffer => {
+                        return Err(GpuError::Invalid("a buffer bound in the image descriptor set".to_owned()));
+                    }
+                };
+                scratch.descriptors.push((binding, descriptor_type));
+                scratch.image_infos.push(info);
             }
         } else {
             let shape = buffer_shape(kind, self.caps.binds_vertex_buffers);
-            for binding in 0..shape.len() as u32 {
-                let storage = shape.is_storage(binding as usize);
-                let info = if let Some(Resource::Buffer(BufferRange { buffer: id, offset, size })) = resource(binding) {
-                    let buffer = self.buffers.get(id).ok_or(GpuError::UnknownId("buffer"))?;
-                    let expected = match binding as usize {
-                        binding if binding < shape.storage => BufferUsage::Storage,
-                        binding if binding < shape.storage + shape.uniform => BufferUsage::Uniform,
-                        _ => BufferUsage::Vertex,
-                    };
-                    if buffer.usage != expected {
+            for &(binding, resource) in &key.resources {
+                let descriptor_type = if shape.is_storage(binding as usize) {
+                    vk::DescriptorType::STORAGE_BUFFER
+                } else {
+                    vk::DescriptorType::UNIFORM_BUFFER
+                };
+                match resource {
+                    Resource::Buffer(BufferRange { buffer: id, offset, size }) => {
+                        let buffer = self.buffers.get(id).ok_or(GpuError::UnknownId("buffer"))?;
+                        let expected = match binding as usize {
+                            binding if binding < shape.storage => BufferUsage::Storage,
+                            binding if binding < shape.storage + shape.uniform => BufferUsage::Uniform,
+                            _ => BufferUsage::Vertex,
+                        };
+                        if buffer.usage != expected {
+                            return Err(GpuError::Invalid(format!(
+                                "a {:?} buffer bound where the shader reads a {expected:?} buffer",
+                                buffer.usage
+                            )));
+                        }
+                        scratch.strides.push(buffer.windows.as_ref().map_or(0, BufferWindows::stride));
+                        scratch.buffer_infos.push(
+                            vk::DescriptorBufferInfo::default()
+                                .buffer(buffer.raw())
+                                .offset(buffer.offset + offset)
+                                .range(size),
+                        );
+                    }
+                    Resource::PlaceholderBuffer => {
+                        scratch.strides.push(0);
+                        scratch.buffer_infos.push(
+                            vk::DescriptorBufferInfo::default()
+                                .buffer(self.placeholder_buffer.buffer())
+                                .offset(0)
+                                .range(vk::WHOLE_SIZE),
+                        );
+                    }
+                    Resource::Texture(_) | Resource::Sampler(_) => {
                         return Err(GpuError::Invalid(format!(
-                            "a {:?} buffer bound where the shader reads a {expected:?} buffer",
-                            buffer.usage
+                            "a non-buffer resource bound in the {kind:?} descriptor set"
                         )));
                     }
-                    strides.push(buffer.windows.as_ref().map_or(0, BufferWindows::stride));
-                    vk::DescriptorBufferInfo::default().buffer(buffer.raw()).offset(buffer.offset + offset).range(size)
-                } else {
-                    strides.push(0);
-                    vk::DescriptorBufferInfo::default()
-                        .buffer(self.placeholder_buffer.buffer())
-                        .offset(0)
-                        .range(vk::WHOLE_SIZE)
-                };
-                let descriptor_type =
-                    if storage { vk::DescriptorType::STORAGE_BUFFER } else { vk::DescriptorType::UNIFORM_BUFFER };
-                descriptors.push((binding, descriptor_type, buffer_infos.len()));
-                buffer_infos.push(info);
+                }
+                scratch.descriptors.push((binding, descriptor_type));
             }
         }
 
         let device = self.device.shared.device();
-        let windows = if strides.iter().any(|&stride| stride > 0) { self.windows.count() } else { 1 };
+        let windows = if scratch.strides.iter().any(|&stride| stride > 0) { self.windows.count() } else { 1 };
         let mut sets = Vec::with_capacity(windows);
+        let pool_slot = &mut self.descriptor_pools[kind as usize];
+        let set_layout = self.set_layouts[kind as usize];
+        let count = scratch.descriptors.len();
         for window in 0..windows {
-            let Some((set, pool)) =
-                self.descriptor_pools[kind as usize].allocate(device, self.set_layouts[kind as usize])
-            else {
+            let Some((set, pool)) = pool_slot.allocate(device, set_layout) else {
                 for &(set, pool) in &sets {
-                    self.descriptor_pools[kind as usize].give_back(pool, set);
+                    pool_slot.give_back(pool, set);
                 }
                 return Err(GpuError::Invalid("Vulkan couldn't allocate a descriptor set".to_owned()));
             };
-            let window_infos: Vec<vk::DescriptorBufferInfo> = buffer_infos
-                .iter()
-                .zip(&strides)
-                .map(|(&info, &stride)| info.offset(info.offset + window as u64 * stride))
-                .collect();
-            let writes: Vec<vk::WriteDescriptorSet<'_>> = descriptors
-                .iter()
-                .map(|&(binding, descriptor_type, index)| {
+            if count > 0 {
+                if kind != DescriptorSetType::DrawableImage {
+                    scratch.window_infos.clear();
+                    scratch.window_infos.extend(
+                        scratch
+                            .buffer_infos
+                            .iter()
+                            .zip(&scratch.strides)
+                            .map(|(&info, &stride)| info.offset(info.offset + window as u64 * stride)),
+                    );
+                }
+                let make_write = |index: usize| {
+                    let (binding, descriptor_type) = scratch.descriptors[index];
                     let write = vk::WriteDescriptorSet::default()
                         .dst_set(set)
                         .dst_binding(binding)
                         .descriptor_type(descriptor_type);
                     if kind == DescriptorSetType::DrawableImage {
-                        write.image_info(std::slice::from_ref(&image_infos[index]))
+                        write.image_info(std::slice::from_ref(&scratch.image_infos[index]))
                     } else {
-                        write.buffer_info(std::slice::from_ref(&window_infos[index]))
+                        write.buffer_info(std::slice::from_ref(&scratch.window_infos[index]))
                     }
-                })
-                .collect();
-            // SAFETY: the set is new, and the writes name live resources of
-            // the descriptor types of its layout.
-            unsafe { device.update_descriptor_sets(&writes, &[]) };
+                };
+                if count <= STACK_DESCRIPTOR_WRITES {
+                    let mut writes = [vk::WriteDescriptorSet::default(); STACK_DESCRIPTOR_WRITES];
+                    for (index, slot) in writes[..count].iter_mut().enumerate() {
+                        *slot = make_write(index);
+                    }
+                    // SAFETY: the set is new, and the writes name live resources
+                    // of the descriptor types of its layout.
+                    unsafe { device.update_descriptor_sets(&writes[..count], &[]) };
+                } else {
+                    let writes: Vec<_> = (0..count).map(make_write).collect();
+                    // SAFETY: same as above.
+                    unsafe { device.update_descriptor_sets(&writes, &[]) };
+                }
+            }
             sets.push((set, pool));
         }
         self.descriptor_sets.insert(key.clone(), DescriptorSet { sets, users: 1 });
@@ -1497,6 +1532,24 @@ impl VulkanGpu {
         self.next_serial - 1
     }
 
+    /// Transitions `texture` back from `TRANSFER_DST_OPTIMAL` to its resting
+    /// layout if it has pending batched writes in `uploads`.
+    fn flush_texture_upload(&mut self, uploads: vk::CommandBuffer, texture: TextureId) {
+        let Some(pos) = self.uploading_textures.iter().position(|pending| pending.texture == texture) else {
+            return;
+        };
+        let pending = self.uploading_textures.swap_remove(pos);
+        transition_image(
+            self.device.shared.device(),
+            uploads,
+            pending.image,
+            levels(pending.aspect, 0, 1),
+            (vk::ImageLayout::TRANSFER_DST_OPTIMAL, pending.layout),
+            (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::empty()),
+            (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
+        );
+    }
+
     /// Submits a batch of the writes since the last flush, the passes
     /// since then, which release what they drew into to its queue family,
     /// then `recorded`, with the waits and signals of the next submit.
@@ -1514,12 +1567,38 @@ impl VulkanGpu {
         if let Some(uploads) = self.uploads.take() {
             #[cfg(unix)]
             self.record_video_barriers(uploads, self.video.acquires(), true);
-            memory_barrier(
-                self.device.shared.device(),
-                uploads,
-                (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::ALL_COMMANDS),
-                (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE),
-            );
+            let memory = [vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+            let image_barriers: Vec<_> = self
+                .uploading_textures
+                .drain(..)
+                .map(|pending| {
+                    vk::ImageMemoryBarrier::default()
+                        .image(pending.image)
+                        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                        .new_layout(pending.layout)
+                        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                        .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)
+                        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                        .subresource_range(levels(pending.aspect, 0, 1))
+                })
+                .collect();
+            // SAFETY: `uploads` is recording outside a render pass, and every
+            // pending texture is alive (or deferred in `self.garbage` until
+            // this submit finishes) in `TRANSFER_DST_OPTIMAL`.
+            unsafe {
+                self.device.shared.device().cmd_pipeline_barrier(
+                    uploads,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::ALL_COMMANDS,
+                    vk::DependencyFlags::empty(),
+                    &memory,
+                    &[],
+                    &image_barriers,
+                );
+            }
             command_buffers.push(uploads);
         }
         if let Some(frame) = self.frame.take() {
@@ -1696,10 +1775,12 @@ impl VulkanGpu {
         for kind in DescriptorSetType::ALL {
             let shader = self.shaders.require(desc.shader)?;
             let bindings = &shader.bindings[kind as usize];
-            if bindings.is_empty() {
+            let unused =
+                if kind == DescriptorSetType::DrawableImage { 0 } else { shader.unused_descriptors[kind as usize] };
+            if bindings.is_empty() && unused == 0 {
                 continue;
             }
-            let mut resources = Vec::with_capacity(bindings.len());
+            let mut resources = Vec::with_capacity(bindings.len() + unused.count_ones() as usize);
             for &(binding, read) in bindings {
                 let resource = match read {
                     layout::Resource::Buffer(id) => desc.buffer(id).map(Resource::Buffer),
@@ -1714,6 +1795,15 @@ impl VulkanGpu {
                     GpuError::Invalid(format!("{} reads {read:?}, which no entry binds", shader.program.name))
                 })?;
                 resources.push((binding, resource));
+            }
+            if unused != 0 {
+                let mut bits = unused;
+                while bits != 0 {
+                    let binding = bits.trailing_zeros();
+                    bits &= bits - 1;
+                    resources.push((binding, Resource::PlaceholderBuffer));
+                }
+                resources.sort_unstable_by_key(|&(binding, _)| binding);
             }
             let key = SetKey { set: kind, resources };
             self.descriptor_set(&key)?;
@@ -2135,6 +2225,7 @@ impl Gpu for VulkanGpu {
         // Acquire the upload command buffer BEFORE importing any temporary
         // AHardwareBuffer image or sync-fd semaphore so a failure here leaks nothing.
         let uploads = self.uploads()?;
+        self.flush_texture_upload(uploads, texture);
 
         #[cfg(target_os = "android")]
         let ahb_import: Option<(vk::Image, vk::DeviceMemory)>;
@@ -2384,16 +2475,35 @@ impl Gpu for VulkanGpu {
         let (staging, from) = self.stage(data)?;
 
         let device = self.device.shared.device();
-        let range = levels(aspect, 0, 1);
-        transition_image(
-            device,
-            uploads,
-            image,
-            range,
-            (layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL),
-            (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::TRANSFER_WRITE),
-            (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
-        );
+        if let Some(pending) = self.uploading_textures.iter_mut().find(|pending| pending.texture == texture) {
+            if pending.regions.iter().any(|&prev| regions_overlap(prev, region)) {
+                memory_barrier(
+                    device,
+                    uploads,
+                    (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
+                    (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::TRANSFER_WRITE),
+                );
+                pending.regions.clear();
+            }
+            pending.regions.push(region);
+        } else {
+            transition_image(
+                device,
+                uploads,
+                image,
+                levels(aspect, 0, 1),
+                (layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL),
+                (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::TRANSFER_WRITE),
+                (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
+            );
+            self.uploading_textures.push(PendingTextureUpload {
+                texture,
+                image,
+                layout,
+                aspect,
+                regions: vec![region],
+            });
+        }
         let copy = vk::BufferImageCopy::default()
             .buffer_offset(from)
             .image_subresource(vk::ImageSubresourceLayers {
@@ -2404,20 +2514,11 @@ impl Gpu for VulkanGpu {
             })
             .image_offset(vk::Offset3D { x: region.x as i32, y: region.y as i32, z: 0 })
             .image_extent(vk::Extent3D { width: size.width, height: size.height, depth: 1 });
-        // SAFETY: the image is in the transfer destination layout, and the
-        // staging buffer holds the region's texels.
+        // SAFETY: the image is in `TRANSFER_DST_OPTIMAL`, and the staging
+        // buffer holds the region's texels.
         unsafe {
             device.cmd_copy_buffer_to_image(uploads, staging, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy]);
         }
-        transition_image(
-            device,
-            uploads,
-            image,
-            range,
-            (vk::ImageLayout::TRANSFER_DST_OPTIMAL, layout),
-            (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::empty()),
-            (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
-        );
         Ok(())
     }
 
@@ -2814,20 +2915,31 @@ impl Gpu for VulkanGpu {
             unsafe { device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline) };
         }
         let handles = &bindings.handles[self.windows.current_window()];
-        for kind in DescriptorSetType::ALL {
-            let set = handles[kind as usize];
-            if set != vk::DescriptorSet::null() && open.sets[kind as usize] != set {
-                unsafe {
-                    device.cmd_bind_descriptor_sets(
-                        command_buffer,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        self.pipeline_layout,
-                        kind.set_index(),
-                        &[set],
-                        &[],
-                    );
+        let mut i = 0;
+        while i < DescriptorSetType::COUNT {
+            let set = handles[i];
+            if set == vk::DescriptorSet::null() || open.sets[i] == set {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < DescriptorSetType::COUNT {
+                let next = handles[i];
+                if next == vk::DescriptorSet::null() || open.sets[i] == next {
+                    break;
                 }
-                open.sets[kind as usize] = set;
+                open.sets[i] = next;
+                i += 1;
+            }
+            unsafe {
+                device.cmd_bind_descriptor_sets(
+                    command_buffer,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pipeline_layout,
+                    start as u32,
+                    &handles[start..i],
+                    &[],
+                );
             }
         }
         if open.state.set_global_index(draw.global_index) {
@@ -3141,7 +3253,6 @@ impl Drop for VulkanGpu {
         // SAFETY: taken here only, and never used after.
         unsafe {
             ManuallyDrop::take(&mut self.placeholder_buffer).destroy(device, allocator);
-            ManuallyDrop::take(&mut self.placeholder_image).destroy(device, allocator);
         }
         for (_, garbage) in std::mem::take(&mut self.garbage) {
             self.destroy_now(garbage);
@@ -3173,7 +3284,6 @@ impl Drop for VulkanGpu {
             for (_, (sampler, _)) in self.samplers.drain() {
                 device.destroy_sampler(sampler, None);
             }
-            device.destroy_sampler(self.placeholder_sampler, None);
             for pool in &mut self.descriptor_pools {
                 for info in pool.pools.drain(..) {
                     device.destroy_descriptor_pool(info.pool, None);

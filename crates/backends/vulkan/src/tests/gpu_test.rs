@@ -652,3 +652,59 @@ fn suballocated_geometry_and_uniform_offsets_render_accurately() {
     assert_eq!(at(&pixels2, 1, 1), [255, 0, 0, 255], "left half still red");
     assert_eq!(at(&pixels2, 6, 1), [0, 255, 0, 255], "right half updated to green");
 }
+
+#[test]
+fn batched_texture_uploads_handle_disjoint_overlapping_mipmaps_and_destroy() {
+    use mln_gfx::gpu::ResourceId;
+
+    let Some(device) = super::device() else { return };
+    let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
+    let atlas_size = Size::new(4, 4);
+    let atlas = gpu
+        .create_texture(&TextureDesc {
+            label: "atlas",
+            size: atlas_size,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { sampled: true, copy_src: true, ..Default::default() },
+            mipmapped: true,
+        })
+        .unwrap();
+
+    let solid = |rgba: [u8; 4], count: usize| rgba.repeat(count);
+    // 4 disjoint 2x2 quadrants uploaded in one batch (batched layout transitions).
+    gpu.write_texture(atlas, TextureRegion { x: 0, y: 0, size: Size::new(2, 2) }, &solid([255, 0, 0, 255], 4)).unwrap();
+    gpu.write_texture(atlas, TextureRegion { x: 2, y: 0, size: Size::new(2, 2) }, &solid([0, 255, 0, 255], 4)).unwrap();
+    gpu.write_texture(atlas, TextureRegion { x: 0, y: 2, size: Size::new(2, 2) }, &solid([0, 0, 255, 255], 4)).unwrap();
+    gpu.write_texture(atlas, TextureRegion { x: 2, y: 2, size: Size::new(2, 2) }, &solid([255, 255, 0, 255], 4))
+        .unwrap();
+    // Overlapping center 2x2 overwrite in the SAME batch (must insert a TRANSFER->TRANSFER barrier).
+    gpu.write_texture(atlas, TextureRegion { x: 1, y: 1, size: Size::new(2, 2) }, &solid([12, 34, 56, 255], 4))
+        .unwrap();
+    // Generate mipmaps in the same batch before flush/readback.
+    gpu.generate_mipmaps(atlas).unwrap();
+
+    // Also upload to a second texture and destroy it BEFORE flush (must remain valid until submit completes).
+    let transient = gpu
+        .create_texture(&TextureDesc {
+            label: "transient",
+            size: Size::new(2, 2),
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { sampled: true, ..Default::default() },
+            mipmapped: false,
+        })
+        .unwrap();
+    gpu.write_texture(transient, TextureRegion::whole(Size::new(2, 2)), &solid([9, 9, 9, 255], 4)).unwrap();
+    gpu.destroy(ResourceId::Texture(transient)).unwrap();
+
+    let pixels = read_texels(&mut gpu, atlas, TextureRegion::whole(atlas_size)).unwrap();
+    let at = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * atlas_size.width + x) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    assert_eq!(at(0, 0), [255, 0, 0, 255], "top-left quadrant");
+    assert_eq!(at(3, 0), [0, 255, 0, 255], "top-right quadrant");
+    assert_eq!(at(0, 3), [0, 0, 255, 255], "bottom-left quadrant");
+    assert_eq!(at(3, 3), [255, 255, 0, 255], "bottom-right quadrant");
+    assert_eq!(at(1, 1), [12, 34, 56, 255], "overlapped center top-left");
+    assert_eq!(at(2, 2), [12, 34, 56, 255], "overlapped center bottom-right");
+}

@@ -82,9 +82,13 @@ impl VulkanGpu {
         for set in &mut bindings {
             set.sort_unstable_by_key(|&(binding, _)| binding);
         }
+        let unused_descriptors = std::array::from_fn(|i| {
+            let active = bindings[i].iter().fold(0u32, |mask, &(binding, _)| mask | (1u32 << binding));
+            stages.descriptors[i] & !active
+        });
         self.device.set_debug_name(vertex, &format!("{name}.vert"));
         self.device.set_debug_name(fragment, &format!("{name}.frag"));
-        Ok(Shader { program, vertex, fragment, bindings, reads, uniforms, unused })
+        Ok(Shader { program, vertex, fragment, bindings, unused_descriptors, reads, uniforms, unused })
     }
 
     /// The render pass of `key`, made on first use.

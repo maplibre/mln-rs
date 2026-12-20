@@ -4,9 +4,10 @@ use std::io::Read as _;
 use std::sync::Arc;
 
 use mln_gfx::gpu::{OnceCache, ShaderKey};
+use mln_gfx::shaders::layout::DescriptorSetType;
 use mln_gfx::shaders::program::PropertySet;
 use mln_gfx::shaders::spirv::{payload, variant};
-use spirv::{Capability, ExecutionModel, Op};
+use spirv::{Capability, Decoration, ExecutionModel, Op};
 
 static CACHE: OnceCache<ShaderKey, Stages> = OnceCache::new();
 
@@ -14,6 +15,9 @@ static CACHE: OnceCache<ShaderKey, Stages> = OnceCache::new();
 pub(crate) struct Stages {
     pub(crate) vertex: Vec<u32>,
     pub(crate) fragment: Vec<u32>,
+    /// Bitmask of descriptor bindings declared in `vertex` or `fragment`,
+    /// indexed by [`DescriptorSetType`].
+    pub(crate) descriptors: [u32; DescriptorSetType::COUNT],
 }
 
 pub(crate) fn load(key: &ShaderKey) -> Result<Arc<Stages>, String> {
@@ -57,15 +61,19 @@ fn decode(bytes: &[u8], id: [u8; 16]) -> Result<Stages, &'static str> {
         let slice =
             code.get(start as usize..).and_then(|words| words.get(..len as usize)).ok_or("invalid SPIR-V range")?;
         let words: Vec<_> = slice.iter().copied().map(u32::from_le_bytes).collect();
-        check_stage(&words, model)?;
-        Ok::<_, &'static str>(words)
+        let descriptors = check_stage(&words, model)?;
+        Ok::<_, &'static str>((words, descriptors))
     };
-    Ok(Stages { vertex: stage(v, nv, ExecutionModel::Vertex)?, fragment: stage(f, nf, ExecutionModel::Fragment)? })
+    let (vertex, vertex_descriptors) = stage(v, nv, ExecutionModel::Vertex)?;
+    let (fragment, fragment_descriptors) = stage(f, nf, ExecutionModel::Fragment)?;
+    let descriptors = std::array::from_fn(|i| vertex_descriptors[i] | fragment_descriptors[i]);
+    Ok(Stages { vertex, fragment, descriptors })
 }
 
 /// The generator runs spirv-val. Check the module framing and target at
-/// the boundary as well, including packs received through the plugin ABI.
-fn check_stage(words: &[u32], model: ExecutionModel) -> Result<(), &'static str> {
+/// the boundary as well, including packs received through the plugin ABI,
+/// and return the bitmask of descriptor bindings declared per set.
+fn check_stage(words: &[u32], model: ExecutionModel) -> Result<[u32; DescriptorSetType::COUNT], &'static str> {
     let [0x0723_0203, 0x0001_0000, _, bound, 0, body @ ..] = words else {
         return Err("expected SPIR-V 1.0");
     };
@@ -74,6 +82,8 @@ fn check_stage(words: &[u32], model: ExecutionModel) -> Result<(), &'static str>
     }
     let mut body = body;
     let mut main = false;
+    let mut sets = Vec::new();
+    let mut bindings = Vec::new();
     while let Some(&first) = body.first() {
         let n = (first >> 16) as usize;
         let (op, rest) = body.split_at_checked(n).filter(|_| n != 0).ok_or("invalid SPIR-V instruction length")?;
@@ -92,9 +102,30 @@ fn check_stage(words: &[u32], model: ExecutionModel) -> Result<(), &'static str>
             }
             main = true;
         }
+        if opcode == Op::Decorate as u32
+            && let [_, target, decoration, value, ..] = op
+        {
+            if *decoration == Decoration::DescriptorSet as u32 {
+                sets.push((*target, *value));
+            } else if *decoration == Decoration::Binding as u32 {
+                bindings.push((*target, *value));
+            }
+        }
         body = rest;
     }
-    main.then_some(()).ok_or("missing SPIR-V entry point")
+    if !main {
+        return Err("missing SPIR-V entry point");
+    }
+    let mut declared = [0u32; DescriptorSetType::COUNT];
+    for (target, set) in sets {
+        if let Some(&(_, binding)) = bindings.iter().find(|&&(id, _)| id == target)
+            && let Some(mask) = declared.get_mut(set as usize)
+            && binding < u32::BITS
+        {
+            *mask |= 1u32 << binding;
+        }
+    }
+    Ok(declared)
 }
 
 #[cfg(test)]
