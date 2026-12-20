@@ -11,11 +11,12 @@ use super::spatial::{
     BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
     update_bbox,
 };
+use crate::constants::EXTENT;
 use crate::conversion::{Convertible, Error};
-use crate::crs::WorldMapping;
+use crate::crs::{CrsLatLng, WorldMapping};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{GeometryTileFeature, Value as FeatureValue, convert_geometry};
+use crate::feature::{GeometryCollection, GeometryTileFeature, OutOfRange, Value as FeatureValue, classify_rings};
 use crate::geometry::{FeatureType, Point, to_feature_type};
 use crate::log_target;
 use crate::tile_id::CanonicalTileID;
@@ -152,7 +153,7 @@ fn polygon_bbox(polygon: &Polygon<f64>) -> BBox<f64> {
     bbox
 }
 
-fn is_multi_point_valid(points: &MultiPoint<f64>) -> bool {
+fn is_multi_point_valid(points: &[Point<f64>]) -> bool {
     if points.is_empty() {
         tracing::error!(target: log_target::STYLE, "Invalid MultiPoint with empty geometry points");
         return false;
@@ -160,7 +161,7 @@ fn is_multi_point_valid(points: &MultiPoint<f64>) -> bool {
     true
 }
 
-fn is_line_string_valid(line: &LineString<f64>) -> bool {
+fn is_line_string_valid(line: &[Point<f64>]) -> bool {
     if line.len() < 2 {
         tracing::error!(target: log_target::STYLE, "Invalid LineString with fewer than 2 geometry points");
         return false;
@@ -238,9 +239,9 @@ fn segment_to_segment_distance(
 }
 
 fn line_to_line_range_distance(
-    line1: &LineString<f64>,
+    line1: &[Point<f64>],
     range1: &IndexRange,
-    line2: &LineString<f64>,
+    line2: &[Point<f64>],
     range2: &IndexRange,
     ruler: &Ruler,
 ) -> Option<f64> {
@@ -262,9 +263,9 @@ fn line_to_line_range_distance(
 }
 
 fn points_to_points_range_distance(
-    points1: &MultiPoint<f64>,
+    points1: &[Point<f64>],
     range1: &IndexRange,
-    points2: &MultiPoint<f64>,
+    points2: &[Point<f64>],
     range2: &IndexRange,
     ruler: &Ruler,
 ) -> Option<f64> {
@@ -313,7 +314,7 @@ fn ring_edges(ring: &[Point<f64>]) -> impl Iterator<Item = (&Point<f64>, &Point<
 }
 
 fn line_to_polygon_range_distance(
-    line: &LineString<f64>,
+    line: &[Point<f64>],
     range: &IndexRange,
     polygon: &Polygon<f64>,
     ruler: &Ruler,
@@ -415,7 +416,7 @@ fn dist_queue() -> BinaryHeap<DistPair> {
 
 /// Precondition: `points` and `polygon` are valid.
 fn points_to_polygon_distance(
-    points: &MultiPoint<f64>,
+    points: &[Point<f64>],
     polygon: &BoundedPolygon,
     ruler: &Ruler,
     current_mini_dist: f64,
@@ -466,7 +467,7 @@ fn points_to_polygon_distance(
 
 /// Precondition: `line` and `polygon` are valid.
 fn line_to_polygon_distance(
-    line: &LineString<f64>,
+    line: &[Point<f64>],
     polygon: &BoundedPolygon,
     ruler: &Ruler,
     current_mini_dist: f64,
@@ -516,8 +517,8 @@ fn split_pairs(
 
 /// Precondition: both lines are valid.
 fn line_to_line_distance(
-    line1: &LineString<f64>,
-    line2: &LineString<f64>,
+    line1: &[Point<f64>],
+    line2: &[Point<f64>],
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
@@ -556,7 +557,7 @@ fn line_to_line_distance(
 }
 
 /// Precondition: both point sets are valid.
-fn points_to_points_distance(point_set1: &MultiPoint<f64>, point_set2: &MultiPoint<f64>, ruler: &Ruler) -> Option<f64> {
+fn points_to_points_distance(point_set1: &[Point<f64>], point_set2: &[Point<f64>], ruler: &Ruler) -> Option<f64> {
     let mut mini_dist = ruler.distance(point_set1[0], point_set2[0]);
     if mini_dist == 0.0 {
         return Some(mini_dist);
@@ -594,8 +595,8 @@ fn points_to_points_distance(point_set1: &MultiPoint<f64>, point_set2: &MultiPoi
 
 /// Precondition: `points` and `line` are valid.
 fn points_to_line_distance(
-    points: &MultiPoint<f64>,
-    line: &LineString<f64>,
+    points: &[Point<f64>],
+    line: &[Point<f64>],
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
@@ -619,9 +620,9 @@ fn points_to_line_distance(
                 tracing::error!(target: log_target::STYLE, "Index is out of range");
                 return None;
             }
-            let sub_line: LineString<f64> = line[range_b.0..=range_b.1].to_vec();
+            let sub_line = &line[range_b.0..=range_b.1];
             for p in &points[range_a.0..=range_a.1] {
-                mini_dist = mini_dist.min(point_to_line_distance(p, &sub_line, ruler));
+                mini_dist = mini_dist.min(point_to_line_distance(p, sub_line, ruler));
                 if mini_dist == 0.0 {
                     return Some(0.0);
                 }
@@ -639,7 +640,7 @@ fn points_to_line_distance(
     Some(mini_dist)
 }
 
-fn points_to_lines_distance(points: &MultiPoint<f64>, lines: &MultiLineString<f64>, ruler: &Ruler) -> Option<f64> {
+fn points_to_lines_distance(points: &[Point<f64>], lines: &MultiLineString<f64>, ruler: &Ruler) -> Option<f64> {
     let mut dist = INFINITE_DISTANCE;
     for line in lines {
         dist = dist.min(points_to_line_distance(points, line, ruler, dist)?);
@@ -650,7 +651,7 @@ fn points_to_lines_distance(points: &MultiPoint<f64>, lines: &MultiLineString<f6
     Some(dist)
 }
 
-fn line_to_lines_distance(line: &LineString<f64>, lines: &MultiLineString<f64>, ruler: &Ruler) -> Option<f64> {
+fn line_to_lines_distance(line: &[Point<f64>], lines: &MultiLineString<f64>, ruler: &Ruler) -> Option<f64> {
     let mut dist = INFINITE_DISTANCE;
     for l in lines {
         dist = dist.min(line_to_line_distance(line, l, ruler, dist)?);
@@ -661,14 +662,14 @@ fn line_to_lines_distance(line: &LineString<f64>, lines: &MultiLineString<f64>, 
     Some(dist)
 }
 
-fn points_to_geometry_distance(points: &MultiPoint<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
+fn points_to_geometry_distance(points: &[Point<f64>], geo_set: &Geometry<f64>) -> Option<f64> {
     if !is_multi_point_valid(points) {
         return None;
     }
     let first = points.first()?;
     let ruler = Ruler::new(first.y);
     match geo_set {
-        Geometry::Point(p) => points_to_points_distance(&vec![*p], points, &ruler),
+        Geometry::Point(p) => points_to_points_distance(std::slice::from_ref(p), points, &ruler),
         Geometry::MultiPoint(points1) => {
             if !is_multi_point_valid(points1) {
                 return None;
@@ -682,7 +683,7 @@ fn points_to_geometry_distance(points: &MultiPoint<f64>, geo_set: &Geometry<f64>
             points_to_line_distance(points, line, &ruler, INFINITE_DISTANCE)
         }
         Geometry::MultiLineString(lines) => {
-            if !lines.iter().all(is_line_string_valid) {
+            if !lines.iter().all(|l| is_line_string_valid(l)) {
                 return None;
             }
             points_to_lines_distance(points, lines, &ruler)
@@ -711,14 +712,14 @@ fn points_to_geometry_distance(points: &MultiPoint<f64>, geo_set: &Geometry<f64>
     }
 }
 
-fn line_to_geometry_distance(line: &LineString<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
+fn line_to_geometry_distance(line: &[Point<f64>], geo_set: &Geometry<f64>) -> Option<f64> {
     if !is_line_string_valid(line) {
         return None;
     }
     let first = line.first()?;
     let ruler = Ruler::new(first.y);
     match geo_set {
-        Geometry::Point(p) => points_to_line_distance(&vec![*p], line, &ruler, INFINITE_DISTANCE),
+        Geometry::Point(p) => points_to_line_distance(std::slice::from_ref(p), line, &ruler, INFINITE_DISTANCE),
         Geometry::MultiPoint(points) => {
             if !is_multi_point_valid(points) {
                 return None;
@@ -732,7 +733,7 @@ fn line_to_geometry_distance(line: &LineString<f64>, geo_set: &Geometry<f64>) ->
             line_to_line_distance(line, line1, &ruler, INFINITE_DISTANCE)
         }
         Geometry::MultiLineString(lines) => {
-            if !lines.iter().all(is_line_string_valid) {
+            if !lines.iter().all(|l| is_line_string_valid(l)) {
                 return None;
             }
             line_to_lines_distance(line, lines, &ruler)
@@ -833,10 +834,108 @@ fn polygon_to_geometry_distance(
     }
 }
 
+/// Converts a tile feature's geometry directly into a `distance::Geometry<f64>`
+/// in lng/lat without building an intermediate `geo_types::Geometry<f64>`.
+fn feature_geometry(
+    feature_type: FeatureType,
+    geometries: &GeometryCollection,
+    canonical: &CanonicalTileID,
+    world: &WorldMapping,
+) -> Result<Geometry<f64>, OutOfRange> {
+    let size = f64::from(EXTENT) * 2f64.powi(i32::from(canonical.z));
+    let x0 = f64::from(EXTENT) * f64::from(canonical.x);
+    let y0 = f64::from(EXTENT) * f64::from(canonical.y);
+    let to_world = |p: &Point<i16>| [(f64::from(p.x) + x0) / size, (f64::from(p.y) + y0) / size];
+    let to_point = |ll: CrsLatLng| Point::new(ll.longitude, ll.latitude);
+
+    match feature_type {
+        FeatureType::Unknown => {
+            debug_assert!(false, "feature_geometry of a feature of unknown type");
+            Ok(Geometry::Point(Point::new(f64::NAN, f64::NAN)))
+        }
+        FeatureType::Point => {
+            if geometries.is_empty() {
+                return Err(OutOfRange { index: 0, len: 0 });
+            }
+            let total: usize = geometries.iter().map(Vec::len).sum();
+            if total == 0 {
+                return Ok(Geometry::MultiPoint(Vec::new()));
+            }
+            if total == 1 {
+                let Some(p) = geometries.iter().flatten().next() else {
+                    return Ok(Geometry::MultiPoint(Vec::new()));
+                };
+                let mut coord = [CrsLatLng::INVALID];
+                world.lat_lngs_from_world(&[to_world(p)], &mut coord);
+                return Ok(Geometry::Point(to_point(coord[0])));
+            }
+            let mut places = Vec::with_capacity(total);
+            for ring in geometries.iter() {
+                places.extend(ring.iter().map(to_world));
+            }
+            let mut coords = vec![CrsLatLng::INVALID; places.len()];
+            world.lat_lngs_from_world(&places, &mut coords);
+            Ok(Geometry::MultiPoint(coords.into_iter().map(to_point).collect()))
+        }
+        FeatureType::LineString => {
+            let total: usize = geometries.iter().map(Vec::len).sum();
+            let mut places = Vec::with_capacity(total);
+            for line in geometries.iter() {
+                places.extend(line.iter().map(to_world));
+            }
+            let mut coords = vec![CrsLatLng::INVALID; places.len()];
+            world.lat_lngs_from_world(&places, &mut coords);
+            let mut iter = coords.into_iter().map(to_point);
+            if geometries.len() == 1 {
+                Ok(Geometry::LineString(iter.collect()))
+            } else {
+                let lines = geometries.iter().map(|line| iter.by_ref().take(line.len()).collect()).collect();
+                Ok(Geometry::MultiLineString(lines))
+            }
+        }
+        FeatureType::Polygon => {
+            let classified = classify_rings(geometries);
+            let total: usize = classified.iter().flat_map(|pg| pg.iter()).map(Vec::len).sum();
+            let mut places = Vec::with_capacity(total);
+            for pg in &classified {
+                for ring in pg.iter() {
+                    places.extend(ring.iter().map(to_world));
+                }
+            }
+            let mut coords = vec![CrsLatLng::INVALID; places.len()];
+            world.lat_lngs_from_world(&places, &mut coords);
+            let mut iter = coords.into_iter().map(to_point);
+            let mut polygons = Vec::with_capacity(classified.len());
+            for pg in &classified {
+                let mut rings = Vec::with_capacity(pg.len());
+                for ring in pg.iter() {
+                    let mut pts: Vec<Point<f64>> = iter.by_ref().take(ring.len()).collect();
+                    // Close non-empty rings to match `geo_types::Polygon::new`.
+                    if let (Some(&first), Some(&last)) = (pts.first(), pts.last())
+                        && first != last
+                    {
+                        pts.push(first);
+                    }
+                    rings.push(pts);
+                }
+                if rings.len() == 1 && rings[0].is_empty() {
+                    rings.clear();
+                }
+                polygons.push(BoundedPolygon::new(rings));
+            }
+            if polygons.len() == 1 {
+                Ok(Geometry::Polygon(polygons.swap_remove(0)))
+            } else {
+                Ok(Geometry::MultiPolygon(polygons))
+            }
+        }
+    }
+}
+
 /// The distance from the feature, in `canonical` of the world square of
 /// `world`, to the nearest of `geo_sets`; None when the feature's geometry
 /// or one of theirs is invalid. Fails for a feature geometry that can't be
-/// decoded, and with the error of `convert_geometry` for a point feature
+/// decoded, and with the error of `feature_geometry` for a point feature
 /// without rings.
 fn calculate_distance(
     feature: &dyn GeometryTileFeature,
@@ -845,9 +944,8 @@ fn calculate_distance(
     geo_sets: &[Geometry<f64>],
 ) -> Result<Option<f64>, EvaluationError> {
     let geometries = feature.geometries().map_err(|e| EvaluationError::new(e.to_string()))?;
-    let geometry = convert_geometry(feature.feature_type(), &geometries, canonical, world)
+    let geometry = feature_geometry(feature.feature_type(), &geometries, canonical, world)
         .map_err(|e| EvaluationError::new(e.to_string()))?;
-    let geometry = Geometry::from_geo(&geometry);
     let mut dist = INFINITE_DISTANCE;
     for geo_set in geo_sets {
         let Some(temp_dist) = geometry_to_geometry_distance(&geometry, geo_set, dist) else {
@@ -867,7 +965,7 @@ fn geometry_to_geometry_distance(
     current_mini_dist: f64,
 ) -> Option<f64> {
     match geometry {
-        Geometry::Point(point) => points_to_geometry_distance(&vec![*point], geo_set),
+        Geometry::Point(point) => points_to_geometry_distance(std::slice::from_ref(point), geo_set),
         Geometry::MultiPoint(points) => points_to_geometry_distance(points, geo_set),
         Geometry::LineString(line) => line_to_geometry_distance(line, geo_set),
         Geometry::MultiLineString(lines) => {
@@ -1035,9 +1133,7 @@ mod tests {
     use crate::expression::parse::create_expression_from_str;
     use crate::expression::value::Value;
     use crate::expression::{EvaluationResult, Functions};
-    use crate::feature::{
-        GeometryCollection, GeometryCoordinate, Identifier, Value as FeatureValue, convert_geometry_to_tile,
-    };
+    use crate::feature::{GeometryCoordinate, Identifier, Value as FeatureValue, convert_geometry_to_tile};
 
     struct Feature {
         kind: FeatureType,
@@ -1235,10 +1331,55 @@ mod tests {
             assert_eq!(polygon_to_geometry_distance(&polygon, &geometry, INFINITE_DISTANCE), None);
         }
         let geometry = Geometry::Point(point[0]);
-        assert_eq!(points_to_geometry_distance(&vec![], &geometry), None);
+        assert_eq!(points_to_geometry_distance(&[], &geometry), None);
         assert_eq!(line_to_geometry_distance(&point, &geometry), None);
         assert_eq!(polygon_to_geometry_distance(&BoundedPolygon::new(vec![]), &geometry, INFINITE_DISTANCE), None);
         assert_eq!(points_to_geometry_distance(&point, &geometry), Some(0.0));
+    }
+
+    #[test]
+    fn direct_feature_geometry_matches_convert_geometry_for_all_types() {
+        use crate::feature::convert_geometry;
+
+        let identity = WorldMapping::new(std::sync::Arc::new(crate::crs::Crs::identity()));
+        let mercator = WorldMapping::default();
+        let cases = [
+            (FeatureType::Point, vec![vec![(10, 20)]]),
+            (FeatureType::Point, vec![vec![(10, 20), (30, 40)]]),
+            (FeatureType::Point, vec![vec![(10, 20)], vec![(30, 40)]]),
+            (FeatureType::Point, vec![vec![]]),
+            (FeatureType::LineString, vec![vec![(0, 0), (100, 200), (300, 400)]]),
+            (FeatureType::LineString, vec![vec![(0, 0), (100, 100)], vec![(200, 200), (300, 300)]]),
+            // Unclosed polygon exterior + hole.
+            (
+                FeatureType::Polygon,
+                vec![
+                    vec![(0, 0), (0, 400), (400, 400), (400, 0)],
+                    vec![(100, 100), (200, 100), (200, 200), (100, 200)],
+                ],
+            ),
+            // Empty polygon ring.
+            (FeatureType::Polygon, vec![vec![]]),
+            // MultiPolygon.
+            (
+                FeatureType::Polygon,
+                vec![
+                    vec![(0, 0), (0, 100), (100, 100), (100, 0), (0, 0)],
+                    vec![(200, 200), (200, 300), (300, 300), (300, 200), (200, 200)],
+                ],
+            ),
+        ];
+
+        for world in [&mercator, &identity] {
+            for (kind, rings) in &cases {
+                let geom = tile_feature(*kind, rings.clone()).geometry;
+                let direct = feature_geometry(*kind, &geom, &CANONICAL, world).unwrap();
+                let via_geo = Geometry::from_geo(&convert_geometry(*kind, &geom, &CANONICAL, world).unwrap());
+                assert_eq!(direct, via_geo, "{kind:?} in {}", world.name());
+            }
+            let empty = GeometryCollection::new();
+            assert!(feature_geometry(FeatureType::Point, &empty, &CANONICAL, world).is_err());
+        }
     }
 
     #[test]
