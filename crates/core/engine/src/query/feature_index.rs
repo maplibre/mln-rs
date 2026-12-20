@@ -15,7 +15,7 @@ use mln_style::collections::VecMap;
 use mln_style::constants;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::{EvaluationContext, GlobalStateMap};
+use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap};
 use mln_style::feature::{
     FeatureState, GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature,
     convert_geometry_to_tile,
@@ -242,11 +242,14 @@ pub(crate) type QueryResults = HashMap<String, Vec<Found>>;
 pub(crate) struct Found {
     pub(crate) feature: Feature,
     pub(crate) distance: Option<f64>,
+    /// The feature's index in its tile's source layer, used to deduplicate
+    /// hits across wrapped world copies in O(1).
+    pub(crate) feature_index: Option<usize>,
 }
 
 impl From<Feature> for Found {
     fn from(feature: Feature) -> Self {
-        Found { feature, distance: None }
+        Found { feature, distance: None, feature_index: None }
     }
 }
 
@@ -545,6 +548,25 @@ impl FeatureIndex {
         }))
     }
 
+    /// Whether this index contains any indexed geometry for a non-placing layer
+    /// in `layers`. Checked before building the Hilbert R-tree so querying a
+    /// sparse layer over dense tiles never builds or retains an unused tree.
+    #[must_use]
+    pub(crate) fn has_queried_layer(&self, layers: &QueryLayers<'_>) -> bool {
+        if self.boxes.is_empty() || layers.is_empty() {
+            return false;
+        }
+        self.origins.iter().any(|origin| {
+            self.bucket_layer_ids.get(&origin.bucket_leader_id).is_some_and(|layer_ids| {
+                layer_ids.iter().any(|layer_id| {
+                    layers
+                        .get(layer_id.as_str())
+                        .is_some_and(|layer| !layer.base().evaluated_properties.entry().places())
+                })
+            })
+        })
+    }
+
     /// Adds the features of `selection` that `region` touches to `result`,
     /// later features first.
     pub(crate) fn query(
@@ -556,9 +578,9 @@ impl FeatureIndex {
         let Some(tile_data) = &self.tile_data else {
             return Ok(());
         };
-        let Some(tree) = self.tree.get_or_init(|| build_tree(&self.boxes)) else {
+        if !self.has_queried_layer(selection.layers) {
             return Ok(());
-        };
+        }
 
         let globe_scale = map_aligned_padding_scale(region.view, region.projector.tile_id()) as f32;
         let additional_padding =
@@ -586,6 +608,9 @@ impl FeatureIndex {
         {
             return Ok(());
         }
+        let Some(tree) = self.tree.get_or_init(|| build_tree(&self.boxes)) else {
+            return Ok(());
+        };
         let mut features: Vec<&Entry> = tree
             .search(i32::from(min_x), i32::from(min_y), i32::from(max_x), i32::from(max_y))
             .into_iter()
@@ -671,8 +696,12 @@ impl FeatureIndex {
 
         // The source layer, the feature and its state are the same for every
         // layer of the bucket: they are read once, where one of its layers
-        // is queried.
-        if !layer_ids.iter().any(|layer_id| layers.contains_key(layer_id.as_str())) {
+        // is queried in the matching mode (collision index vs tile geometry).
+        if !layer_ids.iter().any(|layer_id| {
+            layers
+                .get(layer_id.as_str())
+                .is_some_and(|layer| layer.base().evaluated_properties.entry().places() == region.is_none())
+        }) {
             return Ok(());
         }
         let Some(source_layer) = tile_layers.layer(source_layer_name)? else {
@@ -687,6 +716,19 @@ impl FeatureIndex {
             return Ok(());
         }
         let feature = source_layer.feature(index)?;
+        // Symbol hits come from the collision index (`region` is `None`), so
+        // reject non-matching filters before decoding geometry or reading state.
+        let mut filter_passed: Option<bool> = None;
+        if region.is_none()
+            && let Some(filter) = &options.filter
+        {
+            let context = EvaluationContext::with_zoom_feature(f64::from(tile_id.overscaled_z), Some(&feature))
+                .with_global_state(global_state);
+            if !filter.evaluate(&context) {
+                return Ok(());
+            }
+            filter_passed = Some(true);
+        }
         let geometry = match cached {
             // Transformed geometry is already stored in the layer's edits.
             Some(cell) if !source_layer.is_feature_edited(index) => {
@@ -700,13 +742,9 @@ impl FeatureIndex {
             }
             _ => feature.geometry()?,
         };
-        let source_layer_id = source_layer.name().to_owned();
-        let mut state = FeatureState::default();
-        if let Some(source_feature_state) = feature_state
-            && let Some(id_str) = feature_id_to_string(&feature.id())
-        {
-            state = source_feature_state.state(Some(&source_layer_id), &id_str);
-        }
+        let source_layer_id = source_layer.name();
+        let empty_state = FeatureState::default();
+        let mut loaded_state: Option<FeatureState> = None;
 
         for layer_id in layer_ids {
             let Some(render_layer) = layers.get(layer_id.as_str()) else {
@@ -719,7 +757,16 @@ impl FeatureIndex {
             // size of the geometry
             let hit = match region {
                 None if needs_cross_tile_index => Hit::InPlace,
-                Some(region) if !needs_cross_tile_index => render_layer.hit(region, &feature, &geometry, &state),
+                Some(region) if !needs_cross_tile_index => {
+                    let hit_state = if render_layer.style_dependencies().intersects(Dependency::FEATURE_STATE)
+                        || render_layer.base().evaluated_properties.entry().dynamic().is_some()
+                    {
+                        load_feature_state(&mut loaded_state, feature_state, &feature, source_layer_id)
+                    } else {
+                        &empty_state
+                    };
+                    render_layer.hit(region, &feature, &geometry, hit_state)
+                }
                 _ => Hit::Miss,
             };
             let distance = match hit {
@@ -730,19 +777,26 @@ impl FeatureIndex {
 
             // Match layer filters and source queries, including overzoomed tiles.
             if let Some(filter) = &options.filter {
-                let context = EvaluationContext::with_zoom_feature(f64::from(tile_id.overscaled_z), Some(&feature))
-                    .with_global_state(global_state);
-                if !filter.evaluate(&context) {
-                    continue;
+                let passed = *filter_passed.get_or_insert_with(|| {
+                    let context = EvaluationContext::with_zoom_feature(f64::from(tile_id.overscaled_z), Some(&feature))
+                        .with_global_state(global_state);
+                    filter.evaluate(&context)
+                });
+                if !passed {
+                    return Ok(());
                 }
             }
 
             let converted = crate::tile::convert_feature(&feature, &geometry, &tile_id.canonical, world)?;
             let mut converted = Feature::from(converted);
             converted.source = render_layer.base().style.base().source.clone();
-            converted.source_layer = source_layer_id.clone();
-            converted.state = state.clone();
-            result.entry(layer_id.clone()).or_default().push(Found { feature: converted, distance });
+            converted.source_layer = source_layer_id.to_owned();
+            converted.state = load_feature_state(&mut loaded_state, feature_state, &feature, source_layer_id).clone();
+            result.entry(layer_id.clone()).or_default().push(Found {
+                feature: converted,
+                distance,
+                feature_index: Some(index),
+            });
         }
         Ok(())
     }
@@ -752,6 +806,24 @@ impl FeatureIndex {
     pub(crate) fn bucket_layer_ids(&self) -> VecMap<String, Vec<String>> {
         self.bucket_layer_ids.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
+}
+
+/// Loads and caches a feature's state from `feature_state` on first demand.
+fn load_feature_state<'a>(
+    slot: &'a mut Option<FeatureState>,
+    feature_state: Option<&SourceFeatureState>,
+    feature: &dyn GeometryTileFeature,
+    source_layer_id: &str,
+) -> &'a FeatureState {
+    slot.get_or_insert_with(|| {
+        if let Some(source_feature_state) = feature_state
+            && let Some(id_str) = feature_id_to_string(&feature.id())
+        {
+            source_feature_state.state(Some(source_layer_id), &id_str)
+        } else {
+            FeatureState::default()
+        }
+    })
 }
 
 /// `query_geometry`, a query's geometry in tile units, moved back by a
@@ -788,6 +860,12 @@ pub fn translate_query_geometry(
 }
 
 impl FeatureIndex {
+    /// Whether the lazy Hilbert R-tree has been initialized.
+    #[cfg(test)]
+    pub(crate) fn tree_initialized(&self) -> bool {
+        self.tree.get().is_some()
+    }
+
     /// The bucket leader of each box, in the order they were inserted.
     #[cfg(test)]
     pub(crate) fn leaders(&self) -> Vec<&str> {
@@ -971,5 +1049,168 @@ mod tests {
             let tree = build_tree(&boxes).expect("boxes");
             assert_eq!(tree.search(3000, 0, 3010, 10).len(), 2);
         }
+    }
+
+    struct QueryableFill;
+
+    impl crate::layer::render_layer::Layer for QueryableFill {
+        type Style = mln_style::layers::Fill;
+        type Input =
+            crate::layer::tile_input::Features<crate::tests::types::layers::TestLayout<mln_style::layers::Fill>>;
+        type Tile = ();
+
+        fn new(_values: &crate::layer::render_layer::LayerValues<Self::Style>) -> Self {
+            QueryableFill
+        }
+
+        fn evaluate(
+            &mut self,
+            _cx: crate::layer::render_layer::EvaluateCx<'_, Self>,
+        ) -> crate::layer::render_layer::Evaluation {
+            crate::layer::render_layer::Evaluation::TRANSLUCENT
+        }
+
+        fn prepare(
+            &mut self,
+            _cx: &mut crate::layer::render_layer::PrepareCx<'_, '_, Self>,
+            _tiles: &[crate::render::tile::FrameTile<'_, Self>],
+            _out: &mut crate::draw::draws::Draws,
+        ) {
+        }
+
+        fn hit(
+            &self,
+            _values: &crate::layer::render_layer::LayerValues<Self::Style>,
+            _region: &QueryRegion<'_>,
+            _feature: &dyn GeometryTileFeature,
+            _geometry: &GeometryCollection,
+            _feature_state: &FeatureState,
+        ) -> Hit {
+            Hit::InPlace
+        }
+    }
+
+    fn query_test_registry() -> Arc<crate::Registry> {
+        let mut builder = crate::RegistryBuilder::new();
+        mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+        crate::register_builtin_projections(&mut builder).unwrap();
+        crate::tests::types::register_source_types(&mut builder).unwrap();
+        builder.add_layer_type::<QueryableFill>().unwrap();
+        builder.add_layer_type::<crate::tests::types::layers::TestFeatures<mln_style::layers::Symbol>>().unwrap();
+        builder.build()
+    }
+
+    #[test]
+    fn query_skips_rtree_build_when_no_indexed_layer_is_queried() {
+        use geo_types::{Geometry, LineString, Polygon};
+        use mln_style::feature::{Feature as TileFeature, Identifier, PropertyMap, Value};
+        use mln_style::layer::Layer as StyleLayer;
+        use mln_style::size::Size;
+
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraOptions, ConstrainMode};
+
+        let registry = query_test_registry();
+        let make_layer = |kind: &str, id: &str| {
+            let layer = StyleLayer::new(registry.style(), kind, id, "src").unwrap();
+            registry.layer_type(kind).unwrap().create_render_layer(layer.style()).unwrap()
+        };
+        let roads_layer = make_layer("fill", "roads");
+        let sparse_layer = make_layer("fill", "sparse-pins");
+        let other_layer = make_layer("fill", "other");
+        let symbol_layer = make_layer("symbol", "labels");
+
+        let feature = TileFeature {
+            geometry: Some(Geometry::Polygon(Polygon::new(
+                LineString::from(vec![(100i16, 100), (200, 100), (200, 200), (100, 200), (100, 100)]),
+                vec![],
+            ))),
+            properties: Arc::new(PropertyMap::new()),
+            id: Identifier::Uint(7),
+        };
+        let tile_data = TileData::Features(Arc::new(vec![feature]));
+        let mut builder = FeatureIndexBuilder::new(Some(tile_data));
+        builder.set_bucket_layer_ids("roads", &["roads".to_owned()]);
+        // Registered on the tile layout, but zero features were indexed for it.
+        builder.set_bucket_layer_ids("sparse-pins", &["sparse-pins".to_owned()]);
+        builder.set_bucket_layer_ids("labels", &["labels".to_owned()]);
+        let ring = vec![Point::new(100, 100), Point::new(200, 100), Point::new(200, 200), Point::new(100, 200)];
+        builder.insert(&GeometryCollection::from(vec![ring.clone()]), 0, "", "roads");
+        builder.insert(&GeometryCollection::from(vec![ring]), 0, "", "labels");
+        let index = builder.finish();
+        assert!(!index.tree_initialized());
+
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(256, 256)).unwrap();
+        transform.jump_to(&CameraOptions { zoom: Some(0.0), ..Default::default() });
+        let view = transform.view().clone();
+        let tile_id = OverscaledTileID::from_zxy(0, 0, 0);
+        let unwrapped = tile_id.to_unwrapped();
+        let projector = TileProjector::with_data(&view, &unwrapped, view.projection_data(&unwrapped));
+        let options = RenderedQueryOptions::default();
+
+        let mut feature_state = SourceFeatureState::new();
+        let mut hover = FeatureState::new();
+        hover.insert("hover".to_owned(), Value::Bool(true));
+        feature_state.update_state(Some(""), "7", &hover);
+
+        let run_query = |layer: &dyn RenderLayer, geom: &[GeometryCoordinate]| -> QueryResults {
+            let mut layers = QueryLayers::default();
+            layers.insert(layer.id(), layer);
+            let selection = FeatureSelection {
+                layers: &layers,
+                options: &options,
+                global_state: None,
+                tile_id: &tile_id,
+                feature_state: Some(&feature_state),
+                world: view.world(),
+            };
+            let region = QueryRegion {
+                geometry: &geom.to_vec(),
+                screen: &[ScreenCoordinate::new(128.0, 128.0)],
+                ground: None,
+                whole_tile: false,
+                view: &view,
+                projector: &projector,
+                tile_id: &tile_id,
+                pixels_to_tile_units: 1.0,
+                global_state: None,
+                padding: 0.0,
+            };
+            let mut out = QueryResults::default();
+            index.query(&mut out, &selection, &region).unwrap();
+            out
+        };
+
+        let inside = [Point::new(150, 150)];
+        let outside = [Point::new(9000, 9000)];
+
+        // 1. Unrelated layer: must bail without building the R-tree.
+        assert!(run_query(&*other_layer, &inside).is_empty());
+        assert!(!index.tree_initialized());
+
+        // 2. Sparse layer present in `bucket_layer_ids` but with 0 indexed
+        //    features in this tile: must bail without building the R-tree.
+        assert!(run_query(&*sparse_layer, &inside).is_empty());
+        assert!(!index.tree_initialized());
+
+        // 3. Placing (symbol) layer: answered by collision index, not R-tree.
+        assert!(run_query(&*symbol_layer, &inside).is_empty());
+        assert!(!index.tree_initialized());
+
+        // 4. Queried layer whose query box falls outside tile extent: must bail
+        //    without building the R-tree.
+        assert!(run_query(&*roads_layer, &outside).is_empty());
+        assert!(!index.tree_initialized());
+
+        // 5. Queried layer overlapping indexed features: initializes R-tree and
+        //    returns the hit with its feature_index and lazily loaded state.
+        let hits = run_query(&*roads_layer, &inside);
+        assert!(index.tree_initialized());
+        let found = &hits["roads"];
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].feature_index, Some(0));
+        assert_eq!(found[0].feature.id, Identifier::Uint(7));
+        assert_eq!(found[0].feature.state.get("hover"), Some(&Value::Bool(true)));
     }
 }

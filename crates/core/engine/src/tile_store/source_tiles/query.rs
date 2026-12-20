@@ -1,6 +1,8 @@
 //! Rendered and source feature queries for [`SourceTiles`].
 
 use mln_style::crs::WorldMapping;
+use mln_style::hash::{HashMap, HashSet};
+use mln_style::tile_id::CanonicalTileID;
 use mln_style::{constants, sort};
 
 use super::SourceTiles;
@@ -165,30 +167,43 @@ impl SourceTiles {
 
         // A feature is returned once per tile, though a flat map renders the
         // tile in each world copy, and the globe tests it at three copies and
-        // can render it at two wraps: each rendered tile's features, less
-        // those an earlier copy of its tile found, and where its tile's
-        // first copy starts among them.
+        // can render it at two wraps: track seen `(layer_id, feature_index)`
+        // per canonical tile in O(1) whenever a canonical tile has multiple
+        // copies to test.
         let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
-        let mut canonical_tile_start = 0;
+        let mut seen_by_layer: HashMap<String, HashSet<usize>> = HashMap::default();
+        let mut last_canonical: Option<CanonicalTileID> = None;
+        let mut copy_found = crate::query::feature_index::QueryResults::default();
 
-        for (id, key) in sorted_tiles {
+        for (i, &(id, key)) in sorted_tiles.iter().enumerate() {
             let Some(tile) = self.tile(key) else {
                 continue;
             };
             let Some(contents) = tile.contents().and_then(Contents::geometry) else {
                 continue;
             };
+            if contents.result.feature_index.data().is_none()
+                || !contents.result.feature_index.has_queried_layer(layers)
+            {
+                continue;
+            }
 
             // 2 to the power of the zoom's distance above the tile's.
             let scale = (view.scale() / (1u64 << id.canonical.z) as f64) as f32;
+            let padded_pixels = max_pitch_scale_factor * contents.query_padding(layers);
             let query_padding =
-                f64::from(max_pitch_scale_factor * contents.query_padding(layers) * constants::EXTENT as f32)
-                    / constants::TILE_SIZE_D
-                    / f64::from(scale)
+                f64::from(padded_pixels * constants::EXTENT as f32) / constants::TILE_SIZE_D / f64::from(scale)
                     * map_aligned_padding_scale(view, id);
 
-            if found_by_tile.get(canonical_tile_start).is_none_or(|(first, _)| first.canonical != id.canonical) {
-                canonical_tile_start = found_by_tile.len();
+            let same_as_prev = i > 0 && sorted_tiles[i - 1].0.canonical == id.canonical;
+            let same_as_next = sorted_tiles.get(i + 1).is_some_and(|(next, _)| next.canonical == id.canonical);
+            let multi_copy = globe || same_as_prev || same_as_next;
+
+            if multi_copy && last_canonical != Some(id.canonical) {
+                for seen in seen_by_layer.values_mut() {
+                    seen.clear();
+                }
+                last_canonical = Some(id.canonical);
             }
             let mut tile_found = crate::query::feature_index::QueryResults::default();
 
@@ -223,39 +238,46 @@ impl SourceTiles {
                 let tile_space_query_geometry: mln_style::feature::GeometryCoordinates =
                     query_geometry.iter().map(|c| TileCoordinate::to_geometry_coordinate(copy, c)).collect();
 
-                let mut found = crate::query::feature_index::QueryResults::default();
                 let copy_id = copy.overscale_to(tile.id.overscaled_z);
-                contents.query_rendered_features(
-                    &copy_id,
-                    &mut found,
-                    &tile_space_query_geometry,
-                    whole_tiles,
-                    query,
-                    feature_state,
-                )?;
-                for (layer_id, features) in found {
-                    let earlier: Vec<&[crate::query::feature_index::Found]> = found_by_tile[canonical_tile_start..]
-                        .iter()
-                        .filter_map(|(_, earlier)| earlier.get(&layer_id).map(Vec::as_slice))
-                        .collect();
-                    let layer_found = tile_found.entry(layer_id).or_default();
-                    let end = layer_found.len();
-                    for feature in features {
-                        // `other == feature` compares the GeoJSON feature
-                        // base: id, geometry and properties.
-                        let same = |other: &crate::query::feature_index::Found| {
-                            let (other, feature) = (&other.feature, &feature.feature);
-                            other.id == feature.id
-                                && other.geometry == feature.geometry
-                                && other.properties == feature.properties
+                if multi_copy {
+                    copy_found.clear();
+                    contents.query_rendered_features(
+                        &copy_id,
+                        &mut copy_found,
+                        &tile_space_query_geometry,
+                        whole_tiles,
+                        padded_pixels,
+                        query,
+                        feature_state,
+                    )?;
+                    for (layer_id, features) in copy_found.drain() {
+                        let seen = match seen_by_layer.get_mut(layer_id.as_str()) {
+                            Some(seen) => seen,
+                            None => seen_by_layer.entry(layer_id.clone()).or_default(),
                         };
-                        if !layer_found[..end].iter().chain(earlier.iter().copied().flatten()).any(same) {
-                            layer_found.push(feature);
+                        let mut kept = features
+                            .into_iter()
+                            .filter(|feature| feature.feature_index.is_none_or(|index| seen.insert(index)))
+                            .peekable();
+                        if kept.peek().is_some() {
+                            tile_found.entry(layer_id).or_default().extend(kept);
                         }
                     }
+                } else {
+                    contents.query_rendered_features(
+                        &copy_id,
+                        &mut tile_found,
+                        &tile_space_query_geometry,
+                        whole_tiles,
+                        padded_pixels,
+                        query,
+                        feature_state,
+                    )?;
                 }
             }
-            found_by_tile.push((id, tile_found));
+            if !tile_found.is_empty() {
+                found_by_tile.push((id, tile_found));
+            }
         }
 
         // A flat map returns the world copies' features west to east, by
@@ -287,5 +309,230 @@ impl SourceTiles {
             }
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use geo_types::{Geometry, LineString, Polygon};
+    use mln_style::feature::{
+        Feature as TileFeature, FeatureState, GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value,
+    };
+    use mln_style::geometry::Point;
+    use mln_style::layer::Layer as StyleLayer;
+    use mln_style::size::Size;
+    use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+
+    use super::*;
+    use crate::camera::transform::Transform;
+    use crate::camera::{CameraOptions, ConstrainMode};
+    use crate::geo::ScreenCoordinate;
+    use crate::layer::tile_layout::{Dependencies, LayoutParams};
+    use crate::map::MapMode;
+    use crate::query::RenderedQueryOptions;
+    use crate::query::feature_index::{FeatureIndexBuilder, Hit, QueryLayers, QueryRegion};
+    use crate::source::{Cover, LoadContext, OriginUpdate, TileKind, TileOrigin};
+    use crate::tile::TileData;
+    use crate::tile_store::contents::{Answer, GeometryContents, LayoutBuckets, LayoutResult};
+    use crate::tile_store::loading::Load;
+    use crate::tile_store::pipeline::Pipeline;
+    use crate::tile_store::source_tiles::Rendered;
+    use crate::tile_store::store::SourceInfo;
+    use crate::tile_store::tile::{Shown, Tile};
+    use crate::worker::job::SourceKey;
+
+    struct StubOrigin;
+
+    impl TileOrigin for StubOrigin {
+        type Tile = ();
+        type Reply = ();
+
+        fn kind(&self) -> TileKind {
+            TileKind::Geometry
+        }
+
+        fn update(&mut self, _update: &mut OriginUpdate<'_, Self>) -> Option<Cover> {
+            None
+        }
+
+        fn start(&mut self, _cx: &mut LoadContext<'_, '_, Self::Reply>) -> Self::Tile {}
+
+        fn receive(&mut self, (): &mut (), (): (), _cx: &mut LoadContext<'_, '_, Self::Reply>) {}
+    }
+
+    struct QueryableFill;
+
+    impl crate::layer::render_layer::Layer for QueryableFill {
+        type Style = mln_style::layers::Fill;
+        type Input =
+            crate::layer::tile_input::Features<crate::tests::types::layers::TestLayout<mln_style::layers::Fill>>;
+        type Tile = ();
+
+        fn new(_values: &crate::layer::render_layer::LayerValues<Self::Style>) -> Self {
+            QueryableFill
+        }
+
+        fn evaluate(
+            &mut self,
+            _cx: crate::layer::render_layer::EvaluateCx<'_, Self>,
+        ) -> crate::layer::render_layer::Evaluation {
+            crate::layer::render_layer::Evaluation::TRANSLUCENT
+        }
+
+        fn prepare(
+            &mut self,
+            _cx: &mut crate::layer::render_layer::PrepareCx<'_, '_, Self>,
+            _tiles: &[crate::render::tile::FrameTile<'_, Self>],
+            _out: &mut crate::draw::draws::Draws,
+        ) {
+        }
+
+        fn hit(
+            &self,
+            _values: &crate::layer::render_layer::LayerValues<Self::Style>,
+            _region: &QueryRegion<'_>,
+            _feature: &dyn GeometryTileFeature,
+            _geometry: &GeometryCollection,
+            _feature_state: &FeatureState,
+        ) -> Hit {
+            Hit::InPlace
+        }
+    }
+
+    fn make_source_tiles_with_tile(wraps: &[i16]) -> (SourceTiles, Arc<crate::Registry>) {
+        let mut builder = crate::RegistryBuilder::new();
+        mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+        crate::register_builtin_projections(&mut builder).unwrap();
+        crate::tests::types::register_source_types(&mut builder).unwrap();
+        builder.add_layer_type::<QueryableFill>().unwrap();
+        let registry = builder.build();
+
+        let make_feature = |id: Identifier, kind: &str| {
+            let mut props = PropertyMap::new();
+            props.insert("kind".to_owned(), Value::String(kind.to_owned()));
+            TileFeature {
+                geometry: Some(Geometry::Polygon(Polygon::new(
+                    LineString::from(vec![(100i16, 100), (4000, 100), (4000, 4000), (100, 4000), (100, 100)]),
+                    vec![],
+                ))),
+                properties: Arc::new(props),
+                id,
+            }
+        };
+        // Feature 0 is unique; features 1 and 2 are distinct source features with
+        // identical properties and geometry.
+        let tile_data = TileData::Features(Arc::new(vec![
+            make_feature(Identifier::Uint(1), "unique"),
+            make_feature(Identifier::Null, "shared"),
+            make_feature(Identifier::Null, "shared"),
+        ]));
+
+        let mut index_builder = FeatureIndexBuilder::new(Some(tile_data));
+        index_builder.set_bucket_layer_ids("fill-layer", &["fill-layer".to_owned()]);
+        let ring = vec![Point::new(100, 100), Point::new(4000, 100), Point::new(4000, 4000), Point::new(100, 4000)];
+        for idx in 0..3 {
+            index_builder.insert(&GeometryCollection::from(vec![ring.clone()]), idx, "", "fill-layer");
+        }
+        let feature_index = Arc::new(index_builder.finish());
+
+        let contents = Contents::Geometry(Box::new(GeometryContents::new(
+            LayoutResult::new(LayoutBuckets::default(), feature_index),
+            Answer::default(),
+            Dependencies::default(),
+        )));
+
+        let id = DataTileID::with_zxy(0, 0, 0, 0);
+        let params = LayoutParams {
+            mode: MapMode::Continuous,
+            pixel_ratio: 1.0,
+            subdivision_granularity: SubdivisionGranularitySetting::none(),
+            first_load: true,
+        };
+        let mut tile = Tile::new(
+            id,
+            Load::new(),
+            Pipeline::new(TileKind::Geometry, mln_style::tileset::RasterEncoding::Mapbox, 1, params),
+        );
+        tile.shown = Some(Shown { contents, feature_state_version: 0, answer_outdated: false });
+
+        let mut source_tiles = SourceTiles::new(SourceInfo::new(SourceKey(1), "src".to_owned(), Box::new(StubOrigin)));
+        source_tiles.insert(tile);
+        for &wrap in wraps {
+            source_tiles.rendered.insert(UnwrappedTileID::with_wrap(wrap, id.canonical), Rendered::ideal(id));
+        }
+        (source_tiles, registry)
+    }
+
+    #[test]
+    fn multi_copy_deduplicates_features_across_world_copies_in_o1() {
+        // Flat map with two wrapped copies (-1 and 0) of the same canonical tile.
+        let (source_tiles, registry) = make_source_tiles_with_tile(&[-1, 0]);
+        let style_layer = StyleLayer::new(registry.style(), "fill", "fill-layer", "src").unwrap();
+        let render_layer = registry.layer_type("fill").unwrap().create_render_layer(style_layer.style()).unwrap();
+        let mut layers = QueryLayers::default();
+        layers.insert(render_layer.id(), &*render_layer);
+
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(1024, 512)).unwrap();
+        transform.jump_to(&CameraOptions { zoom: Some(0.0), ..Default::default() });
+        let view = transform.view().clone();
+        let proj_matrix = view.projection_matrix_with(view.near_z(), false);
+        let options = RenderedQueryOptions::default();
+        // Box spans both wrap -1 and wrap 0 on the 1024px wide viewport at z=0.
+        let screen = [
+            ScreenCoordinate::new(0.0, 0.0),
+            ScreenCoordinate::new(1024.0, 0.0),
+            ScreenCoordinate::new(1024.0, 512.0),
+            ScreenCoordinate::new(0.0, 512.0),
+        ];
+        let query = RenderedFeatureQuery {
+            screen: &screen,
+            ground: None,
+            view: &view,
+            layers: &layers,
+            options: &options,
+            global_state: None,
+            proj_matrix: &proj_matrix,
+        };
+
+        let results = source_tiles.query_rendered_features(&query, false).unwrap();
+        let found = &results["fill-layer"];
+        // All 3 distinct features appear once each (not duplicated across wraps
+        // -1 and 0, and distinct features 1 & 2 with identical payload are both
+        // preserved) in reverse insertion order.
+        let indices: Vec<Option<usize>> = found.iter().map(|f| f.feature_index).collect();
+        assert_eq!(indices, vec![Some(2), Some(1), Some(0)]);
+
+        // Globe mode tests all 3 copies (-1, 0, 1) of a single canonical tile.
+        let (globe_tiles, _) = make_source_tiles_with_tile(&[0]);
+        let mut globe_transform = Transform::new(ConstrainMode::HeightOnly);
+        globe_transform.resize(Size::new(512, 512)).unwrap();
+        globe_transform.set_projection(crate::camera::ViewProjection::vertical_perspective());
+        globe_transform.jump_to(&CameraOptions { zoom: Some(0.0), ..Default::default() });
+        let globe_view = globe_transform.view().clone();
+        assert!(globe_view.is_globe());
+        let globe_proj = globe_view.projection_matrix_with(globe_view.near_z(), false);
+        let globe_screen = [
+            ScreenCoordinate::new(0.0, 0.0),
+            ScreenCoordinate::new(512.0, 0.0),
+            ScreenCoordinate::new(512.0, 512.0),
+            ScreenCoordinate::new(0.0, 512.0),
+        ];
+        let globe_query = RenderedFeatureQuery {
+            screen: &globe_screen,
+            ground: None,
+            view: &globe_view,
+            layers: &layers,
+            options: &options,
+            global_state: None,
+            proj_matrix: &globe_proj,
+        };
+
+        let globe_results = globe_tiles.query_rendered_features(&globe_query, true).unwrap();
+        let globe_found = &globe_results["fill-layer"];
+        let globe_indices: Vec<Option<usize>> = globe_found.iter().map(|f| f.feature_index).collect();
+        assert_eq!(globe_indices, vec![Some(2), Some(1), Some(0)]);
     }
 }

@@ -489,20 +489,23 @@ impl GeometryContents {
     /// Adds the rendered features of tile `id` in `query_geometry` to
     /// `result`. Over `query.ground`, where `query.screen` points meet it,
     /// the features of layers that stand on it are found where they stand.
-    /// With `whole_tile`, every feature of the tile is a candidate.
+    /// With `whole_tile`, every feature of the tile is a candidate. `padding`
+    /// is the precomputed maximum query radius in pixels, already scaled by
+    /// `query.view.max_pitch_scale_factor()`.
+    #[expect(clippy::too_many_arguments, reason = "tile query parameters passed from SourceTiles")]
     pub(crate) fn query_rendered_features(
         &self,
         id: &OverscaledTileID,
         result: &mut QueryResults,
         query_geometry: &mln_style::feature::GeometryCoordinates,
         whole_tile: bool,
+        padding: f32,
         query: &RenderedFeatureQuery<'_>,
         feature_state: &SourceFeatureState,
     ) -> Result<(), Error> {
         if self.result.feature_index.data().is_none() {
             return Ok(());
         }
-        let query_padding = self.query_padding(query.layers);
         let projector = crate::camera::TileProjector::with_data(
             query.view,
             &id.to_unwrapped(),
@@ -530,7 +533,7 @@ impl GeometryContents {
             tile_id: id,
             pixels_to_tile_units: (f64::from(mln_style::constants::EXTENT) / tile_size / scale) as f32,
             global_state: query.global_state,
-            padding: query_padding * query.view.max_pitch_scale_factor() as f32,
+            padding,
         };
         self.result.feature_index.query(result, &selection, &region)
     }
