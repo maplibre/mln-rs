@@ -244,6 +244,24 @@ impl std::error::Error for Error {}
 pub trait Wire: Sized {
     fn write(&self, w: &mut Writer<'_>);
     fn read(r: &mut Reader<'_>) -> Option<Self>;
+
+    /// Writes a slice of `Self` as a sequence: its length and its items.
+    fn write_slice(items: &[Self], w: &mut Writer<'_>) {
+        write_len(w, items.len());
+        for item in items {
+            item.write(w);
+        }
+    }
+
+    /// Reads a sequence of `Self` written by [`Wire::write_slice`].
+    fn read_slice(r: &mut Reader<'_>) -> Option<Vec<Self>> {
+        let len = r.length_of::<Self>()?;
+        let mut items = Vec::with_capacity(len);
+        for _ in 0..len {
+            items.push(Self::read(r)?);
+        }
+        Some(items)
+    }
 }
 
 /// Reads values from the start of a slice, in a context, and keeps why one
@@ -445,6 +463,12 @@ impl Wire for u8 {
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         r.byte()
     }
+    fn write_slice(items: &[Self], w: &mut Writer<'_>) {
+        write_bytes(w, items);
+    }
+    fn read_slice(r: &mut Reader<'_>) -> Option<Vec<Self>> {
+        read_bytes(r).map(<[u8]>::to_vec)
+    }
 }
 
 impl Wire for i8 {
@@ -453,6 +477,12 @@ impl Wire for i8 {
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(r.byte()? as i8)
+    }
+    fn write_slice(items: &[Self], w: &mut Writer<'_>) {
+        write_bytes(w, bytemuck::cast_slice(items));
+    }
+    fn read_slice(r: &mut Reader<'_>) -> Option<Vec<Self>> {
+        read_bytes(r).map(bytemuck::pod_collect_to_vec)
     }
 }
 
@@ -559,16 +589,26 @@ impl<T: ?Sized> Wire for std::marker::PhantomData<T> {
     }
 }
 
+/// Writes a byte slice: its length followed by its bytes.
+pub fn write_bytes(w: &mut Writer<'_>, bytes: &[u8]) {
+    write_len(w, bytes.len());
+    w.extend_from_slice(bytes);
+}
+
+/// Reads a byte slice, borrowed from the input.
+pub fn read_bytes<'a>(r: &mut Reader<'a>) -> Option<&'a [u8]> {
+    let len = r.length()?;
+    r.take(len)
+}
+
 /// Writes a string.
 pub fn write_str(w: &mut Writer<'_>, value: &str) {
-    write_len(w, value.len());
-    w.extend_from_slice(value.as_bytes());
+    write_bytes(w, value.as_bytes());
 }
 
 /// Reads a string, borrowed from the input.
 pub fn read_str<'a>(r: &mut Reader<'a>) -> Option<&'a str> {
-    let len = r.length()?;
-    let bytes = r.take(len)?;
+    let bytes = read_bytes(r)?;
     std::str::from_utf8(bytes).ok().or_else(|| r.fail("invalid UTF-8"))
 }
 
@@ -601,20 +641,12 @@ impl Wire for Arc<str> {
 
 /// Writes a sequence's length and its items.
 pub fn write_seq<'a, T: Wire + 'a>(w: &mut Writer<'_>, items: &'a [T]) {
-    write_len(w, items.len());
-    for item in items {
-        item.write(w);
-    }
+    T::write_slice(items, w);
 }
 
 /// Reads a sequence's length and its items.
 pub fn read_seq<T: Wire>(r: &mut Reader<'_>) -> Option<Vec<T>> {
-    let len = r.length_of::<T>()?;
-    let mut items = Vec::with_capacity(len);
-    for _ in 0..len {
-        items.push(T::read(r)?);
-    }
-    Some(items)
+    T::read_slice(r)
 }
 
 impl<T: Wire> Wire for Vec<T> {
@@ -1082,5 +1114,29 @@ mod tests {
         let mut over = vec![0x80; 9];
         over.push(0x02);
         assert!(from_slice::<u64>(&over).is_err());
+    }
+
+    #[test]
+    fn byte_slices_round_trip_in_bulk() {
+        for bytes in [Vec::new(), vec![1u8, 2, 3], (0..8192).map(|i| (i % 251) as u8).collect()] {
+            let encoded = to_vec(&bytes).unwrap();
+            assert_eq!(from_slice::<Vec<u8>>(&encoded), Ok(bytes.clone()));
+            let boxed: Box<[u8]> = bytes.clone().into_boxed_slice();
+            assert_eq!(to_vec(&boxed).unwrap(), encoded);
+            assert_eq!(from_slice::<Box<[u8]>>(&encoded), Ok(boxed));
+
+            let mut w = Writer::new();
+            write_bytes(&mut w, &bytes);
+            let raw = w.finish().unwrap();
+            assert_eq!(raw, encoded);
+            let mut r = Reader::new(&raw);
+            assert_eq!(read_bytes(&mut r), Some(bytes.as_slice()));
+            assert_eq!(r.rest(), []);
+        }
+
+        let signed: Vec<i8> = (-128..=127).collect();
+        let encoded = to_vec(&signed).unwrap();
+        assert_eq!(from_slice::<Vec<i8>>(&encoded), Ok(signed));
+        assert_eq!(from_slice::<Vec<i8>>(&[4, 1, 2]), Err(Error("length too large")));
     }
 }

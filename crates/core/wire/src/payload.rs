@@ -14,9 +14,10 @@
 //! the payloads go to another instance, so each array is copied out of wasm
 //! memory once, into the JS array the host transfers (`Payload::Host`); the
 //! other instance reads them as the JS arrays they arrived in. Each field
-//! copies its array into wasm memory, but for `pod::read_payload` and
-//! `raw::read`, whose callers can keep it in JS. A decoded image can travel
-//! as an `ImageBitmap` (`bitmap`), which only payloads carry.
+//! copies its array into wasm memory, but for `pod::read_values`,
+//! `pod::read_payload` and `raw::read`, whose callers can keep it in JS. A
+//! decoded image can travel as an `ImageBitmap` (`bitmap`), which only
+//! payloads carry.
 
 use std::sync::Arc;
 
@@ -181,6 +182,22 @@ fn write_shared(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer<'_>) {
     }
 }
 
+/// Takes the payload referred to by its index from `r`'s context.
+fn read_indexed_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
+    let index = r.varint()?;
+    let payload = usize::try_from(index).ok().and_then(|index| r.context_mut::<Payloads>()?.0.get_mut(index)?.take());
+    payload.or_else(|| r.fail("a payload the message doesn't have"))
+}
+
+/// Takes an out-of-line byte payload from `r`'s context: not a bitmap.
+fn read_indexed_bytes(r: &mut crate::Reader<'_>) -> Option<Payload> {
+    match read_indexed_payload(r)? {
+        #[cfg(all(target_family = "wasm", feature = "js"))]
+        Payload::Bitmap(_) => r.fail("an image where bytes belong"),
+        payload => Some(payload),
+    }
+}
+
 /// Reads what `write` wrote.
 fn read_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
     match r.byte()? {
@@ -188,12 +205,7 @@ fn read_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
             let len = r.length()?;
             Some(Payload::Bytes(r.take(len)?.to_vec()))
         }
-        1 => {
-            let index = r.varint()?;
-            let payload =
-                usize::try_from(index).ok().and_then(|index| r.context_mut::<Payloads>()?.0.get_mut(index)?.take());
-            payload.or_else(|| r.fail("a payload the message doesn't have"))
-        }
+        1 => read_indexed_payload(r),
         _ => r.fail_tag(),
     }
 }
@@ -310,17 +322,72 @@ pub mod bitmap {
 /// A `Vec` of plain values, as their bytes.
 pub mod pod {
     use super::Payload;
+    #[cfg(all(target_family = "wasm", feature = "js"))]
+    use crate::host_bytes::HostBytes;
+
+    /// Plain values read from a message: in memory, or still in the JS array
+    /// they arrived in on wasm.
+    pub enum Values<T> {
+        Vec(Vec<T>),
+        #[cfg(all(target_family = "wasm", feature = "js"))]
+        Host(HostBytes),
+    }
 
     pub fn write<T: bytemuck::Pod>(values: &[T], w: &mut crate::Writer<'_>) {
         super::write(bytemuck::cast_slice(values), w);
     }
 
     pub fn read<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Vec<T>> {
-        Some(match read_payload::<T>(r)? {
+        Some(match read_values::<T>(r)? {
+            Values::Vec(values) => values,
             #[cfg(all(target_family = "wasm", feature = "js"))]
-            Payload::Host(bytes) => bytes.to_pod_vec(),
-            bytes => bytemuck::pod_collect_to_vec(&bytes.into_vec()),
+            Values::Host(bytes) => bytes.to_pod_vec(),
         })
+    }
+
+    /// Reads the values without copying a JS payload into wasm memory, and
+    /// copies inline bytes straight into a `Vec<T>` without an intermediate
+    /// byte buffer.
+    pub fn read_values<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Values<T>> {
+        match r.byte()? {
+            0 => {
+                let len = r.length()?;
+                let bytes = r.take(len)?;
+                if !bytes.len().is_multiple_of(size_of::<T>()) {
+                    return r.fail("bytes that are not a whole number of values");
+                }
+                let values = if bytes.is_empty() { Vec::new() } else { bytemuck::pod_collect_to_vec(bytes) };
+                Some(Values::Vec(values))
+            }
+            1 => {
+                let payload = super::read_indexed_bytes(r)?;
+                if !payload.len().is_multiple_of(size_of::<T>()) {
+                    return r.fail("bytes that are not a whole number of values");
+                }
+                match payload {
+                    Payload::Bytes(bytes) => {
+                        let values = if bytes.is_empty() {
+                            Vec::new()
+                        } else {
+                            match bytemuck::try_cast_vec(bytes) {
+                                Ok(values) => values,
+                                Err((_, bytes)) => bytemuck::pod_collect_to_vec(&bytes),
+                            }
+                        };
+                        Some(Values::Vec(values))
+                    }
+                    Payload::Shared(bytes) => {
+                        let values = if bytes.is_empty() { Vec::new() } else { bytemuck::pod_collect_to_vec(&bytes) };
+                        Some(Values::Vec(values))
+                    }
+                    #[cfg(all(target_family = "wasm", feature = "js"))]
+                    Payload::Host(bytes) => Some(Values::Host(bytes)),
+                    #[cfg(all(target_family = "wasm", feature = "js"))]
+                    Payload::Bitmap(_) => r.fail("an image where bytes belong"),
+                }
+            }
+            _ => r.fail_tag(),
+        }
     }
 
     /// The values' bytes as they arrived, a whole number of `T`s.
@@ -373,5 +440,80 @@ mod tests {
     fn missing_payloads_are_errors() {
         let bytes = crate::to_vec_in(&message(), Payloads::new()).unwrap();
         assert!(crate::from_slice_in::<Message>(&bytes, Payloads::new()).is_err());
+    }
+
+    /// Inline and out-of-line POD payloads round-trip cleanly, including at
+    /// unaligned offsets in the wire buffer and from shared payloads.
+    #[test]
+    fn pod_payloads_round_trip_inline_and_out_of_line() {
+        #[derive(Debug, PartialEq, crate::Wire)]
+        struct PodMessage {
+            /// Leading byte forces the following inline POD slice to start at
+            /// an unaligned address in the message buffer.
+            pad: u8,
+            #[wire(with = "pod")]
+            empty: Vec<[u32; 2]>,
+            #[wire(with = "pod")]
+            inline_u16: Vec<[u16; 2]>,
+            #[wire(with = "pod")]
+            inline_u32: Vec<[u32; 3]>,
+            #[wire(with = "pod")]
+            large_u8: Vec<u8>,
+            #[wire(with = "pod")]
+            large_u32: Vec<[u32; 2]>,
+        }
+
+        let msg = PodMessage {
+            pad: 0x5a,
+            empty: Vec::new(),
+            inline_u16: vec![[1, 2], [3, 4], [5, 6]],
+            inline_u32: vec![[10, 20, 30], [40, 50, 60]],
+            large_u8: (0..PAYLOAD_MIN + 17).map(|i| (i % 251) as u8).collect(),
+            large_u32: (0..PAYLOAD_MIN / 4).map(|i| [i as u32, (i as u32).wrapping_mul(3)]).collect(),
+        };
+
+        // With Payloads: small fields stay inline, large fields travel out-of-line.
+        let mut payloads = Payloads::new();
+        let bytes = crate::to_vec_in(&msg, &mut payloads).unwrap();
+        let payloads = payloads.into_vec();
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(crate::from_slice_in::<PodMessage>(&bytes, Payloads::from(payloads)).unwrap(), msg);
+
+        // Without Payloads: every field is encoded inline.
+        let all_inline = crate::to_vec(&msg).unwrap();
+        assert_eq!(crate::from_slice::<PodMessage>(&all_inline).unwrap(), msg);
+
+        // Shared out-of-line payload with refcount > 1 decodes without error.
+        let shared = Arc::new(bytemuck::cast_slice(&msg.large_u32).to_vec());
+        let mut w = crate::Writer::new();
+        w.push(1);
+        crate::write_varint(&mut w, 0);
+        let ref_bytes = w.finish().unwrap();
+        let mut reader_payloads = Payloads::from(vec![Payload::Shared(Arc::clone(&shared))]);
+        let mut r = crate::Reader::new(&ref_bytes).with_context(&mut reader_payloads);
+        let decoded = match pod::read_values::<[u32; 2]>(&mut r) {
+            Some(pod::Values::Vec(decoded)) => decoded,
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Some(pod::Values::Host(bytes)) => bytes.to_pod_vec(),
+            None => Vec::new(),
+        };
+        assert_eq!(decoded, msg.large_u32);
+        assert_eq!(Arc::strong_count(&shared), 1);
+    }
+
+    /// A POD payload whose byte length is not a multiple of `size_of::<T>()`
+    /// fails both inline and out-of-line.
+    #[test]
+    fn misaligned_pod_byte_lengths_are_errors() {
+        // Inline: tag 0, len 3, 3 bytes -> not a multiple of size_of::<u32>() == 4.
+        let inline_bad = [0u8, 3, 1, 2, 3];
+        let mut r = crate::Reader::new(&inline_bad);
+        assert!(pod::read::<u32>(&mut r).is_none());
+
+        // Out-of-line: tag 1, payload index 0 with 5 bytes -> not a multiple of 4.
+        let out_of_line_bad = [1u8, 0];
+        let mut payloads = Payloads::from(vec![Payload::Bytes(vec![1, 2, 3, 4, 5])]);
+        let mut r = crate::Reader::new(&out_of_line_bad).with_context(&mut payloads);
+        assert!(pod::read::<u32>(&mut r).is_none());
     }
 }

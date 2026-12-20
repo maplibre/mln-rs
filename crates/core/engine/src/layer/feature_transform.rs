@@ -882,8 +882,7 @@ impl Hash for AttachedTransform {
 impl Wire for AttachedTransform {
     fn write(&self, w: &mut Writer<'_>) {
         mln_wire::write_str(w, self.transformer.name());
-        self.config.len().write(w);
-        w.extend_from_slice(&self.config);
+        mln_wire::write_bytes(w, &self.config);
         self.empty_aux.write(w);
         self.aux.write(w);
     }
@@ -896,8 +895,7 @@ impl Wire for AttachedTransform {
         let Some(transformer) = registry.feature_transform(name) else {
             return r.fail("unknown feature transform");
         };
-        let len = r.length()?;
-        let config = Arc::from(r.take(len)?);
+        let config = Arc::from(mln_wire::read_bytes(r)?);
         let empty_aux = EmptyAuxBehavior::read(r)?;
         let aux = Option::<AttachedAux>::read(r)?;
         Some(AttachedTransform { transformer, config, empty_aux, aux })
