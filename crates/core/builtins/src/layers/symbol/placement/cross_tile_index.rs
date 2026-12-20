@@ -95,7 +95,9 @@ impl CrossTileSymbolIndex {
             let tile = &item.tile;
             let projector = TileProjector::with_data(view, &tile.id, tile.projection);
             let heights = SymbolHeights::new(ground, tile.id, &bucket.layout);
-            buckets_added |= index.add_bucket(tile.overscaled_id, &projector, bucket, state, &mut self.ids, heights);
+            let ground_id = heights.on_ground().then(|| ground.map(TerrainElevation::id)).flatten();
+            buckets_added |=
+                index.add_bucket(tile.overscaled_id, &projector, bucket, state, &mut self.ids, heights, ground_id);
             self.current_bucket_ids.insert(state.bucket_instance_id);
         }
         let buckets_removed = index.remove_stale_buckets(&self.current_bucket_ids);
@@ -153,6 +155,7 @@ impl LayerIndex {
     fn handle_wrap_jump(&mut self, wrap_delta: i16) {
         for index in &mut self.tiles {
             index.tile = index.tile.shifted(wrap_delta);
+            index.viewport_stamp = None;
         }
     }
 
@@ -164,6 +167,10 @@ impl LayerIndex {
     /// them in place of the bucket indexed for `tile` before. Returns whether
     /// that changed the index: not when the bucket is indexed already and no
     /// symbol of it came into view or left it, standing at `heights`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes tile, projector, bucket, placement state, id allocator, heights, and ground stamp"
+    )]
     fn add_bucket(
         &mut self,
         tile: OverscaledTileID,
@@ -172,6 +179,7 @@ impl LayerIndex {
         state: &mut SymbolPlacementState,
         ids: &mut IdAllocator,
         heights: SymbolHeights<'_>,
+        ground_id: Option<u64>,
     ) -> bool {
         let previous = match self.position(&tile) {
             Ok(at) => Some(at),
@@ -181,14 +189,21 @@ impl LayerIndex {
             // matching index entry here.
             Err(_) => self.rewrap(tile, state.bucket_instance_id),
         };
-        let indexed = previous
-            .and_then(|at| self.tiles.get(at))
-            .is_some_and(|existing| existing.bucket_instance_id == state.bucket_instance_id);
-        if indexed {
+        if let Some(at) = previous
+            && let Some(existing) = self.tiles.get(at)
+            && existing.bucket_instance_id == state.bucket_instance_id
+        {
             if tile.overscale_factor() <= 1 && !state.has_uninitialized_symbols {
                 return false;
             }
-            return self.update_viewport(tile, projector, bucket, state, ids, heights);
+            if existing
+                .viewport_stamp
+                .as_ref()
+                .is_some_and(|(view, ground)| view == projector.view() && *ground == ground_id)
+            {
+                return false;
+            }
+            return self.update_viewport(at, tile, projector, bucket, state, ids, heights, ground_id);
         }
         if let Some(existing) = previous.and_then(|at| self.tiles.get(at)) {
             // The new bucket replaces this one, and may take its ids. Its
@@ -220,24 +235,31 @@ impl LayerIndex {
         if changed {
             state.cross_tile_ids_revision = state.cross_tile_ids_revision.wrapping_add(1);
         }
-        self.store(tile, bucket, state);
+        let viewport_stamp = check_viewport.then(|| (projector.view().clone(), ground_id));
+        self.store(tile, bucket, state, viewport_stamp);
         true
     }
 
-    /// Brings the ids of `bucket`, indexed already for `tile`, an
+    /// Brings the ids of `bucket`, indexed already at `at` for `tile`, an
     /// overscaled tile with symbols out of view, to the view: a symbol that
     /// left it gives up its id, and one that came into it takes one, as a
     /// new bucket's symbols do. The symbols that stayed in view keep theirs,
     /// so a label doesn't fade out and in while the view pans over it.
     /// Returns whether an id changed; the index stays as it is if none did.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes tile slot, id, projector, bucket, placement state, allocator, heights, and ground stamp"
+    )]
     fn update_viewport(
         &mut self,
+        at: usize,
         tile: OverscaledTileID,
         projector: &TileProjector<'_>,
         bucket: &SymbolBucket,
         state: &mut SymbolPlacementState,
         ids: &mut IdAllocator,
         heights: SymbolHeights<'_>,
+        ground_id: Option<u64>,
     ) -> bool {
         if state.cross_tile_ids.len() != bucket.symbol_instances.len() {
             state.cross_tile_ids.resize(bucket.symbol_instances.len(), None);
@@ -260,13 +282,28 @@ impl LayerIndex {
             }
         }
         state.has_uninitialized_symbols = out_of_view;
+        let stamp = Some((projector.view().clone(), ground_id));
         if !left && entered.is_empty() {
+            if let Some(index) = self.tiles.get_mut(at) {
+                index.viewport_stamp = stamp;
+            }
             return false;
         }
-        // Every symbol that came into view takes an id, so the ids changed.
-        self.match_symbols(tile, bucket, state, entered, ids);
+        if !entered.is_empty() {
+            // Every symbol that came into view takes an id, so the ids changed.
+            self.match_symbols(tile, bucket, state, entered.clone(), ids);
+        }
         state.cross_tile_ids_revision = state.cross_tile_ids_revision.wrapping_add(1);
-        self.store(tile, bucket, state);
+        if let Some(index) = self.tiles.get_mut(at) {
+            index.viewport_stamp = stamp;
+            if left {
+                index.remove_unassigned(state);
+            }
+            if !entered.is_empty() {
+                index.insert_symbols(&entered, bucket, state);
+            }
+            index.maybe_compact_keys();
+        }
         true
     }
 
@@ -316,8 +353,14 @@ impl LayerIndex {
 
     /// Indexes `bucket`'s symbols with ids for `tile`, in place of what was
     /// indexed for it.
-    fn store(&mut self, tile: OverscaledTileID, bucket: &SymbolBucket, state: &SymbolPlacementState) {
-        let index = TileIndex::new(tile, bucket, state);
+    fn store(
+        &mut self,
+        tile: OverscaledTileID,
+        bucket: &SymbolBucket,
+        state: &SymbolPlacementState,
+        viewport_stamp: Option<(View, Option<u64>)>,
+    ) {
+        let index = TileIndex::new(tile, bucket, state, viewport_stamp);
         match self.position(&tile) {
             Ok(at) => {
                 if let Some(slot) = self.tiles.get_mut(at) {
@@ -339,6 +382,7 @@ impl LayerIndex {
         })?;
         let mut index = self.tiles.remove(from);
         index.tile = tile;
+        index.viewport_stamp = None;
         let to = self.position(&tile).unwrap_or_else(|at| at);
         self.tiles.insert(to, index);
         Some(to)
@@ -395,10 +439,17 @@ struct TileIndex {
     tile: OverscaledTileID,
     bucket_instance_id: u32,
     bucket_leader_id: Arc<str>,
+    /// The `(view, ground_id)` last checked for an overscaled tile's viewport
+    /// culling, so stationary frames skip re-projecting every symbol anchor.
+    viewport_stamp: Option<(View, Option<u64>)>,
     /// The keys of `symbols`, end to end, in one allocation rather than one
-    /// each.
+    /// each. Incremental removals leave dead bytes until [`maybe_compact_keys`]
+    /// reclaims them.
     keys: Vec<u8>,
-    /// Sorted by key, and in the bucket's order among equal keys.
+    /// Live key bytes referenced by entries currently in `symbols`.
+    live_key_bytes: usize,
+    /// Sorted by `(key, symbol_index)`, preserving the bucket's order among
+    /// equal keys.
     symbols: Vec<IndexedSymbol>,
 }
 
@@ -407,38 +458,133 @@ struct IndexedSymbol {
     /// Where its key is in `keys`.
     key_start: u32,
     key_len: u32,
+    /// Index in `SymbolBucket::symbol_instances`, used to maintain exact bucket
+    /// order among equal keys during incremental updates.
+    symbol_index: u32,
     id: NonZeroU32,
     /// Its cell on the tile's grid.
     cell: I64Vec2,
 }
 
 impl TileIndex {
-    fn new(tile: OverscaledTileID, bucket: &SymbolBucket, state: &SymbolPlacementState) -> Self {
+    fn new(
+        tile: OverscaledTileID,
+        bucket: &SymbolBucket,
+        state: &SymbolPlacementState,
+        viewport_stamp: Option<(View, Option<u64>)>,
+    ) -> Self {
         let pools: &SymbolInstancePools = &bucket.symbol_instance_pools;
         let with_ids = || {
-            bucket.symbol_instances.iter().enumerate().filter_map(|(i, symbol)| Some((symbol, state.cross_tile_id(i)?)))
+            bucket
+                .symbol_instances
+                .iter()
+                .enumerate()
+                .filter_map(|(i, symbol)| Some((i, symbol, state.cross_tile_id(i)?)))
         };
-        let mut keys = Vec::with_capacity(with_ids().map(|(symbol, _)| pools.key(symbol).len()).sum());
+        let mut keys = Vec::with_capacity(with_ids().map(|(_, symbol, _)| pools.key(symbol).len()).sum());
         let mut symbols = Vec::with_capacity(with_ids().count());
-        for (symbol, id) in with_ids() {
+        for (i, symbol, id) in with_ids() {
             let key = pools.key(symbol);
             symbols.push(IndexedSymbol {
                 key_start: keys.len() as u32,
                 key_len: key.len() as u32,
+                symbol_index: i as u32,
                 id,
                 cell: grid_cell(symbol.anchor().point, tile.canonical, tile.canonical.z),
             });
             keys.extend_from_slice(key);
         }
-        // A stable sort, so symbols with one key stay in the bucket's order.
-        symbols.sort_by(|a, b| key_of(&keys, a).cmp(key_of(&keys, b)));
+        // `symbol_index` breaks ties uniquely in the bucket's order.
+        symbols
+            .sort_unstable_by(|a, b| key_of(&keys, a).cmp(key_of(&keys, b)).then(a.symbol_index.cmp(&b.symbol_index)));
+        let live_key_bytes = keys.len();
         TileIndex {
             tile,
             bucket_instance_id: state.bucket_instance_id,
             bucket_leader_id: Arc::clone(&bucket.bucket_leader_id),
+            viewport_stamp,
             keys,
+            live_key_bytes,
             symbols,
         }
+    }
+
+    /// Removes indexed entries whose symbol no longer has an id in `state`,
+    /// preserving sorted order without re-sorting.
+    fn remove_unassigned(&mut self, state: &SymbolPlacementState) {
+        let live_key_bytes = &mut self.live_key_bytes;
+        self.symbols.retain(|symbol| {
+            let keep = state.cross_tile_id(symbol.symbol_index as usize).is_some();
+            if !keep {
+                *live_key_bytes = live_key_bytes.saturating_sub(symbol.key_len as usize);
+            }
+            keep
+        });
+    }
+
+    /// Inserts newly in-view symbols (`entered`) into the sorted index without
+    /// rebuilding existing entries from scratch.
+    fn insert_symbols(&mut self, entered: &[usize], bucket: &SymbolBucket, state: &SymbolPlacementState) {
+        const LINEAR_INSERT_THRESHOLD: usize = 8;
+        let pools = &bucket.symbol_instance_pools;
+        let canonical = self.tile.canonical;
+        if entered.len() <= LINEAR_INSERT_THRESHOLD {
+            for &i in entered {
+                let Some(symbol) = bucket.symbol_instances.get(i) else { continue };
+                let Some(id) = state.cross_tile_id(i) else { continue };
+                let key = pools.key(symbol);
+                let key_start = self.keys.len() as u32;
+                let key_len = key.len() as u32;
+                self.keys.extend_from_slice(key);
+                self.live_key_bytes += key.len();
+                let entry = IndexedSymbol {
+                    key_start,
+                    key_len,
+                    symbol_index: i as u32,
+                    id,
+                    cell: grid_cell(symbol.anchor().point, canonical, canonical.z),
+                };
+                let pos = self
+                    .symbols
+                    .partition_point(|s| (key_of(&self.keys, s), s.symbol_index) < (key, entry.symbol_index));
+                self.symbols.insert(pos, entry);
+            }
+            return;
+        }
+        self.symbols.reserve(entered.len());
+        for &i in entered {
+            let Some(symbol) = bucket.symbol_instances.get(i) else { continue };
+            let Some(id) = state.cross_tile_id(i) else { continue };
+            let key = pools.key(symbol);
+            let key_start = self.keys.len() as u32;
+            let key_len = key.len() as u32;
+            self.keys.extend_from_slice(key);
+            self.live_key_bytes += key.len();
+            self.symbols.push(IndexedSymbol {
+                key_start,
+                key_len,
+                symbol_index: i as u32,
+                id,
+                cell: grid_cell(symbol.anchor().point, canonical, canonical.z),
+            });
+        }
+        let keys = &self.keys;
+        self.symbols
+            .sort_unstable_by(|a, b| key_of(keys, a).cmp(key_of(keys, b)).then(a.symbol_index.cmp(&b.symbol_index)));
+    }
+
+    /// Reclaims dead bytes in `keys` once churn exceeds twice the live bytes.
+    fn maybe_compact_keys(&mut self) {
+        if self.keys.len() <= self.live_key_bytes.saturating_mul(2).saturating_add(4096) {
+            return;
+        }
+        let mut compacted = Vec::with_capacity(self.live_key_bytes);
+        for symbol in &mut self.symbols {
+            let start = compacted.len() as u32;
+            compacted.extend_from_slice(key_of(&self.keys, symbol));
+            symbol.key_start = start;
+        }
+        self.keys = compacted;
     }
 
     fn ids(&self) -> impl Iterator<Item = NonZeroU32> + '_ {
@@ -588,7 +734,7 @@ mod tests {
             state: &mut SymbolPlacementState,
         ) -> bool {
             let projector = TileProjector::new(&self.camera, &tile.to_unwrapped());
-            self.index.add_bucket(tile, &projector, bucket, state, &mut self.ids, SymbolHeights::default())
+            self.index.add_bucket(tile, &projector, bucket, state, &mut self.ids, SymbolHeights::default(), None)
         }
 
         fn keep_only(&mut self, buckets: &[u32]) -> bool {
@@ -788,6 +934,40 @@ mod tests {
             fixture.add_tile(tile_id, &bucket, &mut placed);
 
             assert_eq!(ids_of(&placed), [Some(1), None], "globe={globe}");
+        }
+    }
+
+    #[test]
+    fn incremental_overscaled_updates_keep_key_order_and_match_full_rebuild() {
+        let mut fixture = Fixture::new();
+        let tile = OverscaledTileID::with_zxy(7, 0, 6, 18, 24);
+        // Duplicate keys in specific bucket order, spread west-to-east across the tile.
+        let (symbols, mut state) = bucket(
+            &[
+                (1000.0, 1000.0, "Main St"),
+                (1050.0, 1000.0, "Alpha"),
+                (8000.0, 8000.0, "Main St"),
+                (8020.0, 8000.0, "Main St"),
+                (8040.0, 8000.0, "Zebra"),
+            ],
+            1,
+        );
+        let west = camera_at(40.5, -78.0, 7.0, false);
+        let middle = camera_at(38.5, -76.0, 7.0, false);
+
+        for camera in [&west, &middle, &west, &middle] {
+            fixture.camera = camera.clone();
+            fixture.add_tile(tile, &symbols, &mut state);
+            let actual = &fixture.index.tiles[0];
+            let expected = TileIndex::new(tile, &symbols, &state, actual.viewport_stamp.clone());
+            let entries = |index: &TileIndex| {
+                index
+                    .symbols
+                    .iter()
+                    .map(|s| (key_of(&index.keys, s).to_vec(), s.symbol_index, s.id, s.cell))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(entries(actual), entries(&expected));
         }
     }
 }

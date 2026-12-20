@@ -18,6 +18,8 @@ pub struct BucketChanges {
     pub paint: bool,
     /// The opacities that placement sets.
     pub opacity: bool,
+    /// The terrain elevations that placement sets.
+    pub elevation: bool,
     /// The positions that placement moves, such as of labels along lines or
     /// at variable anchors.
     pub dynamic: bool,
@@ -27,7 +29,8 @@ pub struct BucketChanges {
 
 impl BucketChanges {
     /// Everything changed.
-    pub const ALL: BucketChanges = BucketChanges { paint: true, opacity: true, dynamic: true, sort: true };
+    pub const ALL: BucketChanges =
+        BucketChanges { paint: true, opacity: true, elevation: true, dynamic: true, sort: true };
 
     /// Whether anything changed.
     #[must_use]
@@ -40,6 +43,7 @@ impl BitOrAssign for BucketChanges {
     fn bitor_assign(&mut self, other: BucketChanges) {
         self.paint |= other.paint;
         self.opacity |= other.opacity;
+        self.elevation |= other.elevation;
         self.dynamic |= other.dynamic;
         self.sort |= other.sort;
     }

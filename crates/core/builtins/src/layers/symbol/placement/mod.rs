@@ -528,7 +528,8 @@ impl SymbolPlacement {
                 if self.bucket_states.contains_key(&key) {
                     continue;
                 }
-                if let Some((_, state)) = departing.remove(&bucket_id) {
+                if let Some((_, mut state)) = departing.remove(&bucket_id) {
+                    state.elevation_ground_id = None;
                     self.bucket_states.insert(key, state);
                 } else if let Some(bucket) = buckets.get::<SymbolBucket>(&data.bucket) {
                     self.bucket_states.insert(key, SymbolPlacementState::new(bucket));
@@ -751,14 +752,24 @@ impl Placement for SymbolPlacement {
                     continue;
                 };
                 let just_reloaded = bucket.just_reloaded.get();
-                let sorted = update_opacities
-                    && shown.update_bucket_opacities(bucket, state, just_reloaded, cx.view, data, seen_cross_tile_ids);
+                let opacity_update = if update_opacities {
+                    shown.update_bucket_opacities(bucket, state, just_reloaded, cx.view, seen_cross_tile_ids)
+                } else {
+                    vertices::OpacityUpdate::default()
+                };
+                let elevation = shown.update_bucket_elevations(bucket, state, &data.tile);
                 let translates = (&data.text_translate, &data.icon_translate);
                 let dynamic = shown.update_bucket_positions(bucket, state, cx.view, &data.tile, translates, None);
                 cx.changed.mark_wrap(
                     id,
                     wrap,
-                    BucketChanges { paint: false, opacity: update_opacities, dynamic, sort: sorted },
+                    BucketChanges {
+                        paint: false,
+                        opacity: opacity_update.opacity,
+                        elevation,
+                        dynamic,
+                        sort: opacity_update.sort,
+                    },
                 );
                 if update_opacities {
                     cx.index.set_query_order(state.bucket_instance_id, state.feature_sort_order.as_ref());
@@ -804,7 +815,10 @@ impl Placement for SymbolPlacement {
         let old = std::mem::take(&mut self.bucket_states);
         self.bucket_states = old
             .into_iter()
-            .map(|((bucket_id, wrap), state)| ((bucket_id, wrap.wrapping_add(wrap_delta)), state))
+            .map(|((bucket_id, wrap), mut state)| {
+                state.elevation_ground_id = None;
+                ((bucket_id, wrap.wrapping_add(wrap_delta)), state)
+            })
             .collect();
     }
 }

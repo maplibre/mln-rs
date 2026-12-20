@@ -16,9 +16,7 @@ use mln_style::types::{IconTextFitType, TextRotationAlignmentType, TextWritingMo
 use super::collision::{icon_overlap, text_overlap};
 use super::context::translation;
 use super::state::{BufferPlacementState, SymbolPlacementState};
-use super::{
-    BucketPlacementData, JointOpacityState, JointPlacement, PlacedTile, SymbolTranslate, Symbols, VariableOffset,
-};
+use super::{JointOpacityState, JointPlacement, PlacedTile, SymbolTranslate, Symbols, VariableOffset};
 use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket};
 use crate::layers::symbol::instance::{Justification, TextPart};
@@ -105,6 +103,13 @@ pub(crate) struct PositionsStamp {
     view: Option<(u64, PlacedTile, [Vec2; 2])>,
 }
 
+/// What [`Shown::update_bucket_opacities`] changed on a bucket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpacityUpdate {
+    pub(crate) opacity: bool,
+    pub(crate) sort: bool,
+}
+
 impl Shown<'_> {
     /// The orientation the symbol `id` shows in, where its bucket places
     /// either.
@@ -138,10 +143,10 @@ impl Shown<'_> {
             || text.runs.get(Justification::of_anchor(offset.anchor)).is_none_or(|justified| justified == run)
     }
 
-    /// Sets the opacities of the bucket's symbols from the placement, and
-    /// their heights where they stand on its ground, and returns whether
-    /// sorting the symbols for the map's bearing changed the order of the
-    /// bucket's triangles. A symbol a bucket before it in the layer has, by
+    /// Sets the opacities of the bucket's symbols from the placement, tracking
+    /// whether any run's packed opacity changed, and whether sorting the
+    /// symbols for the map's bearing changed the order of the bucket's
+    /// triangles. A symbol a bucket before it in the layer has, by
     /// `seen_cross_tile_ids`, is a duplicate, and hides.
     pub(crate) fn update_bucket_opacities(
         &self,
@@ -149,9 +154,8 @@ impl Shown<'_> {
         state: &mut SymbolPlacementState,
         just_reloaded: bool,
         view: &View,
-        data: &BucketPlacementData,
         seen_cross_tile_ids: &mut HashSet<NonZeroU32>,
-    ) -> bool {
+    ) -> OpacityUpdate {
         let layout = &*bucket.layout;
         let text_always = text_overlap(layout) == Overlap::Always;
         let icon_always = icon_overlap(layout) == Overlap::Always;
@@ -170,21 +174,10 @@ impl Shown<'_> {
         });
         let duplicate_opacity = JointOpacityState::new(JointPlacement { text: false, icon: false, skip_fade: true });
 
-        let heights = SymbolHeights::new(self.ground, data.tile.id, layout);
-        for (bucket_buf, state_buf) in
-            [(&bucket.text, &mut state.text), (&bucket.icon, &mut state.icon), (&bucket.sdf_icon, &mut state.sdf_icon)]
-        {
-            let vertices = bucket_buf.attribute_data.len();
-            state_buf.opacity_attribute_data.clear();
-            state_buf.opacity_attribute_data.reserve_exact(vertices);
-            state_buf.elevation_attribute_data.clear();
-            if heights.on_ground() {
-                state_buf.elevation_attribute_data.reserve_exact(vertices);
-            }
-            state_buf.all_hidden = true;
-        }
+        let mut text_cursor = RunOpacityCursor::new(&bucket.text, &mut state.text);
+        let mut icon_cursor = RunOpacityCursor::new(&bucket.icon, &mut state.icon);
+        let mut sdf_icon_cursor = RunOpacityCursor::new(&bucket.sdf_icon, &mut state.sdf_icon);
 
-        let mut hidden_changed = false;
         for (index, symbol) in bucket.symbol_instances.iter().enumerate() {
             let id = state.cross_tile_id(index);
             let opacity = match id {
@@ -197,25 +190,66 @@ impl Shown<'_> {
             if let Some(text) = &symbol.text {
                 let vertex = SymbolBucket::opacity_attributes(opacity.text.placed, opacity.text.opacity);
                 for (run, _) in text.runs.all() {
-                    hidden_changed |= set_run_opacity(&bucket.text, &mut state.text, run, hidden, vertex, heights);
+                    text_cursor.set_run(&bucket.text, &mut state.text, run, hidden, vertex);
                 }
             }
             if let Some(icon) = &symbol.icon {
                 let vertex = SymbolBucket::opacity_attributes(opacity.icon.placed, opacity.icon.opacity);
-                let (bucket_buf, state_buf) =
-                    if icon.sdf { (&bucket.sdf_icon, &mut state.sdf_icon) } else { (&bucket.icon, &mut state.icon) };
+                let (bucket_buf, state_buf, cursor) = if icon.sdf {
+                    (&bucket.sdf_icon, &mut state.sdf_icon, &mut sdf_icon_cursor)
+                } else {
+                    (&bucket.icon, &mut state.icon, &mut icon_cursor)
+                };
                 for (run, _) in icon.runs() {
-                    hidden_changed |= set_run_opacity(bucket_buf, state_buf, run, hidden, vertex, heights);
+                    cursor.set_run(bucket_buf, state_buf, run, hidden, vertex);
                 }
             }
         }
-        if hidden_changed {
+        let (text_opacity, text_hidden) = text_cursor.finish(&mut state.text);
+        let (icon_opacity, icon_hidden) = icon_cursor.finish(&mut state.icon);
+        let (sdf_opacity, sdf_hidden) = sdf_icon_cursor.finish(&mut state.sdf_icon);
+        let opacity_changed = text_opacity || icon_opacity || sdf_opacity;
+        if text_hidden || icon_hidden || sdf_hidden {
             // Reindexing another bucket in the same layer can flip duplicate
             // suppression here without changing this bucket's own revision.
             state.positions_stamp = None;
             state.layer_positions_stamps.clear();
         }
-        state.sort_features(bucket, -view.bearing_rad() as f32)
+        let sort = state.sort_features(bucket, -view.bearing_rad() as f32);
+        OpacityUpdate { opacity: opacity_changed, sort }
+    }
+
+    /// Samples terrain heights into `state`'s elevation buffers only when the
+    /// terrain surface (`TerrainElevation::id`) changed for this bucket,
+    /// returning whether `elevation_attribute_data` changed.
+    pub(crate) fn update_bucket_elevations(
+        &self,
+        bucket: &SymbolBucket,
+        state: &mut SymbolPlacementState,
+        tile: &PlacedTile,
+    ) -> bool {
+        let heights = SymbolHeights::new(self.ground, tile.id, &bucket.layout);
+        let ground_id = heights.on_ground().then(|| self.ground.map(TerrainElevation::id)).flatten();
+        if state.elevation_ground_id == ground_id {
+            return false;
+        }
+        state.elevation_ground_id = ground_id;
+        for (bucket_buf, state_buf) in
+            [(&bucket.text, &mut state.text), (&bucket.icon, &mut state.icon), (&bucket.sdf_icon, &mut state.sdf_icon)]
+        {
+            state_buf.elevation_attribute_data.clear();
+            if heights.on_ground() {
+                state_buf.elevation_attribute_data.reserve_exact(bucket_buf.attribute_data.len());
+                for placed in &bucket_buf.placed_symbols {
+                    extend(
+                        &mut state_buf.elevation_attribute_data,
+                        4 * placed.glyph_offsets.len(),
+                        heights.at(placed.anchor_point, placed.height_offset),
+                    );
+                }
+            }
+        }
+        true
     }
 
     /// Lays out where the bucket's labels draw, for those that follow their
@@ -636,40 +670,73 @@ impl Shown<'_> {
     }
 }
 
-/// Sets run `run` of `buffer`'s `state` hidden or not, and its vertices'
-/// opacity to `vertex` and, where its symbols stand on the ground, their height
-/// above sea level to that of its anchor standing at `heights`. The runs come
-/// in the order of their vertices, which these follow.
-fn set_run_opacity(
-    buffer: &Buffer,
-    state: &mut BufferPlacementState,
-    run: usize,
-    hidden: bool,
-    vertex: crate::layers::symbol::bucket::SymbolOpacityVertex,
-    heights: SymbolHeights<'_>,
-) -> bool {
-    let Some(placed) = buffer.placed_symbols.get(run) else {
-        return false;
-    };
-    if state.hidden.len() != buffer.placed_symbols.len() {
-        state.hidden.resize(buffer.placed_symbols.len(), false);
+/// Tracks sequential per-run opacity updates on one buffer, updating in place
+/// once initialized so unchanged settled buckets skip rewriting and re-uploading
+/// `opacity_attribute_data`.
+struct RunOpacityCursor {
+    first_fill: bool,
+    offset: usize,
+    opacity_changed: bool,
+    hidden_changed: bool,
+}
+
+impl RunOpacityCursor {
+    fn new(buffer: &Buffer, state: &mut BufferPlacementState) -> Self {
+        let vertices = buffer.attribute_data.len();
+        let first_fill = !state.opacities_initialized;
+        if first_fill {
+            state.opacity_attribute_data.clear();
+            state.opacity_attribute_data.reserve_exact(vertices);
+        }
+        if state.hidden.len() != buffer.placed_symbols.len() {
+            state.hidden.resize(buffer.placed_symbols.len(), false);
+        }
+        state.all_hidden = true;
+        RunOpacityCursor { first_fill, offset: 0, opacity_changed: first_fill && vertices > 0, hidden_changed: false }
     }
-    let changed = if let Some(slot) = state.hidden.get_mut(run) {
-        let changed = *slot != hidden;
-        *slot = hidden;
-        changed
-    } else {
-        false
-    };
-    if !hidden {
-        state.all_hidden = false;
+
+    /// Sets run `run` of `buffer`'s `state` hidden or not, and updates its
+    /// vertices' packed opacity to `vertex`. The runs come in the order of
+    /// their vertices, which these follow.
+    fn set_run(
+        &mut self,
+        buffer: &Buffer,
+        state: &mut BufferPlacementState,
+        run: usize,
+        hidden: bool,
+        vertex: crate::layers::symbol::bucket::SymbolOpacityVertex,
+    ) {
+        let Some(placed) = buffer.placed_symbols.get(run) else {
+            return;
+        };
+        if let Some(slot) = state.hidden.get_mut(run)
+            && *slot != hidden
+        {
+            *slot = hidden;
+            self.hidden_changed = true;
+        }
+        if !hidden {
+            state.all_hidden = false;
+        }
+        let vertices = 4 * placed.glyph_offsets.len();
+        if self.first_fill {
+            extend(&mut state.opacity_attribute_data, vertices, vertex);
+        } else if vertices > 0 {
+            let end = self.offset + vertices;
+            if let Some(slice) = state.opacity_attribute_data.get_mut(self.offset..end)
+                && slice.first() != Some(&vertex)
+            {
+                slice.fill(vertex);
+                self.opacity_changed = true;
+            }
+        }
+        self.offset += vertices;
     }
-    let vertices = 4 * placed.glyph_offsets.len();
-    extend(&mut state.opacity_attribute_data, vertices, vertex);
-    if heights.on_ground() {
-        extend(&mut state.elevation_attribute_data, vertices, heights.at(placed.anchor_point, placed.height_offset));
+
+    fn finish(self, state: &mut BufferPlacementState) -> (bool, bool) {
+        state.opacities_initialized = true;
+        (self.opacity_changed, self.hidden_changed)
     }
-    changed
 }
 
 #[cfg(test)]
@@ -805,5 +872,113 @@ mod tests {
         assert!(!frames.update(false, &there, Some(2)));
         assert!(frames.update(false, &there, None), "the terrain gone");
         assert!(!frames.update(false, &there, None));
+    }
+
+    #[test]
+    fn settled_opacities_and_unchanged_ground_skip_dirtying() {
+        use mln_style::bitmap::PremultipliedImage;
+        use mln_style::tileset::RasterEncoding;
+
+        use crate::layers::symbol::anchor::Anchor;
+        use crate::layers::symbol::bucket::{PlacedSymbol, SymbolLayoutVertex};
+        use crate::layers::symbol::instance::{SymbolInstance, TextPart, TextRuns, WritingMode};
+        use crate::layers::symbol::placement::collision_feature::{CollisionFeature, LineCollision};
+        use crate::layers::symbol::pool::PoolRange;
+
+        let mut b = bucket(false);
+        let glyph_offsets = PoolRange::extend(&mut b.text.pools.glyph_offsets, [0.0_f32]);
+        b.text.attribute_data.get_mut().extend([SymbolLayoutVertex::default(); 4]);
+        b.text.placed_symbols.push(PlacedSymbol {
+            anchor_point: Vec2::new(4096.0, 4096.0),
+            segment: 0,
+            lower_size: 16.0,
+            upper_size: 16.0,
+            line_offset: [0.0; 2],
+            writing_modes: WritingMode::Horizontal,
+            line: PoolRange::default(),
+            tile_distances: PoolRange::default(),
+            glyph_offsets,
+            glyph_span: [0.0, 0.0],
+            start_index: 0,
+            angle: 0.0,
+            height_offset: 0.0,
+        });
+        b.symbol_instances.push(SymbolInstance {
+            anchor: Anchor::new(4096.0, 4096.0, 0.0, None),
+            key: PoolRange::default(),
+            data_feature_index: 0,
+            sort_index: 0,
+            height_offset: 0.0,
+            text: Some(TextPart {
+                runs: TextRuns { horizontal: [Some(0); 3], vertical: None },
+                collision: CollisionFeature { boxes: PoolRange::default(), line_collision: LineCollision::None },
+                vertical_collision: None,
+                box_scale: 1.0,
+                variable_anchors: None,
+            }),
+            icon: None,
+        });
+
+        let mut state = SymbolPlacementState::new(&b);
+        let id = NonZeroU32::MIN;
+        state.set_cross_tile_id(0, Some(id));
+        let view = view_at(-76.0);
+        let tile_id = OverscaledTileID::with_zxy(6, 0, 6, 18, 24);
+        let tile = PlacedTile {
+            id: tile_id.to_unwrapped(),
+            overscaled_id: tile_id,
+            hold_for_fade: false,
+            projection: ProjectionData::default(),
+            matrix: DMat4::IDENTITY,
+        };
+
+        let mut symbols = Symbols::default();
+        symbols
+            .opacities
+            .insert(id, JointOpacityState::new(JointPlacement { text: true, icon: false, skip_fade: true }));
+        let mut scratch = LinePlacerScratch::default();
+        let mut seen = HashSet::default();
+
+        let update_op = |symbols: &Symbols,
+                         state: &mut SymbolPlacementState,
+                         seen: &mut HashSet<NonZeroU32>,
+                         scratch: &mut LinePlacerScratch| {
+            seen.clear();
+            let shown = Shown { symbols, ground: None, stamps: UpdateStamps::default(), line_placer: scratch };
+            shown.update_bucket_opacities(&b, state, false, &view, seen)
+        };
+
+        assert!(update_op(&symbols, &mut state, &mut seen, &mut scratch).opacity, "first fill dirties opacity");
+        assert!(!update_op(&symbols, &mut state, &mut seen, &mut scratch).opacity, "settled repeat skips dirtying");
+
+        // Changing packed opacity dirties again, then settles again.
+        symbols
+            .opacities
+            .insert(id, JointOpacityState::new(JointPlacement { text: false, icon: false, skip_fade: true }));
+        assert!(update_op(&symbols, &mut state, &mut seen, &mut scratch).opacity, "hidden transition dirties opacity");
+        assert!(!update_op(&symbols, &mut state, &mut seen, &mut scratch).opacity, "hidden repeat skips dirtying");
+
+        // Elevation tracks TerrainElevation::id independently of opacity ticks.
+        let mut dem = PremultipliedImage::new(Size::new(4, 4));
+        for px in dem.data.as_chunks_mut::<4>().0 {
+            *px = [128, 0, 0, 255];
+        }
+        let ground_a = mln_engine::bench::ground(tile_id, tile_id, &dem, RasterEncoding::Terrarium, 1.0).unwrap();
+        let ground_b = mln_engine::bench::ground(tile_id, tile_id, &dem, RasterEncoding::Terrarium, 2.0).unwrap();
+
+        let update_el =
+            |ground: Option<&TerrainElevation>, state: &mut SymbolPlacementState, scratch: &mut LinePlacerScratch| {
+                let shown = Shown { symbols: &symbols, ground, stamps: UpdateStamps::default(), line_placer: scratch };
+                shown.update_bucket_elevations(&b, state, &tile)
+            };
+
+        assert!(!update_el(None, &mut state, &mut scratch), "no terrain stays clean");
+        assert!(update_el(Some(&ground_a), &mut state, &mut scratch), "terrain appeared");
+        assert_eq!(state.text.elevation_attribute_data.len(), 4);
+        assert!(!update_el(Some(&ground_a), &mut state, &mut scratch), "same terrain surface stays clean");
+        assert!(update_el(Some(&ground_b), &mut state, &mut scratch), "new terrain surface dirties elevation");
+        assert!(update_el(None, &mut state, &mut scratch), "terrain removed dirties elevation");
+        assert_eq!(state.text.elevation_attribute_data, [0.0_f32; 0]);
+        assert!(!update_el(None, &mut state, &mut scratch), "subsequent off-terrain stays clean");
     }
 }

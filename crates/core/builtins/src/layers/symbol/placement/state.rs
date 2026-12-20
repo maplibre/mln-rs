@@ -27,6 +27,8 @@ pub(crate) struct BufferPlacementState {
     /// Per-vertex opacity values written by placement; empty until the first
     /// opacity update.
     pub(crate) opacity_attribute_data: Vec<SymbolOpacityVertex>,
+    /// Whether `opacity_attribute_data` has been populated at least once.
+    pub(crate) opacities_initialized: bool,
     /// Per-vertex heights above sea level, in meters, where symbols stand on
     /// terrain ground; empty otherwise.
     pub(crate) elevation_attribute_data: Vec<f32>,
@@ -110,6 +112,9 @@ pub(crate) struct SymbolPlacementState {
     /// follower layer's own; `None` until it lays them out.
     pub(crate) positions_stamp: Option<PositionsStamp>,
     pub(crate) layer_positions_stamps: BTreeMap<String, PositionsStamp>,
+    /// The [`TerrainElevation::id`] last sampled into `elevation_attribute_data`
+    /// (`None` when off-ground or without terrain).
+    pub(crate) elevation_ground_id: Option<u64>,
     pub(crate) feature_sort_order: Option<Arc<Vec<usize>>>,
     pub(crate) text: BufferPlacementState,
     pub(crate) icon: BufferPlacementState,
@@ -129,6 +134,7 @@ impl SymbolPlacementState {
             dynamic_icon_translation: Vec2::ZERO,
             positions_stamp: None,
             layer_positions_stamps: BTreeMap::new(),
+            elevation_ground_id: None,
             feature_sort_order: None,
             text: BufferPlacementState::new(bucket.text.placed_symbols.len()),
             icon: BufferPlacementState::new(bucket.icon.placed_symbols.len()),

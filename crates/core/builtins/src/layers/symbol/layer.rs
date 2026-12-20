@@ -322,6 +322,8 @@ impl SharedVertices {
         }
         if changes.opacity {
             rebound |= vertices.set_fade_opacity(res, buffer, placed);
+        }
+        if changes.elevation {
             rebound |= vertices.set_elevation(res, cx.geometry, buffer, placed);
         }
         if changes.paint
