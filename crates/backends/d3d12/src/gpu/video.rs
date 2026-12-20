@@ -6,11 +6,11 @@ use mln_gfx::Size;
 use mln_gfx::gpu::validation::TextureInfo;
 use mln_gfx::gpu::{GpuError, GpuImage, TextureFormat, TextureId, TextureUsage};
 use mln_gfx::video::{GpuFrame, ImportedPlanes, PlaneLayout};
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{E_OUTOFMEMORY, HANDLE};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_STATE_COMMON,
-    D3D12_SHADER_RESOURCE_VIEW_DESC, D3D12_SHADER_RESOURCE_VIEW_DESC_0, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_TEX2D_SRV,
-    ID3D12Resource,
+    D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON, D3D12_SHADER_RESOURCE_VIEW_DESC,
+    D3D12_SHADER_RESOURCE_VIEW_DESC_0, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_TEX2D_SRV, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -28,10 +28,17 @@ struct Plane {
     size: Size,
 }
 
-/// The planes of a frame of `layout` in a resource of `format` and `size`,
+/// The planes of a frame of `layout` in a shared resource,
 /// `None` for a pair the backend doesn't import.
-fn planes(layout: PlaneLayout, format: DXGI_FORMAT, size: Size) -> Option<Vec<Plane>> {
-    match (layout, format) {
+fn planes(layout: PlaneLayout, desc: &D3D12_RESOURCE_DESC, size: Size) -> Option<Vec<Plane>> {
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || desc.DepthOrArraySize != 1
+        || desc.SampleDesc.Count != 1
+        || desc.Flags.contains(D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)
+    {
+        return None;
+    }
+    match (layout, desc.Format) {
         (PlaneLayout::Rgba, DXGI_FORMAT_B8G8R8A8_UNORM) => {
             Some(vec![Plane { format: TextureFormat::Bgra8Unorm, slice: 0, size }])
         }
@@ -69,7 +76,14 @@ impl D3d12Gpu {
         unsafe { self.device.device().OpenSharedHandle(HANDLE(handle.as_raw_handle()), &raw mut resource) }
             // A texture of another adapter, or one D3D12 can't open: the
             // player sends frames in memory instead.
-            .map_err(|error| GpuError::Unsupported(format!("opening the video frame's shared texture: {error}")))?;
+            .map_err(|error| {
+                let message = format!("opening the video frame's shared texture: {error}");
+                if error.code() == E_OUTOFMEMORY {
+                    GpuError::OutOfMemory(message)
+                } else {
+                    GpuError::Unsupported(message)
+                }
+            })?;
         let resource =
             resource.ok_or_else(|| GpuError::Invalid("the video frame's handle names no resource".to_owned()))?;
         // SAFETY: a plain query.
@@ -81,17 +95,8 @@ impl D3d12Gpu {
         if size.is_empty() {
             return Err(GpuError::Invalid("the video frame's texture is empty".to_owned()));
         }
-        let planes = (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            && desc.DepthOrArraySize == 1
-            && desc.SampleDesc.Count == 1)
-            .then(|| planes(*layout, desc.Format, size))
-            .flatten()
-            .ok_or_else(|| {
-                GpuError::Unsupported(format!(
-                    "a {layout:?} video frame in a texture of format {} (array size {}, samples {})",
-                    desc.Format.0, desc.DepthOrArraySize, desc.SampleDesc.Count
-                ))
-            })?;
+        let planes = planes(*layout, &desc, size)
+            .ok_or_else(|| GpuError::Unsupported(format!("cannot sample a {layout:?} video frame from {desc:?}")))?;
         let mut ids: Vec<TextureId> = Vec::with_capacity(planes.len());
         for plane in planes {
             let memory = TextureMemory::of_frame(resource.clone(), keep_alive.clone());
@@ -155,7 +160,7 @@ mod tests {
     use mln_gfx::video::YuvColor;
     use windows::Win32::Foundation::GENERIC_ALL;
     use windows::Win32::Graphics::Direct3D12::{
-        D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, ID3D12DeviceChild,
+        D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, ID3D12DeviceChild,
     };
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
     use windows::core::{Interface as _, PCWSTR};
@@ -201,6 +206,21 @@ mod tests {
             OwnedHandle::from_raw_handle(handle.0)
         };
         GpuFrame::DxgiSharedHandle { handle, layout, color: YuvColor::default() }
+    }
+
+    #[test]
+    fn a_frame_must_allow_shader_reads() {
+        let mut desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            DepthOrArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let size = Size::new(8, 8);
+        assert!(planes(PlaneLayout::Rgba, &desc, size).is_some());
+        desc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+        assert!(planes(PlaneLayout::Rgba, &desc, size).is_none());
     }
 
     #[test]
