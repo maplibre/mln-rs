@@ -9,7 +9,10 @@ use mln_style::range::Range;
 use mln_style::time::Instant;
 
 use super::{GLOBE_BASE_LEVEL_MAX_RADIUS, GLOBE_BASE_LEVEL_MAX_ZOOM, Place, Rendered, SourceTiles, TileFade};
+use crate::camera::View;
 use crate::layer::tile_layout::LayoutParams;
+use crate::map::MapMode;
+use crate::source::Cover;
 use crate::source::erased::ErasedOrigin;
 use crate::tile::tile_range::TileRange;
 use crate::tile::{DataTileID, OverscaledTileID, UnwrappedTileID};
@@ -106,10 +109,35 @@ impl WantedTiles {
 
 /// The ideal and prefetched tile covers and source-bounds range computed for
 /// one cover update.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct DesiredCovers {
     pub(super) ideal: Vec<OverscaledTileID>,
     pub(super) coarse: Vec<DataTileID>,
     pub(super) tile_range: Option<TileRange>,
+}
+
+/// Every input to `SourceTiles::compute_desired_covers` when terrain is absent
+/// and the source renders. While every field stays equal, the computed cover is
+/// unchanged.
+#[derive(Clone, PartialEq)]
+pub(super) struct CoverCacheKey {
+    pub(super) view: View,
+    pub(super) min_zoom: f64,
+    pub(super) max_zoom: f64,
+    pub(super) mode: MapMode,
+    pub(super) prefetch_zoom_delta: u8,
+    pub(super) max_parent_tile_overscale_factor: Option<u8>,
+    pub(super) tile_lod_zoom_tolerance: f64,
+    pub(super) tile_lod_zoom_shift: f64,
+    pub(super) cover: Cover,
+    pub(super) max_content_elevation: f32,
+}
+
+/// Cached output of `compute_desired_covers` together with the key that
+/// produced it (`None` when the cover is not cacheable).
+pub(super) struct CachedCovers {
+    pub(super) key: Option<CoverCacheKey>,
+    pub(super) covers: DesiredCovers,
 }
 
 /// Refreshes an active cover tile if its recorded `source_version` lags behind

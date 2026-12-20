@@ -19,7 +19,8 @@ use mln_style::time::Instant;
 use mln_style::{Source, constants};
 
 use self::cover::{
-    CoverScratch, CoverTileStorage, DesiredCovers, fade_tiles, keeps_globe_base_level, refresh_if_stale_fallback,
+    CachedCovers, CoverCacheKey, CoverScratch, CoverTileStorage, DesiredCovers, fade_tiles, keeps_globe_base_level,
+    refresh_if_stale_fallback,
 };
 use crate::camera::ApparentZoom;
 use crate::draw::context::Context;
@@ -214,6 +215,11 @@ pub(crate) struct SourceTiles {
     last_tile_range: Option<TileRange>,
     /// What each cover update builds, kept for the allocations.
     scratch: CoverScratch,
+    /// Cached desired covers for stationary frames when terrain is absent.
+    cached_cover: Option<CachedCovers>,
+    /// Number of times `compute_desired_covers` ran on this source.
+    #[cfg(test)]
+    cover_computations: u64,
     /// The last update's ideal cover, inside the source's bounds, for the
     /// benchmarks' measure of what a frame shows (`crate::bench`).
     #[cfg(feature = "bench")]
@@ -239,6 +245,9 @@ impl SourceTiles {
             bounds_world_box: None,
             last_tile_range: None,
             scratch: CoverScratch::default(),
+            cached_cover: None,
+            #[cfg(test)]
+            cover_computations: 0,
             #[cfg(feature = "bench")]
             ideal: Vec::new(),
         }
@@ -354,6 +363,7 @@ impl SourceTiles {
     /// The cover clamps root wraps tightly around the camera, so a wrap jump
     /// never overflows `i16` and shifting uniformly preserves sorted order.
     pub(crate) fn shift_rendered_wraps(&mut self, wrap_delta: i16) {
+        self.cached_cover = None;
         self.rendered.map_keys_monotonic(|id| *id = id.shifted(wrap_delta));
         for id in self.occluders.iter_mut().chain(&mut self.clip_occluders) {
             *id = id.shifted(wrap_delta);
@@ -475,7 +485,8 @@ impl SourceTiles {
         self.update_raster_pixels(update.layers, ctx);
 
         let fade = self.tile_fade(update);
-        let desired = self.compute_desired_covers(update);
+        let cached = self.resolve_desired_covers(update);
+        let desired = &cached.covers;
         self.last_tile_range = desired.tile_range;
 
         #[cfg(feature = "bench")]
@@ -491,10 +502,13 @@ impl SourceTiles {
         self.cache_release_loading(ctx, |_| true);
 
         let mut scratch = std::mem::take(&mut self.scratch);
-        self.apply_cover(update, &desired, relayout, fade, &mut scratch, ctx);
-        self.reconcile_cache_and_stale_tiles(update, &desired, &mut scratch, relayout, ctx);
+        self.apply_cover(update, desired, relayout, fade, &mut scratch, ctx);
+        self.reconcile_cache_and_stale_tiles(update, desired, &mut scratch, relayout, ctx);
         self.update_rendered_layers_and_masks(update.layers, &mut scratch);
         self.scratch = scratch;
+        if cached.key.is_some() {
+            self.cached_cover = Some(cached);
+        }
     }
 
     fn release_cover_when_idle(&mut self, relayout: bool, ctx: &mut StoreContext) {
@@ -520,11 +534,48 @@ impl SourceTiles {
         self.occluders.clear();
         self.clip_occluders.clear();
         self.last_tile_range = None;
+        self.cached_cover = None;
         #[cfg(feature = "bench")]
         self.ideal.clear();
     }
 
-    fn compute_desired_covers(&mut self, update: &CoverUpdate<'_, '_>) -> DesiredCovers {
+    fn resolve_desired_covers(&mut self, update: &CoverUpdate<'_, '_>) -> CachedCovers {
+        let max_content_elevation = self.update_max_content_elevation(update.layers);
+        let parameters = update.parameters;
+        let cache_key = (update.needs_rendering && parameters.terrain.is_none()).then(|| CoverCacheKey {
+            view: parameters.view.clone(),
+            min_zoom: parameters.min_zoom,
+            max_zoom: parameters.max_zoom,
+            mode: parameters.mode,
+            prefetch_zoom_delta: update
+                .style_source
+                .common()
+                .prefetch_zoom_delta
+                .unwrap_or(parameters.prefetch_zoom_delta),
+            max_parent_tile_overscale_factor: update.style_source.common().max_overscale_factor,
+            tile_lod_zoom_tolerance: parameters.tile_lod_zoom_tolerance,
+            tile_lod_zoom_shift: parameters.tile_lod_zoom_shift,
+            cover: update.cover,
+            max_content_elevation,
+        });
+        if let Some(key) = &cache_key
+            && let Some(cached) = self.cached_cover.take()
+            && cached.key.as_ref() == Some(key)
+        {
+            return cached;
+        }
+        // Drop any cached cover on miss, when rendering is off, or while
+        // terrain is active (`ElevationRanges` has no separate change epoch).
+        self.cached_cover = None;
+        let covers = self.compute_desired_covers(update, max_content_elevation);
+        CachedCovers { key: cache_key, covers }
+    }
+
+    fn compute_desired_covers(&mut self, update: &CoverUpdate<'_, '_>, max_content_elevation: f32) -> DesiredCovers {
+        #[cfg(test)]
+        {
+            self.cover_computations += 1;
+        }
         let parameters = update.parameters;
         let view = parameters.view;
         let min_zoom = view
@@ -557,7 +608,7 @@ impl SourceTiles {
             zoom_tolerance: parameters.tile_lod_zoom_tolerance,
             requested_zoom: Some(requested_zoom),
             round_zoom: info.round_zoom,
-            max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
+            max_content_elevation: f64::from(max_content_elevation),
             // A raster tile's pixels stay inside it, and in tile mode the one
             // tile draws its neighbors' features from its buffer.
             content_overflows: self.info.kind == TileKind::Geometry && parameters.mode != MapMode::Tile,
@@ -1229,6 +1280,7 @@ impl SourceTiles {
         self.occluders.clear();
         self.clip_occluders.clear();
         self.last_tile_range = None;
+        self.cached_cover = None;
         for (_, slot) in std::mem::take(&mut self.tiles) {
             retire(&self.info, slot.tile, ctx);
         }
@@ -1246,5 +1298,201 @@ impl SourceTiles {
     #[must_use]
     pub(crate) fn has_tile_fades(&self) -> bool {
         self.rendered.values().any(|entry| entry.fade.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::geo::LatLng;
+    use mln_style::range::Range;
+    use mln_style::size::Size;
+    use mln_style::source::SourceCommon;
+    use mln_style::sources::vector_source;
+    use mln_style::tileset::PartialTileset;
+
+    use super::*;
+    use crate::camera::transform::Transform;
+    use crate::camera::{CameraOptions, ConstrainMode};
+    use crate::render::terrain::{ElevationRanges, TerrainCover};
+    use crate::source::{LoadContext, OriginUpdate, TileOrigin};
+    use crate::worker::job::SourceKey;
+
+    struct StubOrigin;
+
+    impl TileOrigin for StubOrigin {
+        type Tile = ();
+        type Reply = ();
+
+        fn kind(&self) -> TileKind {
+            TileKind::Geometry
+        }
+
+        fn update(&mut self, _update: &mut OriginUpdate<'_, Self>) -> Option<Cover> {
+            None
+        }
+
+        fn start(&mut self, _cx: &mut LoadContext<'_, '_, Self::Reply>) -> Self::Tile {}
+
+        fn receive(&mut self, (): &mut (), (): (), _cx: &mut LoadContext<'_, '_, Self::Reply>) {}
+    }
+
+    fn test_source_tiles() -> SourceTiles {
+        SourceTiles::new(SourceInfo::new(SourceKey(1), "test".to_owned(), Box::new(StubOrigin)))
+    }
+
+    fn test_cover() -> Cover {
+        Cover {
+            tile_size: 512,
+            zoom_range: Range::new(0, 14),
+            bounds: None,
+            round_zoom: false,
+            overscale: true,
+            prefetch: true,
+            synchronous: false,
+        }
+    }
+
+    fn test_parameters<'a>(view: &'a crate::camera::View, terrain: Option<&'a TerrainCover>) -> TileParameters<'a> {
+        TileParameters {
+            pixel_ratio: 1.0,
+            view,
+            min_zoom: 0.0,
+            max_zoom: 22.0,
+            file_source: None,
+            mode: MapMode::Continuous,
+            time: None,
+            prefetch_zoom_delta: 4,
+            tile_lod_zoom_tolerance: 0.0,
+            tile_lod_zoom_shift: 0.0,
+            subdivision_granularity: SubdivisionGranularitySetting::none(),
+            global_state: None,
+            font_faces: None,
+            glyph_url: "",
+            placement_commits: 0,
+            terrain,
+        }
+    }
+
+    fn resolve(
+        tiles: &mut SourceTiles,
+        params: &TileParameters<'_>,
+        style_source: &Source,
+        cover: Cover,
+    ) -> DesiredCovers {
+        let transforms = SourceTransforms::default();
+        let update = CoverUpdate {
+            layers: &[],
+            transforms: &transforms,
+            needs_rendering: true,
+            needs_relayout: false,
+            terrain_reads: &[],
+            aux_reads: &[],
+            parameters: params,
+            style_source,
+            cover,
+        };
+        let cached = tiles.resolve_desired_covers(&update);
+        let desired = cached.covers.clone();
+        if cached.key.is_some() {
+            tiles.cached_cover = Some(cached);
+        }
+        desired
+    }
+
+    #[test]
+    fn stationary_frames_reuse_cached_cover_and_input_changes_invalidate_it() {
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(512, 512)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(LatLng::new(37.77, -122.42).unwrap()),
+            zoom: Some(6.0),
+            pitch: Some(60.0),
+            ..Default::default()
+        });
+
+        let style_source = vector_source("test", None, PartialTileset::default());
+        let cover = test_cover();
+        let mut tiles = test_source_tiles();
+
+        // First call computes the cover; repeated stationary call reuses it.
+        let view1 = transform.view().clone();
+        let params1 = test_parameters(&view1, None);
+        let first = resolve(&mut tiles, &params1, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 1);
+        assert_ne!(first.ideal.len(), 0);
+
+        let second = resolve(&mut tiles, &params1, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 1);
+        assert_eq!(second, first);
+
+        // Moving the camera invalidates the cached cover.
+        transform.jump_to(&CameraOptions {
+            center: Some(LatLng::new(40.71, -74.0).unwrap()),
+            zoom: Some(7.0),
+            pitch: Some(60.0),
+            ..Default::default()
+        });
+        let view2 = transform.view().clone();
+        let params2 = test_parameters(&view2, None);
+        let moved = resolve(&mut tiles, &params2, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 2);
+        assert_ne!(moved.ideal, first.ideal);
+
+        // Stationary at the new pose hits the cache again.
+        let moved_again = resolve(&mut tiles, &params2, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 2);
+        assert_eq!(moved_again, moved);
+
+        // Raising `max_content_elevation` invalidates the cache.
+        tiles.max_content_elevation = 500.0;
+        let elevated = resolve(&mut tiles, &params2, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 3);
+        assert_eq!(resolve(&mut tiles, &params2, &style_source, cover), elevated);
+        assert_eq!(tiles.cover_computations, 3);
+
+        // Changing LOD / prefetch / cover parameters invalidates the cache.
+        let mut shifted_params = params2.clone();
+        shifted_params.tile_lod_zoom_shift = 1.0;
+        let _ = resolve(&mut tiles, &shifted_params, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 4);
+
+        let mut source_prefetch =
+            style_source.with_common(SourceCommon { prefetch_zoom_delta: Some(2), ..*style_source.common() });
+        let _ = resolve(&mut tiles, &shifted_params, &source_prefetch, cover);
+        assert_eq!(tiles.cover_computations, 5);
+
+        source_prefetch = style_source.with_common(SourceCommon {
+            prefetch_zoom_delta: Some(2),
+            max_overscale_factor: Some(2),
+            ..*style_source.common()
+        });
+        let _ = resolve(&mut tiles, &shifted_params, &source_prefetch, cover);
+        assert_eq!(tiles.cover_computations, 6);
+
+        let smaller_tiles = Cover { tile_size: 256, ..cover };
+        let _ = resolve(&mut tiles, &shifted_params, &source_prefetch, smaller_tiles);
+        assert_eq!(tiles.cover_computations, 7);
+
+        // Activating or updating a terrain cover invalidates and bypasses the
+        // cache so updated elevation ranges always take effect.
+        let mut ranges_a = ElevationRanges::default();
+        ranges_a.insert(CanonicalTileID::new(0, 0, 0), 0.0, 100.0);
+        let terrain_a = TerrainCover::new(&view2, "dem", 256, Range::new(0, 14), ranges_a);
+        let params_terrain_a = test_parameters(&view2, Some(&terrain_a));
+        let _ = resolve(&mut tiles, &params_terrain_a, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 8);
+
+        let mut ranges_b = ElevationRanges::default();
+        ranges_b.insert(CanonicalTileID::new(0, 0, 0), 0.0, 5000.0);
+        let terrain_b = TerrainCover::new(&view2, "dem", 256, Range::new(0, 14), ranges_b);
+        let params_terrain_b = test_parameters(&view2, Some(&terrain_b));
+        let _ = resolve(&mut tiles, &params_terrain_b, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 9);
+
+        // Turning terrain off recomputes and resumes caching on stationary frames.
+        let _ = resolve(&mut tiles, &params2, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 10);
+        let _ = resolve(&mut tiles, &params2, &style_source, cover);
+        assert_eq!(tiles.cover_computations, 10);
     }
 }
