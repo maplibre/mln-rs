@@ -67,7 +67,7 @@ impl Layout {
         }
     }
 
-    fn to_yuv420(self, color: YuvColor) -> Result<Yuv420Layout, String> {
+    fn to_yuv420(self, color: YuvColor, rotation: i32) -> Result<Yuv420Layout, String> {
         let format = match self.pixel_format {
             ffi::PIXEL_FORMAT_NV12 => Yuv420Format::Nv12,
             ffi::PIXEL_FORMAT_NV21 => Yuv420Format::Nv21,
@@ -82,6 +82,7 @@ impl Layout {
             top: self.top,
             size: Size::new(self.width, self.height),
             color,
+            rotation,
         })
     }
 }
@@ -130,6 +131,7 @@ struct OhosBackend {
     width: i32,
     height: i32,
     start_time_us: Option<i64>,
+    rotation: i32,
     color: YuvColor,
 }
 
@@ -162,6 +164,7 @@ impl CodecBackend for OhosBackend {
         })?;
         let width = format.int(Key::Width).ok_or("the video track has no width")?;
         let height = format.int(Key::Height).ok_or("the video track has no height")?;
+        let rotation = format.int(Key::Rotation).unwrap_or(0);
         let start_time_us = format.track_start_time_us().or_else(|| source.start_time_us());
         let demuxer = Demuxer::new(&source, track)?;
         let decoder = if prefer_gpu {
@@ -173,11 +176,15 @@ impl CodecBackend for OhosBackend {
             Decoder::new(&format, width, height, Mode::Cpu)?
         };
         let color = color(Some(&format), YuvColor::default_for_height(height.max(0) as u32));
-        Ok(Self { decoder: Some(decoder), demuxer, source, format, width, height, start_time_us, color })
+        Ok(Self { decoder: Some(decoder), demuxer, source, format, width, height, start_time_us, rotation, color })
     }
 
     fn start_time_us(&self) -> Option<i64> {
         self.start_time_us
+    }
+
+    fn duration_us(&self) -> Option<i64> {
+        self.demuxer.duration_us
     }
 
     fn mode(&self) -> Mode {
@@ -277,11 +284,10 @@ impl CodecBackend for OhosBackend {
             }
             Mode::Cpu => {
                 let decoder = self.decoder()?;
-                let layout = decoder.layout;
-                let yuv = layout.to_yuv420(self.color)?;
+                let yuv = decoder.layout.to_yuv420(self.color, self.rotation)?;
                 let copied = decoder.codec.output_bytes(index, attr).and_then(|bytes| copy_yuv_420(bytes, &yuv));
                 decoder.codec.free_output(index)?;
-                VideoFrame { size: Size::new(layout.width, layout.height), pixels: copied?, time }
+                VideoFrame { size: yuv.display_size(), pixels: copied?, time }
             }
         };
         Ok(Some(frame))

@@ -15,7 +15,7 @@ use ohos_media_sys::avbuffer_info::{OH_AVCodecBufferAttr, OH_AVCodecBufferFlags}
 use ohos_media_sys::avcodec_base::{
     OH_AVCodec, OH_AVDataSourceExt, OH_AVSeekMode, OH_MD_KEY_CODEC_MIME, OH_MD_KEY_DURATION,
     OH_MD_KEY_ENABLE_SYNC_MODE, OH_MD_KEY_HEIGHT, OH_MD_KEY_MATRIX_COEFFICIENTS, OH_MD_KEY_PIXEL_FORMAT,
-    OH_MD_KEY_RANGE_FLAG, OH_MD_KEY_START_TIME, OH_MD_KEY_TRACK_COUNT, OH_MD_KEY_TRACK_START_TIME,
+    OH_MD_KEY_RANGE_FLAG, OH_MD_KEY_ROTATION, OH_MD_KEY_START_TIME, OH_MD_KEY_TRACK_COUNT, OH_MD_KEY_TRACK_START_TIME,
     OH_MD_KEY_TRACK_TYPE, OH_MD_KEY_VIDEO_CROP_LEFT, OH_MD_KEY_VIDEO_CROP_TOP, OH_MD_KEY_VIDEO_PIC_HEIGHT,
     OH_MD_KEY_VIDEO_PIC_WIDTH, OH_MD_KEY_VIDEO_SLICE_HEIGHT, OH_MD_KEY_VIDEO_STRIDE, OH_MD_KEY_WIDTH, OH_MediaType,
 };
@@ -54,7 +54,7 @@ use ohos_window_sys::native_image::{
 use ohos_window_sys::native_window::OH_NativeWindow_NativeObjectUnreference;
 use parking_lot::Mutex;
 
-use crate::sources::video::codec_player::{CallbackSignal, read_full_uninit};
+use crate::sources::video::codec_player::CallbackSignal;
 
 pub(super) const END_OF_STREAM: u32 = OH_AVCodecBufferFlags::EOS.0;
 const MEDIA_TYPE_VIDEO: i32 = OH_MediaType::MEDIA_TYPE_VID.0.cast_signed();
@@ -82,6 +82,7 @@ fn empty_attr() -> BufferAttr {
 pub(super) enum Key {
     TrackCount,
     TrackType,
+    Rotation,
     Width,
     Height,
     PixelFormat,
@@ -103,6 +104,7 @@ impl Key {
             match self {
                 Key::TrackCount => OH_MD_KEY_TRACK_COUNT,
                 Key::TrackType => OH_MD_KEY_TRACK_TYPE,
+                Key::Rotation => OH_MD_KEY_ROTATION,
                 Key::Width => OH_MD_KEY_WIDTH,
                 Key::Height => OH_MD_KEY_HEIGHT,
                 Key::PixelFormat => OH_MD_KEY_PIXEL_FORMAT,
@@ -149,7 +151,7 @@ unsafe extern "C" fn read_at(buffer: *mut OH_AVBuffer, length: i32, offset: i64,
         };
         // A short read ends the data, so a read fills the buffer but at the end
         // of the video.
-        match read_full_uninit(&reader.bytes, offset, data) {
+        match reader.bytes.begin_read().read_full_uninit(offset, data) {
             Ok(0) if !data.is_empty() => READ_END,
             Ok(count) => i32::try_from(count).unwrap_or(READ_FAILED),
             Err(error) => {
@@ -320,7 +322,7 @@ pub(super) struct Demuxer {
     raw: NonNull<OH_AVDemuxer>,
     track: u32,
     /// The video's duration in microseconds, past which seeks fail.
-    duration_us: Option<i64>,
+    pub(super) duration_us: Option<i64>,
 }
 
 // SAFETY: as for `AvSource`.
