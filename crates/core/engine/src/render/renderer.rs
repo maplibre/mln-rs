@@ -669,7 +669,8 @@ impl Encoder {
         // The tiles' atlas first, whose textures the tiles bind, then the
         // tiles' buckets.
         orchestrator.upload_atlas(gpu, parameters.context);
-        let sources_ready = orchestrator.upload_sources(gpu, parameters.context);
+        let sources_ready =
+            orchestrator.upload_sources(gpu, parameters.context, update_parameters.still_image.is_some());
 
         // - DRAW UPDATE ---------------------------------------------------
         // The layers' draws of the frame.

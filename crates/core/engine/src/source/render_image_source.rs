@@ -25,7 +25,7 @@ use crate::image::ImageFrame;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::log_target;
 use crate::render::tile::{RenderTile, TileContent};
-use crate::source::render_source::{RenderSourceBase, RenderTileParameters};
+use crate::source::render_source::{RenderSourceBase, RenderTileParameters, UploadStatus};
 use crate::source::video_texture::VideoTexture;
 use crate::source::{ImageOf, SourceImage, SourcePixels};
 use crate::tile::UnwrappedTileID;
@@ -382,10 +382,10 @@ impl ImageTile {
     /// standalone GPU texture.
     fn upload_video(&mut self, gpu: &mut dyn Gpu, context: &mut Context, video: &mut VideoTexture) -> UploadStatus {
         let status = video.upload(gpu, context, &mut self.dynamic_texture);
-        if status.rebound {
+        if matches!(status, UploadStatus::Updated { rebound: true }) {
             self.generation += 1;
         }
-        UploadStatus { ready: status.ready, changed: status.changed }
+        status
     }
 }
 
@@ -531,19 +531,6 @@ impl ProjectedQuad {
             QuadResolution::Pending | QuadResolution::Empty => None,
         }
     }
-}
-
-/// Result of uploading a render source for the current frame.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct UploadStatus {
-    /// Whether the source can satisfy a still render request.
-    pub(crate) ready: bool,
-    /// Whether a dynamic or video texture updated in place (invalidating terrain drapes).
-    pub(crate) changed: bool,
-}
-
-impl UploadStatus {
-    pub(crate) const UNCHANGED: Self = Self { ready: true, changed: false };
 }
 
 pub(crate) struct RenderImageSource {
@@ -848,7 +835,7 @@ impl RenderImageSource {
 
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> UploadStatus {
         let Some(tile) = &mut self.tile else {
-            return UploadStatus::UNCHANGED;
+            return UploadStatus::Unchanged;
         };
         tile.upload_mesh(context);
         if let Some(video) = &mut self.video {
@@ -860,7 +847,7 @@ impl RenderImageSource {
         {
             self.frame_dirty = tile.upload_frame(gpu, context, frame);
         }
-        UploadStatus::UNCHANGED
+        UploadStatus::Unchanged
     }
 
     pub(crate) fn render_tiles(&self) -> &[RenderTile] {

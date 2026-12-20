@@ -9,11 +9,11 @@
 //! supplies it ([`Supply::image`]).
 //!
 //! A player plays at once, muted, from the start and in a loop; the map
-//! steers it ([`Map::control_video`]) and drops it with its source, or when
+//! steers it ([`Map::video_player`]) and drops it with its source, or when
 //! the source's URLs change.
 //!
 //! [`MapOptions::video_players`]: crate::map::MapOptions::video_players
-//! [`Map::control_video`]: crate::map::Map::control_video
+//! [`Map::video_player`]: crate::map::Map::video_player
 //! [`Supply::image`]: crate::source::Supply::image
 
 mod player;
@@ -23,7 +23,7 @@ pub(crate) mod videos;
 use std::sync::Arc;
 
 use mln_gfx::Size;
-pub use player::{NoPlayers, OpenRequest, VideoControl, VideoPlayer, VideoPlayers};
+pub use player::{NoPlayers, OpenRequest, VideoPlayer, VideoPlayers};
 pub use slot::{FrameSink, FrameSlot, Newest};
 
 /// A frame's pixels.

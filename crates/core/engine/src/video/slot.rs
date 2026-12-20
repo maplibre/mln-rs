@@ -65,6 +65,15 @@ impl FrameSlot {
         Some(Newest { frame: Arc::clone(frame), generation: state.generation })
     }
 
+    /// Takes the frame and the player's status under one lock.
+    pub(crate) fn current(&self) -> Result<Option<Newest>, String> {
+        let state = self.state.lock();
+        if let Some(reason) = &state.failure {
+            return Err(reason.clone());
+        }
+        Ok(state.frame.as_ref().map(|frame| Newest { frame: Arc::clone(frame), generation: state.generation }))
+    }
+
     /// The newest frame, if a frame came.
     #[must_use]
     pub fn newest(&self) -> Option<Newest> {
@@ -101,8 +110,9 @@ impl FrameSlot {
             if state.failure.is_some() {
                 return;
             }
-            state.failure = Some(message);
+            state.failure = Some(message.clone());
         }
+        tracing::warn!(target: crate::log_target::STYLE, reason = %message, "A video source failed");
         self.wake();
     }
 

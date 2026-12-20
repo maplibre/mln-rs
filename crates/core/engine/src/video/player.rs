@@ -47,15 +47,6 @@ pub trait VideoPlayer {
     fn seek(&mut self, position: Duration);
 }
 
-/// What a video source's player does next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VideoControl {
-    Play,
-    Pause,
-    /// Moves to a position from the video's start.
-    Seek(Duration),
-}
-
 /// The players of a platform without any: each video fails to open.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoPlayers;

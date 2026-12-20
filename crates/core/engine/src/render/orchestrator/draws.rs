@@ -17,6 +17,7 @@ use crate::render::pass::Pass;
 use crate::render::shared_targets::Run;
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
+use crate::source::render_source::UploadStatus;
 
 /// How the map's passes draw a frame's draw groups, as far as their
 /// pipelines tell.
@@ -337,14 +338,18 @@ impl RenderOrchestrator {
     }
 
     /// Readies the buckets of the frame's sources for the frame's draws.
-    pub(crate) fn upload_sources(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> bool {
+    pub(crate) fn upload_sources(&mut self, gpu: &mut dyn Gpu, context: &mut Context, still: bool) -> bool {
         let mut ready = true;
         let mut terrain_dirty = false;
-        for source in self.render_sources.values_mut() {
-            if source.is_enabled() {
-                let status = source.upload(gpu, &mut self.tile_store, context);
-                ready &= status.ready;
-                terrain_dirty |= status.changed;
+        for (id, source) in &mut self.render_sources {
+            if !source.is_enabled() {
+                continue;
+            }
+            match source.upload(gpu, &mut self.tile_store, context) {
+                UploadStatus::Pending => ready = false,
+                UploadStatus::Updated { .. } => terrain_dirty = true,
+                UploadStatus::Failed(reason) if still => context.fail(format!("Source {id:?} failed: {reason}")),
+                UploadStatus::Failed(_) | UploadStatus::Unchanged => {}
             }
         }
         if terrain_dirty {

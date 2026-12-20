@@ -49,7 +49,7 @@ use crate::storage::FileSource;
 use crate::storage::{Loader, ResourceOptions};
 use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
-use crate::video::VideoControl;
+use crate::video::VideoPlayer;
 use crate::video::videos::Videos;
 use crate::{
     Registry, RendererEvent, RendererEvents, RenderingStats, StillImageId, UpdateId, UpdateParameters, UpdateReader,
@@ -641,27 +641,11 @@ impl Map {
         self.videos.sync(&self.style, self.file_source.as_ref(), &self.renderer_events);
     }
 
-    /// Reports the failures of the style's videos that it hasn't reported:
-    /// each fails a still image that waits while this style is loaded, as a
-    /// resource's error does.
-    fn report_video_failures(&mut self) {
-        let style_loaded = self.loader.document_loaded();
-        for failure in self.videos.take_failures() {
-            tracing::warn!(target: log_target::STYLE, message = %failure.message, "A video source's video failed");
-            if style_loaded {
-                self.on_resource_error(failure);
-            }
-        }
-    }
-
     #[doc(hidden)]
     pub fn handle_renderer_event(&mut self, event: RendererEvent) {
         let continuous = self.mode == MapMode::Continuous;
         match event {
-            RendererEvent::Invalidate => {
-                self.report_video_failures();
-                self.on_update();
-            }
+            RendererEvent::Invalidate => self.on_update(),
             RendererEvent::ResourceError(error) => self.on_resource_error(error),
             RendererEvent::StillImageFailed { request, error } => {
                 if self.pending_still_image() == Some(request) {
@@ -825,10 +809,7 @@ impl Map {
                 self.emit(MapEvent::Idle);
             }
         } else if self.renderer_fully_loaded && still_image.is_some() && still_image == self.pending_still_image() {
-            self.report_video_failures();
-            if self.pending_still_image() == still_image {
-                self.finish_still_image(Ok(()));
-            }
+            self.finish_still_image(Ok(()));
         }
     }
 
@@ -976,11 +957,6 @@ impl Map {
         // never end.
         if !self.loader.document_loaded() && !self.loader.document_requested() {
             return Err(Error::invalid_state("a still image can't render before a style is set"));
-        }
-        if self.loader.document_loaded()
-            && let Some(error) = self.videos.failure()
-        {
-            return Err(error);
         }
         self.still_result = None;
         self.still_image_id = Some(StillImageId::after(self.still_image_id));
@@ -1233,20 +1209,20 @@ impl Map {
 
     // MARK: - Sources
 
-    /// Plays, pauses or seeks the video of the video source `source_id`.
+    /// Borrows the player of `source_id` to play, pause or seek its video.
     ///
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
     /// while the style isn't loaded, with `NotFound` when no source named
     /// `source_id` exists, with `InvalidArgument` for a non-video source, and
     /// with `Failed` when the video could not open or failed to play.
-    pub fn control_video(&mut self, source_id: &str, control: VideoControl) -> Result<(), Error> {
+    pub fn video_player(&mut self, source_id: &str) -> Result<&mut dyn VideoPlayer, Error> {
         if !self.style_document_loaded() {
             return Err(Error::invalid_state("style is not loaded"));
         }
         if self.source(source_id).is_none() {
             return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
         }
-        self.videos.control(source_id, control)
+        self.videos.player(source_id)
     }
 
     /// Adds `source` to the style, last, and starts loading its description.

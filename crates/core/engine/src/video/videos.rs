@@ -10,7 +10,7 @@ use mln_style::hash::HashMap;
 
 use crate::render::events::{RendererEvent, RendererEvents};
 use crate::storage::FileSource;
-use crate::video::{FrameSink, FrameSlot, OpenRequest, Video, VideoControl, VideoPlayer, VideoPlayers};
+use crate::video::{FrameSink, FrameSlot, OpenRequest, Video, VideoPlayer, VideoPlayers};
 
 /// The players that the map opened, by source ID.
 #[derive(Default)]
@@ -23,7 +23,6 @@ struct OpenVideo {
     frames: Arc<FrameSlot>,
     /// `None` when it failed to open.
     player: Option<Box<dyn VideoPlayer>>,
-    failure_reported: bool,
 }
 
 impl Drop for OpenVideo {
@@ -65,30 +64,8 @@ impl Videos {
                 OpenRequest { urls: video.urls().to_vec(), file_source: file_source.cloned(), frames: sink.clone() };
             let players = self.players.as_ref().unwrap_or(&video.players);
             let player = players.open(request).map_err(|error| sink.fail(error)).ok();
-            self.open.insert(id.to_owned(), OpenVideo { frames, player, failure_reported: false });
+            self.open.insert(id.to_owned(), OpenVideo { frames, player });
         }
-    }
-
-    /// Why the first video that doesn't play doesn't, while its source is
-    /// in the style.
-    pub(crate) fn failure(&self) -> Option<Error> {
-        let (id, failure) = self.open.iter().find_map(|(id, open)| Some((id, open.frames.failure()?)))?;
-        Some(failed(id, &failure))
-    }
-
-    /// The failures of the videos that no earlier call returned.
-    pub(crate) fn take_failures(&mut self) -> Vec<Error> {
-        let mut failures = Vec::new();
-        for (id, open) in &mut self.open {
-            if open.failure_reported {
-                continue;
-            }
-            if let Some(failure) = open.frames.failure() {
-                open.failure_reported = true;
-                failures.push(failed(id, &failure));
-            }
-        }
-        failures
     }
 
     /// Drops retained GPU-backed video frames across all open video sources
@@ -100,8 +77,7 @@ impl Videos {
         }
     }
 
-    /// Steers the player of the video source `id`.
-    pub(crate) fn control(&mut self, id: &str, control: VideoControl) -> Result<(), Error> {
+    pub(crate) fn player(&mut self, id: &str) -> Result<&mut dyn VideoPlayer, Error> {
         let open = self
             .open
             .get_mut(id)
@@ -109,15 +85,8 @@ impl Videos {
         if let Some(reason) = open.frames.failure() {
             return Err(failed(id, &reason));
         }
-        let Some(player) = &mut open.player else {
-            return Err(failed(id, "the video failed to open"));
-        };
-        match control {
-            VideoControl::Play => player.play(),
-            VideoControl::Pause => player.pause(),
-            VideoControl::Seek(position) => player.seek(position),
-        }
-        Ok(())
+        let player = open.player.as_deref_mut().ok_or_else(|| failed(id, "the video failed to open"))?;
+        Ok(player)
     }
 }
 
