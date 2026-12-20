@@ -6,9 +6,11 @@ use std::os::fd::{AsRawFd as _, IntoRawFd as _, OwnedFd, RawFd};
 
 use ash::vk;
 use mln_gfx::Size;
+use mln_gfx::export::DRM_FORMAT_MOD_LINEAR;
 use mln_gfx::gpu::{GpuError, TextureFormat};
-use mln_gfx::video::{DmaBufPlane, PlaneLayout};
+use mln_gfx::video::{DmaBufPlane, DmaBufPlaneFormat, PlaneLayout, dma_buf_formats};
 
+use crate::VulkanGpu;
 use crate::device::Device;
 
 /// Planes of one frame share the decoder's fences until the first
@@ -56,56 +58,11 @@ fn import_error(what: &str) -> impl Fn(vk::Result) -> GpuError + '_ {
     }
 }
 
-const fn fourcc(code: [u8; 4]) -> u32 {
-    u32::from_le_bytes(code)
-}
-
-const DRM_FORMAT_NV12: u32 = fourcc(*b"NV12");
-const DRM_FORMAT_ARGB8888: u32 = fourcc(*b"AR24");
-const DRM_FORMAT_XRGB8888: u32 = fourcc(*b"XR24");
-const DRM_FORMAT_ABGR8888: u32 = fourcc(*b"AB24");
-const DRM_FORMAT_XBGR8888: u32 = fourcc(*b"XB24");
-const DRM_FORMAT_MOD_LINEAR: u64 = 0;
-/// `DRM_FORMAT_MOD_INVALID`: implicit driver layout, which Vulkan can't import.
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
-#[derive(Clone, Copy)]
-struct PlaneFormat {
-    format: TextureFormat,
-    vk_format: vk::Format,
-    divisor: u32,
-    opaque_alpha: bool,
-}
-
-impl PlaneFormat {
-    fn components(self) -> vk::ComponentMapping {
-        let a = if self.opaque_alpha { vk::ComponentSwizzle::ONE } else { vk::ComponentSwizzle::IDENTITY };
-        vk::ComponentMapping { a, ..vk::ComponentMapping::default() }
-    }
-}
-
-const fn pf(format: TextureFormat, vk_format: vk::Format, divisor: u32, opaque_alpha: bool) -> PlaneFormat {
-    PlaneFormat { format, vk_format, divisor, opaque_alpha }
-}
-
-fn plane_formats(fourcc: u32) -> Option<(PlaneLayout, &'static [PlaneFormat])> {
-    const NV12: [PlaneFormat; 2] = [
-        pf(TextureFormat::R8Unorm, vk::Format::R8_UNORM, 1, false),
-        pf(TextureFormat::Rg8Unorm, vk::Format::R8G8_UNORM, 2, false),
-    ];
-    // DRM formats name channels from the MSB: ARGB8888 has blue first (BGRA).
-    const AR24: [PlaneFormat; 1] = [pf(TextureFormat::Bgra8Unorm, vk::Format::B8G8R8A8_UNORM, 1, false)];
-    const XR24: [PlaneFormat; 1] = [pf(TextureFormat::Bgra8Unorm, vk::Format::B8G8R8A8_UNORM, 1, true)];
-    const AB24: [PlaneFormat; 1] = [pf(TextureFormat::Rgba8Unorm, vk::Format::R8G8B8A8_UNORM, 1, false)];
-    const XB24: [PlaneFormat; 1] = [pf(TextureFormat::Rgba8Unorm, vk::Format::R8G8B8A8_UNORM, 1, true)];
-    Some(match fourcc {
-        DRM_FORMAT_NV12 => (PlaneLayout::Nv12, &NV12),
-        DRM_FORMAT_ARGB8888 => (PlaneLayout::Rgba, &AR24),
-        DRM_FORMAT_XRGB8888 => (PlaneLayout::Rgba, &XR24),
-        DRM_FORMAT_ABGR8888 => (PlaneLayout::Rgba, &AB24),
-        DRM_FORMAT_XBGR8888 => (PlaneLayout::Rgba, &XB24),
-        _ => return None,
-    })
+fn components(fmt: DmaBufPlaneFormat) -> vk::ComponentMapping {
+    let a = if fmt.opaque_alpha { vk::ComponentSwizzle::ONE } else { vk::ComponentSwizzle::IDENTITY };
+    vk::ComponentMapping { a, ..vk::ComponentMapping::default() }
 }
 
 /// One imported dmabuf plane, destroyed once the GPU no longer reads it.
@@ -142,12 +99,13 @@ impl Plane {
 /// Imports `planes` of a dmabuf frame (`fourcc`, `modifier`, `size`) along with
 /// one temporary sync-file wait semaphore per distinct backing dmabuf.
 pub(crate) fn import(
-    device: &Device,
+    gpu: &VulkanGpu,
     fourcc: u32,
     modifier: u64,
     size: Size,
     planes: &[DmaBufPlane],
 ) -> Result<(PlaneLayout, Vec<Plane>, Vec<vk::Semaphore>), GpuError> {
+    let device = gpu.device();
     let features = device.features();
     let (Some(memory_fd), Some(semaphore_fd)) = (
         device
@@ -161,18 +119,7 @@ pub(crate) fn import(
     if modifier == DRM_FORMAT_MOD_INVALID {
         return Err(GpuError::Unsupported("dmabufs of an implicit layout on Vulkan".to_owned()));
     }
-    if size.width == 0 || size.height == 0 {
-        return Err(GpuError::Invalid("an empty dmabuf video frame".to_owned()));
-    }
-    let (layout, formats) =
-        plane_formats(fourcc).ok_or_else(|| GpuError::Unsupported(format!("dmabufs of the fourcc {fourcc:#x}")))?;
-    if planes.len() != formats.len() {
-        return Err(GpuError::Invalid(format!(
-            "a dmabuf of {} planes for {fourcc:#x} (expected {})",
-            planes.len(),
-            formats.len()
-        )));
-    }
+    let (layout, formats) = dma_buf_formats(fourcc, modifier, size, planes.len())?;
     let (distinct_fds, shared) = distinct_plane_fds(planes)?;
     if formats.len() > 1 && modifier != DRM_FORMAT_MOD_LINEAR && shared {
         return Err(GpuError::Unsupported(format!("shared-buffer tiled dmabuf with the modifier {modifier:#x}")));
@@ -182,8 +129,7 @@ pub(crate) fn import(
     let mut imported = Vec::with_capacity(formats.len());
     let result = (|| -> Result<Vec<vk::Semaphore>, GpuError> {
         for (plane, &fmt) in planes.iter().zip(formats) {
-            let plane_size = Size::new(size.width.div_ceil(fmt.divisor), size.height.div_ceil(fmt.divisor));
-            imported.push(import_plane(device, memory_fd, plane, fmt, modifier, plane_size)?);
+            imported.push(import_plane(gpu, memory_fd, plane, fmt, modifier, fmt.size(size))?);
         }
         import_sync_semaphores(vk_device, semaphore_fd, &distinct_fds)
     })();
@@ -293,14 +239,15 @@ fn drm_format_modifier_properties(
 }
 
 fn import_plane(
-    device: &Device,
+    gpu: &VulkanGpu,
     memory_fd: &ash::khr::external_memory_fd::Device,
     dmabuf: &DmaBufPlane,
-    fmt: PlaneFormat,
+    fmt: DmaBufPlaneFormat,
     modifier: u64,
     size: Size,
 ) -> Result<Plane, GpuError> {
-    let format = fmt.vk_format;
+    let device = gpu.device();
+    let format = gpu.vk_format(fmt.format);
     let (instance, physical, vk_device) =
         (device.shared.instance(), device.shared.physical_device(), device.shared.device());
     let mut out = Plane {
@@ -405,7 +352,7 @@ fn import_plane(
             .image(out.image)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(format)
-            .components(fmt.components())
+            .components(components(fmt))
             .subresource_range(
                 vk::ImageSubresourceRange::default()
                     .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -480,15 +427,11 @@ mod tests {
 
     #[test]
     fn xrgb_and_xbgr_swizzle_unused_alpha_to_one() {
-        for fourcc in [DRM_FORMAT_XRGB8888, DRM_FORMAT_XBGR8888] {
-            let (layout, planes) = plane_formats(fourcc).expect("supported opaque fourcc");
-            assert_eq!(layout, PlaneLayout::Rgba);
-            assert_eq!(planes.len(), 1);
-            assert_eq!(planes[0].components().a, vk::ComponentSwizzle::ONE);
-        }
-        for fourcc in [DRM_FORMAT_ARGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_NV12] {
-            let (_, planes) = plane_formats(fourcc).expect("supported fourcc");
-            assert!(planes.iter().all(|plane| plane.components().a == vk::ComponentSwizzle::IDENTITY));
+        for code in [*b"XR24", *b"XB24", *b"AR24", *b"AB24", *b"NV12"] {
+            let count = if code == *b"NV12" { 2 } else { 1 };
+            let (_, planes) = dma_buf_formats(u32::from_le_bytes(code), 0, Size::new(8, 8), count).unwrap();
+            let alpha = if code[0] == b'X' { vk::ComponentSwizzle::ONE } else { vk::ComponentSwizzle::IDENTITY };
+            assert!(planes.iter().all(|&plane| components(plane).a == alpha));
         }
     }
 }

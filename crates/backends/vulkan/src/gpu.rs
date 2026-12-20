@@ -689,7 +689,7 @@ impl VulkanGpu {
         planes: &[DmaBufPlane],
         keep_alive: &mln_gfx::gpu::GpuImage,
     ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
-        let (layout, imported, semaphores) = crate::video_import::import(&self.device, fourcc, modifier, size, planes)?;
+        let (layout, imported, semaphores) = crate::video_import::import(self, fourcc, modifier, size, planes)?;
         self.video.add(&imported, semaphores);
         let textures = imported
             .into_iter()
@@ -1002,7 +1002,7 @@ impl VulkanGpu {
         }
     }
 
-    fn vk_format(&self, format: TextureFormat) -> vk::Format {
+    pub(crate) fn vk_format(&self, format: TextureFormat) -> vk::Format {
         match format {
             TextureFormat::R8Unorm => vk::Format::R8_UNORM,
             TextureFormat::Rg8Unorm => vk::Format::R8G8_UNORM,
