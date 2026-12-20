@@ -313,6 +313,12 @@ impl Layer for RenderRasterLayer {
     type Tile = ImageDraw;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(&self, _values: &LayerValues<Raster>, frame: &LayerFrame<'_>) -> Option<TileTransform> {
+        Some(TileTransform {
+            matrix: if frame.camera_moving { TileMatrix::Main } else { TileMatrix::PixelAligned },
+            ..TileTransform::NONE
+        })
+    }
 
     fn new(_values: &LayerValues<Raster>) -> Self {
         RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }

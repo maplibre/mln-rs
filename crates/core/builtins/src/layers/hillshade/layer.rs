@@ -292,6 +292,18 @@ impl Layer for RenderHillshadeLayer {
     type Tile = HillshadeTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(
+        &self,
+        values: &LayerValues<Hillshade>,
+        frame: &LayerFrame<'_>,
+    ) -> Option<TileTransform> {
+        // Viewport-anchored illumination rotates its azimuths with bearing.
+        (*values.evaluated.paint.hillshade_illumination_anchor.uniform() == HillshadeIlluminationAnchorType::Map)
+            .then_some(TileTransform {
+                matrix: if frame.camera_moving { TileMatrix::Main } else { TileMatrix::PixelAligned },
+                ..TileTransform::NONE
+            })
+    }
     // A tile's draw holds its mask's geometry and samples its DEM's render
     // target, whose sampler each frame sets: nothing of the style's values.
     const RESTYLE_KEEPS_TILES: bool = true;

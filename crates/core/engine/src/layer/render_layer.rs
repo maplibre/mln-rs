@@ -26,6 +26,7 @@ use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::draws::{ClipLayerDepth, DrawOrder, Draws, Group, LayerFrame, LendAt, Lent};
 use crate::draw::dynamic_texture_atlas::{DynamicTextureAtlas, PatternLease};
+use crate::draw::projection::TileTransform;
 use crate::draw::resources::Resources;
 use crate::draw::store::Texture;
 use crate::draw::vertex_attribute::Uniforms;
@@ -853,6 +854,23 @@ pub trait Layer: Sized + 'static {
     /// shared targets, or external state).
     const RETAIN_DRAWS: bool = false;
 
+    /// For a layer with [`RETAIN_DRAWS`](Self::RETAIN_DRAWS) whose non-projection
+    /// per-draw blocks, shared blocks, and meshes stay identical across camera
+    /// pose changes (pan, rotate, pitch, roll, fov, padding) while zoom,
+    /// viewport size, projection mode, flat-vs-pitched state, and evaluated
+    /// properties are unchanged, returns the [`TileTransform`] used to refresh
+    /// each retained draw's projection without re-running [`prepare`](Self::prepare).
+    ///
+    /// Returning `None` (the default) rebuilds draws via [`prepare`](Self::prepare)
+    /// whenever the camera view changes.
+    fn retained_tile_transform(
+        &self,
+        _values: &LayerValues<Self::Style>,
+        _frame: &LayerFrame<'_>,
+    ) -> Option<TileTransform> {
+        None
+    }
+
     /// The layer of the values `values`, before they transition.
     fn new(values: &LayerValues<Self::Style>) -> Self;
 
@@ -1078,6 +1096,7 @@ impl<L: Layer> Hosted<L> {
     fn relevant_epochs(epochs: DrawFrameEpochs) -> DrawFrameEpochs {
         DrawFrameEpochs {
             base: epochs.base,
+            camera: epochs.camera,
             light: epochs.light,
             ground: if L::TERRAIN.stands() { epochs.ground } else { 0 },
             shadow: epochs.shadow,
@@ -1201,10 +1220,9 @@ impl<L: Layer> Hosted<L> {
     ) {
         let epochs = Self::relevant_epochs(parameters.draw_epochs);
         let is_map = matches!(into, DrawsFor::Map(_));
-        let can_retain = L::RETAIN_DRAWS
+        let common_retain = L::RETAIN_DRAWS
             && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
             && !self.draws_dirty
-            && self.prepared_epochs == Some(epochs)
             && self.clip_occluders.as_slice() == occluders
             && self.draws.is_started()
             && !self.draws.has_targets()
@@ -1212,8 +1230,23 @@ impl<L: Layer> Hosted<L> {
             && self.base.evaluation.repaint == Repaint::Idle
             && !self.base.evaluation.reads_collision_shapes;
 
+        let exact_retain = common_retain && self.prepared_epochs == Some(epochs);
+        let frame = parameters.frame();
+        let camera_only_transform = if !exact_retain
+            && common_retain
+            && !self.draws.has_shadow()
+            && self.prepared_epochs.is_some_and(|prev| prev.same_except_camera(epochs))
+        {
+            self.layer.retained_tile_transform(&self.values, &frame)
+        } else {
+            None
+        };
+        let can_retain = exact_retain || camera_only_transform.is_some();
+
         if self.values.evaluated.render_passes.is_empty() {
-            if !can_retain {
+            if can_retain {
+                self.prepared_epochs = Some(epochs);
+            } else {
                 match into {
                     DrawsFor::Map(_) => {
                         self.draws.begin();
@@ -1226,9 +1259,12 @@ impl<L: Layer> Hosted<L> {
             }
             return;
         }
-        let frame = parameters.frame();
         let (tiles_changed, has_fading_tile) = self.ready_tiles(gpu, parameters.context, &frame, tiles, can_retain);
         if can_retain && !tiles_changed {
+            if let Some(tile_transform) = camera_only_transform {
+                self.draws.refresh_projections(&frame, tile_transform);
+                self.prepared_epochs = Some(epochs);
+            }
             return;
         }
         let Hosted { base, values, tiles: map, picked, draws, layer, .. } = self;

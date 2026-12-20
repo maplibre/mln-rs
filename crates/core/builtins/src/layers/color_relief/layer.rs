@@ -16,7 +16,9 @@ use std::rc::Rc;
 use half::f16;
 use half::slice::HalfFloatSliceExt as _;
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
-use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
+use mln_engine::draw::{
+    Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
+};
 use mln_engine::layer::{
     DemContents, DemTiles, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
     RasterLayoutVertex, ShadersCx, TileCx, TileData,
@@ -337,6 +339,13 @@ impl Layer for RenderColorReliefLayer {
     type Tile = ReliefTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(
+        &self,
+        _values: &LayerValues<ColorRelief>,
+        _frame: &LayerFrame<'_>,
+    ) -> Option<TileTransform> {
+        Some(TileTransform::NONE)
+    }
 
     fn new(values: &LayerValues<ColorRelief>) -> Self {
         // Initialize color ramp data with RGBA format (4 floats per stop)

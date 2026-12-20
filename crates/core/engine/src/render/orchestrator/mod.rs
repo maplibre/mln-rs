@@ -174,6 +174,7 @@ impl RenderOrchestrator {
     /// failed frame submission.
     pub(crate) fn invalidate_layer_draws(&mut self) {
         self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+        self.draw_epochs.camera = self.draw_epochs.camera.wrapping_add(1);
         self.draw_frame_state = None;
     }
 

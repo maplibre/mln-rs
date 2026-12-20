@@ -380,20 +380,25 @@ impl RenderOrchestrator {
         };
         let current_shadow_epoch = paint_parameters.shadow.as_ref().map_or(0, |shadow| shadow.epoch());
         if let Some(prev) = &mut self.draw_frame_state {
-            if prev.view != *paint_parameters.view()
+            let view = paint_parameters.view();
+            let base_changed = !same_draw_base(&prev.view, view)
                 || prev.pixel_ratio_bits != pixel_ratio_bits
                 || prev.renderable_size != paint_parameters.renderable_size
                 || prev.camera_moving != paint_parameters.camera_moving
                 || prev.terrain != paint_parameters.terrain
-                || prev.composites_with_frame_depth != paint_parameters.composites_with_frame_depth
-            {
+                || prev.composites_with_frame_depth != paint_parameters.composites_with_frame_depth;
+            let camera_changed = base_changed || prev.view != *view;
+            if base_changed {
                 self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
-                prev.view = paint_parameters.view().clone();
                 prev.pixel_ratio_bits = pixel_ratio_bits;
                 prev.renderable_size = paint_parameters.renderable_size;
                 prev.camera_moving = paint_parameters.camera_moving;
                 prev.terrain = paint_parameters.terrain;
                 prev.composites_with_frame_depth = paint_parameters.composites_with_frame_depth;
+            }
+            if camera_changed {
+                self.draw_epochs.camera = self.draw_epochs.camera.wrapping_add(1);
+                prev.view = view.clone();
             }
             if !same_ground(&prev.ground) {
                 self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
@@ -405,6 +410,7 @@ impl RenderOrchestrator {
             }
         } else {
             self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+            self.draw_epochs.camera = self.draw_epochs.camera.wrapping_add(1);
             self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
             self.draw_epochs.shadow = self.draw_epochs.shadow.wrapping_add(1);
             self.draw_frame_state = Some(super::DrawFrameState {
@@ -658,6 +664,20 @@ impl RenderOrchestrator {
         );
         prepared
     }
+}
+
+/// Whether two views share all non-pose parameters that affect non-projection
+/// layer uniforms, shaders, or sampler selection: viewport size, north
+/// orientation, camera projection, map projection/transition, zoom scale, and
+/// flat-vs-pitched state (which selects icon/pattern filtering).
+fn same_draw_base(a: &crate::camera::View, b: &crate::camera::View) -> bool {
+    let (a, b) = (a.params(), b.params());
+    a.size == b.size
+        && a.north_orientation == b.north_orientation
+        && a.camera_projection == b.camera_projection
+        && a.projection == b.projection
+        && a.pose.scale == b.pose.scale
+        && (a.pose.pitch == 0.0) == (b.pose.pitch == 0.0)
 }
 
 /// Counts draw groups and computes pass cutoffs for the writers routed into

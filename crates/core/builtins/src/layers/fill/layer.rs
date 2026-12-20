@@ -656,6 +656,14 @@ impl Layer for RenderFillLayer {
     type Style = Fill;
     type Input = Features<PatternLayout<FillLayoutSpec>>;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(&self, values: &LayerValues<Fill>, _frame: &LayerFrame<'_>) -> Option<TileTransform> {
+        let paint = &values.evaluated.paint;
+        Some(TileTransform {
+            translate: *paint.fill_translate.uniform(),
+            anchor: *paint.fill_translate_anchor.uniform(),
+            ..TileTransform::NONE
+        })
+    }
     fn crossfades(values: &LayerValues<Fill>) -> bool {
         !values.transitioning.fill_pattern.is_undefined() || values.transitioning.fill_pattern.has_transition()
     }

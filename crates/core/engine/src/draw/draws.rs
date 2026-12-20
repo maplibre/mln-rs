@@ -40,6 +40,7 @@ use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::objects::{DrawAt, DrawBuffers, DrawObjects, Mesh, PipelinePass};
+use crate::draw::projection::{TileTransform, tile_projection_ubo};
 use crate::draw::target::Target;
 use crate::placement::TestedShape;
 use crate::render::layer_composite::{Composite, LayerComposite};
@@ -855,6 +856,23 @@ impl Group {
         self.draws.iter().map(|draw| &draw.mesh)
     }
 
+    /// Recomputes each draw's per-draw projection for `frame` using
+    /// `transform`, without rebuilding the group's meshes or non-projection
+    /// buffers.
+    pub(crate) fn refresh_projections(&mut self, frame: &LayerFrame<'_>, transform: TileTransform) {
+        if self.projections.is_empty() {
+            return;
+        }
+        for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
+            if let Some(tile) = draw.tile {
+                *projection = tile_projection_ubo(&tile.to_unwrapped(), frame, transform);
+                draw.clip_depth_patch = ClipDepthPatch::None;
+            }
+        }
+        self.projections_dirty = true;
+        self.uploaded_clip_depth = None;
+    }
+
     /// Writes the per-draw projections (patching `depth_offset` for draws
     /// eligible for clip-space 2D layer depth) and uploads the meshes of the
     /// draws, in drawing order. Skips work when the group's draws and
@@ -1239,6 +1257,20 @@ impl Draws {
     #[must_use]
     pub(crate) fn has_targets(&self) -> bool {
         self.frame_targets > 0
+    }
+
+    /// Whether the draws include any shadow-caster draws.
+    #[must_use]
+    pub(crate) fn has_shadow(&self) -> bool {
+        self.shadow.as_ref().is_some_and(|shadow| shadow.draws())
+    }
+
+    /// Refreshes the main group's per-draw projections for `frame` using
+    /// `transform`, leaving its other buffers and meshes intact.
+    pub(crate) fn refresh_projections(&mut self, frame: &LayerFrame<'_>, transform: TileTransform) {
+        if self.started {
+            self.main.refresh_projections(frame, transform);
+        }
     }
 
     /// Whether the draws lend backend commands at any point in the frame.
@@ -1827,5 +1859,76 @@ mod tests {
         let runs = StencilRun::of_tiles(tiles);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].tiles.len(), 150);
+    }
+
+    #[test]
+    fn refresh_projections_updates_projection_ubo_and_reapplies_clip_depth() {
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraOptions, ConstrainMode};
+        use crate::render::frame::Frame;
+        use crate::render::layer_composite::LayerComposite;
+        use crate::render::paint_parameters::{PaintTarget, TransformParameters};
+
+        with_context(|gpu, context| {
+            let mesh = test_mesh(context, &TEST_CLIP_DEPTH_PROGRAM);
+            let tile = OverscaledTileID::new(2, 0, mln_style::tile_id::CanonicalTileID::new(2, 1, 1));
+            let mut transform = Transform::new(ConstrainMode::HeightOnly);
+            transform.resize(mln_style::size::Size::new(256, 256)).unwrap();
+            transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
+
+            let mut clip_masks = crate::render::clip_masks::ClipMasks::default();
+            let mut layer_composite = LayerComposite::default();
+            let target = PaintTarget {
+                pixel_ratio: 1.0,
+                renderable_size: Size::new(256, 256),
+                scissor_rect: mln_gfx::gpu::Scissor::whole(Size::new(256, 256)),
+                composites_with_frame_depth: false,
+            };
+
+            let frame1 = Frame::new(transform.view(), false, None);
+            let params1 = PaintParameters::new(context, &mut clip_masks, &mut layer_composite, &frame1, target);
+            let layer_frame1 = params1.frame();
+            let proj1 = tile_projection_ubo(&tile.to_unwrapped(), &layer_frame1, TileTransform::NONE);
+            drop(params1);
+
+            let depth = ClipLayerDepth { depth_range_size: 0.9, current_layer: 3 };
+            let mut group = Group::default();
+            group.push_at(
+                &mesh,
+                tile,
+                &proj1,
+                Draw {
+                    depth: Depth::Layer { sub_layer: SubLayer::L1, mask: DepthMaskType::ReadOnly },
+                    ..Draw::DEFAULT
+                },
+                (),
+            );
+            group.finish(gpu, context, None, []);
+            group.upload(gpu, context, Some(depth));
+            let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, SubLayer::L1);
+            assert_eq!(group.projections[0].matrix, proj1.matrix);
+            assert_eq!(group.projections[0].depth_offset, expected_z);
+
+            // Pan camera and refresh projections without calling finish().
+            transform.jump_to(&CameraOptions {
+                center: Some(mln_style::geo::LatLng::new(15.0, 30.0).unwrap()),
+                ..Default::default()
+            });
+            let tp2 = TransformParameters::new(transform.view());
+            let frame2 = Frame::new(transform.view(), false, None);
+            let params2 = PaintParameters::new(context, &mut clip_masks, &mut layer_composite, &frame2, target);
+            let layer_frame2 = params2.frame();
+            let expected_proj2 = tile_projection_ubo(&tile.to_unwrapped(), &layer_frame2, TileTransform::NONE);
+            assert_ne!(expected_proj2.matrix, proj1.matrix);
+
+            group.refresh_projections(&layer_frame2, TileTransform::NONE);
+            drop((params2, tp2));
+            let updates_before = context.device().stats.num_uniform_updates;
+            group.upload(gpu, context, Some(depth));
+            assert_eq!(context.device().stats.num_uniform_updates, updates_before + 1);
+            assert_eq!(group.projections[0].matrix, expected_proj2.matrix);
+            assert_eq!(group.projections[0].depth_offset, expected_z);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::FixedViewport);
+        });
     }
 }

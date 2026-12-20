@@ -355,9 +355,14 @@ pub struct PaintParameters<'a> {
 /// its previous frame's draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DrawFrameEpochs {
-    /// Camera view, target size, pixel ratio, moving flag, terrain flag,
-    /// frame depth compositing, or a failed previous submission.
+    /// Target size, pixel ratio, moving flag, terrain flag, frame depth
+    /// compositing, zoom/scale, projection mode, camera projection, north
+    /// orientation, flat-vs-pitched transition, or a failed previous submission.
     pub(crate) base: u64,
+    /// Camera pose (center, bearing, pitch, roll, fov, focus, padding,
+    /// frustum offset, center altitude, elevation bounds). Always advances with
+    /// `base` and independently on camera moves.
+    pub(crate) camera: u64,
     /// Evaluated light changed.
     pub(crate) light: u64,
     /// Terrain ground elevation or depth texture changed.
@@ -366,6 +371,18 @@ pub(crate) struct DrawFrameEpochs {
     pub(crate) shadow: u64,
     /// Style images changed.
     pub(crate) images: u64,
+}
+
+impl DrawFrameEpochs {
+    /// Whether `self` and `other` match in every epoch except [`camera`](Self::camera).
+    #[must_use]
+    pub(crate) fn same_except_camera(self, other: Self) -> bool {
+        self.base == other.base
+            && self.light == other.light
+            && self.ground == other.ground
+            && self.shadow == other.shadow
+            && self.images == other.images
+    }
 }
 
 /// How 2D layers and 3D volumes partition the `[0, 1]` depth range.

@@ -483,3 +483,184 @@ fn retained_raster_layer_reprepares_on_first_frame_after_tile_fade_expires() {
     draw_at(start + Duration::from_millis(500));
     assert_eq!(*opacities.lock(), vec![0.0, 0.5, 1.0]);
 }
+
+#[test]
+fn camera_retained_layer_skips_prepare_on_pose_changes_and_invalidates_on_base_changes() {
+    use mln_gfx::projection_variant::ProjectionVariant;
+    use mln_gfx::shaders::program::{Program, ProgramBuffer, Stages};
+    use mln_gfx::shaders::source::Sources;
+    use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
+    use mln_style::geo::LatLng;
+    use mln_style::tile_id::CanonicalTileID;
+
+    use crate::draw::POS;
+    use crate::draw::draws::{Draw, LayerFrame};
+    use crate::draw::indexes::DrawIndexes;
+    use crate::draw::objects::{DrawGeometry, Mesh, Textures};
+    use crate::draw::projection::{TileTransform, tile_projection_ubo};
+    use crate::draw::range::DrawRange;
+    use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+    use crate::layer::UpdateCx;
+    use crate::shaders::ubo::LayerCompositeUBO;
+    use crate::tile::OverscaledTileID;
+
+    static CAMERA_RETAINED_PROGRAM: Program = Program {
+        name: "TestCameraRetainedProgram",
+        buffers: &[ProgramBuffer::storage::<LayerCompositeUBO>("per_draw", Stages::Both)],
+        paint_params: None,
+        projection: mln_gfx::shaders::program::Projection::PerDraw,
+        clip_layer_depth: false,
+        attributes: &[POS],
+        instance_attributes: &[],
+        textures: &[],
+        properties: &[],
+        defines: &[],
+        sources: Sources::NONE,
+    };
+
+    struct CameraRetainedStyle;
+
+    impl StyleLayerType for CameraRetainedStyle {
+        const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("test.camera-retained", SourceKind::None, false);
+
+        type LayoutProperties = NoProperties;
+        type PaintProperties = NoProperties;
+        type Extra = Arc<Mutex<usize>>;
+    }
+
+    struct CameraRetainedLayer {
+        prepare_count: Arc<Mutex<usize>>,
+        mesh: Option<Mesh>,
+    }
+
+    impl Layer for CameraRetainedLayer {
+        type Style = CameraRetainedStyle;
+        type Input = NoTiles;
+        type Tile = ();
+        const PICKS_TILES: bool = true;
+        const RETAIN_DRAWS: bool = true;
+
+        fn new(values: &LayerValues<Self::Style>) -> Self {
+            CameraRetainedLayer { prepare_count: Arc::clone(&values.style.extra), mesh: None }
+        }
+
+        fn retained_tile_transform(
+            &self,
+            _values: &LayerValues<Self::Style>,
+            _frame: &LayerFrame<'_>,
+        ) -> Option<TileTransform> {
+            Some(TileTransform::NONE)
+        }
+
+        fn update(&mut self, mut cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>]) {
+            cx.pick_tiles([OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0))]);
+        }
+
+        fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
+            *self.prepare_count.lock() += 1;
+            let mesh = self.mesh.get_or_insert_with(|| {
+                let shader =
+                    cx.res.shader_key(&CAMERA_RETAINED_PROGRAM, Uniforms::default(), ProjectionVariant::Mercator);
+                let verts = cx.res.vertices(&[[0i16, 0], [1, 0], [0, 1]]);
+                let mut attrs = VertexAttributeArray::new();
+                attrs.set_shared("pos", SharedAttribute::new(verts, AttributeDataType::Short2, 0, 4));
+                let geometry = DrawGeometry {
+                    vertices: attrs,
+                    vertex_count: 3,
+                    mode: DrawMode::Triangles(),
+                    indexes: DrawIndexes::new(vec![0, 1, 2]),
+                    ranges: vec![DrawRange::indexes(0)],
+                    instances: None,
+                };
+                Mesh::new(
+                    cx.res.context,
+                    shader,
+                    ColorMode::alpha_blended(),
+                    CullFaceMode::disabled(),
+                    geometry,
+                    Textures::default(),
+                )
+            });
+            for &tile_id in cx.picked {
+                let proj = tile_projection_ubo(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
+                out.main().push_at(mesh, tile_id, &proj, Draw::DEFAULT, LayerCompositeUBO::default());
+            }
+        }
+    }
+
+    let mut builder = RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_layer_type::<CameraRetainedLayer>().unwrap();
+    let registry = builder.build();
+    let mut renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &crate::tests::pool());
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
+    transform.resize(Size::new(64, 64)).unwrap();
+    transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
+
+    let prepare_count = Arc::new(Mutex::new(0usize));
+    let mut layer_style = LayerStyle::<CameraRetainedStyle>::new("cam-retained".to_owned(), String::new());
+    layer_style.extra = Arc::clone(&prepare_count);
+    let layer = StyleLayer::from_style(Arc::new(layer_style), registry.style());
+    let mut style = Style::new(Arc::clone(registry.style()));
+    style.apply(Edit::AddLayer { layer, before: None }).unwrap();
+    let style = Arc::new(style);
+
+    let start = crate::tests::start_time();
+    let mut run_frame = |transform: &Transform, camera_moving: bool| {
+        let parameters = UpdateParameters {
+            time_point: Some(start),
+            camera_moving,
+            ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
+        };
+        let events = renderer.frame(&Arc::new(parameters));
+        for event in events {
+            if let RendererEvent::RenderFrameFinished { error, .. } = event {
+                assert!(error.is_none(), "frame failed: {error:?}");
+            }
+        }
+    };
+
+    // Initial frame runs prepare.
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 1);
+
+    // Pure pan skips prepare.
+    transform.jump_to(&CameraOptions { center: Some(LatLng::new(10.0, 20.0).unwrap()), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 1);
+
+    // Bearing rotation skips prepare.
+    transform.jump_to(&CameraOptions { bearing: Some(45.0), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 1);
+
+    // Pitch crossing 0 (flat -> pitched) invalidates base and runs prepare.
+    transform.jump_to(&CameraOptions { pitch: Some(30.0), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 2);
+
+    // Further pitch changes while remaining pitched skip prepare.
+    transform.jump_to(&CameraOptions { pitch: Some(45.0), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 2);
+
+    // Pitch returning to 0 (pitched -> flat) invalidates base and runs prepare.
+    transform.jump_to(&CameraOptions { pitch: Some(0.0), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 3);
+
+    // Zoom change invalidates base and runs prepare.
+    transform.jump_to(&CameraOptions { zoom: Some(3.0), ..Default::default() });
+    run_frame(&transform, false);
+    assert_eq!(*prepare_count.lock(), 4);
+
+    // camera_moving toggle invalidates base and runs prepare.
+    run_frame(&transform, true);
+    assert_eq!(*prepare_count.lock(), 5);
+
+    // Viewport resize invalidates base and runs prepare.
+    transform.resize(Size::new(128, 64)).unwrap();
+    run_frame(&transform, true);
+    assert_eq!(*prepare_count.lock(), 6);
+}

@@ -9,10 +9,10 @@ use crate::draw::resources::Device;
 #[derive(Default)]
 pub(crate) struct UniformBufferArray {
     buffers: PerBlock<Option<Buffer>>,
-    /// Last bytes written to each uniform (non-storage) slot, so unchanged
-    /// per-layer uniform blocks skip redundant GPU writes on moving frames.
-    uniform_bytes: Vec<(BlockBinding, Vec<u8>)>,
-    /// Failure epoch that `uniform_bytes` is valid for.
+    /// Last bytes written to each uniform or storage slot, so unchanged
+    /// per-layer and per-draw blocks skip redundant GPU writes on moving frames.
+    cached_bytes: Vec<(BlockBinding, Vec<u8>)>,
+    /// Failure epoch that `cached_bytes` is valid for.
     write_failure_epoch: u64,
     epoch: u64,
 }
@@ -77,17 +77,16 @@ impl UniformBufferArray {
     }
 
     fn write(&mut self, gpu: &mut dyn Gpu, id: BlockBinding, data: &[u8], storage: bool, device: &mut Device) -> bool {
-        if !storage {
-            let failure_epoch = device.write_failure_epoch();
-            if self.write_failure_epoch != failure_epoch {
-                self.uniform_bytes.clear();
-                self.write_failure_epoch = failure_epoch;
-            }
-            if self.buffers[id].as_ref().is_some_and(|b| b.usage() == BufferUsage::Uniform && b.size() >= data.len())
-                && self.uniform_bytes.iter().any(|(slot, bytes)| *slot == id && bytes.as_slice() == data)
-            {
-                return false;
-            }
+        let usage = if storage { BufferUsage::Storage } else { BufferUsage::Uniform };
+        let failure_epoch = device.write_failure_epoch();
+        if self.write_failure_epoch != failure_epoch {
+            self.cached_bytes.clear();
+            self.write_failure_epoch = failure_epoch;
+        }
+        if self.buffers[id].as_ref().is_some_and(|b| b.usage() == usage && b.size() >= data.len())
+            && self.cached_bytes.iter().any(|(slot, bytes)| *slot == id && bytes.as_slice() == data)
+        {
+            return false;
         }
         let slot = &mut self.buffers[id];
         let before = slot.as_ref().map(Buffer::id);
@@ -95,17 +94,18 @@ impl UniformBufferArray {
         if slot.as_ref().map(Buffer::id) != before {
             self.epoch = device.next_uniform_epoch();
         }
-        if storage {
-            self.uniform_bytes.retain(|(k, _)| *k != id);
-        } else if !device.failed() && slot.is_some() {
-            if let Some((_, bytes)) = self.uniform_bytes.iter_mut().find(|(k, _)| *k == id) {
+        if !device.failed() && slot.is_some() {
+            if let Some((_, bytes)) = self.cached_bytes.iter_mut().find(|(k, _)| *k == id) {
                 bytes.clear();
                 bytes.extend_from_slice(data);
+                if bytes.capacity() > data.len().saturating_mul(4).max(4096) {
+                    bytes.shrink_to(data.len());
+                }
             } else {
-                self.uniform_bytes.push((id, data.to_vec()));
+                self.cached_bytes.push((id, data.to_vec()));
             }
         } else {
-            self.uniform_bytes.retain(|(k, _)| *k != id);
+            self.cached_bytes.retain(|(k, _)| *k != id);
         }
         replaced
     }
@@ -113,13 +113,13 @@ impl UniformBufferArray {
 
 #[cfg(test)]
 mod tests {
-    use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
+    use mln_gfx::shaders::bindings::{PAINT_PARAMS_ID, PROJECTION_ID};
 
     use super::*;
     use crate::tests::with_context;
 
     #[test]
-    fn unchanged_uniform_writes_are_skipped_until_data_or_failure_changes() {
+    fn unchanged_uniform_and_storage_writes_are_skipped_until_data_usage_size_or_failure_changes() {
         with_context(|gpu, context| {
             let mut array = UniformBufferArray::new();
             let data = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -128,7 +128,7 @@ mod tests {
             let _ = array.write_uniform(gpu, PAINT_PARAMS_ID, &data, context.device());
             assert_eq!(context.device().stats.num_uniform_updates, 1);
 
-            // Identical write is skipped.
+            // Identical uniform write is skipped.
             let _ = array.write_uniform(gpu, PAINT_PARAMS_ID, &data, context.device());
             assert_eq!(context.device().stats.num_uniform_updates, 1);
 
@@ -141,11 +141,52 @@ mod tests {
             let _ = array.write_uniform(gpu, PAINT_PARAMS_ID, &changed, context.device());
             assert_eq!(context.device().stats.num_uniform_updates, 3);
 
-            // Storage buffers are not deduplicated here.
-            let _ = array.write_storage(gpu, PAINT_PARAMS_ID, &changed, context.device());
-            let after_first_storage = context.device().stats.num_uniform_updates;
-            let _ = array.write_storage(gpu, PAINT_PARAMS_ID, &changed, context.device());
-            assert_eq!(context.device().stats.num_uniform_updates, after_first_storage + 1);
+            // Switching usage from uniform to storage with identical bytes replaces the buffer and writes.
+            let epoch_before = array.epoch();
+            assert!(array.write_storage(gpu, PAINT_PARAMS_ID, &changed, context.device()));
+            assert_ne!(array.epoch(), epoch_before);
+            assert_eq!(context.device().stats.num_uniform_updates, 4);
+
+            // Identical storage write is skipped.
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &changed, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 4);
+
+            // Changed storage bytes write in place without replacing the buffer.
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &data, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 5);
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &data, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 5);
+
+            // Growing past buffer capacity replaces the storage buffer and caches the new bytes.
+            let larger = [7u8; 32];
+            let epoch_before_grow = array.epoch();
+            assert!(array.write_storage(gpu, PAINT_PARAMS_ID, &larger, context.device()));
+            assert_ne!(array.epoch(), epoch_before_grow);
+            assert_eq!(context.device().stats.num_uniform_updates, 6);
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &larger, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 6);
+
+            // Shrinking writes the shorter slice, skips repeats, and writes again if grown back.
+            let shorter = [7u8; 16];
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &shorter, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 7);
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &shorter, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 7);
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &larger, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 8);
+
+            // Failure invalidation forces a rewrite of identical storage bytes too.
+            context.write_dynamic_vertices_again();
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &larger, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 9);
+
+            // Separate slots cache independently.
+            assert!(!array.write_storage(gpu, PROJECTION_ID, &data, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 10);
+            assert!(!array.write_storage(gpu, PROJECTION_ID, &data, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 10);
+            assert!(!array.write_storage(gpu, PAINT_PARAMS_ID, &larger, context.device()));
+            assert_eq!(context.device().stats.num_uniform_updates, 10);
         });
     }
 }

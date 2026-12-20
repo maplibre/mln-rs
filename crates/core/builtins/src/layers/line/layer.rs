@@ -268,6 +268,17 @@ impl Layer for RenderLineLayer {
     type Style = Line;
     type Input = Features<PatternLayout<LineLayoutSpec>>;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(&self, values: &LayerValues<Line>, frame: &LayerFrame<'_>) -> Option<TileTransform> {
+        // On the globe, `pixel_scale` varies with center latitude and feeds `ratio`.
+        (!frame.view.is_globe()).then(|| {
+            let paint = &values.evaluated.paint;
+            TileTransform {
+                translate: *paint.line_translate.uniform(),
+                anchor: *paint.line_translate_anchor.uniform(),
+                ..TileTransform::NONE
+            }
+        })
+    }
     fn crossfades(values: &LayerValues<Line>) -> bool {
         !values.transitioning.line_pattern.is_undefined()
             || values.transitioning.line_pattern.has_transition()

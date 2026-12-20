@@ -178,6 +178,13 @@ impl Layer for RenderBackgroundLayer {
     type Style = Background;
     type Input = NoTiles;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(
+        &self,
+        _values: &LayerValues<Background>,
+        _frame: &LayerFrame<'_>,
+    ) -> Option<TileTransform> {
+        Some(TileTransform::NONE)
+    }
     fn crossfades(values: &LayerValues<Background>) -> bool {
         !values.transitioning.background_pattern.is_undefined()
             || values.transitioning.background_pattern.has_transition()

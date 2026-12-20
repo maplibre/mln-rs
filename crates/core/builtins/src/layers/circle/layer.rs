@@ -175,6 +175,17 @@ impl Layer for RenderCircleLayer {
     type Style = Circle;
     type Input = Features<CircleLayout>;
     const RETAIN_DRAWS: bool = true;
+    fn retained_tile_transform(&self, values: &LayerValues<Circle>, frame: &LayerFrame<'_>) -> Option<TileTransform> {
+        // On the globe, `globe_extrude_scale` and quad-vs-grid selection vary with center latitude.
+        (!frame.view.is_globe()).then(|| {
+            let paint = &values.evaluated.paint;
+            TileTransform {
+                translate: *paint.circle_translate.uniform(),
+                anchor: *paint.circle_translate_anchor.uniform(),
+                ..TileTransform::NONE
+            }
+        })
+    }
 
     fn query_radius(data: TileData<'_, RenderCircleLayer>, layer: &EvaluatedLayer<Circle>) -> f32 {
         data.bucket.query_radius(layer)
