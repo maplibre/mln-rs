@@ -74,8 +74,8 @@ pub(crate) struct State {
     cull_face_side: Cached<CullFaceSideType>,
     cull_face_winding: Cached<CullFaceWindingType>,
 
-    /// `Known(None)`: the scissor test is off.
-    scissor: Cached<Option<Rect>>,
+    scissor_test: Cached<bool>,
+    scissor_rect: Cached<Rect>,
     viewport: Cached<Rect>,
 
     clear_color: Cached<Rgba>,
@@ -371,18 +371,15 @@ impl State {
     /// Restricts drawing to `rect`, or to nothing less than the framebuffer
     /// without one.
     pub(crate) fn set_scissor(&mut self, gl: &Gl, rect: Option<Rect>) {
-        if !changed(&mut self.scissor, rect) {
-            return;
-        }
-        // SAFETY: GL rejects a negative size, which a `u32` can't give.
-        unsafe {
-            match rect {
-                Some((x, y, width, height)) => {
-                    gl.enable(glow::SCISSOR_TEST);
-                    gl.scissor(x, y, width, height);
+        match rect {
+            Some(rect) => {
+                Self::capability(gl, &mut self.scissor_test, glow::SCISSOR_TEST, true);
+                if changed(&mut self.scissor_rect, rect) {
+                    // SAFETY: GL rejects a negative size, which a `u32` can't give.
+                    unsafe { gl.scissor(rect.0, rect.1, rect.2, rect.3) };
                 }
-                None => gl.disable(glow::SCISSOR_TEST),
             }
+            None => Self::capability(gl, &mut self.scissor_test, glow::SCISSOR_TEST, false),
         }
     }
 

@@ -892,24 +892,27 @@ impl GlGpu {
     /// (`lend_context`, an overlay). In debug builds, logs an error GL
     /// recorded, which waits for GL to run every call so far.
     pub(crate) fn end_frame(&mut self) {
-        self.current(|gpu| {
-            #[cfg(not(target_family = "wasm"))]
-            if let Some(device) = &gpu.device {
-                device.drain_retired_textures(gpu.context.gl());
+        let mut current = self.enter();
+        let gpu = &mut *current;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(device) = &gpu.device {
+            device.drain_retired_textures(gpu.context.gl());
+        }
+        let shared = gpu.context.shared_with_host();
+        if shared && let Some(pass) = &mut gpu.pass {
+            pass.state.bindings = None;
+        }
+        let (gl, state) = gpu.context.parts();
+        if shared {
+            state.unbind_samplers(gl);
+        }
+        if cfg!(debug_assertions) {
+            // SAFETY: no preconditions.
+            let error = unsafe { gl.get_error() };
+            if error != glow::NO_ERROR {
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error in this frame");
             }
-            let shared = gpu.context.shared_with_host();
-            let (gl, state) = gpu.context.parts();
-            if shared {
-                state.unbind_samplers(gl);
-            }
-            if cfg!(debug_assertions) {
-                // SAFETY: no preconditions.
-                let error = unsafe { gl.get_error() };
-                if error != glow::NO_ERROR {
-                    tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error in this frame");
-                }
-            }
-        });
+        }
     }
 
     /// The textures of a dmabuf video frame's planes, each over an
@@ -1554,18 +1557,20 @@ impl Gpu for GlGpu {
             return Ok(self.buffers.insert(buffer));
         }
         let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
-        let object = self.current(|gpu| {
-            let target = buffer_target(desc.usage);
-            // SAFETY: the buffer is new; the vertex array of calls outside
-            // draws takes an index buffer bound here. Its storage starts
-            // undefined, and the caller writes what it draws.
+        let target = buffer_target(desc.usage);
+        let create = |gpu: &mut GlGpu| {
+            // SAFETY: the buffer is new; an index buffer binds into the
+            // vertex array of calls outside draws, while vertex and uniform
+            // buffer targets are context state and do not touch any VAO. Its
+            // storage starts undefined, and the caller writes what it draws.
             unsafe {
                 let object = gpu.context.gl().create_buffer().map_err(GpuError::Invalid)?;
                 gpu.context.gl().bind_buffer(target, Some(object));
                 gpu.context.gl().buffer_data_size(target, gl_size, glow::DYNAMIC_DRAW);
                 Ok::<_, GpuError>(object)
             }
-        })?;
+        };
+        let object = if desc.usage == BufferUsage::Index { self.current(create)? } else { create(&mut self.enter())? };
         let contents = if desc.usage == BufferUsage::Uniform { vec![0; gl_size as usize] } else { Vec::new() };
         let object = BufferObject::Buffer(object);
         Ok(self.buffers.insert(Buffer { object, usage: desc.usage, size, contents, uploaded: 0..0 }))
@@ -1590,15 +1595,21 @@ impl Gpu for GlGpu {
         if usage == BufferUsage::Uniform && !entry.write_uniform(offset as usize, data) {
             return Ok(());
         }
-        self.current(|gpu| {
-            let target = buffer_target(usage);
-            // SAFETY: the buffer is alive and holds the bytes written; the
-            // vertex array of calls outside draws takes an index buffer.
+        let target = buffer_target(usage);
+        let write = |gpu: &mut GlGpu| {
+            // SAFETY: the buffer is alive and holds the bytes written; an
+            // index buffer binds into the vertex array of calls outside draws,
+            // while vertex and uniform buffer targets do not touch VAO state.
             unsafe {
                 gpu.context.gl().bind_buffer(target, Some(object));
                 gpu.context.bytes().buffer_sub_data(target, offset as i32, data);
             }
-        });
+        };
+        if usage == BufferUsage::Index {
+            self.current(write);
+        } else {
+            write(&mut self.enter());
+        }
         Ok(())
     }
 
@@ -1627,8 +1638,8 @@ impl Gpu for GlGpu {
             bytes.resize(bytes.len().next_multiple_of(4), 0);
             return self.write_buffer(buffer, offset, &bytes);
         };
-        self.current(|gpu| {
-            let target = buffer_target(usage);
+        let target = buffer_target(usage);
+        let write = |gpu: &mut GlGpu| {
             let gl = gpu.context.gl();
             // SAFETY: the buffer is alive and holds the bytes written.
             unsafe { gl.bind_buffer(target, Some(object)) };
@@ -1640,7 +1651,12 @@ impl Gpu for GlGpu {
                 // SAFETY: as above, and the word is inside the buffer.
                 unsafe { gpu.context.bytes().buffer_sub_data(target, (offset + len) as i32, tail) };
             }
-        });
+        };
+        if usage == BufferUsage::Index {
+            self.current(write);
+        } else {
+            write(&mut self.enter());
+        }
         Ok(())
     }
 
@@ -1652,7 +1668,12 @@ impl Gpu for GlGpu {
             return Err(GpuError::Invalid(format!("{}: a texture of {:?}", desc.label, desc.size)));
         }
         let levels = validation::check_mips(desc)?;
-        let object = self.current(|gpu| {
+        let object = {
+            let mut current = self.enter();
+            let gpu = &mut *current;
+            if let Some(pass) = &mut gpu.pass {
+                pass.state.bindings = None;
+            }
             let (gl, state) = gpu.context.parts();
             // SAFETY: the texture is new, and its format, internal format
             // and type are a combination GL ES 3.0 takes.
@@ -1676,7 +1697,7 @@ impl Gpu for GlGpu {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, levels as i32 - 1);
                 Ok::<_, GpuError>(object)
             }
-        })?;
+        }?;
         let object = Object::Texture { name: object, owned: true };
         let (size, format, usage, mipmapped) = (desc.size, desc.format, desc.usage, desc.mipmapped);
         Ok(self.textures.insert(Texture { object, size, format, usage, mipmapped }))
@@ -1820,7 +1841,12 @@ impl Gpu for GlGpu {
         let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
         let format = entry.format;
         let (_, gl_format, kind) = texture_format(format).ok_or(GpuError::UnknownId("texture"))?;
-        self.current(|gpu| {
+        {
+            let mut current = self.enter();
+            let gpu = &mut *current;
+            if let Some(pass) = &mut gpu.pass {
+                pass.state.bindings = None;
+            }
             let (gl, state, uploads) = gpu.context.parts_with_bytes();
             state.set_pixel_store_unpack_alignment(gl, 1);
             state.activate_texture(gl, 0, Some(object));
@@ -1828,7 +1854,7 @@ impl Gpu for GlGpu {
             // SAFETY: the texture is alive, and `data` holds the region's
             // texels, which are inside it.
             unsafe { uploads.tex_sub_image_2d(rect, gl_format, kind, data) };
-        });
+        }
         Ok(())
     }
 
@@ -1858,14 +1884,30 @@ impl Gpu for GlGpu {
         }
         let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
         let (_, gl_format, kind) = texture_format(entry.format).ok_or(GpuError::UnknownId("texture"))?;
-        self.current(|gpu| {
+        let written = {
             use web_sys::WebGl2RenderingContext as Gl;
+            let mut current = self.enter();
+            let gpu = &mut *current;
+            if let Some(pass) = &mut gpu.pass {
+                pass.state.bindings = None;
+            }
             let shared = gpu.context.shared_with_host();
             let (gl, state) = gpu.context.parts();
             state.activate_texture(gl, 0, Some(object));
-            if !shared {
-                gpu.context.set_bitmap_unpack();
-                return gpu.context.webgl2().tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
+            if shared {
+                let webgl2 = gpu.context.webgl2();
+                // Texels already premultiplied stay as they are with the
+                // premultiplication on: off, a browser would unpremultiply them.
+                let unpack = [
+                    (Gl::UNPACK_FLIP_Y_WEBGL, 0),
+                    (Gl::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1),
+                    (Gl::UNPACK_COLORSPACE_CONVERSION_WEBGL, Gl::NONE as i32),
+                ];
+                let previous = unpack.map(|(name, _)| (name, unpack_parameter(webgl2, name)));
+                for (name, value) in unpack {
+                    webgl2.pixel_storei(name, value);
+                }
+                let written = webgl2.tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
                     glow::TEXTURE_2D,
                     0,
                     x as i32,
@@ -1874,36 +1916,26 @@ impl Gpu for GlGpu {
                     kind,
                     bitmap,
                 );
-            }
-            let webgl2 = gpu.context.webgl2();
-            // Texels already premultiplied stay as they are with the
-            // premultiplication on: off, a browser would unpremultiply them.
-            let unpack = [
-                (Gl::UNPACK_FLIP_Y_WEBGL, 0),
-                (Gl::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1),
-                (Gl::UNPACK_COLORSPACE_CONVERSION_WEBGL, Gl::NONE as i32),
-            ];
-            let previous = unpack.map(|(name, _)| (name, unpack_parameter(webgl2, name)));
-            for (name, value) in unpack {
-                webgl2.pixel_storei(name, value);
-            }
-            let written = webgl2.tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
-                glow::TEXTURE_2D,
-                0,
-                x as i32,
-                y as i32,
-                gl_format,
-                kind,
-                bitmap,
-            );
-            for (name, value) in previous {
-                if let Some(value) = value {
-                    webgl2.pixel_storei(name, value);
+                for (name, value) in previous {
+                    if let Some(value) = value {
+                        webgl2.pixel_storei(name, value);
+                    }
                 }
+                written
+            } else {
+                gpu.context.set_bitmap_unpack();
+                gpu.context.webgl2().tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
+                    glow::TEXTURE_2D,
+                    0,
+                    x as i32,
+                    y as i32,
+                    gl_format,
+                    kind,
+                    bitmap,
+                )
             }
-            written
-        })
-        .map_err(|error| GpuError::Invalid(format!("texSubImage2D of a bitmap: {error:?}")))
+        };
+        written.map_err(|error| GpuError::Invalid(format!("texSubImage2D of a bitmap: {error:?}")))
     }
 
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
@@ -1916,19 +1948,21 @@ impl Gpu for GlGpu {
             .name()
             .filter(|_| entry.mipmapped)
             .ok_or_else(|| GpuError::Invalid("generating the mips of a texture without them".to_owned()))?;
-        self.current(|gpu| {
-            let (gl, state) = gpu.context.parts();
+        {
+            let mut current = self.enter();
+            let (gl, state) = current.context.parts();
             state.activate_texture(gl, 0, Some(object));
             // SAFETY: the texture is alive, and its levels are allocated.
             unsafe { gl.generate_mipmap(glow::TEXTURE_2D) };
-        });
+        }
         Ok(())
     }
 
     fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let anisotropy = f32::from(state.anisotropy()).min(self.max_anisotropy);
-        let sampler = self.current(|gpu| {
-            let gl = gpu.context.gl();
+        let sampler = {
+            let current = self.enter();
+            let gl = current.context.gl();
             let make = |min_filter: i32, max_anisotropy: f32| {
                 // SAFETY: the sampler is new, and the parameters are GL ES 3.0's
                 // or the anisotropy extension's, which the context has.
@@ -1977,7 +2011,7 @@ impl Gpu for GlGpu {
                 None
             };
             Ok::<_, GpuError>(Sampler { object, unmipmapped, compare: state.compare.is_some() })
-        })?;
+        }?;
         Ok(self.samplers.insert(sampler))
     }
 
@@ -2205,7 +2239,7 @@ impl Gpu for GlGpu {
         };
         let color = desc.color.map(|attachment| attachment.texture);
         let depth_stencil = desc.depth_stencil.map(|attachment| attachment.texture);
-        let framebuffer = self.current(|gpu| gpu.framebuffer_of(color, depth_stencil, desc.label))?;
+        let framebuffer = self.enter().framebuffer_of(color, depth_stencil, desc.label)?;
         let textures = [color, depth_stencil].into_iter().flatten().collect();
         let discards = match desc.depth_stencil {
             Some(attachment) if self.invalidates => {
@@ -2246,11 +2280,9 @@ impl Gpu for GlGpu {
             };
             (depth, stencil)
         });
-        self.current(|gpu| {
-            gpu.bind_pass();
-            let (gl, state) = gpu.context.parts();
-            state.clear(gl, clear_color, clear_depth, clear_stencil);
-        });
+        self.bind_pass();
+        let (gl, state) = self.context.parts();
+        state.clear(gl, clear_color, clear_depth, clear_stencil);
         Ok(())
     }
 
@@ -2347,13 +2379,11 @@ impl Gpu for GlGpu {
             timer.end(self.context.gl());
         }
         if !pass.discards.is_empty() {
-            self.current(|gpu| {
-                let (gl, state) = gpu.context.parts();
-                state.bind_framebuffer(gl, pass.framebuffer);
-                // SAFETY: the context is current and has the call, and the
-                // framebuffer bound has the attachments.
-                unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, &pass.discards) };
-            });
+            let (gl, state) = self.context.parts();
+            state.bind_framebuffer(gl, pass.framebuffer);
+            // SAFETY: the context is current and has the call, and the
+            // framebuffer bound has the attachments.
+            unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, &pass.discards) };
         }
         for &(id, owned) in &pass.destroyed {
             self.delete_texture(id, owned);
@@ -2382,7 +2412,9 @@ impl Gpu for GlGpu {
         if !blocking && !has_timer && !has_in_flight {
             return Ok(());
         }
-        self.current(|gpu| {
+        {
+            let mut current = self.enter();
+            let gpu = &mut *current;
             if blocking {
                 // SAFETY: the context is current.
                 unsafe { gpu.context.gl().finish() };
@@ -2417,7 +2449,7 @@ impl Gpu for GlGpu {
             if let Some(timer) = &mut gpu.timer {
                 timer.collect(gpu.context.gl());
             }
-        });
+        }
         Ok(())
     }
 

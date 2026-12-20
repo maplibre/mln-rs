@@ -247,6 +247,54 @@ fn draws_read_only_what_is_bound() {
     assert!(matches!(frame(&mut gpu, Draw { global_index: 1, ..draw }), Err(GpuError::Invalid(_))));
 }
 
+#[test]
+fn mid_pass_uniform_writes_and_scissor_changes_keep_draw_state_intact() {
+    let Some(mut gpu) = gpu() else {
+        return;
+    };
+    let size = Size { width: 4, height: 2 };
+    let color = gpu
+        .create_texture(&TextureDesc {
+            label: "color",
+            size,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { render_target: true, copy_src: true, ..TextureUsage::default() },
+            mipmapped: false,
+        })
+        .unwrap();
+    let red = BackgroundPropsUBO { color: [1.0, 0.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
+    let green = BackgroundPropsUBO { color: [0.0, 1.0, 0.0, 1.0], ..red };
+    let background = background(&mut gpu, &red, &[SHOWN]);
+    let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None };
+    let layouts = layouts();
+    let pipeline = gpu
+        .create_pipeline(&PipelineDesc {
+            shader: background.shader,
+            vertex_buffers: &layouts,
+            state: background_state(),
+            targets,
+        })
+        .unwrap();
+    let pass = PassDesc {
+        label: "frame",
+        color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
+        depth_stencil: None,
+    };
+    let mut draw = background.draw(pipeline, size);
+    gpu.begin_pass(&pass).unwrap();
+    draw.dynamic.scissor = Scissor { x: 0, y: 0, width: 2, height: 2 };
+    gpu.draw(&draw).unwrap();
+    // Write a uniform buffer mid-pass and move the scissor to the right half.
+    gpu.write_buffer(background.props_buffer, 0, bytemuck::bytes_of(&green)).unwrap();
+    draw.dynamic.scissor = Scissor { x: 2, y: 0, width: 2, height: 2 };
+    gpu.draw(&draw).unwrap();
+    gpu.end_pass().unwrap();
+
+    let texels = read_texels(&mut gpu, color, TextureRegion::whole(size)).unwrap();
+    assert_eq!(&texels[0..8], &[255, 0, 0, 255, 255, 0, 0, 255]);
+    assert_eq!(&texels[8..16], &[0, 255, 0, 255, 0, 255, 0, 255]);
+}
+
 /// A draw at each global index reads the element there of a storage buffer
 /// of more elements than a uniform block holds, and a write of an element
 /// reaches the next draw that reads it.
