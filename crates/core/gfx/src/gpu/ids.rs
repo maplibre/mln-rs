@@ -210,10 +210,6 @@ impl<K: Id, V> SlotMap<K, V> {
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.map.values()
     }
-
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.map.values_mut()
-    }
 }
 
 impl<K: Id, V> Default for SlotMap<K, V> {

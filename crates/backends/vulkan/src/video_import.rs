@@ -11,6 +11,51 @@ use mln_gfx::video::{DmaBufPlane, PlaneLayout};
 
 use crate::device::Device;
 
+/// Planes of one frame share the decoder's fences until the first
+/// successful submit. Only pending frames participate in acquire barriers.
+struct PendingImport {
+    images: Vec<vk::Image>,
+    waits: Vec<vk::Semaphore>,
+}
+
+#[derive(Default)]
+pub(crate) struct VideoSync {
+    pending: Vec<PendingImport>,
+    pub(crate) releases: Vec<vk::Image>,
+}
+
+impl VideoSync {
+    pub(crate) fn add(&mut self, planes: &[Plane], waits: Vec<vk::Semaphore>) {
+        self.pending.push(PendingImport { images: planes.iter().map(|p| p.image).collect(), waits });
+    }
+
+    pub(crate) fn acquires(&self) -> impl Iterator<Item = vk::Image> {
+        self.pending.iter().flat_map(|frame| frame.images.iter().copied())
+    }
+
+    pub(crate) fn waits(&self) -> impl Iterator<Item = vk::Semaphore> {
+        self.pending.iter().flat_map(|frame| frame.waits.iter().copied())
+    }
+
+    /// Returns None for an already acquired plane. The final discarded
+    /// plane takes its frame's unsubmitted semaphores with it.
+    pub(crate) fn discard(&mut self, image: vk::Image) -> Option<Vec<vk::Semaphore>> {
+        let index = self.pending.iter().position(|frame| frame.images.contains(&image))?;
+        let frame = &mut self.pending[index];
+        frame.images.retain(|&i| i != image);
+        Some(if frame.images.is_empty() { self.pending.swap_remove(index).waits } else { Vec::new() })
+    }
+}
+
+fn import_error(what: &str) -> impl Fn(vk::Result) -> GpuError + '_ {
+    move |error| match error {
+        vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
+            GpuError::OutOfMemory(format!("{what}: {error}"))
+        }
+        _ => GpuError::Unsupported(format!("{what}: {error}")),
+    }
+}
+
 const fn fourcc(code: [u8; 4]) -> u32 {
     u32::from_le_bytes(code)
 }
@@ -206,7 +251,7 @@ fn import_sync_semaphores(
                     .fd(sync_file.as_raw_fd());
                 // SAFETY: new unsignaled semaphore; import takes `sync_file` on success.
                 unsafe { semaphore_fd.import_semaphore_fd(&import) }
-                    .map_err(|error| GpuError::Unsupported(format!("importing a dmabuf sync file: {error}")))?;
+                    .map_err(import_error("importing a dmabuf sync file"))?;
                 let _ = sync_file.into_raw_fd();
             }
             Ok(())
@@ -296,7 +341,7 @@ fn import_plane(
         let mut properties = vk::ImageFormatProperties2::default().push_next(&mut external);
         // SAFETY: plain query with valid Vulkan structs.
         unsafe { instance.get_physical_device_image_format_properties2(physical, &format_info, &mut properties) }
-            .map_err(|_| unsupported("the device doesn't sample it"))?;
+            .map_err(import_error("querying the dmabuf format"))?;
         if !external
             .external_memory_properties
             .external_memory_features
@@ -328,14 +373,15 @@ fn import_plane(
             .push_next(&mut external_create)
             .push_next(&mut explicit);
         // SAFETY: valid create info for a supported format and modifier.
-        out.image = unsafe { vk_device.create_image(&image_info, None) }.map_err(|e| unsupported(&e.to_string()))?;
+        out.image =
+            unsafe { vk_device.create_image(&image_info, None) }.map_err(import_error("creating a dmabuf image"))?;
 
         let failed = |what: &str| GpuError::Unsupported(format!("importing a dmabuf plane's memory: {what}"));
         let fd = dmabuf.fd.try_clone().map_err(|e| failed(&e.to_string()))?;
         let mut fd_properties = vk::MemoryFdPropertiesKHR::default();
         // SAFETY: `fd` is an open dmabuf.
         unsafe { memory_fd.get_memory_fd_properties(handle, fd.as_raw_fd(), &mut fd_properties) }
-            .map_err(|e| failed(&e.to_string()))?;
+            .map_err(import_error("querying dmabuf memory types"))?;
         // SAFETY: `out.image` belongs to `vk_device`.
         let requirements = unsafe { vk_device.get_image_memory_requirements(out.image) };
         let types = requirements.memory_type_bits & fd_properties.memory_type_bits;
@@ -348,10 +394,12 @@ fn import_plane(
             .push_next(&mut import)
             .push_next(&mut dedicated);
         // SAFETY: imports `fd` for `out.image` alone; Vulkan takes `fd` on success.
-        out.memory = unsafe { vk_device.allocate_memory(&allocate, None) }.map_err(|e| failed(&e.to_string()))?;
+        out.memory =
+            unsafe { vk_device.allocate_memory(&allocate, None) }.map_err(import_error("allocating dmabuf memory"))?;
         let _ = fd.into_raw_fd();
         // SAFETY: `out.memory` was imported for `out.image`.
-        unsafe { vk_device.bind_image_memory(out.image, out.memory, 0) }.map_err(|e| failed(&e.to_string()))?;
+        unsafe { vk_device.bind_image_memory(out.image, out.memory, 0) }
+            .map_err(import_error("binding dmabuf memory"))?;
 
         let view_info = vk::ImageViewCreateInfo::default()
             .image(out.image)
@@ -365,7 +413,8 @@ fn import_plane(
                     .layer_count(1),
             );
         // SAFETY: `out.image` is bound to `out.memory`.
-        out.view = unsafe { vk_device.create_image_view(&view_info, None) }.map_err(|e| failed(&e.to_string()))?;
+        out.view = unsafe { vk_device.create_image_view(&view_info, None) }
+            .map_err(import_error("creating a dmabuf image view"))?;
         Ok(())
     })();
     if let Err(error) = result {
@@ -412,6 +461,22 @@ fn export_sync_file(_dmabuf_fd: RawFd) -> Result<OwnedFd, GpuError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discarding_the_last_plane_removes_only_its_frames_waits() {
+        use ash::vk::Handle as _;
+
+        let [y, uv, rgb] = [1, 2, 3].map(vk::Image::from_raw);
+        let [first, second] = [1, 2].map(vk::Semaphore::from_raw);
+        let mut sync = VideoSync::default();
+        sync.pending.push(PendingImport { images: vec![y, uv], waits: vec![first] });
+        sync.pending.push(PendingImport { images: vec![rgb], waits: vec![second] });
+        assert_eq!(sync.discard(y), Some(vec![]));
+        assert_eq!(sync.waits().collect::<Vec<_>>(), [first, second]);
+        assert_eq!(sync.discard(uv), Some(vec![first]));
+        assert_eq!(sync.acquires().collect::<Vec<_>>(), [rgb]);
+        assert_eq!(sync.waits().collect::<Vec<_>>(), [second]);
+    }
 
     #[test]
     fn xrgb_and_xbgr_swizzle_unused_alpha_to_one() {

@@ -90,7 +90,6 @@ enum Image {
     Video {
         plane: crate::video_import::Plane,
         keep_alive: mln_gfx::gpu::GpuImage,
-        acquired: bool,
     },
 }
 
@@ -412,15 +411,8 @@ pub struct VulkanGpu {
     /// The textures that passes since the last flush drew into, which go
     /// to another queue family after them.
     drawn: Vec<TextureId>,
-    /// Sync-file wait semaphores for unacquired video planes, held until submit succeeds.
     #[cfg(unix)]
-    video_waits: Vec<vk::Semaphore>,
-    /// Destroyed video planes awaiting a `VK_QUEUE_FAMILY_FOREIGN_EXT` release
-    /// barrier: `(image, transient)` where `transient` planes were destroyed
-    /// before acquire while `frame` was open (so they also acquire in `uploads`
-    /// and are dropped if submit fails).
-    #[cfg(unix)]
-    video_releases: Vec<(vk::Image, bool)>,
+    video: crate::video_import::VideoSync,
     pass: Option<OpenPass>,
     /// The serial of the last submit known to have finished.
     finished_serial: u64,
@@ -584,9 +576,7 @@ impl VulkanGpu {
             frame: None,
             drawn: Vec::new(),
             #[cfg(unix)]
-            video_waits: Vec::new(),
-            #[cfg(unix)]
-            video_releases: Vec::new(),
+            video: crate::video_import::VideoSync::default(),
             pass: None,
             finished_serial: 0,
             in_flight: VecDeque::new(),
@@ -700,13 +690,13 @@ impl VulkanGpu {
         keep_alive: &mln_gfx::gpu::GpuImage,
     ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
         let (layout, imported, semaphores) = crate::video_import::import(&self.device, fourcc, modifier, size, planes)?;
-        self.video_waits.extend(semaphores);
+        self.video.add(&imported, semaphores);
         let textures = imported
             .into_iter()
             .map(|plane| {
                 let (format, vk_format, plane_size) = (plane.format, plane.vk_format, plane.size);
                 self.textures.insert(Texture {
-                    image: Image::Video { plane, keep_alive: keep_alive.clone(), acquired: false },
+                    image: Image::Video { plane, keep_alive: keep_alive.clone() },
                     format,
                     vk_format,
                     size: plane_size,
@@ -725,40 +715,24 @@ impl VulkanGpu {
     }
 
     #[cfg(unix)]
-    fn prune_unused_video_waits(&mut self) {
-        let any_pending = self.video_releases.iter().any(|&(_, transient)| transient)
-            || self.textures.values().any(|texture| matches!(texture.image, Image::Video { acquired: false, .. }));
-        if !any_pending {
-            let device = self.device.shared.device();
-            for semaphore in self.video_waits.drain(..) {
-                // SAFETY: these semaphores were never submitted.
-                unsafe { device.destroy_semaphore(semaphore, None) };
-            }
+    fn discard_pending_video(&mut self, image: vk::Image) -> bool {
+        let Some(waits) = self.video.discard(image) else { return false };
+        for semaphore in waits {
+            // SAFETY: the entire import was discarded before submission.
+            unsafe { self.vk().destroy_semaphore(semaphore, None) };
         }
-    }
-
-    #[cfg(unix)]
-    fn pending_video_barriers(&self) -> (Vec<vk::Image>, Vec<vk::Image>) {
-        let acquires = self
-            .textures
-            .values()
-            .filter_map(|t| match &t.image {
-                Image::Video { plane, acquired: false, .. } => Some(plane.image),
-                _ => None,
-            })
-            .chain(self.video_releases.iter().filter_map(|&(image, transient)| transient.then_some(image)))
-            .collect();
-        let releases = self.video_releases.iter().map(|&(image, _)| image).collect();
-        (acquires, releases)
+        true
     }
 
     /// Records `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire (`acquire = true`) or
     /// release (`acquire = false`) barriers for `images`.
     #[cfg(unix)]
-    fn record_video_barriers(&self, command_buffer: vk::CommandBuffer, images: &[vk::Image], acquire: bool) {
-        if images.is_empty() {
-            return;
-        }
+    fn record_video_barriers(
+        &self,
+        command_buffer: vk::CommandBuffer,
+        images: impl Iterator<Item = vk::Image>,
+        acquire: bool,
+    ) {
         let queue = self.device.shared.queue_family_index();
         let (layouts, dst_access, queues, stages) = if acquire {
             (
@@ -776,8 +750,7 @@ impl VulkanGpu {
             )
         };
         let barriers: Vec<_> = images
-            .iter()
-            .map(|&image| {
+            .map(|image| {
                 vk::ImageMemoryBarrier::default()
                     .image(image)
                     .old_layout(layouts.0)
@@ -788,6 +761,9 @@ impl VulkanGpu {
                     .subresource_range(levels(vk::ImageAspectFlags::COLOR, 0, 1))
             })
             .collect();
+        if barriers.is_empty() {
+            return;
+        }
         // SAFETY: recording outside a render pass; every image is alive in `layouts.0`.
         unsafe {
             self.vk().cmd_pipeline_barrier(
@@ -807,27 +783,28 @@ impl VulkanGpu {
     /// and drops `keep_alive` owners.
     #[cfg(unix)]
     fn release_acquired_video_planes_for_drop(&mut self) {
-        let device = self.device.shared.device();
-        for semaphore in self.video_waits.drain(..) {
-            // SAFETY: these semaphores were never submitted.
-            unsafe { device.destroy_semaphore(semaphore, None) };
-        }
-        let images: Vec<vk::Image> = self
-            .video_releases
-            .drain(..)
-            .filter_map(|(image, transient)| (!transient).then_some(image))
+        let images: Vec<_> = self
+            .video
+            .releases
+            .iter()
+            .copied()
             .chain(self.textures.values().filter_map(|t| match &t.image {
-                Image::Video { plane, acquired: true, .. } => Some(plane.image),
+                Image::Video { plane, .. } => Some(plane.image),
                 _ => None,
             }))
+            .filter(|image| !self.video.acquires().any(|pending| pending == *image))
             .collect();
+        for semaphore in self.video.waits() {
+            // SAFETY: these semaphores were never submitted.
+            unsafe { self.vk().destroy_semaphore(semaphore, None) };
+        }
         if self.device.lost().is_some() || images.is_empty() {
             return;
         }
         let Ok(command_buffer) = self.begin_command_buffer() else {
             return;
         };
-        self.record_video_barriers(command_buffer, &images, false);
+        self.record_video_barriers(command_buffer, images.into_iter(), false);
         let device = self.device.shared.device();
         // SAFETY: `command_buffer` is recording and its images stay alive until after `wait_for_fences`.
         if self
@@ -1426,20 +1403,18 @@ impl VulkanGpu {
     /// then `recorded`, with the waits and signals of the next submit.
     fn submit_batch(&mut self, recorded: Option<vk::CommandBuffer>) -> Result<(), GpuError> {
         #[cfg(unix)]
-        let (video_acquires, video_releases) = self.pending_video_barriers();
-        #[cfg(unix)]
         {
-            if !video_acquires.is_empty() {
+            if self.video.acquires().next().is_some() {
                 let _ = self.uploads()?;
             }
-            if !video_releases.is_empty() {
+            if !self.video.releases.is_empty() {
                 let _ = self.frame()?;
             }
         }
         let mut command_buffers = Vec::with_capacity(3);
         if let Some(uploads) = self.uploads.take() {
             #[cfg(unix)]
-            self.record_video_barriers(uploads, &video_acquires, true);
+            self.record_video_barriers(uploads, self.video.acquires(), true);
             memory_barrier(
                 self.device.shared.device(),
                 uploads,
@@ -1451,7 +1426,7 @@ impl VulkanGpu {
         if let Some(frame) = self.frame.take() {
             self.release(frame);
             #[cfg(unix)]
-            self.record_video_barriers(frame, &video_releases, false);
+            self.record_video_barriers(frame, self.video.releases.iter().copied(), false);
             command_buffers.push(frame);
             #[cfg(feature = "bench")]
             if let Some(timer) = &mut self.timer {
@@ -1470,11 +1445,11 @@ impl VulkanGpu {
             Err(error) => {
                 #[cfg(unix)]
                 {
-                    // `frame` was abandoned, so transient planes will never be
-                    // sampled; live unacquired planes, waits, and acquired
-                    // releases stay intact for the next submit.
-                    self.video_releases.retain(|&(_, transient)| !transient);
-                    self.prune_unused_video_waits();
+                    // Only planes both acquired and released in the abandoned
+                    // frame can be forgotten. Retry the rest on the next submit.
+                    let mut releases = std::mem::take(&mut self.video.releases);
+                    releases.retain(|&image| !self.discard_pending_video(image));
+                    self.video.releases = releases;
                 }
                 // A fence failure can leave buffers recording. A lost device
                 // can still have the submission pending, so leave those
@@ -1489,21 +1464,15 @@ impl VulkanGpu {
         };
         #[cfg(unix)]
         {
-            for texture in self.textures.values_mut() {
-                if let Image::Video { acquired, .. } = &mut texture.image {
-                    *acquired = true;
-                }
-            }
-            let waits = std::mem::take(&mut self.video_waits);
-            if !waits.is_empty() {
+            let video = std::mem::take(&mut self.video);
+            if video.waits().next().is_some() {
                 self.destroy_later(move |device| {
-                    for semaphore in waits {
+                    for semaphore in video.waits() {
                         // SAFETY: the submit that waited for it has finished.
                         unsafe { device.destroy_semaphore(semaphore, None) };
                     }
                 });
             }
-            self.video_releases.clear();
         }
         let serial = self.next_serial;
         self.in_flight.push_back(Submission { serial, fence, command_buffers });
@@ -1529,17 +1498,17 @@ impl VulkanGpu {
         let ended =
             command_buffers.iter().try_for_each(|&command_buffer| unsafe { device.end_command_buffer(command_buffer) });
         #[cfg(unix)]
-        let video_waits = &self.video_waits[..];
+        let video_waits = self.video.waits().map(|s| (s, 0, vk::PipelineStageFlags::ALL_COMMANDS));
         #[cfg(not(unix))]
-        let video_waits: &[vk::Semaphore] = &[];
-        let wait_semaphores: Vec<_> = self.waits.iter().map(|&(s, ..)| s).chain(video_waits.iter().copied()).collect();
-        let wait_values: Vec<_> = self.waits.iter().map(|&(_, v, _)| v).chain(video_waits.iter().map(|_| 0)).collect();
-        let wait_stages: Vec<_> = self
-            .waits
-            .iter()
-            .map(|&(.., s)| s)
-            .chain(video_waits.iter().map(|_| vk::PipelineStageFlags::ALL_COMMANDS))
-            .collect();
+        let video_waits = std::iter::empty();
+        let mut wait_semaphores = Vec::new();
+        let mut wait_values = Vec::new();
+        let mut wait_stages = Vec::new();
+        for (semaphore, value, stages) in self.waits.iter().copied().chain(video_waits) {
+            wait_semaphores.push(semaphore);
+            wait_values.push(value);
+            wait_stages.push(stages);
+        }
         let signal_semaphores: Vec<vk::Semaphore> = self.signals.iter().map(|&(semaphore, _)| semaphore).collect();
         let signal_values: Vec<u64> = self.signals.iter().map(|&(_, value)| value).collect();
         let mut timeline_info = vk::TimelineSemaphoreSubmitInfo::default()
@@ -2518,9 +2487,9 @@ impl Gpu for VulkanGpu {
                     Image::Owned(image) => self.discard(Garbage::Image(image)),
                     Image::Imported { .. } => {}
                     #[cfg(unix)]
-                    Image::Video { plane, keep_alive, acquired } => {
-                        if acquired || self.frame.is_some() {
-                            self.video_releases.push((plane.image, !acquired));
+                    Image::Video { plane, keep_alive } => {
+                        if self.frame.is_some() || !self.discard_pending_video(plane.image) {
+                            self.video.releases.push(plane.image);
                             self.destroy_later(move |device| {
                                 // SAFETY: the submits that sampled and released the
                                 // plane have finished.
@@ -2531,7 +2500,6 @@ impl Gpu for VulkanGpu {
                             // SAFETY: never acquired and no open frame references it.
                             unsafe { plane.destroy(self.vk()) };
                             drop(keep_alive);
-                            self.prune_unused_video_waits();
                         }
                     }
                 }
@@ -2934,7 +2902,7 @@ impl Drop for VulkanGpu {
                 Image::Owned(image) => image.destroy(device, allocator),
                 Image::Imported { .. } => {}
                 #[cfg(unix)]
-                Image::Video { plane, keep_alive, .. } => {
+                Image::Video { plane, keep_alive } => {
                     // SAFETY: the device is idle.
                     unsafe { plane.destroy(device) };
                     drop(keep_alive);
