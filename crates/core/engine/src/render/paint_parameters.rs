@@ -16,7 +16,7 @@ use mln_style::time::Instant;
 
 use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
-use crate::draw::draws::{DrawsInto, LayerFrame, SubLayer};
+use crate::draw::draws::{DrawsInto, LayerFrame, StencilDemand, SubLayer};
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::projection::TileProjections;
 use crate::placement::TestedShape;
@@ -227,30 +227,111 @@ impl PassState {
         Some(id)
     }
 
-    /// Accounts for `group` in this pass's remaining compositing counts and
-    /// worst-case `StencilClearMethod::NewPass` stencil budget.
-    pub(crate) fn account_group(
+    /// Accounts for `groups` (in bottom-up drawing order, each paired with
+    /// whether the opaque pass is enabled for its layer) in this pass's
+    /// remaining compositing counts and `StencilClearMethod::NewPass` stencil
+    /// restart flag.
+    ///
+    /// Simulates the pass's exact execution order: `Pass::Opaque` (top-down
+    /// unless `opaque_bottom_up`) followed by `Pass::Translucent` (bottom-up),
+    /// deduplicating consecutive identical `stencil_tiles` sets, resetting
+    /// after own-stencil composited groups, and invalidating tile masks after
+    /// clipped 3D volume draws.
+    pub(crate) fn account_groups(
         &mut self,
-        group: &crate::draw::draws::Group,
+        groups: &[(&crate::draw::draws::Group, bool)],
         layer_composite: Option<&LayerComposite>,
-        stencil_budget: &mut usize,
         new_pass_clears: bool,
+        opaque_bottom_up: bool,
     ) {
-        if let Some((id, _)) = group.composited()
-            && let Some(lc) = layer_composite
-            && lc.composites(id)
-        {
-            self.remaining_composites += 1;
-            if lc.draws_with_frame_depth(id) {
-                self.remaining_frame_depth_composites += 1;
-            }
-        }
+        let mut budget = StencilBudget::default();
         if new_pass_clears {
-            *stencil_budget = stencil_budget.saturating_add(group.stencil_budget());
-            if *stencil_budget > PaintParameters::MAX_STENCIL_VALUE {
-                self.restarts_for_stencil = true;
+            if opaque_bottom_up {
+                for &(group, opaque_enabled) in groups {
+                    budget.account(group.stencil_demand(Pass::Opaque, opaque_enabled));
+                }
+            } else {
+                for &(group, opaque_enabled) in groups.iter().rev() {
+                    budget.account(group.stencil_demand(Pass::Opaque, opaque_enabled));
+                }
             }
         }
+        for &(group, opaque_enabled) in groups {
+            let mut own_stencil_composite = false;
+            if let Some((id, _)) = group.composited()
+                && let Some(lc) = layer_composite
+                && lc.composites(id)
+            {
+                self.remaining_composites += 1;
+                if lc.draws_with_frame_depth(id) {
+                    self.remaining_frame_depth_composites += 1;
+                } else {
+                    own_stencil_composite = true;
+                }
+            }
+            if new_pass_clears {
+                if own_stencil_composite {
+                    // Own-stencil composited groups draw into their own stencil
+                    // attachment and resume the enclosing pass with
+                    // `LoadOp::Clear(0)`.
+                    budget.reset();
+                } else {
+                    budget.account(group.stencil_demand(Pass::Translucent, opaque_enabled));
+                }
+            }
+        }
+        if budget.overflowed() {
+            self.restarts_for_stencil = true;
+        }
+    }
+}
+
+/// Tracks stencil ID consumption across a pass's opaque and translucent phases
+/// in draw order to detect whether `StencilClearMethod::NewPass` can trigger a
+/// mid-pass stencil clear.
+#[derive(Default)]
+struct StencilBudget<'a> {
+    used: usize,
+    active_tiles: Option<&'a [UnwrappedTileID]>,
+    overflowed: bool,
+}
+
+impl<'a> StencilBudget<'a> {
+    fn account(&mut self, demand: StencilDemand<'a>) {
+        match demand {
+            StencilDemand::None => {}
+            StencilDemand::Tiles(tiles) => {
+                if self.active_tiles == Some(tiles) {
+                    return;
+                }
+                self.used = self.used.saturating_add(tiles.len());
+                if self.used > PaintParameters::MAX_STENCIL_VALUE {
+                    self.overflowed = true;
+                }
+                self.active_tiles = Some(tiles);
+            }
+            StencilDemand::Runs => {
+                self.overflowed = true;
+                self.active_tiles = None;
+            }
+            StencilDemand::Volume => {
+                self.used = self.used.saturating_add(1);
+                if self.used > PaintParameters::MAX_STENCIL_VALUE {
+                    self.overflowed = true;
+                }
+                // `stencil_mode_for_3d` clears `tile_clipping_mask_ids`.
+                self.active_tiles = None;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.used = 0;
+        self.active_tiles = None;
+    }
+
+    fn overflowed(&self) -> bool {
+        self.overflowed
     }
 }
 
@@ -1316,5 +1397,217 @@ mod tests {
             },
         );
         assert_eq!(passes.len(), 2);
+    }
+
+    fn make_test_group(
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        mesh: &crate::draw::objects::Mesh,
+        draw: crate::draw::draws::Draw,
+        tiles: &[UnwrappedTileID],
+        composite: Option<Composite>,
+    ) -> crate::draw::draws::Group {
+        use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+
+        let mut group = crate::draw::draws::Group::default();
+        group.composite(composite);
+        let tile = tiles
+            .first()
+            .copied()
+            .unwrap_or_else(|| UnwrappedTileID::new(8, 0, 0))
+            .overscale_to(tiles.first().map_or(8, |t| t.canonical.z));
+        group.push_at(mesh, tile, &ProjectionUBO::default(), draw, ());
+        group.finish(gpu, context, None, tiles.iter().copied());
+        group
+    }
+
+    fn simple_test_mesh(context: &mut Context) -> crate::draw::objects::Mesh {
+        use mln_gfx::projection_variant::ProjectionVariant;
+        use mln_gfx::shaders::program::{Program, Projection};
+        use mln_gfx::shaders::source::Sources;
+        use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
+
+        use crate::draw::POS;
+        use crate::draw::indexes::DrawIndexes;
+        use crate::draw::objects::{DrawGeometry, Mesh, Textures};
+        use crate::draw::range::DrawRange;
+        use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+
+        static PROGRAM: Program = Program {
+            name: "TestStencilBudgetProgram",
+            buffers: &[],
+            paint_params: None,
+            projection: Projection::PerDraw,
+            clip_layer_depth: false,
+            attributes: &[POS],
+            instance_attributes: &[],
+            textures: &[],
+            properties: &[],
+            defines: &[],
+            sources: Sources::NONE,
+        };
+
+        let shader = context.shader_key(&PROGRAM, Uniforms::default(), ProjectionVariant::Mercator);
+        let verts = context.add_vertices(vec![[0i16, 0], [1, 0], [0, 1]]);
+        let mut attrs = VertexAttributeArray::new();
+        attrs.set_shared("pos", SharedAttribute::new(verts, AttributeDataType::Short2, 0, 4));
+        let geometry = DrawGeometry {
+            vertices: attrs,
+            vertex_count: 3,
+            mode: DrawMode::Triangles(),
+            indexes: DrawIndexes::new(vec![0, 1, 2]),
+            ranges: vec![DrawRange::indexes(0)],
+            instances: None,
+        };
+        Mesh::new(context, shader, ColorMode::alpha_blended(), CullFaceMode::disabled(), geometry, Textures::default())
+    }
+
+    #[test]
+    fn account_groups_deduplicates_shared_stencil_tiles_across_many_layers() {
+        use crate::draw::draws::Draw;
+
+        let mut gpu = FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mesh = simple_test_mesh(&mut context);
+        let shared_tiles: Vec<_> = (0i64..16).map(|x| UnwrappedTileID::new(8, x, 0)).collect();
+
+        // 30 translucent clipped layers sharing 16 identical tiles would sum to
+        // 30 * 16 * 2 = 960 without deduplication, falsely forcing StoreOp::Store.
+        let groups: Vec<_> = (0..30)
+            .map(|_| {
+                make_test_group(
+                    &mut gpu,
+                    &mut context,
+                    &mesh,
+                    Draw { opaque: false, clip: true, ..Draw::DEFAULT },
+                    &shared_tiles,
+                    None,
+                )
+            })
+            .collect();
+        let refs: Vec<_> = groups.iter().map(|g| (g, true)).collect();
+
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&refs, None, true, false);
+        assert!(!state.restarts_for_stencil);
+
+        drop((groups, mesh));
+        context.tear_down(&mut gpu);
+    }
+
+    #[test]
+    fn account_groups_handles_alternating_sources_volume_resets_and_composites() {
+        use crate::draw::draws::{Depth, Draw};
+
+        let mut gpu = FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mesh = simple_test_mesh(&mut context);
+        let tiles_a: Vec<_> = (0i64..130).map(|x| UnwrappedTileID::new(8, x, 0)).collect();
+        let tiles_b: Vec<_> = (130i64..260).map(|x| UnwrappedTileID::new(8, x, 0)).collect();
+
+        // Two translucent groups sharing 130 identical tiles fit easily (130 <= 255).
+        let g1 = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw { opaque: false, clip: true, ..Draw::DEFAULT },
+            &tiles_a,
+            None,
+        );
+        let g2 = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw { opaque: false, clip: true, ..Draw::DEFAULT },
+            &tiles_a,
+            None,
+        );
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&g2, true)], None, true, false);
+        assert!(!state.restarts_for_stencil);
+
+        // Inserting a clipped 3D volume group between them invalidates active tile
+        // masks: 130 + 1 + 130 = 261 > 255 -> restarts_for_stencil = true.
+        let volume = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw {
+                opaque: false,
+                depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
+                clip: true,
+                ..Draw::DEFAULT
+            },
+            &[],
+            None,
+        );
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&volume, false), (&g2, false)], None, true, false);
+        assert!(state.restarts_for_stencil);
+
+        // Two different 130-tile sources without a composite overflow: 130 + 130 = 260 > 255.
+        let gb = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw { opaque: false, clip: true, ..Draw::DEFAULT },
+            &tiles_b,
+            None,
+        );
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&gb, true)], None, true, false);
+        assert!(state.restarts_for_stencil);
+
+        // An own-stencil composited group between them resumes with LoadOp::Clear(0),
+        // resetting stencil usage so 130 then reset then 130 does not overflow.
+        let comp = Composite { opacity: 0.5, blend: LayerBlendType::Normal, frame_depth: false };
+        let g_comp = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw { opaque: false, clip: true, ..Draw::DEFAULT },
+            &tiles_a,
+            Some(comp),
+        );
+        let mut layer_composite = LayerComposite::default();
+        layer_composite.update(
+            &mut gpu,
+            &mut context,
+            TEST_SIZE,
+            None,
+            false,
+            &[g_comp.composited().expect("composited")],
+        );
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&g_comp, true), (&gb, true)], Some(&layer_composite), true, false);
+        assert_eq!(state.remaining_composites, 1);
+        assert!(!state.restarts_for_stencil);
+
+        // Overflow occurring BEFORE an own-stencil composite still flags restarts_for_stencil.
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&gb, true), (&g_comp, true)], Some(&layer_composite), true, false);
+        assert!(state.restarts_for_stencil);
+
+        // Opaque top-down followed by translucent bottom-up: opaque group with tiles_a
+        // followed by translucent group with tiles_a reuses masks (130 <= 255), while
+        // opaque tiles_a followed by translucent tiles_b sums to 260 > 255.
+        let g_opaque_a = make_test_group(
+            &mut gpu,
+            &mut context,
+            &mesh,
+            Draw { opaque: true, clip: true, ..Draw::DEFAULT },
+            &tiles_a,
+            None,
+        );
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&g1, true), (&g_opaque_a, true)], None, true, false);
+        assert!(!state.restarts_for_stencil);
+
+        let mut state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), Scissor::whole(TEST_SIZE));
+        state.account_groups(&[(&gb, true), (&g_opaque_a, true)], None, true, false);
+        assert!(state.restarts_for_stencil);
+
+        drop((layer_composite, g1, g2, volume, gb, g_comp, g_opaque_a, mesh));
+        context.tear_down(&mut gpu);
     }
 }

@@ -802,6 +802,12 @@ impl Group {
         stencil_runs.clear();
         if draws.iter().any(|draw| draw.clip) {
             stencil_tiles.extend(tiles);
+            if stencil_tiles.is_sorted() {
+                stencil_tiles.dedup();
+            } else {
+                let mut seen = VecSet::new();
+                stencil_tiles.retain(|tile| seen.insert(*tile));
+            }
             if stencil_tiles.len() > PaintParameters::MAX_STENCIL_VALUE {
                 *stencil_runs = StencilRun::of(draws);
             }
@@ -993,23 +999,35 @@ impl Group {
         targets
     }
 
-    /// Conservative upper bound on stencil IDs this group can consume across
-    /// the opaque and translucent passes (used to decide whether
-    /// `StencilClearMethod::NewPass` can clear stencil mid-pass).
-    pub(crate) fn stencil_budget(&self) -> usize {
+    /// Summarizes which stencil operations this group will perform in `pass`
+    /// when `opaque_enabled` matches `PaintParameters::opaque_pass_enabled_for_layer`.
+    fn pass_stencil_flags(&self, pass: Pass, opaque_enabled: bool) -> (bool, bool, bool) {
+        let drawn_in = if opaque_enabled { Pass::Opaque } else { Pass::Translucent };
+        let in_pass =
+            |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
+        self.draws.iter().filter(in_pass).fold((false, false, false), |(volume, volume_clips, tile_clips), draw| {
+            match draw.depth {
+                Depth::Volume { .. } => (true, volume_clips || draw.clip, tile_clips),
+                _ => (volume, volume_clips, tile_clips || (draw.clip && draw.tile.is_some())),
+            }
+        })
+    }
+
+    /// What stencil IDs this group will demand in `pass` when `opaque_enabled`
+    /// matches `PaintParameters::opaque_pass_enabled_for_layer`.
+    #[must_use]
+    pub(crate) fn stencil_demand(&self, pass: Pass, opaque_enabled: bool) -> StencilDemand<'_> {
         if self.draws.is_empty() {
-            return 0;
+            return StencilDemand::None;
         }
-        if !self.stencil_runs.is_empty() {
-            return PaintParameters::MAX_STENCIL_VALUE + 1;
+        let (volume, volume_clips, tile_clips) = self.pass_stencil_flags(pass, opaque_enabled);
+        if volume {
+            if volume_clips { StencilDemand::Volume } else { StencilDemand::None }
+        } else if tile_clips && !self.stencil_tiles.is_empty() {
+            if self.stencil_runs.is_empty() { StencilDemand::Tiles(&self.stencil_tiles) } else { StencilDemand::Runs }
+        } else {
+            StencilDemand::None
         }
-        if !self.stencil_tiles.is_empty() {
-            return self.stencil_tiles.len().saturating_mul(2);
-        }
-        if self.draws.iter().any(|draw| matches!(draw.depth, Depth::Volume { .. }) && draw.clip) {
-            return 2;
-        }
-        0
     }
 
     /// Draws the draws of `parameters`' pass into the open pass of `gpu`,
@@ -1028,27 +1046,23 @@ impl Group {
         // the opaque where its layer draws there, and the translucent
         // otherwise. Drawn in both, it would cover itself. Each pass decides
         // by the frame's pass, before a composite takes its place.
-        let drawn_in = if parameters.opaque_pass_enabled_for_layer() { Pass::Opaque } else { Pass::Translucent };
+        let opaque_enabled = parameters.opaque_pass_enabled_for_layer();
+        let drawn_in = if opaque_enabled { Pass::Opaque } else { Pass::Translucent };
         let composited = (self.composite.is_some() && parameters.pass_state.pass == Pass::Translucent)
-            .then(|| {
-                parameters.begin_composited(gpu, self.id, self.stencil_budget() > PaintParameters::MAX_STENCIL_VALUE)
-            })
+            .then(|| parameters.begin_composited(gpu, self.id, !self.stencil_runs.is_empty()))
             .flatten();
         let drawing = composited.as_ref().is_none_or(Composited::draws);
-        let draws = if drawing { &self.draws[..] } else { &[] };
         let pass = parameters.pass_state.pass;
+        let (volume, volume_clips, tile_clips) =
+            if drawing { self.pass_stencil_flags(pass, opaque_enabled) } else { (false, false, false) };
+        let draws = if drawing { &self.draws[..] } else { &[] };
         let in_pass =
             |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
-        let (volume, volume_clips) =
-            draws.iter().filter(in_pass).fold((false, false), |(volume, clips), draw| match draw.depth {
-                Depth::Volume { .. } => (true, clips || draw.clip),
-                _ => (volume, clips),
-            });
         let in_runs = !volume && !self.stencil_runs.is_empty();
         let mut volume_stencil = None;
         if volume {
             volume_stencil = volume_clips.then(|| parameters.stencil_mode_for_3d(gpu));
-        } else if drawing && !self.stencil_tiles.is_empty() && !in_runs {
+        } else if drawing && tile_clips && !self.stencil_tiles.is_empty() && !in_runs {
             parameters.render_tile_clipping_masks(gpu, &self.stencil_tiles);
         }
         let mut masked_run = None;
@@ -1096,6 +1110,23 @@ impl Group {
         }
         drawn
     }
+}
+
+/// Stencil IDs that a [`Group`] will demand during one pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StencilDemand<'a> {
+    /// No draw in this pass reads or writes the stencil buffer.
+    None,
+    /// Clipped 2D draws in this pass need the masks of these deduplicated
+    /// tiles (`<= PaintParameters::MAX_STENCIL_VALUE`). Consecutive groups with
+    /// the same tile slice reuse the active masks without consuming new IDs.
+    Tiles(&'a [UnwrappedTileID]),
+    /// Clipped 2D draws exceed `PaintParameters::MAX_STENCIL_VALUE` tiles and
+    /// split into runs that clear stencil mid-pass.
+    Runs,
+    /// Clipped 3D volume draws consume one stencil ID and invalidate any active
+    /// tile clipping masks.
+    Volume,
 }
 
 /// Draws of a group that clips to more tiles than the stencil has values,
@@ -1930,5 +1961,110 @@ mod tests {
             assert_eq!(group.projections[0].depth_offset, expected_z);
             assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::FixedViewport);
         });
+    }
+
+    #[test]
+    fn opaque_pass_skips_clip_masks_for_translucent_and_unclipped_opaque_groups() {
+        use mln_gfx::gpu::{
+            ColorAttachment, DepthStencilAttachment, LoadOp, StoreOp, TextureDesc, TextureFormat, TextureUsage,
+        };
+
+        use crate::camera::ConstrainMode;
+        use crate::camera::transform::Transform;
+        use crate::draw::fake_gpu::FakeGpu;
+        use crate::render::clip_masks::ClipMasks;
+        use crate::render::frame::Frame;
+        use crate::render::layer_composite::LayerComposite;
+        use crate::render::paint_parameters::{LayerDepthLayout, OpenPass, PaintTarget, PassState};
+
+        let size = Size::new(64, 64);
+        let ds_format = TextureFormat::Depth24PlusStencil8;
+        let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: Some(ds_format) };
+        let mut gpu = FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mesh = test_mesh(&mut context, &TEST_CLIP_DEPTH_PROGRAM);
+        let tile = OverscaledTileID::new(2, 0, mln_style::tile_id::CanonicalTileID::new(2, 1, 1));
+        let unwrapped = tile.to_unwrapped();
+        let proj = ProjectionUBO::default();
+
+        // 1. Translucent-only clipped group.
+        let mut translucent_group = Group::default();
+        translucent_group.push_at(&mesh, tile, &proj, Draw { opaque: false, clip: true, ..Draw::DEFAULT }, ());
+        translucent_group.finish(&mut gpu, &mut context, None, [unwrapped]);
+        translucent_group.upload(&mut gpu, &mut context, None);
+        assert_eq!(translucent_group.stencil_demand(Pass::Opaque, true), StencilDemand::None);
+        assert_eq!(translucent_group.stencil_demand(Pass::Translucent, true), StencilDemand::Tiles(&[unwrapped]));
+
+        // 2. Mixed group: opaque draw does NOT clip, translucent draw DOES clip.
+        let mut mixed_group = Group::default();
+        mixed_group.push_at(&mesh, tile, &proj, Draw { opaque: true, clip: false, ..Draw::DEFAULT }, ());
+        mixed_group.push_at(&mesh, tile, &proj, Draw { opaque: false, clip: true, ..Draw::DEFAULT }, ());
+        mixed_group.finish(&mut gpu, &mut context, None, [unwrapped]);
+        mixed_group.upload(&mut gpu, &mut context, None);
+        assert_eq!(mixed_group.stencil_demand(Pass::Opaque, true), StencilDemand::None);
+        assert_eq!(mixed_group.stencil_demand(Pass::Translucent, true), StencilDemand::Tiles(&[unwrapped]));
+
+        // 3. Opaque clipped group.
+        let mut opaque_group = Group::default();
+        opaque_group.push_at(&mesh, tile, &proj, Draw { opaque: true, clip: true, ..Draw::DEFAULT }, ());
+        opaque_group.finish(&mut gpu, &mut context, None, [unwrapped]);
+        opaque_group.upload(&mut gpu, &mut context, None);
+        assert_eq!(opaque_group.stencil_demand(Pass::Opaque, true), StencilDemand::Tiles(&[unwrapped]));
+        assert_eq!(opaque_group.stencil_demand(Pass::Translucent, true), StencilDemand::None);
+
+        let desc = |format| TextureDesc {
+            label: "test",
+            size,
+            format,
+            usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+            mipmapped: false,
+        };
+        let color = gpu.create_texture(&desc(TextureFormat::Rgba8Unorm)).unwrap();
+        let depth_stencil = gpu.create_texture(&desc(ds_format)).unwrap();
+        let pass = OpenPass {
+            label: "main",
+            color: Some(ColorAttachment {
+                texture: color,
+                load: LoadOp::Clear(mln_gfx::Rgba::new(0.0, 0.0, 0.0, 1.0)),
+            }),
+            depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)),
+            size,
+            targets,
+        };
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(mln_style::size::Size::new(size.width, size.height)).unwrap();
+        let frame = Frame::new(transform.view(), false, None);
+        let mut clip_masks = ClipMasks::default();
+        clip_masks.update(&mut gpu, &mut context, false, &[unwrapped], |_| proj);
+        let mut layer_composite = LayerComposite::default();
+        let target = PaintTarget {
+            pixel_ratio: 1.0,
+            renderable_size: size,
+            scissor_rect: mln_gfx::gpu::Scissor::whole(size),
+            composites_with_frame_depth: false,
+        };
+        let mut params = PaintParameters::new(&mut context, &mut clip_masks, &mut layer_composite, &frame, target);
+        let state = PassState::new(Pass::Opaque, LayerDepthLayout::default(), mln_gfx::gpu::Scissor::whole(size));
+        params
+            .with_pass(&mut gpu, pass, state, |gpu, params| {
+                // Opaque pass: neither translucent-only nor unclipped-opaque mixed group draws clip masks.
+                params.pass_state.pass = Pass::Opaque;
+                assert!(translucent_group.render(gpu, params));
+                assert!(mixed_group.render(gpu, params));
+                assert_eq!(params.context.rendering_stats().stencil_updates, 0);
+
+                // Opaque clipped group draws clip masks once.
+                assert!(opaque_group.render(gpu, params));
+                assert_eq!(params.context.rendering_stats().stencil_updates, 1);
+
+                // Translucent pass: translucent and mixed groups reuse the active clip masks.
+                params.pass_state.pass = Pass::Translucent;
+                assert!(translucent_group.render(gpu, params));
+                assert!(mixed_group.render(gpu, params));
+                assert_eq!(params.context.rendering_stats().stencil_updates, 1);
+            })
+            .unwrap();
+        drop((clip_masks, layer_composite, translucent_group, mixed_group, opaque_group, mesh));
+        context.tear_down(&mut gpu);
     }
 }

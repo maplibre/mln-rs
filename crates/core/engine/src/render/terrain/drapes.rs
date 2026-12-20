@@ -1355,17 +1355,29 @@ impl Drapes {
                     crate::render::paint_parameters::LayerDepthLayout::for_groups(groups.count, false),
                     mln_gfx::gpu::Scissor::whole(size),
                 );
-                let new_pass_clears =
-                    parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
-                let mut opaque_pass_cutoff = None;
-                let mut stencil_budget = 0;
-                for layer in layers.iter() {
-                    layer.draws.visit_groups(&mut |group| {
-                        step_opaque_cutoff(&mut opaque_pass_cutoff, group.bypasses_depth());
-                        state.account_group(group, Some(layer_composite), &mut stencil_budget, new_pass_clears);
-                    });
+                {
+                    let new_pass_clears =
+                        parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
+                    let mut opaque_pass_cutoff = None;
+                    let mut raw_groups: SmallVec<[&crate::draw::draws::Group; 16]> = SmallVec::new();
+                    for layer in layers.iter() {
+                        layer.draws.visit_groups(&mut |group| {
+                            step_opaque_cutoff(&mut opaque_pass_cutoff, group.bypasses_depth());
+                            raw_groups.push(group);
+                        });
+                    }
+                    state.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
+                    let mut current_layer = (raw_groups.len() as u32).wrapping_sub(1);
+                    let drape_groups: SmallVec<[(&crate::draw::draws::Group, bool); 16]> = raw_groups
+                        .into_iter()
+                        .map(|group| {
+                            let opaque_enabled = current_layer >= state.opaque_pass_cutoff;
+                            current_layer = current_layer.saturating_sub(1);
+                            (group, opaque_enabled)
+                        })
+                        .collect();
+                    state.account_groups(&drape_groups, Some(layer_composite), new_pass_clears, false);
                 }
-                state.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
                 let mut drape_parameters = parameters.drape(transform, clip_masks, Some(layer_composite), size, false);
                 let drawn_pass = drape_parameters
                     .with_pass(gpu, pass, state, |gpu, drape_parameters| {

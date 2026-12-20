@@ -172,19 +172,25 @@ impl RenderOrchestrator {
     ) {
         let new_pass_clears =
             has_depth_stencil && parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
-        let mut stencil_budget = 0;
+        let mut total_groups = 0u32;
         for layer in &self.layers {
-            if !layer.is_routed() {
-                layer.visit_draw_groups(&mut |group| {
-                    state.account_group(
-                        group,
-                        parameters.layer_composite.as_deref(),
-                        &mut stencil_budget,
-                        new_pass_clears,
-                    );
-                });
-            }
+            layer.visit_draw_groups(&mut |_| total_groups += 1);
         }
+        let is_globe = parameters.view().is_globe();
+        let can_opaque = has_depth_stencil && !is_globe && !parameters.terrain;
+        let mut current_layer = total_groups.wrapping_sub(1);
+        let mut groups: smallvec::SmallVec<[(&Group, bool); 64]> = smallvec::SmallVec::new();
+        for layer in &self.layers {
+            let routed = layer.is_routed();
+            layer.visit_draw_groups(&mut |group| {
+                if !routed {
+                    let opaque_enabled = can_opaque && current_layer >= state.opaque_pass_cutoff;
+                    groups.push((group, opaque_enabled));
+                }
+                current_layer = current_layer.saturating_sub(1);
+            });
+        }
+        state.account_groups(&groups, parameters.layer_composite.as_deref(), new_pass_clears, is_globe);
     }
 
     /// Draws the pass's draws of the layers' draw groups into the open pass
@@ -306,13 +312,21 @@ impl RenderOrchestrator {
         );
         state.depth_test_cutoff = cutoffs.depth_test;
         state.opaque_pass_cutoff = cutoffs.opaque_pass;
-        let new_pass_clears = pass.targets.depth_stencil.is_some()
-            && parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
-        let mut stencil_budget = 0;
-        for index in shared.writers(target) {
-            layers[index].visit_draw_groups(&mut |group| {
-                state.account_group(group, parameters.layer_composite.as_deref(), &mut stencil_budget, new_pass_clears);
-            });
+        {
+            let new_pass_clears = pass.targets.depth_stencil.is_some()
+                && parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
+            let is_globe = parameters.view().is_globe();
+            let can_opaque = pass.targets.depth_stencil.is_some() && !is_globe && !parameters.terrain;
+            let mut current_layer = groups.wrapping_sub(1);
+            let mut target_groups: smallvec::SmallVec<[(&Group, bool); 16]> = smallvec::SmallVec::new();
+            for index in shared.writers(target) {
+                layers[index].visit_draw_groups(&mut |group| {
+                    let opaque_enabled = can_opaque && current_layer >= state.opaque_pass_cutoff;
+                    target_groups.push((group, opaque_enabled));
+                    current_layer = current_layer.saturating_sub(1);
+                });
+            }
+            state.account_groups(&target_groups, parameters.layer_composite.as_deref(), new_pass_clears, is_globe);
         }
         if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
             parameters.pass_state.pass = Pass::Opaque;
