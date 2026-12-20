@@ -18,6 +18,7 @@ name = "mln_opening_hours"
 
 [dependencies]
 chrono.workspace = true
+hashlink.workspace = true
 mln_plugin.workspace = true
 opening-hours.workspace = true
 parking_lot.workspace = true

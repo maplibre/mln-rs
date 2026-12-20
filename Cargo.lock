@@ -3158,6 +3158,7 @@ name = "mln-rs-opening-hours"
 version = "0.0.27"
 dependencies = [
  "chrono",
+ "hashlink",
  "mln-rs-engine",
  "mln-rs-plugin",
  "mln-rs-style",
@@ -3235,6 +3236,7 @@ dependencies = [
 name = "mln-rs-regex"
 version = "0.0.27"
 dependencies = [
+ "hashlink",
  "mln-rs-engine",
  "mln-rs-plugin",
  "mln-rs-style",

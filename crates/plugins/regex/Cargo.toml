@@ -16,6 +16,7 @@ include.workspace = true
 name = "mln_regex"
 
 [dependencies]
+hashlink.workspace = true
 mln_plugin.workspace = true
 parking_lot.workspace = true
 regex.workspace = true

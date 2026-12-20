@@ -13,11 +13,12 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use chrono::DateTime;
+use hashlink::LruCache;
 use mln_plugin::{
     ExprArg, ExprCapabilities, ExprEvalCx, ExprOverloadDesc, ExprParams, ExprType, ExprValue, ExpressionPlugin,
 };
@@ -27,17 +28,65 @@ use parking_lot::Mutex;
 /// Style expression name for [`IsOpenNowPlugin`].
 pub const IS_OPEN_NOW_EXPRESSION: &str = "org.maplibre.mlnrs.plugin.is-open-now";
 
-/// Maximum number of parsed OSM `opening_hours` schedules retained in memory.
-const OPENING_HOURS_CACHE_LIMIT: usize = 256;
+/// Maximum number of parsed OSM `opening_hours` schedules retained in the
+/// shared L2 LRU cache.
+const OPENING_HOURS_CACHE_LIMIT: usize = 1024;
 
-/// Small thread-safe bounded cache of parsed OSM `opening_hours` schedules.
-#[derive(Clone, Default)]
-struct OpeningHoursCache(Arc<Mutex<BTreeMap<String, Arc<OpeningHours>>>>);
+/// Maximum number of parsed schedules retained per worker thread in the
+/// lock-free L1 LRU cache.
+const OPENING_HOURS_L1_LIMIT: usize = 64;
+
+thread_local! {
+    static L1_CACHE: Cell<Option<LruCache<String, Arc<OpeningHours>>>> = const { Cell::new(None) };
+}
+
+fn l1_get(schedule: &str) -> Option<Arc<OpeningHours>> {
+    L1_CACHE
+        .try_with(|cell| {
+            let mut cache = cell.take()?;
+            let hit = cache.get(schedule).map(Arc::clone);
+            cell.set(Some(cache));
+            hit
+        })
+        .ok()
+        .flatten()
+}
+
+fn l1_insert(schedule: &str, parsed: Arc<OpeningHours>) {
+    let _ = L1_CACHE.try_with(|cell| {
+        let mut cache = cell.take().unwrap_or_else(|| LruCache::new(OPENING_HOURS_L1_LIMIT));
+        cache.insert(schedule.to_owned(), parsed);
+        cell.set(Some(cache));
+    });
+}
+
+/// Thread-safe bounded LRU cache of parsed OSM `opening_hours` schedules.
+#[derive(Clone)]
+struct OpeningHoursCache(Arc<Mutex<LruCache<String, Arc<OpeningHours>>>>);
+
+impl Default for OpeningHoursCache {
+    fn default() -> Self {
+        Self::with_capacity(OPENING_HOURS_CACHE_LIMIT)
+    }
+}
 
 impl OpeningHoursCache {
+    fn with_capacity(capacity: usize) -> Self {
+        Self(Arc::new(Mutex::new(LruCache::new(capacity))))
+    }
+
     fn get_or_parse(&self, schedule: &str) -> Result<Arc<OpeningHours>, String> {
+        if let Some(oh) = l1_get(schedule) {
+            return Ok(oh);
+        }
+        let parsed = self.get_or_parse_l2(schedule)?;
+        l1_insert(schedule, Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn get_or_parse_l2(&self, schedule: &str) -> Result<Arc<OpeningHours>, String> {
         {
-            let cache = self.0.lock();
+            let mut cache = self.0.lock();
             if let Some(oh) = cache.get(schedule) {
                 return Ok(Arc::clone(oh));
             }
@@ -46,8 +95,8 @@ impl OpeningHoursCache {
             schedule.parse::<OpeningHours>().map_err(|err| format!("invalid opening_hours '{schedule}': {err}"))?,
         );
         let mut cache = self.0.lock();
-        if cache.len() >= OPENING_HOURS_CACHE_LIMIT && !cache.contains_key(schedule) {
-            cache.clear();
+        if let Some(existing) = cache.get(schedule) {
+            return Ok(Arc::clone(existing));
         }
         cache.insert(schedule.to_owned(), Arc::clone(&parsed));
         Ok(parsed)
@@ -152,4 +201,33 @@ impl ExpressionPlugin for IsOpenNowPlugin {
 /// Registers [`IsOpenNowPlugin`] with `clock` on `registrar`.
 pub fn register<R: mln_plugin::PluginRegistrar>(registrar: &mut R, clock: OpeningHoursClock) -> mln_plugin::Result<()> {
     registrar.add_expression_plugin(IsOpenNowPlugin::new(clock))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lru_cache_evicts_least_recently_used_without_clearing_hot_entries() {
+        let cache = OpeningHoursCache::with_capacity(3);
+        let s0 = "Mo 08:00-17:00";
+        let s1 = "Tu 08:00-17:00";
+        let s2 = "We 08:00-17:00";
+        let s3 = "Th 08:00-17:00";
+
+        let first = cache.get_or_parse_l2(s0).expect("s0");
+        let _ = cache.get_or_parse_l2(s1).expect("s1");
+        let _ = cache.get_or_parse_l2(s2).expect("s2");
+        // Promote s0 so s1 becomes the least recently used entry.
+        let promoted = cache.get_or_parse_l2(s0).expect("s0 hit");
+        assert!(Arc::ptr_eq(&first, &promoted));
+
+        let _ = cache.get_or_parse_l2(s3).expect("s3");
+        let guard = cache.0.lock();
+        assert_eq!(guard.len(), 3);
+        assert!(guard.contains_key(s0), "recently used schedule must stay cached");
+        assert!(!guard.contains_key(s1), "least recently used schedule must be evicted");
+        assert!(guard.contains_key(s2));
+        assert!(guard.contains_key(s3));
+    }
 }
