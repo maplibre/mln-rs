@@ -7,6 +7,7 @@ use crate::collections::VecSet;
 use crate::crs::{MERCATOR, WorldMapping};
 use crate::expression::Expr;
 use crate::expression::forms::image::UnavailableImages;
+use crate::expression::forms::let_::LetFrame;
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, type_of};
 use crate::feature::geojson_feature::GeoJSONFeature;
@@ -135,6 +136,10 @@ pub struct EvaluationContext<'a> {
     /// is from the camera, along the view, over the map center's distance
     /// ("distance-from-camera"). `1` where `None`, as on a map without pitch.
     pub distance_from_camera: Option<f64>,
+    /// Active stack frame of lazily memoized `let` bindings for the current
+    /// evaluation. Internal to `mln-rs-style`.
+    #[doc(hidden)]
+    pub let_frame: Option<&'a LetFrame<'a>>,
 }
 
 impl<'a> EvaluationContext<'a> {

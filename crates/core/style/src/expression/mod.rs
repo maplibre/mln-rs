@@ -42,6 +42,8 @@ pub use forms::format::{FormatExpression, FormatExpressionSection};
 pub use forms::format_section_override::{FormatSectionOverride, OverrideDefault};
 pub use forms::image::{ImageExpression, UnavailableImages};
 pub use forms::interpolate::{Interpolate, SingleStopInterval};
+#[doc(hidden)]
+pub use forms::let_::LetFrame;
 pub use forms::match_::{InputType, Labels, Match, MatchLabel};
 pub use forms::step::Step;
 pub use functions::{DynamicEvaluator, DynamicOverload, Functions};

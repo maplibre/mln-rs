@@ -55,6 +55,15 @@ pub type ParseResult = Option<Expr>;
 /// The bindings of a `let` scope, by name.
 pub(crate) type Bindings = VecMap<String, Arc<Expr>>;
 
+/// A resolved lexical reference to a `let` binding: its expression, how many
+/// enclosing `let` scopes outward it sits (`0` = innermost), and its slot
+/// index within that `let`'s sorted bindings.
+pub(crate) struct BindingRef {
+    pub(crate) value: Arc<Expr>,
+    pub(crate) depth: u32,
+    pub(crate) slot: u32,
+}
+
 pub(crate) struct Scope {
     bindings: Bindings,
     parent: Option<Rc<Scope>>,
@@ -67,14 +76,19 @@ impl Scope {
     }
 
     #[must_use]
-    pub(crate) fn get(&self, name: &str) -> Option<Arc<Expr>> {
-        if let Some(binding) = self.bindings.get(name) {
-            Some(Arc::clone(binding))
-        } else if let Some(parent) = &self.parent {
-            parent.get(name)
-        } else {
-            None
+    pub(crate) fn get(&self, name: &str) -> Option<BindingRef> {
+        let mut scope = Some(self);
+        let mut depth = 0u32;
+        while let Some(current) = scope {
+            if let Some(slot) = current.bindings.index_of(name)
+                && let Some((_, value)) = current.bindings.get_index(slot)
+            {
+                return Some(BindingRef { value: Arc::clone(value), depth, slot: slot as u32 });
+            }
+            scope = current.parent.as_deref();
+            depth = depth.saturating_add(1);
         }
+        None
     }
 }
 
@@ -357,7 +371,7 @@ impl ParsingContext {
     }
 
     #[must_use]
-    pub(crate) fn binding(&self, name: &str) -> Option<Arc<Expr>> {
+    pub(crate) fn binding(&self, name: &str) -> Option<BindingRef> {
         self.scope.as_ref()?.get(name)
     }
 
