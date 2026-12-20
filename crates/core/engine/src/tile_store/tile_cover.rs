@@ -651,6 +651,9 @@ mod globe {
             pitch_degrees: f64,
             has_terrain: bool,
         ) -> Option<(Self, f64, f64)> {
+            const LOCAL_SPAN: f64 = 1.0 / 256.0;
+            const WIDE_SPAN: f64 = 1.0 / 64.0;
+
             let view = state.view;
             let projection = view.projection_data(&UnwrappedTileID::new(0, 0, 0));
             let inverse = projection.main_matrix.try_inverse()?;
@@ -677,9 +680,7 @@ mod globe {
             // tile's own scale over two doublings of the span.
             let size = view.size();
             let span = f64::from(size.width.max(size.height)) / (2.0 * PI * view.globe_radius());
-            const LOCAL: f64 = 1.0 / 256.0;
-            const WIDE: f64 = 1.0 / 64.0;
-            let latitude_weight = ((span - LOCAL) / (WIDE - LOCAL)).clamp(0.0, 1.0);
+            let latitude_weight = ((span - LOCAL_SPAN) / (WIDE_SPAN - LOCAL_SPAN)).clamp(0.0, 1.0);
             let center_unit = VerticalPerspectiveProjection::surface_vector(&center_lat_lng);
             // Over terrain, the center at its altitude, where the camera stands
             // it on the ground. Without terrain the ground is at sea level, as

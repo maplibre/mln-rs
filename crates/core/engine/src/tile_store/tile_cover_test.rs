@@ -504,7 +504,7 @@ fn local_globe_views_keep_one_level_at_vector_and_raster_zoom_boundaries() {
         let transform = globe(1024, &at(51.5074, -0.1278, zoom));
         let parameters = TileCoverParameters { requested_zoom: Some(zoom), round_zoom, ..params(&transform) };
         let cover = tile_cover(&parameters, 10, ZOOM_RANGE, None);
-        assert!(!cover.is_empty());
+        assert!(cover.contains(&os(10, 511, 340)), "{zoom}: {cover:?}");
         assert!(cover.iter().all(|tile| tile.canonical.z == 10), "{zoom}: {cover:?}");
     }
 }
