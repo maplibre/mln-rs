@@ -8,7 +8,6 @@
 //! transform: the map's header rules, resource provider, offline packs and
 //! cache don't apply to video in the browser.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -72,7 +71,7 @@ extern "C" {
 
     /// An open video of a [`VideoHost`].
     #[wasm_bindgen(typescript_type = "VideoHandle")]
-    #[derive(Debug)]
+    #[derive(Clone, Debug)]
     type VideoHandle;
 
     #[wasm_bindgen(method, catch)]
@@ -134,8 +133,7 @@ impl VideoPlayers for WebPlayers {
         let player = Rc::new(Player {
             host: self.host.get().clone(),
             frames: request.frames,
-            state: Mutex::new(State::Waiting { seek: None }),
-            playing: Cell::new(true),
+            state: Mutex::new(State::Waiting { paused: false, seek: None }),
             last_bitmap: Mutex::new(None),
             readback: Mutex::new(None),
         });
@@ -162,8 +160,6 @@ struct Player {
     host: VideoHost,
     frames: FrameSink,
     state: Mutex<State>,
-    /// Whether the video plays, rather than pauses, as the map last said.
-    playing: Cell<bool>,
     /// The last pushed browser bitmap and its timestamp, retained until GPU
     /// frames are refused so a paused video can convert it without seeking.
     last_bitmap: Mutex<Option<(WebImage, Option<f64>)>>,
@@ -171,10 +167,17 @@ struct Player {
     readback: Mutex<Option<(web_sys::OffscreenCanvas, web_sys::OffscreenCanvasRenderingContext2d)>>,
 }
 
+#[derive(Clone, Copy)]
+enum Control {
+    Play,
+    Pause,
+    Seek(f64),
+}
+
 enum State {
     /// The URLs are on their way through the resource transform; the seek
     /// so far applies once the video opens.
-    Waiting { seek: Option<f64> },
+    Waiting { paused: bool, seek: Option<f64> },
     Open {
         handle: VideoHandle,
         /// What the handle calls back, which lives while it's open.
@@ -224,48 +227,56 @@ impl Player {
             Err(error) => return self.fail(format!("the page couldn't open the video: {}", message(&error))),
         };
         let mut state = self.state.lock();
-        match *state {
-            State::Closed => {
-                drop(state);
-                let _ = handle.close();
-                return;
-            }
-            State::Waiting { seek } => {
-                if !self.playing.get() {
-                    let _ = handle.pause();
-                }
-                if let Some(seconds) = seek {
-                    let _ = handle.seek(seconds);
-                }
-            }
-            State::Open { .. } => {}
-        }
+        let State::Waiting { paused, seek } = *state else {
+            drop(state);
+            let _ = handle.close();
+            return;
+        };
         *state = State::Open { handle, _on_frame: on_frame, _on_error: on_error };
+        drop(state);
+        if paused {
+            self.control(Control::Pause);
+        }
+        if let Some(seconds) = seek {
+            self.control(Control::Seek(seconds));
+        }
+    }
+
+    fn close(&self) {
+        let state = std::mem::replace(&mut *self.state.lock(), State::Closed);
+        if let State::Open { handle, .. } = &state {
+            let _ = handle.close();
+        }
+        let dropped = self.last_bitmap.lock().take();
+        drop(dropped);
     }
 
     fn fail(&self, message: String) {
-        let previous_state = std::mem::replace(&mut *self.state.lock(), State::Closed);
-        let dropped_bitmap = self.last_bitmap.lock().take();
-        drop(dropped_bitmap);
-        drop(previous_state);
+        self.close();
         self.frames.fail(message);
     }
 
-    fn control(&self, play: Option<bool>, seek: Option<f64>) {
-        if let Some(play) = play {
-            self.playing.set(play);
-        }
-        match &mut *self.state.lock() {
-            State::Waiting { seek: waiting } => *waiting = seek.or(*waiting),
-            State::Open { handle, .. } => {
-                let _ = match (play, seek) {
-                    (Some(true), _) => handle.play(),
-                    (Some(false), _) => handle.pause(),
-                    (None, Some(seconds)) => handle.seek(seconds),
-                    (None, None) => Ok(()),
-                };
+    fn control(&self, control: Control) {
+        // The host can call back into the player during a command.
+        let handle = match &mut *self.state.lock() {
+            State::Waiting { paused, seek } => {
+                match control {
+                    Control::Play => *paused = false,
+                    Control::Pause => *paused = true,
+                    Control::Seek(seconds) => *seek = Some(seconds),
+                }
+                return;
             }
-            State::Closed => {}
+            State::Open { handle, .. } => handle.clone(),
+            State::Closed => return,
+        };
+        let result = match control {
+            Control::Play => handle.play(),
+            Control::Pause => handle.pause(),
+            Control::Seek(seconds) => handle.seek(seconds),
+        };
+        if let Err(error) = result {
+            self.fail(format!("the page couldn't control the video: {}", message(&error)));
         }
     }
 
@@ -325,26 +336,21 @@ fn premultiply_rgba(data: &mut [u8]) {
 
 impl VideoPlayer for WebPlayer {
     fn play(&mut self) {
-        self.0.control(Some(true), None);
+        self.0.control(Control::Play);
     }
 
     fn pause(&mut self) {
-        self.0.control(Some(false), None);
+        self.0.control(Control::Pause);
     }
 
     fn seek(&mut self, position: Duration) {
-        self.0.control(None, Some(position.as_secs_f64()));
+        self.0.control(Control::Seek(position.as_secs_f64()));
     }
 }
 
 impl Drop for WebPlayer {
     fn drop(&mut self) {
-        let dropped_bitmap = self.0.last_bitmap.lock().take();
-        drop(dropped_bitmap);
-        let state = std::mem::replace(&mut *self.0.state.lock(), State::Closed);
-        if let State::Open { handle, .. } = state {
-            let _ = handle.close();
-        }
+        self.0.close();
     }
 }
 
