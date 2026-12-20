@@ -5,6 +5,14 @@ use std::sync::Arc;
 
 use mln_builtins::{BuiltinSourcesExt, GeoJsonBuildJob, GeoJsonBuilt, GeoJsonSubmission};
 pub use mln_builtins::{ImageSourceContent, SourceOptions};
+pub use mln_engine::map::LayerInfo;
+use mln_style::error::Error;
+use mln_style::geo::LatLng;
+use mln_style::image::StyleImage;
+
+use crate::completion::Reply;
+use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map};
+use crate::runtime::{Background, Outbox, RuntimeCore, post};
 
 /// Whether a video source's video plays or pauses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,14 +28,6 @@ pub struct VideoSourceUpdate {
     pub playback: Option<VideoPlayback>,
     pub position: Option<std::time::Duration>,
 }
-pub use mln_engine::map::LayerInfo;
-use mln_style::error::Error;
-use mln_style::geo::LatLng;
-use mln_style::image::StyleImage;
-
-use crate::completion::Reply;
-use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map};
-use crate::runtime::{Background, Outbox, RuntimeCore, post};
 
 /// Cancels the GeoJSON data that waits for sources that left the style.
 pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
@@ -317,23 +317,19 @@ impl Map {
             if mln_style::source::SourceData::<mln_style::sources::VideoSourceType>::recover(source).is_none() {
                 return Err(Error::invalid_argument(format!("source \"{source_id}\" is not a video source")));
             }
-            match (update.playback, update.position) {
-                (Some(VideoPlayback::Paused), position) => {
-                    map.control_video(&source_id, mln_engine::video::VideoControl::Pause)?;
-                    if let Some(position) = position {
-                        map.control_video(&source_id, mln_engine::video::VideoControl::Seek(position))?;
-                    }
+            // Accept the whole command before issuing any controls. A decoder
+            // failure during a seek belongs to playback and future commands.
+            if update.playback.is_some() || update.position.is_some() {
+                let player = map.video_player(&source_id)?;
+                if update.playback == Some(VideoPlayback::Paused) {
+                    player.pause();
                 }
-                (Some(VideoPlayback::Playing), position) => {
-                    if let Some(position) = position {
-                        map.control_video(&source_id, mln_engine::video::VideoControl::Seek(position))?;
-                    }
-                    map.control_video(&source_id, mln_engine::video::VideoControl::Play)?;
+                if let Some(position) = update.position {
+                    player.seek(position);
                 }
-                (None, Some(position)) => {
-                    map.control_video(&source_id, mln_engine::video::VideoControl::Seek(position))?;
+                if update.playback == Some(VideoPlayback::Playing) {
+                    player.play();
                 }
-                (None, None) => {}
             }
             if let Some(coordinates) = update.coordinates {
                 map.edit_loaded_style(|style| {

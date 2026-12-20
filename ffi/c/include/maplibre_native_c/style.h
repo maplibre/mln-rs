@@ -843,7 +843,7 @@ MLN_API mln_status mln_map_update_image_source(
  * - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` isn't a
  *   video source. The source keeps its corners and playback state.
  * - MLN_STATUS_FAILED when `playback` or `position_ms` is set and the video's
- *   player failed to open. The source keeps its corners.
+ *   player has already failed. The source keeps its corners.
  * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
  *   mln_map_set_style() describes.
  */

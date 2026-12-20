@@ -377,12 +377,18 @@ fn a_video_that_doesnt_play_fails_a_still_image() {
     let error = map.try_render().expect_err("a still image of a video that doesn't play");
     assert!(error.message.contains("no frames left"), "{error}");
 
-    // Async failures via FrameSink::fail reject playback/seek updates atomically too.
-    let async_players = Players::of(vec![rgba_frame(Size::new(16, 16))]);
-    let async_map = video_map(Arc::<Players>::clone(&async_players));
-    async_players.sink.lock().as_ref().unwrap().fail("async decode error");
+    wait(|r| map.map.set_style_layer_property("video", "visibility", r#""none""#, r));
+    map.render();
+}
+
+#[test]
+fn a_failed_player_rejects_the_entire_update() {
+    let moved = [ll(85.0, -90.0), ll(85.0, 90.0), ll(-85.0, 90.0), ll(-85.0, -90.0)];
+    let players = Players::of(vec![rgba_frame(Size::new(16, 16))]);
+    let map = video_map(Arc::<Players>::clone(&players));
+    players.sink.lock().as_ref().unwrap().fail("async decode error");
     let error = wait_err(|r| {
-        async_map.map.update_video_source(
+        map.map.update_video_source(
             "video",
             VideoSourceUpdate {
                 coordinates: Some(moved),
@@ -393,17 +399,55 @@ fn a_video_that_doesnt_play_fails_a_still_image() {
         )
     });
     assert_eq!(error.kind, ErrorKind::Failed);
-    let json = wait(|r| async_map.map.style_source_json("video", r)).expect("video source JSON");
+    let json = wait(|r| map.map.style_source_json("video", r)).expect("video source JSON");
     let source: serde_json::Value = serde_json::from_str(&json).expect("valid source JSON");
     assert_eq!(source["coordinates"][0], serde_json::json!([-180.0, 85.0]));
 }
 
 #[test]
-fn an_invalid_video_frame_fails_the_still_request() {
+fn a_failure_during_seek_does_not_split_an_accepted_update() {
+    #[derive(Debug)]
+    struct FailOnSeek;
+    struct Decoder(mln_engine::video::FrameSink);
+
+    impl VideoPlayers for FailOnSeek {
+        fn open(&self, request: OpenRequest) -> Result<Box<dyn VideoPlayer>, String> {
+            Ok(Box::new(Decoder(request.frames)))
+        }
+    }
+
+    impl VideoPlayer for Decoder {
+        fn pause(&mut self) {}
+        fn play(&mut self) {}
+        fn seek(&mut self, _: Duration) {
+            self.0.fail("decode failed");
+        }
+    }
+
+    let map = video_map(Arc::new(FailOnSeek));
+    let update = VideoSourceUpdate {
+        coordinates: Some([ll(85.0, -90.0), ll(85.0, 90.0), ll(-85.0, 90.0), ll(-85.0, -90.0)]),
+        playback: Some(VideoPlayback::Playing),
+        position: Some(Duration::from_secs(2)),
+    };
+    wait(|r| map.map.update_video_source("video", update, r));
+    let json = wait(|r| map.map.style_source_json("video", r)).unwrap();
+    let source: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(source["coordinates"][0], serde_json::json!([-90.0, 85.0]));
+    assert_eq!(wait_err(|r| map.map.update_video_source("video", update, r)).kind, ErrorKind::Failed);
+    assert!(map.try_render().unwrap_err().message.contains("decode failed"));
+}
+
+#[test]
+fn a_rejected_frame_fails_each_still_until_a_valid_frame_arrives() {
     let mut frame = rgba_frame(Size::new(16, 16));
     frame.size = Size::new(32, 16);
-    let map = video_map(Players::of(vec![frame]));
+    let players = Players::of(vec![frame]);
+    let map = video_map(Arc::<Players>::clone(&players));
     assert_eq!(map.try_render().unwrap_err().kind, ErrorKind::Failed);
+    assert_eq!(map.try_render().unwrap_err().kind, ErrorKind::Failed);
+    players.sink.lock().as_ref().unwrap().push(rgba_frame(Size::new(16, 16)));
+    assert_quarters(&map.render(), "valid frame after a rejection");
 }
 
 #[test]
