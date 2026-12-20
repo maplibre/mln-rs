@@ -91,8 +91,7 @@ impl VideoPlayers for MediaFoundationPlayers {
 
 #[derive(Clone, Copy)]
 enum Command {
-    Play,
-    Pause,
+    SetPaused(bool),
     Seek(Duration),
     RefuseGpuFrames,
     Event(usize, EngineEvent),
@@ -162,11 +161,11 @@ struct MediaFoundationPlayer {
 
 impl VideoPlayer for MediaFoundationPlayer {
     fn play(&mut self) {
-        let _ = self.commands.send(Command::Play);
+        let _ = self.commands.send(Command::SetPaused(false));
     }
 
     fn pause(&mut self) {
-        let _ = self.commands.send(Command::Pause);
+        let _ = self.commands.send(Command::SetPaused(true));
     }
 
     fn seek(&mut self, position: Duration) {
@@ -217,12 +216,11 @@ fn create_d3d11_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> 
                 Some(&raw mut context),
             )
         } {
-            Ok(()) if device.is_some() && context.is_some() => {
+            Ok(()) => {
                 if let (Some(device), Some(context)) = (device, context) {
                     return Ok((device, context));
                 }
             }
-            Ok(()) => {}
             Err(error) => last_error = Some(error),
         }
     }
@@ -282,18 +280,24 @@ fn run(
     unsafe { CoUninitialize() };
 }
 
+/// The first frame commits the player to a URL. A renderer refusal or
+/// sharing failure switches the remaining frames to CPU delivery.
+#[derive(Default, PartialEq, Eq)]
+enum Output {
+    #[default]
+    Pending,
+    Gpu,
+    Cpu,
+}
+
 #[derive(Default)]
 struct PlaybackState {
+    output: Output,
     due: bool,
     seeking: bool,
-    sent_gpu: bool,
-    sent_any: bool,
     paused: bool,
-    /// Startup seek target `(position, needs_apply)`, retained across URL
-    /// fallbacks until the first frame is published.
+    /// `(position, needs_apply)` survives URL fallback even after this engine accepted the seek.
     startup_seek: Option<(Duration, bool)>,
-    cpu_only: bool,
-    failure: Option<String>,
 }
 
 /// The media engine of a player, and what it sends frames with.
@@ -384,15 +388,15 @@ fn play_urls(
             query: query.clone(),
             state,
         };
-        let failure = match player.open(url, &bytes) {
-            Ok(()) => player.play(commands),
-            Err(error) => Some(error),
-        };
+        let result = player.open(url, &bytes).and_then(|()| player.play(commands));
         bytes.cancel();
         // SAFETY: no pending read can hold up shutdown, and this engine is never reused.
         let _ = unsafe { player.engine.Shutdown() };
-        let Some(error) = failure else { return Ok(()) };
-        if player.state.sent_any {
+        let Err(error) = result else { return Ok(()) };
+        if control.is_closed() {
+            return Ok(());
+        }
+        if player.state.output != Output::Pending {
             return Err(error);
         }
         last_error = error;
@@ -423,113 +427,86 @@ impl Player<'_> {
 
     fn is_idle(&self) -> bool {
         let s = &self.state;
-        let pending_seek = s.startup_seek.is_some_and(|(_, needs_apply)| needs_apply);
-        let needs_cpu = s.sent_gpu && (s.cpu_only || self.frames.gpu_frames_refused());
-        s.paused && s.sent_any && !s.seeking && !s.due && !pending_seek && !needs_cpu
+        s.paused && s.output != Output::Pending && !s.seeking && !s.due && !matches!(s.startup_seek, Some((_, true)))
     }
 
-    /// Plays until the player drops or fails terminally.
-    fn play(&mut self, commands: &Receiver<Command>) -> Option<String> {
+    /// Plays until the player drops or this URL fails.
+    fn play(&mut self, commands: &Receiver<Command>) -> Result<(), String> {
         loop {
             let first = if self.is_idle() {
                 commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
                 commands.recv_timeout(TICK)
             };
-            let mut next = match first {
+            let first = match first {
                 Ok(command) => Some(command),
                 Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
-            while let Some(command) = next {
-                if matches!(command, Command::Stop) {
-                    return None;
+            for command in first.into_iter().chain(commands.try_iter()) {
+                match command {
+                    Command::Stop => return Ok(()),
+                    Command::SetPaused(paused) => self.set_paused(paused),
+                    Command::Seek(position) => self.seek(position),
+                    Command::RefuseGpuFrames => self.state.due |= self.state.output == Output::Gpu,
+                    Command::Event(attempt, event) if attempt == self.url => self.event(event)?,
+                    Command::Event(..) => {}
                 }
-                self.command(command);
-                if self.state.failure.is_some() {
-                    return self.state.failure.take();
-                }
-                next = commands.try_recv().ok();
             }
             if self.control.is_closed() {
-                return None;
+                return Ok(());
             }
-            self.tick();
-            if self.state.failure.is_some() {
-                return self.state.failure.take();
-            }
+            self.tick()?;
         }
     }
 
-    fn apply_seek(&mut self, position: Duration) -> windows::core::Result<()> {
+    fn set_paused(&mut self, paused: bool) {
+        self.state.paused = paused;
         // SAFETY: plain calls of the live engine.
-        unsafe {
-            let ready = self.engine.GetReadyState() >= MF_MEDIA_ENGINE_READY_HAVE_METADATA.0 as u16;
-            let result = self.engine.SetCurrentTime(position.as_secs_f64());
-            if self.engine.IsSeeking().as_bool() {
-                self.state.seeking = true;
-            } else if result.is_ok() && ready {
-                self.state.seeking = false;
-                self.state.due = true;
-            } else {
-                self.state.seeking = false;
-            }
-            result
-        }
-    }
-
-    fn command(&mut self, command: Command) {
-        let done = match command {
-            Command::Play => {
-                self.state.paused = false;
-                // SAFETY: plain calls of the live engine.
-                unsafe {
-                    let _ = self.engine.SetAutoPlay(true);
-                    self.engine.Play()
-                }
-            }
-            Command::Pause => {
-                self.state.paused = true;
-                // SAFETY: plain calls of the live engine.
-                unsafe {
-                    let _ = self.engine.SetAutoPlay(false);
-                    self.engine.Pause()
-                }
-            }
-            Command::Seek(position) => {
-                // SAFETY: a plain query of the live engine.
-                let ready = unsafe { self.engine.GetReadyState() } >= MF_MEDIA_ENGINE_READY_HAVE_METADATA.0 as u16;
-                if !self.state.sent_any || !ready {
-                    self.state.startup_seek = Some((position, !ready));
-                }
-                if ready { self.apply_seek(position) } else { Ok(()) }
-            }
-            Command::RefuseGpuFrames => {
-                self.state.due |= self.state.sent_gpu;
-                Ok(())
-            }
-            Command::Event(attempt, event) => {
-                if attempt == self.url {
-                    self.event(event);
-                }
-                return;
-            }
-            Command::Stop => return,
+        let result = unsafe {
+            let _ = self.engine.SetAutoPlay(!paused);
+            if paused { self.engine.Pause() } else { self.engine.Play() }
         };
-        if let Err(error) = done {
+        if let Err(error) = result {
             tracing::warn!(
                 target: crate::log_target::RENDER,
                 url_index = self.url,
+                paused,
                 error = %error,
-                "A video's player didn't take a command"
+                "A video's player didn't change playback"
             );
         }
     }
 
-    fn event(&mut self, (event, code, status): EngineEvent) {
-        if self.state.failure.is_some() {
-            return;
+    fn seek(&mut self, position: Duration) {
+        // SAFETY: a plain query of the live engine.
+        let ready = unsafe { self.engine.GetReadyState() } >= MF_MEDIA_ENGINE_READY_HAVE_METADATA.0 as u16;
+        self.state.startup_seek = (self.state.output == Output::Pending || !ready).then_some((position, !ready));
+        if ready {
+            self.apply_seek(position);
         }
+    }
+
+    fn apply_seek(&mut self, position: Duration) {
+        // A seek to the current position may complete without a SEEKED event.
+        // SAFETY: plain calls of the live engine.
+        let result = unsafe {
+            let result = self.engine.SetCurrentTime(position.as_secs_f64());
+            self.state.seeking = self.engine.IsSeeking().as_bool();
+            result
+        };
+        match result {
+            Ok(()) => self.state.due |= !self.state.seeking,
+            Err(error) => tracing::warn!(
+                target: crate::log_target::RENDER,
+                url_index = self.url,
+                error = %error,
+                "A video's player didn't apply a seek"
+            ),
+        }
+    }
+
+    fn event(&mut self, (event, code, status): EngineEvent) -> Result<(), String> {
         match event as i32 {
             event if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 => {
                 let status = windows::core::HRESULT(status as i32);
@@ -541,13 +518,12 @@ impl Player<'_> {
                     5 => "it's encrypted",
                     _ => "the media engine failed",
                 };
-                self.state.failure = Some(format!("video {} failed: {reason} ({})", self.url, status.message()));
+                return Err(format!("video {} failed: {reason} ({})", self.url, status.message()));
             }
             event if event == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA.0 => {
                 // SAFETY: a plain query of the live engine.
                 if !unsafe { self.engine.HasVideo() }.as_bool() {
-                    self.state.failure = Some(format!("video {} has no video track", self.url));
-                    return;
+                    return Err(format!("video {} has no video track", self.url));
                 }
                 if self.state.paused {
                     // SAFETY: a plain call of the live engine.
@@ -555,14 +531,7 @@ impl Player<'_> {
                 }
                 if let Some((position, true)) = self.state.startup_seek {
                     self.state.startup_seek = Some((position, false));
-                    if let Err(error) = self.apply_seek(position) {
-                        tracing::warn!(
-                            target: crate::log_target::RENDER,
-                            url_index = self.url,
-                            error = %error,
-                            "A video's player didn't apply a pending seek"
-                        );
-                    }
+                    self.apply_seek(position);
                 }
             }
             event if event == MF_MEDIA_ENGINE_EVENT_SEEKED.0 => {
@@ -575,11 +544,11 @@ impl Player<'_> {
             event if event == MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY.0 => self.state.due = true,
             _ => {}
         }
+        Ok(())
     }
 
     /// Sends the engine's frame, if a new one is due.
-    fn tick(&mut self) {
-        let use_cpu = self.state.cpu_only || self.frames.gpu_frames_refused();
+    fn tick(&mut self) -> Result<(), String> {
         let mut pts = 0;
         // Pump the frame-server clock even while seeking so Media Foundation
         // can finish an in-flight seek; delivery stays gated on `IsSeeking()`.
@@ -592,57 +561,44 @@ impl Player<'_> {
         // SAFETY: a plain query of the live engine.
         if unsafe { self.engine.IsSeeking() }.as_bool() {
             self.state.seeking = true;
-            return;
+            return Ok(());
         }
-        if self.state.seeking {
-            self.state.seeking = false;
-            self.state.due = true;
-        }
-        if self.state.startup_seek.is_some_and(|(_, needs_apply)| needs_apply) {
-            return;
-        }
-        if !(new || self.state.due || (self.state.sent_gpu && use_cpu)) {
-            return;
+        self.state.due |= self.state.seeking;
+        self.state.seeking = false;
+        if matches!(self.state.startup_seek, Some((_, true))) || !(new || self.state.due) {
+            return Ok(());
         }
         let Some(size) = self.video_size() else {
-            return;
+            return Ok(());
         };
         self.state.due = false;
         // SAFETY: a plain query.
         let time = if new { pts as f64 / 1e7 } else { unsafe { self.engine.GetCurrentTime() } };
-        let delivery = if use_cpu {
-            self.cpu_frame(size).map(|pixels| (pixels, false))
+        let pixels = if self.state.output == Output::Cpu || self.frames.gpu_frames_refused() {
+            self.cpu_frame(size)?
         } else {
             match self.gpu_frame(size) {
-                Ok(pixels) => Ok((pixels, true)),
-                Err(GpuFrameError::Sharing(gpu_error)) => {
+                Ok(pixels) => pixels,
+                Err(GpuFrameError::Sharing(error)) => {
                     if self.control.is_closed() {
-                        return;
+                        return Ok(());
                     }
-                    self.cpu_frame(size).map(|pixels| {
-                        tracing::warn!(
-                            target: crate::log_target::RENDER,
-                            url_index = self.url,
-                            error = %gpu_error,
-                            "Video GPU frame sharing failed; switching to memory"
-                        );
-                        self.state.cpu_only = true;
-                        (pixels, false)
-                    })
+                    let pixels = self.cpu_frame(size)?;
+                    tracing::warn!(
+                        target: crate::log_target::RENDER,
+                        url_index = self.url,
+                        error = %error,
+                        "Video GPU frame sharing failed; switching to memory"
+                    );
+                    pixels
                 }
-                Err(GpuFrameError::Fatal(error)) => Err(error),
+                Err(GpuFrameError::Fatal(error)) => return Err(error),
             }
         };
-        match delivery {
-            Ok((pixels, is_gpu)) => {
-                self.state.sent_gpu = is_gpu;
-                self.state.sent_any = true;
-                self.state.startup_seek = None;
-                self.frames.push(VideoFrame { size, pixels, time: Some(time) });
-            }
-            Err(error) if !self.control.is_closed() => self.state.failure = Some(error),
-            Err(_) => {}
-        }
+        self.state.output = if matches!(pixels, VideoPixels::Gpu(_)) { Output::Gpu } else { Output::Cpu };
+        self.state.startup_seek = None;
+        self.frames.push(VideoFrame { size, pixels, time: Some(time) });
+        Ok(())
     }
 
     fn video_size(&self) -> Option<Size> {

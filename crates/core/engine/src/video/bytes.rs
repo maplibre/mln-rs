@@ -124,18 +124,9 @@ impl ByteRead {
     ///
     /// Storage failed, or the read was cancelled.
     pub fn read_full_uninit(&self, offset: u64, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
-        let mut filled = 0;
-        while filled < buf.len() {
-            let Some(next) = offset.checked_add(filled as u64) else { break };
-            let Some((chunk, start, count)) =
-                self.source.read_slice(next, buf.len() - filled, Some(self.generation))?
-            else {
-                break;
-            };
-            buf[filled..filled + count].write_copy_of_slice(&chunk[start..start + count]);
-            filled += count;
-        }
-        Ok(filled)
+        self.source.fill(offset, buf.len(), Some(self.generation), |start, bytes| {
+            buf[start..start + bytes.len()].write_copy_of_slice(bytes);
+        })
     }
 }
 
@@ -253,13 +244,23 @@ impl ByteSource {
     ///
     /// As [`read_at`](Self::read_at).
     pub fn read_full(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.fill(offset, buf.len(), None, |start, bytes| {
+            buf[start..start + bytes.len()].copy_from_slice(bytes);
+        })
+    }
+
+    fn fill(
+        &self,
+        offset: u64,
+        len: usize,
+        generation: Option<u64>,
+        mut copy: impl FnMut(usize, &[u8]),
+    ) -> io::Result<usize> {
         let mut filled = 0;
-        while filled < buf.len() {
+        while filled < len {
             let Some(next) = offset.checked_add(filled as u64) else { break };
-            let count = self.read_at(next, &mut buf[filled..])?;
-            if count == 0 {
-                break;
-            }
+            let Some((chunk, start, count)) = self.read_slice(next, len - filled, generation)? else { break };
+            copy(filled, &chunk[start..start + count]);
             filled += count;
         }
         Ok(filled)
