@@ -78,6 +78,10 @@ impl Eq for TextureHandle {}
 struct Bin {
     alloc_id: AllocId,
     rectangle: RectU16,
+    /// Height of the underlying shelf allocation (`>= rectangle.h`). Pixels
+    /// below `rectangle.h` up to `alloc_height` belong exclusively to this
+    /// bin and are never assigned to another bin while it is live.
+    alloc_height: u16,
     refcount: u32,
 }
 
@@ -124,6 +128,47 @@ fn pixel_stride(pixel_type: TexturePixelType) -> usize {
     match pixel_type {
         TexturePixelType::Alpha | TexturePixelType::Luminance => 1,
         TexturePixelType::Rgba | TexturePixelType::Stencil | TexturePixelType::Depth => 4,
+    }
+}
+
+/// Blits `pixels` for `rect` at horizontal offset `x_offset` inside a zeroed
+/// strip buffer of width `strip_width` pixels and `stride` bytes per pixel.
+fn blit_into_strip(
+    strip: &mut [u8],
+    strip_width: usize,
+    stride: usize,
+    x_offset: usize,
+    rect: RectU16,
+    pixels: &QueuedPixels,
+) {
+    let w = usize::from(rect.w);
+    let h = usize::from(rect.h);
+    let strip_row_bytes = strip_width * stride;
+    match pixels {
+        QueuedPixels::Bytes(data) => {
+            let row_bytes = w * stride;
+            let dst_x = x_offset * stride;
+            for (row, source) in (0..h).zip(data.chunks_exact(row_bytes)) {
+                let start = row * strip_row_bytes + dst_x;
+                if let Some(target) = strip.get_mut(start..start + row_bytes) {
+                    target.copy_from_slice(source);
+                }
+            }
+        }
+        QueuedPixels::Glyph { glyph, padding } => {
+            let pad = usize::from(*padding);
+            let bitmap_width = glyph.bitmap.size.width as usize;
+            if bitmap_width == 0 || pad.saturating_add(bitmap_width) > w {
+                return;
+            }
+            for (row, source) in (pad..h).zip(glyph.bitmap.data.chunks_exact(bitmap_width)) {
+                let start = row * strip_row_bytes + x_offset + pad;
+                if let Some(target) = strip.get_mut(start..start + bitmap_width) {
+                    target.copy_from_slice(source);
+                }
+            }
+        }
+        QueuedPixels::Transparent { .. } => {}
     }
 }
 
@@ -251,8 +296,10 @@ impl DynamicTexture {
         // The allocation can be taller than asked for; the bin is the size
         // asked for, at its corner.
         let min = allocation.rectangle.min;
+        let max = allocation.rectangle.max;
         let rectangle = RectU16 { x: min.x as u16, y: min.y as u16, w: width, h: height };
-        self.bins.insert(id, Bin { alloc_id: allocation.id, rectangle, refcount: 1 });
+        let alloc_height = (max.y - min.y).max(i32::from(height)).min(self.size.height as i32 - min.y) as u16;
+        self.bins.insert(id, Bin { alloc_id: allocation.id, rectangle, alloc_height, refcount: 1 });
         Some(TextureHandle { id, rectangle, needs_upload: true })
     }
 
@@ -375,47 +422,16 @@ impl DynamicTexture {
             }
             self.texture = Some(texture);
         }
-        let Some(texture) = self.texture.as_ref() else {
+        let Some(texture) = self.texture.clone() else {
             return;
         };
         if self.images_to_upload.is_empty() && self.copies.is_empty() {
             return;
         }
-        // The padded pixels of the glyph being uploaded, reused across bins.
-        let mut padded = Vec::new();
-        // Other tiles can still share a failed bin on the next frame.
-        let mut zeros = Vec::new();
-        self.images_to_upload.retain(|id, (rect, pixels)| {
-            let data: &[u8] = match pixels {
-                QueuedPixels::Transparent { padding } => {
-                    let border_only = self.copies.contains_key(id);
-                    if let Err(error) = clear_bin(context, gpu, texture, &mut zeros, *rect, *padding, border_only) {
-                        context.fail(format!("Clearing an atlas bin failed: {error}"));
-                        return true;
-                    }
-                    return false;
-                }
-                QueuedPixels::Bytes(data) => data,
-                QueuedPixels::Glyph { glyph, padding } => {
-                    pad_glyph(&glyph.bitmap, *rect, *padding, &mut padded);
-                    &padded
-                }
-            };
-            let size = Size::new(u32::from(rect.w), u32::from(rect.h));
-            if let Err(error) = context.upload_texture_region(
-                gpu,
-                texture,
-                data,
-                texture_size(size),
-                u32::from(rect.x),
-                u32::from(rect.y),
-            ) {
-                context.fail(format!("Uploading to an atlas texture failed: {error}"));
-                return true;
-            }
-            false
-        });
-        if let Some(dest) = context.gpu_texture(texture).map(|t| t.id()) {
+        if !self.images_to_upload.is_empty() {
+            self.upload_queued_pixels(gpu, context, &texture);
+        }
+        if let Some(dest) = context.gpu_texture(&texture).map(|t| t.id()) {
             // Group ready copies by source texture so each producer texture
             // takes one GPU copy call (one wait, barrier/encoder, and lease).
             type CopyEntry = (DynamicTextureBinId, Arc<ImageFrame>, Vec<TextureCopy>);
@@ -450,6 +466,121 @@ impl DynamicTexture {
         }
     }
 
+    /// Uploads queued CPU pixels, coalescing strictly contiguous same-shelf
+    /// bins (both glyphs and byte images) into transient horizontal strip
+    /// uploads without retaining a CPU shadow buffer.
+    fn upload_queued_pixels(&mut self, gpu: &mut dyn Gpu, context: &mut Context, texture: &Texture) {
+        let stride = pixel_stride(self.pixel_format);
+        let mut zeros = Vec::new();
+        let mut pending: Vec<(DynamicTextureBinId, RectU16, u16)> = Vec::new();
+        let bins = &self.bins;
+        self.images_to_upload.retain(|id, (rect, pixels)| match pixels {
+            QueuedPixels::Transparent { padding } => {
+                let border_only = self.copies.contains_key(id);
+                if let Err(error) = clear_bin(context, gpu, texture, &mut zeros, *rect, *padding, border_only) {
+                    context.fail(format!("Clearing an atlas bin failed: {error}"));
+                    return true;
+                }
+                false
+            }
+            QueuedPixels::Bytes(_) | QueuedPixels::Glyph { .. } => {
+                if rect.w == 0 || rect.h == 0 {
+                    return false;
+                }
+                let alloc_h = bins.get(id).filter(|bin| bin.rectangle == *rect).map_or(rect.h, |bin| bin.alloc_height);
+                pending.push((*id, *rect, alloc_h));
+                true
+            }
+        });
+        if pending.is_empty() {
+            return;
+        }
+        pending.sort_unstable_by_key(|&(_, r, _)| (r.y, r.x));
+        let mut scratch = Vec::new();
+        let mut i = 0;
+        while i < pending.len() {
+            let (first_id, first_rect, first_alloc_h) = pending[i];
+            let mut end = i + 1;
+            let mut total_w = first_rect.w;
+            let mut max_h = first_rect.h;
+            let mut min_alloc_h = first_alloc_h;
+            // Coalesce bins that tile horizontally on the same shelf with zero
+            // gaps and whose combined height stays within every bin's owned
+            // shelf allocation so no neighboring bin is ever touched.
+            while end < pending.len() {
+                let (_, next_rect, next_alloc_h) = pending[end];
+                let new_max_h = max_h.max(next_rect.h);
+                let new_min_alloc_h = min_alloc_h.min(next_alloc_h);
+                if next_rect.y == first_rect.y
+                    && first_rect.x.checked_add(total_w) == Some(next_rect.x)
+                    && new_max_h <= new_min_alloc_h
+                    && let Some(new_w) = total_w.checked_add(next_rect.w)
+                {
+                    total_w = new_w;
+                    max_h = new_max_h;
+                    min_alloc_h = new_min_alloc_h;
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            let result = if end == i + 1 {
+                match self.images_to_upload.get(&first_id) {
+                    Some((_, QueuedPixels::Bytes(data))) => context.upload_texture_region(
+                        gpu,
+                        texture,
+                        data,
+                        texture_size(Size::new(u32::from(first_rect.w), u32::from(first_rect.h))),
+                        u32::from(first_rect.x),
+                        u32::from(first_rect.y),
+                    ),
+                    Some((_, QueuedPixels::Glyph { glyph, padding })) => {
+                        pad_glyph(&glyph.bitmap, first_rect, *padding, &mut scratch);
+                        context.upload_texture_region(
+                            gpu,
+                            texture,
+                            &scratch,
+                            texture_size(Size::new(u32::from(first_rect.w), u32::from(first_rect.h))),
+                            u32::from(first_rect.x),
+                            u32::from(first_rect.y),
+                        )
+                    }
+                    _ => Ok(()),
+                }
+            } else {
+                let strip_w = usize::from(total_w);
+                let strip_h = usize::from(max_h);
+                scratch.clear();
+                scratch.resize(strip_w * strip_h * stride, 0);
+                for &(id, rect, _) in &pending[i..end] {
+                    if let Some((_, pixels)) = self.images_to_upload.get(&id) {
+                        let x_offset = usize::from(rect.x - first_rect.x);
+                        blit_into_strip(&mut scratch, strip_w, stride, x_offset, rect, pixels);
+                    }
+                }
+                context.upload_texture_region(
+                    gpu,
+                    texture,
+                    &scratch,
+                    texture_size(Size::new(u32::from(total_w), u32::from(max_h))),
+                    u32::from(first_rect.x),
+                    u32::from(first_rect.y),
+                )
+            };
+            match result {
+                Ok(()) => {
+                    for &(id, _, _) in &pending[i..end] {
+                        self.images_to_upload.remove(&id);
+                    }
+                }
+                Err(error) => {
+                    context.fail(format!("Uploading to an atlas texture failed: {error}"));
+                }
+            }
+            i = end;
+        }
+    }
+
     /// Releases `tex_handle`'s bin; true when that was its last reference.
     pub(crate) fn remove_texture(&mut self, tex_handle: &TextureHandle) -> bool {
         let Some(bin) = self.bins.get_mut(&tex_handle.id) else {
@@ -480,6 +611,17 @@ mod tests {
 
     use super::*;
     use crate::draw::fake_gpu::FakeGpu;
+    use crate::text::glyph::{GlyphID, GlyphMetrics};
+
+    fn test_glyph(code: char, width: u32, height: u32, fill: u8) -> Arc<Glyph> {
+        let mut bitmap = AlphaImage::new(Size::new(width, height));
+        bitmap.data.fill(fill);
+        Arc::new(Glyph {
+            id: GlyphID::from_char(code).unwrap(),
+            bitmap,
+            metrics: GlyphMetrics { width, height, ..Default::default() },
+        })
+    }
 
     #[rstest::rstest]
     #[case::creation(true)]
@@ -499,12 +641,138 @@ mod tests {
         }
         page.upload(&mut gpu, &mut context);
         assert!(context.device().take_failure().is_some());
-        assert_eq!(page.queued_uploads().len(), if creation { 2 } else { 1 });
+        // Adjacent bins coalesce into one batched upload, so a failure on that
+        // upload retains both bins for retry.
+        assert_eq!(page.queued_uploads().len(), 2);
 
         page.upload(&mut gpu, &mut context);
         assert!(!context.device().failed());
         assert!(page.queued_uploads().is_empty());
+        assert_eq!(context.stats().num_texture_updates, 1);
         assert_eq!(context.stats().texture_update_bytes, 128);
+    }
+
+    #[test]
+    fn a_partial_strip_failure_retries_only_the_failed_strip() {
+        let mut gpu = FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mut page = DynamicTexture::new(Size::new(128, 128), TexturePixelType::Alpha);
+        let top = page.add_image(vec![11; 128 * 8], Size::new(128, 8), None).unwrap();
+        let bottom = page.add_image(vec![22; 128 * 8], Size::new(128, 8), None).unwrap();
+        assert!(bottom.rectangle().y > top.rectangle().y);
+
+        gpu.next_texture_write_error = Some(GpuError::OutOfMemory("strip 0".to_owned()));
+        page.upload(&mut gpu, &mut context);
+        assert!(context.device().take_failure().is_some());
+        assert_eq!(page.queued_uploads().len(), 1);
+        assert!(page.queued_uploads().contains_key(&top.id()));
+        assert_eq!(context.stats().num_texture_updates, 1);
+        assert_eq!(context.stats().texture_update_bytes, 128 * 8);
+
+        page.upload(&mut gpu, &mut context);
+        assert!(!context.device().failed());
+        assert!(page.queued_uploads().is_empty());
+        assert_eq!(context.stats().num_texture_updates, 2);
+        assert_eq!(context.stats().texture_update_bytes, 2 * 128 * 8);
+    }
+
+    #[test]
+    fn multiple_glyphs_coalesce_into_shelf_strips_preserving_existing_bins() {
+        let mut gpu = FakeGpu::default();
+        gpu.record_texture_writes();
+        let mut context = Context::new(*gpu.caps());
+        let mut page = DynamicTexture::new(Size::new(128, 128), TexturePixelType::Alpha);
+        let padding = 2u16;
+
+        // Pack 12 glyphs of slightly varying heights across shelves in one frame.
+        let mut handles = Vec::new();
+        for i in 0..12u8 {
+            let w = 10 + u32::from(i % 3) * 2;
+            let h = 10 + u32::from(i % 4);
+            let glyph = test_glyph(char::from(b'A' + i), w, h, 100 + i);
+            let mut handle =
+                page.reserve_size(Size::new(w + 2 * u32::from(padding), h + 2 * u32::from(padding)), None).unwrap();
+            page.upload_glyph(glyph, padding, &mut handle);
+            handles.push((handle, w, h, 100 + i));
+        }
+
+        page.upload(&mut gpu, &mut context);
+        assert!(!context.device().failed());
+        assert!(page.queued_uploads().is_empty());
+        // Coalesced per shelf rather than one upload per glyph.
+        let frame1_updates = context.stats().num_texture_updates;
+        assert!(frame1_updates <= 3, "expected shelf-strip coalescing, got {frame1_updates} updates");
+
+        // Free the second glyph, pack a replacement into its slot and a new
+        // glyph on a later frame; neither upload may disturb existing bins.
+        let freed = handles.remove(1).0;
+        assert!(page.remove_texture(&freed));
+        let replacement = test_glyph('Z', 10, 10, 222);
+        let mut rep_handle =
+            page.reserve_size(Size::new(10 + 2 * u32::from(padding), 10 + 2 * u32::from(padding)), None).unwrap();
+        page.upload_glyph(replacement, padding, &mut rep_handle);
+        handles.push((rep_handle, 10, 10, 222));
+
+        let extra = test_glyph('Y', 12, 12, 233);
+        let mut extra_handle =
+            page.reserve_size(Size::new(12 + 2 * u32::from(padding), 12 + 2 * u32::from(padding)), None).unwrap();
+        page.upload_glyph(extra, padding, &mut extra_handle);
+        handles.push((extra_handle, 12, 12, 233));
+
+        page.upload(&mut gpu, &mut context);
+        assert!(!context.device().failed());
+        assert!(page.queued_uploads().is_empty());
+
+        // Replay every GPU texture write onto a 128×128 canvas and verify all
+        // live glyphs (including those from frame 1) have exact pixels + clear padding.
+        let mut gpu_pixels = vec![0u8; 128 * 128];
+        for (_, region, data) in gpu.texture_writes() {
+            let rw = region.size.width as usize;
+            let rh = region.size.height as usize;
+            for row in 0..rh {
+                let dst = (region.y as usize + row) * 128 + region.x as usize;
+                gpu_pixels[dst..dst + rw].copy_from_slice(&data[row * rw..(row + 1) * rw]);
+            }
+        }
+        for (handle, w, h, fill) in handles {
+            let r = handle.rectangle();
+            for dy in 0..usize::from(r.h) {
+                for dx in 0..usize::from(r.w) {
+                    let px = gpu_pixels[(usize::from(r.y) + dy) * 128 + usize::from(r.x) + dx];
+                    let inside = dx >= usize::from(padding)
+                        && dx < usize::from(padding) + w as usize
+                        && dy >= usize::from(padding)
+                        && dy < usize::from(padding) + h as usize;
+                    assert_eq!(px, if inside { fill } else { 0 });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contiguous_same_height_rgba_bins_coalesce_into_one_upload() {
+        let mut gpu = FakeGpu::default();
+        gpu.record_texture_writes();
+        let mut context = Context::new(*gpu.caps());
+        let mut page = DynamicTexture::new(Size::new(64, 64), TexturePixelType::Rgba);
+
+        let a = page.add_image(vec![10; 8 * 8 * 4], Size::new(8, 8), None).unwrap();
+        let b = page.add_image(vec![20; 8 * 8 * 4], Size::new(8, 8), None).unwrap();
+        let c = page.add_image(vec![30; 8 * 8 * 4], Size::new(8, 8), None).unwrap();
+        assert_eq!(a.rectangle().y, b.rectangle().y);
+        assert_eq!(b.rectangle().y, c.rectangle().y);
+
+        page.upload(&mut gpu, &mut context);
+        assert!(!context.device().failed());
+        assert!(page.queued_uploads().is_empty());
+        assert_eq!(context.stats().num_texture_updates, 1);
+        assert_eq!(context.stats().texture_update_bytes, 3 * 8 * 8 * 4);
+        assert_eq!(gpu.texture_writes().len(), 1);
+        let (_, region, data) = &gpu.texture_writes()[0];
+        assert_eq!((region.x, region.y, region.size.width, region.size.height), (0, 0, 24, 8));
+        assert_eq!(&data[0..4], &[10, 10, 10, 10]);
+        assert_eq!(&data[8 * 4..8 * 4 + 4], &[20, 20, 20, 20]);
+        assert_eq!(&data[16 * 4..16 * 4 + 4], &[30, 30, 30, 30]);
     }
 
     #[test]

@@ -328,6 +328,18 @@ fn a_patched_pattern_is_queued_for_its_bin() {
 }
 
 #[test]
+fn glyph_pages_start_at_1024_and_respect_max_texture_size() {
+    let mut atlas = DynamicTextureAtlas::default();
+    let a = glyph('A');
+    let page = atlas.pack_glyphs(&GlyphMap::from([(0, font(&a))]));
+    assert_eq!(atlas.page_size(page.lease.page()), Some(super::GLYPH_START_SIZE));
+
+    let mut small = DynamicTextureAtlas::new(512);
+    let small_page = small.pack_glyphs(&GlyphMap::from([(0, font(&a))]));
+    assert_eq!(small.page_size(small_page.lease.page()), Some(Size::new(512, 512)));
+}
+
+#[test]
 fn pack_patterns_leases_single_page_and_releases_on_drop() {
     let mut atlas = DynamicTextureAtlas::default();
     assert!(atlas.pack_patterns(&[]).is_none());
@@ -336,7 +348,7 @@ fn pack_patterns_leases_single_page_and_releases_on_drop() {
     let b = Arc::new(image_16("b"));
     let lease = atlas.pack_patterns(&[Arc::clone(&a), Arc::clone(&b)]).expect("patterns fit");
     assert_eq!(atlas.page_count(), 1);
-    assert_eq!(lease.pixel_size(), super::START_SIZE);
+    assert_eq!(lease.pixel_size(), super::IMAGE_START_SIZE);
     assert!(lease.position("a").is_some());
     assert!(lease.position("b").is_some());
 

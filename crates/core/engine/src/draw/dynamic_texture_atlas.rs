@@ -29,7 +29,15 @@ use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions
 
 const EXTRA_PADDING: u16 = 1;
 const PADDING: u16 = ImagePosition::PADDING + EXTRA_PADDING;
-const START_SIZE: Size = Size { width: 512, height: 512 };
+const IMAGE_START_SIZE: Size = Size { width: 512, height: 512 };
+const GLYPH_START_SIZE: Size = Size { width: 1024, height: 1024 };
+
+fn start_size(pixel_type: TexturePixelType) -> Size {
+    match pixel_type {
+        TexturePixelType::Alpha => GLYPH_START_SIZE,
+        _ => IMAGE_START_SIZE,
+    }
+}
 /// The largest power of two that a bin's 16-bit coordinates can cover.
 const MAX_SIDE: u32 = 32_768;
 const DUMMY_SIZE: Size = Size { width: 1, height: 1 };
@@ -505,7 +513,7 @@ impl DynamicTextureAtlas {
             self.release_handles(index, &handles);
             handles.clear();
         }
-        let mut side = START_SIZE.width.min(self.max_side);
+        let mut side = start_size(pixel_type).width.min(self.max_side);
         loop {
             let size = Size::new(side, side);
             let id = self.new_page_id();
