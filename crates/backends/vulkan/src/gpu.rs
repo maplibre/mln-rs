@@ -18,8 +18,8 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    CompileJob, Draw, FramebufferOrigin, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState,
-    PipelineDesc, PipelineId, PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap,
+    CompileJob, Draw, FramebufferOrigin, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PageSlot, Pages, PassDesc,
+    PassState, PipelineDesc, PipelineId, PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap,
     StagingPages, StencilClearMethod, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep,
     Wait, WindowRing,
 };
@@ -55,8 +55,42 @@ const DESCRIPTOR_POOL_SIZE: u32 = 256;
 /// (`vkCmdUpdateBuffer`) rather than through a staging buffer.
 const MAX_INLINE_WRITE: usize = 65536;
 
+/// Size of each host-visible page suballocated to small uniform and storage
+/// buffers (covering all window copies).
+const SHARED_PAGE: usize = 256 << 10;
+
+/// Size of each device-local page suballocated to small vertex and index
+/// buffers.
+const PRIVATE_PAGE: usize = 1 << 20;
+
+/// Which page pool a suballocated buffer belongs to.
+#[derive(Clone, Copy)]
+enum PageKind {
+    Shared,
+    Geometry,
+}
+
+/// Handle to a page's backing [`BufferAllocation`] stored in
+/// [`VulkanGpu::page_allocations`].
+#[derive(Clone, Copy)]
+struct PageRef {
+    index: usize,
+    buffer: vk::Buffer,
+    mapped: *mut u8,
+}
+
+/// Storage backing a [`Buffer`]: either a dedicated Vulkan buffer or a slice
+/// of a shared page.
+enum BufferBacking {
+    Dedicated(BufferAllocation),
+    Suballocated { page: PageRef, kind: PageKind, slot: PageSlot },
+}
+
 struct Buffer {
-    allocation: BufferAllocation,
+    backing: BufferBacking,
+    /// Byte offset of this buffer within its backing `VkBuffer` (0 for
+    /// dedicated allocations).
+    offset: u64,
     size: u64,
     usage: BufferUsage,
     /// The `uploads_epoch` of the last write to it, for a buffer that
@@ -66,9 +100,24 @@ struct Buffer {
     windows: Option<BufferWindows>,
 }
 
-/// Copies `bytes` into `allocation` at `offset` in host-visible memory.
-fn copy_mapped(allocation: &BufferAllocation, offset: usize, bytes: &[u8]) {
-    let into = allocation.mapped_buffer();
+impl Buffer {
+    fn raw(&self) -> vk::Buffer {
+        match &self.backing {
+            BufferBacking::Dedicated(allocation) => allocation.buffer(),
+            BufferBacking::Suballocated { page, .. } => page.buffer,
+        }
+    }
+
+    fn mapped(&self) -> *mut u8 {
+        match &self.backing {
+            BufferBacking::Dedicated(allocation) => allocation.mapped_buffer(),
+            BufferBacking::Suballocated { page, .. } => page.mapped,
+        }
+    }
+}
+
+/// Copies `bytes` into host-visible memory at `into + offset`.
+fn copy_mapped(into: *mut u8, offset: usize, bytes: &[u8]) {
     debug_assert!(!into.is_null());
     // SAFETY: the mapping holds the range, outside `bytes`, which no
     // batch in flight reads (`VulkanGpu::open_window`, `VulkanGpu::stage`).
@@ -244,6 +293,9 @@ struct Geometry {
     buffers: Vec<vk::Buffer>,
     offsets: Vec<u64>,
     index_buffer: vk::Buffer,
+    /// First `u16` index within `index_buffer` (`index.offset / 2`).
+    /// Adjacent slices in the same page share one index buffer binding.
+    first_index: u32,
     tags: GeometryTags,
 }
 
@@ -318,6 +370,7 @@ struct OpenPass {
     /// [`Gpu::clear_stencil`] clears.
     has_stencil: bool,
     sets: [vk::DescriptorSet; DescriptorSetType::COUNT],
+    index_buffer: vk::Buffer,
     placeholder_slot: Option<u32>,
 }
 
@@ -326,6 +379,7 @@ impl OpenPass {
     fn forget_state(&mut self) {
         self.state.forget();
         self.sets = [vk::DescriptorSet::null(); DescriptorSetType::COUNT];
+        self.index_buffer = vk::Buffer::null();
         self.placeholder_slot = None;
     }
 }
@@ -383,6 +437,17 @@ pub struct VulkanGpu {
     /// The memory that the copies of writes read, by the serial of the
     /// submit that copies.
     staging: StagingPages<BufferAllocation>,
+    /// Offset and window-stride alignment for host-visible uniform and storage
+    /// buffers, satisfying `caps.buffer_offset_alignment` and
+    /// `nonCoherentAtomSize`.
+    shared_alignment: u64,
+    /// Backing allocations for live suballocated buffer pages, indexed by
+    /// [`PageRef::index`].
+    page_allocations: Vec<Option<BufferAllocation>>,
+    /// Host-visible pages suballocated to small uniform and storage buffers.
+    shared_pages: Pages<PageRef>,
+    /// Device-local pages suballocated to small vertex and index buffers.
+    geometry_pages: Pages<PageRef>,
     buffers: SlotMap<BufferId, Buffer>,
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, (vk::Sampler, bool)>,
@@ -518,6 +583,7 @@ impl VulkanGpu {
                 >= VERTEX_STAGE_STORAGE_BUFFERS,
             shader_tile_clip: false,
         };
+        let shared_alignment = u64::from(caps.buffer_offset_alignment).max(limits.non_coherent_atom_size).max(4);
         let pool = |kind: DescriptorSetType, textures: usize| {
             let shape = buffer_shape(kind, caps.binds_vertex_buffers);
             DescriptorPoolGrowable::new(
@@ -558,6 +624,10 @@ impl VulkanGpu {
             next_serial: 1,
             garbage: Vec::new(),
             staging: StagingPages::default(),
+            shared_alignment,
+            page_allocations: Vec::new(),
+            shared_pages: Pages::new(SHARED_PAGE),
+            geometry_pages: Pages::new(PRIVATE_PAGE),
             buffers: SlotMap::with_key(),
             textures: SlotMap::with_key(),
             samplers: SlotMap::with_key(),
@@ -850,7 +920,19 @@ impl VulkanGpu {
     /// overlay's.
     #[must_use]
     pub fn raw_buffer(&self, buffer: BufferId) -> Option<vk::Buffer> {
-        self.buffers.get(buffer).map(|entry| entry.allocation.buffer())
+        self.buffers.get(buffer).map(Buffer::raw)
+    }
+
+    /// The backing `VkBuffer` and byte offset of `buffer`, for commands of the
+    /// caller's that bind a suballocated buffer directly.
+    #[must_use]
+    pub fn raw_buffer_range(&self, buffer: BufferId) -> Option<(vk::Buffer, u64)> {
+        self.buffers.get(buffer).map(|entry| (entry.raw(), entry.offset))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn page_counts(&self) -> (usize, usize) {
+        (self.shared_pages.page_count(), self.geometry_pages.page_count())
     }
 
     /// The view of `texture`, and the layout it is in between commands, for
@@ -1091,7 +1173,7 @@ impl VulkanGpu {
                 )
                 .ok_or_else(|| GpuError::Invalid("Vulkan couldn't make a staging buffer".to_owned()))
             })?;
-        copy_mapped(staging, from as usize, data);
+        copy_mapped(staging.mapped_buffer(), from as usize, data);
         Ok((staging.buffer(), from))
     }
 
@@ -1108,8 +1190,11 @@ impl VulkanGpu {
         }
         let buffers = &mut self.buffers;
         Ok(self.windows.activate(serial, |id, sync| {
-            if let Some(Buffer { allocation, windows: Some(windows), .. }) = buffers.get_mut(id) {
-                sync.sync(windows, |offset, bytes| copy_mapped(allocation, offset, bytes));
+            if let Some(buffer) = buffers.get_mut(id) {
+                let (mapped, base) = (buffer.mapped(), buffer.offset as usize);
+                if let Some(windows) = &mut buffer.windows {
+                    sync.sync(windows, |offset, bytes| copy_mapped(mapped, base + offset, bytes));
+                }
             }
         }))
     }
@@ -1117,6 +1202,12 @@ impl VulkanGpu {
     /// Takes back what the finished submits used, and destroys what waited
     /// for them.
     fn collect_garbage(&mut self) {
+        self.collect_garbage_with(true);
+    }
+
+    /// Like [`collect_garbage`](Self::collect_garbage), dropping empty buffer
+    /// pages that have stayed idle only when `drop_idle` is set.
+    fn collect_garbage_with(&mut self, drop_idle: bool) {
         let device = self.device.shared.device();
         // SAFETY: the fences are this backend's.
         let signaled = |fence| unsafe { device.get_fence_status(fence) }.unwrap_or(false);
@@ -1131,6 +1222,14 @@ impl VulkanGpu {
             timer.finished(device, finished);
         }
         self.staging.trim(finished, |staging| staging.destroy(device, &mut self.allocator));
+        let (allocator, page_allocations) = (&mut self.allocator, &mut self.page_allocations);
+        for pages in [&mut self.shared_pages, &mut self.geometry_pages] {
+            pages.release_with(finished, drop_idle, |page| {
+                if let Some(allocation) = page_allocations.get_mut(page.index).and_then(Option::take) {
+                    allocation.destroy(device, allocator);
+                }
+            });
+        }
         let done: Vec<_> = self.garbage.extract_if(.., |(serial, _)| *serial <= finished).collect();
         for (_, garbage) in done {
             self.destroy_now(garbage);
@@ -1220,7 +1319,7 @@ impl VulkanGpu {
                         )));
                     }
                     strides.push(buffer.windows.as_ref().map_or(0, BufferWindows::stride));
-                    vk::DescriptorBufferInfo::default().buffer(buffer.allocation.buffer()).offset(offset).range(size)
+                    vk::DescriptorBufferInfo::default().buffer(buffer.raw()).offset(buffer.offset + offset).range(size)
                 } else {
                     strides.push(0);
                     vk::DescriptorBufferInfo::default()
@@ -1657,48 +1756,139 @@ impl Gpu for VulkanGpu {
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
-        let usage = match desc.usage {
-            // A shader may read a vertex buffer as a storage buffer.
-            BufferUsage::Vertex if self.caps.binds_vertex_buffers => {
-                vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER
-            }
-            BufferUsage::Vertex => vk::BufferUsageFlags::VERTEX_BUFFER,
-            BufferUsage::Index => vk::BufferUsageFlags::INDEX_BUFFER,
-            BufferUsage::Uniform => vk::BufferUsageFlags::UNIFORM_BUFFER,
-            BufferUsage::Storage => vk::BufferUsageFlags::STORAGE_BUFFER,
-        };
-        let size = desc.size.max(4).next_multiple_of(4);
-        let windowed = matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage);
-        let windows = windowed.then(|| self.windows.new_buffer(size, u64::from(self.caps.buffer_offset_alignment)));
-        let total = windows.as_ref().map_or(size, |w| w.stride() * self.windows.count() as u64) as usize;
-        let allocation = if windowed {
-            BufferAllocation::create(
-                self.device.shared.device(),
-                &mut self.allocator,
-                total,
-                usage,
-                MemoryLocation::CpuToGpu,
-                desc.label,
-            )
-        } else {
-            BufferAllocation::create(
-                self.device.shared.device(),
-                &mut self.allocator,
-                size as usize,
-                usage | vk::BufferUsageFlags::TRANSFER_DST,
-                MemoryLocation::GpuOnly,
-                desc.label,
-            )
-        }
-        .ok_or_else(|| GpuError::Invalid(format!("{}: Vulkan couldn't make the buffer", desc.label)))?;
-        self.device.set_debug_name(allocation.buffer(), desc.label);
-        if windows.is_some() {
-            // SAFETY: the mapping holds every window, which nothing reads yet.
-            unsafe {
-                std::ptr::write_bytes(allocation.mapped_buffer(), 0, total);
+        let too_large = || GpuError::Invalid(format!("{}: buffer of {} bytes is too large", desc.label, desc.size));
+        let size = desc.size.max(4).checked_next_multiple_of(4).ok_or_else(too_large)?;
+        let (backing, offset, windows) = if matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage) {
+            let alignment = self.shared_alignment;
+            let stride = size.checked_next_multiple_of(alignment).ok_or_else(too_large)?;
+            let total = usize::try_from(stride)
+                .ok()
+                .and_then(|stride| stride.checked_mul(self.windows.count()))
+                .ok_or_else(too_large)?;
+            let windows = self.windows.new_buffer(size, alignment);
+            let align = usize::try_from(alignment).unwrap_or(usize::MAX);
+            let (backing, offset, mapped) = if total <= SHARED_PAGE / 4 && align <= SHARED_PAGE / 4 {
+                if self.shared_pages.has_retired() {
+                    self.collect_garbage_with(false);
+                }
+                let (device, vk_device, allocator, page_allocations) =
+                    (&self.device, self.device.shared.device(), &mut self.allocator, &mut self.page_allocations);
+                let (page, slot) = self.shared_pages.allocate(total, align, |page_size| {
+                    let allocation = BufferAllocation::create(
+                        vk_device,
+                        allocator,
+                        page_size,
+                        vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER,
+                        MemoryLocation::CpuToGpu,
+                        "Gpu_SharedPage",
+                    )
+                    .ok_or_else(|| {
+                        GpuError::Invalid(format!("Vulkan couldn't make a shared buffer page of {page_size} bytes"))
+                    })?;
+                    device.set_debug_name(allocation.buffer(), "Gpu_SharedPage");
+                    let buffer = allocation.buffer();
+                    let mapped = allocation.mapped_buffer();
+                    let index = page_allocations.iter().position(Option::is_none).unwrap_or(page_allocations.len());
+                    match page_allocations.get_mut(index) {
+                        Some(empty) => *empty = Some(allocation),
+                        None => page_allocations.push(Some(allocation)),
+                    }
+                    Ok(PageRef { index, buffer, mapped })
+                })?;
+                let offset = slot.range.start as u64;
+                (BufferBacking::Suballocated { page, kind: PageKind::Shared, slot }, offset, page.mapped)
+            } else {
+                let usage = match desc.usage {
+                    BufferUsage::Uniform => vk::BufferUsageFlags::UNIFORM_BUFFER,
+                    BufferUsage::Storage => vk::BufferUsageFlags::STORAGE_BUFFER,
+                    _ => vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER,
+                };
+                let allocation = BufferAllocation::create(
+                    self.device.shared.device(),
+                    &mut self.allocator,
+                    total,
+                    usage,
+                    MemoryLocation::CpuToGpu,
+                    desc.label,
+                )
+                .ok_or_else(|| GpuError::Invalid(format!("{}: Vulkan couldn't make the buffer", desc.label)))?;
+                self.device.set_debug_name(allocation.buffer(), desc.label);
+                let mapped = allocation.mapped_buffer();
+                (BufferBacking::Dedicated(allocation), 0, mapped)
             };
-        }
-        Ok(self.buffers.insert(Buffer { allocation, size, usage: desc.usage, written: 0, windows }))
+            // SAFETY: the mapping holds every window of this allocation, which
+            // nothing in flight reads yet.
+            unsafe {
+                std::ptr::write_bytes(mapped.add(offset as usize), 0, total);
+            }
+            (backing, offset, Some(windows))
+        } else {
+            let length = usize::try_from(size).map_err(|_| too_large())?;
+            // A vertex buffer may also bind as a storage buffer for pulled shaders.
+            let align = match desc.usage {
+                BufferUsage::Vertex if self.caps.binds_vertex_buffers => {
+                    usize::try_from(self.caps.buffer_offset_alignment.max(4)).unwrap_or(usize::MAX)
+                }
+                _ => 4,
+            };
+            if length <= PRIVATE_PAGE / 4 && align <= PRIVATE_PAGE / 4 {
+                if self.geometry_pages.has_retired() {
+                    self.collect_garbage_with(false);
+                }
+                let mut page_usage = vk::BufferUsageFlags::VERTEX_BUFFER
+                    | vk::BufferUsageFlags::INDEX_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_DST;
+                if self.caps.binds_vertex_buffers {
+                    page_usage |= vk::BufferUsageFlags::STORAGE_BUFFER;
+                }
+                let (device, vk_device, allocator, page_allocations) =
+                    (&self.device, self.device.shared.device(), &mut self.allocator, &mut self.page_allocations);
+                let (page, slot) = self.geometry_pages.allocate(length, align, |page_size| {
+                    let allocation = BufferAllocation::create(
+                        vk_device,
+                        allocator,
+                        page_size,
+                        page_usage,
+                        MemoryLocation::GpuOnly,
+                        "Gpu_GeometryPage",
+                    )
+                    .ok_or_else(|| {
+                        GpuError::Invalid(format!("Vulkan couldn't make a geometry buffer page of {page_size} bytes"))
+                    })?;
+                    device.set_debug_name(allocation.buffer(), "Gpu_GeometryPage");
+                    let buffer = allocation.buffer();
+                    let mapped = allocation.mapped_buffer();
+                    let index = page_allocations.iter().position(Option::is_none).unwrap_or(page_allocations.len());
+                    match page_allocations.get_mut(index) {
+                        Some(empty) => *empty = Some(allocation),
+                        None => page_allocations.push(Some(allocation)),
+                    }
+                    Ok(PageRef { index, buffer, mapped })
+                })?;
+                let offset = slot.range.start as u64;
+                (BufferBacking::Suballocated { page, kind: PageKind::Geometry, slot }, offset, None)
+            } else {
+                let usage = match desc.usage {
+                    BufferUsage::Vertex if self.caps.binds_vertex_buffers => {
+                        vk::BufferUsageFlags::VERTEX_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER
+                    }
+                    BufferUsage::Vertex => vk::BufferUsageFlags::VERTEX_BUFFER,
+                    _ => vk::BufferUsageFlags::INDEX_BUFFER,
+                };
+                let allocation = BufferAllocation::create(
+                    self.device.shared.device(),
+                    &mut self.allocator,
+                    length,
+                    usage | vk::BufferUsageFlags::TRANSFER_DST,
+                    MemoryLocation::GpuOnly,
+                    desc.label,
+                )
+                .ok_or_else(|| GpuError::Invalid(format!("{}: Vulkan couldn't make the buffer", desc.label)))?;
+                self.device.set_debug_name(allocation.buffer(), desc.label);
+                (BufferBacking::Dedicated(allocation), 0, None)
+            }
+        };
+        Ok(self.buffers.insert(Buffer { backing, offset, size, usage: desc.usage, written: 0, windows }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
@@ -1713,16 +1903,20 @@ impl Gpu for VulkanGpu {
                 return Ok(());
             }
             let window = self.open_window()?;
-            let Buffer { allocation, windows: Some(windows), .. } = self.buffers.require_mut(buffer)? else {
+            let entry = self.buffers.require_mut(buffer)?;
+            let (mapped, base) = (entry.mapped(), entry.offset as usize);
+            let Some(windows) = &mut entry.windows else {
                 return Err(GpuError::UnknownId("buffer"));
             };
-            self.windows.write(buffer, windows, window, start, data, |at, bytes| copy_mapped(allocation, at, bytes));
+            self.windows.write(buffer, windows, window, start, data, |at, bytes| copy_mapped(mapped, base + at, bytes));
             return Ok(());
         }
-        let target = entry.allocation.buffer();
+        let (target, base) = (entry.raw(), entry.offset);
+        let dst_offset = base + offset;
         let uploads = self.uploads()?;
         // After the writes recorded before it to the buffer, which may
-        // overlap it. Writes to other buffers don't.
+        // overlap it. Writes to other buffers (including disjoint slices of
+        // the same page) don't.
         let entry = self.buffers.get_mut(buffer).ok_or(GpuError::UnknownId("buffer"))?;
         if entry.written == self.uploads_epoch {
             memory_barrier(
@@ -1737,11 +1931,11 @@ impl Gpu for VulkanGpu {
         if data.len() <= MAX_INLINE_WRITE {
             // SAFETY: the command buffer is recording outside a render
             // pass, and the write fits the buffer in multiples of 4.
-            unsafe { self.vk().cmd_update_buffer(uploads, target, offset, data) };
+            unsafe { self.vk().cmd_update_buffer(uploads, target, dst_offset, data) };
             return Ok(());
         }
         let (staging, from) = self.stage(data)?;
-        let region = vk::BufferCopy { src_offset: from, dst_offset: offset, size: data.len() as u64 };
+        let region = vk::BufferCopy { src_offset: from, dst_offset, size: data.len() as u64 };
         // SAFETY: the command buffer is recording outside a render pass,
         // and the copy fits both buffers.
         unsafe { self.vk().cmd_copy_buffer(uploads, staging, target, &[region]) };
@@ -2450,17 +2644,23 @@ impl Gpu for VulkanGpu {
             let (buffer, _) = self.lookup();
             validation::check_geometry(desc, &buffer)?
         };
-        let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.allocation.buffer());
-        let buffers =
-            desc.vertex_buffers.iter().map(|binding| native(binding.slice.buffer)).collect::<Result<_, _>>()?;
-        let offsets = desc.vertex_buffers.iter().map(|binding| binding.slice.offset).collect();
-        let index_buffer = native(desc.index_buffer)?;
+        let mut buffers = Vec::with_capacity(desc.vertex_buffers.len());
+        let mut offsets = Vec::with_capacity(desc.vertex_buffers.len());
+        for binding in desc.vertex_buffers {
+            let entry = self.buffers.require(binding.slice.buffer)?;
+            buffers.push(entry.raw());
+            offsets.push(entry.offset + binding.slice.offset);
+        }
+        let index = self.buffers.require(desc.index_buffer)?;
+        let index_buffer = index.raw();
+        let first_index = u32::try_from(index.offset / 2)
+            .map_err(|_| GpuError::Invalid("index buffer offset exceeds u32 index range".to_owned()))?;
         let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
         Ok(self.dependents.insert_geometry(
             &mut self.geometries,
             desc,
-            Geometry { buffers, offsets, index_buffer, tags },
+            Geometry { buffers, offsets, index_buffer, first_index, tags },
         ))
     }
 
@@ -2472,7 +2672,16 @@ impl Gpu for VulkanGpu {
         match resource {
             ResourceId::Buffer(id) => {
                 if let Some(buffer) = self.buffers.remove(id) {
-                    self.discard(Garbage::Buffer(buffer.allocation));
+                    match buffer.backing {
+                        BufferBacking::Dedicated(allocation) => self.discard(Garbage::Buffer(allocation)),
+                        BufferBacking::Suballocated { kind, slot, .. } => {
+                            let after = self.next_serial;
+                            match kind {
+                                PageKind::Shared => self.shared_pages.retire(slot, after),
+                                PageKind::Geometry => self.geometry_pages.retire(slot, after),
+                            }
+                        }
+                    }
                 }
             }
             ResourceId::Texture(id) => {
@@ -2580,6 +2789,7 @@ impl Gpu for VulkanGpu {
                 .and_then(|attachment| self.textures.get(attachment.texture))
                 .is_some_and(|texture| texture.format.has_stencil()),
             sets: [vk::DescriptorSet::null(); DescriptorSetType::COUNT],
+            index_buffer: vk::Buffer::null(),
             placeholder_slot: None,
         });
         Ok(())
@@ -2636,7 +2846,10 @@ impl Gpu for VulkanGpu {
                 if !geometry.buffers.is_empty() {
                     device.cmd_bind_vertex_buffers(command_buffer, 0, &geometry.buffers, &geometry.offsets);
                 }
-                device.cmd_bind_index_buffer(command_buffer, geometry.index_buffer, 0, vk::IndexType::UINT16);
+                if open.index_buffer != geometry.index_buffer {
+                    device.cmd_bind_index_buffer(command_buffer, geometry.index_buffer, 0, vk::IndexType::UINT16);
+                    open.index_buffer = geometry.index_buffer;
+                }
             }
         }
         let next = geometry.buffers.len() as u32;
@@ -2694,7 +2907,7 @@ impl Gpu for VulkanGpu {
                 command_buffer,
                 draw.index_count,
                 draw.instance_count,
-                draw.first_index,
+                geometry.first_index.saturating_add(draw.first_index),
                 i32::from(draw.base_vertex),
                 draw.first_instance,
             );
@@ -2895,7 +3108,19 @@ impl Drop for VulkanGpu {
         self.collect_garbage();
         let (device, allocator) = (self.device.shared.device(), &mut self.allocator);
         for (_, buffer) in self.buffers.drain() {
-            buffer.allocation.destroy(device, allocator);
+            if let BufferBacking::Dedicated(allocation) = buffer.backing {
+                allocation.destroy(device, allocator);
+            }
+        }
+        for pages in [&mut self.shared_pages, &mut self.geometry_pages] {
+            for page in pages.drain_buffers() {
+                if let Some(allocation) = self.page_allocations.get_mut(page.index).and_then(Option::take) {
+                    allocation.destroy(device, allocator);
+                }
+            }
+        }
+        for allocation in self.page_allocations.drain(..).flatten() {
+            allocation.destroy(device, allocator);
         }
         for (_, texture) in self.textures.drain() {
             match texture.image {

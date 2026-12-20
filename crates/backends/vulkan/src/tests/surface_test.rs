@@ -618,7 +618,7 @@ impl Overlay for QuarterOverlay {
         let buffer = gpu.create_buffer(&BufferDesc { label: "overlay", usage: BufferUsage::Vertex, size: 64 });
         let buffer = buffer.expect("a buffer");
         gpu.write_buffer(buffer, 0, &[0; 64]).expect("the buffer's contents");
-        let raw_buffer = gpu.raw_buffer(buffer).expect("the buffer");
+        let (raw_buffer, raw_offset) = gpu.raw_buffer_range(buffer).expect("the buffer");
 
         let attachment = vk::ClearAttachment::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -632,7 +632,7 @@ impl Overlay for QuarterOverlay {
         // color attachment the rectangle is inside, and the vertex buffer
         // is destroyed when the frame is done.
         unsafe {
-            target.device.cmd_bind_vertex_buffers(target.command_buffer, 0, &[raw_buffer], &[0]);
+            target.device.cmd_bind_vertex_buffers(target.command_buffer, 0, &[raw_buffer], &[raw_offset]);
             target.device.cmd_clear_attachments(target.command_buffer, &[attachment], &[rect]);
         }
         target.gpu.destroy(ResourceId::Buffer(buffer)).expect("the destroy");

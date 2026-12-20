@@ -408,8 +408,8 @@ impl Painter {
         // Destroyed once the draws are recorded, which the `Gpu` does when
         // the frame is done.
         let (vertex_buffer, index_buffer) = mesh::create_mesh_buffers(target.gpu, &frame)?;
-        let Some((raw_vertex_buffer, raw_index_buffer)) =
-            target.gpu.raw_buffer(vertex_buffer).zip(target.gpu.raw_buffer(index_buffer))
+        let Some(((raw_vertex_buffer, vertex_offset), (raw_index_buffer, index_offset))) =
+            target.gpu.raw_buffer_range(vertex_buffer).zip(target.gpu.raw_buffer_range(index_buffer))
         else {
             destroy_unused(target.gpu, [ResourceId::Buffer(vertex_buffer), ResourceId::Buffer(index_buffer)]);
             return Err("the meshes' buffers".to_owned());
@@ -437,8 +437,8 @@ impl Painter {
                 0,
                 &frame.screen_size.map(f32::to_ne_bytes).concat(),
             );
-            device.cmd_bind_vertex_buffers(command_buffer, 0, &[raw_vertex_buffer], &[0]);
-            device.cmd_bind_index_buffer(command_buffer, raw_index_buffer, 0, vk::IndexType::UINT32);
+            device.cmd_bind_vertex_buffers(command_buffer, 0, &[raw_vertex_buffer], &[vertex_offset]);
+            device.cmd_bind_index_buffer(command_buffer, raw_index_buffer, index_offset, vk::IndexType::UINT32);
         }
 
         for draw in frame.draws {

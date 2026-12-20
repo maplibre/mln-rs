@@ -366,3 +366,289 @@ fn allocated_vulkan_image_with_layout_and_timeline_sync_copies_and_signals_relea
         unsafe { device.ash_device().destroy_semaphore(sem, None) };
     }
 }
+
+#[test]
+fn small_buffers_suballocate_into_pages_and_retire_after_gpu_completion() {
+    use mln_gfx::gpu::{BufferDesc, BufferUsage, ResourceId};
+
+    let Some(device) = super::device() else { return };
+    let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
+    let align = u64::from(gpu.caps().buffer_offset_alignment);
+
+    // Small uniform and storage buffers share a host-visible page with aligned offsets.
+    let u0 = gpu.create_buffer(&BufferDesc { label: "u0", usage: BufferUsage::Uniform, size: 64 }).unwrap();
+    let s0 = gpu.create_buffer(&BufferDesc { label: "s0", usage: BufferUsage::Storage, size: 64 }).unwrap();
+    let (u0_buf, u0_off) = gpu.raw_buffer_range(u0).unwrap();
+    let (s0_buf, s0_off) = gpu.raw_buffer_range(s0).unwrap();
+    assert_eq!(u0_buf, s0_buf, "small uniform and storage buffers share one page");
+    assert_eq!(u0_off % align, 0);
+    assert_eq!(s0_off % align, 0);
+    assert_ne!(u0_off, s0_off);
+
+    // Small vertex and index buffers share a device-local geometry page.
+    let v0 = gpu.create_buffer(&BufferDesc { label: "v0", usage: BufferUsage::Vertex, size: 64 }).unwrap();
+    let i0 = gpu.create_buffer(&BufferDesc { label: "i0", usage: BufferUsage::Index, size: 24 }).unwrap();
+    let (v0_buf, v0_off) = gpu.raw_buffer_range(v0).unwrap();
+    let (i0_buf, i0_off) = gpu.raw_buffer_range(i0).unwrap();
+    assert_eq!(v0_buf, i0_buf, "small vertex and index buffers share one geometry page");
+    assert_ne!(v0_buf, u0_buf, "geometry pages are distinct from shared uniform/storage pages");
+    if gpu.caps().binds_vertex_buffers {
+        assert_eq!(v0_off % align, 0);
+    }
+    assert_eq!(i0_off % 4, 0);
+    assert_ne!(v0_off, i0_off);
+    assert_eq!(gpu.page_counts(), (1, 1));
+
+    // Large buffers bypass suballocation and get dedicated VkBuffers at offset 0.
+    let big_u =
+        gpu.create_buffer(&BufferDesc { label: "big_u", usage: BufferUsage::Uniform, size: 128 << 10 }).unwrap();
+    let big_v = gpu.create_buffer(&BufferDesc { label: "big_v", usage: BufferUsage::Vertex, size: 512 << 10 }).unwrap();
+    let (big_u_buf, big_u_off) = gpu.raw_buffer_range(big_u).unwrap();
+    let (big_v_buf, big_v_off) = gpu.raw_buffer_range(big_v).unwrap();
+    assert_ne!(big_u_buf, u0_buf);
+    assert_eq!(big_u_off, 0);
+    assert_ne!(big_v_buf, v0_buf);
+    assert_eq!(big_v_off, 0);
+    assert_eq!(gpu.page_counts(), (1, 1));
+
+    // Fill the remainder of the first shared page (256 KiB total, 2 windows -> 32 KiB uniform = 64 KiB slot)
+    // and verify retired slots stay reserved until GPU completion and are then reused as holes.
+    let mut fill_shared = Vec::new();
+    loop {
+        let id =
+            gpu.create_buffer(&BufferDesc { label: "fill_u", usage: BufferUsage::Uniform, size: 32 << 10 }).unwrap();
+        let (buf, _) = gpu.raw_buffer_range(id).unwrap();
+        if buf != u0_buf {
+            // Spilled into a second page; destroy the spill buffer after checking page 0 is full.
+            gpu.destroy(ResourceId::Buffer(id)).unwrap();
+            break;
+        }
+        fill_shared.push(id);
+    }
+    // Wait for the spill buffer's slot and drop the now-empty second page.
+    gpu.flush(Wait::UntilDone).unwrap();
+    gpu.flush(Wait::UntilDone).unwrap();
+    assert_eq!(gpu.page_counts().0, 1, "only the full first shared page remains");
+
+    let hole_id = fill_shared.pop().expect("at least one 32 KiB slot in page 0");
+    let hole_range = gpu.raw_buffer_range(hole_id).unwrap();
+    gpu.destroy(ResourceId::Buffer(hole_id)).unwrap();
+
+    // Before the GPU finishes `next_serial`, the retired slot must NOT be handed back out.
+    let spill = gpu.create_buffer(&BufferDesc { label: "spill", usage: BufferUsage::Uniform, size: 32 << 10 }).unwrap();
+    assert_ne!(
+        gpu.raw_buffer_range(spill).unwrap().0,
+        u0_buf,
+        "retired slot stays reserved until its submission completes"
+    );
+    assert_eq!(gpu.page_counts().0, 2);
+    gpu.destroy(ResourceId::Buffer(spill)).unwrap();
+
+    // Flush twice so the retired hole is reclaimed and the temporary second page is dropped.
+    gpu.flush(Wait::UntilDone).unwrap();
+    gpu.flush(Wait::UntilDone).unwrap();
+    assert_eq!(gpu.page_counts().0, 1);
+
+    // Now allocating the same size reuses the reclaimed hole in page 0 with no new page created.
+    let reused =
+        gpu.create_buffer(&BufferDesc { label: "reused", usage: BufferUsage::Uniform, size: 32 << 10 }).unwrap();
+    assert_eq!(gpu.raw_buffer_range(reused), Some(hole_range), "reclaimed shared hole is reused");
+    assert_eq!(gpu.page_counts().0, 1);
+
+    // Same lifecycle check on a geometry page: destroying all buffers and running two completed
+    // flushes drops empty pages from both pools.
+    for id in [u0, s0, v0, i0, big_u, big_v, reused].into_iter().chain(fill_shared) {
+        gpu.destroy(ResourceId::Buffer(id)).unwrap();
+    }
+    gpu.flush(Wait::UntilDone).unwrap();
+    assert_eq!(gpu.page_counts(), (1, 1), "empty pages stay warm across one idle pass");
+    gpu.flush(Wait::UntilDone).unwrap();
+    assert_eq!(gpu.page_counts(), (0, 0), "idle empty pages are freed on the second pass");
+}
+
+#[test]
+fn suballocated_geometry_and_uniform_offsets_render_accurately() {
+    use mln_builtins::layers::background::programs::BACKGROUND;
+    use mln_builtins::layers::background::ubo::BackgroundPropsUBO;
+    use mln_gfx::color_mode::ColorMode;
+    use mln_gfx::cull_face_mode::CullFaceMode;
+    use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
+    use mln_gfx::gpu::{
+        BindGroupEntry, BindingsDesc, BufferDesc, BufferSlice, BufferUsage, DepthState, Draw, DynamicState, FixedState,
+        GeometryDesc, PipelineDesc, Scissor, StencilState, TargetFormats, VertexAttribute, VertexBufferBinding,
+        VertexBufferLayout, VertexStep,
+    };
+    use mln_gfx::projection_variant::ProjectionVariant;
+    use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID};
+    use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
+    use mln_gfx::stencil_mode::StencilMode;
+    use mln_gfx::types::CompareFunction;
+
+    let Some(device) = super::device() else { return };
+    let mut gpu = VulkanGpu::with_frames(&device, 2).expect("VulkanGpu");
+    let size = Size::new(8, 4);
+    let target = gpu
+        .create_texture(&TextureDesc {
+            label: "target",
+            size,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { render_target: true, copy_src: true, ..Default::default() },
+            mipmapped: false,
+        })
+        .unwrap();
+
+    let program = &BACKGROUND;
+    let shader = gpu.create_shader(&program.variant_key([], ProjectionVariant::Mercator)).unwrap();
+    let layout = VertexBufferLayout {
+        stride: 4,
+        step: VertexStep::Vertex,
+        attributes: vec![VertexAttribute {
+            location: program.location("pos") as u32,
+            format: AttributeDataType::Short2,
+            offset: 0,
+        }],
+    };
+    let color_mode = ColorMode::unblended();
+    let pipeline = gpu
+        .create_pipeline(&PipelineDesc {
+            shader,
+            vertex_buffers: std::slice::from_ref(&layout),
+            state: FixedState {
+                primitive: DrawModeType::Triangles,
+                cull: CullFaceMode::disabled(),
+                blend: color_mode.blend_function,
+                color_mask: color_mode.mask,
+                depth: DepthState { compare: CompareFunction::Always, write: false },
+                stencil: StencilState::from(&StencilMode::disabled()),
+            },
+            targets: TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None },
+        })
+        .unwrap();
+
+    let extent: i16 = 8192;
+    let make_half_matrix = |right: bool| -> [f32; 16] {
+        let e = f32::from(extent);
+        let x = if right { 0.0 } else { -1.0 };
+        [1.0 / e, 0.0, 0.0, 0.0, 0.0, -2.0 / e, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 1.0, 0.0, 1.0]
+    };
+
+    let write_buf = |gpu: &mut VulkanGpu, usage: BufferUsage, data: &[u8]| {
+        let id = gpu.create_buffer(&BufferDesc { label: "sub", usage, size: data.len() as u64 }).unwrap();
+        gpu.write_buffer(id, 0, data).unwrap();
+        id
+    };
+
+    // First mesh: inline-sized vertex buffer + index buffer.
+    let verts_left: [[i16; 2]; 4] = [[0, 0], [extent, 0], [0, extent], [extent, extent]];
+    let idx_left: [u16; 6] = [0, 1, 2, 1, 2, 3];
+    let vb_left = write_buf(&mut gpu, BufferUsage::Vertex, bytemuck::cast_slice(&verts_left));
+    let ib_left = write_buf(&mut gpu, BufferUsage::Index, bytemuck::cast_slice(&idx_left));
+
+    // Second mesh: >64 KiB suballocated vertex buffer (staged copy path) + second index buffer
+    // sharing the same geometry page at a non-zero offset (tests `first_index` + skipped index bind).
+    let mut big_verts = vec![[0i16; 2]; 20_000];
+    big_verts[0] = [0, 0];
+    big_verts[1] = [extent, 0];
+    big_verts[2] = [0, extent];
+    big_verts[3] = [extent, extent];
+    let idx_right: [u16; 6] = [0, 1, 2, 1, 2, 3];
+    let vb_right = write_buf(&mut gpu, BufferUsage::Vertex, bytemuck::cast_slice(&big_verts));
+    let ib_right = write_buf(&mut gpu, BufferUsage::Index, bytemuck::cast_slice(&idx_right));
+    assert_eq!(gpu.raw_buffer(ib_left), gpu.raw_buffer(ib_right), "both index buffers must share one geometry page");
+    assert_ne!(gpu.raw_buffer_range(ib_left), gpu.raw_buffer_range(ib_right));
+
+    let make_geom = |gpu: &mut VulkanGpu, vb, ib| {
+        gpu.create_geometry(&GeometryDesc {
+            shader,
+            vertex_buffers: &[VertexBufferBinding { layout: &layout, slice: BufferSlice { buffer: vb, offset: 0 } }],
+            index_buffer: ib,
+        })
+        .unwrap()
+    };
+    let geom_left = make_geom(&mut gpu, vb_left, ib_left);
+    let geom_right = make_geom(&mut gpu, vb_right, ib_right);
+
+    let paint = write_buf(&mut gpu, BufferUsage::Uniform, bytemuck::bytes_of(&GlobalPaintParamsUBO::default()));
+    let make_props = |c: [f32; 4]| BackgroundPropsUBO { color: c, opacity: 1.0, pad1: 0.0, pad2: 0.0, pad3: 0.0 };
+    let props_left = write_buf(&mut gpu, BufferUsage::Uniform, bytemuck::bytes_of(&make_props([1.0, 0.0, 0.0, 1.0])));
+    let props_right = write_buf(&mut gpu, BufferUsage::Uniform, bytemuck::bytes_of(&make_props([0.0, 0.0, 1.0, 1.0])));
+    let proj_left = write_buf(
+        &mut gpu,
+        BufferUsage::Storage,
+        bytemuck::bytes_of(&ProjectionUBO {
+            matrix: make_half_matrix(false),
+            fallback_matrix: make_half_matrix(false),
+            ..ProjectionUBO::default()
+        }),
+    );
+    let proj_right = write_buf(
+        &mut gpu,
+        BufferUsage::Storage,
+        bytemuck::bytes_of(&ProjectionUBO {
+            matrix: make_half_matrix(true),
+            fallback_matrix: make_half_matrix(true),
+            ..ProjectionUBO::default()
+        }),
+    );
+    assert_eq!(gpu.raw_buffer(props_left), gpu.raw_buffer(props_right));
+    assert_eq!(gpu.raw_buffer(props_left), gpu.raw_buffer(proj_right));
+
+    let entry =
+        |id: BufferBinding, buffer, len: usize| BindGroupEntry::Buffer { id, buffer, offset: 0, size: len as u64 };
+    let make_bindings = |gpu: &mut VulkanGpu, props, proj| {
+        let entries = [
+            entry(const { BACKGROUND.buffer_id("props") }, props, size_of::<BackgroundPropsUBO>()),
+            entry(PAINT_PARAMS_ID.into(), paint, size_of::<GlobalPaintParamsUBO>()),
+            entry(PROJECTION_ID.into(), proj, size_of::<ProjectionUBO>()),
+        ];
+        gpu.create_bindings(&BindingsDesc { label: "b", shader, entries: &entries }).unwrap()
+    };
+    let bind_left = make_bindings(&mut gpu, props_left, proj_left);
+    let bind_right = make_bindings(&mut gpu, props_right, proj_right);
+
+    let draw_frame = |gpu: &mut VulkanGpu| {
+        gpu.begin_pass(&PassDesc {
+            label: "suballoc",
+            color: Some(ColorAttachment { texture: target, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
+            depth_stencil: None,
+        })
+        .unwrap();
+        for (bindings, geometry) in [(bind_left, geom_left), (bind_right, geom_right)] {
+            gpu.draw(&Draw {
+                pipeline,
+                bindings,
+                geometry,
+                index_count: 6,
+                first_index: 0,
+                base_vertex: 0,
+                instance_count: 1,
+                first_instance: 0,
+                global_index: 0,
+                dynamic: DynamicState {
+                    depth_range: (0.0, 1.0),
+                    scissor: Scissor { x: 0, y: 0, width: size.width, height: size.height },
+                    stencil_reference: 0,
+                    blend_constant: Rgba::new(0.0, 0.0, 0.0, 1.0),
+                    line_width: 1.0,
+                },
+            })
+            .unwrap();
+        }
+        gpu.end_pass().unwrap();
+        read_texels(gpu, target, TextureRegion::whole(size)).unwrap()
+    };
+
+    let pixels = draw_frame(&mut gpu);
+    let at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * size.width + x) * 4) as usize;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+    assert_eq!(at(&pixels, 1, 1), [255, 0, 0, 255], "left half red");
+    assert_eq!(at(&pixels, 6, 1), [0, 0, 255, 255], "right half blue");
+
+    // Update a suballocated uniform across a second window/flush to verify window-ring offset math.
+    gpu.write_buffer(props_right, 0, bytemuck::bytes_of(&make_props([0.0, 1.0, 0.0, 1.0]))).unwrap();
+    let pixels2 = draw_frame(&mut gpu);
+    assert_eq!(at(&pixels2, 1, 1), [255, 0, 0, 255], "left half still red");
+    assert_eq!(at(&pixels2, 6, 1), [0, 255, 0, 255], "right half updated to green");
+}
