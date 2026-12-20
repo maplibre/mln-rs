@@ -97,8 +97,18 @@ impl CpuDescriptors {
     }
 }
 
+/// The SRV handle pointers copied into a texture table, used to deduplicate
+/// identical live tables in [`TableHeap`].
+type TableKey = [Option<usize>; TABLE_SIZE as usize];
+
+struct TableEntry {
+    key: TableKey,
+    refs: u32,
+}
+
 /// The shader-visible heap of texture tables, each [`TABLE_SIZE`]
-/// descriptors, which a draw's bindings point at.
+/// descriptors, which a draw's bindings point at. Identical live texture
+/// view sets share one reference-counted table.
 pub(crate) struct TableHeap {
     pub(crate) heap: ID3D12DescriptorHeap,
     increment: u32,
@@ -106,6 +116,8 @@ pub(crate) struct TableHeap {
     gpu_start: D3D12_GPU_DESCRIPTOR_HANDLE,
     free: Vec<u32>,
     next: u32,
+    by_views: HashMap<TableKey, u32>,
+    entries: Vec<Option<TableEntry>>,
     /// A view of no texture, which a table holds where its shader reads no
     /// texture.
     null: ID3D12DescriptorHeap,
@@ -137,18 +149,28 @@ impl TableHeap {
                 heap,
                 free: Vec::new(),
                 next: 0,
+                by_views: HashMap::default(),
+                entries: Vec::new(),
                 null,
             })
         }
     }
 
     /// A table whose descriptors view `views`, by the texture index, and no
-    /// texture elsewhere.
+    /// texture elsewhere. Reuses an existing live table when `views` match.
     pub(crate) fn allocate(
         &mut self,
         device: &ID3D12Device,
         views: &[Option<D3D12_CPU_DESCRIPTOR_HANDLE>; TABLE_SIZE as usize],
     ) -> Result<u32, GpuError> {
+        let key: TableKey = views.map(|view| view.map(|handle| handle.ptr));
+        if let Some(&table) = self.by_views.get(&key)
+            && let Some(Some(entry)) = self.entries.get_mut(table as usize)
+            && let Some(refs) = entry.refs.checked_add(1)
+        {
+            entry.refs = refs;
+            return Ok(table);
+        }
         let table = match self.free.pop() {
             Some(table) => table,
             None if self.next < TABLES => {
@@ -166,6 +188,13 @@ impl TableHeap {
                 device.CopyDescriptorsSimple(1, dest, view.unwrap_or(null), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             }
         }
+        let slot = table as usize;
+        if slot == self.entries.len() {
+            self.entries.push(Some(TableEntry { key, refs: 1 }));
+        } else if let Some(entry) = self.entries.get_mut(slot) {
+            *entry = Some(TableEntry { key, refs: 1 });
+        }
+        self.by_views.insert(key, table);
         Ok(table)
     }
 
@@ -174,9 +203,24 @@ impl TableHeap {
         D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.gpu_start.ptr + u64::from(self.increment * table * TABLE_SIZE) }
     }
 
-    /// Takes back `table`, whose bindings' work has finished.
+    /// Releases one reference to `table`, whose bindings' work has finished,
+    /// returning it to the free list once no references remain.
     pub(crate) fn free(&mut self, table: u32) {
-        self.free.push(table);
+        let Some(slot) = self.entries.get_mut(table as usize) else {
+            return;
+        };
+        let Some(entry) = slot.as_mut() else {
+            return;
+        };
+        entry.refs = entry.refs.saturating_sub(1);
+        if entry.refs == 0 {
+            let key = entry.key;
+            *slot = None;
+            if self.by_views.get(&key) == Some(&table) {
+                self.by_views.remove(&key);
+            }
+            self.free.push(table);
+        }
     }
 }
 

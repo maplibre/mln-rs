@@ -187,6 +187,12 @@ struct OpenPass {
     window: usize,
     color: Option<Attachment>,
     depth_stencil: Option<Attachment>,
+    /// The GPU virtual address currently bound at each buffer root parameter.
+    root_buffers: [Option<u64>; TEXTURE_TABLE as usize],
+    /// The texture table currently bound at [`TEXTURE_TABLE`].
+    texture_table: Option<u32>,
+    /// The GPU virtual address currently bound at [`SAMPLER_INDICES`].
+    sampler_indices: Option<u64>,
     /// The base vertex and the first instance in the special constants.
     draw_offsets: Option<DrawOffsets>,
     /// The views of the vertex buffers bound, by slot, and of the index
@@ -199,6 +205,9 @@ impl OpenPass {
     /// Forgets what the draws set, as after a custom layer drew.
     fn forget_state(&mut self) {
         self.state.forget();
+        self.root_buffers.fill(None);
+        self.texture_table = None;
+        self.sampler_indices = None;
         self.draw_offsets = None;
         self.vertex_buffers.clear();
         self.index_buffer = None;
@@ -1619,6 +1628,9 @@ impl Gpu for D3d12Gpu {
             window,
             color: color.map(|(attachment, _)| attachment),
             depth_stencil: depth_stencil.map(|(attachment, _)| attachment),
+            root_buffers: [None; TEXTURE_TABLE as usize],
+            texture_table: None,
+            sampler_indices: None,
             draw_offsets: None,
             vertex_buffers: Vec::new(),
             index_buffer: None,
@@ -1645,14 +1657,26 @@ impl Gpu for D3d12Gpu {
             if open.state.set_bindings(draw.bindings) {
                 for buffer in &bindings.buffers {
                     let address = buffer.address + buffer.stride * open.window as u64;
-                    match buffer.view {
-                        View::Constant => list.SetGraphicsRootConstantBufferView(buffer.parameter, address),
-                        View::Shader => list.SetGraphicsRootShaderResourceView(buffer.parameter, address),
+                    let cached = open.root_buffers.get_mut(buffer.parameter as usize);
+                    if cached.as_deref().copied().flatten() != Some(address) {
+                        match buffer.view {
+                            View::Constant => list.SetGraphicsRootConstantBufferView(buffer.parameter, address),
+                            View::Shader => list.SetGraphicsRootShaderResourceView(buffer.parameter, address),
+                        }
+                        if let Some(bound) = cached {
+                            *bound = Some(address);
+                        }
                     }
                 }
                 if let Some((table, indices)) = bindings.textures {
-                    list.SetGraphicsRootDescriptorTable(TEXTURE_TABLE, self.tables.gpu(table));
-                    list.SetGraphicsRootShaderResourceView(SAMPLER_INDICES, indices);
+                    if open.texture_table != Some(table) {
+                        list.SetGraphicsRootDescriptorTable(TEXTURE_TABLE, self.tables.gpu(table));
+                        open.texture_table = Some(table);
+                    }
+                    if open.sampler_indices != Some(indices) {
+                        list.SetGraphicsRootShaderResourceView(SAMPLER_INDICES, indices);
+                        open.sampler_indices = Some(indices);
+                    }
                 }
             }
             if open.state.set_global_index(draw.global_index) {
