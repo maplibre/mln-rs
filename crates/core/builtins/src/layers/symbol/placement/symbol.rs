@@ -95,10 +95,9 @@ impl Placer<'_> {
 
         let text = symbol.text.as_ref().and_then(|text| self.place_text(id, symbol, text, ctx));
         let icon = symbol.icon.as_ref().map(|icon| self.place_icon(icon, text, ctx));
-        let text_vertical = text.is_some_and(|text| text.vertical);
         let text_result = text.map(|text| text.result).unwrap_or_default();
-        let (icon_result, icon_vertical) = icon.unwrap_or_default();
-        let offscreen = text.is_none_or(|text| text.result.offscreen) && icon.is_none_or(|(icon, _)| icon.offscreen);
+        let icon_result = icon.unwrap_or_default();
+        let offscreen = text.is_none_or(|text| text.result.offscreen) && icon.is_none_or(|icon| icon.offscreen);
 
         // Each part waits for the other, unless it is optional or missing.
         let layout = ctx.layout();
@@ -122,10 +121,10 @@ impl Placer<'_> {
             }
         }
 
-        if place_text && let Some(text) = &symbol.text {
+        if place_text {
             collision::insert_feature(
                 self.index,
-                text.collision(text_vertical),
+                symbol,
                 &self.run.text_boxes,
                 ctx.text_overlap_mode,
                 *layout.text_ignore_placement.uniform(),
@@ -133,10 +132,10 @@ impl Placer<'_> {
                 text_result.stands_at,
             );
         }
-        if place_icon && let Some(icon) = &symbol.icon {
+        if place_icon {
             collision::insert_feature(
                 self.index,
-                icon.collision(icon_vertical),
+                symbol,
                 &self.run.icon_boxes,
                 ctx.icon_overlap_mode,
                 *layout.icon_ignore_placement.uniform(),
@@ -371,18 +370,17 @@ impl Placer<'_> {
 
     /// Places `icon` beside `text`, which it follows to its variable anchor
     /// where it is fitted to it, and to its vertical box where it has one.
-    /// Returns where, and whether it took the vertical box.
     fn place_icon(
         &mut self,
         icon: &IconPart,
         text: Option<PlacedText>,
         ctx: &PlacementContext<'_>,
-    ) -> (PlacedFeatureResult, bool) {
+    ) -> PlacedFeatureResult {
         let bucket = ctx.bucket;
         let shift = text.filter(|text| ctx.has_icon_text_fit && text.result.placed).and_then(|text| text.shift);
         let buffer = if icon.sdf { &bucket.sdf_icon } else { &bucket.icon };
         let Some(run) = buffer.placed_symbols.get(icon.run as usize) else {
-            return (PlacedFeatureResult::default(), false);
+            return PlacedFeatureResult::default();
         };
         let label = LabelRun {
             symbol: run,
@@ -392,7 +390,7 @@ impl Placer<'_> {
         };
         let vertical = text.is_some_and(|text| text.vertical) && icon.vertical_collision.is_some();
         let feature = icon.collision(vertical);
-        let result = collision::place_feature(
+        collision::place_feature(
             &*self.index,
             &if shift.is_some() { ctx.fitted_icon_collision() } else { ctx.icon_collision(icon) },
             feature,
@@ -401,7 +399,6 @@ impl Placer<'_> {
             shift,
             &mut self.run.icon_boxes,
             &mut self.run.line_placer,
-        );
-        (result, vertical)
+        )
     }
 }

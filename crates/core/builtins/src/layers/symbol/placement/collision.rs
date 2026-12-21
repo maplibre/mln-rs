@@ -1,6 +1,8 @@
 //! How a symbol's text and icon collide: their boxes, and a line label's
 //! circles, projected into the placement's collision index.
 
+use std::sync::Arc;
+
 use glam::{DMat4, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector};
 use mln_engine::placement::{
@@ -8,6 +10,7 @@ use mln_engine::placement::{
     Shape, intersect_tile_edges, project_anchor, project_point_box, to_viewport,
 };
 pub(crate) use mln_engine::placement::{CollisionBoundaries, IntersectStatus, project_tile_boundaries};
+use mln_engine::query::IndexedSubfeature;
 use mln_engine::text::constants::ONE_EM;
 use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
@@ -18,6 +21,7 @@ use super::collision_feature::{CollisionBox, CollisionFeature, LineCollision};
 use super::context::PlacementContext;
 use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
+use crate::layers::symbol::instance::SymbolInstance;
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabel, LinePlacement, LinePlacer, LinePlacerScratch, LineUnplaced, PlacedGlyph,
     SymbolHeights, TileDistance, drawn_font_size,
@@ -482,23 +486,32 @@ fn place_path_line_label(
     PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false, stands_at }
 }
 
-/// Inserts `feature`'s `projected_boxes`, placed with `overlap`, in
+/// Inserts `symbol`'s `projected_boxes`, placed with `overlap`, in
 /// `index`'s grid of the shapes later shapes collide with, or, where
 /// `ignore_placement`, in that of those they don't; queries find them by
 /// the instance id of `ctx`'s bucket, and skip them where the ground in
 /// front of `stands_at` hides them.
 pub(crate) fn insert_feature(
     index: &mut CollisionIndex,
-    feature: &CollisionFeature,
+    symbol: &SymbolInstance,
     projected_boxes: &[Option<Shape>],
     overlap: Overlap,
     ignore_placement: bool,
     ctx: &PlacementContext<'_>,
     stands_at: Option<(Point<f64>, f64)>,
 ) {
-    debug_assert!(feature.along_line() || projected_boxes.len() <= 1);
     let record = ctx.state.bucket_instance_id;
-    let item = Item { feature: &feature.indexed_feature, record, overlap, ignore_placement, stands_at };
+    let indexed_feature = IndexedSubfeature {
+        index: symbol.data_feature_index,
+        source_layer_name: Arc::clone(&ctx.bucket.source_layer_name),
+        bucket_leader_id: Arc::clone(&ctx.bucket.bucket_leader_id),
+        sort_index: symbol.sort_index,
+        bucket_instance_id: record,
+        collision_group_id: 0,
+        overlap_mode: overlap,
+        stands_at,
+    };
+    let item = Item { feature: &indexed_feature, record, overlap, ignore_placement, stands_at };
     index.insert(projected_boxes, &item, ctx.collision_group);
 }
 
@@ -538,11 +551,8 @@ fn transform(pos_matrix: &DMat4, point: Vec2) -> DVec4 {
 }
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use mln_engine::MapMode;
     use mln_engine::camera::{CameraLimits, TransformState};
-    use mln_engine::query::IndexedSubfeature;
     use mln_engine::tile::OverscaledTileID;
     use mln_style::geo::UnwrappedLatLng;
     use mln_style::size::Size;
@@ -636,20 +646,7 @@ mod tests {
             let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 16.0 };
             let boxes =
                 [CollisionBox { anchor, x1: -20.0, y1: -10.0, x2: 20.0, y2: 10.0, signed_distance_from_anchor: 0.0 }];
-            let feature = CollisionFeature {
-                boxes: PoolRange::default(),
-                indexed_feature: IndexedSubfeature {
-                    index: 0,
-                    source_layer_name: Arc::from(""),
-                    bucket_leader_id: Arc::from(""),
-                    sort_index: 0,
-                    bucket_instance_id: 0,
-                    collision_group_id: 0,
-                    overlap_mode: Overlap::Always,
-                    stands_at: None,
-                },
-                line_collision: LineCollision::None,
-            };
+            let feature = CollisionFeature { boxes: PoolRange::default(), line_collision: LineCollision::None };
             let mut projected_boxes = Vec::new();
             let mut scratch = LinePlacerScratch::default();
             let result = place_feature(&index, &part, &feature, &boxes, &run, None, &mut projected_boxes, &mut scratch);
@@ -748,16 +745,6 @@ mod tests {
         };
         let feature = CollisionFeature {
             boxes: PoolRange::default(),
-            indexed_feature: IndexedSubfeature {
-                index: 0,
-                source_layer_name: Arc::from(""),
-                bucket_leader_id: Arc::from(""),
-                sort_index: 0,
-                bucket_instance_id: 0,
-                collision_group_id: 0,
-                overlap_mode: Overlap::Always,
-                stands_at: None,
-            },
             line_collision: LineCollision::AlongPath { radius: 12.0 * pixels_to_tile_units },
         };
         let anchor = Vec2::new(4096.0, 4096.0);

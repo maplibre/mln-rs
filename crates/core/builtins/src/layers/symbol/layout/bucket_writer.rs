@@ -295,6 +295,7 @@ impl SymbolLayout {
             canonical: *canonical,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
+            source_layer_name: Arc::clone(&self.source_layer_name),
             camera_filter: self.camera_filter.take(),
         };
         let flags = SymbolLayoutFlags {
