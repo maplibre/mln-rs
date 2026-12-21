@@ -250,6 +250,19 @@ async function compare() {
     if (interaction) {
       const [lat, lon, zoom, bearing, pitch] = interaction.camera;
       style = { ...style, center: [lon, lat], zoom, bearing, pitch };
+      if (view.interaction === "rotate") {
+        // The last swing approaches from a lower bearing. Start outside
+        // both sides of the 5° margin so even labels at its far edge
+        // have the same reading direction as on the page.
+        style.bearing = bearing - 12;
+        style.metadata = {
+          test: {
+            ...style.metadata.test,
+            fadeDuration: 0,
+            operations: [["wait"], ["setBearing", bearing], ["wait"]],
+          },
+        };
+      }
     }
     await writeTest(out, view.name, style, pixels);
     written.add(view);
