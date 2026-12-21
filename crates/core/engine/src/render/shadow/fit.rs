@@ -50,9 +50,6 @@ pub struct ShadowParams {
     pub intensity: f32,
     /// Neutral shadow darkening for unlit ground.
     pub ground_darkening: f32,
-    /// Per-channel RGB relative shadow darkening on flat horizontal ground,
-    /// removing direct light while preserving `ambient-color`.
-    pub ground_darkening_rgb: [f32; 3],
     /// Receiver normal-offset bias in meters (proportional to one shadow texel).
     pub normal_bias_m: f32,
     /// Constant receiver depth bias in normalized `[0, 1]` light-depth space.
@@ -399,19 +396,9 @@ impl ShadowFit {
         };
         let frame_receiver = ShadowFrameReceiver { flat_z, globe_rows };
 
-        // Ground darkening stays neutral when `ground-lighting-mix` is 0 and
-        // shifts toward ambient tint as the ground participates in lighting.
         let direct = light_intensity * cos_polar;
         let total = 1.0 - light_intensity + direct;
-        let neutral = if total > 1e-6 { (intensity * direct / total) as f32 } else { 0.0 };
-        let ground_mix = light.ground_lighting_mix.uniform().clamp(0.0, 1.0);
-        let ground_darkening_rgb = if ground_mix > 0.0 {
-            let ground_light = crate::render::light::GroundLight::of(light, view);
-            ground_light.shadow_darkening_rgb(intensity as f32, neutral, ground_mix)
-        } else {
-            [neutral; 3]
-        };
-        let ground_darkening = neutral;
+        let ground_darkening = if total > 1e-6 { (intensity * direct / total) as f32 } else { 0.0 };
 
         let texel_meters = texel_px * meters_per_pixel;
         // Normal offset proportional to 1.5 shadow texels keeps self-shadowing
@@ -425,7 +412,6 @@ impl ShadowFit {
         let params = ShadowParams {
             intensity: intensity as f32,
             ground_darkening,
-            ground_darkening_rgb,
             normal_bias_m: normal_bias_m as f32,
             depth_bias: depth_bias as f32,
             slope_bias: slope_bias as f32,

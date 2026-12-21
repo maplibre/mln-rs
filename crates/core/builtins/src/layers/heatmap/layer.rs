@@ -308,7 +308,14 @@ impl Layer for RenderHeatmapLayer {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;
-        if *evaluated.paint.heatmap_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+        if *evaluated.paint.heatmap_opacity.uniform() > 0.0 {
+            Evaluation {
+                lighting_mix: Some(*evaluated.paint.heatmap_lighting_mix.uniform()),
+                ..Evaluation::TRANSLUCENT
+            }
+        } else {
+            Evaluation::NONE
+        }
     }
 
     /// The kernels' shader, of the variant that reads the constant paint

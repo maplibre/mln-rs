@@ -755,7 +755,7 @@ impl Layer for RenderSymbolLayer {
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity)
         {
-            Evaluation::TRANSLUCENT
+            Evaluation { lighting_mix: Some(*evaluated.symbol_lighting_mix.uniform()), ..Evaluation::TRANSLUCENT }
         } else {
             Evaluation::NONE
         }

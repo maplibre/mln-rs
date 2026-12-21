@@ -680,6 +680,7 @@ impl RenderOrchestrator {
                     let mix = light.resolved_ground_lighting_mix(
                         layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
                     );
+                    frame.background_lighting_mix = Some(mix);
                     frame.background_color = if mix > 0.0 {
                         let f = crate::render::light::GroundLight::of(light, &update_parameters.view).flat_factor(mix);
                         let [r, g, b, a] = solid_background.to_srgb();

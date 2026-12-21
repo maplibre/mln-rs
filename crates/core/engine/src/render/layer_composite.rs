@@ -104,6 +104,9 @@ pub struct Composite {
 }
 
 impl Composite {
+    /// Source-over without an additional opacity change.
+    pub(crate) const NORMAL: Self = Self { opacity: 1.0, blend: LayerBlendType::Normal, frame_depth: false };
+
     /// How a layer with the layer opacity `opacity` and the layer blend
     /// `blend` composites, with a depth and stencil of its own: `None` for
     /// an opaque layer of the `normal` blend, which draws straight onto the
@@ -286,10 +289,11 @@ impl LayerComposite {
 
         let size = size_of::<LayerCompositeUBO>();
         let stride = size.next_multiple_of(context.caps().buffer_offset_alignment as usize);
-        let copy = Composite { opacity: 1.0, blend: LayerBlendType::Normal, frame_depth: false };
         self.bytes.clear();
         self.bytes.resize((self.groups.len() + 1) * stride, 0);
-        for (slot, composite) in self.groups.iter().map(|&(_, composite)| composite).chain([copy]).enumerate() {
+        for (slot, composite) in
+            self.groups.iter().map(|&(_, composite)| composite).chain([Composite::NORMAL]).enumerate()
+        {
             let ubo = LayerCompositeUBO {
                 opacity: composite.opacity,
                 blend: composite.shader_blend() as i32,

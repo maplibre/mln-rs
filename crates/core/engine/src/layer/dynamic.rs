@@ -2156,6 +2156,10 @@ impl RenderLayer for DynamicHosted {
         self.draws.clear();
     }
 
+    fn main_group(&mut self) -> &mut crate::draw::draws::Group {
+        self.draws.main()
+    }
+
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a crate::draw::draws::Group)) {
         if self.base.is_renderable {
             self.draws.visit_groups(visit);

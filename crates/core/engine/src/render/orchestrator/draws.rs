@@ -211,15 +211,9 @@ impl RenderOrchestrator {
             DrawOrder::BottomUp
                 if parameters.pass_state.pass == Pass::Translucent && self.ground_shadow_pass.is_active() =>
             {
-                let mut ground_drawn = false;
-                for layer in &mut self.layers {
-                    if !ground_drawn
-                        && !layer.is_routed()
-                        && layer.is_renderable()
-                        && (layer.volume() || layer.casts_shadow())
-                    {
+                for (index, layer) in self.layers.iter_mut().enumerate() {
+                    if index == self.ground_shadow_pass.before_layer() {
                         self.ground_shadow_pass.render(gpu, parameters);
-                        ground_drawn = true;
                     }
                     layer.render(gpu, parameters, order, false);
                 }
@@ -650,11 +644,10 @@ impl RenderOrchestrator {
         );
         self.ground_shadow_pass.update(
             gpu,
-            paint_parameters.context,
-            paint_parameters.transform_params,
+            paint_parameters,
             update_parameters,
-            paint_parameters.shadow.as_deref(),
-            frame.terrain,
+            frame.background_lighting_mix,
+            &mut self.layers,
             &globe_cover,
         );
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());

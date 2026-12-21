@@ -87,6 +87,9 @@ impl GroundLight {
     /// must include the layer's mix before taking their ratio.
     #[must_use]
     pub(crate) fn shadow_darkening_rgb(&self, shadow_intensity: f32, neutral: f32, mix: f32) -> [f32; 3] {
+        if mix <= 0.0 {
+            return [neutral; 3];
+        }
         let s = shadow_intensity.clamp(0.0, 1.0);
         let unshadowed = self.flat_factor(mix);
         std::array::from_fn(|c| {

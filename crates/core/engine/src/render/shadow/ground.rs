@@ -13,6 +13,7 @@ use mln_gfx::types::ColorBlendFactorType;
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
 use mln_style::constants::EXTENT;
 use mln_style::tile_id::CanonicalTileID;
+use smallvec::SmallVec;
 
 use super::pass::FrameShadow;
 use super::programs::GROUND_SHADOW;
@@ -25,10 +26,12 @@ use crate::draw::projection::{TileTransform, adjust_clip_depth};
 use crate::draw::range::DrawRange;
 use crate::draw::store::{Texture, TextureKey};
 use crate::draw::vertex_attribute::Uniforms;
+use crate::layer::render_layer::RenderLayer;
 use crate::render::globe::depth_pass::{
     evict_meshes, globe_ground_cover, globe_ground_geometry, globe_ground_projection,
 };
 use crate::render::layer_composite::LayerComposite;
+use crate::render::light::GroundLight;
 use crate::render::paint_parameters::{PaintParameters, TransformParameters};
 use crate::render::update_parameters::UpdateParameters;
 use crate::tile::OverscaledTileID;
@@ -43,9 +46,17 @@ const GROUND_DEPTH_SETBACK: f64 = 0.5 / (1 << 20) as f64;
 type MeshKey = (u8, bool, bool);
 
 /// Draws shadows onto flat Mercator and globe ground surfaces in the
-/// translucent pass immediately below the lowest unrouted 3D layer.
+/// translucent pass below the lowest unrouted 3D layer.
 #[derive(Default)]
 pub(crate) struct GroundShadowPass {
+    meshes: GroundMeshes,
+    frame: Group,
+    /// Apply the shared multiplier before this layer.
+    before_layer: usize,
+}
+
+#[derive(Default)]
+struct GroundMeshes {
     /// Texture key currently bound to cached meshes; rebuilt if the shadow map
     /// texture is reallocated.
     texture_key: Option<TextureKey>,
@@ -54,7 +65,6 @@ pub(crate) struct GroundShadowPass {
     /// Cached globe tile meshes keyed by `(zoom, touches_north, touches_south)`.
     globe_meshes: BTreeMap<MeshKey, (Mesh, u64)>,
     frames: u64,
-    frame: Group,
 }
 
 impl GroundShadowPass {
@@ -64,73 +74,139 @@ impl GroundShadowPass {
     /// `terrain` is active (terrain samples the shadow map directly), or when
     /// ground darkening is effectively zero, so the shadow map texture is not
     /// retained while inactive.
-    #[expect(clippy::too_many_arguments, reason = "ground shadow update takes frame state, shadow, and globe cover")]
     pub(crate) fn update(
         &mut self,
         gpu: &mut dyn Gpu,
-        context: &mut Context,
-        transform: &TransformParameters,
+        parameters: &mut PaintParameters<'_>,
         update_parameters: &UpdateParameters,
-        shadow: Option<&FrameShadow>,
-        terrain: bool,
+        background_mix: Option<f32>,
+        layers: &mut [Box<dyn RenderLayer>],
         globe_cover: &[OverscaledTileID],
     ) {
-        let Some(shadow) = shadow.filter(|s| !terrain && s.params().ground_darkening > 1e-5) else {
+        let shadow = parameters.shadow.as_deref().filter(|s| !parameters.terrain && s.params().ground_darkening > 1e-5);
+        let receivers = shadow.and_then(|shadow| {
+            let volume = layers.iter().position(|layer| {
+                !layer.is_routed() && layer.is_renderable() && (layer.volume() || layer.casts_shadow())
+            })?;
+            Some((shadow, volume))
+        });
+        let Some((shadow, volume)) = receivers else {
+            if self.meshes.texture_key.is_some() {
+                for layer in layers {
+                    layer.main_group().ground_shadow = None;
+                }
+            }
             self.clear();
             return;
         };
+
+        let context = &mut *parameters.context;
+        let transform = parameters.transform_params;
         let params = shadow.params();
         let frame_rx = shadow.frame_receiver();
-
-        let map = shadow.map();
-        let key = map.key();
-        if self.texture_key != Some(key) {
-            self.flat_mesh = None;
-            self.globe_meshes.clear();
-            self.texture_key = Some(key);
-        }
-
-        self.frame.block(&GroundShadowPropsUBO {
-            shadow_params: [
-                params.ground_darkening_rgb[0],
-                params.ground_darkening_rgb[1],
-                params.ground_darkening_rgb[2],
-                params.depth_bias,
-            ],
+        let light = parameters.light;
+        let ground = GroundLight::of(light, &transform.view);
+        let darkening = |mix| ground.shadow_darkening_rgb(params.intensity, params.ground_darkening, mix);
+        let props = |[r, g, b]: [f32; 3]| GroundShadowPropsUBO {
+            shadow_params: [r, g, b, params.depth_bias],
             shadow_flat_z: frame_rx.flat_z,
             shadow_globe_row0: frame_rx.globe_rows[0],
             shadow_globe_row1: frame_rx.globe_rows[1],
             shadow_globe_row2: frame_rx.globe_rows[2],
-        });
+        };
 
-        let view = &transform.view;
-        let clip_depth = context.caps().clip_depth;
-        if view.is_globe() {
-            self.push_globe_draws(context, transform, update_parameters, shadow, map, globe_cover);
-        } else {
-            self.push_flat_draw(context, transform, shadow, map, clip_depth);
+        // One multiply covers the bottom layers while their shadow colors
+        // agree. Once they differ, shadow each new source before blending:
+        // multiplying the accumulated color would also darken the backdrop.
+        let mut shared = background_mix.map(darkening);
+        let mut groups = SmallVec::<[&mut Group; 4]>::new();
+        self.before_layer = volume;
+        for (index, layer) in layers.iter_mut().enumerate() {
+            let receiver = index < volume && layer.is_renderable() && !layer.is_routed();
+            let mix =
+                light.resolved_ground_lighting_mix(layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER));
+            let group = layer.main_group();
+            if receiver && group.draws() {
+                let rgb = darkening(mix);
+                let base = shared.get_or_insert(rgb);
+                if !groups.is_empty() || base.iter().zip(rgb).any(|(a, b)| (a - b).abs() > 1e-6) {
+                    self.before_layer = self.before_layer.min(index);
+                    let shadow = group.ground_shadow.get_or_insert_with(Box::default);
+                    shadow.block(&props(rgb));
+                    groups.push(shadow);
+                    continue;
+                }
+            }
+            group.ground_shadow = None;
         }
-        self.frame.finish(gpu, context, None, []);
+        self.frame.block(&props(shared.unwrap_or([params.ground_darkening; 3])));
+
+        groups.push(&mut self.frame);
+        let key = shadow.map().key();
+        if self.meshes.texture_key != Some(key) {
+            self.meshes = GroundMeshes { texture_key: Some(key), ..GroundMeshes::default() };
+        }
+
+        if transform.view.is_globe() {
+            self.meshes.push_globe_draws(context, transform, update_parameters, shadow, globe_cover, &mut groups);
+        } else {
+            self.meshes.push_flat_draw(context, transform, shadow, &mut groups);
+        }
+        for group in groups {
+            group.finish(gpu, context, None, []);
+        }
+    }
+
+    pub(crate) fn before_layer(&self) -> usize {
+        self.before_layer
     }
 
     /// Releases cached meshes (and their references to the shadow map texture)
     /// and clears the frame's draws.
     pub(crate) fn clear(&mut self) {
         self.frame.clear();
-        self.flat_mesh = None;
-        self.globe_meshes.clear();
-        self.texture_key = None;
+        self.meshes = GroundMeshes::default();
     }
 
+    /// Whether the pass has draws for the current frame.
+    #[must_use]
+    pub(crate) fn is_active(&self) -> bool {
+        self.frame.draws()
+    }
+
+    /// Prepares pipelines for the ground-shadow draws.
+    pub(crate) fn prepare_pipelines(
+        &self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        layer_composite: &mut LayerComposite,
+        targets: TargetFormats,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        self.frame.prepare_pipelines(gpu, context, layer_composite, targets, false, spawn);
+    }
+
+    /// Uploads meshes and per-draw projections for the current frame.
+    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+        self.frame.upload(gpu, context, None);
+    }
+
+    /// Renders the ground shadow pass into the currently open translucent pass.
+    pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
+        self.frame.render(gpu, parameters);
+    }
+}
+
+impl GroundMeshes {
     fn push_flat_draw(
         &mut self,
         context: &mut Context,
         transform: &TransformParameters,
         shadow: &FrameShadow,
-        map: &Texture,
-        clip_depth: ClipDepthRange,
+        groups: &mut [&mut Group],
     ) {
-        let mesh = self.flat_mesh.get_or_insert_with(|| flat_ground_mesh(context, map));
+        let clip_depth = context.caps().clip_depth;
+        let mesh = self.flat_mesh.get_or_insert_with(|| flat_ground_mesh(context, shadow.map()));
         let (min_xy, max_xy) = shadow.fit().flat_ground_bounds;
         let side_x = max_xy.x - min_xy.x;
         let side_y = max_xy.y - min_xy.y;
@@ -156,13 +232,10 @@ impl GroundShadowPass {
             depth: Depth::Volume { mask: DepthMaskType::ReadOnly },
             clip: false,
         };
-        self.frame.push_at(
-            mesh,
-            OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0)),
-            &projection,
-            draw,
-            drawable,
-        );
+        let tile = OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0));
+        for group in groups.iter_mut() {
+            group.push_at(mesh, tile, &projection, draw, drawable);
+        }
     }
 
     fn push_globe_draws(
@@ -171,9 +244,10 @@ impl GroundShadowPass {
         transform: &TransformParameters,
         update_parameters: &UpdateParameters,
         shadow: &FrameShadow,
-        map: &Texture,
         globe_cover: &[OverscaledTileID],
+        groups: &mut [&mut Group],
     ) {
+        let map = shadow.map();
         let view = &transform.view;
         let shader = context.shader_key(&GROUND_SHADOW, Uniforms::default(), ProjectionVariant::Globe);
         self.frames += 1;
@@ -207,38 +281,12 @@ impl GroundShadowPass {
                 // Clip with volume stencil so adjacent globe tiles never darken seams twice.
                 clip: true,
             };
-            self.frame.push_at(mesh, *tile_id, &projection_ubo, draw, drawable);
+            for group in groups.iter_mut() {
+                group.push_at(mesh, *tile_id, &projection_ubo, draw, drawable);
+            }
         }
 
         evict_meshes(&mut self.globe_meshes, frame_no);
-    }
-
-    /// Whether the pass has draws for the current frame.
-    #[must_use]
-    pub(crate) fn is_active(&self) -> bool {
-        self.frame.draws()
-    }
-
-    /// Prepares pipelines for the ground-shadow draws.
-    pub(crate) fn prepare_pipelines(
-        &self,
-        gpu: &mut dyn Gpu,
-        context: &mut Context,
-        layer_composite: &mut LayerComposite,
-        targets: TargetFormats,
-        spawn: &mut dyn FnMut(CompileJob),
-    ) {
-        self.frame.prepare_pipelines(gpu, context, layer_composite, targets, false, spawn);
-    }
-
-    /// Uploads meshes and per-draw projections for the current frame.
-    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
-        self.frame.upload(gpu, context, None);
-    }
-
-    /// Renders the ground shadow pass into the currently open translucent pass.
-    pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        self.frame.render(gpu, parameters);
     }
 }
 

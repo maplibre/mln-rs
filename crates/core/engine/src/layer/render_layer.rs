@@ -1542,6 +1542,9 @@ pub trait RenderLayer {
     /// draws only in drapes; its tile values stay, for the drapes.
     fn remove_frame_draws(&mut self);
 
+    /// The main draw group, where an isolated ground receiver takes its shadow.
+    fn main_group(&mut self) -> &mut Group;
+
     /// Visits the groups of the layer's draws of the frame that take a place
     /// in the layers' order and depth, in drawing order: none unless the
     /// frame draws the layer. They are the groups `upload` and `render`
@@ -1870,6 +1873,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.draws_dirty = true;
         self.prepared_epochs = None;
         self.clip_occluders.clear();
+    }
+
+    fn main_group(&mut self) -> &mut Group {
+        self.draws.main()
     }
 
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {
