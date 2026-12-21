@@ -565,9 +565,10 @@ impl GeometryContents {
             tracing::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
             return Ok(());
         };
+        let layers = crate::tile::TileLayers::for_query(data);
         for source_layer in source_layers {
             // Gather the features of every source layer.
-            if let Some(layer) = data.layer(source_layer)? {
+            if let Some(layer) = layers.layer(source_layer)? {
                 let start = result.len();
                 query_layer_source_features(&layer, result, options, global_state, id, world)?;
                 for feature in &mut result[start..] {

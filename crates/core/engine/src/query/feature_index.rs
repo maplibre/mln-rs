@@ -619,7 +619,7 @@ impl FeatureIndex {
         // Later features first, each once.
         features.sort_unstable_by_key(|feature| Reverse(feature.sort_index));
         features.dedup_by_key(|feature| feature.sort_index);
-        let tile_layers = TileLayers::new(tile_data);
+        let tile_layers = TileLayers::for_query(tile_data);
         let multipart = self.multipart_for_query(region.screen);
         for feature in features {
             let origin = &self.origins[feature.origin as usize];
@@ -642,7 +642,7 @@ impl FeatureIndex {
         let Some(tile_data) = &self.tile_data else {
             return Ok(result);
         };
-        let tile_layers = TileLayers::new(tile_data);
+        let tile_layers = TileLayers::for_query(tile_data);
         let mut sorted_features: Vec<&IndexedSubfeature> = symbol_features.iter().collect();
 
         // Later features first, as elsewhere. Symbols can move in their

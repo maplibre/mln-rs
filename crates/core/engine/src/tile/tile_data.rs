@@ -118,6 +118,13 @@ enum TileLayersInner<'a> {
         /// nothing to decode.
         mvt: Option<MvtLayers<'a>>,
     },
+    /// Query-time view that caches decoded MVT layers lazily on [`MvtTile`] so
+    /// repeated queries on the same tile (and overzoomed children sharing an
+    /// ancestor) skip re-scanning layer protobufs without retaining anything on
+    /// unqueried tiles.
+    Cached {
+        data: &'a TileData,
+    },
     Overridden {
         data: &'a TileData,
         inner: &'a dyn LayerSource,
@@ -144,6 +151,12 @@ impl<'a> TileLayers<'a> {
         TileLayers { inner: TileLayersInner::Raw { data, mvt } }
     }
 
+    /// A view for feature queries that lazily caches decoded MVT layer tables
+    /// on the underlying [`MvtTile`].
+    pub(crate) fn for_query(data: &'a TileData) -> Self {
+        TileLayers { inner: TileLayersInner::Cached { data } }
+    }
+
     /// Returns a view over `self` that applies sparse [`TransformedFeatures`]
     /// edits without copying untouched features or re-decoding MVT layers.
     pub(crate) fn with_edits(&self, edits: Arc<TransformedFeatures>) -> TileLayers<'_> {
@@ -153,7 +166,9 @@ impl<'a> TileLayers<'a> {
     /// The data whose layers these are.
     pub(crate) fn data(&self) -> &'a TileData {
         match &self.inner {
-            TileLayersInner::Raw { data, .. } | TileLayersInner::Overridden { data, .. } => data,
+            TileLayersInner::Raw { data, .. }
+            | TileLayersInner::Cached { data }
+            | TileLayersInner::Overridden { data, .. } => data,
         }
     }
 
@@ -172,7 +187,19 @@ impl<'a> TileLayers<'a> {
                 let cut_layer = cut.layer_with(name, &ancestor)?;
                 Ok(Some(TileLayer::Cut(cut_layer, Box::new(ancestor))))
             }
-            TileLayersInner::Raw { data, .. } => data.layer(name),
+            TileLayersInner::Cached { data: TileData::Mvt(tile) } => {
+                Ok(tile.cached_layer(name)?.map(|layer| TileLayer::Mvt(layer, id_property(tile.promote_id(), name))))
+            }
+            TileLayersInner::Cached { data: TileData::Cut(cut) } => {
+                let TileData::Mvt(tile) = cut.ancestor().data() else {
+                    return self.data().layer(name);
+                };
+                let Some(mvt_layer) = tile.cached_layer(name)? else { return Ok(None) };
+                let ancestor = TileLayer::Mvt(mvt_layer, id_property(tile.promote_id(), name));
+                let cut_layer = cut.layer_with(name, &ancestor)?;
+                Ok(Some(TileLayer::Cut(cut_layer, Box::new(ancestor))))
+            }
+            TileLayersInner::Raw { data, .. } | TileLayersInner::Cached { data } => data.layer(name),
             TileLayersInner::Overridden { inner, edits, .. } => {
                 Ok(inner.layer(name)?.map(|layer| layer.with_edits(Arc::clone(edits))))
             }

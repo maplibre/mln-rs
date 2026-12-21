@@ -53,11 +53,43 @@ struct LayerEntry {
     data: Range<usize>,
 }
 
+/// A decoded MVT layer that borrows from its tile's `Arc<Vec<u8>>`.
+///
+/// Field declaration order is load-bearing: `layer` drops before `_bytes` so
+/// every borrowed slice inside `MvtLazyLayer<'static>` stays valid until
+/// `layer` is dropped.
+struct CachedLayer {
+    layer: DecodedLayer<'static>,
+    _bytes: Arc<Vec<u8>>,
+}
+
+impl CachedLayer {
+    #[expect(unsafe_code, reason = "MvtLazyLayer borrows from the Arc<Vec<u8>> kept alive by _bytes")]
+    fn decode(bytes: &Arc<Vec<u8>>, range: Range<usize>) -> Result<Option<Self>, TileError> {
+        let Some(slice) = bytes.get(range) else { return Ok(None) };
+        let owner = Arc::clone(bytes);
+        // SAFETY: `owner` keeps the backing `Arc<Vec<u8>>` alive and shared
+        // (so `Arc::get_mut` returns `None` and the buffer cannot reallocate
+        // or mutate) until `_bytes` drops. `layer` is declared before `_bytes`
+        // so it drops first, and `get` shortens the lifetime back to `&self`.
+        let static_slice: &'static [u8] = unsafe { std::slice::from_raw_parts(slice.as_ptr(), slice.len()) };
+        let layer = DecodedLayer::decode(static_slice)?;
+        Ok(Some(CachedLayer { layer, _bytes: owner }))
+    }
+
+    fn get(&self) -> &DecodedLayer<'_> {
+        &self.layer
+    }
+}
+
 struct MvtData {
     bytes: Arc<Vec<u8>>,
     promote_id: Option<Arc<PromoteId>>,
     /// The tile's layers in tile order, found on the first lookup.
     layers: OnceLock<Vec<LayerEntry>>,
+    /// Decoded layers cached lazily on demand for repeated feature queries
+    /// (never populated during tile layout).
+    query_layers: OnceLock<Box<[OnceLock<CachedLayer>]>>,
 }
 
 /// Mapbox Vector Tile data. Cloning shares the bytes and the layers found in
@@ -75,7 +107,7 @@ impl MvtTile {
     /// `promote_id` names.
     #[must_use]
     pub fn with_promote_id(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Self {
-        MvtTile(Arc::new(MvtData { bytes, promote_id, layers: OnceLock::new() }))
+        MvtTile(Arc::new(MvtData { bytes, promote_id, layers: OnceLock::new(), query_layers: OnceLock::new() }))
     }
 
     /// The source's `promoteId` that the features take their ids from.
@@ -109,18 +141,41 @@ impl MvtTile {
     }
 
     /// The first layer named `name`: its place among
-    /// [`layers`](Self::layers) and its message.
-    fn find(&self, name: &str) -> Result<Option<(usize, &[u8])>, TileError> {
+    /// [`layers`](Self::layers) and its byte range in `bytes`.
+    fn find_range(&self, name: &str) -> Result<Option<(usize, Range<usize>)>, TileError> {
         let bytes = &self.0.bytes;
         let mut layers = self.layers()?.iter().enumerate();
         let found = layers.find(|(_, entry)| bytes.get(entry.name.clone()) == Some(name.as_bytes()));
-        Ok(found.and_then(|(index, entry)| Some((index, bytes.get(entry.data.clone())?))))
+        Ok(found.map(|(index, entry)| (index, entry.data.clone())))
+    }
+
+    /// The first layer named `name`: its place among
+    /// [`layers`](Self::layers) and its message.
+    fn find(&self, name: &str) -> Result<Option<(usize, &[u8])>, TileError> {
+        let Some((index, range)) = self.find_range(name)? else { return Ok(None) };
+        Ok(self.0.bytes.get(range).map(|data| (index, data)))
     }
 
     /// The first layer named `name`, decoded; `None` if there is none.
     pub(crate) fn layer(&self, name: &str) -> Result<Option<MvtLayer<'_>>, TileError> {
         let Some((_, data)) = self.find(name)? else { return Ok(None) };
         Ok(Some(MvtLayer { layer: Decoded::Owned(DecodedLayer::decode(data)?) }))
+    }
+
+    /// The first layer named `name`, decoded once and cached on this tile for
+    /// repeated feature queries; `None` if there is none.
+    pub(crate) fn cached_layer(&self, name: &str) -> Result<Option<MvtLayer<'_>>, TileError> {
+        let Some((index, range)) = self.find_range(name)? else { return Ok(None) };
+        let count = self.layers()?.len();
+        let slots = self.0.query_layers.get_or_init(|| (0..count).map(|_| OnceLock::new()).collect());
+        let cell = &slots[index];
+        let cached = if let Some(cached) = cell.get() {
+            cached
+        } else {
+            let Some(cached) = CachedLayer::decode(&self.0.bytes, range)? else { return Ok(None) };
+            cell.get_or_init(|| cached)
+        };
+        Ok(Some(MvtLayer { layer: Decoded::Kept(cached.get()) }))
     }
 
     /// Whether the tile has a layer named `name`, found without decoding it.
@@ -631,6 +686,29 @@ mod tests {
         assert!(std::ptr::eq(decoded(&admin), decoded(&again)));
         assert!(!std::ptr::eq(decoded(&admin), decoded(&water)));
         assert!(layers.layer("missing").unwrap().is_none());
+        // Layout-pass MvtLayers never populates the query cache.
+        assert!(tile.0.query_layers.get().is_none());
+    }
+
+    #[test]
+    fn cached_layer_decodes_once_and_shares_across_clones() {
+        fn decoded<'a>(layer: &'a MvtLayer<'a>) -> *const MvtLazyLayer<'a> {
+            &raw const layer.layer.layer
+        }
+        let tile = MvtTile::new(Arc::new(MVT.clone()));
+        let clone = tile.clone();
+        let admin = tile.cached_layer("admin").unwrap().unwrap();
+        let admin_again = clone.cached_layer("admin").unwrap().unwrap();
+        let water = tile.cached_layer("water").unwrap().unwrap();
+        assert!(std::ptr::eq(decoded(&admin), decoded(&admin_again)));
+        assert!(!std::ptr::eq(decoded(&admin), decoded(&water)));
+        assert!(tile.cached_layer("missing").unwrap().is_none());
+        // Verify feature reads from the cached layer work after dropping the
+        // original handle.
+        drop(tile);
+        let from_clone = clone.cached_layer("admin").unwrap().unwrap();
+        assert!(from_clone.len() > 0);
+        assert!(from_clone.feature(0).is_ok());
     }
 
     fn rings(commands: &[u32], scale: f32) -> Vec<Vec<(i16, i16)>> {
