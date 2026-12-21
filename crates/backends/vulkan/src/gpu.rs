@@ -20,8 +20,8 @@ use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
     CompileJob, Draw, FramebufferOrigin, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState,
     PipelineDesc, PipelineId, PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap,
-    StagingPages, StencilClearMethod, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep,
-    Wait, WindowRing,
+    StagingPages, StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
+    VertexStep, Wait, WindowRing,
 };
 use mln_gfx::prepared::Prepared;
 use mln_gfx::shaders::bindings::TextureSlot;
@@ -37,7 +37,9 @@ use mln_gfx::video::ImportedPlanes;
 #[cfg(unix)]
 use mln_gfx::video::{DmaBufPlane, GpuFrame, PlaneLayout};
 
-use self::helpers::{aspect, levels, memory_barrier, ownership_barrier, resting_layout, texture_info, vk_error};
+use self::helpers::{
+    aspect, levels, memory_barrier, ownership_barrier, resting_layout, texture_dst_sync, texture_info, vk_error,
+};
 use self::pipeline::build_pipeline;
 use crate::allocation::{BufferAllocation, ImageAllocation, transition_image};
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass};
@@ -123,6 +125,17 @@ impl Image {
     }
 }
 
+/// Which shader stages have bound a sampled render-target texture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SampledStage {
+    /// Not yet bound in any descriptor set.
+    Unknown,
+    /// Only bound to fragment-only shader texture slots so far.
+    FragmentOnly,
+    /// Bound to at least one vertex-stage shader texture slot.
+    Vertex,
+}
+
 struct Texture {
     image: Image,
     format: TextureFormat,
@@ -134,6 +147,8 @@ struct Texture {
     mip_levels: u32,
     /// The layout the image is in between commands, at every level.
     layout: vk::ImageLayout,
+    /// Shader stages that sample this texture when it is also a render target.
+    sampled_stage: SampledStage,
     /// The queue family that each flush whose passes draw into the image
     /// releases it to.
     release_to: Option<u32>,
@@ -179,6 +194,10 @@ pub(crate) struct Shader {
     bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT],
     /// What its stages read from its bindings.
     reads: Vec<ShaderBinding>,
+    /// Bitmask of texture slots read by this shader.
+    texture_slots: u8,
+    /// Bitmask of texture slots read in the vertex stage.
+    vertex_texture_slots: u8,
     /// Bit i selects the uniform for property i in the offline stages.
     uniforms: Option<u32>,
     /// Inputs present in SPIR-V but unused by this specialization.
@@ -236,6 +255,8 @@ struct Bindings {
     /// The sets to bind in each window, by set index, `null` for a set the
     /// shader doesn't read.
     handles: Vec<[vk::DescriptorSet; DescriptorSetType::COUNT]>,
+    /// Render-target textures these bindings expose to the vertex stage.
+    vertex_render_targets: Vec<TextureId>,
     tags: BindingsTags,
 }
 
@@ -411,6 +432,12 @@ pub struct VulkanGpu {
     /// The textures that passes since the last flush drew into, which go
     /// to another queue family after them.
     drawn: Vec<TextureId>,
+    /// Sampled render targets written by passes since the last attachment-to-
+    /// `VERTEX_SHADER` barrier.
+    pending_vertex_sync: Vec<TextureId>,
+    /// Render targets read in `VERTEX_SHADER` since the last `VERTEX_SHADER`-to-
+    /// attachment execution barrier.
+    vertex_read_textures: Vec<TextureId>,
     #[cfg(unix)]
     video: crate::video_import::VideoSync,
     pass: Option<OpenPass>,
@@ -575,6 +602,8 @@ impl VulkanGpu {
             uploads_epoch: 0,
             frame: None,
             drawn: Vec::new(),
+            pending_vertex_sync: Vec::new(),
+            vertex_read_textures: Vec::new(),
             #[cfg(unix)]
             video: crate::video_import::VideoSync::default(),
             pass: None,
@@ -618,7 +647,10 @@ impl VulkanGpu {
             levels(vk::ImageAspectFlags::COLOR, 0, 1),
             (vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
             (vk::AccessFlags::empty(), vk::AccessFlags::SHADER_READ),
-            (vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS),
+            (
+                vk::PipelineStageFlags::TOP_OF_PIPE,
+                vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+            ),
         );
         Ok(gpu)
     }
@@ -671,6 +703,7 @@ impl VulkanGpu {
             mipmapped: false,
             mip_levels: 1,
             layout: imported.layout,
+            sampled_stage: SampledStage::Unknown,
             release_to: imported.release_to,
             released: imported.release_to.is_some(),
             waits: Vec::new(),
@@ -705,6 +738,7 @@ impl VulkanGpu {
                     mipmapped: false,
                     mip_levels: 1,
                     layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    sampled_stage: SampledStage::FragmentOnly,
                     release_to: None,
                     released: false,
                     waits: Vec::new(),
@@ -1418,8 +1452,16 @@ impl VulkanGpu {
             memory_barrier(
                 self.device.shared.device(),
                 uploads,
-                (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::ALL_COMMANDS),
-                (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE),
+                (
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::VERTEX_INPUT
+                        | vk::PipelineStageFlags::VERTEX_SHADER
+                        | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                ),
+                (
+                    vk::AccessFlags::TRANSFER_WRITE,
+                    vk::AccessFlags::INDEX_READ | vk::AccessFlags::VERTEX_ATTRIBUTE_READ | vk::AccessFlags::SHADER_READ,
+                ),
             );
             command_buffers.push(uploads);
         }
@@ -1569,6 +1611,72 @@ impl VulkanGpu {
         for id in attachments.into_iter().flatten() {
             if self.textures.get(id).is_some_and(|texture| texture.release_to.is_some()) && !self.drawn.contains(&id) {
                 self.drawn.push(id);
+            }
+        }
+    }
+
+    /// Synchronizes vertex-stage reads of render-target textures before `pass`:
+    /// - RAW: if a previously written sampled render target may be read in
+    ///   `VERTEX_SHADER` (`Unknown` or `Vertex`), make attachment writes
+    ///   visible to `VERTEX_SHADER`.
+    /// - WAR: if an attachment of `pass` was read in `VERTEX_SHADER` since the
+    ///   last barrier, wait for `VERTEX_SHADER` before overwriting it.
+    fn sync_vertex_render_targets(&mut self, command_buffer: vk::CommandBuffer, pass: &PassDesc<'_>) {
+        let color = pass.color.map(|attachment| attachment.texture);
+        let depth = pass.depth_stencil.map(|attachment| attachment.texture);
+        let needs_raw = self.pending_vertex_sync.iter().any(|&id| {
+            Some(id) != color
+                && Some(id) != depth
+                && self.textures.get(id).is_some_and(|texture| texture.sampled_stage != SampledStage::FragmentOnly)
+        });
+        let attachment_stages = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+            | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
+            | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+        if needs_raw {
+            memory_barrier(
+                self.device.shared.device(),
+                command_buffer,
+                (attachment_stages, vk::PipelineStageFlags::VERTEX_SHADER),
+                (
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                    vk::AccessFlags::SHADER_READ,
+                ),
+            );
+            self.pending_vertex_sync.clear();
+        }
+        let needs_war = [color, depth].into_iter().flatten().any(|id| self.vertex_read_textures.contains(&id));
+        if needs_war {
+            // SAFETY: recording outside a render pass. Execution-only WAR
+            // barrier: `VERTEX_SHADER` only reads the attachment.
+            unsafe {
+                self.vk().cmd_pipeline_barrier(
+                    command_buffer,
+                    vk::PipelineStageFlags::VERTEX_SHADER,
+                    attachment_stages,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[],
+                );
+            }
+            self.vertex_read_textures.clear();
+        }
+    }
+
+    /// Records any sampled attachments that `pass` writes so a later pass
+    /// reading them in `VERTEX_SHADER` synchronizes with their writes.
+    fn note_pass_sampled_writes(&mut self, pass: &PassDesc<'_>) {
+        let written = [
+            pass.color.map(|attachment| attachment.texture),
+            pass.depth_stencil
+                .filter(|attachment| attachment.depth_store == StoreOp::Store)
+                .map(|attachment| attachment.texture),
+        ];
+        for id in written.into_iter().flatten() {
+            if self.textures.get(id).is_some_and(|texture| texture.usage.sampled)
+                && !self.pending_vertex_sync.contains(&id)
+            {
+                self.pending_vertex_sync.push(id);
             }
         }
     }
@@ -1835,14 +1943,15 @@ impl Gpu for VulkanGpu {
                 return Err(error);
             }
         };
+        let (dst_stage, dst_access) = texture_dst_sync(format, usage, desc.mipmapped);
         transition_image(
             self.device.shared.device(),
             uploads,
             image.image(),
             levels(aspect, 0, mip_levels),
             (vk::ImageLayout::UNDEFINED, layout),
-            (vk::AccessFlags::empty(), vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE),
-            (vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS),
+            (vk::AccessFlags::empty(), dst_access),
+            (vk::PipelineStageFlags::TOP_OF_PIPE, dst_stage),
         );
         Ok(self.textures.insert(Texture {
             image: Image::Owned(image),
@@ -1854,6 +1963,7 @@ impl Gpu for VulkanGpu {
             mipmapped: desc.mipmapped,
             mip_levels,
             layout,
+            sampled_stage: SampledStage::Unknown,
             release_to: None,
             released: false,
             waits: Vec::new(),
@@ -2236,7 +2346,8 @@ impl Gpu for VulkanGpu {
         if !entry.mipmapped {
             return Err(GpuError::Invalid("generating the mips of a texture without them".to_owned()));
         }
-        let (image, layout, size, count) = (entry.image.image(), entry.layout, entry.size, entry.mip_levels);
+        let (image, layout, size, count, sampled_stage) =
+            (entry.image.image(), entry.layout, entry.size, entry.mip_levels, entry.sampled_stage);
         if count == 1 {
             return Ok(());
         }
@@ -2254,7 +2365,11 @@ impl Gpu for VulkanGpu {
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .subresource_range(range)
         };
-        let shader_stages = vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        let shader_stages = if sampled_stage == SampledStage::FragmentOnly {
+            vk::PipelineStageFlags::FRAGMENT_SHADER
+        } else {
+            vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER
+        };
         let transfer = vk::PipelineStageFlags::TRANSFER;
         let extent = |level: u32| {
             let offset = |length: u32| (length >> level).max(1) as i32;
@@ -2339,6 +2454,9 @@ impl Gpu for VulkanGpu {
                     (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::SHADER_READ),
                 )],
             );
+        }
+        if shader_stages.contains(vk::PipelineStageFlags::VERTEX_SHADER) {
+            self.pending_vertex_sync.retain(|&pending| pending != texture);
         }
         Ok(())
     }
@@ -2433,6 +2551,32 @@ impl Gpu for VulkanGpu {
             )?
         };
         let sets = self.descriptor_sets(desc)?;
+        let mut vertex_render_targets = Vec::new();
+        let (texture_slots, vertex_texture_slots) = {
+            let shader = self.shaders.require(desc.shader)?;
+            (shader.texture_slots, shader.vertex_texture_slots)
+        };
+        if texture_slots != 0 {
+            for slot in TextureSlot::all() {
+                let bit = 1u8 << slot.index();
+                if texture_slots & bit == 0 {
+                    continue;
+                }
+                if let Some((id, _)) = desc.texture(slot)
+                    && let Some(texture) = self.textures.get_mut(id)
+                    && texture.usage.render_target
+                {
+                    if vertex_texture_slots & bit != 0 {
+                        texture.sampled_stage = SampledStage::Vertex;
+                        if !vertex_render_targets.contains(&id) {
+                            vertex_render_targets.push(id);
+                        }
+                    } else if texture.sampled_stage == SampledStage::Unknown {
+                        texture.sampled_stage = SampledStage::FragmentOnly;
+                    }
+                }
+            }
+        }
         let mut handles = vec![[vk::DescriptorSet::null(); DescriptorSetType::COUNT]; self.windows.count()];
         for (index, key) in sets.iter().enumerate() {
             let Some(set) = key.as_ref().and_then(|key| self.descriptor_sets.get(key)) else { continue };
@@ -2441,7 +2585,11 @@ impl Gpu for VulkanGpu {
             }
         }
         let tags = BindingsTags { shader: desc.shader, elements };
-        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, Bindings { sets, handles, tags }))
+        Ok(self.dependents.insert_bindings(
+            &mut self.bindings,
+            desc,
+            Bindings { sets, handles, vertex_render_targets, tags },
+        ))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
@@ -2476,6 +2624,8 @@ impl Gpu for VulkanGpu {
                 }
             }
             ResourceId::Texture(id) => {
+                self.pending_vertex_sync.retain(|&pending| pending != id);
+                self.vertex_read_textures.retain(|&read| read != id);
                 let Some(texture) = self.textures.remove(id) else { return Ok(()) };
                 let framebuffers =
                     self.framebuffers.extract_if(|key, _| key.color == Some(id) || key.depth_stencil == Some(id));
@@ -2557,11 +2707,13 @@ impl Gpu for VulkanGpu {
         self.open_window()?;
         let frame = self.frame()?;
         self.acquire_attachments(frame, desc);
+        self.sync_vertex_render_targets(frame, desc);
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.prepare(self.device.shared.device(), frame);
         }
         let (render_pass, extent) = self.begin_render_pass(frame, desc)?;
+        self.note_pass_sampled_writes(desc);
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.begin(self.device.shared.device(), frame);
@@ -2689,6 +2841,13 @@ impl Gpu for VulkanGpu {
         {
             unsafe { device.cmd_set_line_width(command_buffer, width.clamp(min, max)) };
         }
+        if !bindings.vertex_render_targets.is_empty() {
+            for &id in &bindings.vertex_render_targets {
+                if !self.vertex_read_textures.contains(&id) {
+                    self.vertex_read_textures.push(id);
+                }
+            }
+        }
         unsafe {
             device.cmd_draw_indexed(
                 command_buffer,
@@ -2793,8 +2952,11 @@ impl Gpu for VulkanGpu {
         let frame = self.frame()?;
         let acquired = self.acquire(frame, [(texture, true)]);
         self.take_waits([texture], acquired);
-        let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
-        let (image, layout) = (entry.image.image(), entry.layout);
+        let (image, layout, dst_stage, dst_access) = {
+            let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
+            let (dst_stage, dst_access) = texture_dst_sync(entry.format, entry.usage, entry.mipmapped);
+            (entry.image.image(), entry.layout, dst_stage, dst_access)
+        };
         let staging = BufferAllocation::create(
             self.device.shared.device(),
             &mut self.allocator,
@@ -2841,8 +3003,8 @@ impl Gpu for VulkanGpu {
             image,
             range,
             (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, layout),
-            (vk::AccessFlags::empty(), vk::AccessFlags::empty()),
-            (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::ALL_COMMANDS),
+            (vk::AccessFlags::empty(), dst_access),
+            (vk::PipelineStageFlags::TRANSFER, dst_stage),
         );
         memory_barrier(
             device,

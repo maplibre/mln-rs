@@ -45,7 +45,14 @@ impl VulkanGpu {
                 .ok_or_else(|| GpuError::Invalid(format!("{name}: no binding for {}", buffer.name)))?;
             bind(kind, binding, layout::Resource::Buffer(buffer.id), buffer.min_size() as u64);
         }
+        let mut texture_slots = 0u8;
+        let mut vertex_texture_slots = 0u8;
         for (slot, texture) in key.textures() {
+            let bit = 1u8 << slot.index();
+            texture_slots |= bit;
+            if texture.stages.vertex() {
+                vertex_texture_slots |= bit;
+            }
             bind(
                 DescriptorSetType::DrawableImage,
                 layout::image_texture_binding(slot),
@@ -84,7 +91,7 @@ impl VulkanGpu {
         }
         self.device.set_debug_name(vertex, &format!("{name}.vert"));
         self.device.set_debug_name(fragment, &format!("{name}.frag"));
-        Ok(Shader { program, vertex, fragment, bindings, reads, uniforms, unused })
+        Ok(Shader { program, vertex, fragment, bindings, reads, texture_slots, vertex_texture_slots, uniforms, unused })
     }
 
     /// The render pass of `key`, made on first use.
@@ -140,11 +147,13 @@ impl VulkanGpu {
         if let Some(depth_ref) = &depth_ref {
             subpass = subpass.depth_stencil_attachment(depth_ref);
         }
-        // Each pass waits for what the commands before it wrote, and the
-        // commands after it for what it wrote, as a pass may sample or load
-        // what an earlier one drew, or draw over what an earlier one
-        // sampled. Render passes are compatible, so that a pipeline fits each
-        // of a format's, only where their dependencies are the same.
+        // Each pass synchronizes attachment writes with later fragment
+        // sampling, attachment accesses, and transfers, while keeping
+        // `VERTEX_SHADER` out of the external dependencies so mobile TBDR GPUs
+        // can overlap the next pass's vertex/binning work with this pass's
+        // fragment work. Render targets read in a vertex stage (such as
+        // terrain `ground_depth`) get targeted `VERTEX_SHADER` barriers before
+        // passes that read or overwrite them (`VulkanGpu::begin_pass`).
         let attachment_stages = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
             | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
             | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
@@ -152,20 +161,20 @@ impl VulkanGpu {
             vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
         let attachment_access =
             attachment_writes | vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ;
-        let shader_stages = vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        let fragment = vk::PipelineStageFlags::FRAGMENT_SHADER;
         let dependencies = [
             vk::SubpassDependency::default()
                 .src_subpass(vk::SUBPASS_EXTERNAL)
                 .dst_subpass(0)
-                .src_stage_mask(attachment_stages | shader_stages | vk::PipelineStageFlags::TRANSFER)
-                .dst_stage_mask(attachment_stages | shader_stages)
+                .src_stage_mask(attachment_stages | fragment | vk::PipelineStageFlags::TRANSFER)
+                .dst_stage_mask(attachment_stages | fragment)
                 .src_access_mask(attachment_writes | vk::AccessFlags::TRANSFER_WRITE)
                 .dst_access_mask(attachment_access | vk::AccessFlags::SHADER_READ),
             vk::SubpassDependency::default()
                 .src_subpass(0)
                 .dst_subpass(vk::SUBPASS_EXTERNAL)
                 .src_stage_mask(attachment_stages)
-                .dst_stage_mask(attachment_stages | shader_stages | vk::PipelineStageFlags::TRANSFER)
+                .dst_stage_mask(attachment_stages | fragment | vk::PipelineStageFlags::TRANSFER)
                 .src_access_mask(attachment_writes)
                 .dst_access_mask(attachment_access | vk::AccessFlags::SHADER_READ | vk::AccessFlags::TRANSFER_READ),
         ];
