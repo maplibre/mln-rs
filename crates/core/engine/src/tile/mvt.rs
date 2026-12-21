@@ -431,8 +431,7 @@ impl MvtFeature<'_> {
     /// sorted by key before they are copied, so that the map is built by
     /// appending and a repeated key is copied once.
     pub(crate) fn properties(&self) -> PropertyMap {
-        // A feature seldom has a key twice: room for one tag per key.
-        let mut tags = Vec::with_capacity(self.layer.keys().len());
+        let mut tags = Vec::with_capacity(self.feature.tags().len() / 2);
         tags.extend(self.tags());
         // Stable, so the first of a repeated key stays first and is kept.
         tags.sort_by_key(|&(key, _)| key);
