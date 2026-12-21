@@ -1,0 +1,45 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Turning off direct light leaves only ambient ground light, with no solar glow.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    20,
+    24
+  ],
+  "bearing": 55,
+  "zoom": 0.35,
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 1
+  },
+  "light": {
+    "anchor": "viewport",
+    "position": [
+      1.5,
+      248,
+      68
+    ],
+    "color": "#ffb86c",
+    "intensity": 0,
+    "ambient-color": "#7ea3d8",
+    "ambient-intensity": 0.45,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {},
+  "layers": [
+    {
+      "id": "surface",
+      "type": "background",
+      "paint": {
+        "background-color": "#7589a0"
+      }
+    }
+  ]
+}

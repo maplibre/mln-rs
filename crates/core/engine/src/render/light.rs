@@ -133,6 +133,10 @@ impl RenderLight {
         self.transitioning.has_transition()
     }
 
+    pub(crate) fn ground_lighting_configured(&self) -> bool {
+        !self.transitioning.ground_lighting_mix.is_undefined()
+    }
+
     pub(crate) fn evaluated(&self) -> &EvaluatedLight {
         &self.evaluated
     }

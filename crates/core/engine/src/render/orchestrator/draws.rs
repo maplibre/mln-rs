@@ -647,7 +647,7 @@ impl RenderOrchestrator {
             }
             drapes.finish_update(paint_parameters.context);
         }
-        self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref());
+        self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref(), self.render_light.ground_lighting_configured());
         // Where the terrain's surface draws, its depth is the planet's: a
         // sea-level planet would hide the ground below sea level and the
         // drawn ground's limb. The 3D layers before the first surface stand

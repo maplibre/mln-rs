@@ -307,8 +307,9 @@ void main() {
     vec4 color = scatter(v_view_direction, camera, atmosphere.sun_position.xyz);
     color.rgb = 1.0 - exp(-color.rgb);
     color = pow(color, vec4(1.0 / 2.2));
+    color = vec4(color.rgb, 1.0 - color.a) * atmosphere.sunlight;
     // Keep the halo premultiplied over transparent pixels outside the globe.
-    float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+    float alpha = max(color.a, max(color.r, max(color.g, color.b)));
     fragColor = vec4(color.rgb, alpha) * atmosphere.sun_position.w;
 }
 ",

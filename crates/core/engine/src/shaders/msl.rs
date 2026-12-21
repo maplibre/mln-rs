@@ -116,8 +116,9 @@ half4 fragment fragmentMain(AtmosphereFragmentStage in [[stage_in]] MLN_FRAGMENT
     float4 color = atmosphereScatter(in.view_direction, camera, atmosphere.sun_position.xyz);
     color.rgb = 1.0 - exp(-color.rgb);
     color = pow(color, float4(1.0 / 2.2));
+    color = float4(color.rgb, 1.0 - color.a) * atmosphere.sunlight;
     // Keep the halo premultiplied over transparent pixels outside the globe.
-    float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+    float alpha = max(color.a, max(color.r, max(color.g, color.b)));
     return half4(float4(color.rgb, alpha) * atmosphere.sun_position.w);
 }
 ",

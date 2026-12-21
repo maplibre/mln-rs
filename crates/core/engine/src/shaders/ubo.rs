@@ -37,6 +37,8 @@ uniform_block! {
         pub camera_position: [f32; 4],
         /// The fourth component stores the evaluated atmosphere blend.
         pub sun_position: [f32; 4],
+        /// Direct light in the same color space as the surface, with its peak channel in w.
+        pub sunlight: [f32; 4],
     }
 }
 

@@ -248,6 +248,7 @@ pub(crate) struct SunlightProbe {
     directional_intensity: Option<f64>,
     ambient_intensity: Option<f64>,
     ground_mix: f64,
+    viewport_light: bool,
     shadow_intensity: f64,
     ambient_occlusion: bool,
     shade_labels: bool,
@@ -264,6 +265,7 @@ impl Default for SunlightProbe {
             directional_intensity: None,
             ambient_intensity: None,
             ground_mix: 1.0,
+            viewport_light: false,
             shadow_intensity: 0.85,
             ambient_occlusion: true,
             shade_labels: false,
@@ -296,7 +298,7 @@ impl SunlightProbe {
     fn light_json(&self, s: &DayKeyframe, transition_ms: u32) -> String {
         let tr = json!({ "duration": transition_ms, "delay": 0 });
         json!({
-            "anchor": "map",
+            "anchor": if self.viewport_light { "viewport" } else { "map" },
             "position": [1.5, s.azimuth, s.polar],
             "position-transition": tr,
             "color": rgb_hex(s.sun_rgb),
@@ -327,7 +329,7 @@ impl SunlightProbe {
             "sky-horizon-blend": 0.65,
             "horizon-fog-blend": 0.75,
             "fog-ground-blend": 0.6,
-            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0],
+            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 5, 0.35, 7, 0],
         })
         .to_string()
     }
@@ -495,6 +497,7 @@ impl Probe for SunlightProbe {
                 0.25,
                 format_clock(self.time_hours),
             ),
+            Control::switch("viewport_light", "Anchor light to viewport", self.viewport_light),
             intensity("directional_intensity", "Directional intensity", sample.sun_intensity),
             intensity("ambient_intensity", "Ambient intensity", sample.ambient_intensity),
             intensity("ground_mix", "Ground light mix", self.ground_mix),
@@ -547,6 +550,10 @@ impl Probe for SunlightProbe {
             }
             ("animate", ControlValue::Bool(on)) => {
                 self.animate = on;
+            }
+            ("viewport_light", ControlValue::Bool(enabled)) => {
+                self.viewport_light = enabled;
+                self.apply_light(cx);
             }
             ("directional_intensity", ControlValue::Number(v)) => {
                 self.directional_intensity = Some(v.clamp(0.0, 1.0));
@@ -678,11 +685,14 @@ mod tests {
         for (id, _, value) in settings {
             lab.set_control(id, ControlValue::Number(value), &mut map);
         }
+        assert_eq!(light(&map)["anchor"], "map");
+        lab.set_control("viewport_light", ControlValue::Bool(true), &mut map);
         let position = light(&map)["position"].clone();
         lab.set_control("animate", ControlValue::Bool(true), &mut map);
         let _ = lab.tick(1000.0, &mut map);
         let animated = light(&map);
         assert_ne!(animated["position"], position);
+        assert_eq!(animated["anchor"], "viewport");
         let controls = lab.snapshot().active.unwrap().controls;
         for (id, property, expected) in settings {
             let slider = controls.iter().find(|control| control.id == id).unwrap();
