@@ -50,7 +50,9 @@ struct FragmentStage {
     float4 position [[position, invariant]];
 #if !defined(DEPTH_ONLY)
     float3 normal_esu;
+#if defined(HAS_TEXTURE)
     float2 uv;
+#endif
     float4 color_lin;
     float3 light_dir;
 #if defined(SHADOWS)
@@ -101,7 +103,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
             .position = float4(0.0),
 #if !defined(DEPTH_ONLY)
             .normal_esu = float3(0.0, 0.0, 1.0),
+#if defined(HAS_TEXTURE)
             .uv = float2(0.0),
+#endif
             .color_lin = float4(0.0),
             .light_dir = props.light_dir.xyz,
 #if defined(SHADOWS)
@@ -259,7 +263,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return {
         .position = position,
         .normal_esu = normal_esu,
+#if defined(HAS_TEXTURE)
         .uv = float2(vertx.pos_u.w, vertx.normal_v.w),
+#endif
         .color_lin = float4(mat_factor.rgb * vertx.vertex_color.rgb * tint_lin, mat_factor.a * vertx.vertex_color.a * tint_premul.a),
         .light_dir = light_dir,
 #if defined(SHADOWS)
@@ -278,16 +284,18 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]], bool front_facing [[f
     float3 base_rgb = in.color_lin.rgb;
     float base_alpha = in.color_lin.a;
 
+#if defined(HAS_TEXTURE)
     const float4 texel = base_color.sample(base_color_sampler, in.uv);
-    if (drawable.has_texture != 0) {
-        const float3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, float3(0.0), float3(1.0)) : float3(0.0);
-        base_rgb *= gltf_srgb_to_linear(tex_srgb);
-        base_alpha *= texel.a;
-    }
+    const float3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, float3(0.0), float3(1.0)) : float3(0.0);
+    base_rgb *= gltf_srgb_to_linear(tex_srgb);
+    base_alpha *= texel.a;
+#endif
 
-    if (drawable.alpha_mode == 1 && base_alpha < drawable.emissive_and_cutoff.w) {
+#if defined(ALPHA_MASK)
+    if (base_alpha < drawable.emissive_and_cutoff.w) {
         discard_fragment();
     }
+#endif
 
     const float mat_alpha = drawable.alpha_mode == 2 ? base_alpha : 1.0;
     const float final_alpha = clamp(mat_alpha * props.globe_light_dir.w, 0.0, 1.0);

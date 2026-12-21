@@ -4,7 +4,9 @@ struct Varyings {
     float4 position : SV_Position;
 #ifndef DEPTH_ONLY
     float3 normal_esu : TEXCOORD0;
+#ifdef HAS_TEXTURE
     float2 uv : TEXCOORD1;
+#endif
     float4 color_lin : TEXCOORD2;
     float3 light_dir : TEXCOORD3;
 #ifdef SHADOWS
@@ -85,7 +87,9 @@ Varyings main(VertexInput input) {
         output.position = (float4)0.0;
 #ifndef DEPTH_ONLY
         output.normal_esu = float3(0.0, 0.0, 1.0);
+#ifdef HAS_TEXTURE
         output.uv = (float2)0.0;
+#endif
         output.color_lin = (float4)0.0;
         output.light_dir = props.light_dir.xyz;
 #ifdef SHADOWS
@@ -223,7 +227,9 @@ Varyings main(VertexInput input) {
 #endif
 #endif
 
+#ifdef HAS_TEXTURE
     output.uv = float2(input.a_pos_u.w, input.a_normal_v.w);
+#endif
     float4 mat_factor = drawableVector[ubo_index].base_color_factor;
 #if !defined(HAS_UNIFORM_u_material_color)
     float mat_t = drawableVector[ubo_index].shadow_globe.w;
@@ -249,6 +255,7 @@ float4 main(Varyings input) : SV_Target {
     return 0;
 }
 #else
+#ifdef HAS_TEXTURE
 float gltf_srgb_to_linear_ch(float c) {
     float x = clamp(c, 0.0, 1.0);
     return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
@@ -261,6 +268,7 @@ float3 gltf_srgb_to_linear(float3 c) {
         gltf_srgb_to_linear_ch(c.z)
     );
 }
+#endif
 
 float gltf_linear_to_srgb_ch(float c) {
     float x = clamp(c, 0.0, 1.0);
@@ -279,21 +287,22 @@ float4 main(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float4 emissive_cutoff = drawableVector[ubo_index].emissive_and_cutoff;
     int alpha_mode = drawableVector[ubo_index].alpha_mode;
     int unlit = drawableVector[ubo_index].unlit;
-    int has_texture = drawableVector[ubo_index].has_texture;
 
     float3 base_rgb = input.color_lin.rgb;
     float base_alpha = input.color_lin.a;
 
+#ifdef HAS_TEXTURE
     float4 texel = base_color_texture.Sample(base_color_sampler, input.uv);
-    if (has_texture != 0) {
-        float3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, (float3)0.0, (float3)1.0) : (float3)0.0;
-        base_rgb *= gltf_srgb_to_linear(tex_srgb);
-        base_alpha *= texel.a;
-    }
+    float3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, (float3)0.0, (float3)1.0) : (float3)0.0;
+    base_rgb *= gltf_srgb_to_linear(tex_srgb);
+    base_alpha *= texel.a;
+#endif
 
-    if (alpha_mode == 1 && base_alpha < emissive_cutoff.w) {
+#ifdef ALPHA_MASK
+    if (base_alpha < emissive_cutoff.w) {
         discard;
     }
+#endif
 
     float mat_alpha = alpha_mode == 2 ? base_alpha : 1.0;
     float final_alpha = clamp(mat_alpha * props.globe_light_dir.w, 0.0, 1.0);

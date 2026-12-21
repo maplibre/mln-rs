@@ -19,7 +19,10 @@ use mln_plugin::{
 };
 
 use crate::glb;
-use crate::program::{DEPTH_ONLY_DEFINE, GltfDrawableUbo, GltfPrograms, GltfPropsUbo, create_programs};
+use crate::program::{
+    ALPHA_MASK_DEFINE, DEPTH_ONLY_DEFINE, GltfDrawableUbo, GltfPrograms, GltfPropsUbo, HAS_TEXTURE_DEFINE,
+    create_programs,
+};
 use crate::wire::{
     ALPHA_MODE_BLEND, ALPHA_MODE_MASK, BUFFER_BOUNDS, BUFFER_INDICES, BUFFER_MATERIAL_NAMES, BUFFER_PRIMITIVES,
     BUFFER_VERTICES, DecodedPrimitive, ModelBounds, ModelInstance, ModelVertex, NO_MATERIAL_NAME, ResourceGroup,
@@ -179,7 +182,6 @@ impl<'a> TilePaintCache<'a> {
 /// Per-layer render-thread instance for [`GltfPlugin`].
 pub struct GltfInstance {
     programs: GltfPrograms,
-    white_texture: Option<Texture>,
     model_cache: BTreeMap<ResourceId, CachedModel>,
 }
 
@@ -196,16 +198,6 @@ pub struct GltfTileResources {
 }
 
 impl GltfInstance {
-    fn ensure_white_texture(&mut self, res: &mut Resources<'_>) -> Result<Texture> {
-        if let Some(ref tex) = self.white_texture {
-            return Ok(tex.clone());
-        }
-        let tex = res.create_texture(TextureFormat::Rgba8Unorm, SamplerState::default())?;
-        res.write_texture(&tex, &[255, 255, 255, 255], 1, 1)?;
-        self.white_texture = Some(tex.clone());
-        Ok(tex)
-    }
-
     fn get_or_upload_model(&mut self, res: &mut Resources<'_>, loaded: &LoadedResource) -> Result<&CachedModel> {
         let id = loaded.id();
         match self.model_cache.entry(id) {
@@ -278,7 +270,6 @@ impl GltfInstance {
             return Ok(Vec::new());
         };
         let mut paint_cache = TilePaintCache::new(tile, res, evaluated);
-        let white = self.ensure_white_texture(res)?;
 
         let vertex_attrs = [
             VertexAttribute::new("pos_u", AttributeFormat::Float4, offset_of!(ModelVertex, pos_u) as u32),
@@ -341,11 +332,12 @@ impl GltfInstance {
                 } else {
                     CullFaceMode { enabled: true, side: CullFaceSide::Back, winding: CullFaceWinding::Ccw }
                 };
-                let tex = if prim.has_texture() {
-                    model.textures.get(prim.image_index as usize).and_then(Option::as_ref).unwrap_or(&white)
+                let base_tex = if prim.has_texture() {
+                    model.textures.get(prim.image_index as usize).and_then(Option::as_ref)
                 } else {
-                    &white
+                    None
                 };
+                let has_tex = base_tex.is_some();
                 let range = [DrawRange {
                     first_index: prim.first_index,
                     index_count: prim.index_count,
@@ -360,12 +352,32 @@ impl GltfInstance {
                     ColorMode::Unblended
                 };
 
-                let color_defines: &[&str] = if shadow_map.is_some() { &[SHADOWS_DEFINE] } else { &[] };
-                let plain_textures = [(self.programs.base_color_slot, tex)];
-                let shadow_textures =
-                    shadow_map.map(|sm| [(self.programs.base_color_slot, tex), (self.programs.shadow_map_slot, sm)]);
-                let color_textures: &[(TextureSlot, &Texture)] =
-                    shadow_textures.as_ref().map_or(&plain_textures, |t| t);
+                let mut color_defines_buf = [""; 3];
+                let mut color_define_len = 0;
+                if shadow_map.is_some() {
+                    color_defines_buf[color_define_len] = SHADOWS_DEFINE;
+                    color_define_len += 1;
+                }
+                if is_mask {
+                    color_defines_buf[color_define_len] = ALPHA_MASK_DEFINE;
+                    color_define_len += 1;
+                }
+                if has_tex {
+                    color_defines_buf[color_define_len] = HAS_TEXTURE_DEFINE;
+                    color_define_len += 1;
+                }
+                let color_defines = &color_defines_buf[..color_define_len];
+
+                let base_and_shadow = base_tex
+                    .zip(shadow_map)
+                    .map(|(t, sm)| [(self.programs.base_color_slot, t), (self.programs.shadow_map_slot, sm)]);
+                let base_only = base_tex.map(|t| [(self.programs.base_color_slot, t)]);
+                let shadow_only = shadow_map.map(|sm| [(self.programs.shadow_map_slot, sm)]);
+                let color_textures: &[(TextureSlot, &Texture)] = match (&base_and_shadow, &base_only, &shadow_only) {
+                    (Some(both), _, _) => both,
+                    (None, Some(one), _) | (None, None, Some(one)) => one,
+                    (None, None, None) => &[],
+                };
 
                 let mesh = res.create_mesh(&MeshDesc {
                     program: &self.programs.program,
@@ -382,13 +394,18 @@ impl GltfInstance {
                     ranges: &range,
                     textures: color_textures,
                 })?;
-                if prim.has_texture() {
+                if has_tex {
                     let _ = mesh.set_sampler(res, self.programs.base_color_slot, prim.sampler_state());
                 }
                 let ground_heights = res.create_ground_heights()?;
 
-                let depth_defines: &[&str] = if is_mask { &[] } else { &[DEPTH_ONLY_DEFINE] };
-                let depth_textures = [(self.programs.base_color_slot, if is_mask { tex } else { &white })];
+                let depth_defines: &[&str] = match (is_mask, has_tex) {
+                    (false, _) => &[DEPTH_ONLY_DEFINE],
+                    (true, false) => &[ALPHA_MASK_DEFINE],
+                    (true, true) => &[ALPHA_MASK_DEFINE, HAS_TEXTURE_DEFINE],
+                };
+                let depth_textures: &[(TextureSlot, &Texture)] =
+                    if is_mask { base_only.as_ref().map_or(&[], |t| t) } else { &[] };
                 let make_depth_mesh = |res: &mut Resources<'_>| -> Result<(Mesh, GroundHeights)> {
                     let dm = res.create_mesh(&MeshDesc {
                         program: &self.programs.program,
@@ -403,9 +420,9 @@ impl GltfInstance {
                         instance_bindings: &instance_bindings,
                         indexes: &model.indices,
                         ranges: &range,
-                        textures: &depth_textures,
+                        textures: depth_textures,
                     })?;
-                    if is_mask && prim.has_texture() {
+                    if is_mask && has_tex {
                         let _ = dm.set_sampler(res, self.programs.base_color_slot, prim.sampler_state());
                     }
                     Ok((dm, res.create_ground_heights()?))
@@ -468,7 +485,7 @@ impl LayerPlugin for GltfPlugin {
             .programs
             .clone()
             .ok_or_else(|| Error::invalid_state("GltfPlugin::init must run before create_instance"))?;
-        Ok(GltfInstance { programs, white_texture: None, model_cache: BTreeMap::new() })
+        Ok(GltfInstance { programs, model_cache: BTreeMap::new() })
     }
 
     fn decode_resource(&self, cx: &ResourceDecodeCx<'_>, out: &mut ResourceBuilder<'_>) -> Result<()> {
