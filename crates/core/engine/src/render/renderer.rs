@@ -941,10 +941,10 @@ fn draw(
     orchestrator.account_main_pass_groups(parameters, pass.targets.depth_stencil.is_some(), &mut state);
     parameters.with_pass(gpu, pass, state, |gpu, parameters| {
         // The sky.
-        if let Some(sky) = orchestrator.sky() {
+        if orchestrator.sky_pass().has_sky() {
             parameters.pass_state.pass = Pass::Translucent;
             parameters.pass_state.current_layer = num_draw_groups as u32 + 1;
-            sky.render(gpu, parameters);
+            orchestrator.sky_pass().render_sky(gpu, parameters);
         }
 
         // The opaque pass: front to back with the depth buffer, except on the
@@ -969,10 +969,10 @@ fn draw(
         orchestrator.render_draw_groups(gpu, parameters, DrawOrder::BottomUp);
 
         // The atmosphere.
-        if let Some(atmosphere) = orchestrator.atmosphere() {
+        if orchestrator.sky_pass().has_atmosphere() {
             parameters.pass_state.pass = Pass::Translucent;
             parameters.pass_state.current_layer = num_draw_groups as u32 + 1;
-            atmosphere.render(gpu, parameters);
+            orchestrator.sky_pass().render_atmosphere(gpu, parameters);
         }
 
         // The frame, where it drew into the layer composite's texture, copied

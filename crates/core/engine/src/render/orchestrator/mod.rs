@@ -21,7 +21,6 @@ use mln_style::{Source, Style};
 pub(crate) use self::draws::{MapPasses, PassCutoffs, step_opaque_cutoff};
 use crate::camera::View;
 use crate::draw::context::Context;
-use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
 use crate::draw::resources::Resources;
 use crate::draw::store::TextureKey;
@@ -620,15 +619,9 @@ impl RenderOrchestrator {
         Some(self.tile_store.source_mut(key)?.0)
     }
 
-    /// The sky, which draws before the layers, if the frame draws it.
-    pub(crate) fn sky(&mut self) -> Option<&mut SingleDraw> {
-        self.sky_pass.sky()
-    }
-
-    /// The globe's atmosphere, which draws after the layers, if the frame
-    /// draws it.
-    pub(crate) fn atmosphere(&mut self) -> Option<&mut SingleDraw> {
-        self.sky_pass.atmosphere()
+    /// The sky and atmosphere passes.
+    pub(crate) fn sky_pass(&mut self) -> &mut crate::render::sky_pass::SkyPass {
+        &mut self.sky_pass
     }
 
     /// The pass that draws the planet's depth.
