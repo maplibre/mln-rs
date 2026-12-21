@@ -173,8 +173,7 @@ fn evaluate_size(value: &PropertyValue<f32>, context: &EvaluationContext<'_>, de
 
 pub(crate) struct SymbolLayout {
     pub(crate) layer_paint_properties: VecMap<String, Arc<EvaluatedLayer<Symbol>>>,
-    /// Shared by every symbol's `IndexedSubfeature`, which placement clones
-    /// for each symbol it places.
+    /// Shared by the bucket and the query records of its placed symbols.
     pub(crate) bucket_leader_id: Arc<str>,
     symbols: Vec<LaidOutSymbol>,
     symbol_instance_pools: SymbolInstancePools,

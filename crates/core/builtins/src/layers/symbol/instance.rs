@@ -273,6 +273,8 @@ pub(crate) struct SymbolInstance {
     pub(crate) key: PoolRange,
     /// The index of the symbol's feature in its tile's layer data.
     pub(crate) data_feature_index: usize,
+    /// The symbol's feature order in its bucket, for query sorting.
+    pub(crate) sort_index: usize,
     /// `symbol-height-offset`, in meters above the ground.
     pub(crate) height_offset: f32,
     /// The text, where it has glyphs to draw.

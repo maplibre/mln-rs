@@ -2,8 +2,6 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use mln_engine::MapMode;
-use mln_engine::placement::Overlap;
-use mln_engine::query::IndexedSubfeature;
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::glyph::Shaping;
 use mln_engine::text::shaping::PositionedIcon;
@@ -50,7 +48,7 @@ struct FeatureSymbols<'a> {
     icon_box_scale: f32,
     icon_padding: Padding,
     height_offset: f32,
-    indexed_feature: IndexedSubfeature,
+    sort_index: usize,
     key: &'a str,
     feature_index: usize,
     data_feature_index: usize,
@@ -109,11 +107,11 @@ impl FeatureSymbols<'_> {
         });
         let text_feature = |shaping: &Shaping, rotate: f32, boxes: &mut Vec<CollisionBox>| {
             let layout = BoxLayout { scale: self.text_box_scale, padding: Padding::uniform(self.text_padding), rotate };
-            CollisionFeature::new_text(&anchor, shaping, along_line, &layout, &self.indexed_feature, boxes)
+            CollisionFeature::new_text(&anchor, shaping, along_line, &layout, boxes)
         };
         let icon_feature = |icon: &PositionedIcon, rotate: f32, boxes: &mut Vec<CollisionBox>| {
             let layout = BoxLayout { scale: self.icon_box_scale, padding: self.icon_padding, rotate };
-            CollisionFeature::new_icon(&anchor, Some(icon), &layout, &self.indexed_feature, boxes)
+            CollisionFeature::new_icon(&anchor, Some(icon), &layout, boxes)
         };
         let text = &self.shaped.text;
         let vertical = self.allow_vertical_placement && !text.vertical.is_empty();
@@ -142,6 +140,7 @@ impl FeatureSymbols<'_> {
                 anchor,
                 key: PoolRange::extend(&mut pools.keys, self.key.bytes()),
                 data_feature_index: self.data_feature_index,
+                sort_index: self.sort_index,
                 height_offset: self.height_offset,
                 text: text_part,
                 icon: icon_part,
@@ -250,16 +249,7 @@ impl SymbolLayout {
             icon_box_scale: self.tile_pixel_ratio * shaped.icon_size,
             icon_padding,
             height_offset,
-            indexed_feature: IndexedSubfeature {
-                index: feature.index,
-                source_layer_name: Arc::clone(&self.source_layer_name),
-                bucket_leader_id: Arc::clone(&self.bucket_leader_id),
-                sort_index: self.symbols.len(),
-                bucket_instance_id: 0,
-                collision_group_id: 0,
-                overlap_mode: Overlap::Never,
-                stands_at: None,
-            },
+            sort_index: self.symbols.len(),
             key: &key,
             feature_index,
             data_feature_index: feature.index,
