@@ -21,6 +21,7 @@ mod geometry;
 mod output;
 mod simplify;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use clip::{NONE_WHOLE, clip as clip_axis};
@@ -139,7 +140,7 @@ struct Node {
     bbox: Bbox,
     /// The features it was cut from, while the tiles below it aren't cut.
     /// Cutting them holds the lock, so that they're cut once.
-    source: Mutex<Vec<Feature>>,
+    source: Mutex<Box<[Feature]>>,
 }
 
 /// GeoJSON features, cut into tiles up to a maximum zoom. Tiles can be cut
@@ -173,7 +174,7 @@ impl TileIndex {
         };
         let features = clip::clip_to_world::<Y>(features, buffer, tile.line_metrics);
         let index = TileIndex { options, tiles: RwLock::new(HashMap::default()) };
-        index.add(&features, TileId::ROOT, None);
+        index.add(Cow::Owned(features), TileId::ROOT, None);
         index
     }
 
@@ -231,7 +232,7 @@ impl TileIndex {
 
     /// Adds tile `id`, cut from `features`, and cuts the tiles below it: down
     /// to `target` with one, or down to the index's limits without.
-    fn add(&self, features: &[Feature], id: TileId, target: Option<TileId>) {
+    fn add(&self, mut features: Cow<'_, [Feature]>, id: TileId, target: Option<TileId>) {
         let options = &self.options;
         let tolerance = if id.z == options.max_zoom {
             0.0
@@ -239,9 +240,9 @@ impl TileIndex {
             options.tile.tolerance / (2f64.powi(i32::from(id.z)) * f64::from(options.tile.extent))
         };
         let whole_under = options.tile.whole_polygon_tiles() / 2f64.powi(i32::from(id.z));
-        let tile = Tile::new(features, id, options.tile.extent, tolerance, whole_under, options.tile.line_metrics);
+        let tile = Tile::new(&features, id, options.tile.extent, tolerance, whole_under, options.tile.line_metrics);
         let mut bbox = Bbox::EMPTY;
-        for feature in features {
+        for feature in features.iter() {
             bbox.extend(feature.bbox);
         }
 
@@ -251,7 +252,15 @@ impl TileIndex {
                 None => id.z < options.index_max_zoom && tile.num_points > options.index_max_points,
                 Some(target) => id.z < target.z && id.contains(target),
             };
-        let source = if deeper && !cut_below { features.to_vec() } else { Vec::new() };
+        let source = if deeper && !cut_below {
+            let mut source = std::mem::take(&mut features).into_owned().into_boxed_slice();
+            for feature in &mut source {
+                feature.geometry.shrink_to_fit();
+            }
+            source
+        } else {
+            Box::default()
+        };
         let parts = FeatureParts { features: Arc::new(tile.features), whole_polygons: tile.whole_polygons };
         let node = Arc::new(Node { features: Arc::new(parts), bbox, source: Mutex::new(source) });
         // A request that finds the tile before the tiles below it are cut
@@ -259,7 +268,7 @@ impl TileIndex {
         let cutting = cut_below.then(|| node.source.lock());
         self.tiles.write().insert(id, Arc::clone(&node));
         if cut_below {
-            self.cut_below(features, id, bbox, target);
+            self.cut_below(&features, id, bbox, target);
         }
         drop(cutting);
     }
@@ -280,7 +289,7 @@ impl TileIndex {
                 let y = f64::from(id.y) + 0.5 * f64::from(dy);
                 let (y1, y2) = ((y - p) / z2, (y + 0.5 + p) / z2);
                 let quadrant = clip_axis::<Y>(&column, y1, y2, bbox.min.y, bbox.max.y, whole, line_metrics);
-                self.add(&quadrant, id.child(dx, dy), target);
+                self.add(quadrant, id.child(dx, dy), target);
             }
         }
     }

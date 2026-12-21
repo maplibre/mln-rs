@@ -110,6 +110,27 @@ pub(super) enum Geometry {
 }
 
 impl Geometry {
+    pub(super) fn shrink_to_fit(&mut self) {
+        match self {
+            Geometry::Points(points) => points.shrink_to_fit(),
+            Geometry::Lines(lines) => {
+                lines.shrink_to_fit();
+                for line in lines {
+                    line.points.shrink_to_fit();
+                }
+            }
+            Geometry::Polygons(polygons) => {
+                polygons.shrink_to_fit();
+                for polygon in polygons {
+                    polygon.rings.shrink_to_fit();
+                    for ring in &mut polygon.rings {
+                        ring.points.shrink_to_fit();
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn vertices(&self) -> impl Iterator<Item = &Vertex> {
         let (points, lines, polygons) = match self {
             Geometry::Points(points) => (Some(points), None, None),
