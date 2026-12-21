@@ -434,6 +434,13 @@ impl RenderTerrain {
     /// drapes again.
     pub(crate) fn handle_wrap_jump(&mut self) {
         self.drapes = Drapes::default();
+        self.ground_depth.invalidate();
+    }
+
+    /// Forces the ground-depth texture to re-render on the next frame (e.g.
+    /// after a failed render or submission).
+    pub(crate) fn invalidate_ground_depth(&mut self) {
+        self.ground_depth.invalidate();
     }
 
     /// Uploads the GPU objects of the frame's draws.
@@ -467,30 +474,52 @@ impl RenderTerrain {
 
     /// Draws the ground's depth, where the frame has a ground whose depth a
     /// layer reads ([`update_ground`]), in a pass of its own before the
-    /// frame's passes, into its texture.
+    /// frame's passes, into its texture. Skips the pass when the cached
+    /// texture already matches the current view, target, elevation, and
+    /// surface.
     ///
     /// [`update_ground`]: Self::update_ground
-    pub(crate) fn render_ground(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
-        depth_layout: crate::render::paint_parameters::LayerDepthLayout,
-    ) {
+    pub(crate) fn render_ground(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
         if !self.draws.draws_ground() {
             return;
         }
+        let Some(size) = self.ground_depth.size() else {
+            return;
+        };
+        let scissor = parameters.frame_scissor_in(size);
+        if let Some(elevation) = &self.elevation
+            && self.ground_depth.is_current(
+                parameters.view(),
+                parameters.renderable_size,
+                scissor,
+                elevation,
+                self.surface,
+            )
+        {
+            return;
+        }
         let Some(pass) = self.ground_depth.pass(gpu, parameters.context) else {
+            self.ground_depth.invalidate();
             return;
         };
         let state = crate::render::paint_parameters::PassState::new(
             crate::render::pass::Pass::Translucent,
-            depth_layout,
-            parameters.frame_scissor_in(pass.size),
+            crate::render::paint_parameters::LayerDepthLayout::default(),
+            scissor,
         );
         if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
             self.draws.render_ground(gpu, parameters);
         }) {
+            self.ground_depth.invalidate();
             parameters.context.fail(format!("Rendering the ground's pass failed: {error}"));
+        } else if let Some(elevation) = &self.elevation {
+            self.ground_depth.mark_rendered(
+                parameters.view().clone(),
+                parameters.renderable_size,
+                scissor,
+                elevation,
+                self.surface,
+            );
         }
     }
 

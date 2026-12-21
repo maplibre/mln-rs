@@ -843,6 +843,9 @@ impl Encoder {
             orchestrator.terrain().redraw_drapes();
             orchestrator.invalidate_layer_draws();
         }
+        if !submitted_ok || error.is_some() {
+            orchestrator.invalidate_cached_passes();
+        }
         {
             let stats = context.rendering_stats();
             // The frame read back counts as a framebuffer, as an offscreen
@@ -905,7 +908,7 @@ fn draw(
 ) -> Result<(), mln_gfx::gpu::GpuError> {
     // The ground's depth, which the layers that stand on terrain hide
     // behind, in a pass of its own.
-    orchestrator.terrain().render_ground(gpu, parameters, depth_layout);
+    orchestrator.terrain().render_ground(gpu, parameters);
 
     // The layers' targets and the shared targets, which the passes sample,
     // and what the layers do with the frame's commands before its passes;
