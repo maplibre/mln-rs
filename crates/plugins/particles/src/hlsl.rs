@@ -78,9 +78,6 @@ float3 particle_wander(
     float amp,
     float t
 ) {
-    if (amp <= 0.0) {
-        return (float3)0.0;
-    }
     float w0 = sin(TAU * (0.3515625 * t + rho.x));
     float w1 = sin(TAU * (0.76171875 * t + rho.y)) * 0.5;
     float w2 = sin(TAU * (1.51171875 * t + rho.z)) * 0.25;
@@ -105,13 +102,6 @@ Varyings main(VertexInput input) {
     float3 r_spawn = particle_unit(particle_hash(uint3(i, seed_u, 0u)));
     float3 r_motion = particle_unit(particle_hash(uint3(i, seed_u, 1u)));
     float3 r_look = particle_unit(particle_hash(uint3(i, seed_u, 2u)));
-    float3 h3 = particle_unit(particle_hash(uint3(i, seed_u, 3u)));
-    float3 h4 = particle_unit(particle_hash(uint3(i, seed_u, 4u)));
-    float3 h5 = particle_unit(particle_hash(uint3(i, seed_u, 5u)));
-    float3 e0 = particle_dir(h3.xy);
-    float3 e1 = particle_dir(h4.xy);
-    float3 e2 = particle_dir(h5.xy);
-    float3 rho = float3(h3.z, h4.z, h5.z);
 
     // Each particle travels along the layer's mean axis and its own random
     // direction, by the distances the CPU totals in `travel`. Its coefficients
@@ -127,7 +117,21 @@ Varyings main(VertexInput input) {
     float stretch = props.dynamics.z;
     bool stretched = stretch > 0.0;
     float wander_s = props.dynamics.w;
-    float3 wander_now = particle_wander(e0, e1, e2, rho, amp, wander_s);
+    float3 wander_now = (float3)0.0;
+    float3 wander_delta = (float3)0.0;
+    if (amp > 0.0) {
+        float3 h3 = particle_unit(particle_hash(uint3(i, seed_u, 3u)));
+        float3 h4 = particle_unit(particle_hash(uint3(i, seed_u, 4u)));
+        float3 h5 = particle_unit(particle_hash(uint3(i, seed_u, 5u)));
+        float3 e0 = particle_dir(h3.xy);
+        float3 e1 = particle_dir(h4.xy);
+        float3 e2 = particle_dir(h5.xy);
+        float3 rho = float3(h3.z, h4.z, h5.z);
+        wander_now = particle_wander(e0, e1, e2, rho, amp, wander_s);
+        if (stretched) {
+            wander_delta = wander_now - particle_wander(e0, e1, e2, rho, amp, wander_s - stretch);
+        }
+    }
 
     // Wrap head in each octave's anchor lattice so zooming keeps frozen moving
     // particles world-locked, then derive tail directly from velocity and
@@ -139,8 +143,7 @@ Varyings main(VertexInput input) {
     float3 rel = box_u * (frac(r_spawn - pool.xyz + 0.5 + travel + wander_now / box_px - props.volume_eye.xyz * 0.4) - 0.5) + window;
     float3 tail_rel = rel;
     if (stretched) {
-        float3 wander_tail = particle_wander(e0, e1, e2, rho, amp, wander_s - stretch);
-        tail_rel = rel - (v0 * stretch + (wander_now - wander_tail)) * octave_scale;
+        tail_rel = rel - (v0 * stretch + wander_delta) * octave_scale;
     }
 
     float size_units = props.look.x * lerp(0.75, 1.25, r_look.x);
@@ -230,13 +233,26 @@ Varyings main(VertexInput input) {
 #endif
 
     float size_px = clamp(size_units * (props.screen.z / head_clip.w), 0.0, min(props.look.x * 3.0, 256.0));
-    float2 px_head = (head_clip.xy / head_clip.w) / props.screen.xy;
-    float2 px_tail = stretched ? (tail_clip.xy / tail_clip.w) / props.screen.xy : px_head;
-    float span = length(px_head - px_tail);
-
-    // Clamp sub-pixel billboards to a minimum rasterized floor while conserving energy.
     float ratio = max(props.screen.w, 1e-6);
     float floor_px = (stretched ? 2.0 : 4.0) / ratio;
+
+    // Frustum-cull offscreen particles before computing span, floor energy, or spin trig.
+    // Diagonal half-extent (sqrt(2)/2) conservatively covers 45-degree rotated sprites.
+    float2 head_ndc = head_clip.xy / head_clip.w;
+    float2 tail_ndc = stretched ? tail_clip.xy / tail_clip.w : head_ndc;
+    float2 pad = 0.7071068 * max(size_px, floor_px) * abs(props.screen.xy);
+    float2 ndc_min = min(head_ndc, tail_ndc);
+    float2 ndc_max = max(head_ndc, tail_ndc);
+    if (ndc_max.x < -1.0 - pad.x || ndc_min.x > 1.0 + pad.x || ndc_max.y < -1.0 - pad.y || ndc_min.y > 1.0 + pad.y) {
+        collapse_vertex(output);
+        return output;
+    }
+
+    float2 px_head = head_ndc / props.screen.xy;
+    float2 px_tail = stretched ? tail_ndc / props.screen.xy : px_head;
+    float span = stretched ? length(px_head - px_tail) : 0.0;
+
+    // Clamp sub-pixel billboards to a minimum rasterized floor while conserving energy.
     if (size_px < floor_px) {
         float s = size_px / floor_px;
         if (stretched) {
