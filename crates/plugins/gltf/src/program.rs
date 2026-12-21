@@ -33,6 +33,11 @@ use crate::wgsl;
 /// Define passed to `GltfShader` for opaque depth-prepass and shadow-caster draws
 /// so they skip color/lighting work and preserve early-Z.
 pub(crate) const DEPTH_ONLY_DEFINE: &str = "DEPTH_ONLY";
+/// Define passed to `GltfShader` for `ALPHA_MODE_MASK` primitives so non-masked
+/// primitives avoid `discard` and keep early-Z / HSR.
+pub(crate) const ALPHA_MASK_DEFINE: &str = "ALPHA_MASK";
+/// Define passed to `GltfShader` when a primitive binds a base-color texture.
+pub(crate) const HAS_TEXTURE_DEFINE: &str = "HAS_TEXTURE";
 
 /// Per-draw storage block (`drawableVector`, read by both vertex and fragment stages).
 #[repr(C)]
@@ -218,7 +223,7 @@ pub(crate) fn create_programs(host: &Host<'_>) -> Result<GltfPrograms> {
             name: "base_color",
             read: TextureRead::Filtered,
             stages: ShaderStages::Fragment,
-            variants: Variants::All,
+            variants: Variants::Defined(HAS_TEXTURE_DEFINE),
         },
         TextureDesc {
             name: "shadow_map",
