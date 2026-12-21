@@ -75,7 +75,6 @@ FragmentStage vertex vertexMain(",
             $params,
             r") {
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
-    device const ProjectionUBO& projection = projectionVector[uboIndex];
 
     const float2 a_tex = float2(vertx.data.xy);
     const float2 a_size = float2(vertx.data.zw);
@@ -83,24 +82,14 @@ FragmentStage vertex vertexMain(",
 ",
             $early_cull,
             r"
-    // How much of the symbol the ground in front of its anchor leaves.
-#if defined(TERRAIN)
-    const float ground_visible = ground_visibility(
-        projectTileWithElevation(float2(vertx.pos_offset.xy) + drawable.translation, vertx.height_offset, projection),
-        paintParams.world_size.y / paintParams.pixel_ratio, ground_depth);
-#else
-    const float ground_visible = 1.0;
-#endif
     const float2 raw_fade_opacity = unpack_opacity(vertx.fade_opacity);
     const float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
-    const float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
+    const float base_fade = clamp(raw_fade_opacity[0] + fade_change, 0.0, 1.0);
 #if defined(HAS_UNIFORM_u_opacity)
-    const half visible_opacity = half(fade_opacity);
-    const bool invisible = fade_opacity == 0.0;
+    const bool invisible = base_fade == 0.0 || vertx.projected_pos.x < -1e30;
 #else
     const float paint_opacity = unpack_mix_float(vertx.opacity, drawable.opacity_t);
-    const half visible_opacity = half(fade_opacity * paint_opacity);
-    const bool invisible = fade_opacity == 0.0 || paint_opacity == 0.0;
+    const bool invisible = base_fade == 0.0 || paint_opacity == 0.0 || vertx.projected_pos.x < -1e30;
 #endif
 
     // This will check to see if the opacity is zero and push the triangle offscreen if it is
@@ -113,19 +102,8 @@ FragmentStage vertex vertexMain(",
         };
     }
 
+    device const ProjectionUBO& projection = projectionVector[uboIndex];
     const float2 a_pos = float2(vertx.pos_offset.xy);
-    const float2 a_offset = float2(vertx.pos_offset.zw);
-    const float segment_angle = -vertx.projected_pos[2];
-
-    float size;
-    if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
-        size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
-    } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawable.size;
-    }
-
     const float2 translated_a_pos = a_pos + drawable.translation;
     const float4 projectedPoint = projectTileWithElevation(translated_a_pos, vertx.height_offset, projection);
     if (!drawable.pitch_with_map) {
@@ -141,6 +119,39 @@ FragmentStage vertex vertexMain(",
                                    c_offscreen_degenerate_triangle_location, 1.0),
             };
         }
+    }
+
+    // How much of the symbol the ground in front of its anchor leaves.
+#if defined(TERRAIN)
+    const float ground_visible = ground_visibility(
+        projectedPoint, paintParams.world_size.y / paintParams.pixel_ratio, ground_depth);
+    const float fade_opacity = min(ground_visible, base_fade);
+    if (fade_opacity == 0.0) {
+        return {
+            .position = float4(c_offscreen_degenerate_triangle_location,
+                               c_offscreen_degenerate_triangle_location,
+                               c_offscreen_degenerate_triangle_location, 1.0),
+        };
+    }
+#else
+    const float fade_opacity = base_fade;
+#endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const half visible_opacity = half(fade_opacity);
+#else
+    const half visible_opacity = half(fade_opacity * paint_opacity);
+#endif
+
+    const float2 a_offset = float2(vertx.pos_offset.zw);
+    const float segment_angle = -vertx.projected_pos[2];
+
+    float size;
+    if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+        size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
+    } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
+        size = a_size_min / 128.0;
+    } else {
+        size = drawable.size;
     }
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
@@ -189,6 +200,8 @@ FragmentStage vertex vertexMain(",
         projected_pos = float4(projected_pos_xy, height, 1.0);
     } else if (drawable.pitch_with_map) {
         projected_pos = drawable.label_plane_matrix * float4(projected_pos_xy + drawable.translation, vertx.height_offset, 1.0);
+    } else if (all(projected_pos_xy == a_pos)) {
+        projected_pos = drawable.label_plane_matrix * projectedPoint;
     } else {
         projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, vertx.height_offset, projection);
     }

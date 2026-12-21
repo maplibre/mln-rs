@@ -60,27 +60,14 @@ Varyings main(",
 ",
             $early_cull,
             r"
-    float4 pos_offset = float4(input.a_pos_offset);
-    float2 translation = drawableVector[ubo_index].translation;
-
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    float ground_visible = ground_visibility(
-        projectTileWithElevation(pos_offset.xy + translation, input.a_height_offset),
-        paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    float ground_visible = 1.0;
-#endif
     float2 raw_fade_opacity = unpack_opacity(input.a_fade_opacity);
     float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
-    float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
+    float base_fade = clamp(raw_fade_opacity[0] + fade_change, 0.0, 1.0);
 #if defined(HAS_UNIFORM_u_opacity)
-    float final_opacity = fade_opacity;
-    bool invisible = fade_opacity == 0.0;
+    bool invisible = base_fade == 0.0 || input.a_projected_pos.x < -1e30;
 #else
     float opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
-    float final_opacity = fade_opacity * opacity;
-    bool invisible = fade_opacity == 0.0 || opacity == 0.0;
+    bool invisible = base_fade == 0.0 || opacity == 0.0 || input.a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
     // rasterized. All four vertices of a quad share its fade and opacity.
@@ -89,21 +76,9 @@ Varyings main(",
         return output;
     }
 
+    float4 pos_offset = float4(input.a_pos_offset);
     float2 a_pos = pos_offset.xy;
-    float2 a_offset = pos_offset.zw;
-    float segment_angle = -input.a_projected_pos[2];
-
-    int is_size_zoom_constant = drawableVector[ubo_index].is_size_zoom_constant;
-    int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
-    float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = lerp(a_size_min, a_size[1], drawableVector[ubo_index].size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawableVector[ubo_index].size;
-    }
-
+    float2 translation = drawableVector[ubo_index].translation;
     int pitch_with_map = drawableVector[ubo_index].pitch_with_map;
     float2 translated_a_pos = a_pos + translation;
     float4 projectedPoint = projectTileWithElevation(translated_a_pos, input.a_height_offset);
@@ -124,6 +99,39 @@ Varyings main(",
             output.position = float4(-2.0, -2.0, -2.0, 1.0);
             return output;
         }
+    }
+
+    // How much of the symbol the ground in front of its anchor leaves.
+#ifdef TERRAIN
+    float ground_visible = ground_visibility(
+        projectedPoint,
+        paintParams.world_size.y / paintParams.pixel_ratio);
+    float fade_opacity = min(ground_visible, base_fade);
+    if (fade_opacity == 0.0) {
+        output.position = float4(-2.0, -2.0, -2.0, 1.0);
+        return output;
+    }
+#else
+    float fade_opacity = base_fade;
+#endif
+#if defined(HAS_UNIFORM_u_opacity)
+    float final_opacity = fade_opacity;
+#else
+    float final_opacity = fade_opacity * opacity;
+#endif
+
+    float2 a_offset = pos_offset.zw;
+    float segment_angle = -input.a_projected_pos[2];
+
+    int is_size_zoom_constant = drawableVector[ubo_index].is_size_zoom_constant;
+    int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
+    float size;
+    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
+        size = lerp(a_size_min, a_size[1], drawableVector[ubo_index].size_t) / 128.0;
+    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+        size = a_size_min / 128.0;
+    } else {
+        size = drawableVector[ubo_index].size;
     }
     float camera_to_anchor_distance = projectedPoint.w;
     output.anchor_inv_w = 1.0 / camera_to_anchor_distance;
@@ -174,6 +182,8 @@ Varyings main(",
         projected_pos = float4(projected_pos_xy, height, 1.0);
     } else if (pitch_with_map != 0) {
         projected_pos = mul(drawableVector[ubo_index].label_plane_matrix, float4(projected_pos_xy + translation, input.a_height_offset, 1.0));
+    } else if (all(projected_pos_xy == a_pos)) {
+        projected_pos = mul(drawableVector[ubo_index].label_plane_matrix, projectedPoint);
     } else {
         projected_pos = mul(drawableVector[ubo_index].label_plane_matrix, projectTileWithElevation(projected_pos_xy + translation, input.a_height_offset));
     }
