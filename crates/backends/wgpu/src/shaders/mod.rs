@@ -47,13 +47,13 @@ mod tests {
                 "@group(1) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;",
             ]
         );
-        assert!(plain.vertex_input.contains("    @location(1) color: vec4<f32>,\n"));
+        assert!(plain.vertex_input.contains("    @location(2) color: vec4<f32>,\n"));
         assert!(!plain.vertex_input.contains("ground_height"));
 
         // Over terrain, with its color from its uniform.
         let standing = declaration(&CIRCLE, &[Property::new("color")], ProjectionVariant::Terrain);
         assert!(!standing.vertex_input.contains(" color:"));
-        assert!(standing.vertex_input.contains("    @location(8) ground_height: f32,\n"));
+        assert!(standing.vertex_input.contains("    @location(9) ground_height: f32,\n"));
         assert!(standing.declarations.contains("@group(1) @binding(3) var ground_depth: texture_2d<f32>;\n"));
         assert!(!standing.declarations.contains("ground_depth_sampler"));
         assert_eq!(standing.index, DrawIndex::Uniform(2));

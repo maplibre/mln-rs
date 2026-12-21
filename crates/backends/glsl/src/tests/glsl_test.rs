@@ -536,8 +536,9 @@ fn descriptor_slots_resolve_to_the_packed_ids() {
 }
 
 // No program has more attributes and textures than a shader can have. Only
-// the fill extrusion walls, the ground occlusion around them, the instanced
-// fill outlines, and the curved globe point grids have instance attributes.
+// circles, the fill extrusion walls, the ground occlusion around them, the
+// instanced fill outlines, and the instanced heatmap programs have instance
+// attributes.
 #[test]
 fn the_programs_fit_a_shader() {
     for (program, _) in programs() {
@@ -545,7 +546,7 @@ fn the_programs_fit_a_shader() {
         assert!(program.textures.len() <= IMAGE_TEXTURE_COUNT, "{}", program.name);
         let instanced = matches!(
             program.name,
-            "CircleGridShader"
+            "CircleShader"
                 | "HeatmapGridShader"
                 | "HeatmapShapeShader"
                 | "FillExtrusionGroundOcclusionShader"

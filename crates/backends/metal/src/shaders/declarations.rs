@@ -244,9 +244,10 @@ mod tests {
     #[test]
     fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
         let input = vertex_input(&CIRCLE);
-        assert!(input.contains("    short2 pos [[attribute(0)]];\n"), "{input}");
-        assert!(input.contains("#if !defined(HAS_UNIFORM_u_color)\n    float4 color [[attribute(1)]];\n#endif\n"));
-        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(8)]];\n#endif\n"));
+        assert!(input.contains("    float2 extrude [[attribute(0)]];\n"), "{input}");
+        assert!(input.contains("    short2 pos [[attribute(1)]];\n"), "{input}");
+        assert!(input.contains("#if !defined(HAS_UNIFORM_u_color)\n    float4 color [[attribute(2)]];\n#endif\n"));
+        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(9)]];\n#endif\n"));
     }
 
     #[test]

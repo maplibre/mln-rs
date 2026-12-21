@@ -714,7 +714,7 @@ impl RenderHeatmapLayer {
                 continue;
             };
             if repaint && let Some(paint) = binders.bind_paint(res, geometry, evaluated).vertices {
-                draw.set_paint(res, &paint, |_| per_quad(paint.clone()));
+                draw.set_paint(res, &paint);
             }
             // Over terrain, the kernels stand on the frame's ground. They
             // don't hide behind it: their density adds up on the screen.
