@@ -10,7 +10,9 @@ pub(crate) const RASTER: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float3 pos0;
+#ifdef RASTER_FADE
     float3 pos1;
+#endif
     // How much of the parent's image shows, and the fading opacity.
     float2 fade;
 };
@@ -41,7 +43,6 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     // This is also the same value as the EXTENT we are using for our tile buffer pos coordinates,
     // so math for modifying either is consistent.
     const float2 pos0 = float2(vertx.texture_pos) / 8192.0;
-    const float2 pos1 = (pos0 * drawable.scale_parent) + drawable.tl_parent;
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
     const float weight = mix(1.0 / denominator, 1.0, props.image_warp.z);
@@ -49,17 +50,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return {
         .position    = position,
         .pos0        = float3(pos0 * weight, weight),
-        .pos1        = float3(pos1 * weight, weight),
+#ifdef RASTER_FADE
+        .pos1        = float3(((pos0 * drawable.scale_parent) + drawable.tl_parent) * weight, weight),
+#endif
         .fade        = float2(drawable.fade_t, drawable.fade_opacity),
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    // read and cross-fade colors from the main and parent tiles
     float4 color0 = image0.sample(image0_sampler, in.pos0.xy / in.pos0.z);
+#ifdef RASTER_FADE
+    // read and cross-fade colors from the main and parent tiles
     float4 color1 = image1.sample(image1_sampler, in.pos1.xy / in.pos1.z);
     // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     float4 color = mix(color0, color1, in.fade.x);
+#else
+    float4 color = color0;
+#endif
+
+#ifdef RASTER_COLOR_ADJUST
     if (color.a > 0.0) {
         color.rgb = color.rgb / color.a;
     }
@@ -84,6 +93,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float3 low_vec = float3(props.brightness_high, props.brightness_high, props.brightness_high);
 
     return half4(mln_fog(float4(mix(high_vec, low_vec, rgb) * color.a, color.a), in.position.w, paintParams));
+#else
+    return half4(mln_fog(color * (props.opacity * in.fade.y), in.position.w, paintParams));
+#endif
 }
 ",
     fast_math: true,

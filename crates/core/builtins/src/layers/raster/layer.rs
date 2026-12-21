@@ -118,6 +118,17 @@ impl RenderRasterLayer {
         *values.paint.raster_opacity.uniform() >= 1.0 && Self::composite(values).is_none()
     }
 
+    /// Whether any color adjustment property of `values` differs from
+    /// identity.
+    fn color_adjusted(values: &EvaluatedLayer<Raster>) -> bool {
+        let paint = &values.paint;
+        *paint.raster_hue_rotate.uniform() != 0.0
+            || *paint.raster_saturation.uniform() != 0.0
+            || *paint.raster_contrast.uniform() != 0.0
+            || *paint.raster_brightness_min.uniform() != 0.0
+            || *paint.raster_brightness_max.uniform() != 1.0
+    }
+
     /// The sampler of the layer's tile textures for the evaluated
     /// properties of `values`, of textures with mips if `mipmapped`. A
     /// linear one reads their mips, anisotropically, so that a tile seen at a
@@ -279,19 +290,21 @@ fn contrast_factor(contrast: f32) -> f32 {
 }
 
 /// The mesh of a raster draw of `geometry` with `shader`, which binds
-/// `texture` as its first image and `parent`, the image it fades with, as
-/// its second. It blends until a frame's draw of it says otherwise
+/// `texture` as its first image and optionally `parent`, the image it fades
+/// with, as its second. It blends until a frame's draw of it says otherwise
 /// ([`raster_draw`]).
 fn new_mesh(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
     geometry: &TileGeometry,
     texture: &Texture,
-    parent: &Texture,
+    parent: Option<&Texture>,
 ) -> Mesh {
     let mut textures = Textures::default();
     textures[IMAGE0_SLOT] = Some(texture.clone());
-    textures[IMAGE1_SLOT] = Some(parent.clone());
+    if let Some(parent) = parent {
+        textures[IMAGE1_SLOT] = Some(parent.clone());
+    }
     let TileGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
     res.mesh(MeshDesc {
         shader: shader.clone(),
@@ -337,7 +350,13 @@ impl Layer for RenderRasterLayer {
 
     /// The images' shader.
     fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
-        let key = cx.res.shader_key(&programs::RASTER, Uniforms::default(), cx.projection);
+        let mut key = cx.res.shader_key(&programs::RASTER, Uniforms::default(), cx.projection);
+        if Self::color_adjusted(&cx.values.evaluated) {
+            key = key.with_define(programs::RASTER_COLOR_ADJUST);
+        }
+        if !Self::tile_fade(&cx.values.evaluated).is_zero() {
+            cx.add(key.clone().with_define(programs::RASTER_FADE));
+        }
         cx.add(key);
         if Self::composite(&cx.values.evaluated).is_some() {
             cx.add_composite();
@@ -356,8 +375,12 @@ impl Layer for RenderRasterLayer {
     ) -> Option<ImageDraw> {
         let mipmapped = matches!(data, RasterTile::Tile(_));
         let sampler = Self::sampler_state(cx.values, mipmapped);
+        let color_adjusted = Self::color_adjusted(&cx.values.evaluated);
         let res = &mut cx.res;
-        let raster_shader = res.shader_key(&programs::RASTER, Uniforms::default(), cx.base.projection_variant);
+        let mut raster_shader = res.shader_key(&programs::RASTER, Uniforms::default(), cx.base.projection_variant);
+        if color_adjusted {
+            raster_shader = raster_shader.with_define(programs::RASTER_COLOR_ADJUST);
+        }
         let tile_id = tile.draw_id();
         let draw_geometry = match data {
             // An image source's image draws on its mesh, once it has one.
@@ -375,9 +398,8 @@ impl Layer for RenderRasterLayer {
             }
         };
         let texture = Self::texture(previous, sampler, mipmapped, res, data)?;
-        let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture.texture, &texture.texture);
+        let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture.texture, None);
         mesh.set_sampler(res, IMAGE0_SLOT, Some(sampler));
-        mesh.set_sampler(res, IMAGE1_SLOT, Some(sampler));
         Some(ImageDraw {
             mesh,
             image: data.id(),
@@ -400,6 +422,7 @@ impl Layer for RenderRasterLayer {
         self.geometry.prepare(cx.base.projection_variant);
         let duration = Self::tile_fade(&cx.values.evaluated);
         let draws_opaque = Self::draws_opaque(&cx.values.evaluated);
+        let color_adjusted = Self::color_adjusted(&cx.values.evaluated);
         let mut parent_images = Vec::new();
         for tile in render_tiles {
             let fade = tile.fade();
@@ -413,7 +436,7 @@ impl Layer for RenderRasterLayer {
             };
             let sampler = Self::sampler_state(cx.values, kept.mipmapped);
             kept.mesh.set_sampler(&mut cx.res, IMAGE0_SLOT, Some(sampler));
-            kept.mesh.set_sampler(&mut cx.res, IMAGE1_SLOT, Some(sampler));
+            kept.mesh.set_shader_define(&mut cx.res, programs::RASTER_COLOR_ADJUST, color_adjusted);
             let fade = fade.map_or(Fade::NONE, |fade| {
                 Fade::new(&tile.id(), parent.as_ref().map(|(id, ..)| id), fade.shown(duration))
             });
@@ -428,8 +451,11 @@ impl Layer for RenderRasterLayer {
                     let res = &mut cx.res;
                     let (shader, geometry, own) = (&kept.shader, &kept.geometry, &kept.texture.texture);
                     let (_, parent_opaque, mesh) = kept.faded.get_or_insert_with(|| {
-                        (image, texture.opaque, new_mesh(res, shader, geometry, own, &texture.texture))
+                        let mut faded_shader = shader.clone().with_define(programs::RASTER_FADE);
+                        faded_shader.set_define(programs::RASTER_COLOR_ADJUST, color_adjusted);
+                        (image, texture.opaque, new_mesh(res, &faded_shader, geometry, own, Some(&texture.texture)))
                     });
+                    mesh.set_shader_define(res, programs::RASTER_COLOR_ADJUST, color_adjusted);
                     mesh.set_sampler(res, IMAGE0_SLOT, Some(sampler));
                     mesh.set_sampler(res, IMAGE1_SLOT, Some(sampler));
                     (&*mesh, opaque && *parent_opaque)
