@@ -212,9 +212,11 @@ mod wasm_state {
     }
 }
 
-/// The most worker threads of a context's default pool.
 #[cfg(not(target_family = "wasm"))]
-const POOL_THREADS: usize = 4;
+fn default_pool_threads() -> usize {
+    // Leave room for the UI and render threads when the device has enough cores.
+    std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(4, 8))
+}
 
 #[cfg(not(target_family = "wasm"))]
 fn default_font_face_engine() -> Arc<dyn FontFaceEngine> {
@@ -320,7 +322,7 @@ impl Context {
             None => (Arc::clone(NetworkController::global().status()), true),
         };
         #[cfg(not(target_family = "wasm"))]
-        let pool = Pool::new(POOL_THREADS);
+        let pool = Pool::new(default_pool_threads());
         #[cfg(target_family = "wasm")]
         let (pool, web_state) = {
             let pool = Pool::local();
