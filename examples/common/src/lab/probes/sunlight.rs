@@ -22,10 +22,17 @@ const MAX_HOUR: f64 = 20.0;
 const HOURS_PER_SECOND: f64 = 0.8;
 const PRESET_TRANSITION_MS: u32 = 350;
 
-const AO_WALL_INTENSITY: f64 = 0.55;
-const AO_WALL_RADIUS: f64 = 4.5;
-const AO_GROUND_INTENSITY: f64 = 0.65;
-const AO_GROUND_RADIUS: f64 = 5.0;
+fn building_paint(ao: bool) -> [(&'static str, &'static str); 7] {
+    [
+        ("fill-extrusion-opacity", "1"),
+        ("fill-extrusion-color", r##"["coalesce",["get","colour"],"#e2dcd2"]"##),
+        ("fill-extrusion-vertical-gradient", "true"),
+        ("fill-extrusion-ambient-occlusion-wall-intensity", if ao { "0.55" } else { "0" }),
+        ("fill-extrusion-ambient-occlusion-wall-radius", "4.5"),
+        ("fill-extrusion-ambient-occlusion-ground-intensity", if ao { "0.65" } else { "0" }),
+        ("fill-extrusion-ambient-occlusion-ground-radius", "5"),
+    ]
+}
 
 struct CityPreset {
     id: &'static str,
@@ -186,19 +193,6 @@ const KEYFRAMES: &[DayKeyframe] = &[
     },
 ];
 
-#[derive(Clone, Copy)]
-struct SolarSample {
-    azimuth: f64,
-    polar: f64,
-    sun_rgb: [f64; 3],
-    sun_intensity: f64,
-    ambient_rgb: [f64; 3],
-    ambient_intensity: f64,
-    sky_rgb: [f64; 3],
-    horizon_rgb: [f64; 3],
-    fog_rgb: [f64; 3],
-}
-
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
@@ -208,26 +202,17 @@ fn lerp_rgb(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 }
 
 fn rgb_hex(rgb: [f64; 3]) -> String {
-    let r = rgb[0].round().clamp(0.0, 255.0) as u8;
-    let g = rgb[1].round().clamp(0.0, 255.0) as u8;
-    let b = rgb[2].round().clamp(0.0, 255.0) as u8;
+    let [r, g, b] = rgb.map(|component| component.round().clamp(0.0, 255.0) as u8);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn sample_day(hour: f64) -> SolarSample {
-    let h = hour.clamp(MIN_HOUR, MAX_HOUR);
-    let mut a = KEYFRAMES[0];
-    let mut b = KEYFRAMES[KEYFRAMES.len() - 1];
-    for pair in KEYFRAMES.windows(2) {
-        if h >= pair[0].hour && h <= pair[1].hour {
-            a = pair[0];
-            b = pair[1];
-            break;
-        }
-    }
-    let span = (b.hour - a.hour).max(1e-6);
-    let t = ((h - a.hour) / span).clamp(0.0, 1.0);
-    SolarSample {
+fn sample_day(hour: f64) -> DayKeyframe {
+    let hour = hour.clamp(MIN_HOUR, MAX_HOUR);
+    let next = KEYFRAMES.partition_point(|frame| frame.hour < hour).clamp(1, KEYFRAMES.len() - 1);
+    let (a, b) = (KEYFRAMES[next - 1], KEYFRAMES[next]);
+    let t = (hour - a.hour) / (b.hour - a.hour);
+    DayKeyframe {
+        hour,
         azimuth: lerp(a.azimuth, b.azimuth, t),
         polar: lerp(a.polar, b.polar, t),
         sun_rgb: lerp_rgb(a.sun_rgb, b.sun_rgb, t),
@@ -251,11 +236,9 @@ fn format_clock(hours: f64) -> String {
 /// restores the host catalog style cleanly.
 #[derive(Default)]
 struct SavedStyle {
-    captured: bool,
+    light: Option<String>,
     sky: Option<String>,
-    building_color: Option<String>,
-    building_opacity: Option<String>,
-    hillshade_visibility: Option<String>,
+    layers: Vec<(String, &'static str, Option<String>)>,
 }
 
 pub(crate) struct SunlightProbe {
@@ -267,7 +250,7 @@ pub(crate) struct SunlightProbe {
     ambient_occlusion: bool,
     shade_labels: bool,
     last_ui_minute_bucket: i32,
-    saved: SavedStyle,
+    saved: Option<SavedStyle>,
 }
 
 impl Default for SunlightProbe {
@@ -281,7 +264,7 @@ impl Default for SunlightProbe {
             ambient_occlusion: true,
             shade_labels: false,
             last_ui_minute_bucket: (16.75 * 12.0) as i32,
-            saved: SavedStyle::default(),
+            saved: None,
         }
     }
 }
@@ -299,7 +282,7 @@ impl SunlightProbe {
         }
     }
 
-    pub(crate) fn light_json(&self, transition_ms: u32) -> String {
+    fn light_json(&self, transition_ms: u32) -> String {
         let s = sample_day(self.time_hours);
         let tr = json!({ "duration": transition_ms, "delay": 0 });
         json!({
@@ -322,7 +305,7 @@ impl SunlightProbe {
         .to_string()
     }
 
-    pub(crate) fn sky_json(&self, transition_ms: u32) -> String {
+    fn sky_json(&self, transition_ms: u32) -> String {
         let s = sample_day(self.time_hours);
         let tr = json!({ "duration": transition_ms, "delay": 0 });
         json!({
@@ -350,39 +333,13 @@ impl SunlightProbe {
     }
 
     fn apply_buildings(&self, cx: &mut ProbeCx<'_>) {
-        let ao = self.ambient_occlusion;
         cx.edit_style(|style| {
-            if style.layer(BUILDING_3D_LAYER).is_none() {
-                return Ok(());
+            if style.layer(BUILDING_3D_LAYER).is_some() {
+                for (property, value) in building_paint(self.ambient_occlusion) {
+                    style.set_layer_property_json(BUILDING_3D_LAYER, property, value)?;
+                }
             }
-            style.set_layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-opacity", "1")?;
-            style.set_layer_property_json(
-                BUILDING_3D_LAYER,
-                "fill-extrusion-color",
-                r##"["coalesce",["get","colour"],"#e2dcd2"]"##,
-            )?;
-            style.set_layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-vertical-gradient", "true")?;
-            let (wall_i, ground_i) = if ao { (AO_WALL_INTENSITY, AO_GROUND_INTENSITY) } else { (0.0, 0.0) };
-            style.set_layer_property_json(
-                BUILDING_3D_LAYER,
-                "fill-extrusion-ambient-occlusion-wall-intensity",
-                &format!("{wall_i:.2}"),
-            )?;
-            style.set_layer_property_json(
-                BUILDING_3D_LAYER,
-                "fill-extrusion-ambient-occlusion-wall-radius",
-                &format!("{AO_WALL_RADIUS:.1}"),
-            )?;
-            style.set_layer_property_json(
-                BUILDING_3D_LAYER,
-                "fill-extrusion-ambient-occlusion-ground-intensity",
-                &format!("{ground_i:.2}"),
-            )?;
-            style.set_layer_property_json(
-                BUILDING_3D_LAYER,
-                "fill-extrusion-ambient-occlusion-ground-radius",
-                &format!("{AO_GROUND_RADIUS:.1}"),
-            )
+            Ok(())
         });
     }
 
@@ -413,75 +370,51 @@ impl SunlightProbe {
         });
     }
 
-    fn capture_and_apply_all(&mut self, cx: &mut ProbeCx<'_>, transition_ms: u32) {
-        if !self.saved.captured {
-            let mut captured = SavedStyle::default();
-            cx.edit_style(|style| {
-                captured.sky = style.root_property_json("sky").ok().flatten();
-                if style.layer(BUILDING_3D_LAYER).is_some() {
-                    captured.building_color =
-                        style.layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-color").ok().flatten();
-                    captured.building_opacity =
-                        style.layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-opacity").ok().flatten();
+    fn capture_and_apply_all(&mut self, cx: &mut ProbeCx<'_>) {
+        self.saved = None;
+        cx.edit_style(|style| {
+            let mut saved = SavedStyle {
+                light: style.root_property_json("light")?,
+                sky: style.root_property_json("sky")?,
+                layers: Vec::new(),
+            };
+            for layer in style.layers() {
+                let id = layer.id();
+                let mut save = |property: &'static str| {
+                    let value = style.layer_property_json(id, property)?;
+                    saved.layers.push((id.to_owned(), property, value));
+                    Ok::<_, mln_style::error::Error>(())
+                };
+                if id == BUILDING_3D_LAYER {
+                    for (property, _) in building_paint(self.ambient_occlusion) {
+                        save(property)?;
+                    }
+                } else if id == TERRAIN_HILLSHADE {
+                    save("visibility")?;
+                } else if layer.info().name() == "symbol" {
+                    save(SYMBOL_LIGHTING_MIX)?;
                 }
-                if style.layer(TERRAIN_HILLSHADE).is_some() {
-                    captured.hillshade_visibility =
-                        style.layer_property_json(TERRAIN_HILLSHADE, "visibility").ok().flatten();
-                }
-                captured.captured = true;
-                Ok(())
-            });
-            self.saved = captured;
+            }
+            self.saved = Some(saved);
+            Ok(())
+        });
+        if self.saved.is_some() {
+            self.apply_atmosphere(cx, 0);
+            Self::hide_hillshade(cx);
+            self.apply_buildings(cx);
+            self.apply_label_mix(cx);
         }
-        self.apply_atmosphere(cx, transition_ms);
-        Self::hide_hillshade(cx);
-        self.apply_buildings(cx);
-        self.apply_label_mix(cx);
     }
 
     fn restore_style(&mut self, cx: &mut ProbeCx<'_>) {
-        let saved = std::mem::take(&mut self.saved);
+        let Some(saved) = self.saved.take() else { return };
         cx.edit_style(|style| {
-            style.set_root_property_json("light", "null")?;
-            let sky = saved.sky.as_deref().unwrap_or("null");
-            style.set_root_property_json("sky", sky)?;
-            if style.layer(TERRAIN_HILLSHADE).is_some() {
-                let vis = saved.hillshade_visibility.as_deref().unwrap_or(r#""visible""#);
-                style.set_layer_property_json(TERRAIN_HILLSHADE, "visibility", vis)?;
-            }
-            if style.layer(BUILDING_3D_LAYER).is_some() {
-                let opacity = saved.building_opacity.as_deref().unwrap_or("null");
-                let color = saved.building_color.as_deref().unwrap_or("null");
-                style.set_layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-opacity", opacity)?;
-                style.set_layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-color", color)?;
-                style.set_layer_property_json(
-                    BUILDING_3D_LAYER,
-                    "fill-extrusion-ambient-occlusion-wall-intensity",
-                    "null",
-                )?;
-                style.set_layer_property_json(
-                    BUILDING_3D_LAYER,
-                    "fill-extrusion-ambient-occlusion-wall-radius",
-                    "null",
-                )?;
-                style.set_layer_property_json(
-                    BUILDING_3D_LAYER,
-                    "fill-extrusion-ambient-occlusion-ground-intensity",
-                    "null",
-                )?;
-                style.set_layer_property_json(
-                    BUILDING_3D_LAYER,
-                    "fill-extrusion-ambient-occlusion-ground-radius",
-                    "null",
-                )?;
-            }
-            let symbol_ids: Vec<String> = style
-                .layers()
-                .filter(|layer| layer.info().name() == "symbol")
-                .map(|layer| layer.id().to_owned())
-                .collect();
-            for id in symbol_ids {
-                style.set_layer_property_json(&id, SYMBOL_LIGHTING_MIX, "null")?;
+            style.set_root_property_json("light", saved.light.as_deref().unwrap_or("null"))?;
+            style.set_root_property_json("sky", saved.sky.as_deref().unwrap_or("null"))?;
+            for (id, property, value) in saved.layers {
+                if style.layer(&id).is_some() {
+                    style.set_layer_property_json(&id, property, value.as_deref().unwrap_or("null"))?;
+                }
             }
             Ok(())
         });
@@ -574,16 +507,14 @@ impl Probe for SunlightProbe {
     }
 
     fn activate(&mut self, cx: &mut ProbeCx<'_>) {
-        self.saved = SavedStyle::default();
         cx.emit(LabEffect::LoadCatalogStyle(BASE_STYLE));
-        self.capture_and_apply_all(cx, 0);
+        self.capture_and_apply_all(cx);
         let city = CITIES.iter().find(|c| c.id == self.active_city).unwrap_or(&CITIES[0]);
         Self::fly_to_city(city, cx);
     }
 
     fn on_style_loaded(&mut self, cx: &mut ProbeCx<'_>) {
-        self.saved = SavedStyle::default();
-        self.capture_and_apply_all(cx, 0);
+        self.capture_and_apply_all(cx);
     }
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
@@ -681,6 +612,7 @@ mod tests {
                     "vec": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } },
                     "terrain": { "type": "raster-dem", "tiles": ["https://example.com/{z}/{x}/{y}.png"] }
                 },
+                "light": { "intensity": 0.3 },
                 "sky": { "sky-color": "#88c6fc", "horizon-color": "#ffffff", "fog-color": "#ffffff" },
                 "layers": [
                     { "id": "bg", "type": "background", "paint": { "background-color": "#f4f2ec" } },
@@ -689,7 +621,7 @@ mod tests {
                         "id": "building-3d",
                         "type": "fill-extrusion",
                         "source": "vec",
-                        "paint": { "fill-extrusion-color": "#d8d3cb", "fill-extrusion-opacity": 0.8 }
+                        "paint": { "fill-extrusion-color": "#d8d3cb", "fill-extrusion-opacity": 0.8, "fill-extrusion-vertical-gradient": false }
                     },
                     { "id": "place-labels", "type": "symbol", "source": "vec" }
                 ]
@@ -717,6 +649,7 @@ mod tests {
     #[test]
     fn sunlight_applies_ground_lighting_ao_label_mix_animation_and_restores_on_deactivate() {
         let mut map = test_map_with_liberty_like_layers();
+        let original_light = map.style().root_property_json("light").unwrap();
         let mut lab = Lab::new();
 
         let effects = lab.select_probe(Some("sunlight"), &mut map);
@@ -794,7 +727,7 @@ mod tests {
         let after_light = map.style().root_property_json("light").unwrap().unwrap();
         assert_ne!(before_light, after_light);
 
-        // Deactivating restores hillshade visibility, sky, building opacity, and default light.
+        // Deactivating restores hillshade visibility, sky, building opacity, and the original light.
         let _ = lab.select_probe(None, &mut map);
         assert!(!lab.needs_tick());
         assert_eq!(map.style().layer_property_json(TERRAIN_HILLSHADE, "visibility").unwrap(), None);
@@ -812,6 +745,10 @@ mod tests {
                 .abs()
                 < 1e-4
         );
-        assert_eq!(map.style().root_property_json("light").unwrap(), None);
+        assert_eq!(map.style().root_property_json("light").unwrap(), original_light);
+        assert_eq!(
+            map.style().layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-vertical-gradient").unwrap().as_deref(),
+            Some("false")
+        );
     }
 }
