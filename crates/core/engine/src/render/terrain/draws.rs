@@ -9,7 +9,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::{Define, Program};
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
-use mln_style::crs::{GroundFrame, LocalGroundFrame};
+use mln_style::crs::LocalGroundFrame;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::mesh::{TerrainMesh, TerrainVertex};
@@ -423,7 +423,7 @@ fn sets<'a>(
         .chain(ground.iter_mut().map(|draws| (Set::Ground, draws)))
 }
 
-/// Reciprocal horizontal meters per DEM texel along east and south at the
+/// Reciprocal horizontal meters per DEM texel along the grid axes at the
 /// tile's north and south edges: `[inv_mx_n, inv_my_n, inv_mx_s, inv_my_s]`.
 fn dem_texel_scale(tile: CanonicalTileID, dem_z: u8, dim: u32, world: &mln_style::crs::WorldMapping) -> [f32; 4] {
     let tiles = 2f64.powi(i32::from(tile.z));
@@ -435,10 +435,8 @@ fn dem_texel_scale(tile: CanonicalTileID, dem_z: u8, dim: u32, world: &mln_style
     world.local_ground_frames(&[[x, y_n], [x, y_s], [x, y_c]], &mut frames);
     let dem_texels_per_world = f64::from(dim) * 2f64.powi(i32::from(dem_z));
     let inv_m = |frame: LocalGroundFrame| -> Option<[f32; 2]> {
-        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frame.metric_frame()?;
-        let inv_x = (ex.hypot(ey) * dem_texels_per_world) as f32;
-        let inv_y = (nx.hypot(ny) * dem_texels_per_world) as f32;
-        (inv_x.is_finite() && inv_y.is_finite()).then_some([inv_x, inv_y])
+        let scale = frame.metric_frame()?.grid_units_per_meter()?.map(|s| (s * dem_texels_per_world) as f32);
+        scale.iter().all(|s| s.is_finite()).then_some(scale)
     };
     let center = inv_m(frames[2]).unwrap_or([0.0, 0.0]);
     let north = inv_m(frames[0]).unwrap_or(center);

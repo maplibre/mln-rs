@@ -1527,8 +1527,8 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
     let sampler = gpu.create_sampler(SamplerState::default())?;
     // The heatmap's texture, the image, looked up in its color ramp, the
     // image again, through the sampler: red over the target.
-    let paint = GlobalPaintParamsUBO { world_size: [1.0, 1.0], ..GlobalPaintParamsUBO::default() };
-    let props = HeatmapTexturePropsUBO { matrix: tile_matrix(1.0), opacity: 1.0, ..HeatmapTexturePropsUBO::default() };
+    let paint = GlobalPaintParamsUBO::default();
+    let props = HeatmapTexturePropsUBO { opacity: 1.0, ..HeatmapTexturePropsUBO::default() };
     let (paint, props) = (bytemuck::bytes_of(&paint), bytemuck::bytes_of(&props));
     let paint_buffer = buffer(gpu, BufferUsage::Uniform, paint)?;
     let props_buffer = buffer(gpu, BufferUsage::Uniform, props)?;
@@ -1537,7 +1537,7 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
     let projection = [ProjectionUBO::default()];
     let projection = bytemuck::cast_slice(&projection);
     let projection_buffer = buffer(gpu, BufferUsage::Storage, projection)?;
-    let (vertices, indices) = quad(gpu)?;
+    let (vertices, indices) = super::quad_with_extent(gpu, 1)?;
     let shader = gpu.create_shader(&ShaderKey::new(&HEATMAP_TEXTURE))?;
     let layouts = [position_layout(&HEATMAP_TEXTURE)];
     let pipeline = gpu.create_pipeline(&PipelineDesc {

@@ -1,0 +1,47 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 192,
+      "height": 192,
+      "description": "Equal heatmap densities receive direct light on the northern hemisphere and only ambient light on the southern night side."
+    }
+  },
+  "center": [0, 0],
+  "zoom": 0,
+  "projection": { "type": "globe" },
+  "light": {
+    "anchor": "map",
+    "position": [1, 0, 85],
+    "intensity": 1,
+    "ambient-color": "white",
+    "ambient-intensity": 0.15
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [[0, 32], [0, -32]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "black" }
+    },
+    {
+      "id": "heat",
+      "type": "heatmap",
+      "source": "points",
+      "paint": {
+        "heatmap-radius": 34,
+        "heatmap-intensity": 3,
+        "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"], 0, "transparent", 1, "white"],
+        "org.maplibre.mlnrs:heatmap-lighting-mix": 1
+      }
+    }
+  ]
+}

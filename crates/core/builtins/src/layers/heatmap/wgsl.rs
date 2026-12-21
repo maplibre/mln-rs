@@ -125,6 +125,7 @@ pub(crate) const HEATMAP_TEXTURE: WgslSource = WgslSource {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
+    @location(1) ray: vec3<f32>,
 };
 
 @vertex
@@ -132,9 +133,8 @@ fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     let quad_pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    let scaled = quad_pos * paintParams.world_size;
-
-    out.position = ubo.matrix * vec4<f32>(scaled, 0.0, 1.0);
+    out.position = vec4<f32>(quad_pos * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+    out.ray = (ubo.globe_rays * out.position).xyz;
     out.tex_coord = quad_pos;
 
     return out;
@@ -145,6 +145,7 @@ fn main(in: VertexInput) -> VertexOutput {
         r"
 struct FragmentInput {
     @location(0) tex_coord: vec2<f32>,
+    @location(1) ray: vec3<f32>,
 };
 ",
         ground_visibility!(),
@@ -182,7 +183,14 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let inv_w = dot(in.tex_coord, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    return mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix), inv_w);
+    var ndotl = paintParams.light_ambient.w;
+    if (ubo.lighting_mix > 0.0 && paintParams.light_globe_dir.w > 0.0) {
+        let ray = normalize(in.ray);
+        let eye = ubo.globe_camera.xyz;
+        let closest = eye - ray * dot(eye, ray);
+        ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
+    }
+    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
 }
 "
     )),

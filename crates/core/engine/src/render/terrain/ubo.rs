@@ -17,7 +17,7 @@ uniform_block! {
         /// sampling an ancestor's stand-in drape while the tile's own drape
         /// renders. Identity is `[1.0, 0.0, 0.0, 0.0]`.
         pub drape_coords: [f32; 4],
-        /// Reciprocal horizontal meters per DEM texel along east and south at
+        /// Reciprocal horizontal meters per DEM texel along the grid axes at
         /// the tile's north and south edges: `[inv_mx_n, inv_my_n, inv_mx_s, inv_my_s]`.
         pub dem_scale: [f32; 4],
         /// `[u_offset, v_offset, u_scale, v_scale]` for flat Mercator tile

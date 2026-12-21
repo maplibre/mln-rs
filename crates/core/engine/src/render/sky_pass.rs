@@ -15,6 +15,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{Depth, Draw, SingleDraw, SubLayer};
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
+use crate::draw::projection::globe_ray_matrix;
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::render::light::EvaluatedLight;
@@ -133,14 +134,8 @@ impl SkyPass {
             (f64::from(viewport_size.width) * 0.5 + f64::from(normal[0]) * horizon_distance) as f32,
             (f64::from(viewport_size.height) * 0.5 + f64::from(normal[1]) * horizon_distance) as f32,
         ];
-        // The rays go from the camera, so the matrix moves it to the origin
-        // in f64, where the unit sphere's coordinates of the camera and of
-        // points a pixel from it would round to the same f32s.
         let (inv_view_projection, globe_center) = match globe_camera {
-            Some(camera) => (
-                DMat4::from_translation(-camera) * state.inverse_globe_view_projection_matrix(),
-                (-camera).as_vec3().extend(0.0),
-            ),
+            Some(camera) => (globe_ray_matrix(state), (-camera).as_vec3().extend(0.0)),
             None => (DMat4::IDENTITY, glam::Vec4::ZERO),
         };
         let props = SkyPropsUBO {

@@ -75,12 +75,9 @@ pub(crate) fn hillshade_ground_frames(tile: &CanonicalTileID, world: &WorldMappi
         let north = nx.hypot(ny);
         finite_frame(nx / north, ny / north, ex.hypot(ey) * extent, north * extent)
     };
-    // A frame maps a meter east and north to world units; its inverse maps a
-    // step along x and y to meters on the ground.
     let viewport_at = |i: usize| {
-        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i].metric_frame()?;
-        let area = (ex * ny - nx * ey).abs() * extent;
-        finite_frame(0.0, -1.0, area / ey.hypot(ny), area / ex.hypot(nx))
+        let [x, y] = frames[i].metric_frame()?.grid_units_per_meter()?;
+        finite_frame(0.0, -1.0, x * extent, y * extent)
     };
     let build = |at: &dyn Fn(usize) -> Option<[f32; 4]>| {
         let center = at(4);

@@ -83,20 +83,19 @@ impl GroundLight {
     /// Per-channel relative darkening `(1 - shadowed / unshadowed)` on flat
     /// horizontal ground for effective `shadow_intensity` in `[0, 1]`.
     ///
-    /// Removing direct light while preserving `ambient` shifts warm-lit ground
-    /// toward `ambient-color` in shadow, and collapses to neutral darkening
-    /// `shadow_intensity * d / (1 - intensity + d)` for default white light.
+    /// The shadow pass multiplies an already lit surface, so both colors
+    /// must include the layer's mix before taking their ratio.
     #[must_use]
-    pub(crate) fn shadow_darkening_rgb(&self, shadow_intensity: f32) -> [f32; 3] {
+    pub(crate) fn shadow_darkening_rgb(&self, shadow_intensity: f32, neutral: f32, mix: f32) -> [f32; 3] {
         let s = shadow_intensity.clamp(0.0, 1.0);
+        let unshadowed = self.flat_factor(mix);
         std::array::from_fn(|c| {
-            let d = self.direct[c] * self.flat_ndotl;
-            let unshadowed = (self.ambient[c] + d).min(1.0);
-            if unshadowed <= 1e-5 {
+            if unshadowed[c] <= 1e-5 {
                 return 0.0;
             }
-            let shadowed = (self.ambient[c] + d * (1.0 - s)).min(1.0);
-            (1.0 - shadowed / unshadowed).clamp(0.0, 1.0)
+            let lit = (self.ambient[c] + self.direct[c] * self.flat_ndotl * (1.0 - s)).min(1.0);
+            let shadowed = (1.0 - mix) * (1.0 - neutral) + mix * lit;
+            (1.0 - shadowed / unshadowed[c]).clamp(0.0, 1.0)
         })
     }
 }
@@ -196,12 +195,19 @@ mod tests {
             Some(0.5),
         );
         let gl = GroundLight::of(&props, &view);
-        let d = gl.shadow_darkening_rgb(1.0);
+        let d = gl.shadow_darkening_rgb(1.0, 0.8, 1.0);
         // Red loses almost all light (unshadowed = 0.1 + 0.8 = 0.9, shadowed = 0.1 => darkening = 8/9).
         assert_abs_diff_eq!(d[0], 8.0 / 9.0, epsilon = 1e-5);
         // Blue has zero direct light, so shadow removes nothing (unshadowed = shadowed = 0.5 => darkening = 0).
         assert_abs_diff_eq!(d[2], 0.0, epsilon = 1e-5);
         assert!(d[0] > d[1] && d[1] > d[2]);
+
+        let half_lit = gl.flat_factor(0.5);
+        let half_darkening = gl.shadow_darkening_rgb(1.0, 0.8, 0.5);
+        // Half neutral shadow (0.2), half ambient ([0.1, 0.2, 0.5]).
+        assert_abs_diff_eq!(half_lit[0] * (1.0 - half_darkening[0]), 0.15, epsilon = 1e-5);
+        assert_abs_diff_eq!(half_lit[1] * (1.0 - half_darkening[1]), 0.20, epsilon = 1e-5);
+        assert_abs_diff_eq!(half_lit[2] * (1.0 - half_darkening[2]), 0.35, epsilon = 1e-5);
     }
 
     #[test]

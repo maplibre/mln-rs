@@ -27,7 +27,8 @@ uniform_block! {
 uniform_block! {
     /// The heatmap texture shader's properties uniform block.
     pub struct HeatmapTexturePropsUBO {
-        pub matrix: [f32; 4 * 4],
+        pub globe_rays: [f32; 4 * 4],
+        pub globe_camera: [f32; 4],
         pub inv_w_slope: [f32; 2],
         pub inv_w_intercept: f32,
         pub opacity: f32,

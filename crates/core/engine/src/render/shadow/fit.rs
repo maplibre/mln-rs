@@ -407,7 +407,7 @@ impl ShadowFit {
         let ground_mix = light.ground_lighting_mix.uniform().clamp(0.0, 1.0);
         let ground_darkening_rgb = if ground_mix > 0.0 {
             let ground_light = crate::render::light::GroundLight::of(light, view);
-            ground_light.shadow_darkening_rgb(intensity as f32).map(|c| neutral + (c - neutral) * ground_mix)
+            ground_light.shadow_darkening_rgb(intensity as f32, neutral, ground_mix)
         } else {
             [neutral; 3]
         };

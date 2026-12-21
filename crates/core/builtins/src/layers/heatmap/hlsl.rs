@@ -121,13 +121,15 @@ pub(crate) const HEATMAP_TEXTURE: HlslSource = HlslSource {
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
+    float3 ray : TEXCOORD1;
 };
 ",
     vertex: &[r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     float2 pos = float2(input.a_pos);
-    output.position = mul(ubo.matrix, float4(pos * paintParams.world_size, 0.0, 1.0));
+    output.position = float4(pos * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    output.ray = mul(ubo.globe_rays, output.position).xyz;
 
     output.pos = pos;
     return output;
@@ -168,7 +170,14 @@ float4 main(Varyings input) : SV_Target {
 #else
     float inv_w = dot(input.pos, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    return mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix), inv_w);
+    float ndotl = paintParams.light_ambient.w;
+    if (ubo.lighting_mix > 0.0 && paintParams.light_globe_dir.w > 0.0) {
+        float3 ray = normalize(input.ray);
+        float3 eye = ubo.globe_camera.xyz;
+        float3 closest = eye - ray * dot(eye, ray);
+        ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
+    }
+    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
 }
 ",
     ],

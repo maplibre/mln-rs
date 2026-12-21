@@ -148,10 +148,12 @@ pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
     vertex: r"
 
 MLN_LOC(0) out highp vec2 v_pos;
+MLN_LOC(1) out highp vec3 v_ray;
 
 void main() {
     vec2 pos = vec2(a_pos);
-    gl_Position = ubo.matrix * vec4(pos * paintParams.world_size, 0.0, 1.0);
+    gl_Position = vec4(pos * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+    v_ray = (ubo.globe_rays * gl_Position).xyz;
 
 #ifdef MLN_GL
     v_pos = vec2(pos.x, 1.0 - pos.y);
@@ -164,6 +166,7 @@ void main() {
         r"
 
 MLN_LOC(0) in highp vec2 v_pos;
+MLN_LOC(1) in highp vec3 v_ray;
 ",
         ground_visibility!(),
         r"
@@ -204,7 +207,14 @@ void main() {
 #endif
     highp float inv_w = dot(uv, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    fragColor = mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix), inv_w);
+    highp float ndotl = paintParams.light_ambient.w;
+    if (ubo.lighting_mix > 0.0 && paintParams.light_globe_dir.w > 0.0) {
+        highp vec3 ray = normalize(v_ray);
+        highp vec3 eye = ubo.globe_camera.xyz;
+        highp vec3 closest = eye - ray * dot(eye, ray);
+        ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
+    }
+    fragColor = mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
 }
 "
     ),
