@@ -8,10 +8,12 @@ use std::sync::{Arc, LazyLock};
 
 use mln_style::feature::{GeometryTileFeature, Identifier};
 use mln_style::geometry::FeatureType;
+use mln_style::tile_id::CanonicalTileID;
 use proptest::prelude::*;
 
 #[cfg(feature = "mlt")]
 use crate::tile::MltTile;
+use crate::tile::cut::{Ancestor, Cut, CutData};
 use crate::tile::{MvtTile, TileData, TileError};
 
 fn read_file(path: &str) -> Vec<u8> {
@@ -149,6 +151,19 @@ fn malformed_tags_are_the_feature_error() {
         let layer = data.layer("l").unwrap().unwrap();
         assert_eq!(layer.feature(0).err().unwrap().to_string(), message);
     }
+}
+
+#[test]
+fn a_cut_feature_keeps_the_first_tag_even_when_the_key_table_repeats_a_name() {
+    let bytes = tile_with_keys_and_tags(&[b"k", b"k"], &[1, 1, 0, 0]);
+    let data = TileData::Mvt(MvtTile::new(Arc::new(bytes)));
+    let cut = Cut::of(&CanonicalTileID::new(1, 0, 0), 0).unwrap();
+    let tile = TileData::Cut(Arc::new(CutData::new(Arc::new(Ancestor::new(data)), cut)));
+    let layer = tile.layer("l").unwrap().unwrap();
+    let feature = layer.feature(0).unwrap();
+    let first = mln_style::feature::Value::from("w");
+    assert_eq!(feature.value("k"), Some(first.clone()));
+    assert_eq!(feature.properties().get("k"), Some(&first));
 }
 
 #[test]
