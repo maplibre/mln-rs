@@ -286,6 +286,8 @@ struct PlacedBucket {
 /// mode went.
 #[derive(Default)]
 pub(crate) struct Symbols {
+    text_line_orientations: super::projection::LineOrientations,
+    icon_line_orientations: super::projection::LineOrientations,
     placements: HashMap<NonZeroU32, JointPlacement>,
     opacities: HashMap<NonZeroU32, JointOpacityState>,
     variable_offsets: HashMap<NonZeroU32, VariableOffset>,
@@ -295,7 +297,16 @@ pub(crate) struct Symbols {
 impl Symbols {
     /// Forgets every symbol, and keeps the allocations.
     fn clear(&mut self) {
-        let Symbols { placements, opacities, variable_offsets, placed_orientations } = self;
+        let Symbols {
+            text_line_orientations,
+            icon_line_orientations,
+            placements,
+            opacities,
+            variable_offsets,
+            placed_orientations,
+        } = self;
+        text_line_orientations.clear();
+        icon_line_orientations.clear();
         placements.clear();
         opacities.clear();
         variable_offsets.clear();
@@ -694,6 +705,10 @@ impl Placement for SymbolPlacement {
         let placed = match run.prev.take() {
             Some(mut prev) if cx.mode == MapMode::Continuous => {
                 let placed = next.continuous_commit(&prev, cx.fade);
+                std::mem::swap(&mut next.text_line_orientations, &mut prev.text_line_orientations);
+                std::mem::swap(&mut next.icon_line_orientations, &mut prev.icon_line_orientations);
+                next.text_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.text.is_hidden()));
+                next.icon_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.icon.is_hidden()));
                 // The next placement fills what this one replaced.
                 prev.clear();
                 run.next = prev;
@@ -725,7 +740,13 @@ impl Placement for SymbolPlacement {
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
         let stamps = self.positions_inputs.update(cx.placed, cx.view, cx.ground.map(TerrainElevation::id));
-        let mut shown = Shown { symbols: &self.current, ground: cx.ground, stamps, line_placer: &mut self.line_placer };
+        let mut shown = Shown {
+            continuous: cx.mode == MapMode::Continuous,
+            symbols: &mut self.current,
+            ground: cx.ground,
+            stamps,
+            line_placer: &mut self.line_placer,
+        };
         let layers = &self.layers[..self.active];
         let seen_cross_tile_ids = &mut self.update_seen_cross_tile_ids;
         let bucket_states = &mut self.bucket_states;

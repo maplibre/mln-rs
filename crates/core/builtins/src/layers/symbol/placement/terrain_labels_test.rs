@@ -139,7 +139,14 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch: Alignme
         std::slice::from_ref(&symbol),
         &[],
         &pools,
-        &LineLabelProjection { projector: &projector, heights, size_binder: &size, translation: Vec2::ZERO, alignment },
+        LineLabelProjection {
+            history: None,
+            projector: &projector,
+            heights,
+            size_binder: &size,
+            translation: Vec2::ZERO,
+            alignment,
+        },
         &mut scratch,
         |_| true,
     );
@@ -193,7 +200,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch: Alignme
         every_circle: false,
     };
     let feature = CollisionFeature { boxes: PoolRange::default(), line_collision: LineCollision::Prebuilt };
-    let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
+    let run = LabelRun { previous: None, symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
     let mut shapes = Vec::new();
     collision::place_feature(&index, &part, &feature, &circles, &run, None, &mut shapes, &mut scratch);
     let placed: Vec<(Vec2, f32)> = shapes

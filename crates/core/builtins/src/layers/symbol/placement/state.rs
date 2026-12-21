@@ -32,6 +32,8 @@ pub(crate) struct BufferPlacementState {
     pub(crate) elevation_attribute_data: Vec<f32>,
     /// Per-placed-symbol hidden flag (parallel to `Buffer::placed_symbols`).
     pub(crate) hidden: Vec<bool>,
+    /// Cross-tile ids by glyph run for line labels that can turn over.
+    pub(crate) line_ids: Vec<Option<NonZeroU32>>,
     /// Whether every placed symbol in this buffer was hidden on the last
     /// opacity update.
     pub(crate) all_hidden: bool,
@@ -54,14 +56,14 @@ impl BufferPlacementState {
         &mut self,
         layer_id: Option<&str>,
         vertex_count: usize,
-    ) -> (&mut Vec<SymbolDynamicLayoutVertex>, &[bool]) {
+    ) -> (&mut Vec<SymbolDynamicLayoutVertex>, &[bool], &[Option<NonZeroU32>]) {
         let positions = match layer_id {
             None => &mut self.dynamic_attribute_data,
             Some(layer_id) => self.layer_dynamic_attribute_data.entry(layer_id.to_owned()).or_default(),
         };
         positions.clear();
         positions.reserve_exact(vertex_count);
-        (positions, &self.hidden)
+        (positions, &self.hidden, &self.line_ids)
     }
 
     pub(crate) fn dynamic_attribute_data(&self, layer_id: &str) -> &[SymbolDynamicLayoutVertex] {

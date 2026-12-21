@@ -2,8 +2,10 @@
 // glyphs along their lines as the camera sees them. Symbols are not
 // instanced: each glyph has four dynamic vertices.
 
+use std::collections::hash_map::Entry;
 use std::f32::consts::PI;
 use std::iter;
+use std::num::NonZeroU32;
 
 use glam::{DMat4, DVec2, DVec3, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector, View};
@@ -13,6 +15,7 @@ use mln_engine::text::constants::ONE_EM;
 use mln_engine::tile::UnwrappedTileID;
 use mln_style::feature::GeometryCoordinate;
 use mln_style::geometry::Point;
+use mln_style::hash::HashMap;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::SymbolHeightAnchorType;
@@ -306,6 +309,7 @@ pub(crate) struct LineLabel<'a> {
     /// In tile units, on the segment from `line[segment]`.
     anchor: Vec2,
     segment: usize,
+    previous: Option<LineOrientation>,
     line: &'a [GeometryCoordinate],
     /// Along the line from the anchor to each vertex, in tile units; empty
     /// for icons.
@@ -319,11 +323,51 @@ pub(crate) struct LineLabel<'a> {
 }
 
 impl<'a> LineLabel<'a> {
+    pub(crate) fn with_previous(mut self, previous: Option<LineOrientation>) -> Self {
+        self.previous = previous;
+        self
+    }
+
+    // Tile copies may store the same road in opposite vertex orders.
+    fn tangent(&self) -> Option<Vec2> {
+        let [a, b, ..] = self.line.get(self.segment..)? else { return None };
+        Some(tile_point(*b) - tile_point(*a))
+    }
+
+    fn use_vertical(&self, rise: f32, run: f32) -> bool {
+        // In axes turned 45°, the difference is the distance across the
+        // diagonal and the sum is the distance along it, up to a common scale.
+        if let Some(previous) = self.previous
+            && (rise - run).abs() <= TAN_MARGIN * (rise + run)
+        {
+            return previous.vertical;
+        }
+        rise > run
+    }
+
+    fn needs_flip(&self, delta: Vec2, viewport: Vec2) -> bool {
+        let vertical = self.writing_modes == WritingMode::Vertical;
+        if let Some(previous) = self.previous {
+            let screen = delta * viewport;
+            let (along, across) = if vertical { (screen.y, screen.x) } else { (screen.x, screen.y) };
+            if along.abs() <= TAN_MARGIN * across.abs()
+                && let Some(tangent) = self.tangent()
+            {
+                let agreement = previous.direction.dot(tangent);
+                if agreement != 0.0 {
+                    return agreement < 0.0;
+                }
+            }
+        }
+        if vertical { delta.y > 0.0 } else { delta.x < 0.0 }
+    }
+
     #[must_use]
     pub(crate) fn new(symbol: &PlacedSymbol, pools: &'a PlacedSymbolPools) -> Self {
         LineLabel {
             anchor: symbol.anchor_point,
             segment: symbol.segment,
+            previous: None,
             line: pools.line(symbol),
             tile_distances: pools.tile_distances(symbol),
             glyph_offsets: pools.glyph_offsets(symbol),
@@ -704,14 +748,17 @@ impl LabelPlacer<'_, '_> {
         keep_upright: bool,
         rotate_to_line: bool,
         vertices: &mut Vec<SymbolDynamicLayoutVertex>,
-    ) -> Result<(), LineUnplaced> {
+    ) -> Result<Option<LineOrientation>, LineUnplaced> {
         let mut push = |glyph: PlacedGlyph| {
             let angle = if rotate_to_line { glyph.angle } else { 0.0 };
             add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
         };
-        match self.orient(keep_upright)? {
-            LinePlacement::Empty => {}
-            LinePlacement::Single { glyph, .. } => push(glyph),
+        let flip = match self.orient(keep_upright)? {
+            LinePlacement::Empty => return Ok(None),
+            LinePlacement::Single { glyph, flip } => {
+                push(glyph);
+                flip
+            }
             LinePlacement::Span { first, last, flip } => {
                 push(first);
                 if let [_, middle @ .., _] = self.label.glyph_offsets {
@@ -728,9 +775,13 @@ impl LabelPlacer<'_, '_> {
                     }
                 }
                 push(last);
+                flip
             }
-        }
-        Ok(())
+        };
+        Ok(self.label.tangent().map(|t| LineOrientation {
+            direction: if flip { -t } else { t },
+            vertical: self.label.writing_modes == WritingMode::Vertical,
+        }))
     }
 
     /// Checks a one-glyph label's orientation against its segment's
@@ -757,8 +808,8 @@ impl LabelPlacer<'_, '_> {
 
     /// Checks the orientation of the label running from `first` to `last`
     /// in clip space. A label that has vertical glyphs too uses them where
-    /// the line is steeper on screen than level. Only the horizontal version
-    /// decides: the two project slightly differently, so deciding each for
+    /// the line is steep, keeping its mode near the diagonal. Only the
+    /// horizontal run decides. The two project slightly differently, so deciding each for
     /// itself could show both or neither.
     fn check_upright(&self, first: Vec2, last: Vec2) -> Result<(), Unplaced> {
         let writing_modes = self.label.writing_modes;
@@ -766,11 +817,11 @@ impl LabelPlacer<'_, '_> {
             let aspect_ratio = self.label_plane.viewport.x / self.label_plane.viewport.y;
             let rise = (last.y - first.y).abs();
             let run = (last.x - first.x).abs() * aspect_ratio;
-            if rise > run {
+            if self.label.use_vertical(rise, run) {
                 return Err(Unplaced::UseVertical);
             }
         }
-        let upside_down = if writing_modes == WritingMode::Vertical { first.y < last.y } else { first.x > last.x };
+        let upside_down = self.label.needs_flip(last - first, self.label_plane.viewport);
         if upside_down { Err(Unplaced::NeedsFlipping) } else { Ok(()) }
     }
 }
@@ -833,8 +884,27 @@ pub(crate) struct LineLabelAlignment {
     pub(crate) keep_upright: bool,
 }
 
+/// The last visible run's reading direction in tile coordinates and its writing mode.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineOrientation {
+    direction: Vec2,
+    vertical: bool,
+}
+
+/// Tangent of the five-degree margin around each orientation boundary.
+const TAN_MARGIN: f32 = 0.087_488_666;
+
+pub(crate) type LineOrientations = HashMap<NonZeroU32, LineOrientation>;
+
+pub(crate) struct LineHistory<'a> {
+    pub(crate) ids: &'a [Option<NonZeroU32>],
+    pub(crate) orientations: &'a mut LineOrientations,
+    pub(crate) leader: bool,
+}
+
 /// How a tile's line labels project onto the label plane.
 pub(crate) struct LineLabelProjection<'a> {
+    pub(crate) history: Option<LineHistory<'a>>,
     pub(crate) projector: &'a TileProjector<'a>,
     pub(crate) heights: SymbolHeights<'a>,
     pub(crate) size_binder: &'a SymbolSizeBinder,
@@ -850,11 +920,12 @@ pub(crate) fn reproject_line_labels(
     symbols: &[PlacedSymbol],
     hidden: &[bool],
     pools: &PlacedSymbolPools,
-    projection: &LineLabelProjection<'_>,
+    projection: LineLabelProjection<'_>,
     scratch: &mut LinePlacerScratch,
     follows_line: impl Fn(usize) -> bool,
 ) {
-    let LineLabelProjection { projector: tile_projector, heights, size_binder, translation, alignment } = *projection;
+    let LineLabelProjection { projector: tile_projector, heights, size_binder, translation, alignment, mut history } =
+        projection;
     let view = tile_projector.view();
     let zoom = view.zoom() as f32;
     let sizes = size_binder.evaluate_for_zoom(view.zoom());
@@ -919,12 +990,28 @@ pub(crate) fn reproject_line_labels(
             font_size
         };
 
-        let mut label = placer.begin(LineLabel::new(symbol, pools), font_size);
-        if let Err(unplaced) =
-            label.place_glyphs(alignment.keep_upright, alignment.glyphs.rotation == Alignment::Map, vertices)
-        {
-            show_vertical = unplaced == LineUnplaced::UseVertical;
-            hide_glyphs(glyph_count, vertices);
+        let mut line = LineLabel::new(symbol, pools);
+        let entry = history.as_mut().and_then(|h| {
+            let id = h.ids.get(index).copied().flatten()?;
+            let entry = h.orientations.entry(id);
+            if let Entry::Occupied(e) = &entry {
+                line.previous = Some(*e.get());
+            }
+            // Only the visible leader owns the orientation. Translated layers
+            // sharing this placement must not overwrite it.
+            h.leader.then_some(entry)
+        });
+        let mut label = placer.begin(line, font_size);
+        match label.place_glyphs(alignment.keep_upright, alignment.glyphs.rotation == Alignment::Map, vertices) {
+            Ok(orientation) => {
+                if let (Some(entry), Some(orientation)) = (entry, orientation) {
+                    entry.insert_entry(orientation);
+                }
+            }
+            Err(unplaced) => {
+                show_vertical = unplaced == LineUnplaced::UseVertical;
+                hide_glyphs(glyph_count, vertices);
+            }
         }
     }
 }
@@ -987,6 +1074,21 @@ mod tests {
         (symbol, pools)
     }
 
+    #[test]
+    fn a_reversed_tile_copy_preserves_reading_direction_only_near_vertical() {
+        let (symbol, pools) = line_label(Vec2::ZERO, &[Point::new(0, 10), Point::new(0, -10)], &[0.0]);
+        let line = super::LineLabel::new(&symbol, &pools);
+        let viewport = Vec2::new(800.0, 400.0);
+        let near = Vec2::new(0.04, 1.0);
+        assert!(!line.needs_flip(near, viewport));
+        let previous = |direction| Some(super::LineOrientation { direction, vertical: false });
+        let reversed = line.with_previous(previous(Vec2::Y));
+        assert!(reversed.needs_flip(near, viewport));
+        assert!(!reversed.needs_flip(Vec2::new(0.05, 1.0), viewport));
+        assert!(!line.with_previous(previous(Vec2::NEG_Y)).needs_flip(-near, viewport));
+        assert!(line.with_previous(previous(Vec2::X)).needs_flip(-near, viewport));
+    }
+
     /// A viewport-pitched label along a line away from the view's center is
     /// spaced by the size its glyphs draw at, which the shaders scale by
     /// 0.5 + 0.5 × the camera's distance to the center over its distance to
@@ -1016,7 +1118,8 @@ mod tests {
             std::slice::from_ref(&symbol),
             &[],
             &pools,
-            &LineLabelProjection {
+            LineLabelProjection {
+                history: None,
                 projector: &projector,
                 heights: SymbolHeights::default(),
                 size_binder: &size,
@@ -1083,7 +1186,8 @@ mod tests {
             std::slice::from_ref(&symbol),
             &[],
             &pools,
-            &LineLabelProjection {
+            LineLabelProjection {
+                history: None,
                 projector: &projector,
                 heights: SymbolHeights::default(),
                 size_binder: &size,

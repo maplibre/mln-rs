@@ -25,7 +25,7 @@ use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolOpacityVertex};
 use crate::layers::symbol::instance::{Justification, TextPart};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
+    LabelPlaneProjector, LineHistory, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
     add_dynamic_attributes, evaluate_size_for_feature, hide_glyphs, reproject_line_labels, tile_skew_vectors,
 };
 
@@ -33,7 +33,8 @@ use crate::layers::symbol::projection::{
 /// symbols stand on, where terrain draws, and what the update lays the
 /// buckets' positions out from.
 pub(super) struct Shown<'a> {
-    pub(super) symbols: &'a Symbols,
+    pub(super) continuous: bool,
+    pub(super) symbols: &'a mut Symbols,
     pub(super) ground: Option<&'a TerrainElevation>,
     pub(super) stamps: UpdateStamps,
     pub(super) line_placer: &'a mut LinePlacerScratch,
@@ -181,6 +182,15 @@ impl Shown<'_> {
             state_buf.all_hidden = true;
         }
 
+        if self.continuous && *layout.symbol_placement.uniform() != mln_style::types::SymbolPlacementType::Point {
+            if *layout.text_keep_upright.uniform() {
+                state.text.line_ids.resize(bucket.text.placed_symbols.len(), None);
+            }
+            if *layout.icon_keep_upright.uniform() {
+                state.icon.line_ids.resize(bucket.icon.placed_symbols.len(), None);
+                state.sdf_icon.line_ids.resize(bucket.sdf_icon.placed_symbols.len(), None);
+            }
+        }
         let mut hidden_changed = false;
         for (index, symbol) in bucket.symbol_instances.iter().enumerate() {
             let id = state.cross_tile_id(index);
@@ -194,6 +204,9 @@ impl Shown<'_> {
             if let Some(text) = &symbol.text {
                 let vertex = SymbolBucket::opacity_attributes(opacity.text.placed, opacity.text.opacity);
                 for (run, _) in text.runs.all() {
+                    if let Some(slot) = state.text.line_ids.get_mut(run) {
+                        *slot = id.filter(|_| !opacity.text.is_hidden());
+                    }
                     hidden_changed |=
                         set_run_opacity(&bucket.text, &mut state.text, run, hidden, vertex, heights, &mut changes);
                 }
@@ -203,6 +216,9 @@ impl Shown<'_> {
                 let (bucket_buf, state_buf) =
                     if icon.sdf { (&bucket.sdf_icon, &mut state.sdf_icon) } else { (&bucket.icon, &mut state.icon) };
                 for (run, _) in icon.runs() {
+                    if let Some(slot) = state_buf.line_ids.get_mut(run) {
+                        *slot = id.filter(|_| !opacity.icon.is_hidden());
+                    }
                     hidden_changed |=
                         set_run_opacity(bucket_buf, state_buf, run, hidden, vertex, heights, &mut changes);
                 }
@@ -348,10 +364,16 @@ impl Shown<'_> {
                         }
                     }
                 }
-                let (positions, hidden) = buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
+                let (positions, hidden, ids) =
+                    buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
                 let projection = LineLabelProjection {
                     projector: &tile_projector,
                     heights,
+                    history: (!ids.is_empty()).then_some(LineHistory {
+                        ids,
+                        orientations: &mut self.symbols.icon_line_orientations,
+                        leader: layer_id.is_none(),
+                    }),
                     size_binder: &bucket.icon_size_binder,
                     translation: icon_translation,
                     alignment,
@@ -361,7 +383,7 @@ impl Shown<'_> {
                     &buffer.placed_symbols,
                     hidden,
                     &buffer.pools,
-                    &projection,
+                    projection,
                     self.line_placer,
                     |run| follows.get(run).is_none_or(|&follows| follows),
                 );
@@ -372,11 +394,16 @@ impl Shown<'_> {
                 && rotation_alignment != TextRotationAlignmentType::Viewport
                 && !(same_placement && text_state.all_hidden)
             {
-                let (positions, hidden) =
+                let (positions, hidden, ids) =
                     text_state.positions_and_hidden_mut(layer_id, bucket.text.attribute_data.len());
                 let projection = LineLabelProjection {
                     projector: &tile_projector,
                     heights,
+                    history: (!ids.is_empty()).then_some(LineHistory {
+                        ids,
+                        orientations: &mut self.symbols.text_line_orientations,
+                        leader: layer_id.is_none(),
+                    }),
                     size_binder: &bucket.text_size_binder,
                     translation: text_translation,
                     alignment: LineLabelAlignment {
@@ -389,7 +416,7 @@ impl Shown<'_> {
                     &bucket.text.placed_symbols,
                     hidden,
                     &bucket.text.pools,
-                    &projection,
+                    projection,
                     self.line_placer,
                     |_| true,
                 );
@@ -505,7 +532,7 @@ impl Shown<'_> {
         // text, follow its text.
         let mut icon_anchors: Vec<[Option<Vec2>; 2]> = vec![[None; 2]; if fit_icons { symbols.len() } else { 0 }];
         let mut placed_any = false;
-        let (positions, hidden) = text_state.positions_and_hidden_mut(layer_id, bucket.text.attribute_data.len());
+        let (positions, hidden, _) = text_state.positions_and_hidden_mut(layer_id, bucket.text.attribute_data.len());
         let runs = &bucket.text.placed_symbols;
         for (index, symbol) in symbols.iter().enumerate() {
             let Some(text) = &symbol.text else {
@@ -545,7 +572,7 @@ impl Shown<'_> {
             return;
         }
         for (buffer, buf_state, sdf) in [(&bucket.icon, icon_state, false), (&bucket.sdf_icon, sdf_icon_state, true)] {
-            let (positions, hidden) = buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
+            let (positions, hidden, _) = buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
             let runs = &buffer.placed_symbols;
             for (index, symbol) in symbols.iter().enumerate() {
                 let Some(icon) = symbol.icon.as_ref().filter(|icon| icon.sdf == sdf) else {
@@ -587,7 +614,7 @@ impl Shown<'_> {
             |buffer: &Buffer,
              buf_state: &mut BufferPlacementState,
              runs: &mut dyn Iterator<Item = (Option<TextWritingModeType>, usize, TextWritingModeType)>| {
-                let (positions, hidden) = buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
+                let (positions, hidden, _) = buf_state.positions_and_hidden_mut(layer_id, buffer.attribute_data.len());
                 let placed = &buffer.placed_symbols;
                 positions.clear();
                 for (shown, run_index, orientation) in runs {
@@ -765,7 +792,13 @@ mod tests {
 
         fn update(&mut self, opacities: bool, view: &View, ground: Option<u64>) -> bool {
             let stamps = self.inputs.update(opacities, view, ground);
-            let mut shown = Shown { symbols: &self.symbols, ground: None, stamps, line_placer: &mut self.line_placer };
+            let mut shown = Shown {
+                continuous: false,
+                symbols: &mut self.symbols,
+                ground: None,
+                stamps,
+                line_placer: &mut self.line_placer,
+            };
             let id = OverscaledTileID::with_zxy(6, 0, 6, 18, 24);
             let tile = PlacedTile {
                 id: id.to_unwrapped(),
