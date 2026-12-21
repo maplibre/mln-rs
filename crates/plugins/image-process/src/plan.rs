@@ -7,7 +7,9 @@ use std::sync::Arc;
 use mln_plugin::{Color, Vec2};
 
 use crate::members::{Combine, MAX_RAMP_STOPS, NoiseAnchor};
-use crate::program::ImageProcessUBO;
+use crate::program::{
+    HAS_NOISE_DEFINE, HAS_OPS_DEFINE, ImageProcessUBO, KERNEL_BLUR_DEFINE, KERNEL_CONVOLVE_DEFINE, KERNEL_MORPH_DEFINE,
+};
 
 /// The most linear taps a blur takes each side of a texel (`weights[0]` holds
 /// the center weight and 31 `(offset, weight)` pairs fill the remaining 62
@@ -154,6 +156,66 @@ impl BlurCombine {
     }
 }
 
+/// Which spatial sampling kernel a pass compiles into its fragment shader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KernelVariant {
+    /// 1-tap copy or offset (`uv + step.zw`).
+    #[default]
+    Copy,
+    /// Separable Gaussian blur, sharpen, or high-pass (`KERNEL_BLUR`).
+    Blur,
+    /// 2D convolution (`KERNEL_CONVOLVE`).
+    Convolve,
+    /// Separable dilate or erode (`KERNEL_MORPH`).
+    Morph,
+}
+
+/// Which pointwise operation tier a pass compiles into its fragment shader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OpsVariant {
+    /// No pointwise ops (pure kernel / halving / offset pass).
+    #[default]
+    None,
+    /// Non-noise pointwise ops (`HAS_OPS`).
+    Ops,
+    /// Pointwise ops including noise and ground-plane homography (`HAS_OPS` + `HAS_NOISE`).
+    Noise,
+}
+
+/// Shader specialization of a pass (4 kernels × 3 op tiers = 12 variants).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PassVariant {
+    pub(crate) kernel: KernelVariant,
+    pub(crate) ops: OpsVariant,
+}
+
+impl PassVariant {
+    pub(crate) const fn defines(self) -> &'static [&'static str] {
+        match (self.kernel, self.ops) {
+            (KernelVariant::Copy, OpsVariant::None) => &[],
+            (KernelVariant::Copy, OpsVariant::Ops) => &[HAS_OPS_DEFINE],
+            (KernelVariant::Copy, OpsVariant::Noise) => &[HAS_OPS_DEFINE, HAS_NOISE_DEFINE],
+            (KernelVariant::Blur, OpsVariant::None) => &[KERNEL_BLUR_DEFINE],
+            (KernelVariant::Blur, OpsVariant::Ops) => &[KERNEL_BLUR_DEFINE, HAS_OPS_DEFINE],
+            (KernelVariant::Blur, OpsVariant::Noise) => &[KERNEL_BLUR_DEFINE, HAS_OPS_DEFINE, HAS_NOISE_DEFINE],
+            (KernelVariant::Convolve, OpsVariant::None) => &[KERNEL_CONVOLVE_DEFINE],
+            (KernelVariant::Convolve, OpsVariant::Ops) => &[KERNEL_CONVOLVE_DEFINE, HAS_OPS_DEFINE],
+            (KernelVariant::Convolve, OpsVariant::Noise) => &[KERNEL_CONVOLVE_DEFINE, HAS_OPS_DEFINE, HAS_NOISE_DEFINE],
+            (KernelVariant::Morph, OpsVariant::None) => &[KERNEL_MORPH_DEFINE],
+            (KernelVariant::Morph, OpsVariant::Ops) => &[KERNEL_MORPH_DEFINE, HAS_OPS_DEFINE],
+            (KernelVariant::Morph, OpsVariant::Noise) => &[KERNEL_MORPH_DEFINE, HAS_OPS_DEFINE, HAS_NOISE_DEFINE],
+        }
+    }
+
+    pub(crate) const fn uses_other(self) -> bool {
+        !matches!(self.ops, OpsVariant::None)
+    }
+
+    pub(crate) const fn uses_original(self) -> bool {
+        matches!(self.kernel, KernelVariant::Blur)
+    }
+}
+
 /// One pass of a frame's processing.
 #[derive(Debug)]
 pub(crate) struct Pass {
@@ -172,6 +234,25 @@ impl Pass {
     /// operations.
     fn copy(size: Size) -> Pass {
         Pass { size, other: None, original: None, block: ImageProcessUBO::default() }
+    }
+
+    /// Shader variant matching this pass's kernel and pointwise operations.
+    pub(crate) fn variant(&self) -> PassVariant {
+        let kernel = match self.block.kernel_info[0] as u32 {
+            1 => KernelVariant::Blur,
+            2 => KernelVariant::Convolve,
+            3 => KernelVariant::Morph,
+            _ => KernelVariant::Copy,
+        };
+        let op_count = self.ops();
+        let ops = if op_count == 0 {
+            OpsVariant::None
+        } else if (0..op_count).any(|i| self.block.ops[3 * i][0] >= OP_NOISE_ADAPTIVE) {
+            OpsVariant::Noise
+        } else {
+            OpsVariant::Ops
+        };
+        PassVariant { kernel, ops }
     }
 
     fn ops(&self) -> usize {
@@ -871,6 +952,33 @@ mod tests {
         assert_eq!(sizes(&passes), [(200, 100)]);
         assert_eq!(passes[0].block.pass_info, [1.0 / 200.0, 0.01, 0.0, 0.0]);
         assert_eq!(passes[0].block.kernel_info, [0.0; 4]);
+        assert_eq!(passes[0].variant(), PassVariant { kernel: KernelVariant::Copy, ops: OpsVariant::None });
+    }
+
+    #[test]
+    fn pass_variants_match_kernel_and_op_tiers() {
+        let ops = [
+            EvaluatedOperation::Blur { size: 2.0 },
+            EvaluatedOperation::Dilate { size: 2.0 },
+            EvaluatedOperation::Convolve { kernel: vec![0.0, -1.0, 0.0, -1.0, 5.0, -1.0, 0.0, -1.0, 0.0] },
+            EvaluatedOperation::Invert,
+            EvaluatedOperation::Offset { translate: Vec2::new(4.0, 0.0) },
+            EvaluatedOperation::Noise { size: 12.0, amount: 0.4, speed: 0.0, anchor: NoiseAnchor::Viewport },
+        ];
+        let passes = plan(&ops, &params());
+        let variants: Vec<PassVariant> = passes.iter().map(Pass::variant).collect();
+        assert_eq!(
+            variants,
+            [
+                PassVariant { kernel: KernelVariant::Blur, ops: OpsVariant::None },
+                PassVariant { kernel: KernelVariant::Blur, ops: OpsVariant::None },
+                PassVariant { kernel: KernelVariant::Morph, ops: OpsVariant::None },
+                PassVariant { kernel: KernelVariant::Morph, ops: OpsVariant::None },
+                PassVariant { kernel: KernelVariant::Convolve, ops: OpsVariant::None },
+                PassVariant { kernel: KernelVariant::Copy, ops: OpsVariant::Ops },
+                PassVariant { kernel: KernelVariant::Copy, ops: OpsVariant::Noise },
+            ]
+        );
     }
 
     #[test]

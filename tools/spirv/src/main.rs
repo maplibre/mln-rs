@@ -112,8 +112,23 @@ fn plugins(root: &Path, generate: bool) -> mln_plugin::Result<()> {
         .init(&Host::from_backend(&host("crates/plugins/debug-overlays/src/shader.br")))?;
     mln_debug_overlays::TileBoundariesPlugin::new()
         .init(&Host::from_backend(&host("crates/plugins/debug-overlays/src/shader.br")))?;
-    mln_image_process::ImageProcessPlugin::new()
-        .init(&Host::from_backend(&host("crates/plugins/image-process/src/shader.br")))?;
+    mln_image_process::ImageProcessPlugin::new().init(&Host::from_backend(&PluginHost {
+        defines: &[
+            &[],
+            &["HAS_OPS"],
+            &["HAS_OPS", "HAS_NOISE"],
+            &["KERNEL_BLUR"],
+            &["KERNEL_BLUR", "HAS_OPS"],
+            &["KERNEL_BLUR", "HAS_OPS", "HAS_NOISE"],
+            &["KERNEL_CONVOLVE"],
+            &["KERNEL_CONVOLVE", "HAS_OPS"],
+            &["KERNEL_CONVOLVE", "HAS_OPS", "HAS_NOISE"],
+            &["KERNEL_MORPH"],
+            &["KERNEL_MORPH", "HAS_OPS"],
+            &["KERNEL_MORPH", "HAS_OPS", "HAS_NOISE"],
+        ],
+        ..host("crates/plugins/image-process/src/shader.br")
+    }))?;
     mln_location_puck::LocationPuckPlugin::new()
         .init(&Host::from_backend(&host("crates/plugins/location-puck/src/shader.br")))?;
     mln_ngon::NgonPlugin::new().init(&Host::from_backend(&host("crates/plugins/ngon/src/shader.br")))?;
