@@ -75,9 +75,6 @@ fn particle_quantize3(x: vec3<f32>) -> vec3<f32> {
 // 3-octave sinusoidal turbulence at time `t` (seconds). Its frequencies are
 // multiples of 1/256 Hz, so the clock can wrap at 256 seconds.
 fn particle_wander(e0: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, rho: vec3<f32>, amp: f32, t: f32) -> vec3<f32> {
-    if (amp <= 0.0) {
-        return vec3<f32>(0.0);
-    }
     let w0 = sin(TAU * (0.3515625 * t + rho.x));
     let w1 = sin(TAU * (0.76171875 * t + rho.y)) * 0.5;
     let w2 = sin(TAU * (1.51171875 * t + rho.z)) * 0.25;
@@ -104,13 +101,6 @@ fn main(in: VertexInput) -> VertexOutput {
     let r_spawn = particle_unit(particle_hash(vec3<u32>(i, seed_u, 0u)));
     let r_motion = particle_unit(particle_hash(vec3<u32>(i, seed_u, 1u)));
     let r_look = particle_unit(particle_hash(vec3<u32>(i, seed_u, 2u)));
-    let h3 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 3u)));
-    let h4 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 4u)));
-    let h5 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 5u)));
-    let e0 = particle_dir(h3.xy);
-    let e1 = particle_dir(h4.xy);
-    let e2 = particle_dir(h5.xy);
-    let rho = vec3<f32>(h3.z, h4.z, h5.z);
 
     // Each particle travels along the layer's mean axis and its own random
     // direction, by the distances the CPU totals in `travel`. Its coefficients
@@ -126,7 +116,21 @@ fn main(in: VertexInput) -> VertexOutput {
     let stretch = props.dynamics.z;
     let stretched = stretch > 0.0;
     let wander_s = props.dynamics.w;
-    let wander_now = particle_wander(e0, e1, e2, rho, amp, wander_s);
+    var wander_now = vec3<f32>(0.0);
+    var wander_delta = vec3<f32>(0.0);
+    if (amp > 0.0) {
+        let h3 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 3u)));
+        let h4 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 4u)));
+        let h5 = particle_unit(particle_hash(vec3<u32>(i, seed_u, 5u)));
+        let e0 = particle_dir(h3.xy);
+        let e1 = particle_dir(h4.xy);
+        let e2 = particle_dir(h5.xy);
+        let rho = vec3<f32>(h3.z, h4.z, h5.z);
+        wander_now = particle_wander(e0, e1, e2, rho, amp, wander_s);
+        if (stretched) {
+            wander_delta = wander_now - particle_wander(e0, e1, e2, rho, amp, wander_s - stretch);
+        }
+    }
 
     // Wrap head in each octave's anchor lattice so zooming keeps frozen moving
     // particles world-locked, then derive tail directly from velocity and
@@ -138,8 +142,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let rel = box_u * (fract(r_spawn - pool.xyz + 0.5 + travel + wander_now / box_px - props.volume_eye.xyz * 0.4) - 0.5) + window;
     var tail_rel = rel;
     if (stretched) {
-        let wander_tail = particle_wander(e0, e1, e2, rho, amp, wander_s - stretch);
-        tail_rel = rel - (v0 * stretch + (wander_now - wander_tail)) * octave_scale;
+        tail_rel = rel - (v0 * stretch + wander_delta) * octave_scale;
     }
 
     let size_units = props.look.x * mix(0.75, 1.25, r_look.x);
@@ -224,13 +227,25 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
     var size_px = clamp(size_units * (props.screen.z / head_clip.w), 0.0, min(props.look.x * 3.0, 256.0));
-    let px_head = (head_clip.xy / head_clip.w) / props.screen.xy;
-    let px_tail = select(px_head, (tail_clip.xy / tail_clip.w) / props.screen.xy, stretched);
-    let span = length(px_head - px_tail);
-
-    // Clamp sub-pixel billboards to a minimum rasterized floor while conserving energy.
     let ratio = max(props.screen.w, 1e-6);
     let floor_px = select(4.0, 2.0, stretched) / ratio;
+
+    // Frustum-cull offscreen particles before computing span, floor energy, or spin trig.
+    // Diagonal half-extent (sqrt(2)/2) conservatively covers 45-degree rotated sprites.
+    let head_ndc = head_clip.xy / head_clip.w;
+    let tail_ndc = select(head_ndc, tail_clip.xy / tail_clip.w, stretched);
+    let pad = 0.7071068 * max(size_px, floor_px) * abs(props.screen.xy);
+    let ndc_min = min(head_ndc, tail_ndc);
+    let ndc_max = max(head_ndc, tail_ndc);
+    if (ndc_max.x < -1.0 - pad.x || ndc_min.x > 1.0 + pad.x || ndc_max.y < -1.0 - pad.y || ndc_min.y > 1.0 + pad.y) {
+        return collapsed_vertex();
+    }
+
+    let px_head = head_ndc / props.screen.xy;
+    let px_tail = select(px_head, tail_ndc / props.screen.xy, stretched);
+    let span = select(0.0, length(px_head - px_tail), stretched);
+
+    // Clamp sub-pixel billboards to a minimum rasterized floor while conserving energy.
     if (size_px < floor_px) {
         let s = size_px / floor_px;
         if (stretched) {
