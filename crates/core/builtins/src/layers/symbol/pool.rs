@@ -38,6 +38,12 @@ impl PoolRange {
         self.len += 1;
     }
 
+    /// This range's items of `pool`, for updating them in place.
+    pub(crate) fn of_mut<T>(self, pool: &mut [T]) -> &mut [T] {
+        debug_assert!(self.start as usize + self.len as usize <= pool.len());
+        pool.get_mut(self.start as usize..).and_then(|items| items.get_mut(..self.len())).unwrap_or_default()
+    }
+
     pub(crate) fn len(self) -> usize {
         self.len as usize
     }

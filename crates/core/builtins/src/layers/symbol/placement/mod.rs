@@ -751,15 +751,14 @@ impl Placement for SymbolPlacement {
                     continue;
                 };
                 let just_reloaded = bucket.just_reloaded.get();
-                let sorted = update_opacities
-                    && shown.update_bucket_opacities(bucket, state, just_reloaded, cx.view, data, seen_cross_tile_ids);
+                let mut changes = if update_opacities {
+                    shown.update_bucket_opacities(bucket, state, just_reloaded, cx.view, data, seen_cross_tile_ids)
+                } else {
+                    BucketChanges::default()
+                };
                 let translates = (&data.text_translate, &data.icon_translate);
-                let dynamic = shown.update_bucket_positions(bucket, state, cx.view, &data.tile, translates, None);
-                cx.changed.mark_wrap(
-                    id,
-                    wrap,
-                    BucketChanges { paint: false, opacity: update_opacities, dynamic, sort: sorted },
-                );
+                changes.dynamic = shown.update_bucket_positions(bucket, state, cx.view, &data.tile, translates, None);
+                cx.changed.mark_wrap(id, wrap, changes);
                 if update_opacities {
                     cx.index.set_query_order(state.bucket_instance_id, state.feature_sort_order.as_ref());
                 }
