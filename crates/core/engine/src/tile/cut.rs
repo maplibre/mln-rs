@@ -18,8 +18,8 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_wire::{Reader, Wire, Writer, shared};
 use parking_lot::Mutex;
 
-use crate::tile::TileError;
 use crate::tile::tile_data::{TileData, TileLayer};
+use crate::tile::{Feature, TileError, mvt};
 
 /// How far a cut tile's geometry reaches past its edges, in its units, for
 /// a source layer of `extent` units across: 128 of these, and no less than 16
@@ -247,10 +247,32 @@ struct AncestorLayer {
 pub struct AncestorFeature {
     kind: FeatureType,
     id: Identifier,
-    properties: Arc<PropertyMap>,
+    properties: Arc<Properties>,
     geometry: GeometryCollection,
     /// `None` for a feature without points.
     bounds: Option<Bounds>,
+}
+
+enum Properties {
+    Mvt(mvt::Tags),
+    Map(PropertyMap),
+}
+
+impl Properties {
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        let value = match self {
+            Self::Mvt(tags) => tags.get(key)?,
+            Self::Map(map) => map.get(key)?,
+        };
+        (!matches!(value, Value::Null)).then(|| ValueRef::from(value))
+    }
+
+    fn all(&self) -> Cow<'_, PropertyMap> {
+        match self {
+            Self::Map(map) => Cow::Borrowed(map),
+            Self::Mvt(tags) => Cow::Owned(tags.properties()),
+        }
+    }
 }
 
 impl Ancestor {
@@ -280,6 +302,7 @@ impl Ancestor {
 
 impl AncestorLayer {
     fn decode(layer: &TileLayer<'_>) -> Result<AncestorLayer, TileError> {
+        let mut dictionary = None;
         let features = (0..layer.len())
             .map(|index| {
                 let feature = layer.feature(index)?;
@@ -287,7 +310,10 @@ impl AncestorLayer {
                 Ok(AncestorFeature {
                     kind: feature.feature_type(),
                     id: feature.id(),
-                    properties: Arc::new(feature.properties().into_owned()),
+                    properties: Arc::new(match &feature {
+                        Feature::Mvt(mvt, _) => Properties::Mvt(mvt.owned_tags(&mut dictionary)),
+                        _ => Properties::Map(feature.properties().into_owned()),
+                    }),
                     bounds: Bounds::of(&geometry),
                     geometry,
                 })
@@ -319,11 +345,11 @@ impl GeometryTileFeature for AncestorFeature {
     }
 
     fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
-        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).map(ValueRef::from)
+        self.properties.value_ref(key)
     }
 
     fn properties(&self) -> Cow<'_, PropertyMap> {
-        Cow::Borrowed(&*self.properties)
+        self.properties.all()
     }
 
     fn id(&self) -> Identifier {
@@ -445,7 +471,7 @@ pub struct CutFeature {
     kind: FeatureType,
     id: Identifier,
     /// Shared with the ancestor's feature.
-    properties: Arc<PropertyMap>,
+    properties: Arc<Properties>,
     geometry: GeometryCollection,
     /// The feature's index in its ancestor's layer.
     ancestor_index: usize,
@@ -463,11 +489,11 @@ impl GeometryTileFeature for CutFeature {
     }
 
     fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
-        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).map(ValueRef::from)
+        self.properties.value_ref(key)
     }
 
     fn properties(&self) -> Cow<'_, PropertyMap> {
-        Cow::Borrowed(&*self.properties)
+        self.properties.all()
     }
 
     fn id(&self) -> Identifier {

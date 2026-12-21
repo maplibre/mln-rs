@@ -398,7 +398,57 @@ pub struct MvtFeature<'a> {
     feature: MvtLazyFeature<'a, 'a>,
 }
 
+/// An MVT layer's property tables, owned by the tiles cut from it.
+pub(super) struct Dictionary {
+    keys: Box<[String]>,
+    values: Box<[Value]>,
+}
+
+/// A feature's checked key/value indices in its layer's dictionary, in key
+/// order with only the first tag for each name.
+pub(super) struct Tags {
+    dictionary: Arc<Dictionary>,
+    indices: Box<[[u32; 2]]>,
+}
+
+impl Tags {
+    pub(super) fn get(&self, key: &str) -> Option<&Value> {
+        let index =
+            self.indices.binary_search_by_key(&key, |&[name, _]| self.dictionary.keys[name as usize].as_str()).ok()?;
+        self.dictionary.values.get(self.indices[index][1] as usize)
+    }
+
+    pub(super) fn properties(&self) -> PropertyMap {
+        self.indices
+            .iter()
+            .map(|&[key, value]| {
+                (self.dictionary.keys[key as usize].clone(), self.dictionary.values[value as usize].clone())
+            })
+            .collect()
+    }
+}
+
 impl MvtFeature<'_> {
+    /// The tags to keep past this layer's lifetime. `dictionary` is shared
+    /// by the features of this layer only.
+    pub(super) fn owned_tags(&self, dictionary: &mut Option<Arc<Dictionary>>) -> Tags {
+        let dictionary = dictionary.get_or_insert_with(|| {
+            Arc::new(Dictionary {
+                keys: self.layer.keys().iter().map(|key| (*key).to_owned()).collect(),
+                values: self.layer.values().iter().map(|&value| Value::from(to_value_ref(value))).collect(),
+            })
+        });
+        let mut tags = self.feature.tags();
+        let mut indices = Vec::with_capacity(tags.len() / 2);
+        while let (Some(key), Some(value)) = (tags.next(), tags.next()) {
+            indices.push([key, value]);
+        }
+        let name = |key: u32| dictionary.keys[key as usize].as_str();
+        indices.sort_by_key(|&[key, _]| name(key));
+        indices.dedup_by_key(|&mut [key, _]| name(key));
+        Tags { dictionary: Arc::clone(dictionary), indices: indices.into_boxed_slice() }
+    }
+
     /// The tags; [`MvtLayer::feature`] checked them.
     fn tags(&self) -> impl Iterator<Item = (&str, MvtValueRef<'_>)> {
         self.feature.properties().map_while(Result::ok)
