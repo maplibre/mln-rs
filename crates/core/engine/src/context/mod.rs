@@ -73,8 +73,9 @@ pub struct ContextOptions {
     /// library's default.
     pub user_agent: Option<String>,
     /// Maximum number of background workers shared by this context's maps.
-    /// Workers start on demand. `None` chooses a limit from the available
-    /// parallelism, up to eight. An explicit limit can exceed eight.
+    /// Workers start on demand. `None` subtracts up to two from the available
+    /// parallelism, keeping at least half for workers. If the OS can't report
+    /// parallelism, the default is four.
     #[cfg(not(target_family = "wasm"))]
     pub worker_thread_count: Option<NonZeroUsize>,
     /// In the browser, where the browser's fetch looks for a response that
@@ -223,7 +224,7 @@ fn default_pool_threads(parallelism: NonZeroUsize) -> usize {
     // Leave room for the UI and render threads while keeping at least half
     // the CPUs available for background work on small devices.
     let n = parallelism.get();
-    (n - (n / 2).min(2)).min(8)
+    n - (n / 2).min(2)
 }
 
 #[cfg(not(target_family = "wasm"))]
