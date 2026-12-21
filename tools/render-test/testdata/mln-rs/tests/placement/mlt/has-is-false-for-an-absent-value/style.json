@@ -1,0 +1,90 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Place labels whose text-field reads name:nonlatin where a feature has a value for it, as OpenMapTiles styles do. The layer has a name:nonlatin column, which most of its features have no value in: has is false for them, and they take their English name.",
+      "width": 512,
+      "height": 480
+    }
+  },
+  "center": [
+    16.875,
+    52.28
+  ],
+  "zoom": 5,
+  "sources": {
+    "openmaptiles": {
+      "type": "vector",
+      "encoding": "mlt",
+      "tiles": [
+        "local://tiles/mlt/{z}/{x}/{y}.mlt"
+      ],
+      "maxzoom": 14
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "country",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "country",
+          "city"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "case",
+          [
+            "has",
+            "name:nonlatin"
+          ],
+          [
+            "concat",
+            [
+              "get",
+              "name:latin"
+            ],
+            "\n",
+            [
+              "get",
+              "name:nonlatin"
+            ]
+          ],
+          [
+            "coalesce",
+            [
+              "get",
+              "name_en"
+            ],
+            [
+              "get",
+              "name"
+            ]
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": 12
+      }
+    }
+  ]
+}
