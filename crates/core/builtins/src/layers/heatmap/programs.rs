@@ -84,7 +84,7 @@ pub(crate) const SHAPES: Define = HEATMAP_TEXTURE.define(SHAPES_DEFINE);
 pub static HEATMAP_TEXTURE: Program = Program {
     name: "HeatmapTextureShader",
     buffers: &[ProgramBuffer::uniform::<HeatmapTexturePropsUBO>("ubo", 0, Stages::Both)],
-    paint_params: Some(Stages::Both),
+    paint_params: Some(Stages::Fragment),
     projection: Projection::None,
     clip_layer_depth: false,
     attributes: &[POS],
