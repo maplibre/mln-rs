@@ -32,6 +32,9 @@ use crate::property::value::PropertyValue;
 pub trait Stage {
     /// A property whose values evaluate to `T`.
     type Of<T>;
+    /// A layout property read only from the unevaluated style, not evaluated
+    /// into buckets.
+    type Unevaluated<T>;
     /// A keyed map property whose per-key values evaluate to `T`.
     type MapOf<T>;
     /// A `color_ramp` property.
@@ -58,6 +61,7 @@ pub struct Unevaluated;
 
 impl Stage for Transitionable {
     type Of<T> = TransitionableValue<PropertyValue<T>>;
+    type Unevaluated<T> = ();
     type MapOf<T> = TransitionableMap<T>;
     type ColorRamp = TransitionableValue<ColorRampPropertyValue>;
     type Derived<T> = ();
@@ -65,6 +69,7 @@ impl Stage for Transitionable {
 
 impl Stage for Transitioning {
     type Of<T> = TransitioningValue<PropertyValue<T>>;
+    type Unevaluated<T> = ();
     type MapOf<T> = TransitioningMap<T>;
     type ColorRamp = TransitioningValue<ColorRampPropertyValue>;
     type Derived<T> = TransitioningValue<PropertyValue<T>>;
@@ -72,6 +77,7 @@ impl Stage for Transitioning {
 
 impl Stage for PossiblyEvaluated {
     type Of<T> = Evaluated<T>;
+    type Unevaluated<T> = ();
     type MapOf<T> = EvaluatedMap<T>;
     type ColorRamp = Evaluated<Color>;
     type Derived<T> = Evaluated<T>;
@@ -79,6 +85,7 @@ impl Stage for PossiblyEvaluated {
 
 impl Stage for Unevaluated {
     type Of<T> = PropertyValue<T>;
+    type Unevaluated<T> = PropertyValue<T>;
     type MapOf<T> = PropertyMapValue<T>;
     type ColorRamp = ();
     type Derived<T> = ();

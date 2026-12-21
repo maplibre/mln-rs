@@ -87,6 +87,10 @@ fn type_interpolates(t: &EvaluatedType) -> bool {
     }
 }
 
+/// Layout properties read only from `Unevaluated` (for example during
+/// placement), never evaluated into tile buckets.
+const UNEVALUATED_LAYOUT: [&str; 1] = ["symbol-collision-groups"];
+
 /// A field of a set, with its `#[property(..)]`.
 fn field(property: &Property, scope: Scope) -> TokenStream {
     // An extension's property (`<namespace>:<name>`) is a field named for
@@ -113,7 +117,13 @@ fn field(property: &Property, scope: Scope) -> TokenStream {
         (quote! { S::ColorRamp }, quote! { Color::default() })
     } else {
         let t = tokens(&t);
-        (quote! { S::Of<#t> }, tokens(&default_expr(property)))
+        let stage_ty = if scope == Scope::Layout && UNEVALUATED_LAYOUT.contains(&unqualified.unwrap_or(&property.name))
+        {
+            quote! { S::Unevaluated<#t> }
+        } else {
+            quote! { S::Of<#t> }
+        };
+        (stage_ty, tokens(&default_expr(property)))
     };
     let kind = kind.attribute().map(|kind| {
         let kind = format_ident!("{kind}");

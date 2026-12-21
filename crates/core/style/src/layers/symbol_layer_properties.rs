@@ -50,7 +50,7 @@ pub struct SymbolLayoutProperties<S: Stage = Unevaluated> {
         name = "org.maplibre.mlnrs:symbol-collision-groups",
         default = vec!["default".to_owned()]
     )]
-    pub symbol_collision_groups: S::Of<Vec<String>>,
+    pub symbol_collision_groups: S::Unevaluated<Vec<String>>,
     #[property(default = false)]
     pub symbol_avoid_edges: S::Of<bool>,
     #[property(default = SymbolHeightAnchorType::Ground)]

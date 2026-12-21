@@ -29,6 +29,9 @@
 //! # Fields
 //!
 //! - `S::Of<T>` holds a property whose values evaluate to `T`.
+//! - `S::Unevaluated<T>` holds a layout property read only from `Unevaluated`
+//!   (not evaluated into buckets). It takes no space at `PossiblyEvaluated`.
+//!   Only layout sets have them.
 //! - `S::ColorRamp` holds a colour ramp. Only paint sets have them.
 //! - `S::Derived<T>` holds a value the style doesn't set. It copies another
 //!   paint property, named with `derived_from`, and transitions with that
@@ -169,6 +172,7 @@ impl Kind {
 
 enum FieldType {
     Of(Type),
+    Unevaluated(Type),
     ColorRamp,
     Derived(Type),
 }
@@ -358,13 +362,17 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         (_, Some((Kind::ColorRamp, _))) => {
             return Err(Error::new_spanned(&input.ty, "a `color_ramp` property is an `S::ColorRamp` field"));
         }
+        (FieldType::Unevaluated(_), None | Some((Kind::Constant, _))) => Kind::Constant,
+        (FieldType::Unevaluated(_), Some((_, span))) => {
+            return Err(Error::new(span, "an `S::Unevaluated<T>` field is a `constant` property"));
+        }
         (_, kind) => kind.map_or(Kind::Constant, |(kind, _)| kind),
     };
     match (&field_type, &source) {
         (FieldType::Derived(_), None) => {
             return Err(Error::new_spanned(&field, "an `S::Derived<T>` field needs `#[property(derived_from = ..)]`"));
         }
-        (FieldType::Of(_) | FieldType::ColorRamp, Some(source)) => {
+        (FieldType::Of(_) | FieldType::Unevaluated(_) | FieldType::ColorRamp, Some(source)) => {
             return Err(Error::new_spanned(source, "only an `S::Derived<T>` field is derived from another"));
         }
         (FieldType::Derived(_), Some(_)) => {
@@ -377,26 +385,33 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         }
         _ => {}
     }
-    if scope == Scope::Layout {
-        match field_type {
-            FieldType::ColorRamp => {
-                return Err(Error::new_spanned(&input.ty, "a layout set has no `S::ColorRamp` field"));
-            }
-            FieldType::Derived(_) => {
-                return Err(Error::new_spanned(&input.ty, "a layout set has no `S::Derived<T>` field"));
-            }
-            FieldType::Of(_) => {}
+    match (scope, &field_type) {
+        (Scope::Layout, FieldType::ColorRamp) => {
+            return Err(Error::new_spanned(&input.ty, "a layout set has no `S::ColorRamp` field"));
         }
+        (Scope::Layout, FieldType::Derived(_)) => {
+            return Err(Error::new_spanned(&input.ty, "a layout set has no `S::Derived<T>` field"));
+        }
+        (Scope::Paint, FieldType::Unevaluated(_)) => {
+            return Err(Error::new_spanned(&input.ty, "a paint set has no `S::Unevaluated<T>` field"));
+        }
+        _ => {}
     }
     let name = name.unwrap_or_else(|| field.to_string().replace('_', "-"));
     Ok(Property { field, name, kind, default, field_type, source, flags, interpolated })
 }
 
-/// What a field's type, `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`,
-/// holds.
+/// What a field's type, `S::Of<T>`, `S::Unevaluated<T>`, `S::ColorRamp` or
+/// `S::Derived<T>`, holds.
 fn field_type(ty: &Type, stage: &Ident) -> syn::Result<FieldType> {
-    let error =
-        || Error::new_spanned(ty, format!("expected `{stage}::Of<T>`, `{stage}::ColorRamp` or `{stage}::Derived<T>`"));
+    let error = || {
+        Error::new_spanned(
+            ty,
+            format!(
+                "expected `{stage}::Of<T>`, `{stage}::Unevaluated<T>`, `{stage}::ColorRamp` or `{stage}::Derived<T>`"
+            ),
+        )
+    };
     let Type::Path(path) = ty else { return Err(error()) };
     let segments = &path.path.segments;
     if path.qself.is_some()
@@ -417,6 +432,8 @@ fn field_type(ty: &Type, stage: &Ident) -> syn::Result<FieldType> {
     };
     if last.ident == "Of" {
         Ok(FieldType::Of(argument()?))
+    } else if last.ident == "Unevaluated" {
+        Ok(FieldType::Unevaluated(argument()?))
     } else if last.ident == "Derived" {
         Ok(FieldType::Derived(argument()?))
     } else if last.ident == "ColorRamp" && last.arguments.is_none() {
@@ -487,7 +504,7 @@ fn expand(set: &PropertySet) -> TokenStream2 {
 /// The type of a property's values.
 fn value_type(krate: &TokenStream2, property: &Property) -> TokenStream2 {
     match &property.field_type {
-        FieldType::Of(ty) | FieldType::Derived(ty) => quote! { #ty },
+        FieldType::Of(ty) | FieldType::Unevaluated(ty) | FieldType::Derived(ty) => quote! { #ty },
         FieldType::ColorRamp => quote! { #krate::color::Color },
     }
 }
@@ -519,8 +536,9 @@ fn defaults(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
 
 /// The methods of a stage whose fields each evaluate to a value or one per
 /// feature: `value` reads that from a field.
-fn evaluated_methods(krate: &TokenStream2, properties: &[Property], value: &TokenStream2) -> TokenStream2 {
+fn evaluated_methods(krate: &TokenStream2, properties: &[&Property], value: &TokenStream2) -> TokenStream2 {
     let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
+    let refs = if fields.is_empty() { format_ident!("_refs") } else { format_ident!("refs") };
     quote! {
         /// The combined dependencies of the values.
         pub fn dependencies(&self) -> #krate::expression::Dependency {
@@ -528,23 +546,23 @@ fn evaluated_methods(krate: &TokenStream2, properties: &[Property], value: &Toke
         }
 
         /// Adds the global-state keys that the values read to `refs`.
-        pub fn collect_global_state_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
+        pub fn collect_global_state_refs(&self, #refs: &mut #krate::collections::VecSet<::std::string::String>) {
             #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.global_state_refs() {
-                refs.extend(property_refs.iter().cloned());
+                #refs.extend(property_refs.iter().cloned());
             })*
         }
 
         /// Adds the host functions that the values call to `refs`.
-        pub fn collect_host_function_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
+        pub fn collect_host_function_refs(&self, #refs: &mut #krate::collections::VecSet<::std::string::String>) {
             #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.host_function_refs() {
-                refs.extend(property_refs.iter().cloned());
+                #refs.extend(property_refs.iter().cloned());
             })*
         }
     }
 }
 
 /// `constants_mask` of the `PossiblyEvaluated` stage.
-fn constants_mask(properties: &[Property]) -> TokenStream2 {
+fn constants_mask(properties: &[&Property]) -> TokenStream2 {
     let data_driven: Vec<_> =
         properties.iter().filter(|property| property.kind.data_driven()).map(|property| &property.field).collect();
     let bits = 0..data_driven.len() as u32;
@@ -737,14 +755,14 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
         quote_spanned! {source.span()=> #field: #transitioning::new(self.#source.value.clone()) }
     });
 
+    let all: Vec<&Property> = properties.iter().collect();
     let defaults = defaults(krate, properties);
-    let transitioning_methods = evaluated_methods(krate, properties, &quote! { .value() });
-    let possibly_evaluated_methods = evaluated_methods(krate, properties, &quote! {});
-    let constants_mask = constants_mask(properties);
+    let transitioning_methods = evaluated_methods(krate, &all, &quote! { .value() });
+    let possibly_evaluated_methods = evaluated_methods(krate, &all, &quote! {});
+    let constants_mask = constants_mask(&all);
     let wire_transitionable = wire(set, &quote! { #stage::Transitionable }, &styled);
     let table = table(set);
-    let wire_possibly_evaluated =
-        wire(set, &quote! { #stage::PossiblyEvaluated }, &properties.iter().collect::<Vec<_>>());
+    let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
 
     quote! {
         impl #name<#stage::Transitionable> {
@@ -853,12 +871,26 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
 fn expand_layout(set: &PropertySet) -> TokenStream2 {
     let (krate, name, properties) = (&set.krate, &set.name, set.properties.as_slice());
     let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
-    let PerProperty { fields, evaluations, default_fns } = PerProperty::new(krate, properties);
+
+    let all: Vec<&Property> = properties.iter().collect();
+    let evaluated: Vec<&Property> =
+        properties.iter().filter(|property| !matches!(property.field_type, FieldType::Unevaluated(_))).collect();
+    let params_ident = if evaluated.is_empty() { format_ident!("_parameters") } else { format_ident!("parameters") };
+    let evaluate_fields = properties.iter().map(|property| {
+        let field = &property.field;
+        if let FieldType::Unevaluated(_) = property.field_type {
+            quote! { #field: () }
+        } else {
+            let evaluation = evaluation(krate, property);
+            let default_fn = default_fn(property);
+            quote! { #field: self.#field.evaluate(#evaluation, #params_ident, Self::#default_fn()) }
+        }
+    });
 
     let defaults = defaults(krate, properties);
-    let methods = evaluated_methods(krate, properties, &quote! {});
-    let constants_mask = constants_mask(properties);
-    let all: Vec<_> = properties.iter().collect();
+    let unevaluated_methods = evaluated_methods(krate, &all, &quote! {});
+    let possibly_evaluated_methods = evaluated_methods(krate, &evaluated, &quote! {});
+    let constants_mask = constants_mask(&evaluated);
     let wire_unevaluated = wire(set, &quote! { #stage::Unevaluated }, &all);
     let table = table(set);
     let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
@@ -868,11 +900,11 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
             #defaults
 
             /// Evaluates each property at a zoom.
-            pub fn evaluate(&self, parameters: &#parameters) -> #name<#stage::PossiblyEvaluated> {
-                #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, Self::#default_fns()),)* }
+            pub fn evaluate(&self, #params_ident: &#parameters) -> #name<#stage::PossiblyEvaluated> {
+                #name { #(#evaluate_fields,)* }
             }
 
-            #methods
+            #unevaluated_methods
         }
 
         #[automatically_derived]
@@ -892,7 +924,7 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
         }
 
         impl #name<#stage::PossiblyEvaluated> {
-            #methods
+            #possibly_evaluated_methods
             #constants_mask
         }
 
