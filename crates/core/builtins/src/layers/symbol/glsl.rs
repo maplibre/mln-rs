@@ -79,37 +79,16 @@ void main() {
 ",
             $early_cull,
             r"
-    vec4 pos_offset = vec4(a_pos_offset);
-    vec2 translation = MLN_ELEM(drawableVector).translation;
-
-    vec2 translated_a_pos = pos_offset.xy + translation;
-#ifdef PROJECTION_GLOBE
-    highp vec3 sphere_offset = projectToSphere(translated_a_pos + MLN_PROJECTION.translate, vec2(0.0));
-    vec4 projectedPoint = interpolateProjection(translated_a_pos, sphere_offset, a_height_offset);
-#else
-    vec4 projectedPoint = projectTileWithElevation(translated_a_pos, a_height_offset);
-#endif
-
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    highp float ground_visible = ground_visibility(
-        projectedPoint,
-        paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    highp float ground_visible = 1.0;
-#endif
     vec2 raw_fade_opacity = unpack_opacity(a_fade_opacity);
     float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
-    float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
-    float final_opacity;
+    float base_fade = clamp(raw_fade_opacity[0] + fade_change, 0.0, 1.0);
+    lowp float opacity = 1.0;
     bool invisible;
 #if defined(HAS_UNIFORM_u_opacity)
-    final_opacity = fade_opacity;
-    invisible = fade_opacity == 0.0;
+    invisible = base_fade == 0.0 || a_projected_pos.x < -1e30;
 #else
-    lowp float opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-    final_opacity = fade_opacity * opacity;
-    invisible = fade_opacity == 0.0 || opacity == 0.0;
+    opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    invisible = base_fade == 0.0 || opacity == 0.0 || a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
     // rasterized. All four vertices of a quad share its fade and opacity.
@@ -118,21 +97,17 @@ void main() {
         return;
     }
 
-    vec2 a_offset = pos_offset.zw;
-    highp float segment_angle = -a_projected_pos[2];
-
-    int is_size_zoom_constant = MLN_ELEM(drawableVector).is_size_zoom_constant;
-    int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
-    float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = mix(a_size_min, a_size[1], MLN_ELEM(drawableVector).size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
-        size = a_size_min / 128.0;
-    } else {
-        size = MLN_ELEM(drawableVector).size;
-    }
-
+    vec4 pos_offset = vec4(a_pos_offset);
+    vec2 a_pos = pos_offset.xy;
+    vec2 translation = MLN_ELEM(drawableVector).translation;
     int pitch_with_map = MLN_ELEM(drawableVector).pitch_with_map;
+    vec2 translated_a_pos = a_pos + translation;
+#ifdef PROJECTION_GLOBE
+    highp vec3 sphere_offset = projectToSphere(translated_a_pos + MLN_PROJECTION.translate, vec2(0.0));
+    vec4 projectedPoint = interpolateProjection(translated_a_pos, sphere_offset, a_height_offset);
+#else
+    vec4 projectedPoint = projectTileWithElevation(translated_a_pos, a_height_offset);
+#endif
     if (pitch_with_map == 0) {
         // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
         // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
@@ -150,6 +125,40 @@ void main() {
             gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
             return;
         }
+    }
+
+    // How much of the symbol the ground in front of its anchor leaves.
+#ifdef TERRAIN
+    highp float ground_visible = ground_visibility(
+        projectedPoint,
+        paintParams.world_size.y / paintParams.pixel_ratio);
+    float fade_opacity = min(ground_visible, base_fade);
+    if (fade_opacity == 0.0) {
+        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+        return;
+    }
+#else
+    float fade_opacity = base_fade;
+#endif
+    float final_opacity;
+#if defined(HAS_UNIFORM_u_opacity)
+    final_opacity = fade_opacity;
+#else
+    final_opacity = fade_opacity * opacity;
+#endif
+
+    vec2 a_offset = pos_offset.zw;
+    highp float segment_angle = -a_projected_pos[2];
+
+    int is_size_zoom_constant = MLN_ELEM(drawableVector).is_size_zoom_constant;
+    int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
+    float size;
+    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
+        size = mix(a_size_min, a_size[1], MLN_ELEM(drawableVector).size_t) / 128.0;
+    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+        size = a_size_min / 128.0;
+    } else {
+        size = MLN_ELEM(drawableVector).size;
     }
     highp float camera_to_anchor_distance = projectedPoint.w;
     // Fog and lighting are constant across a glyph or icon. The anchor's
@@ -207,6 +216,8 @@ void main() {
         projected_pos = vec4(projected_pos_xy, height, 1.0);
     } else if (pitch_with_map != 0) {
         projected_pos = MLN_ELEM(drawableVector).label_plane_matrix * vec4(projected_pos_xy + translation, a_height_offset, 1.0);
+    } else if (projected_pos_xy == a_pos) {
+        projected_pos = MLN_ELEM(drawableVector).label_plane_matrix * projectedPoint;
     } else {
         projected_pos = MLN_ELEM(drawableVector).label_plane_matrix * projectTileWithElevation(projected_pos_xy + translation, a_height_offset);
     }
