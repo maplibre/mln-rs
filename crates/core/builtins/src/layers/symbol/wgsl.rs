@@ -86,29 +86,18 @@ fn main(",
 ",
             $early_cull,
             r"
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    let ground_anchor = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y)) + drawable.translation;
-    let ground_clip = projectTileWithElevation(ground_anchor, in.height_offset, projectionVector[globalIndex.value]);
-    let ground_visible = ground_visibility(ground_clip, paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    let ground_visible = 1.0;
-#endif
-
     let raw_fade_opacity = unpack_opacity(in.fade_opacity);
     let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, raw_fade_opacity.y > 0.5);
-    let fo = max(0.0, min(ground_visible, raw_fade_opacity.x + fade_change));
+    let base_fade = clamp(raw_fade_opacity.x + fade_change, 0.0, 1.0);
 
 #ifdef HAS_UNIFORM_u_opacity
-    let final_opacity = fo;
-    let invisible = fo == 0.0;
+    let invisible = base_fade == 0.0 || in.projected_pos.x < -1e30;
 #else
     let paint_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let final_opacity = fo * paint_opacity;
-    let invisible = fo == 0.0 || paint_opacity == 0.0;
+    let invisible = base_fade == 0.0 || paint_opacity == 0.0 || in.projected_pos.x < -1e30;
 #endif
 
-    // Cull vertices with zero opacity
+    // Cull vertices with zero opacity or a hidden orientation before projecting or sampling terrain
     if (invisible) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
@@ -117,20 +106,6 @@ fn main(",
     }
 
     let a_pos = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y));
-    let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
-    let segment_angle = -in.projected_pos.z;
-
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
-    var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawable.size;
-    }
-
     let projection = projectionVector[globalIndex.value];
     let translated_a_pos = a_pos + drawable.translation;
     let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
@@ -153,6 +128,39 @@ fn main(",
                                      c_offscreen_degenerate_triangle_location, 1.0);
             return out;
         }
+    }
+
+    // How much of the symbol the ground in front of its anchor leaves.
+#ifdef TERRAIN
+    let ground_visible = ground_visibility(projectedPoint, paintParams.world_size.y / paintParams.pixel_ratio);
+    let fo = min(ground_visible, base_fade);
+    if (fo == 0.0) {
+        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location, 1.0);
+        return out;
+    }
+#else
+    let fo = base_fade;
+#endif
+#ifdef HAS_UNIFORM_u_opacity
+    let final_opacity = fo;
+#else
+    let final_opacity = fo * paint_opacity;
+#endif
+
+    let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
+    let segment_angle = -in.projected_pos.z;
+
+    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
+    let size_feature_constant = drawable.is_size_feature_constant != 0;
+    var size: f32;
+    if (!size_zoom_constant && !size_feature_constant) {
+        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
+    } else if (size_zoom_constant && !size_feature_constant) {
+        size = a_size_min / 128.0;
+    } else {
+        size = drawable.size;
     }
     let camera_to_anchor_distance = projectedPoint.w;
     out.anchor_inv_w = 1.0 / camera_to_anchor_distance;
@@ -193,6 +201,8 @@ fn main(",
         projected_pos = vec4<f32>(in.projected_pos.xy, height, 1.0);
     } else if (drawable.pitch_with_map != 0) {
         projected_pos = drawable.label_plane_matrix * vec4<f32>(in.projected_pos.xy + drawable.translation, in.height_offset, 1.0);
+    } else if (all(in.projected_pos.xy == a_pos)) {
+        projected_pos = drawable.label_plane_matrix * projectedPoint;
     } else {
         projected_pos = drawable.label_plane_matrix * projectTileWithElevation(in.projected_pos.xy + drawable.translation, in.height_offset, projection);
     }
