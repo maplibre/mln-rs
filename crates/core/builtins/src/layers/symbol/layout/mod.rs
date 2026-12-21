@@ -24,7 +24,7 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
-use mln_style::feature::{GeometryCollection, GeometryTileFeature as _};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashSet;
 use mln_style::layers::Symbol;
@@ -43,7 +43,7 @@ use self::glyph_table::GlyphTypeTables;
 use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{CameraFilter, SortKeyRange, SymbolBucket};
-use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
+use crate::layers::symbol::feature::{JoiningLine, SymbolFeature, VerticalText};
 use crate::layers::symbol::instance::{LaidOutSymbol, SymbolInstancePools};
 use crate::layers::symbol::merge_lines::merge_joined_lines;
 use crate::layers::symbol::placement::collision::{icon_overlap, text_overlap};
@@ -154,7 +154,7 @@ fn create_layout(
 /// `canonical` of the world square of `world`.
 fn feature_context<'a>(
     zoom: f64,
-    feature: &'a SymbolFeature,
+    feature: &'a dyn GeometryTileFeature,
     canonical: &'a CanonicalTileID,
     world: &'a WorldMapping,
 ) -> EvaluationContext<'a> {
@@ -341,59 +341,22 @@ impl SymbolLayout {
         // A feature that only joins the lines of those in the tile: its own
         // lines don't reach it, so it takes none of its symbols.
         let mut joining = Vec::new();
-        let nearby = uncut
-            .filter(|_| placement == SymbolPlacementType::Line)
-            .into_iter()
-            .flat_map(|uncut| joinable(uncut, geometry_layer.len(), |i| !geometry_layer.is_feature_edited(i)))
-            .filter(|feature| selection.evaluates(*feature))
-            .map(|feature| {
-                let mut ft = SymbolFeature::new(feature, GeometryCollection::default());
-                ft.set_geometry(feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned));
-                ft.in_ancestor_units = true;
-                (ft, true)
-            });
-        let in_tile = selection.candidates(geometry_layer.len()).filter_map(|i| {
-            let feature = match geometry_layer.feature(i) {
-                Ok(feature) => feature,
-                Err(error) => return Some(Err(error)),
-            };
-            if !selection.selects(&feature) {
-                return None;
-            }
-            let mut ft = match feature.geometry() {
-                Ok(geometry) => SymbolFeature::new(&feature, geometry.into_owned()),
-                Err(error) => return Some(Err(error)),
-            };
-            ft.index = i;
-            // A cut tile lays labels out along its unedited lines, and in its
-            // unedited polygons, whole: in the ancestor's units. Features
-            // edited by a transform stay in the cut tile's units.
-            if !geometry_layer.is_feature_edited(i)
-                && let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))
-                && (placement != SymbolPlacementType::Point || ft.feature_type() == FeatureType::Polygon)
-            {
-                ft.set_geometry(whole.clone());
-                ft.in_ancestor_units = true;
-            }
-            Some(Ok((ft, false)))
-        });
-        for item in in_tile.chain(nearby.map(Ok)) {
-            let (mut ft, joins) = item?;
-
+        let mut add = |mut ft: SymbolFeature, feature: &dyn GeometryTileFeature, joins: bool| {
             if has_text {
                 let formatted = layout.text_field.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
+                    &EvaluationContext::with_zoom_feature(zoom, Some(feature))
                         .with_available_images(Some(available_images))
                         .with_unavailable_images(Some(unavailable_images))
                         .with_canonical_tile_id(Some(&canonical_id))
                         .with_world(Some(world))
                         .with_font_faces(font_faces.map(|faces| &**faces)),
                 );
-                let text_transform = layout.text_transform.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
+                let text_transform =
+                    layout.text_transform.evaluate(&feature_context(zoom, feature, &canonical_id, world));
                 let base_font_stack: Cow<'_, [String]> = if layout.text_font.is_constant() {
                     Cow::Borrowed(layout.text_font.uniform())
                 } else {
-                    Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world)))
+                    Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, feature, &canonical_id, world)))
                 };
 
                 let mut formatted_text = TaggedString::default();
@@ -554,12 +517,12 @@ impl SymbolLayout {
                 if ft.formatted_text.is_some() {
                     joining.push(ft);
                 }
-                continue;
+                return;
             }
 
             if has_icon {
                 let icon = layout.icon_image.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
+                    &EvaluationContext::with_zoom_feature(zoom, Some(feature))
                         .with_available_images(Some(available_images))
                         .with_unavailable_images(Some(unavailable_images))
                         .with_canonical_tile_id(Some(&canonical_id))
@@ -575,9 +538,45 @@ impl SymbolLayout {
 
             if ft.formatted_text.is_some() || ft.icon.is_some() {
                 if this.sort_features_by_key {
-                    ft.sort_key = layout.symbol_sort_key.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
+                    ft.sort_key =
+                        layout.symbol_sort_key.evaluate(&feature_context(zoom, feature, &canonical_id, world));
                 }
                 this.features.push(ft);
+            }
+        };
+
+        for i in selection.candidates(geometry_layer.len()) {
+            let feature = geometry_layer.feature(i)?;
+            if !selection.selects(&feature) {
+                continue;
+            }
+            // Lay out unedited lines and polygons whole in ancestor units.
+            // Expressions still read the original tile feature.
+            let whole = uncut
+                .filter(|_| {
+                    !geometry_layer.is_feature_edited(i)
+                        && (placement != SymbolPlacementType::Point || feature.feature_type() == FeatureType::Polygon)
+                })
+                .and_then(|uncut| uncut.geometry(i));
+            let geometry = match whole {
+                Some(geometry) => geometry.clone(),
+                None => feature.geometry()?.into_owned(),
+            };
+            let mut ft = SymbolFeature::new(feature.feature_type(), geometry);
+            ft.index = i;
+            ft.in_ancestor_units = whole.is_some();
+            add(ft, &feature, false);
+        }
+        if placement == SymbolPlacementType::Line
+            && let Some(uncut) = uncut
+        {
+            for feature in joinable(uncut, geometry_layer.len(), |i| !geometry_layer.is_feature_edited(i))
+                .filter(|feature| selection.evaluates(*feature))
+            {
+                let geometry = feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned);
+                let mut ft = SymbolFeature::new(feature.feature_type(), geometry);
+                ft.in_ancestor_units = true;
+                add(ft, &JoiningLine(feature), true);
             }
         }
         drop(geometry_layer);
@@ -609,16 +608,20 @@ impl Layout<Symbol> for SymbolLayout {
     /// With `resolved`, applies the shaping of the text that font faces
     /// draw and prepares the symbols, and has no bucket without symbols.
     fn build(mut self, cx: &mut BuildCx<'_, Symbol>) -> Result<Option<SymbolBucket>, Error> {
+        if self.features.is_empty() {
+            return Ok(None);
+        }
+        let source_layer = cx.source_layer()?;
         if let Some(resolved) = cx.resolved() {
             if self.has_font_text {
                 self.finalize_symbols(resolved.shaping());
             }
-            self.prepare_symbols(resolved.glyphs(), resolved.icons());
+            self.prepare_symbols(&source_layer, resolved.glyphs(), resolved.icons())?;
             if self.symbols.is_empty() {
                 return Ok(None);
             }
         }
-        let bucket = self.build_bucket(cx.first_load(), cx.canonical(), cx.world());
+        let bucket = self.build_bucket(&source_layer, cx.first_load(), cx.canonical(), cx.world())?;
         Ok(bucket.has_data().then_some(bucket))
     }
 }
@@ -628,7 +631,7 @@ mod tests {
     use geo_types::{Geometry, LineString};
     use mln_engine::tile::TileData;
     use mln_engine::tile::cut::{Ancestor, Cut, CutData};
-    use mln_style::feature::{Feature, GeometryTileFeature, Identifier, PropertyMap};
+    use mln_style::feature::{Feature, Identifier, PropertyMap};
 
     use super::*;
 

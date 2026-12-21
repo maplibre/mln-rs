@@ -160,18 +160,19 @@ impl SymbolLayout {
         &mut self,
         feature_index: usize,
         feature: &SymbolFeature,
+        tile_feature: &dyn GeometryTileFeature,
         shaped: ShapedFeature,
         icons: &ImagePositions,
     ) {
         const GLYPH_SIZE: f32 = 24.0;
         let layout = &self.layout;
-        let context = feature_context(self.zoom, feature, &self.canonical_id, &self.world);
+        let context = feature_context(self.zoom, tile_feature, &self.canonical_id, &self.world);
 
         // A text size from a high zoom level, the same for every zoom, so
         // that labels keep their anchors as the map zooms.
         let text_max_size = evaluate_size(
             &self.text_size,
-            &feature_context(18.0, feature, &self.canonical_id, &self.world),
+            &feature_context(18.0, tile_feature, &self.canonical_id, &self.world),
             SymbolLayoutProperties::default_text_size(),
         );
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;

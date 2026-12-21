@@ -7,6 +7,9 @@ use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::{Section, SectionIndex};
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, TextOrientation, starts_right_to_left};
+use mln_engine::tile::TileLayer;
+use mln_style::error::Error;
+use mln_style::feature::GeometryTileFeature;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::{
     AnchorOffsetPair, SymbolAnchorType, SymbolPlacementType, TextJustifyType, TextRotationAlignmentType,
@@ -15,7 +18,7 @@ use mln_style::types::{
 use mln_style::{StyleValue as _, i18n};
 
 use super::{SymbolLayout, evaluate_size, feature_context};
-use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
+use crate::layers::symbol::feature::VerticalText;
 use crate::layers::symbol::instance::{Justification, ShapedTextOrientations};
 
 // The radial offset is to the edge of the text box. In the horizontal
@@ -99,7 +102,7 @@ impl SymbolLayout {
     /// The feature's variable anchors and offsets, from either
     /// `text-variable-anchor` or `text-variable-anchor-offset`, with the
     /// offsets converted from ems to pixels.
-    fn text_variable_anchor_offset(&self, feature: &SymbolFeature) -> Option<VariableAnchorOffsetCollection> {
+    fn text_variable_anchor_offset(&self, feature: &dyn GeometryTileFeature) -> Option<VariableAnchorOffsetCollection> {
         let zoom = self.zoom;
         let (canonical, world) = (&self.canonical_id, &self.world);
         // If style specifies text-variable-anchor-offset, just return it
@@ -185,7 +188,12 @@ impl SymbolLayout {
     }
 
     /// Prepares the symbols once their glyphs and images are available.
-    pub(super) fn prepare_symbols(&mut self, glyphs: &GlyphPositions, icons: &ImagePositions) {
+    pub(super) fn prepare_symbols(
+        &mut self,
+        source_layer: &TileLayer<'_>,
+        glyphs: &GlyphPositions,
+        icons: &ImagePositions,
+    ) -> Result<(), Error> {
         let layout = Arc::clone(&self.layout);
         let zoom = self.zoom;
         let canonical = self.canonical_id;
@@ -195,10 +203,11 @@ impl SymbolLayout {
             *layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport && !is_point_placement;
 
         let mut features = std::mem::take(&mut self.features);
-        for (feature_index, feature) in features.iter_mut().enumerate() {
-            if feature.geometry().is_empty() {
+        for (feature_index, layout_feature) in features.iter_mut().enumerate() {
+            if layout_feature.geometry().is_empty() {
                 continue;
             }
+            let feature = &source_layer.feature(layout_feature.index)?;
 
             let mut shaped_text_orientations = ShapedTextOrientations::default();
             let mut shaped_icon: Option<PositionedIcon> = None;
@@ -228,7 +237,7 @@ impl SymbolLayout {
                 shaping_text_size
             };
 
-            if let Some(text) = feature.formatted_text.as_ref()
+            if let Some(text) = layout_feature.formatted_text.as_ref()
                 && shaping_text_size > 0.0
             {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
@@ -292,7 +301,7 @@ impl SymbolLayout {
                     shape_text(formatted_text, &options, glyphs, icons)
                 };
 
-                let Some(formatted_text) = feature.formatted_text.as_mut() else {
+                let Some(formatted_text) = layout_feature.formatted_text.as_mut() else {
                     continue;
                 };
 
@@ -351,7 +360,7 @@ impl SymbolLayout {
 
                     // Verticalized line label.
                     if text_along_line && formatted_text.allows_vertical_writing_mode() {
-                        let vertical_text = match feature.vertical_text.as_deref_mut() {
+                        let vertical_text = match layout_feature.vertical_text.as_deref_mut() {
                             Some(VerticalText::Shaped(vertical_text)) => vertical_text,
                             _ => formatted_text,
                         };
@@ -370,7 +379,7 @@ impl SymbolLayout {
                 // placement. Vertical POI label placement targets vertical
                 // scripts, so Left justification is used.
                 if allow_vertical_placement && formatted_text.allows_vertical_writing_mode() {
-                    let vertical_text = match feature.vertical_text.as_deref_mut() {
+                    let vertical_text = match layout_feature.vertical_text.as_deref_mut() {
                         Some(VerticalText::Shaped(vertical_text)) => vertical_text,
                         _ => formatted_text,
                     };
@@ -385,7 +394,7 @@ impl SymbolLayout {
                 }
             }
 
-            if let Some(icon) = &feature.icon
+            if let Some(icon) = &layout_feature.icon
                 && let Some(image) = icons.get(icon.id())
             {
                 let context = feature_context(zoom, feature, &canonical, &world);
@@ -408,12 +417,13 @@ impl SymbolLayout {
                     text_size: shaping_text_size,
                     icon_size: layout_icon_size,
                 };
-                self.add_feature(feature_index, feature, shaped, icons);
+                self.add_feature(feature_index, layout_feature, feature, shaped, icons);
             }
         }
         self.features = features;
 
         self.compare_text.clear();
+        Ok(())
     }
 }
 

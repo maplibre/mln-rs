@@ -4,11 +4,13 @@ use glam::Vec2;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::tagged_string::Section;
+use mln_engine::tile::TileLayer;
 use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
+use mln_style::error::Error;
 use mln_style::expression::Value;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
-use mln_style::feature::GeometryCoordinate;
+use mln_style::feature::{GeometryCoordinate, GeometryTileFeature};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
@@ -89,7 +91,12 @@ struct RunInfo {
 
 impl BucketWriter<'_> {
     /// Adds `laid_out`'s runs, and returns its symbol with them set.
-    fn add(&mut self, laid_out: LaidOutSymbol, feature: &SymbolFeature) -> SymbolInstance {
+    fn add(
+        &mut self,
+        laid_out: LaidOutSymbol,
+        feature: &SymbolFeature,
+        tile_feature: &dyn GeometryTileFeature,
+    ) -> SymbolInstance {
         let LaidOutSymbol { mut symbol, quads, text_offset, icon_offset, .. } = laid_out;
         let (anchor, height_offset) = (symbol.anchor, symbol.height_offset);
         let allow_vertical_placement = self.allow_vertical_placement;
@@ -112,7 +119,7 @@ impl BucketWriter<'_> {
 
         // Icons go first, so that a text's runs follow its icon's.
         if let Some(icon) = &mut symbol.icon {
-            let size = self.icon_size.vertex_size_data(feature, self.canonical);
+            let size = self.icon_size.vertex_size_data(tile_feature, self.canonical);
             let buffer = if icon.sdf { &mut *self.sdf_icon } else { &mut *self.icon };
             let map_aligned = icon.rotation == Alignment::Map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
@@ -125,7 +132,7 @@ impl BucketWriter<'_> {
             let length = buffer.attribute_data.len();
             let positions = ImagePositions::default();
             let cx = mln_engine::layer::binders::PopulateContext {
-                feature,
+                feature: tile_feature,
                 length,
                 index: symbol.data_feature_index,
                 pattern_positions: &positions,
@@ -142,7 +149,7 @@ impl BucketWriter<'_> {
         if let Some(text) = &mut symbol.text
             && let Some(formatted_text) = &feature.formatted_text
         {
-            let size = self.text_size.vertex_size_data(feature, self.canonical);
+            let size = self.text_size.vertex_size_data(tile_feature, self.canonical);
             let BucketWriter { text: buffer, paint_properties, canonical, world, section_overrides, .. } = self;
             // The text's runs share its line and the distances along it.
             let distances = tile_distances(&quads.line, &anchor);
@@ -163,7 +170,7 @@ impl BucketWriter<'_> {
                 );
                 let positions = ImagePositions::default();
                 let cx = mln_engine::layer::binders::PopulateContext {
-                    feature,
+                    feature: tile_feature,
                     length,
                     index: feature.index,
                     pattern_positions: &positions,
@@ -282,10 +289,11 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
 impl SymbolLayout {
     pub(super) fn build_bucket(
         &mut self,
+        source_layer: &TileLayer<'_>,
         first_load: bool,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
-    ) -> SymbolBucket {
+    ) -> Result<SymbolBucket, Error> {
         let style = SymbolBucketStyle {
             layout: Arc::clone(&self.layout),
             paint_properties: &self.layer_paint_properties,
@@ -324,13 +332,13 @@ impl SymbolLayout {
             .into_iter()
             .map(|laid_out| {
                 let feature = &self.features[laid_out.feature];
-                writer.add(laid_out, feature)
+                Ok(writer.add(laid_out, feature, &source_layer.feature(feature.index)?))
             })
-            .collect();
+            .collect::<Result<_, Error>>()?;
         bucket.max_height_offset = max_height_offset(&symbols);
         bucket.symbol_instances = symbols;
         bucket.just_reloaded = crate::layers::symbol::bucket::JustReloaded::new(!first_load);
-        bucket
+        Ok(bucket)
     }
 }
 
