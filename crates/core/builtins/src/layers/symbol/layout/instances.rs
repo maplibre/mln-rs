@@ -311,37 +311,42 @@ impl SymbolLayout {
                     }
                 }
             }
-            SymbolPlacementType::Point => match feature.feature_type() {
-                FeatureType::Polygon => {
-                    for polygon in mln_style::feature::classify_rings(feature.geometry()) {
-                        let rings: polylabel::Polygon<f64> = polygon
-                            .iter()
-                            .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
-                            .collect();
-                        // To a pixel, in tile units.
-                        let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
-                            continue;
-                        };
-                        let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
-                        self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(polygon[0].clone()));
-                    }
-                }
-                FeatureType::LineString => {
-                    for line in feature.geometry().iter() {
-                        if let Some(start) = line.first() {
-                            let anchor = Anchor::new(f32::from(start.x), f32::from(start.y), 0.0, None);
-                            self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
+            SymbolPlacementType::Point => {
+                // Point labels only need their anchors. All the feature's
+                // anchors draw the same quads and none follows a line.
+                let quads = symbols.quads(Vec::new());
+                match feature.feature_type() {
+                    FeatureType::Polygon => {
+                        for polygon in mln_style::feature::classify_rings(feature.geometry()) {
+                            let rings: polylabel::Polygon<f64> = polygon
+                                .iter()
+                                .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
+                                .collect();
+                            // To a pixel, in tile units.
+                            let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
+                                continue;
+                            };
+                            let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
+                            self.add_symbol_instance(&symbols, feature, anchor, &quads);
                         }
                     }
-                }
-                FeatureType::Point => {
-                    for &point in feature.geometry().iter().flat_map(|points| points.iter()) {
-                        let anchor = Anchor::new(f32::from(point.x), f32::from(point.y), 0.0, None);
-                        self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(vec![point]));
+                    FeatureType::LineString => {
+                        for line in feature.geometry().iter() {
+                            if let Some(start) = line.first() {
+                                let anchor = Anchor::new(f32::from(start.x), f32::from(start.y), 0.0, None);
+                                self.add_symbol_instance(&symbols, feature, anchor, &quads);
+                            }
+                        }
                     }
+                    FeatureType::Point => {
+                        for &point in feature.geometry().iter().flat_map(|points| points.iter()) {
+                            let anchor = Anchor::new(f32::from(point.x), f32::from(point.y), 0.0, None);
+                            self.add_symbol_instance(&symbols, feature, anchor, &quads);
+                        }
+                    }
+                    FeatureType::Unknown => {}
                 }
-                FeatureType::Unknown => {}
-            },
+            }
         }
     }
 
@@ -428,8 +433,7 @@ impl SymbolLayout {
                     if kept(poi) {
                         let point = to_tile(poi);
                         let anchor = Anchor::new(point.x, point.y, 0.0, None);
-                        let at = GeometryCoordinate::new(point.x as i16, point.y as i16);
-                        self.add_symbol_instance(symbols, feature, anchor, &symbols.quads(vec![at]));
+                        self.add_symbol_instance(symbols, feature, anchor, &symbols.quads(Vec::new()));
                     }
                 }
             }
