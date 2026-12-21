@@ -487,6 +487,9 @@ pub struct Evaluation {
     /// Whether the layer casts directional shadows into the frame's shadow map
     /// when `light.shadow-intensity > 0`.
     pub casts_shadow: bool,
+    /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit
+    /// `light.org.maplibre.mlnrs:ground-lighting-mix` for draped ground layers.
+    pub lighting_mix: Option<f32>,
 }
 
 impl Evaluation {
@@ -507,6 +510,7 @@ impl Evaluation {
         max_elevation: 0.0,
         min_elevation_from_buckets: false,
         casts_shadow: false,
+        lighting_mix: None,
     };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };
@@ -1427,6 +1431,12 @@ pub trait RenderLayer {
     /// Whether the layer casts directional shadows into the frame's shadow map.
     fn casts_shadow(&self) -> bool {
         self.base().evaluation.casts_shadow
+    }
+
+    /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit
+    /// `light.org.maplibre.mlnrs:ground-lighting-mix` for draped ground layers.
+    fn lighting_mix(&self) -> Option<f32> {
+        self.base().evaluation.lighting_mix
     }
 
     /// Whether the layer's draws can draw into a shared target

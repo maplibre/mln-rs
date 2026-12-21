@@ -204,7 +204,7 @@ void main() {
 #endif
     highp float inv_w = dot(uv, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    fragColor = mln_fog(color, inv_w);
+    fragColor = mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix), inv_w);
 }
 "
     ),

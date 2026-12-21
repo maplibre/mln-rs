@@ -10,6 +10,9 @@ MLN_LOC(0) out highp vec3 v_pos0;
 MLN_LOC(1) out highp vec3 v_pos1;
 // How much of the parent's image shows, and the fading opacity.
 MLN_LOC(2) out vec2 v_fade;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(3) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     // The vertices span the unit square, which the warp puts on the quad
@@ -27,6 +30,9 @@ void main() {
     vec2 projective = (across_top * fractional.x + down_left * fractional.y + top_left) / denominator;
     vec2 position = mix(projective, bilinear, props.image_warp.z);
     gl_Position = projectTile(position, position);
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(position, position);
+#endif
 
     // We are using Int16 for texture position coordinates to give us enough precision for
     // fractional coordinates. We use 8192 to scale the texture coordinates in the buffer
@@ -48,6 +54,9 @@ void main() {
 MLN_LOC(0) in highp vec3 v_pos0;
 MLN_LOC(1) in highp vec3 v_pos1;
 MLN_LOC(2) in vec2 v_fade;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(3) in highp vec3 v_globe_normal;
+#endif
 
 void main() {
     // read and cross-fade colors from the main and parent tiles
@@ -80,7 +89,12 @@ void main() {
     vec3 high_vec = vec3(props.brightness_low, props.brightness_low, props.brightness_low);
     vec3 low_vec = vec3(props.brightness_high, props.brightness_high, props.brightness_high);
 
-    fragColor = mln_fog(vec4(mix(high_vec, low_vec, rgb) * alpha, alpha), gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(vec4(mix(high_vec, low_vec, rgb) * alpha, alpha), ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };

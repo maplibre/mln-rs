@@ -27,6 +27,11 @@ pub struct HillshadePaintProperties<S: Stage = Transitionable> {
     pub hillshade_method: S::Of<HillshadeMethodType>,
     #[property(default = ColorArray::new(vec![Color::black()]))]
     pub hillshade_shadow_color: S::Of<ColorArray>,
+    #[property(
+        name = "org.maplibre.mlnrs:hillshade-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub hillshade_lighting_mix: S::Of<f32>,
     #[property(default = ResamplingType::Linear)]
     pub resampling: S::Of<ResamplingType>,
 }

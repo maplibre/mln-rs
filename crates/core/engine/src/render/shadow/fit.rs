@@ -48,9 +48,11 @@ const FRUSTUM_NDCS: [(f64, f64); 8] =
 pub struct ShadowParams {
     /// Effective shadow intensity in `[0, 1]` after horizon fade.
     pub intensity: f32,
-    /// Neutral darkening factor for ground and terrain surfaces:
-    /// `intensity * d / (1 - light_intensity + d)` with `d = light_intensity * cos(polar)`.
+    /// Maximum channel of [`ground_darkening_rgb`](Self::ground_darkening_rgb).
     pub ground_darkening: f32,
+    /// Per-channel RGB relative shadow darkening on flat horizontal ground,
+    /// removing direct light while preserving `ambient-color`.
+    pub ground_darkening_rgb: [f32; 3],
     /// Receiver normal-offset bias in meters (proportional to one shadow texel).
     pub normal_bias_m: f32,
     /// Constant receiver depth bias in normalized `[0, 1]` light-depth space.
@@ -397,10 +399,19 @@ impl ShadowFit {
         };
         let frame_receiver = ShadowFrameReceiver { flat_z, globe_rows };
 
-        // Ground darkening matches a bright horizontal surface's directional share.
-        let d = light_intensity * cos_polar;
-        let denom = 1.0 - light_intensity + d;
-        let ground_darkening = if denom > 1e-6 { intensity * d / denom } else { 0.0 };
+        // Ground darkening stays neutral when `ground-lighting-mix` is 0 and
+        // shifts toward ambient tint as the ground participates in lighting.
+        let neutral = (intensity * (light_intensity * cos_polar)
+            / (1.0 - light_intensity + light_intensity * cos_polar))
+            .clamp(0.0, 1.0) as f32;
+        let ground_mix = light.ground_lighting_mix.uniform().clamp(0.0, 1.0);
+        let ground_darkening_rgb = if ground_mix > 0.0 {
+            let ground_light = crate::render::light::GroundLight::of(light, view);
+            ground_light.shadow_darkening_rgb(intensity as f32).map(|c| neutral + (c - neutral) * ground_mix)
+        } else {
+            [neutral; 3]
+        };
+        let ground_darkening = neutral;
 
         let texel_meters = texel_px * meters_per_pixel;
         // Normal offset proportional to 1.5 shadow texels keeps self-shadowing
@@ -413,7 +424,8 @@ impl ShadowFit {
 
         let params = ShadowParams {
             intensity: intensity as f32,
-            ground_darkening: ground_darkening as f32,
+            ground_darkening,
+            ground_darkening_rgb,
             normal_bias_m: normal_bias_m as f32,
             depth_bias: depth_bias as f32,
             slope_bias: slope_bias as f32,

@@ -246,7 +246,7 @@ impl Scene {
         let props = BackgroundPropsUBO {
             color: [color.r, color.g, color.b, color.a],
             opacity: 1.0,
-            pad1: 0.0,
+            lighting_mix: 0.0,
             pad2: 0.0,
             pad3: 0.0,
         };

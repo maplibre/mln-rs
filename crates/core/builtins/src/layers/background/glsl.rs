@@ -7,14 +7,29 @@ use crate::layers::pattern::glsl::pattern_pos;
 
 pub(crate) const BACKGROUND: GlslSource = GlslSource {
     vertex: r"
+#ifdef PROJECTION_GLOBE
+MLN_LOC(0) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(vec2(a_pos), vec2(a_pos));
+#endif
 }
 ",
     fragment: r"
+#ifdef PROJECTION_GLOBE
+MLN_LOC(0) in highp vec3 v_globe_normal;
+#endif
+
 void main() {
-    fragColor = mln_fog(props.color * props.opacity, gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(props.color * props.opacity, ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };
@@ -28,6 +43,9 @@ pub(crate) const BACKGROUND_PATTERN: GlslSource = GlslSource {
 
 MLN_LOC(0) out highp vec2 v_pos_a;
 MLN_LOC(1) out highp vec2 v_pos_b;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(2) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper,
@@ -42,12 +60,18 @@ void main() {
                               vec2(a_pos));
 
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(vec2(a_pos), vec2(a_pos));
+#endif
 }
 ",
     ),
     fragment: r"
 MLN_LOC(0) in highp vec2 v_pos_a;
 MLN_LOC(1) in highp vec2 v_pos_b;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(2) in highp vec3 v_globe_normal;
+#endif
 
 void main() {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
@@ -64,7 +88,12 @@ void main() {
         color2 = texture(u_image, pos2);
     }
 
-    fragColor = mln_fog(mix(color1, color2, props.mix) * props.opacity, gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(mix(color1, color2, props.mix) * props.opacity, ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };

@@ -10,6 +10,9 @@ pub(crate) const COLOR_RELIEF: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 pos;
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -29,6 +32,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return {
         .position    = position,
         .pos         = pos,
+#if defined(PROJECTION_GLOBE)
+        .globe_normal = globeSurfaceNormal(float2(vertx.pos), float2(vertx.pos), projectionVector[uboIndex]),
+#endif
     };
 }
 
@@ -93,8 +99,13 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     thread half4 fragColor;
     float4 color = mix(color_l, color_r, t);
     color *= props.opacity;
-    fragColor = half4(color);
-    return half4(mln_fog(float4(fragColor), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = half4(mln_fog(mln_light(color, ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
+    return fragColor;
 }
 ",
     fast_math: true,

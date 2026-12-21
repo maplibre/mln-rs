@@ -676,7 +676,17 @@ impl RenderOrchestrator {
                     && let Some(solid_background) = layer.base().evaluation.solid
                     && (frame.background_color.alpha() == 0.0 || solid_background.alpha() >= 1.0)
                 {
-                    frame.background_color = solid_background;
+                    let light = self.render_light.evaluated();
+                    let mix = light.resolved_ground_lighting_mix(
+                        layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
+                    );
+                    frame.background_color = if mix > 0.0 {
+                        let f = crate::render::light::GroundLight::of(light, &update_parameters.view).flat_factor(mix);
+                        let [r, g, b, a] = solid_background.to_srgb();
+                        mln_style::color::Color::rgba(r * f[0], g * f[1], b * f[2], a)
+                    } else {
+                        solid_background
+                    };
                     continue; // This layer is shown with background color,
                     // and it shall not be added to render items.
                 }

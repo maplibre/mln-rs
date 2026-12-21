@@ -12,6 +12,9 @@ struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos_a: vec2<f32>,
     @location(1) pos_b: vec2<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(2) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
@@ -39,8 +42,12 @@ fn main(in: VertexInput) -> VertexOutput {
         pos
     );
 
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     out.position = clip;
+#ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(pos, pos, projection);
+#endif
     return out;
 }
 ",
@@ -51,6 +58,9 @@ struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos_a: vec2<f32>,
     @location(1) pos_b: vec2<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(2) globe_normal: vec3<f32>,
+#endif
 };
 
 @fragment
@@ -71,8 +81,14 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         color_b = textureSample(image, image_sampler, pos_b);
     }
 
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+
     // Mix patterns and apply opacity
-    return mln_fog(mix(color_a, color_b, props.mix) * props.opacity, in.position.w);
+    return mln_fog(mln_light(mix(color_a, color_b, props.mix) * props.opacity, ndotl, props.lighting_mix), in.position.w);
 }
 ",
     ),
@@ -84,23 +100,42 @@ pub(crate) const BACKGROUND: WgslSource = WgslSource {
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(0) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     out.position = clip;
+#ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(pos, pos, projection);
+#endif
     return out;
 }
 ",
     ),
     fragment: Some(
         r"
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(0) globe_normal: vec3<f32>,
+#endif
+};
+
 @fragment
-fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    return mln_fog(props.color * props.opacity, position.w);
+fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(props.color * props.opacity, ndotl, props.lighting_mix), in.position.w);
 }
 ",
     ),

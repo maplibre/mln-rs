@@ -700,7 +700,7 @@ fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluate
         text_opacity: *evaluated.text_opacity.uniform(),
         text_halo_width: *evaluated.text_halo_width.uniform(),
         text_halo_blur: *evaluated.text_halo_blur.uniform(),
-        pad1: 0.0,
+        lighting_mix: evaluated.symbol_lighting_mix.uniform().clamp(0.0, 1.0),
         icon_fill_color: evaluated.icon_color.uniform().to_premultiplied(),
         icon_halo_color: evaluated.icon_halo_color.uniform().to_premultiplied(),
         icon_opacity: *evaluated.icon_opacity.uniform(),

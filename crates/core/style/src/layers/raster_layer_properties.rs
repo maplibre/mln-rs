@@ -7,6 +7,11 @@ use crate::types::{LayerBlendType, RasterResamplingType, ResamplingType};
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
 pub struct RasterPaintProperties<S: Stage = Transitionable> {
+    #[property(
+        name = "org.maplibre.mlnrs:raster-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub raster_lighting_mix: S::Of<f32>,
     #[property(default = 1.0_f32)]
     pub raster_brightness_max: S::Of<f32>,
     #[property(default = 0.0_f32)]

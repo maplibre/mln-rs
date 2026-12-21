@@ -24,6 +24,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("fill-rounded-corner-distance").interpolated(),
             PropertyInfo::paint("fill-translate").interpolated(),
             PropertyInfo::paint("fill-translate-anchor"),
+            PropertyInfo::paint("org.maplibre.mlnrs:fill-lighting-mix").interpolated(),
             PropertyInfo::layout("fill-sort-key").data_driven(),
         ],
     ),
@@ -44,6 +45,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("line-translate").interpolated(),
             PropertyInfo::paint("line-translate-anchor"),
             PropertyInfo::paint("line-width").data_driven().interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:line-lighting-mix").interpolated(),
             PropertyInfo::layout("line-cap").data_driven(),
             PropertyInfo::layout("line-join").data_driven(),
             PropertyInfo::layout("line-miter-limit").data_driven().interpolated(),
@@ -62,6 +64,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("icon-opacity").data_driven().interpolated(),
             PropertyInfo::paint("icon-translate").interpolated(),
             PropertyInfo::paint("icon-translate-anchor"),
+            PropertyInfo::paint("org.maplibre.mlnrs:symbol-lighting-mix").interpolated(),
             PropertyInfo::paint("text-color").data_driven().overridable().interpolated(),
             PropertyInfo::paint("text-halo-blur").data_driven().interpolated(),
             PropertyInfo::paint("text-halo-color").data_driven().interpolated(),
@@ -135,6 +138,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("circle-stroke-width").data_driven().interpolated(),
             PropertyInfo::paint("circle-translate").interpolated(),
             PropertyInfo::paint("circle-translate-anchor"),
+            PropertyInfo::paint("org.maplibre.mlnrs:circle-lighting-mix").interpolated(),
             PropertyInfo::layout("circle-sort-key").data_driven(),
         ],
     ),
@@ -147,6 +151,8 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("heatmap-opacity").interpolated(),
             PropertyInfo::paint("heatmap-radius").data_driven().interpolated(),
             PropertyInfo::paint("heatmap-weight").data_driven().interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:heatmap-lighting-mix")
+                .interpolated(),
             PropertyInfo::layout("heatmap-geometry-mode"),
         ],
     ),
@@ -190,6 +196,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
         "raster",
         <LayerStyle<Raster> as Properties>::TABLE,
         &[
+            PropertyInfo::paint("org.maplibre.mlnrs:raster-lighting-mix").interpolated(),
             PropertyInfo::paint("raster-brightness-max").interpolated(),
             PropertyInfo::paint("raster-brightness-min").interpolated(),
             PropertyInfo::paint("raster-contrast").interpolated(),
@@ -214,6 +221,8 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("hillshade-illumination-direction").interpolated(),
             PropertyInfo::paint("hillshade-method"),
             PropertyInfo::paint("hillshade-shadow-color").interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:hillshade-lighting-mix")
+                .interpolated(),
             PropertyInfo::paint("resampling"),
         ],
     ),
@@ -223,6 +232,8 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
         &[
             PropertyInfo::paint("color-relief-color").interpolated().elevation(),
             PropertyInfo::paint("color-relief-opacity").interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:color-relief-lighting-mix")
+                .interpolated(),
             PropertyInfo::paint("resampling"),
         ],
     ),
@@ -233,6 +244,8 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("background-color").interpolated(),
             PropertyInfo::paint("background-opacity").interpolated(),
             PropertyInfo::paint("background-pattern"),
+            PropertyInfo::paint("org.maplibre.mlnrs:background-lighting-mix")
+                .interpolated(),
         ],
     ),
     (
@@ -246,6 +259,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("shadow-intensity").interpolated(),
             PropertyInfo::paint("ambient-color").interpolated(),
             PropertyInfo::paint("ambient-intensity").interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:ground-lighting-mix").interpolated(),
         ],
     ),
     (

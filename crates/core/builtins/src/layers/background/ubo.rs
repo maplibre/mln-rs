@@ -8,7 +8,7 @@ uniform_block! {
     pub struct BackgroundPropsUBO {
         pub color: [f32; 4],
         pub opacity: f32,
-        pub pad1: f32,
+        pub lighting_mix: f32,
         pub pad2: f32,
         pub pad3: f32,
     }
@@ -41,7 +41,7 @@ uniform_block! {
         pub opacity: f32,
         /// The size of the layer's pattern atlas, in texels.
         pub texsize: [f32; 2],
-        pub pad1: f32,
+        pub lighting_mix: f32,
         pub pad2: f32,
     }
 }

@@ -64,6 +64,9 @@ MLN_LOC(8) out lowp float v_stroke_opacity;
 // How much of the circle the ground in front of its center leaves.
 MLN_LOC(9) out highp float v_visibility;
 #endif
+#ifdef PROJECTION_GLOBE
+MLN_LOC(10) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     mediump float radius;
@@ -129,12 +132,14 @@ void main() {
 #ifdef PROJECTION_GLOBE
         vec3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale);
         gl_Position = interpolateProjection(corner_position, corner_vector, ele);
+        v_globe_normal = MLN_PROJECTION.anchor.xyz + corner_vector;
 #else
         gl_Position = MLN_PROJECTION.matrix * vec4(corner_position, ele, 1.0);
 #endif
     } else {
 #ifdef PROJECTION_GLOBE
         gl_Position = projectTileWithElevation(circle_center, ele);
+        v_globe_normal = globeSurfaceNormal(circle_center, vec2(0.0, 0.0));
         if (gl_Position.z / gl_Position.w > 1.0) {
             gl_Position.xy = vec2(10000.0);
         }
@@ -231,6 +236,9 @@ MLN_LOC(8) in lowp float v_stroke_opacity;
 #ifdef TERRAIN
 MLN_LOC(9) in highp float v_visibility;
 #endif
+#ifdef PROJECTION_GLOBE
+MLN_LOC(10) in highp vec3 v_globe_normal;
+#endif
 
 void main() {
     highp vec4 color;
@@ -286,7 +294,12 @@ void main() {
 #ifdef TERRAIN
     fragColor *= v_visibility;
 #endif
-    fragColor = mln_fog(fragColor, gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(fragColor, ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ";
 

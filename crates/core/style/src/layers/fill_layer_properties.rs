@@ -36,4 +36,9 @@ pub struct FillPaintProperties<S: Stage = Transitionable> {
     pub fill_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub fill_translate_anchor: S::Of<TranslateAnchorType>,
+    #[property(
+        name = "org.maplibre.mlnrs:fill-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub fill_lighting_mix: S::Of<f32>,
 }

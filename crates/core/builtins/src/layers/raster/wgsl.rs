@@ -11,6 +11,9 @@ struct VertexOutput {
     @location(1) pos1: vec3<f32>,
     // How much of the parent's image shows, and the fading opacity.
     @location(2) fade: vec2<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(3) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
@@ -31,8 +34,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let down_left = bottom_left - top_left + props.image_warp.y * bottom_left;
     let projective = (across_top * fractional.x + down_left * fractional.y + top_left) / denominator;
     let pos = mix(projective, bilinear, props.image_warp.z);
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     out.position = clip;
+#ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(pos, pos, projection);
+#endif
 
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
@@ -54,6 +61,9 @@ struct FragmentInput {
     @location(0) pos0: vec3<f32>,
     @location(1) pos1: vec3<f32>,
     @location(2) fade: vec2<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(3) globe_normal: vec3<f32>,
+#endif
 };
 
 @fragment
@@ -82,7 +92,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let low_vec = vec3<f32>(props.brightness_high, props.brightness_high, props.brightness_high);
 
     let final_rgb = mix(high_vec, low_vec, rgb) * color.a;
-    return mln_fog(vec4<f32>(final_rgb, color.a), in.position.w);
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(vec4<f32>(final_rgb, color.a), ndotl, props.lighting_mix), in.position.w);
 }
 ",
     ),

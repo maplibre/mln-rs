@@ -15,7 +15,7 @@ uniform_block! {
     /// The color relief shader's evaluated properties uniform block.
     pub struct ColorReliefEvaluatedPropsUBO {
         pub opacity: f32,
-        pub pad_eval0: f32,
+        pub lighting_mix: f32,
         pub pad_eval1: f32,
         pub pad_eval2: f32,
     }

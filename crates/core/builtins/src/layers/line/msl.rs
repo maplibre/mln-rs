@@ -66,6 +66,7 @@ struct FragmentStage {
     float4 position [[position, invariant]];
 #if defined(PROJECTION_GLOBE)
     float tile_x;
+    float3 globe_normal;
 #endif
     float2 width2;
     float linesofar;
@@ -128,6 +129,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position     = position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
+        .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -241,7 +243,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     const float4 color = mix(color_a, color_b, tileProps.fade);
 
-    return half4(mln_fog(float4(color * alpha * opacity), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     ),
@@ -259,6 +266,7 @@ struct FragmentStage {
     float4 position [[position, invariant]];
 #if defined(PROJECTION_GLOBE)
     float tile_x;
+    float3 globe_normal;
 #endif
     float2 width2;
     float2 normal;
@@ -339,6 +347,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position     = position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
+        .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -428,7 +437,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0) *
                         smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-    return half4(mln_fog(float4(color * (alpha * opacity)), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     ),
@@ -446,6 +460,7 @@ struct FragmentStage {
     float4 position [[position, invariant]];
 #if defined(PROJECTION_GLOBE)
     float tile_x;
+    float3 globe_normal;
 #endif
     float2 width2;
     float2 normal;
@@ -497,6 +512,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position    = position,
 #if defined(PROJECTION_GLOBE)
         .tile_x      = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
+        .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,
@@ -552,7 +568,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
-    return half4(mln_fog(float4(color * (alpha * opacity)), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     ),

@@ -27,6 +27,7 @@ use crate::layers::background::programs;
 use crate::layers::background::ubo::{BackgroundPatternDrawableUBO, BackgroundPatternPropsUBO, BackgroundPropsUBO};
 use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::quads::{QUAD_RANGE, positions, quad_triangle_indices, tile_vertices};
+use crate::layers::{draped_lighting_mix, layer_lighting_mix};
 
 /// What the layer keeps of a tile: its mesh, and the passes it was built
 /// for and whether with a pattern.
@@ -278,6 +279,7 @@ impl Layer for RenderBackgroundLayer {
         }
 
         let opacity = *evaluated.background_opacity.uniform();
+        let lighting_mix = layer_lighting_mix(frame, *evaluated.background_lighting_mix.uniform());
         let group = out.main();
         if let Some((from, to, _, texsize)) = resolved_pattern {
             let crossfade = &layer.crossfade;
@@ -293,7 +295,7 @@ impl Layer for RenderBackgroundLayer {
                 mix: crossfade.t,
                 opacity,
                 texsize: [texsize.width as f32, texsize.height as f32],
-                pad1: 0.0,
+                lighting_mix,
                 pad2: 0.0,
             };
             group.block(&props);
@@ -301,7 +303,7 @@ impl Layer for RenderBackgroundLayer {
             let props = BackgroundPropsUBO {
                 color: evaluated.background_color.uniform().to_premultiplied(),
                 opacity,
-                pad1: 0.0,
+                lighting_mix,
                 pad2: 0.0,
                 pad3: 0.0,
             };
@@ -325,7 +327,12 @@ impl Layer for RenderBackgroundLayer {
             Evaluation::OPAQUE
         };
         let solid = (!pattern && opacity > 0.0).then(|| color * opacity);
-        Evaluation { solid, drapes_by_zoom: opacity > 0.0 && pattern, ..evaluation }
+        Evaluation {
+            solid,
+            drapes_by_zoom: opacity > 0.0 && pattern,
+            lighting_mix: draped_lighting_mix(*evaluated.background_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// Picks the tiles that cover the view, which the layer draws, having no

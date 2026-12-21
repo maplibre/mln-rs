@@ -32,7 +32,7 @@ uniform_block! {
         pub inv_w_intercept: f32,
         pub opacity: f32,
         pub density_range: f32,
-        pub pad1: f32,
+        pub lighting_mix: f32,
         // Density texture dimensions for cubic reconstruction, or zero for bilinear.
         pub cubic_size: [f32; 2],
     }

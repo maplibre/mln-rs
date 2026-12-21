@@ -102,9 +102,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    const float occluded = shadow_occluded(in.shadow_coord, props.shadow_params.y, shadow_map, shadow_map_sampler);
-    const float factor = 1.0 - props.shadow_params.x * occluded;
-    return half4(factor, factor, factor, 1.0);
+    const float occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w, shadow_map, shadow_map_sampler);
+    const float3 factor = float3(1.0) - props.shadow_params.rgb * occluded;
+    return half4(half3(factor), 1.0h);
 }
 "
     ),

@@ -13,6 +13,9 @@ struct FragmentStage {
     float3 pos1;
     // How much of the parent's image shows, and the fading opacity.
     float2 fade;
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -51,6 +54,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .pos0        = float3(pos0 * weight, weight),
         .pos1        = float3(pos1 * weight, weight),
         .fade        = float2(drawable.fade_t, drawable.fade_opacity),
+#if defined(PROJECTION_GLOBE)
+        .globe_normal = globeSurfaceNormal(warped, warped, projectionVector[uboIndex]),
+#endif
     };
 }
 
@@ -83,7 +89,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float3 high_vec = float3(props.brightness_low, props.brightness_low, props.brightness_low);
     float3 low_vec = float3(props.brightness_high, props.brightness_high, props.brightness_high);
 
-    return half4(mln_fog(float4(mix(high_vec, low_vec, rgb) * color.a, color.a), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(mix(high_vec, low_vec, rgb) * color.a, color.a), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     fast_math: true,

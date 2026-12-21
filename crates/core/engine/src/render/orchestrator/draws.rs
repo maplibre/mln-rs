@@ -554,6 +554,7 @@ impl RenderOrchestrator {
         }
         self.stacks = if frame.terrain {
             let layers = &mut self.layers;
+            let light = paint_parameters.light;
             let draped = |&index: &u32| {
                 let layer = &mut layers[index as usize];
                 // A routed layer draws in its shared target's pass, in no
@@ -565,12 +566,15 @@ impl RenderOrchestrator {
                     return Some((index, Some(Draped::OnGround)));
                 }
                 let draped = layer.terrain().drapes().then(|| {
+                    let mix = light.resolved_ground_lighting_mix(
+                        layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
+                    );
                     if layer.surface_shading(&paint_parameters.frame()).is_some() {
-                        Draped::Lit
+                        Draped::Lit(mix)
                     } else if layer.blends() {
-                        Draped::Blends
+                        Draped::Blends(mix)
                     } else {
-                        Draped::Plain
+                        Draped::Plain(mix)
                     }
                 });
                 Some((index, draped))

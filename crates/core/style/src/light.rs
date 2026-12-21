@@ -29,6 +29,9 @@ pub struct LightProperties<S: Stage = Transitionable> {
     /// [`NO_NUMBER`] gives the ambient light an intensity of `1 - intensity`.
     #[property(default = NO_NUMBER)]
     pub ambient_intensity: S::Of<f32>,
+    /// Default lighting mix for draped ground layers (`0` = unlit, `1` = fully lit).
+    #[property(name = "org.maplibre.mlnrs:ground-lighting-mix", default = 0.0_f32)]
+    pub ground_lighting_mix: S::Of<f32>,
 }
 
 impl LightProperties<PossiblyEvaluated> {
@@ -46,6 +49,14 @@ impl LightProperties<PossiblyEvaluated> {
             if color == Color::NONE { *self.color.uniform() } else { color },
             if intensity == NO_NUMBER { 1.0 - self.intensity.uniform() } else { intensity },
         ))
+    }
+
+    /// Resolves a draped ground layer's lighting mix in `[0, 1]`, falling back
+    /// to `ground_lighting_mix` when `layer_mix` is unset ([`NO_NUMBER`]).
+    #[must_use]
+    pub fn resolved_ground_lighting_mix(&self, layer_mix: f32) -> f32 {
+        let raw = if layer_mix <= NO_NUMBER { *self.ground_lighting_mix.uniform() } else { layer_mix };
+        raw.clamp(0.0, 1.0)
     }
 }
 
@@ -90,8 +101,29 @@ impl Light {
     }
 }
 
+/// Experimental `light` property name gated behind `enable_experimental_style()`.
+pub(crate) const EXPERIMENTAL_GROUND_LIGHTING_MIX: &str = "org.maplibre.mlnrs:ground-lighting-mix";
+
+fn is_experimental_light_property(name: &str) -> bool {
+    name == EXPERIMENTAL_GROUND_LIGHTING_MIX
+        || name.strip_suffix("-transition") == Some(EXPERIMENTAL_GROUND_LIGHTING_MIX)
+}
+
 /// Converts the style's `light`, whose expressions parse against `functions`.
 pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error: &mut Error) -> Option<Light> {
+    convert_light_with(value, functions, true, false, error)
+}
+
+/// Converts the style's `light`, enforcing `experimental_style`. When
+/// `skip_experimental` is true (style document load), disabled experimental
+/// properties warn and are skipped rather than failing the whole light object.
+pub(crate) fn convert_light_with(
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+    experimental_style: bool,
+    skip_experimental: bool,
+    error: &mut Error,
+) -> Option<Light> {
     if !value.is_object() {
         error.message = "light must be an object".to_owned();
         return None;
@@ -102,6 +134,15 @@ pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error:
         let Some(member) = value.object_member(&name) else {
             continue;
         };
+        if !experimental_style && is_experimental_light_property(&name) {
+            let message = format!("light: enable experimental style features to use '{name}'");
+            if skip_experimental {
+                tracing::warn!(target: crate::log_target::PARSE_STYLE, error = %message, "Style light property is invalid");
+                continue;
+            }
+            error.message = message;
+            return None;
+        }
         if let Some(conversion_error) = light.set_property(&name, &member, functions) {
             *error = conversion_error;
             return None;

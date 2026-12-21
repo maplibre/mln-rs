@@ -50,6 +50,11 @@ pub struct LinePaintProperties<S: Stage = Transitionable> {
     pub line_translate_anchor: S::Of<TranslateAnchorType>,
     #[property(data_driven, default = 1.0_f32)]
     pub line_width: S::Of<f32>,
+    #[property(
+        name = "org.maplibre.mlnrs:line-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub line_lighting_mix: S::Of<f32>,
     /// `line-width` at the integer zoom below.
     #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
     pub line_floor_width: S::Derived<f32>,

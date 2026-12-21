@@ -863,7 +863,7 @@ impl RenderHeatmapLayer {
             inv_w_slope,
             inv_w_intercept,
             density_range,
-            pad1: 0.0,
+            lighting_mix: cx.values.evaluated.paint.heatmap_lighting_mix.uniform().clamp(0.0, 1.0),
             cubic_size,
         };
         out.main().push(draw, Draw::DEFAULT, ()).block(&props);

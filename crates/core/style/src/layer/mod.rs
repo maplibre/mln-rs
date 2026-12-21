@@ -215,16 +215,24 @@ impl Layer {
         value: &Convertible<'_>,
         scope: Option<PropertyScope>,
     ) -> Option<Result<(), Error>> {
-        if !self.parser.experimental_style
-            && scope != Some(PropertyScope::Paint)
-            && ((name == "org.maplibre.mlnrs:symbol-collision-groups" && self.layer_type.name() == "symbol")
-                || (name == "org.maplibre.mlnrs:fill-extrusion-roof-orientation"
-                    && self.layer_type.name() == "fill-extrusion"))
-        {
-            return Some(Err(Error::new(format!(
-                "layer '{}': enable experimental style features to use '{name}'",
-                self.id()
-            ))));
+        if !self.parser.experimental_style {
+            let layer_kind = self.layer_type.name();
+            let base = name.strip_suffix("-transition").unwrap_or(name);
+            let blocked_layout = scope != Some(PropertyScope::Paint)
+                && ((name == "org.maplibre.mlnrs:symbol-collision-groups" && layer_kind == "symbol")
+                    || (name == "org.maplibre.mlnrs:fill-extrusion-roof-orientation"
+                        && layer_kind == "fill-extrusion"));
+            let blocked_paint = scope != Some(PropertyScope::Layout)
+                && base
+                    .strip_prefix("org.maplibre.mlnrs:")
+                    .and_then(|rest| rest.strip_suffix("-lighting-mix"))
+                    .is_some_and(|kind| kind == layer_kind && kind != "fill-extrusion");
+            if blocked_layout || blocked_paint {
+                return Some(Err(Error::new(format!(
+                    "layer '{}': enable experimental style features to use '{name}'",
+                    self.id()
+                ))));
+            }
         }
         match self.layer_type.set_property(&mut self.style, name, scope, value, &self.parser.functions) {
             Ok(()) => Some(Ok(())),

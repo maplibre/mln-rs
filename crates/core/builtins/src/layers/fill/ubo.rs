@@ -98,6 +98,10 @@ uniform_block! {
         pub fade: f32,
         pub from_scale: f32,
         pub to_scale: f32,
+        pub lighting_mix: f32,
+        pub pad0: f32,
+        pub pad1: f32,
+        pub pad2: f32,
     }
 }
 

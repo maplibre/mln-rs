@@ -109,9 +109,9 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let occluded = shadow_occluded(in.shadow_coord, props.shadow_params.y);
-    let factor = 1.0 - props.shadow_params.x * occluded;
-    return vec4<f32>(factor, factor, factor, 1.0);
+    let occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w);
+    let factor = vec3<f32>(1.0) - props.shadow_params.rgb * occluded;
+    return vec4<f32>(factor, 1.0);
 }
 "
     )),

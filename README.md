@@ -67,3 +67,11 @@ properties. Adding a layer or setting a property explicitly returns an error.
   A layer's `org.maplibre.mlnrs:destination-target` names the target it draws
   into. Plugins can read these targets, as in the
   [image processing example](crates/plugins/image-process/README.md).
+- `org.maplibre.mlnrs:ground-lighting-mix` in the root `light` object (0–1,
+  default `0`) blends flat Mercator ground, globe, and 3D terrain surfaces into
+  the root `light` (using DEM surface normals on terrain and sphere normals on
+  globe). Draped layers (`background`, `fill`, `line`, `raster`, `hillshade`,
+  `color-relief`) inherit `ground-lighting-mix` unless overridden by their
+  per-layer `org.maplibre.mlnrs:<type>-lighting-mix` paint property; standing
+  layers (`circle`, `heatmap`, `symbol`) default to `0` and opt in via the same
+  paint property.

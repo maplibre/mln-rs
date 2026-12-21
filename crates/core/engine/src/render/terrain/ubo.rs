@@ -17,6 +17,9 @@ uniform_block! {
         /// sampling an ancestor's stand-in drape while the tile's own drape
         /// renders. Identity is `[1.0, 0.0, 0.0, 0.0]`.
         pub drape_coords: [f32; 4],
+        /// Reciprocal horizontal meters per DEM texel along east and south at
+        /// the tile's north and south edges: `[inv_mx_n, inv_my_n, inv_mx_s, inv_my_s]`.
+        pub dem_scale: [f32; 4],
         /// `[u_offset, v_offset, u_scale, v_scale]` for flat Mercator tile
         /// shadow coordinates when `SHADOWS` is enabled.
         pub shadow_flat: [f32; 4],
@@ -44,16 +47,22 @@ pub struct TerrainProps {
 
 uniform_block! {
     /// The uniform block of the terrain's programs: how the surface stands
-    /// ([`TerrainProps`]), which its vertex stage reads, and per-frame shadow
-    /// receiver parameters, which its fragment stage reads under `SHADOWS`.
+    /// ([`TerrainProps`]), per-stack directional/ambient lighting (`LIGHTING`),
+    /// and per-frame shadow receiver parameters (`SHADOWS`).
     pub struct TerrainSurfaceUBO {
         pub unpack: [f32; 4],
         pub unpack_scale: f32,
         pub exaggeration: f32,
         pub skirt_length: f32,
         pub pad0: f32,
-        /// `[ground_darkening, depth_bias, 0.0, 0.0]`.
-        pub shadow_params: [f32; 4],
+        /// `[L_map.x, L_map.y, L_map.z, lighting_mix]`.
+        pub light_dir: [f32; 4],
+        /// `[L_globe.x, L_globe.y, L_globe.z, projection_transition]`.
+        pub globe_light_dir: [f32; 4],
+        /// `[ambient_r, ambient_g, ambient_b, shadow_intensity]`.
+        pub light_ambient: [f32; 4],
+        /// `[direct_r, direct_g, direct_b, shadow_depth_bias]`.
+        pub light_direct: [f32; 4],
         /// `[shear_u, shear_v, z_scale, z_offset]` for flat Mercator elevation terms.
         pub shadow_flat_z: [f32; 4],
         /// Rows 0..2 of the globe shadow linear 3×3 transform (`w = 0`).
@@ -73,7 +82,10 @@ impl TerrainSurfaceUBO {
             exaggeration: props.exaggeration,
             skirt_length: props.skirt_length,
             pad0: 0.0,
-            shadow_params: [0.0; 4],
+            light_dir: [0.0; 4],
+            globe_light_dir: [0.0; 4],
+            light_ambient: [0.0; 4],
+            light_direct: [0.0; 4],
             shadow_flat_z: [0.0; 4],
             shadow_globe_row0: [0.0; 4],
             shadow_globe_row1: [0.0; 4],
@@ -81,15 +93,26 @@ impl TerrainSurfaceUBO {
         }
     }
 
-    /// The block of a shadow-receiving surface with per-frame shadow state.
+    /// The block of a surface with per-stack lighting and optional shadow state.
     #[must_use]
-    pub const fn with_shadow(
+    pub(crate) const fn for_frame(
         props: &TerrainProps,
-        shadow_params: [f32; 4],
-        shadow_frame: crate::render::shadow::ShadowFrameReceiver,
+        light: &crate::render::light::GroundLight,
+        lighting_mix: f32,
+        projection_transition: f32,
+        shadow: Option<(f32, f32, crate::render::shadow::ShadowFrameReceiver)>,
     ) -> TerrainSurfaceUBO {
+        let (shadow_intensity, depth_bias, shadow_frame) = match shadow {
+            Some((intensity, bias, frame)) => (intensity, bias, frame),
+            None => {
+                (0.0, 0.0, crate::render::shadow::ShadowFrameReceiver { flat_z: [0.0; 4], globe_rows: [[0.0; 4]; 3] })
+            }
+        };
         TerrainSurfaceUBO {
-            shadow_params,
+            light_dir: [light.map_dir[0], light.map_dir[1], light.map_dir[2], lighting_mix],
+            globe_light_dir: [light.globe_dir[0], light.globe_dir[1], light.globe_dir[2], projection_transition],
+            light_ambient: [light.ambient[0], light.ambient[1], light.ambient[2], shadow_intensity],
+            light_direct: [light.direct[0], light.direct[1], light.direct[2], depth_bias],
             shadow_flat_z: shadow_frame.flat_z,
             shadow_globe_row0: shadow_frame.globe_rows[0],
             shadow_globe_row1: shadow_frame.globe_rows[1],

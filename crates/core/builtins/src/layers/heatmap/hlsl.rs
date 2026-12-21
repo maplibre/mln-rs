@@ -168,7 +168,7 @@ float4 main(Varyings input) : SV_Target {
 #else
     float inv_w = dot(input.pos, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    return mln_fog(color, inv_w);
+    return mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix), inv_w);
 }
 ",
     ],

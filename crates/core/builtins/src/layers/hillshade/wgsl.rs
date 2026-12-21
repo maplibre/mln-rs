@@ -221,13 +221,20 @@ struct VertexOutput {
     @location(0) tex_coord: vec2<f32>,
     // Past 0 on a cap to a pole, whose vertex at the pole has 1.
     @location(1) cap: f32,
+#ifdef PROJECTION_GLOBE
+    @location(2) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    out.position = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    out.position = projectTileWithPoles(pos, pos, projection);
+#ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(pos, pos, projection);
+#endif
 
     var tex = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y)) / 8192.0;
     tex.y = 1.0 - tex.y;
@@ -244,6 +251,9 @@ struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
     @location(1) cap: f32,
+#ifdef PROJECTION_GLOBE
+    @location(2) globe_normal: vec3<f32>,
+#endif
 };
 
 @fragment
@@ -277,7 +287,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let slope = vec2<f32>(dot(grid_slope, east) * stretch.x, dot(grid_slope, -north) * stretch.y);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
-    return mln_fog(hillshade_color(deriv, tileProps), in.position.w);
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(hillshade_color(deriv, tileProps), ndotl, tileProps.lighting_mix), in.position.w);
 }
 "
     )),

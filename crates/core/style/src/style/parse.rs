@@ -14,7 +14,7 @@ use crate::font_face::{FontFace, FontFaceRange, FontFaces};
 use crate::geo::LatLng;
 use crate::hash::{HashMap, HashSet};
 use crate::layer::{FontStack, InvalidProperty, Layer, convert_layer_with, set_paint_properties};
-use crate::light::{Light, convert_light};
+use crate::light::{Light, convert_light_with};
 use crate::log_target;
 use crate::member::{Members, Place, is_extension_member};
 use crate::projection::{Projection, convert_projection};
@@ -248,7 +248,13 @@ impl Parser {
 
     fn parse_light(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
-        let Some(converted) = convert_light(&Convertible::from(value), self.registry.functions(), &mut error) else {
+        let Some(converted) = convert_light_with(
+            &Convertible::from(value),
+            self.registry.functions(),
+            self.registry.experimental_style(),
+            true,
+            &mut error,
+        ) else {
             tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style light is invalid");
             return;
         };

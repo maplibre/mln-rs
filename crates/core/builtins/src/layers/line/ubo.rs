@@ -106,7 +106,7 @@ uniform_block! {
         pub offset: f32,
         pub width: f32,
         pub floorwidth: f32,
-        pub pad0: f32,
+        pub lighting_mix: f32,
         pub pad1: f32,
     }
 }

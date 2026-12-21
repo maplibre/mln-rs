@@ -70,9 +70,9 @@ Varyings main(VertexInput input) {
         SHADOW_SAMPLE,
         r"
 float4 main(Varyings input) : SV_Target {
-    float occluded = shadow_occluded(input.shadow_coord, props.shadow_params.y);
-    float factor = 1.0 - props.shadow_params.x * occluded;
-    return float4(factor, factor, factor, 1.0);
+    float occluded = shadow_occluded(input.shadow_coord, props.shadow_params.w);
+    float3 factor = (float3)1.0 - props.shadow_params.rgb * occluded;
+    return float4(factor, 1.0);
 }
 ",
     ],

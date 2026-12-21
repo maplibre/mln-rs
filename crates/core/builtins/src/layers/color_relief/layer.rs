@@ -40,7 +40,7 @@ use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
-use crate::layers::{opaque_2d, opaque_image};
+use crate::layers::{draped_lighting_mix, layer_lighting_mix, opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -368,7 +368,11 @@ impl Layer for RenderColorReliefLayer {
             return Evaluation::NONE;
         }
         let evaluation = if self.draws_opaque(opacity) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
-        Evaluation { drapes_by_zoom: false, ..evaluation }
+        Evaluation {
+            drapes_by_zoom: false,
+            lighting_mix: draped_lighting_mix(*cx.evaluated.paint.color_relief_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// The shader that colors the DEM.
@@ -493,7 +497,12 @@ impl Layer for RenderColorReliefLayer {
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, cached.tile_props);
         }
 
-        let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
+        let props = ColorReliefEvaluatedPropsUBO {
+            opacity,
+            lighting_mix: layer_lighting_mix(cx.frame, *cx.values.evaluated.paint.color_relief_lighting_mix.uniform()),
+            pad_eval1: 0.0,
+            pad_eval2: 0.0,
+        };
         out.main().block(&props);
     }
 }

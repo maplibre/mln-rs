@@ -43,7 +43,7 @@ uniform_block! {
         pub text_opacity: f32,
         pub text_halo_width: f32,
         pub text_halo_blur: f32,
-        pub pad1: f32,
+        pub lighting_mix: f32,
         pub icon_fill_color: [f32; 4],
         pub icon_halo_color: [f32; 4],
         pub icon_opacity: f32,

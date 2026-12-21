@@ -16,6 +16,9 @@ macro_rules! symbol_sdf_varyings {
 struct Varyings {
     float4 position : SV_Position;
     nointerpolation float anchor_inv_w : TEXCOORD11;
+#ifdef PROJECTION_GLOBE
+    nointerpolation float3 globe_normal : TEXCOORD12;
+#endif
     float2 tex : TEXCOORD0;
     float fade_opacity : TEXCOORD1;
     float gamma_scaled : TEXCOORD2;
@@ -127,6 +130,9 @@ Varyings main(",
     }
     float camera_to_anchor_distance = projectedPoint.w;
     output.anchor_inv_w = 1.0 / camera_to_anchor_distance;
+#ifdef PROJECTION_GLOBE
+    output.globe_normal = globeSurfaceNormal(translated_a_pos, float2(0.0, 0.0));
+#endif
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
     // We counteract part of that effect by multiplying by the perspective ratio.
@@ -291,7 +297,12 @@ float4 main(Varyings input) : SV_Target {
         alpha = min(smoothstep(input.halo_edge - gammaScaled, input.halo_edge + gammaScaled, dist), 1.0 - alpha);
     }
 
-    return mln_fog(color * (alpha * opacity), input.anchor_inv_w);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.anchor_inv_w);
 }
 "
         )
@@ -303,6 +314,9 @@ pub(crate) const SYMBOL_ICON: HlslSource = HlslSource {
 struct Varyings {
     float4 position : SV_Position;
     nointerpolation float anchor_inv_w : TEXCOORD11;
+#ifdef PROJECTION_GLOBE
+    nointerpolation float3 globe_normal : TEXCOORD12;
+#endif
     float2 tex : TEXCOORD0;
     float fade_opacity : TEXCOORD1;
     nointerpolation float2 tex_origin : TEXCOORD2;
@@ -331,7 +345,12 @@ float4 main(Varyings input) : SV_Target {
     float opacity = input.fade_opacity; // fade_opacity is baked in for this case
 #endif
 
-    return mln_fog(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, input.anchor_inv_w);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w);
 }
 "],
 };
@@ -369,7 +388,12 @@ macro_rules! text_and_icon_cull {
 macro_rules! text_and_icon_branch {
     () => {
         r"    if (input.is_icon != 0) {
-        return mln_fog(texture_icon_texture.Sample(texture_icon_sampler, uv) * opacity, input.anchor_inv_w);
+#ifdef PROJECTION_GLOBE
+        float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+        float ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog(mln_light(texture_icon_texture.Sample(texture_icon_sampler, uv) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w);
     }
 "
     };

@@ -165,9 +165,15 @@ pub(crate) const HILLSHADE: GlslSource = GlslSource {
 MLN_LOC(0) out highp vec2 v_pos;
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
 MLN_LOC(1) out float v_cap;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(2) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(vec2(a_pos), vec2(a_pos));
+#endif
 
     v_pos = vec2(a_texture_pos) / 8192.0;
 #ifndef MLN_GL
@@ -181,6 +187,9 @@ void main() {
 
 MLN_LOC(0) in highp vec2 v_pos;
 MLN_LOC(1) in float v_cap;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(2) in highp vec3 v_globe_normal;
+#endif
 
 ",
         hillshade_shading!(),
@@ -231,7 +240,12 @@ void main() {
 
     highp vec2 curve = vec2(MLN_ELEM(tilePropsVector).curve_rate, MLN_ELEM(tilePropsVector).curve_scale);
     hillshade(deriv, MLN_ELEM(tilePropsVector).exaggeration, curve, num_lights, MLN_ELEM(tilePropsVector).method);
-    fragColor = mln_fog(fragColor, gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(fragColor, ndotl, MLN_ELEM(tilePropsVector).lighting_mix), gl_FragCoord.w);
 }
 "
     ),

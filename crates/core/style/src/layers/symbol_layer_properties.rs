@@ -136,6 +136,8 @@ pub struct SymbolPaintProperties<S: Stage = Transitionable> {
     pub icon_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub icon_translate_anchor: S::Of<TranslateAnchorType>,
+    #[property(name = "org.maplibre.mlnrs:symbol-lighting-mix", default = 0.0_f32)]
+    pub symbol_lighting_mix: S::Of<f32>,
     #[property(data_driven, overridable, default = Color::black())]
     pub text_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]

@@ -259,6 +259,9 @@ struct FragmentStage {
     float2 pos;
     // Past 0 on a cap to a pole, whose vertex at the pole has 1.
     float cap;
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -272,6 +275,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position    = position,
         .pos         = pos,
         .cap         = vertx.pos.y < GLOBE_POLE_NORTH_Y || vertx.pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0,
+#if defined(PROJECTION_GLOBE)
+        .globe_normal = globeSurfaceNormal(float2(vertx.pos), float2(vertx.pos), projectionVector[uboIndex]),
+#endif
     };
 }
 
@@ -311,7 +317,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         deriv = float2(0.0);
     }
 
-    return half4(mln_fog(float4(hillshade_color(deriv, tileProps, props)), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(hillshade_color(deriv, tileProps, props)), ndotl, tileProps.lighting_mix, paintParams), in.position.w, paintParams));
 }
 "
     ),

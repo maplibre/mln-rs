@@ -184,7 +184,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float inv_w = dot(in.pos, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    return half4(mln_fog(color, inv_w, paintParams));
+    return half4(mln_fog(mln_light(color, paintParams.light_ambient.w, ubo.lighting_mix, paintParams), inv_w, paintParams));
 }
 "
     ),

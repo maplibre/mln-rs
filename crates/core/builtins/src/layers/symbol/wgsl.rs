@@ -19,6 +19,9 @@ macro_rules! symbol_varyings {
     (icon) => {
         r"
     @location(11) @interpolate(flat) anchor_inv_w: f32,
+#ifdef PROJECTION_GLOBE
+    @location(12) @interpolate(flat) globe_normal: vec3<f32>,
+#endif
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
     @location(2) @interpolate(flat) tex_origin: vec2<f32>,
@@ -28,6 +31,9 @@ macro_rules! symbol_varyings {
         concat!(
             r"
     @location(11) @interpolate(flat) anchor_inv_w: f32,
+#ifdef PROJECTION_GLOBE
+    @location(12) @interpolate(flat) globe_normal: vec3<f32>,
+#endif
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
@@ -150,6 +156,9 @@ fn main(",
     }
     let camera_to_anchor_distance = projectedPoint.w;
     out.anchor_inv_w = 1.0 / camera_to_anchor_distance;
+#ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(translated_a_pos, vec2<f32>(0.0, 0.0), projection);
+#endif
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
         paintParams.camera_to_center_distance / camera_to_anchor_distance,
@@ -315,8 +324,13 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     let coverage = alpha * opacity;
     let outAlpha = color.a * coverage;
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
 
-    return mln_fog(vec4<f32>(color.rgb * coverage, outAlpha), in.anchor_inv_w);
+    return mln_fog(mln_light(vec4<f32>(color.rgb * coverage, outAlpha), ndotl, props.lighting_mix), in.anchor_inv_w);
 }
 "
         )
@@ -347,7 +361,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // The vertex stage multiplies the fade opacity in.
     let opacity = in.fade_opacity;
 #endif
-    return mln_fog(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, in.anchor_inv_w);
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
 }
 ",
     )),
@@ -399,7 +418,12 @@ macro_rules! text_and_icon_branch {
     () => {
         r"    if (in.is_icon != 0u) {
         let iconSample = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
-        return mln_fog(iconSample * opacity, in.anchor_inv_w);
+#ifdef PROJECTION_GLOBE
+        let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+        let ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog(mln_light(iconSample * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
     }
 "
     };

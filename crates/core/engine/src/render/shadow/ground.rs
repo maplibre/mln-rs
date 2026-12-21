@@ -91,7 +91,12 @@ impl GroundShadowPass {
         }
 
         self.frame.block(&GroundShadowPropsUBO {
-            shadow_params: [params.ground_darkening, params.depth_bias, 0.0, 0.0],
+            shadow_params: [
+                params.ground_darkening_rgb[0],
+                params.ground_darkening_rgb[1],
+                params.ground_darkening_rgb[2],
+                params.depth_bias,
+            ],
             shadow_flat_z: frame_rx.flat_z,
             shadow_globe_row0: frame_rx.globe_rows[0],
             shadow_globe_row1: frame_rx.globe_rows[1],

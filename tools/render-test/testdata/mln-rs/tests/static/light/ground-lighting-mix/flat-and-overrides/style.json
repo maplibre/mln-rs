@@ -1,0 +1,119 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "Flat ground lighting tints background and fill while respecting per-layer opt-out on lines and opt-in on circles."
+    }
+  },
+  "center": [0, 0],
+  "zoom": 12,
+  "light": {
+    "anchor": "map",
+    "position": [1, 210, 45],
+    "color": "#ffcc66",
+    "intensity": 0.7,
+    "ambient-color": "#224488",
+    "ambient-intensity": 0.4,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "kind": "poly" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [[
+                [-0.008, -0.008],
+                [0.008, -0.008],
+                [0.008, 0.008],
+                [-0.008, 0.008],
+                [-0.008, -0.008]
+              ]]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "line" },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [[-0.02, -0.008], [0.02, -0.008]]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "dot-unlit" },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-0.006, 0.005]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "dot-lit" },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.006, 0.005]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#c8d4e0"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "poly"],
+      "paint": {
+        "fill-color": "#909090"
+      }
+    },
+    {
+      "id": "line-unlit",
+      "type": "line",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "line"],
+      "paint": {
+        "line-color": "#ffffff",
+        "line-width": 8,
+        "org.maplibre.mlnrs:line-lighting-mix": 0
+      }
+    },
+    {
+      "id": "circle-unlit",
+      "type": "circle",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "dot-unlit"],
+      "paint": {
+        "circle-color": "#ffffff",
+        "circle-radius": 14
+      }
+    },
+    {
+      "id": "circle-lit",
+      "type": "circle",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "dot-lit"],
+      "paint": {
+        "circle-color": "#ffffff",
+        "circle-radius": 14,
+        "org.maplibre.mlnrs:circle-lighting-mix": 1
+      }
+    }
+  ]
+}

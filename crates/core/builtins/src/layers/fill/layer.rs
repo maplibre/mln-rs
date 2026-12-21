@@ -33,7 +33,7 @@ use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
-use crate::layers::shader_tile_clip;
+use crate::layers::{draped_lighting_mix, layer_lighting_mix, shader_tile_clip};
 
 /// The ids of the buffers that the draws bind.
 const OUTLINE_VERTICES_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineVertices");
@@ -636,7 +636,7 @@ impl<'t> FillTileUniforms<'t> {
 
 impl RenderFillLayer {
     /// The block of the layer's values that its draws share.
-    fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
+    fn props(layer: &EvaluatedLayer<Fill>, frame: &LayerFrame<'_>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
             color: evaluated.fill_color.constant_or(&FillPaintProperties::default_fill_color()).to_premultiplied(),
@@ -648,6 +648,10 @@ impl RenderFillLayer {
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,
+            lighting_mix: layer_lighting_mix(frame, *evaluated.fill_lighting_mix.uniform()),
+            pad0: 0.0,
+            pad1: 0.0,
+            pad2: 0.0,
         }
     }
 }
@@ -698,7 +702,12 @@ impl Layer for RenderFillLayer {
                     | evaluated.fill_outline_color.dependencies()
                     | evaluated.fill_opacity.dependencies())
                 .intersects(Dependency::ZOOM));
-        Evaluation { drapes_by_bearing, drapes_by_zoom, ..evaluation }
+        Evaluation {
+            drapes_by_bearing,
+            drapes_by_zoom,
+            lighting_mix: draped_lighting_mix(*evaluated.fill_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// The fills' shader and the outlines', where they draw, of the
@@ -858,7 +867,7 @@ impl Layer for RenderFillLayer {
             *layer.paint.fill_layer_opacity.uniform(),
             *layer.paint.fill_layer_blend.uniform(),
         ));
-        group.block(&Self::props(layer));
+        group.block(&Self::props(layer, cx.frame));
     }
 
     // query

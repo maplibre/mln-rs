@@ -16,7 +16,7 @@ uniform_block! {
 uniform_block! {
     /// Shared per-frame parameters for [`GROUND_SHADOW`](super::programs::GROUND_SHADOW).
     pub struct GroundShadowPropsUBO {
-        /// `[ground_darkening, depth_bias, 0.0, 0.0]`.
+        /// `[ground_darkening_r, ground_darkening_g, ground_darkening_b, depth_bias]`.
         pub shadow_params: [f32; 4],
         /// `[shear_u, shear_v, z_scale, z_offset]` for flat Mercator elevation terms.
         pub shadow_flat_z: [f32; 4],
