@@ -3,7 +3,7 @@
 
 use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 
-use crate::crs::{CrsLatLng, WorldMapping};
+use crate::crs::{CrsLatLng, MERCATOR, WorldMapping};
 use crate::feature::Feature;
 
 /// Features in lng/lat, or in a world square.
@@ -19,7 +19,7 @@ const PARALLEL_STEP: f64 = 10.0;
 const TURN: f64 = 360.0;
 
 /// `features` with every position moved from lng/lat to its place in the
-/// world square of `world`, which converts them in one batch.
+/// world square of `world`. Registered projections receive one batch.
 ///
 /// The positions of lines and rings that reach past the projection's
 /// latitude range move onto it first, and an edge that then runs along it
@@ -34,12 +34,7 @@ pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Featur
     for feature in &mut features {
         feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &range));
     }
-    let mut finite = true;
-    convert(&mut features, |coords, places| {
-        world.world_from_lat_lngs(coords, places);
-        finite = places.iter().all(|place| place[0].is_finite() && place[1].is_finite());
-    });
-    if !finite {
+    if !project(&mut features, world) {
         for feature in &mut features {
             feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &Finite));
         }
@@ -47,15 +42,29 @@ pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Featur
     features
 }
 
-/// Converts every position of `features` in one call of `convert`, which
-/// writes what each coordinate of its first argument becomes into its second.
-fn convert(features: &mut Features, convert: impl FnOnce(&[CrsLatLng], &mut [[f64; 2]])) {
+/// Projects the positions, returning whether all of them have finite places.
+fn project(features: &mut Features, world: &WorldMapping) -> bool {
+    if *world == MERCATOR {
+        let mut finite = true;
+        for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
+            for_each_position(geometry, &mut |position| {
+                let mut place = [[0.0; 2]];
+                MERCATOR.world_from_lat_lngs(&[CrsLatLng::new(position.y, position.x)], &mut place);
+                let [[x, y]] = place;
+                finite &= x.is_finite() && y.is_finite();
+                *position = Coord { x, y };
+            });
+        }
+        return finite;
+    }
+
     let mut coords = Vec::new();
     for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
         for_each_position(geometry, &mut |position| coords.push(CrsLatLng::new(position.y, position.x)));
     }
     let mut converted = vec![[0.0; 2]; coords.len()];
-    convert(&coords, &mut converted);
+    world.world_from_lat_lngs(&coords, &mut converted);
+    let finite = converted.iter().all(|[x, y]| x.is_finite() && y.is_finite());
     let mut converted = converted.into_iter();
     for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
         for_each_position(geometry, &mut |position| {
@@ -64,6 +73,7 @@ fn convert(features: &mut Features, convert: impl FnOnce(&[CrsLatLng], &mut [[f6
             }
         });
     }
+    finite
 }
 
 /// Calls `visit` with each position of `geometry`, in order.
