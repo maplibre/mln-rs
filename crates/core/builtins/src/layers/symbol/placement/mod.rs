@@ -286,8 +286,8 @@ struct PlacedBucket {
 /// mode went.
 #[derive(Default)]
 pub(crate) struct Symbols {
-    text_directions: super::projection::ReadingDirections,
-    icon_directions: super::projection::ReadingDirections,
+    text_line_orientations: super::projection::LineOrientations,
+    icon_line_orientations: super::projection::LineOrientations,
     placements: HashMap<NonZeroU32, JointPlacement>,
     opacities: HashMap<NonZeroU32, JointOpacityState>,
     variable_offsets: HashMap<NonZeroU32, VariableOffset>,
@@ -297,10 +297,16 @@ pub(crate) struct Symbols {
 impl Symbols {
     /// Forgets every symbol, and keeps the allocations.
     fn clear(&mut self) {
-        let Symbols { text_directions, icon_directions, placements, opacities, variable_offsets, placed_orientations } =
-            self;
-        text_directions.clear();
-        icon_directions.clear();
+        let Symbols {
+            text_line_orientations,
+            icon_line_orientations,
+            placements,
+            opacities,
+            variable_offsets,
+            placed_orientations,
+        } = self;
+        text_line_orientations.clear();
+        icon_line_orientations.clear();
         placements.clear();
         opacities.clear();
         variable_offsets.clear();
@@ -699,10 +705,10 @@ impl Placement for SymbolPlacement {
         let placed = match run.prev.take() {
             Some(mut prev) if cx.mode == MapMode::Continuous => {
                 let placed = next.continuous_commit(&prev, cx.fade);
-                std::mem::swap(&mut next.text_directions, &mut prev.text_directions);
-                std::mem::swap(&mut next.icon_directions, &mut prev.icon_directions);
-                next.text_directions.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.text.is_hidden()));
-                next.icon_directions.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.icon.is_hidden()));
+                std::mem::swap(&mut next.text_line_orientations, &mut prev.text_line_orientations);
+                std::mem::swap(&mut next.icon_line_orientations, &mut prev.icon_line_orientations);
+                next.text_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.text.is_hidden()));
+                next.icon_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.icon.is_hidden()));
                 // The next placement fills what this one replaced.
                 prev.clear();
                 run.next = prev;

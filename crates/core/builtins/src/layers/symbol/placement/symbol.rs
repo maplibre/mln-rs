@@ -171,7 +171,7 @@ impl Placer<'_> {
         let vertical_symbol = text.runs.vertical.and_then(|i| bucket.text.placed_symbols.get(i as usize));
         let label = LabelRun {
             symbol: run,
-            previous: self.run.prev.as_ref().and_then(|prev| prev.text_directions.get(&id).copied()),
+            previous: self.run.prev.as_ref().and_then(|prev| prev.text_line_orientations.get(&id).copied()),
             vertical_symbol,
             pools: &bucket.text.pools,
             font_size: evaluate_size_for_feature(&ctx.text_size, run),
@@ -386,7 +386,7 @@ impl Placer<'_> {
         };
         let label = LabelRun {
             symbol: run,
-            previous: self.run.prev.as_ref().and_then(|prev| prev.icon_directions.get(&id).copied()),
+            previous: self.run.prev.as_ref().and_then(|prev| prev.icon_line_orientations.get(&id).copied()),
             vertical_symbol: None,
             pools: &buffer.pools,
             font_size: evaluate_size_for_feature(&ctx.icon_size, run),

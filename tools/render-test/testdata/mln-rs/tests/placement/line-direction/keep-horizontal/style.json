@@ -1,0 +1,82 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 220,
+      "height": 320,
+      "fadeDuration": 0,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setBearing",
+          43
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "The label stays horizontal as the road crosses the diagonal by two degrees."
+    }
+  },
+  "center": [
+    1,
+    1
+  ],
+  "zoom": 12,
+  "bearing": 55,
+  "sources": {
+    "road": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            1,
+            0.96
+          ],
+          [
+            1,
+            1.04
+          ]
+        ]
+      }
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "road",
+      "type": "line",
+      "source": "road",
+      "paint": {
+        "line-width": 36,
+        "line-color": "#dce7ef"
+      }
+    },
+    {
+      "id": "street-name",
+      "type": "symbol",
+      "source": "road",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+        "text-field": "中山北路",
+        "text-font": [
+          "NotoCJK"
+        ],
+        "text-keep-upright": true,
+        "text-size": 28
+      }
+    }
+  ]
+}

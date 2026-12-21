@@ -309,7 +309,7 @@ pub(crate) struct LineLabel<'a> {
     /// In tile units, on the segment from `line[segment]`.
     anchor: Vec2,
     segment: usize,
-    previous: Option<Vec2>,
+    previous: Option<LineOrientation>,
     line: &'a [GeometryCoordinate],
     /// Along the line from the anchor to each vertex, in tile units; empty
     /// for icons.
@@ -323,7 +323,7 @@ pub(crate) struct LineLabel<'a> {
 }
 
 impl<'a> LineLabel<'a> {
-    pub(crate) fn with_previous(mut self, previous: Option<Vec2>) -> Self {
+    pub(crate) fn with_previous(mut self, previous: Option<LineOrientation>) -> Self {
         self.previous = previous;
         self
     }
@@ -334,10 +334,18 @@ impl<'a> LineLabel<'a> {
         Some(tile_point(*b) - tile_point(*a))
     }
 
+    fn use_vertical(&self, rise: f32, run: f32) -> bool {
+        // In axes turned 45°, the difference is the distance across the
+        // diagonal and the sum is the distance along it, up to a common scale.
+        if let Some(previous) = self.previous
+            && (rise - run).abs() <= TAN_MARGIN * (rise + run)
+        {
+            return previous.vertical;
+        }
+        rise > run
+    }
+
     fn needs_flip(&self, delta: Vec2, viewport: Vec2) -> bool {
-        // Within five degrees of perpendicular, a small camera movement
-        // shouldn't turn a readable label through half a turn.
-        const TAN_MARGIN: f32 = 0.087_488_666;
         let vertical = self.writing_modes == WritingMode::Vertical;
         if let Some(previous) = self.previous {
             let screen = delta * viewport;
@@ -345,7 +353,7 @@ impl<'a> LineLabel<'a> {
             if along.abs() <= TAN_MARGIN * across.abs()
                 && let Some(tangent) = self.tangent()
             {
-                let agreement = previous.dot(tangent);
+                let agreement = previous.direction.dot(tangent);
                 if agreement != 0.0 {
                     return agreement < 0.0;
                 }
@@ -740,7 +748,7 @@ impl LabelPlacer<'_, '_> {
         keep_upright: bool,
         rotate_to_line: bool,
         vertices: &mut Vec<SymbolDynamicLayoutVertex>,
-    ) -> Result<Option<Vec2>, LineUnplaced> {
+    ) -> Result<Option<LineOrientation>, LineUnplaced> {
         let mut push = |glyph: PlacedGlyph| {
             let angle = if rotate_to_line { glyph.angle } else { 0.0 };
             add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
@@ -770,7 +778,10 @@ impl LabelPlacer<'_, '_> {
                 flip
             }
         };
-        Ok(self.label.tangent().map(|t| if flip { -t } else { t }))
+        Ok(self.label.tangent().map(|t| LineOrientation {
+            direction: if flip { -t } else { t },
+            vertical: self.label.writing_modes == WritingMode::Vertical,
+        }))
     }
 
     /// Checks a one-glyph label's orientation against its segment's
@@ -797,8 +808,8 @@ impl LabelPlacer<'_, '_> {
 
     /// Checks the orientation of the label running from `first` to `last`
     /// in clip space. A label that has vertical glyphs too uses them where
-    /// the line is steeper on screen than level. Only the horizontal version
-    /// decides: the two project slightly differently, so deciding each for
+    /// the line is steep, keeping its mode near the diagonal. Only the
+    /// horizontal run decides. The two project slightly differently, so deciding each for
     /// itself could show both or neither.
     fn check_upright(&self, first: Vec2, last: Vec2) -> Result<(), Unplaced> {
         let writing_modes = self.label.writing_modes;
@@ -806,7 +817,7 @@ impl LabelPlacer<'_, '_> {
             let aspect_ratio = self.label_plane.viewport.x / self.label_plane.viewport.y;
             let rise = (last.y - first.y).abs();
             let run = (last.x - first.x).abs() * aspect_ratio;
-            if rise > run {
+            if self.label.use_vertical(rise, run) {
                 return Err(Unplaced::UseVertical);
             }
         }
@@ -873,11 +884,21 @@ pub(crate) struct LineLabelAlignment {
     pub(crate) keep_upright: bool,
 }
 
-pub(crate) type ReadingDirections = HashMap<NonZeroU32, Vec2>;
+/// The last visible run's reading direction in tile coordinates and its writing mode.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineOrientation {
+    direction: Vec2,
+    vertical: bool,
+}
+
+/// Tangent of the five-degree margin around each orientation boundary.
+const TAN_MARGIN: f32 = 0.087_488_666;
+
+pub(crate) type LineOrientations = HashMap<NonZeroU32, LineOrientation>;
 
 pub(crate) struct LineHistory<'a> {
     pub(crate) ids: &'a [Option<NonZeroU32>],
-    pub(crate) directions: &'a mut ReadingDirections,
+    pub(crate) orientations: &'a mut LineOrientations,
     pub(crate) leader: bool,
 }
 
@@ -972,19 +993,19 @@ pub(crate) fn reproject_line_labels(
         let mut line = LineLabel::new(symbol, pools);
         let entry = history.as_mut().and_then(|h| {
             let id = h.ids.get(index).copied().flatten()?;
-            let entry = h.directions.entry(id);
+            let entry = h.orientations.entry(id);
             if let Entry::Occupied(e) = &entry {
                 line.previous = Some(*e.get());
             }
-            // Only the visible leader owns the direction. Translated layers
+            // Only the visible leader owns the orientation. Translated layers
             // sharing this placement must not overwrite it.
             h.leader.then_some(entry)
         });
         let mut label = placer.begin(line, font_size);
         match label.place_glyphs(alignment.keep_upright, alignment.glyphs.rotation == Alignment::Map, vertices) {
-            Ok(direction) => {
-                if let (Some(entry), Some(direction)) = (entry, direction) {
-                    entry.insert_entry(direction);
+            Ok(orientation) => {
+                if let (Some(entry), Some(orientation)) = (entry, orientation) {
+                    entry.insert_entry(orientation);
                 }
             }
             Err(unplaced) => {
@@ -1060,11 +1081,12 @@ mod tests {
         let viewport = Vec2::new(800.0, 400.0);
         let near = Vec2::new(0.04, 1.0);
         assert!(!line.needs_flip(near, viewport));
-        let reversed = line.with_previous(Some(Vec2::Y));
+        let previous = |direction| Some(super::LineOrientation { direction, vertical: false });
+        let reversed = line.with_previous(previous(Vec2::Y));
         assert!(reversed.needs_flip(near, viewport));
         assert!(!reversed.needs_flip(Vec2::new(0.05, 1.0), viewport));
-        assert!(!line.with_previous(Some(Vec2::NEG_Y)).needs_flip(-near, viewport));
-        assert!(line.with_previous(Some(Vec2::X)).needs_flip(-near, viewport));
+        assert!(!line.with_previous(previous(Vec2::NEG_Y)).needs_flip(-near, viewport));
+        assert!(line.with_previous(previous(Vec2::X)).needs_flip(-near, viewport));
     }
 
     /// A viewport-pitched label along a line away from the view's center is

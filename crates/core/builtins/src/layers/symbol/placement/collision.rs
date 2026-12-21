@@ -23,8 +23,8 @@ use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::instance::SymbolInstance;
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabel, LinePlacement, LinePlacer, LinePlacerScratch, LineUnplaced, PlacedGlyph,
-    SymbolHeights, TileDistance, drawn_font_size,
+    LabelPlaneProjector, LineLabel, LineOrientation, LinePlacement, LinePlacer, LinePlacerScratch, LineUnplaced,
+    PlacedGlyph, SymbolHeights, TileDistance, drawn_font_size,
 };
 
 /// The overlap of a symbol layer's text: its `text-overlap`, or its
@@ -92,7 +92,7 @@ pub(crate) struct PartCollision<'a> {
 /// its line, at `font_size`.
 #[derive(Clone, Copy)]
 pub(crate) struct LabelRun<'a> {
-    pub(crate) previous: Option<Vec2>,
+    pub(crate) previous: Option<LineOrientation>,
     pub(crate) symbol: &'a PlacedSymbol,
     /// The paired vertical run for a `WritingMode::Both` line label, drawn
     /// when the line is steeper on screen than level.

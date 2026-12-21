@@ -371,7 +371,7 @@ impl Shown<'_> {
                     heights,
                     history: (!ids.is_empty()).then_some(LineHistory {
                         ids,
-                        directions: &mut self.symbols.icon_directions,
+                        orientations: &mut self.symbols.icon_line_orientations,
                         leader: layer_id.is_none(),
                     }),
                     size_binder: &bucket.icon_size_binder,
@@ -401,7 +401,7 @@ impl Shown<'_> {
                     heights,
                     history: (!ids.is_empty()).then_some(LineHistory {
                         ids,
-                        directions: &mut self.symbols.text_directions,
+                        orientations: &mut self.symbols.text_line_orientations,
                         leader: layer_id.is_none(),
                     }),
                     size_binder: &bucket.text_size_binder,
