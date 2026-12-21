@@ -7,7 +7,7 @@ use mln_style::error::Error;
 pub const TERRAIN_SOURCE: &str = "terrain";
 
 /// The ID of the hillshade layer that [`add_terrain`] adds.
-const TERRAIN_HILLSHADE: &str = "terrain-hillshade";
+pub const TERRAIN_HILLSHADE: &str = "terrain-hillshade";
 
 /// 3D terrain that the example apps add to a style that has none, from a
 /// catalog entry's `terrain`: a `raster-dem` source, the style's `terrain` on

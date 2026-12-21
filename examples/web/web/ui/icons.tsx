@@ -14,6 +14,7 @@ import {
   Ruler,
   Search,
   Sparkles,
+  Sun,
   Video,
   type LucideIcon,
 } from "lucide-react";
@@ -34,6 +35,7 @@ const ICONS: Record<string, LucideIcon> = {
   ruler: Ruler,
   search: Search,
   sparkles: Sparkles,
+  sun: Sun,
   video: Video,
 };
 
