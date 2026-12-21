@@ -75,7 +75,7 @@ type BuiltFor = (ProjectionVariant, bool);
 pub(crate) struct TerrainDraws {
     /// The draws of each of the frame's stacks.
     stacks: Vec<StackDraws>,
-    /// The draws of the surface's depth, transparent, which draw before the
+    /// The draws of the surface's depth, depth-only, which draw before the
     /// frame's layers ([`TerrainDraws::render_depth`]): the same draws as
     /// the stacks', so the same depth.
     depth: Option<StackDraws>,
@@ -212,7 +212,7 @@ impl TerrainDraws {
                 // Where a stack draws nothing in the tile, it has no drape
                 // and no draw, but the first stack's draw writes the depth
                 // the stacks above test, so it draws transparent there. The
-                // surface depth's draws draw so everywhere.
+                // surface depth's draws write depth only.
                 let mut drape_coords = [1.0, 0.0, 0.0, 0.0];
                 let stack_shadow = matches!(set, Set::Stack(_)) && has_shadows;
                 let stack_lighting = set.stack().is_some_and(|s| lights.lighting_mix(s) > 0.0);
@@ -223,14 +223,17 @@ impl TerrainDraws {
                     let mesh = || mesh_objects(context, &depth_shader, ColorMode::unblended(), mesh, cull_face_mode);
                     entry.value.get_or_insert_with(mesh)
                 } else {
-                    let (drape, shader) = match set {
+                    let (drape, shader, color_mode) = match set {
                         Set::Stack(stack) => (
                             drapes
                                 .texture(stack, &tile.id)
                                 .or_else(|| (stack == 0).then(|| (dems.flat(), [1.0, 0.0, 0.0, 0.0]))),
                             &stack_shaders[stack],
+                            ColorMode::alpha_blended(),
                         ),
-                        Set::Depth | Set::Ground => (Some((dems.flat(), [1.0, 0.0, 0.0, 0.0])), &surface_shader),
+                        Set::Depth | Set::Ground => {
+                            (Some((dems.flat(), [1.0, 0.0, 0.0, 0.0])), &surface_shader, ColorMode::disabled())
+                        }
                     };
                     let Some((drape, coords)) = drape else {
                         *entry.value = None;
@@ -239,7 +242,7 @@ impl TerrainDraws {
                     let drape = drape.clone();
                     drape_coords = coords;
                     let mesh = &meshes[surface_mesh];
-                    let mesh = || mesh_objects(context, shader, ColorMode::alpha_blended(), mesh, cull_face_mode);
+                    let mesh = || mesh_objects(context, shader, color_mode, mesh, cull_face_mode);
                     let draw = entry.value.get_or_insert_with(mesh);
                     if let Some(objects) = context.mesh_mut(draw) {
                         objects.set_shader_define(TERRAIN_SHADOWS, stack_shadow);
