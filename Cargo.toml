@@ -141,9 +141,6 @@ memmap2 = { version = "0.9.12" }
 # Polygon triangulation (mln_builtins's fills and fill extrusions): earcut, the
 # triangulation GL JS uses.
 earcut = { version = "0.4.5" }
-# Straight skeletons of polygons with holes (mln_builtins's hipped and mansard
-# fill-extrusion roofs).
-geo-straight-skeleton = { version = "0.1.1" }
 # MLT decoding: the Rust implementation of the MapLibre Tile spec.
 mlt-core = { version = "0.26.0", default-features = false, features = [
   "decoding",

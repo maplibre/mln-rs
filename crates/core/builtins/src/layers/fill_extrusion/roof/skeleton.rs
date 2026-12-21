@@ -7,13 +7,13 @@
 //! slopes of its own: it is a point of the eaves, or of the gable it is
 //! under.
 
-use geo_straight_skeleton::{Face, Skeleton};
 use glam::DVec2;
 use mln_style::geometry::Point;
 use mln_style::types::FillExtrusionRoofShapeType;
 use smallvec::SmallVec;
 
 use super::planes::{GAMBREL_BREAK, GAMBREL_INSET, MANSARD_BREAK, MANSARD_INSET};
+use super::straight_skeleton::{SkeletonOut, WavefrontSolver};
 use super::{Footprint, Surface, Work, snap};
 use crate::layers::tessellator::Tessellator;
 
@@ -127,9 +127,13 @@ fn mark_walls(ring: &[DVec2], along: &mut Vec<bool>) {
         along[i] = ring[i] == ring[(i + count - 1) % count] || on_wall;
     }
     // The points between two corners that aren't all on the wall from one to
-    // the other, as those around a bend, are corners too.
+    // the other, as those around a bend, are corners too (keeping consecutive
+    // duplicates suppressed).
+    let is_duplicate = |i: usize| ring[i] == ring[(i + count - 1) % count];
     let Some(first) = along.iter().position(|&along| !along) else {
-        along.fill(false);
+        for (i, flag) in along.iter_mut().enumerate() {
+            *flag = is_duplicate(i);
+        }
         return;
     };
     let mut from = first;
@@ -140,7 +144,7 @@ fn mark_walls(ring: &[DVec2], along: &mut Vec<bool>) {
         }
         let between = || (1..count).map(|step| (from + step) % count).take_while(|&i| i != to);
         if !between().all(|i| ring[i] == ring[from] || on_wall(ring[i], ring[from], ring[to])) {
-            between().for_each(|i| along[i] = false);
+            between().for_each(|i| along[i] = is_duplicate(i));
         }
         from = to;
         if from == first {
@@ -148,7 +152,9 @@ fn mark_walls(ring: &[DVec2], along: &mut Vec<bool>) {
         }
     }
     if along.iter().filter(|&&along| !along).count() < 3 {
-        along.fill(false);
+        for (i, flag) in along.iter_mut().enumerate() {
+            *flag = is_duplicate(i);
+        }
     }
 }
 
@@ -204,9 +210,10 @@ struct Ends {
 /// What building a roof over a skeleton keeps for the next.
 #[derive(Default)]
 pub(super) struct Scratch {
-    /// The rings that the skeleton is of, and each of their points, one ring
-    /// after another.
-    rings: Vec<Vec<[f64; 2]>>,
+    /// The corner rings that the skeleton is built from, laid out flat with
+    /// each ring ending at one of `ring_ends`.
+    ring_points: Vec<DVec2>,
+    ring_ends: Vec<usize>,
     corners: Vec<Corner>,
     /// Whether each point of a ring is along a wall.
     along: Vec<bool>,
@@ -221,6 +228,9 @@ pub(super) struct Scratch {
     /// The faces' corners, one face after another, and where each face ends.
     face_corners: Vec<(DVec2, f64)>,
     face_ends: Vec<usize>,
+    /// Reusable straight-skeleton wavefront solver and flat CSR output.
+    wavefront: WavefrontSolver,
+    output: SkeletonOut,
 }
 
 impl Scratch {
@@ -230,17 +240,17 @@ impl Scratch {
         ring.iter().zip(&self.along).filter(|&(_, &along)| !along).map(|(&point, _)| point)
     }
 
-    /// Makes `self.rings` the corners of `footprint`'s rings, and
-    /// `self.corners` each of them.
+    /// Populates `self.ring_points` / `self.ring_ends` with the corners of
+    /// `footprint`'s rings, and `self.corners` with each corner's metadata.
     fn find_corners(&mut self, footprint: &Footprint<'_>) {
         self.corners.clear();
-        self.rings.resize_with(footprint.ring_ends.len(), Vec::new);
+        self.ring_points.clear();
+        self.ring_ends.clear();
         let mut start = 0;
-        for (ring, points) in self.rings.iter_mut().zip(footprint.rings()) {
+        for points in footprint.rings() {
             mark_walls(points, &mut self.along);
-            ring.clear();
             let first = self.corners.len();
-            for (i, point) in points.iter().enumerate().filter(|&(i, _)| !self.along[i]) {
+            for (i, &point) in points.iter().enumerate().filter(|&(i, _)| !self.along[i]) {
                 let at = self.corners.len();
                 self.corners.push(Corner {
                     point: start + i,
@@ -248,7 +258,7 @@ impl Scratch {
                     next: at + 1,
                     ring: (start, points.len()),
                 });
-                ring.push([point.x, point.y]);
+                self.ring_points.push(point);
             }
             let last = self.corners.len().saturating_sub(1);
             if let Some(corner) = self.corners.get_mut(first) {
@@ -257,6 +267,7 @@ impl Scratch {
             if let Some(corner) = self.corners.get_mut(last).filter(|_| last >= first) {
                 corner.next = first;
             }
+            self.ring_ends.push(self.ring_points.len());
             start += points.len();
         }
     }
@@ -268,28 +279,31 @@ impl Scratch {
     /// triangular face from the wall's edge up to the ridge's end, between
     /// the two faces that meet along the ridge. Those faces run on to the
     /// wall, along the ridge's line.
-    fn find_gables(&mut self, skeleton: &Skeleton, footprint: &Footprint<'_>) {
-        let position = |i: usize| skeleton.vertices.get(i).map(|&[x, y, _]| DVec2::new(x, y));
-        for (k, face) in skeleton.faces.iter().enumerate() {
-            let [end, apex, start] = face.vertices[..] else { continue };
-            let forward = face.edge.0 == k;
+    fn find_gables(&mut self, skeleton: &SkeletonOut, footprint: &Footprint<'_>) {
+        let vertices = skeleton.vertices.as_slice();
+        let position = |i: usize| vertices.get(i).map(|&[x, y, _]| DVec2::new(x, y));
+        for k in 0..skeleton.face_count() {
+            let Some(face_verts) = skeleton.face_vertices(k) else { continue };
+            let [end, apex, start] = face_verts[..] else { continue };
+            let Some(face_edge) = skeleton.face_edge(k) else { continue };
+            let forward = face_edge.0 == k;
             let corner = self.corners[k];
             let (before, after) = if forward { (corner.previous, corner.next) } else { (corner.next, corner.previous) };
-            let (Some(face_before), Some(face_after)) = (skeleton.faces.get(before), skeleton.faces.get(after)) else {
+            let (Some(before_verts), Some(before_edge), Some(after_verts)) =
+                (skeleton.face_vertices(before), skeleton.face_edge(before), skeleton.face_vertices(after))
+            else {
                 continue;
             };
             // The ridge is the one arc from the apex beside the triangle's
             // own, between the faces on either side.
-            let ([from, up, ridge, _, ..], [.., _, ridge_back, down, to]) =
-                (&face_before.vertices[..], &face_after.vertices[..])
-            else {
+            let ([from, up, ridge, _, ..], [.., _, ridge_back, down, to]) = (before_verts, after_verts) else {
                 continue;
             };
             if (*from, *up, *down, *to) != (start, apex, apex, end) || ridge != ridge_back {
                 continue;
             }
             let (Some(a), Some(b), Some(apex), Some(ridge), Some(wall_before)) =
-                (position(start), position(end), position(apex), position(*ridge), position(face_before.edge.0))
+                (position(start), position(end), position(apex), position(*ridge), position(before_edge.0))
             else {
                 continue;
             };
@@ -343,19 +357,22 @@ impl Scratch {
     /// Makes `self.face_corners` the corners of each face of `skeleton`
     /// that the roof has, with how far in from the eaves each is, and
     /// returns how far in the farthest is.
-    fn find_faces(&mut self, skeleton: &Skeleton, footprint: &Footprint<'_>) -> Option<f64> {
+    fn find_faces(&mut self, skeleton: &SkeletonOut, footprint: &Footprint<'_>) -> Option<f64> {
         let Scratch { corners, gables, ends, depths, face_corners, face_ends, .. } = self;
-        let forward = |k: usize, face: &Face| face.edge.0 == k;
+        let vertices = skeleton.vertices.as_slice();
+        let forward = |k: usize, edge: (usize, usize)| edge.0 == k;
         let under = |at: usize| (footprint.points[at], depths[at]);
         face_corners.clear();
         face_ends.clear();
-        for (k, (face, ends)) in skeleton.faces.iter().zip(ends.iter()).enumerate() {
+        for (k, ends) in ends.iter().enumerate() {
             if ends.gable {
                 face_ends.push(face_corners.len());
                 continue;
             }
-            let last = face.vertices.len().saturating_sub(1);
-            for (i, &vertex) in face.vertices.iter().enumerate() {
+            let face_verts = skeleton.face_vertices(k)?;
+            let face_edge = skeleton.face_edge(k)?;
+            let last = face_verts.len().saturating_sub(1);
+            for (i, &vertex) in face_verts.iter().enumerate() {
                 // A gable's top in place of the apex of its face, with the
                 // points along its wall on this face's side of the top.
                 let gable = match (i, ends.past_end, ends.before_start) {
@@ -364,11 +381,11 @@ impl Scratch {
                     _ => None,
                 };
                 let Some((gable, first_half)) = gable else {
-                    let &[x, y, depth] = skeleton.vertices.get(vertex)?;
+                    let &[x, y, depth] = vertices.get(vertex)?;
                     face_corners.push((DVec2::new(x, y), depth));
                     continue;
                 };
-                let along = wall(corners, gable.face, forward(gable.face, skeleton.faces.get(gable.face)?));
+                let along = wall(corners, gable.face, forward(gable.face, skeleton.face_edge(gable.face)?));
                 if first_half {
                     face_corners.extend(along.take(gable.before).map(under));
                     face_corners.push((gable.top, gable.depth));
@@ -378,7 +395,7 @@ impl Scratch {
                 }
             }
             // The points along the face's own wall, which are at the eaves.
-            face_corners.extend(wall(corners, k, forward(k, face)).map(|at| (footprint.points[at], 0.0)));
+            face_corners.extend(wall(corners, k, forward(k, face_edge)).map(|at| (footprint.points[at], 0.0)));
             face_ends.push(face_corners.len());
         }
         Some(face_corners.iter().map(|&(_, depth)| depth).fold(0.0, f64::max))
@@ -398,14 +415,29 @@ impl Scratch {
             return false;
         }
         self.find_corners(footprint);
-        let Ok(skeleton) = Skeleton::build(&self.rings) else { return false };
-        if skeleton.faces.len() != self.corners.len() || skeleton.vertices.len() < self.corners.len() {
+        let mut output = std::mem::take(&mut self.output);
+        let built = self.wavefront.build(&self.ring_points, &self.ring_ends, &mut output);
+        let ok = built && self.build_from_skeleton(&output, footprint, shape, surface, work, tessellator);
+        self.output = output;
+        ok
+    }
+
+    fn build_from_skeleton(
+        &mut self,
+        skeleton: &SkeletonOut,
+        footprint: &Footprint<'_>,
+        shape: FillExtrusionRoofShapeType,
+        surface: &mut Surface<'_>,
+        work: &mut Work,
+        tessellator: &mut Tessellator,
+    ) -> bool {
+        if skeleton.face_count() != self.corners.len() || skeleton.vertices.len() < self.corners.len() {
             return false;
         }
 
         self.gables.clear();
         self.ends.clear();
-        self.ends.resize(skeleton.faces.len(), Ends::default());
+        self.ends.resize(skeleton.face_count(), Ends::default());
         self.depths.clear();
         self.depths.resize(footprint.points.len(), 0.0);
         self.tops.clear();
@@ -414,10 +446,10 @@ impl Scratch {
         // closed doesn't have all of.
         let closed = footprint.polygon.iter().zip(footprint.rings()).all(|(ring, points)| ring.len() > points.len());
         if closed && matches!(shape, FillExtrusionRoofShapeType::Gabled | FillExtrusionRoofShapeType::Gambrel) {
-            self.find_gables(&skeleton, footprint);
+            self.find_gables(skeleton, footprint);
         }
         // How far in from the eaves the roof's top is.
-        let Some(run) = self.find_faces(&skeleton, footprint) else { return false };
+        let Some(run) = self.find_faces(skeleton, footprint) else { return false };
         if !run.is_finite() || run < MIN_RUN {
             return false;
         }
@@ -425,12 +457,13 @@ impl Scratch {
 
         // A face is what one edge's slope covers: how far in a point of it
         // is, is how far it is from the edge.
+        let vertices = skeleton.vertices.as_slice();
         let mut start = 0;
-        for (face, &end) in skeleton.faces.iter().zip(&self.face_ends) {
+        for (k, &end) in self.face_ends.iter().enumerate() {
             let corners: Corners = self.face_corners[start..end].iter().map(|&(p, depth)| (p, depth / run)).collect();
             start = end;
-            let (Some(&[x0, y0, _]), Some(&[x1, y1, _])) =
-                (skeleton.vertices.get(face.edge.0), skeleton.vertices.get(face.edge.1))
+            let Some(face_edge) = skeleton.face_edge(k) else { return false };
+            let (Some(&[x0, y0, _]), Some(&[x1, y1, _])) = (vertices.get(face_edge.0), vertices.get(face_edge.1))
             else {
                 return false;
             };
