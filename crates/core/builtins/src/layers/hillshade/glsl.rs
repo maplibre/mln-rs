@@ -20,7 +20,7 @@ float get_aspect(vec2 deriv) {
 // the slope exponentially by `curve`, a `HillshadeTilePropsUBO`'s
 // `curve_rate` and `curve_scale`.
 void standard_hillshade(vec2 deriv, float intensity, highp vec2 curve) {
-    float azimuth = props.azimuths.x + PI;
+    float azimuth = props.light_dirs[0].w + PI;
     float slope = atan(0.625 * length(deriv));
     float aspect = get_aspect(deriv);
 
@@ -40,14 +40,10 @@ void standard_hillshade(vec2 deriv, float intensity, highp vec2 curve) {
 // Basic directional hillshade (Method 4: BASIC)
 void basic_hillshade(vec2 deriv, float exaggeration) {
     deriv = deriv * exaggeration * 2.0;
-    float azimuth = props.azimuths.x + PI;
-    float cos_az = cos(azimuth);
-    float sin_az = sin(azimuth);
-    float cos_alt = cos(props.altitudes.x);
-    float sin_alt = sin(props.altitudes.x);
+    vec4 light = props.light_dirs[0];
 
     // Calculate the cosine of the angle between the light vector and the surface normal
-    float cang = (sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv));
+    float cang = (light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv));
     float shade = clamp(cang, 0.0, 1.0);
 
     // Blend shadow and highlight based on intensity
@@ -61,6 +57,7 @@ void basic_hillshade(vec2 deriv, float exaggeration) {
 // Multidirectional hillshade (Method 3: MULTIDIRECTIONAL)
 void multidirectional_hillshade(vec2 deriv, float exaggeration, int num_lights) {
     deriv = deriv * exaggeration * 2.0;
+    float denom = sqrt(1.0 + dot(deriv, deriv));
     vec4 total_color = vec4(0.0, 0.0, 0.0, 0.0);
 
     int count = min(num_lights, 4);
@@ -69,19 +66,10 @@ void multidirectional_hillshade(vec2 deriv, float exaggeration, int num_lights) 
     for (int i = 0; i < 4; i++) {
         if (i >= count) break;
 
-        // Select the light's altitude and azimuth from the vec4 UBOs: a local
-        // array indexed by the loop can live in scratch memory.
-        float altitude = i == 0 ? props.altitudes.x : i == 1 ? props.altitudes.y : i == 2 ? props.altitudes.z : props.altitudes.w;
-        float azimuth = i == 0 ? props.azimuths.x : i == 1 ? props.azimuths.y : i == 2 ? props.azimuths.z : props.azimuths.w;
-
-        float cos_alt = cos(altitude);
-        float sin_alt = sin(altitude);
-        // Negate cos/sin azimuth for correct light direction
-        float cos_az = -cos(azimuth);
-        float sin_az = -sin(azimuth);
+        vec4 light = props.light_dirs[i];
 
         // Calculate the cosine of the angle between the light vector and the surface normal
-        float cang = (sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv));
+        float cang = (light.z - dot(deriv, light.xy)) / denom;
         float shade = clamp(cang, 0.0, 1.0);
 
         // Accumulate shadow/highlight contribution from each light
@@ -99,14 +87,10 @@ void multidirectional_hillshade(vec2 deriv, float exaggeration, int num_lights) 
 void combined_hillshade(vec2 deriv, float exaggeration) {
     // Only supports one light source (index 0)
     deriv = deriv * exaggeration * 2.0;
-    float azimuth = props.azimuths.x + PI;
-    float cos_az = cos(azimuth);
-    float sin_az = sin(azimuth);
-    float cos_alt = cos(props.altitudes.x);
-    float sin_alt = sin(props.altitudes.x);
+    vec4 light = props.light_dirs[0];
 
     // Calculate the angle between the light vector and the surface normal
-    float cang = acos((sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv)));
+    float cang = acos((light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv)));
 
     cang = clamp(cang, 0.0, PI / 2.0);
 
@@ -122,7 +106,7 @@ void igor_hillshade(vec2 deriv, float exaggeration) {
     // Only supports one light source (index 0)
     deriv = deriv * exaggeration * 2.0;
     float aspect = get_aspect(deriv);
-    float azimuth = props.azimuths.x + PI;
+    float azimuth = props.light_dirs[0].w + PI;
 
     // Slope strength is magnitude of slope vector, normalized to [0, 1]
     float slope_strength = atan(length(deriv)) * 2.0 / PI;

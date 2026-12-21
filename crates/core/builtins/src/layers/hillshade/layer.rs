@@ -250,6 +250,29 @@ fn illumination_properties(evaluated: &HillshadePaintProperties<PossiblyEvaluate
     }
 }
 
+/// Pack a light's altitude and azimuth (both in radians) into the shader's
+/// precomputed light direction `[sin(az) * cos(alt), -cos(az) * cos(alt), sin(alt), az]`.
+fn light_dir(altitude: f32, azimuth: f32) -> [f32; 4] {
+    let (sin_alt, cos_alt) = altitude.sin_cos();
+    let (sin_az, cos_az) = azimuth.sin_cos();
+    [sin_az * cos_alt, -cos_az * cos_alt, sin_alt, azimuth]
+}
+
+/// Rotate precomputed light directions by `-bearing` (in radians) for
+/// viewport-anchored illumination.
+fn rotate_light_dirs(dirs: &mut [[f32; 4]], bearing: f32) {
+    if bearing == 0.0 {
+        return;
+    }
+    let (sin_b, cos_b) = bearing.sin_cos();
+    for dir in dirs {
+        let (x, y) = (dir[0], dir[1]);
+        dir[0] = x * cos_b + y * sin_b;
+        dir[1] = y * cos_b - x * sin_b;
+        dir[3] -= bearing;
+    }
+}
+
 /// Pack illumination properties into the UBO format
 fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Color) -> HillshadeEvaluatedPropsUBO {
     let mut ubo = HillshadeEvaluatedPropsUBO {
@@ -258,14 +281,11 @@ fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Co
         ..HillshadeEvaluatedPropsUBO::default()
     };
 
-    // Pack altitudes (up to 4)
-    for (i, &altitude) in illumination.altitude_radians.iter().take(4).enumerate() {
-        ubo.altitudes[i] = altitude;
-    }
-
-    // Pack azimuths (up to 4)
-    for (i, &azimuth) in illumination.direction_radians.iter().take(4).enumerate() {
-        ubo.azimuths[i] = azimuth;
+    // Pack precomputed light directions (up to 4)
+    for (dir, (&altitude, &azimuth)) in
+        ubo.light_dirs.iter_mut().zip(illumination.altitude_radians.iter().zip(&illumination.direction_radians))
+    {
+        *dir = light_dir(altitude, azimuth);
     }
 
     // Pack shadow and highlight colors (up to 4)
@@ -612,10 +632,8 @@ impl RenderHillshadeLayer {
         };
         if *evaluated.hillshade_illumination_anchor.uniform() == HillshadeIlluminationAnchorType::Viewport {
             let bearing = -frame.view.bearing_rad() as f32;
-            let lights = illumination.num_lights.min(illumination.props.azimuths.len());
-            for azimuth in &mut illumination.props.azimuths[..lights] {
-                *azimuth -= bearing;
-            }
+            let lights = illumination.num_lights.min(illumination.props.light_dirs.len());
+            rotate_light_dirs(&mut illumination.props.light_dirs[..lights], bearing);
         }
         illumination
     }
@@ -671,5 +689,18 @@ mod tests {
             assert!(slopes.sync(res, &dem_image, &mut geometry).is_some());
             assert!(slopes.prepare.is_some());
         });
+    }
+
+    #[test]
+    fn rotated_light_dirs_match_direct_trig() {
+        let alt = deg2radf(45.0);
+        let az = deg2radf(335.0);
+        let bearing = deg2radf(37.5);
+        let mut dirs = [light_dir(alt, az)];
+        rotate_light_dirs(&mut dirs, bearing);
+        let expected = light_dir(alt, az - bearing);
+        for (actual, expected) in dirs[0].into_iter().zip(expected) {
+            assert_abs_diff_eq!(actual, expected, epsilon = 1e-6);
+        }
     }
 }

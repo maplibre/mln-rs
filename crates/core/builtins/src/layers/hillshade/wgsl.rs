@@ -17,7 +17,7 @@ fn get_aspect(deriv: vec2<f32>) -> f32 {
 }
 
 fn standard_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f32> {
-    let azimuth = props.azimuths.x + PI;
+    let azimuth = props.light_dirs[0].w + PI;
     let slope = atan(0.625 * length(deriv));
     let aspect = get_aspect(deriv);
 
@@ -38,13 +38,9 @@ fn standard_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec
 
 fn basic_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f32> {
     let scaled_deriv = deriv * tileProps.exaggeration * 2.0;
-    let azimuth = props.azimuths.x + PI;
-    let cos_az = cos(azimuth);
-    let sin_az = sin(azimuth);
-    let cos_alt = cos(props.altitudes.x);
-    let sin_alt = sin(props.altitudes.x);
+    let light = props.light_dirs[0];
 
-    let cang = (sin_alt - (scaled_deriv.y * cos_az * cos_alt - scaled_deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv));
+    let cang = (light.z - dot(scaled_deriv, light.xy)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv));
     let shade = clamp(cang, 0.0, 1.0);
 
     return select(props.shadows[0] * (1.0 - 2.0 * shade),
@@ -54,20 +50,14 @@ fn basic_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f
 
 fn multidirectional_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f32> {
     let scaled_deriv = deriv * tileProps.exaggeration * 2.0;
+    let denom = sqrt(1.0 + dot(scaled_deriv, scaled_deriv));
     var total_color = vec4<f32>(0.0, 0.0, 0.0, 0.0);
 
     let num_lights = min(tileProps.num_lights, 4);
 
     for (var i: i32 = 0; i < num_lights; i = i + 1) {
-        let altitude = select(select(select(props.altitudes.x, props.altitudes.y, i == 1), props.altitudes.z, i == 2), props.altitudes.w, i == 3);
-        let azimuth = select(select(select(props.azimuths.x, props.azimuths.y, i == 1), props.azimuths.z, i == 2), props.azimuths.w, i == 3);
-
-        let cos_alt = cos(altitude);
-        let sin_alt = sin(altitude);
-        let cos_az = -cos(azimuth);
-        let sin_az = -sin(azimuth);
-
-        let cang = (sin_alt - (scaled_deriv.y * cos_az * cos_alt - scaled_deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv));
+        let light = props.light_dirs[i];
+        let cang = (light.z - dot(scaled_deriv, light.xy)) / denom;
         let shade = clamp(cang, 0.0, 1.0);
 
         if (shade > 0.5) {
@@ -82,13 +72,9 @@ fn multidirectional_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO
 
 fn combined_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f32> {
     let scaled_deriv = deriv * tileProps.exaggeration * 2.0;
-    let azimuth = props.azimuths.x + PI;
-    let cos_az = cos(azimuth);
-    let sin_az = sin(azimuth);
-    let cos_alt = cos(props.altitudes.x);
-    let sin_alt = sin(props.altitudes.x);
+    let light = props.light_dirs[0];
 
-    let cang = acos((sin_alt - (scaled_deriv.y * cos_az * cos_alt - scaled_deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv)));
+    let cang = acos((light.z - dot(scaled_deriv, light.xy)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv)));
     let clamped_cang = clamp(cang, 0.0, PI / 2.0);
 
     let shade = clamped_cang * atan(length(scaled_deriv)) * 4.0 / PI / PI;
@@ -100,7 +86,7 @@ fn combined_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec
 fn igor_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec4<f32> {
     let scaled_deriv = deriv * tileProps.exaggeration * 2.0;
     let aspect = get_aspect(scaled_deriv);
-    let azimuth = props.azimuths.x + PI;
+    let azimuth = props.light_dirs[0].w + PI;
 
     let slope_strength = atan(length(scaled_deriv)) * 2.0 / PI;
     let aspect_strength = 1.0 - abs(glMod((aspect + azimuth) / PI + 0.5, 2.0) - 1.0);
