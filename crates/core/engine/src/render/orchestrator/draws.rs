@@ -250,7 +250,10 @@ impl RenderOrchestrator {
                 layer.render_shadows(gpu, parameters);
             }
         }) {
+            self.shadow_pass.invalidate();
             parameters.context.fail(format!("Rendering the shadow map pass failed: {error}"));
+        } else {
+            self.shadow_pass.finish_pass();
         }
     }
 
@@ -545,6 +548,21 @@ impl RenderOrchestrator {
         }
         if routes {
             self.shared.finish_frame();
+        }
+        if paint_parameters.shadow.is_some() {
+            let mut has_shadow_casters = false;
+            for layer in &self.layers {
+                layer.visit_shadow_group(&mut |group| {
+                    has_shadow_casters |= group.draws();
+                });
+                if has_shadow_casters {
+                    break;
+                }
+            }
+            self.shadow_pass.set_has_casters(has_shadow_casters);
+            if !has_shadow_casters {
+                paint_parameters.shadow = None;
+            }
         }
         self.stacks = if frame.terrain {
             let layers = &mut self.layers;

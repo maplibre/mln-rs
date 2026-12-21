@@ -177,6 +177,13 @@ impl RenderOrchestrator {
         self.draw_frame_state = None;
     }
 
+    /// Invalidates cached offscreen passes (empty shadow clear state and static
+    /// ground depth) after a failed render or submission.
+    pub(crate) fn invalidate_cached_passes(&mut self) {
+        self.shadow_pass.invalidate();
+        self.terrain.invalidate_ground_depth();
+    }
+
     /// An orchestrator whose background work runs in a group of its own on
     /// `pool`, which its drop waits for, and whose tiles and glyphs call
     /// `waker` for an update (see `Renderer::with_glyph_cache`).
