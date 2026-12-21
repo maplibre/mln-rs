@@ -32,69 +32,97 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
+float getUboElevation(int stop, device const ColorReliefEvaluatedPropsUBO& props) {
+    return props.elevations[stop >> 2][stop & 3];
+}
+
 // Function to get the elevation value at a specific color ramp stop
 float getElevationStop(int stop, int color_ramp_size, texture2d<float, access::sample> elevationStops, sampler elevation_sampler) {
     // Elevation stops are plain float values, stored in the R channel
     float x = (float(stop) + 0.5) / float(color_ramp_size);
-    return elevationStops.sample(elevation_sampler, float2(x, 0.5)).r;
+    return elevationStops.sample(elevation_sampler, float2(x, 0.5), level(0.0)).r;
 }
 
 // Function to get the color value at a specific color ramp stop
 float4 getColorStop(int stop, int color_ramp_size, texture2d<float, access::sample> colorStops, sampler color_sampler) {
     float x = (float(stop) + 0.5) / float(color_ramp_size);
-    return colorStops.sample(color_sampler, float2(x, 0.5));
+    return colorStops.sample(color_sampler, float2(x, 0.5), level(0.0));
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    device const ColorReliefTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-
-    // 1. The height in meters of the DEM at this pixel, which the DEM's
-    // texture holds decoded.
+    // The height in meters of the DEM at this pixel, which the DEM's texture
+    // holds decoded.
     float el = image.sample(image_sampler, in.pos).r;
+    int ramp_size = int(props.stop_count);
+    float4 color;
 
-    // 2. Binary search to find surrounding elevation stops (l and r indices)
-    int r = tileProps.color_ramp_size - 1;
-    int l = 0;
-    // The elevations at l and r, as the search reads them.
-    float el_l = 0.0;
-    float el_r = 0.0;
-
-    // Perform binary search
-    while (r - l > 1) {
-        int m = (r + l) / 2;
-        float el_m = getElevationStop(m, tileProps.color_ramp_size, elevation_stops, elevation_stops_sampler);
-
-        if (el < el_m) {
-            r = m;
-            el_r = el_m;
-        } else {
-            l = m;
-            el_l = el_m;
+    if (props.ramp_mode == 0u) {
+        int l = 0;
+        int r = max(ramp_size - 1, 0);
+        float el_l = getUboElevation(0, props);
+        float el_r = getUboElevation(r, props);
+        while (r - l > 1) {
+            int m = (r + l) / 2;
+            float el_m = getUboElevation(m, props);
+            if (el < el_m) {
+                r = m;
+                el_r = el_m;
+            } else {
+                l = m;
+                el_l = el_m;
+            }
         }
+        float denom = el_r - el_l;
+        float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
+        color = mix(props.colors[l], props.colors[r], t);
+    } else if (props.ramp_mode == 1u) {
+        float max_idx = float(max(ramp_size - 1, 0));
+        float f = clamp((el - props.min_elevation) * props.inv_step, 0.0, max_idx);
+        float x = (f + 0.5) / float(max(ramp_size, 1));
+        color = color_stops.sample(color_stops_sampler, float2(x, 0.5), level(0.0));
+    } else {
+        // Binary search to find surrounding elevation stops (l and r indices)
+        int r = max(ramp_size - 1, 0);
+        int l = 0;
+        // The elevations at l and r, as the search reads them.
+        float el_l = 0.0;
+        float el_r = 0.0;
+
+        // Perform binary search
+        while (r - l > 1) {
+            int m = (r + l) / 2;
+            float el_m = getElevationStop(m, ramp_size, elevation_stops, elevation_stops_sampler);
+
+            if (el < el_m) {
+                r = m;
+                el_r = el_m;
+            } else {
+                l = m;
+                el_l = el_m;
+            }
+        }
+
+        // The search never reads the ramp's ends, so read an end that l or r
+        // still is.
+        if (l == 0) {
+            el_l = getElevationStop(0, ramp_size, elevation_stops, elevation_stops_sampler);
+        }
+        if (r == ramp_size - 1) {
+            el_r = getElevationStop(r, ramp_size, elevation_stops, elevation_stops_sampler);
+        }
+
+        float4 color_l = getColorStop(l, ramp_size, color_stops, color_stops_sampler);
+        float4 color_r = getColorStop(r, ramp_size, color_stops, color_stops_sampler);
+
+        // Interpolate color based on elevation
+        // Guard against division by zero when el_r == el_l
+        float denom = el_r - el_l;
+        float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
+        color = mix(color_l, color_r, t);
     }
 
-    // The search never reads the ramp's ends, so read an end that l or r
-    // still is.
-    if (l == 0) {
-        el_l = getElevationStop(0, tileProps.color_ramp_size, elevation_stops, elevation_stops_sampler);
-    }
-    if (r == tileProps.color_ramp_size - 1) {
-        el_r = getElevationStop(r, tileProps.color_ramp_size, elevation_stops, elevation_stops_sampler);
-    }
-
-    float4 color_l = getColorStop(l, tileProps.color_ramp_size, color_stops, color_stops_sampler);
-    float4 color_r = getColorStop(r, tileProps.color_ramp_size, color_stops, color_stops_sampler);
-
-    // 4. Interpolate color based on elevation
-    // Guard against division by zero when el_r == el_l
-    float denom = el_r - el_l;
-    float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
-
-    thread half4 fragColor;
-    float4 color = mix(color_l, color_r, t);
     color *= props.opacity;
-    fragColor = half4(color);
-    return half4(mln_fog(float4(fragColor), in.position.w, paintParams));
+    return half4(mln_fog(color, in.position.w, paintParams));
 }
 ",
     fast_math: true,

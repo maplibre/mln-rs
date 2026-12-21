@@ -38,9 +38,12 @@ use mln_style::types::ResamplingType;
 
 use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
-use crate::layers::color_relief::ubo::{ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
+use crate::layers::color_relief::ubo::{
+    ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO, RAMP_MODE_TEXTURE_SEARCH, RAMP_MODE_UBO,
+    RAMP_MODE_UNIFORM_TEXTURE, UBO_MAX_STOPS,
+};
+use crate::layers::opaque_2d;
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
-use crate::layers::{opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -66,13 +69,21 @@ struct DemTexture {
 
 pub(crate) struct RenderColorReliefLayer {
     // Color ramp data
+    ramp_mode: u32,
     color_ramp_size: u32,
+    ramp_min_elevation: f32,
+    ramp_inv_step: f32,
+    ramp_opaque: bool,
     color_ramp_changed: bool,
     color_ramp_state: ColorRampState,
 
-    /// Elevation values for each stop (RGBA floats, elevation in R).
+    /// Inline stop elevations and premultiplied RGBA colors for mode 0.
+    ubo_elevations: [[f32; 4]; 16],
+    ubo_colors: [[f32; 4]; UBO_MAX_STOPS],
+
+    /// Elevation values for each stop (RGBA floats, elevation in R), mode 2.
     elevation_stops_data: Vec<f32>,
-    /// RGB colors for each stop
+    /// Premultiplied RGBA colors for each stop, modes 1 and 2.
     color_stops: PremultipliedImage,
 
     // GPU textures
@@ -80,6 +91,22 @@ pub(crate) struct RenderColorReliefLayer {
     color_stops_texture: Option<Texture>,
 
     geometry: MaskedTileGeometry,
+}
+
+/// If `elevations` form a strictly ascending uniform grid of at least 2 stops,
+/// returns `(min_elevation, inv_step)`.
+fn uniform_grid(elevations: &[f32]) -> Option<(f32, f32)> {
+    let (&first, &last) = (elevations.first()?, elevations.last()?);
+    if elevations.len() < 2 || last <= first {
+        return None;
+    }
+    let step = (last - first) / (elevations.len() - 1) as f32;
+    if step <= 0.0 || !step.is_finite() {
+        return None;
+    }
+    let tol = step * 1e-4;
+    let uniform = elevations.iter().enumerate().all(|(i, &el)| (el - (first + i as f32 * step)).abs() <= tol);
+    uniform.then_some((first, 1.0 / step))
 }
 
 impl RenderColorReliefLayer {
@@ -157,28 +184,47 @@ impl RenderColorReliefLayer {
             return;
         }
 
-        // The ramps at their new size, as RGBA floats and colors, keeping
-        // what fits of the last.
-        self.elevation_stops_data.resize(ramp_size as usize * 4, 0.0);
-        let mut color_stops = PremultipliedImage::new(Size::new(ramp_size, 1));
-        let keep = color_stops.data.len().min(self.color_stops.data.len());
-        color_stops.data[..keep].copy_from_slice(&self.color_stops.data[..keep]);
         self.color_ramp_size = ramp_size;
+        self.ramp_opaque = color_stops_vector.iter().all(|c| c.to_premultiplied()[3] >= 1.0);
 
-        for i in 0..ramp_size as usize {
-            // Store elevation in the R channel of an RGBA float vector
-            self.elevation_stops_data[i * 4] = elevation_stops_vector[i]; // R = elevation
-            self.elevation_stops_data[i * 4 + 1] = 0.0; // G = unused
-            self.elevation_stops_data[i * 4 + 2] = 0.0; // B = unused
-            self.elevation_stops_data[i * 4 + 3] = 1.0; // A = unused
+        if elevation_stops_vector.len() <= UBO_MAX_STOPS {
+            self.ramp_mode = RAMP_MODE_UBO;
+            self.ramp_min_elevation = 0.0;
+            self.ramp_inv_step = 0.0;
+            self.ubo_elevations = [[0.0; 4]; 16];
+            self.ubo_colors = [[0.0; 4]; UBO_MAX_STOPS];
+            for (i, (&el, color)) in elevation_stops_vector.iter().zip(&color_stops_vector).enumerate() {
+                self.ubo_elevations[i / 4][i % 4] = el;
+                self.ubo_colors[i] = color.to_premultiplied();
+            }
+        } else {
+            if let Some((min_el, inv_step)) = uniform_grid(&elevation_stops_vector) {
+                self.ramp_mode = RAMP_MODE_UNIFORM_TEXTURE;
+                self.ramp_min_elevation = min_el;
+                self.ramp_inv_step = inv_step;
+            } else {
+                self.ramp_mode = RAMP_MODE_TEXTURE_SEARCH;
+                self.ramp_min_elevation = 0.0;
+                self.ramp_inv_step = 0.0;
+                self.elevation_stops_data.resize(ramp_size as usize * 4, 0.0);
+                for (i, &el) in elevation_stops_vector.iter().enumerate() {
+                    self.elevation_stops_data[i * 4] = el;
+                    self.elevation_stops_data[i * 4 + 1] = 0.0;
+                    self.elevation_stops_data[i * 4 + 2] = 0.0;
+                    self.elevation_stops_data[i * 4 + 3] = 1.0;
+                }
+            }
 
-            let [r, g, b, a] = color_stops_vector[i].to_premultiplied();
-            color_stops.data[i * 4] = (r * 255.0) as u8;
-            color_stops.data[i * 4 + 1] = (g * 255.0) as u8;
-            color_stops.data[i * 4 + 2] = (b * 255.0) as u8;
-            color_stops.data[i * 4 + 3] = (a * 255.0) as u8;
+            let mut color_stops = PremultipliedImage::new(Size::new(ramp_size, 1));
+            for (i, color) in color_stops_vector.iter().enumerate() {
+                let [r, g, b, a] = color.to_premultiplied();
+                color_stops.data[i * 4] = (r * 255.0) as u8;
+                color_stops.data[i * 4 + 1] = (g * 255.0) as u8;
+                color_stops.data[i * 4 + 2] = (b * 255.0) as u8;
+                color_stops.data[i * 4 + 3] = (a * 255.0) as u8;
+            }
+            self.color_stops = color_stops;
         }
-        self.color_stops = color_stops;
 
         self.color_ramp_changed = true;
     }
@@ -187,7 +233,7 @@ impl RenderColorReliefLayer {
     /// color of its ramp, which its draws mix between and clamp to, is
     /// opaque.
     fn draws_opaque(&self, opacity: f32) -> bool {
-        opacity >= 1.0 && opaque_image(&self.color_stops)
+        opacity >= 1.0 && self.ramp_opaque
     }
 
     /// Makes the ramps' textures again if the ramps changed since.
@@ -202,12 +248,23 @@ impl RenderColorReliefLayer {
             wrap_v: TextureWrapType::Clamp,
             ..Default::default()
         };
-        let elevation_stops = res.texture(TextureFormat::Rgba32Float, nearest);
-        let data = bytemuck::cast_slice(self.elevation_stops_data.as_slice());
-        if let Err(error) = res.write_texture(&elevation_stops, data, mln_gfx::Size::new(self.color_ramp_size, 1)) {
-            res.fail(format!("Uploading the elevation stops failed: {error}"));
+        if self.ramp_mode == RAMP_MODE_TEXTURE_SEARCH {
+            let elevation_stops = res.texture(TextureFormat::Rgba32Float, nearest);
+            let data = bytemuck::cast_slice(self.elevation_stops_data.as_slice());
+            if let Err(error) = res.write_texture(&elevation_stops, data, mln_gfx::Size::new(self.color_ramp_size, 1)) {
+                res.fail(format!("Uploading the elevation stops failed: {error}"));
+            }
+            self.elevation_stops_texture = Some(elevation_stops);
+        } else if self.elevation_stops_texture.is_none() {
+            // Modes 0 and 1 don't sample elevation_stops, but the shared shader
+            // layout still binds a texture at its slot.
+            let placeholder = res.texture(TextureFormat::Rgba32Float, nearest);
+            let zero = [0.0f32; 4];
+            if let Err(error) = res.write_texture(&placeholder, bytemuck::cast_slice(&zero), mln_gfx::Size::new(1, 1)) {
+                res.fail(format!("Uploading the elevation stops placeholder failed: {error}"));
+            }
+            self.elevation_stops_texture = Some(placeholder);
         }
-        self.elevation_stops_texture = Some(elevation_stops);
 
         let linear = SamplerState {
             filter: TextureFilterType::Linear,
@@ -215,13 +272,18 @@ impl RenderColorReliefLayer {
             wrap_v: TextureWrapType::Clamp,
             ..Default::default()
         };
-        let color_stops = Rc::new(self.color_stops.clone());
-        match &self.color_stops_texture {
-            Some(texture) => {
-                res.set_image(texture, color_stops);
-                res.set_sampler(texture, linear);
+        if self.ramp_mode != RAMP_MODE_UBO {
+            let color_stops = Rc::new(self.color_stops.clone());
+            match &self.color_stops_texture {
+                Some(texture) => {
+                    res.set_image(texture, color_stops);
+                    res.set_sampler(texture, linear);
+                }
+                None => self.color_stops_texture = Some(res.image_texture(color_stops, linear)),
             }
-            None => self.color_stops_texture = Some(res.image_texture(color_stops, linear)),
+        } else if self.color_stops_texture.is_none() {
+            let placeholder = Rc::new(PremultipliedImage::new(Size::new(1, 1)));
+            self.color_stops_texture = Some(res.image_texture(placeholder, linear));
         }
 
         self.color_ramp_changed = false;
@@ -339,14 +401,18 @@ impl Layer for RenderColorReliefLayer {
     const RETAIN_DRAWS: bool = true;
 
     fn new(values: &LayerValues<ColorRelief>) -> Self {
-        // Initialize color ramp data with RGBA format (4 floats per stop)
-        let color_ramp_size = 256;
         let mut layer = RenderColorReliefLayer {
-            color_ramp_size,
+            ramp_mode: RAMP_MODE_UBO,
+            color_ramp_size: 0,
+            ramp_min_elevation: 0.0,
+            ramp_inv_step: 0.0,
+            ramp_opaque: false,
             color_ramp_changed: true,
             color_ramp_state: ColorRampState::default(),
-            elevation_stops_data: vec![0.0; color_ramp_size as usize * 4],
-            color_stops: PremultipliedImage::new(Size::new(color_ramp_size, 1)),
+            ubo_elevations: [[0.0; 4]; 16],
+            ubo_colors: [[0.0; 4]; UBO_MAX_STOPS],
+            elevation_stops_data: Vec::new(),
+            color_stops: PremultipliedImage::new(Size::new(1, 1)),
             elevation_stops_texture: None,
             color_stops_texture: None,
             geometry: MaskedTileGeometry::new(),
@@ -393,8 +459,7 @@ impl Layer for RenderColorReliefLayer {
         }
         let res = &mut cx.res;
         self.update_ramp_textures(res);
-        let RenderColorReliefLayer { color_ramp_size, elevation_stops_texture, color_stops_texture, geometry, .. } =
-            self;
+        let RenderColorReliefLayer { elevation_stops_texture, color_stops_texture, geometry, .. } = self;
 
         let color_relief_shader =
             res.shader_key(&programs::COLOR_RELIEF, Uniforms::default(), cx.base.projection_variant);
@@ -410,8 +475,8 @@ impl Layer for RenderColorReliefLayer {
             // Use stride (dim + 4) for dimension, as the texture includes a
             // 2-pixel border
             dimension: [dem_data.stride as f32, dem_data.stride as f32],
-            color_ramp_size: *color_ramp_size as i32,
             pad_tile0: 0.0,
+            pad_tile1: 0.0,
         };
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
@@ -493,7 +558,18 @@ impl Layer for RenderColorReliefLayer {
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, cached.tile_props);
         }
 
-        let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
+        let props = ColorReliefEvaluatedPropsUBO {
+            opacity,
+            ramp_mode: self.ramp_mode,
+            stop_count: self.color_ramp_size,
+            min_elevation: self.ramp_min_elevation,
+            inv_step: self.ramp_inv_step,
+            pad_eval0: 0.0,
+            pad_eval1: 0.0,
+            pad_eval2: 0.0,
+            elevations: self.ubo_elevations,
+            colors: self.ubo_colors,
+        };
         out.main().block(&props);
     }
 }
@@ -530,5 +606,17 @@ mod tests {
             }
         }
         assert_eq!(heights, half_heights(unpack, backfilled.data.as_chunks().0));
+    }
+
+    #[test]
+    fn uniform_grid_detects_evenly_spaced_elevations() {
+        let fallback: Vec<f32> = (0..256).map(|i| -500.0 + (i as f32 / 255.0) * 9500.0).collect();
+        let (min_el, inv_step) = uniform_grid(&fallback).expect("fallback ramp is uniform");
+        assert_eq!(min_el, -500.0);
+        assert!((inv_step - 255.0 / 9500.0).abs() < 1e-6);
+
+        assert_eq!(uniform_grid(&[0.0, 100.0, 500.0]), None);
+        assert_eq!(uniform_grid(&[100.0]), None);
+        assert_eq!(uniform_grid(&[100.0, 100.0]), None);
     }
 }

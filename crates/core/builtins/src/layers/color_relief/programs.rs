@@ -11,7 +11,7 @@ use crate::shaders::{IMAGE, TEXTURE_POS};
 pub static COLOR_RELIEF: Program = Program {
     name: "ColorReliefShader",
     buffers: &[
-        ProgramBuffer::storage::<ColorReliefTilePropsUBO>("tilePropsVector", Stages::Both),
+        ProgramBuffer::storage::<ColorReliefTilePropsUBO>("tilePropsVector", Stages::Vertex),
         ProgramBuffer::uniform::<ColorReliefEvaluatedPropsUBO>("props", 1, Stages::Fragment),
     ],
     paint_params: Some(Stages::Fragment),
