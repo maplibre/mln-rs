@@ -45,13 +45,10 @@ impl VulkanGpu {
                 .ok_or_else(|| GpuError::Invalid(format!("{name}: no binding for {}", buffer.name)))?;
             bind(kind, binding, layout::Resource::Buffer(buffer.id), buffer.min_size() as u64);
         }
-        let mut texture_slots = 0u8;
         let mut vertex_texture_slots = 0u8;
         for (slot, texture) in key.textures() {
-            let bit = 1u8 << slot.index();
-            texture_slots |= bit;
             if texture.stages.vertex() {
-                vertex_texture_slots |= bit;
+                vertex_texture_slots |= 1u8 << slot.index();
             }
             bind(
                 DescriptorSetType::DrawableImage,
@@ -91,7 +88,7 @@ impl VulkanGpu {
         }
         self.device.set_debug_name(vertex, &format!("{name}.vert"));
         self.device.set_debug_name(fragment, &format!("{name}.frag"));
-        Ok(Shader { program, vertex, fragment, bindings, reads, texture_slots, vertex_texture_slots, uniforms, unused })
+        Ok(Shader { program, vertex, fragment, bindings, reads, vertex_texture_slots, uniforms, unused })
     }
 
     /// The render pass of `key`, made on first use.

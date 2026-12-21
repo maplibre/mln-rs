@@ -125,17 +125,6 @@ impl Image {
     }
 }
 
-/// Which shader stages have bound a sampled render-target texture.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SampledStage {
-    /// Not yet bound in any descriptor set.
-    Unknown,
-    /// Only bound to fragment-only shader texture slots so far.
-    FragmentOnly,
-    /// Bound to at least one vertex-stage shader texture slot.
-    Vertex,
-}
-
 struct Texture {
     image: Image,
     format: TextureFormat,
@@ -147,8 +136,6 @@ struct Texture {
     mip_levels: u32,
     /// The layout the image is in between commands, at every level.
     layout: vk::ImageLayout,
-    /// Shader stages that sample this texture when it is also a render target.
-    sampled_stage: SampledStage,
     /// The queue family that each flush whose passes draw into the image
     /// releases it to.
     release_to: Option<u32>,
@@ -194,8 +181,6 @@ pub(crate) struct Shader {
     bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT],
     /// What its stages read from its bindings.
     reads: Vec<ShaderBinding>,
-    /// Bitmask of texture slots read by this shader.
-    texture_slots: u8,
     /// Bitmask of texture slots read in the vertex stage.
     vertex_texture_slots: u8,
     /// Bit i selects the uniform for property i in the offline stages.
@@ -703,7 +688,6 @@ impl VulkanGpu {
             mipmapped: false,
             mip_levels: 1,
             layout: imported.layout,
-            sampled_stage: SampledStage::Unknown,
             release_to: imported.release_to,
             released: imported.release_to.is_some(),
             waits: Vec::new(),
@@ -738,7 +722,6 @@ impl VulkanGpu {
                     mipmapped: false,
                     mip_levels: 1,
                     layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    sampled_stage: SampledStage::FragmentOnly,
                     release_to: None,
                     released: false,
                     waits: Vec::new(),
@@ -1616,19 +1599,15 @@ impl VulkanGpu {
     }
 
     /// Synchronizes vertex-stage reads of render-target textures before `pass`:
-    /// - RAW: if a previously written sampled render target may be read in
-    ///   `VERTEX_SHADER` (`Unknown` or `Vertex`), make attachment writes
-    ///   visible to `VERTEX_SHADER`.
+    /// - RAW: if a previously written sampled render target is not targeted by
+    ///   `pass`, make attachment writes visible to `VERTEX_SHADER` (since
+    ///   vertex-stage bindings may be created lazily after `begin_pass`).
     /// - WAR: if an attachment of `pass` was read in `VERTEX_SHADER` since the
     ///   last barrier, wait for `VERTEX_SHADER` before overwriting it.
     fn sync_vertex_render_targets(&mut self, command_buffer: vk::CommandBuffer, pass: &PassDesc<'_>) {
         let color = pass.color.map(|attachment| attachment.texture);
         let depth = pass.depth_stencil.map(|attachment| attachment.texture);
-        let needs_raw = self.pending_vertex_sync.iter().any(|&id| {
-            Some(id) != color
-                && Some(id) != depth
-                && self.textures.get(id).is_some_and(|texture| texture.sampled_stage != SampledStage::FragmentOnly)
-        });
+        let needs_raw = self.pending_vertex_sync.iter().any(|&id| Some(id) != color && Some(id) != depth);
         let attachment_stages = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
             | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
             | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
@@ -1963,7 +1942,6 @@ impl Gpu for VulkanGpu {
             mipmapped: desc.mipmapped,
             mip_levels,
             layout,
-            sampled_stage: SampledStage::Unknown,
             release_to: None,
             released: false,
             waits: Vec::new(),
@@ -2346,8 +2324,7 @@ impl Gpu for VulkanGpu {
         if !entry.mipmapped {
             return Err(GpuError::Invalid("generating the mips of a texture without them".to_owned()));
         }
-        let (image, layout, size, count, sampled_stage) =
-            (entry.image.image(), entry.layout, entry.size, entry.mip_levels, entry.sampled_stage);
+        let (image, layout, size, count) = (entry.image.image(), entry.layout, entry.size, entry.mip_levels);
         if count == 1 {
             return Ok(());
         }
@@ -2365,11 +2342,7 @@ impl Gpu for VulkanGpu {
                 .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                 .subresource_range(range)
         };
-        let shader_stages = if sampled_stage == SampledStage::FragmentOnly {
-            vk::PipelineStageFlags::FRAGMENT_SHADER
-        } else {
-            vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER
-        };
+        let shader_stages = vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
         let transfer = vk::PipelineStageFlags::TRANSFER;
         let extent = |level: u32| {
             let offset = |length: u32| (length >> level).max(1) as i32;
@@ -2455,9 +2428,7 @@ impl Gpu for VulkanGpu {
                 )],
             );
         }
-        if shader_stages.contains(vk::PipelineStageFlags::VERTEX_SHADER) {
-            self.pending_vertex_sync.retain(|&pending| pending != texture);
-        }
+        self.pending_vertex_sync.retain(|&pending| pending != texture);
         Ok(())
     }
 
@@ -2552,28 +2523,17 @@ impl Gpu for VulkanGpu {
         };
         let sets = self.descriptor_sets(desc)?;
         let mut vertex_render_targets = Vec::new();
-        let (texture_slots, vertex_texture_slots) = {
-            let shader = self.shaders.require(desc.shader)?;
-            (shader.texture_slots, shader.vertex_texture_slots)
-        };
-        if texture_slots != 0 {
+        let vertex_texture_slots = self.shaders.require(desc.shader)?.vertex_texture_slots;
+        if vertex_texture_slots != 0 {
             for slot in TextureSlot::all() {
-                let bit = 1u8 << slot.index();
-                if texture_slots & bit == 0 {
+                if vertex_texture_slots & (1u8 << slot.index()) == 0 {
                     continue;
                 }
                 if let Some((id, _)) = desc.texture(slot)
-                    && let Some(texture) = self.textures.get_mut(id)
-                    && texture.usage.render_target
+                    && self.textures.get(id).is_some_and(|texture| texture.usage.render_target)
+                    && !vertex_render_targets.contains(&id)
                 {
-                    if vertex_texture_slots & bit != 0 {
-                        texture.sampled_stage = SampledStage::Vertex;
-                        if !vertex_render_targets.contains(&id) {
-                            vertex_render_targets.push(id);
-                        }
-                    } else if texture.sampled_stage == SampledStage::Unknown {
-                        texture.sampled_stage = SampledStage::FragmentOnly;
-                    }
+                    vertex_render_targets.push(id);
                 }
             }
         }
