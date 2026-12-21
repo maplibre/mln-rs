@@ -25,26 +25,19 @@ use crate::render::static_data::RenderStaticData;
 use crate::shaders::programs;
 use crate::shaders::ubo::{AtmospherePropsUBO, SkyPropsUBO};
 
-/// A draw of `shader`, which reads the view's corners as the vertex attribute
-/// `vertex_attribute`, in the translucent pass at `depth`.
-fn fullscreen_draw(
-    context: &mut Context,
-    shader: ShaderKey,
-    vertex_attribute: &'static str,
-    depth: Depth,
-) -> SingleDraw {
+/// A fullscreen quad in the translucent pass at `depth`.
+fn fullscreen_draw(context: &mut Context, shader: ShaderKey, color_mode: ColorMode, depth: Depth) -> SingleDraw {
     let corners: [[i16; 2]; 4] = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
     let vertices = bytemuck::cast_slice(&corners).to_vec();
     let geometry = DrawGeometry {
-        vertices: raw_vertices(vertex_attribute, vertices, corners.len(), AttributeDataType::Short2),
+        vertices: raw_vertices("pos", vertices, corners.len(), AttributeDataType::Short2),
         vertex_count: corners.len(),
         mode: DrawMode::Triangles(),
         indexes: DrawIndexes::new(RenderStaticData::quad_triangle_indices()),
         ranges: vec![DrawRange::indexes(6)],
         instances: None,
     };
-    let mesh =
-        Mesh::new(context, shader, ColorMode::alpha_blended(), CullFaceMode::disabled(), geometry, Textures::default());
+    let mesh = Mesh::new(context, shader, color_mode, CullFaceMode::disabled(), geometry, Textures::default());
     SingleDraw::new(mesh, Draw { depth, ..Draw::DEFAULT })
 }
 
@@ -126,7 +119,7 @@ impl SkyPass {
         let sky = self.sky.get_or_insert_with(|| {
             let shader = context.shader_key(&programs::SKY, Uniforms::default(), ProjectionVariant::Mercator);
             let depth = Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadWrite };
-            fullscreen_draw(context, shader, "pos", depth)
+            fullscreen_draw(context, shader, ColorMode::alpha_blended(), depth)
         });
         let horizon_distance = state.sky_horizon() * f64::from(pixel_ratio);
         let normal = state.up_the_map().as_vec2().to_array();
@@ -163,7 +156,9 @@ impl SkyPass {
 
         let atmosphere = self.atmosphere.get_or_insert_with(|| {
             let shader = context.shader_key(&programs::ATMOSPHERE, Uniforms::default(), ProjectionVariant::Globe);
-            fullscreen_draw(context, shader, "pos", Depth::Volume { mask: DepthMaskType::ReadOnly })
+            // Scattered light can be brighter than the fraction of light absorbed.
+            // Screen preserves highlights instead of clipping them to white.
+            fullscreen_draw(context, shader, ColorMode::screen(), Depth::Volume { mask: DepthMaskType::ReadOnly })
         });
 
         let props = AtmospherePropsUBO {

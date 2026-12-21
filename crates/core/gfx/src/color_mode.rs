@@ -128,6 +128,19 @@ impl ColorMode {
         }
     }
 
+    /// Screen adds each source channel in proportion to how far the
+    /// destination channel is from white. Alpha combines as source over.
+    #[must_use]
+    pub fn screen() -> ColorMode {
+        ColorMode {
+            blend_function: BlendFunction::Add(LinearBlend {
+                src_factor: ColorBlendFactorType::One,
+                dst_factor: ColorBlendFactorType::OneMinusSrcColor,
+            }),
+            ..Self::unblended()
+        }
+    }
+
     /// Premultiplied destination over source, including the alpha channel.
     #[must_use]
     pub fn destination_over() -> ColorMode {

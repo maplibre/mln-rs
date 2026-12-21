@@ -118,7 +118,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     var color = scatter(in.view_direction, camera, atmosphere.sun_position.xyz);
     color = vec4<f32>(1.0 - exp(-color.rgb), color.a);
     color = pow(color, vec4<f32>(1.0 / 2.2));
-    return vec4<f32>(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
+    // Keep the halo premultiplied over transparent pixels outside the globe.
+    let alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+    return vec4<f32>(color.rgb, alpha) * atmosphere.sun_position.w;
 }
 ",
     ),
