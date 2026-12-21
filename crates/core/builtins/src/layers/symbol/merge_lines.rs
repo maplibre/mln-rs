@@ -137,10 +137,10 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::layers::test_support::{TestFeature, collection};
+    use crate::layers::test_support::collection;
 
     fn labeled(geometry: GeometryCollection, text: &str) -> SymbolFeature {
-        let mut feature = SymbolFeature::new(&TestFeature::new(FeatureType::LineString, &geometry), geometry);
+        let mut feature = SymbolFeature::new(FeatureType::LineString, geometry);
         let options = SectionOptions::new(1.0, Vec::new(), GlyphFont::FontPBF, None);
         feature.formatted_text = Some(TaggedString::new(text.chars().collect(), options));
         feature
