@@ -11,8 +11,7 @@ use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
 use mln_style::layers::Circle;
 
-use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex};
-use crate::layers::segments::add_point_quads;
+use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex, CircleSegment};
 use crate::layers::sort_by_sort_key;
 
 /// A feature the filter accepted, by index (see the file comment).
@@ -82,11 +81,27 @@ impl Layout<Circle> for CircleLayout {
             // circles from a neighbouring tile aren't cut off at its edge.
             let in_tile =
                 |p: &&Point<i16>| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
-            let points = geometry.iter().flatten().filter(|p| mode == MapMode::Tile || in_tile(p)).copied();
-            let sort_key = circle_feature.sort_key;
-            add_point_quads(bucket.vertices.get_mut(), &mut bucket.segments, sort_key, points, |a1| {
-                CircleLayoutVertex { a1 }
-            });
+            let points = geometry.iter().flatten().filter(|p| mode == MapMode::Tile || in_tile(p));
+            let vertices = bucket.vertices.get_mut();
+            let first = vertices.len();
+            vertices.extend(points.map(|p| CircleLayoutVertex { pos: [p.x, p.y] }));
+            let added = vertices.len() - first;
+            if added > 0 {
+                let sort_key = circle_feature.sort_key;
+                match bucket.segments.last_mut() {
+                    Some(last)
+                        if last.first_instance as usize + last.instance_count as usize == first
+                            && last.sort_key.total_cmp(&sort_key).is_eq() =>
+                    {
+                        last.instance_count += added as u32;
+                    }
+                    _ => bucket.segments.push(CircleSegment {
+                        first_instance: first as u32,
+                        instance_count: added as u32,
+                        sort_key,
+                    }),
+                }
+            }
             cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
 
             cx.index(i, &geometry);
@@ -137,10 +152,7 @@ mod tests {
             TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
         let laid_out = layout.run(data).expect("the layout's buckets");
         let bucket = laid_out.bucket::<CircleBucket>("circle").expect("a circle bucket");
-        // Each point's quad stores its x twice over, four vertices in a row.
-        let mut order: Vec<usize> = bucket.vertices.data().iter().map(|v| (v.a1[0] / 2 / 100 - 1) as usize).collect();
-        order.dedup();
-        order
+        bucket.vertices.data().iter().map(|v| (v.pos[0] / 100 - 1) as usize).collect()
     }
 
     #[test]
@@ -212,10 +224,7 @@ mod tests {
                 TileLayout::new(&registry, &style, "source", |_| true, tile, &data, |_| None).expect("a layout");
             let laid_out = layout.run(data).expect("the layout's buckets");
             let bucket = laid_out.bucket::<CircleBucket>("circle").expect("a circle bucket");
-            let mut order: Vec<usize> =
-                bucket.vertices.data().iter().map(|v| (v.a1[0] / 2 / 100 - 1) as usize).collect();
-            order.dedup();
-            order
+            bucket.vertices.data().iter().map(|v| (v.pos[0] / 100 - 1) as usize).collect::<Vec<_>>()
         };
         assert_eq!(order_for_tile((2, 0, 0)), [1, 2, 0]);
         assert_eq!(order_for_tile((2, 1, 0)), [0, 2, 1]);

@@ -1,17 +1,12 @@
-// The vertices and indices are `GeometryVec`s, which a worker fills and the
-// bucket's upload moves into the context's stores, which its draws read.
+// The per-point instances are stored in a `GeometryVec`, which a worker fills
+// and the bucket's upload moves into the context's stores, which its draws read.
 
-use mln_engine::draw::ground::point_center;
-use mln_engine::layer::binders::{LayerBinders, PaintBinders as _, PaintPropertyBinder};
+use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
-use mln_style::hash::HashMap;
 use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
-
-use crate::layers::point_grid::{compact_quad_bytes, needs_compact_quad_paint};
-use crate::layers::segments::SegmentBase;
 
 mln_engine::paint_property_binders!(
     pub struct CircleBinders for CirclePaintProperties<PossiblyEvaluated> {
@@ -25,31 +20,34 @@ mln_engine::paint_property_binders!(
     }
 );
 
+/// Per-point instance data: the circle's center in tile coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct CircleLayoutVertex {
-    pub(crate) a1: [i16; 2],
+    pub(crate) pos: [i16; 2],
 }
 
-mln_engine::vertex_attributes!(CircleLayoutVertex { a1 => "pos": Short2 });
+mln_engine::vertex_attributes!(CircleLayoutVertex { pos => "pos": Short2 });
+
+/// A contiguous run of circle instances sharing one `circle-sort-key`.
+#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
+pub(crate) struct CircleSegment {
+    pub(crate) first_instance: u32,
+    pub(crate) instance_count: u32,
+    pub(crate) sort_key: f32,
+}
 
 #[derive(Clone, Default, mln_wire::Wire)]
 pub(crate) struct CircleBucket {
     pub(crate) vertices: GeometryVec<CircleLayoutVertex>,
-    /// The center of each point (one per 4-vertex quad), which the upload keeps
-    /// before the vertices move: where the heights of the ground under them are.
+    /// The center of each point, which the upload keeps before `vertices`
+    /// moves: where the heights of the ground under them are sampled.
     #[wire(skip)]
     pub(crate) centers: Vec<[i16; 2]>,
-    /// In `circle-sort-key` order, each of the circles of one key, which a
+    /// In `circle-sort-key` order, each run of circles of one key, which a
     /// frame orders across its tiles.
-    pub(crate) segments: Vec<SegmentBase>,
+    pub(crate) segments: Vec<CircleSegment>,
     pub(crate) paint_property_binders: LayerBinders<CircleBinders>,
-    /// Compact per-point paint bytes (vertex 0 of each quad) for layers whose
-    /// `4 * stride` exceeds WebGL's 255-byte vertex-attribute stride limit,
-    /// kept for the instanced globe grid after `paint_property_binders` moves
-    /// to GPU storage.
-    #[wire(skip)]
-    pub(crate) compact_paint: HashMap<String, Vec<u8>>,
 }
 
 impl CircleBucket {
@@ -85,22 +83,8 @@ fn radius_or_width(evaluated_constant: Option<f32>, default_value: f32, statisti
 
 impl Bucket for CircleBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
-        if up.caps().is_some() {
-            if !self.vertices.is_moved() {
-                self.centers = self.vertices.data().iter().step_by(4).map(|vertex| point_center(vertex.a1)).collect();
-            }
-            for (layer_id, binders) in self.paint_property_binders.iter_mut() {
-                let buffer = &binders.interleaved_vertex_buffer;
-                if !binders.depends_on_feature_state()
-                    && !buffer.shared_vertex_vector.is_moved()
-                    && needs_compact_quad_paint(buffer.stride)
-                {
-                    self.compact_paint.insert(
-                        layer_id.to_owned(),
-                        compact_quad_bytes(&buffer.shared_vertex_vector.data(), buffer.stride),
-                    );
-                }
-            }
+        if up.caps().is_some() && !self.vertices.is_moved() {
+            self.centers = self.vertices.data().iter().map(|vertex| vertex.pos).collect();
         }
         up.vec(&mut self.vertices);
         up.binders(&mut self.paint_property_binders);

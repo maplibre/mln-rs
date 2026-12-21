@@ -287,14 +287,16 @@ mod tests {
         let per_vertex = CIRCLE.variant_key([], ProjectionVariant::Terrain);
         let source = CIRCLE.sources.hlsl.expect("HLSL source");
         let composed = compose(&per_vertex, Stage::Vertex, source).expect("per-vertex");
-        assert!(composed.contains("    int2 a_pos : LOC0;\n"));
-        assert!(composed.contains("    float4 a_color : LOC1;\n"));
-        assert!(composed.contains("    float2 a_radius : LOC2;\n"));
-        assert!(composed.contains("    float a_ground_height : LOC8;\n"));
+        assert!(composed.contains("    float2 a_extrude : LOC0;\n"));
+        assert!(composed.contains("    int2 a_pos : LOC1;\n"));
+        assert!(composed.contains("    float4 a_color : LOC2;\n"));
+        assert!(composed.contains("    float2 a_radius : LOC3;\n"));
+        assert!(composed.contains("    float a_ground_height : LOC9;\n"));
 
         let all_uniforms = CIRCLE.variant_key(CIRCLE.properties, ProjectionVariant::Mercator);
         let composed = compose(&all_uniforms, Stage::Vertex, source).expect("all-uniforms");
-        assert!(composed.contains("    int2 a_pos : LOC0;\n"));
+        assert!(composed.contains("    float2 a_extrude : LOC0;\n"));
+        assert!(composed.contains("    int2 a_pos : LOC1;\n"));
         assert!(!composed.contains("a_color : LOC"));
         assert!(!composed.contains("a_radius : LOC"));
         assert!(!composed.contains("a_ground_height : LOC"));

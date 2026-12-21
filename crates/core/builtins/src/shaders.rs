@@ -50,8 +50,6 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND_PATTERN,
     #[cfg(feature = "layer-circle")]
     &circle::programs::CIRCLE,
-    #[cfg(feature = "layer-circle")]
-    &circle::programs::CIRCLE_GRID,
     #[cfg(feature = "layer-fill")]
     &fill::programs::FILL,
     #[cfg(feature = "layer-fill")]
@@ -129,8 +127,6 @@ const _: () = Program::assert_textures_fit(CONFORMANCE);
 pub static STANDING: &[&Program] = &[
     #[cfg(feature = "layer-circle")]
     &circle::programs::CIRCLE,
-    #[cfg(feature = "layer-circle")]
-    &circle::programs::CIRCLE_GRID,
     #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP,
     #[cfg(feature = "layer-heatmap")]

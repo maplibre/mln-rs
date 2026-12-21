@@ -39,31 +39,12 @@ const CIRCLE_PROPERTIES: &[Property] = &[
     Property::new("stroke_opacity"),
 ];
 
+/// Draws each circle by instancing a shared template (a unit quad on flat
+/// projections and small globe circles, or a 3 by 3 grid when a map-aligned
+/// circle curves over the globe), reading each point's position, paint
+/// attributes, and terrain height once per point.
 pub static CIRCLE: Program = Program {
     name: "CircleShader",
-    buffers: CIRCLE_BUFFERS,
-    paint_params: Some(Stages::Both),
-    projection: Projection::PerDraw,
-    clip_layer_depth: true,
-    attributes: CIRCLE_ATTRIBUTES,
-    instance_attributes: &[],
-    textures: CIRCLE_TEXTURES,
-    properties: CIRCLE_PROPERTIES,
-    defines: &[],
-    sources: Sources::NONE
-        .wgsl(&wgsl::CIRCLE)
-        .msl(&msl::CIRCLE)
-        .hlsl(&hlsl::CIRCLE)
-        .glsl(&glsl::CIRCLE)
-        .spirv(mln_gfx::include_spirv!("../../spirv/CircleShader.br"))
-        .glsl_es(&glsl::CIRCLE_ES),
-};
-
-/// Draws each circle as an instanced 3 by 3 grid whose per-vertex `extrude`
-/// coordinates curve over the globe, reading each point's position and paint
-/// attributes per instance from the bucket's quad buffers.
-pub static CIRCLE_GRID: Program = Program {
-    name: "CircleGridShader",
     buffers: CIRCLE_BUFFERS,
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
@@ -74,10 +55,10 @@ pub static CIRCLE_GRID: Program = Program {
     properties: CIRCLE_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
-        .wgsl(&wgsl::CIRCLE_GRID)
-        .msl(&msl::CIRCLE_GRID)
-        .hlsl(&hlsl::CIRCLE_GRID)
-        .glsl(&glsl::CIRCLE_GRID)
-        .spirv(mln_gfx::include_spirv!("../../spirv/CircleGridShader.br"))
-        .glsl_es(&glsl::CIRCLE_GRID_ES),
+        .wgsl(&wgsl::CIRCLE)
+        .msl(&msl::CIRCLE)
+        .hlsl(&hlsl::CIRCLE)
+        .glsl(&glsl::CIRCLE)
+        .spirv(mln_gfx::include_spirv!("../../spirv/CircleShader.br"))
+        .glsl_es(&glsl::CIRCLE_ES),
 };
