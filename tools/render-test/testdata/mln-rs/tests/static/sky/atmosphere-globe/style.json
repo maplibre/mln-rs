@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A physical atmosphere surrounds and optically tints the globe using the configured map-anchored light. The 0.15% allowance covers the backends' rounding along the globe's translucent edge.",
+      "description": "The atmosphere brightens a pale globe without clipping the sunlit surface to white. The map-anchored light leaves the far side in shadow. The 0.15% allowance covers the backends' rounding along the globe's translucent edge.",
       "width": 256,
       "height": 256,
       "allowed": 0.0015
@@ -31,7 +31,7 @@
       "id": "background",
       "type": "background",
       "paint": {
-        "background-color": "#16385f"
+        "background-color": "#dfc9a8"
       }
     }
   ],

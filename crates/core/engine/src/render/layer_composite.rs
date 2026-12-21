@@ -18,7 +18,7 @@
 //! with its target's color, as a window's or a canvas's do, that frame draws
 //! with a depth and stencil of the composite's own.
 
-use mln_gfx::color_mode::{BlendFunction, LinearBlend};
+use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, ColorAttachment, CompileJob, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp,
@@ -29,7 +29,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{ColorBlendFactorType, CompareFunction, DepthMaskType};
+use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMode, DrawModeType, Rgba, Size, StencilMode};
 use mln_style::types::LayerBlendType;
 
@@ -149,11 +149,10 @@ impl Composite {
     /// The blend function that composites the shader's color: on premultiplied
     /// colors, and a replacement where the shader blends with the backdrop.
     fn blend_function(self) -> BlendFunction {
-        let add = |dst_factor| BlendFunction::Add(LinearBlend { src_factor: ColorBlendFactorType::One, dst_factor });
         match self.blend {
-            LayerBlendType::Normal => add(ColorBlendFactorType::OneMinusSrcAlpha),
-            LayerBlendType::Screen => add(ColorBlendFactorType::OneMinusSrcColor),
-            LayerBlendType::PlusLighter => add(ColorBlendFactorType::One),
+            LayerBlendType::Normal => ColorMode::alpha_blended().blend_function,
+            LayerBlendType::Screen => ColorMode::screen().blend_function,
+            LayerBlendType::PlusLighter => ColorMode::additive().blend_function,
             _ => BlendFunction::Replace,
         }
     }
