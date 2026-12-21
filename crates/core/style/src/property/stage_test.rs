@@ -434,3 +434,31 @@ fn a_set_s_table_finds_each_property_by_name_in_its_field_s_slot() {
     assert_eq!(table.find("line-blur", None), Some(1));
     assert_eq!(table.find("line-opacity", None), Some(2));
 }
+
+#[test]
+fn an_unevaluated_layout_property_skips_bucket_evaluation_and_wire() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DEFAULT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(default = {
+            DEFAULT_CALLS.fetch_add(1, Ordering::Relaxed);
+            vec!["default".to_owned()]
+        })]
+        groups: S::Unevaluated<Vec<String>>,
+    }
+
+    let layout: Layout = Layout { groups: PropertyValue::Constant(vec!["pins".to_owned()]) };
+    let unevaluated_bytes = mln_wire::to_vec(&layout).unwrap();
+    assert_eq!(mln_wire::from_slice::<Layout>(&unevaluated_bytes).unwrap(), layout);
+
+    let evaluated = layout.evaluate(&parameters_at(10.0, 0));
+    assert_eq!(DEFAULT_CALLS.load(Ordering::Relaxed), 0);
+
+    let evaluated_bytes = mln_wire::to_vec(&evaluated).unwrap();
+    assert_eq!(evaluated_bytes, [0u8; 0]);
+    assert_eq!(mln_wire::from_slice::<Layout<PossiblyEvaluated>>(&evaluated_bytes).unwrap(), evaluated);
+}
