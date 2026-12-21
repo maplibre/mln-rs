@@ -1,14 +1,11 @@
-//! The instanced 3 by 3 grid drawn for large map-aligned circles and heatmap
-//! kernels on the globe.
+//! Shared instanced point-quad / 3 by 3 globe-grid template and helpers.
 //!
-//! Point buckets (`add_point_quads`) always store four vertices per point so
-//! Mercator, viewport-aligned circles, zoomed-in globe tiles, and small
-//! map-aligned points keep the single-quad fast path with no extra bucket
-//! memory. When a tile's map-aligned points on the globe are large enough that
-//! a single flat quad sags visibly under the sphere, the layer lazily creates a
-//! second mesh that instances a shared 3 by 3 grid over the same layout, paint,
-//! and terrain-height buffers at four times their stride, reading vertex 0 of
-//! each point's quad once per point.
+//! Circles instance [`PointGridTemplate`] for every point (selecting its
+//! 6-index unit quad on flat projections and small globe circles, or its
+//! 54-index 3 by 3 grid when a map-aligned circle curves over the globe).
+//! Heatmap point buckets still store four vertices per point (`add_point_quads`)
+//! and use [`PointDraw`] to lazily instance the 3 by 3 grid at `4 * stride`
+//! when a globe kernel sags under the sphere.
 
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::{DrawRange, IndexBuffer, Mesh, Resources, VertexBinding, VertexBuffer};
@@ -16,17 +13,22 @@ use mln_engine::tile::UnwrappedTileID;
 use mln_gfx::gfx_types::AttributeDataType::Float2;
 use mln_gfx::shaders::program::Attribute;
 
-/// The per-vertex grid coordinate in `[-1, 1]` read by the instanced point-grid
-/// programs (`CIRCLE_GRID` and `HEATMAP_GRID`).
+/// The per-vertex template coordinate in `[-1, 1]` read by instanced point
+/// programs (`CIRCLE` and `HEATMAP_GRID`).
 pub(crate) const EXTRUDE: Attribute = Attribute::new("extrude", Float2);
 
 /// Cells along each axis of the curved point grid.
 const GRID_CELLS: u16 = 3;
 /// Vertices along each axis of the grid.
 const GRID_SIDE: usize = GRID_CELLS as usize + 1;
-/// Vertices in the grid template (`4 * 4`).
+/// Vertices in the template (`4 * 4`, whose four corners form the unit quad).
 pub(crate) const GRID_VERTICES: usize = GRID_SIDE * GRID_SIDE;
-/// Triangle indices in the grid template (`3 * 3 * 2 * 3`).
+/// Triangle indices in the unit quad (`2 * 3`), stored at the start of the
+/// template index buffer.
+const QUAD_INDEXES: u32 = 6;
+/// Offset of the 3 by 3 grid indices in the template index buffer.
+const GRID_FIRST_INDEX: u32 = QUAD_INDEXES;
+/// Triangle indices in the 3 by 3 grid (`3 * 3 * 2 * 3`).
 const GRID_INDEXES: u32 = GRID_CELLS as u32 * GRID_CELLS as u32 * 6;
 
 /// Chord sag threshold, in screen pixels, above which a map-aligned point
@@ -54,7 +56,7 @@ pub(crate) fn needs_globe_grid(
         && max_radius_px * max_radius_px * globe_extrude_scale > max_sag_px
 }
 
-/// A vertex of the shared 3 by 3 point-grid template.
+/// A vertex of the shared point-quad / 3 by 3 grid template.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct PointGridVertex {
@@ -63,8 +65,8 @@ struct PointGridVertex {
 
 mln_engine::vertex_attributes!(PointGridVertex { extrude => "extrude": Float2 });
 
-/// The shared 16-vertex, 54-index 3 by 3 grid template instanced once per
-/// point, built lazily on a layer's first subdivided globe draw.
+/// Shared 16-vertex template holding both a 6-index unit quad (over the four
+/// corners) and a 54-index 3 by 3 grid, instanced once per point.
 pub(crate) struct PointGridTemplate {
     vertices: VertexBuffer,
     indexes: IndexBuffer,
@@ -84,22 +86,43 @@ impl PointGridTemplate {
         VertexBinding::of::<PointGridVertex>(&self.vertices)
     }
 
-    /// The template's triangle index buffer.
+    /// The template's triangle index buffer (unit quad followed by 3 by 3 grid).
     #[must_use]
     pub(crate) fn indexes(&self) -> IndexBuffer {
         self.indexes.clone()
     }
 
-    /// The instanced draw range for `point_count` points.
+    /// The instanced unit-quad draw range for `point_count` points starting at
+    /// `first_instance`.
     #[must_use]
-    pub(crate) fn range(point_count: usize) -> DrawRange {
+    pub(crate) const fn quad_range(first_instance: u32, point_count: u32) -> DrawRange {
         DrawRange {
             first_index: 0,
+            index_count: QUAD_INDEXES,
+            base_vertex: 0,
+            first_instance,
+            instance_count: point_count,
+        }
+    }
+
+    /// The instanced 3 by 3 grid draw range for `point_count` points starting
+    /// at `first_instance`.
+    #[must_use]
+    pub(crate) const fn grid_range(first_instance: u32, point_count: u32) -> DrawRange {
+        DrawRange {
+            first_index: GRID_FIRST_INDEX,
             index_count: GRID_INDEXES,
             base_vertex: 0,
-            first_instance: 0,
-            instance_count: point_count as u32,
+            first_instance,
+            instance_count: point_count,
         }
+    }
+
+    /// The instanced 3 by 3 grid draw range for `point_count` points from
+    /// instance 0.
+    #[must_use]
+    pub(crate) fn range(point_count: usize) -> DrawRange {
+        Self::grid_range(0, point_count as u32)
     }
 }
 
@@ -116,7 +139,12 @@ fn grid_vertices() -> Vec<PointGridVertex> {
 
 fn grid_indexes() -> Vec<u16> {
     let side = GRID_CELLS + 1;
-    let mut indexes = Vec::with_capacity(GRID_INDEXES as usize);
+    let mut indexes = Vec::with_capacity((QUAD_INDEXES + GRID_INDEXES) as usize);
+    // Unit quad over the four outer corners of the 4 by 4 vertex grid.
+    let top_right = GRID_CELLS;
+    let bottom_left = GRID_CELLS * side;
+    let bottom_right = bottom_left + GRID_CELLS;
+    indexes.extend_from_slice(&[0, top_right, bottom_right, 0, bottom_left, bottom_right]);
     for y in 0..GRID_CELLS {
         for x in 0..GRID_CELLS {
             let lower = y * side + x;
@@ -127,37 +155,12 @@ fn grid_indexes() -> Vec<u16> {
     indexes
 }
 
-/// WebGL limits `vertexAttribPointer` strides to 255 bytes; instanced bindings
-/// whose `4 * stride` would exceed that use a compact per-point buffer instead.
-pub(crate) const MAX_INSTANCED_STRIDE: usize = 255;
-
-/// Whether stepping a quad buffer by four vertices per instance would exceed
-/// [`MAX_INSTANCED_STRIDE`].
-#[must_use]
-pub(crate) const fn needs_compact_quad_paint(stride: usize) -> bool {
-    stride * 4 > MAX_INSTANCED_STRIDE
-}
-
-/// Copies vertex 0 of every four-vertex quad from `data` (where each vertex is
-/// `stride` bytes) into a tightly packed per-point buffer.
-#[must_use]
-pub(crate) fn compact_quad_bytes(data: &[u8], stride: usize) -> Vec<u8> {
-    if stride == 0 {
-        return Vec::new();
-    }
-    let quad_bytes = stride * 4;
-    let mut out = Vec::with_capacity(data.len() / 4);
-    for quad in data.chunks_exact(quad_bytes) {
-        out.extend_from_slice(&quad[..stride]);
-    }
-    out
-}
-
 /// Steps `binding` by four vertices per instance, reading vertex 0 of each
 /// point's quad (`add_point_quads`) once per point.
 #[must_use]
 pub(crate) fn per_quad(binding: VertexBinding) -> VertexBinding {
-    debug_assert!(!needs_compact_quad_paint(binding.stride as usize));
+    // WebGL limits `vertexAttribPointer` strides to 255 bytes.
+    debug_assert!(binding.stride as usize * 4 <= 255);
     VertexBinding { stride: binding.stride * 4, ..binding }
 }
 
@@ -179,17 +182,11 @@ impl PointDraw {
     }
 
     /// Updates paint attributes on the quad mesh and, if built, on the
-    /// instanced grid mesh using `grid_paint`.
-    pub(crate) fn set_paint(
-        &self,
-        res: &mut Resources<'_>,
-        quad_paint: &VertexBinding,
-        grid_paint: impl FnOnce(&mut Resources<'_>) -> VertexBinding,
-    ) {
-        self.quad.set_paint(res, quad_paint);
+    /// instanced grid mesh.
+    pub(crate) fn set_paint(&self, res: &mut Resources<'_>, paint: &VertexBinding) {
+        self.quad.set_paint(res, paint);
         if let Some(grid) = &self.grid {
-            let binding = grid_paint(res);
-            grid.set_paint(res, &binding);
+            grid.set_paint(res, &per_quad(paint.clone()));
         }
     }
 
@@ -265,9 +262,12 @@ mod tests {
         let vertices = grid_vertices();
         let indexes = grid_indexes();
         assert_eq!(vertices.len(), GRID_VERTICES);
-        assert_eq!(indexes.len(), GRID_INDEXES as usize);
+        assert_eq!(indexes.len(), (QUAD_INDEXES + GRID_INDEXES) as usize);
         assert_eq!(vertices[0].extrude, [-1.0, -1.0]);
         assert_eq!(vertices[GRID_VERTICES - 1].extrude, [1.0, 1.0]);
+        let quad_corners: Vec<[f32; 2]> =
+            indexes[..QUAD_INDEXES as usize].iter().map(|&i| vertices[usize::from(i)].extrude).collect();
+        assert_eq!(quad_corners, [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]);
         assert!(indexes.iter().all(|&i| usize::from(i) < vertices.len()));
     }
 
@@ -287,27 +287,5 @@ mod tests {
         // A heatmap draws at half resolution.
         assert!(!needs_globe_grid(1.0, z2, 12.0 * 1.28, 2.0 * MAX_QUAD_SAG_PX));
         assert!(needs_globe_grid(1.0, z1, 60.0 * 1.28, 2.0 * MAX_QUAD_SAG_PX));
-    }
-
-    #[test]
-    fn compact_quad_bytes_keeps_vertex_zero_of_each_quad_when_stride_exceeds_webgl_limit() {
-        assert!(!needs_compact_quad_paint(60));
-        assert!(needs_compact_quad_paint(64));
-        assert!(needs_compact_quad_paint(72));
-        // Two 4-vertex quads with 4-byte vertices.
-        let data: Vec<u8> = [
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        assert_eq!(compact_quad_bytes(&data, 4), [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

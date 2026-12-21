@@ -1,8 +1,6 @@
 use mln_engine::draw::ground::hlsl::GROUND_VISIBILITY;
 use mln_gfx::shaders::source::HlslSource;
 
-const PACKED: &str = "float2 extrusion(VertexInput input) { return modulo(float2(input.a_pos), 2.0) * 2.0 - 1.0; }";
-
 const VERTEX: &str = r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
@@ -18,28 +16,30 @@ Varyings main(VertexInput input) {
     float stroke_width = unpack_mix_float(input.a_stroke_width, drawableVector[ubo_index].stroke_width_t);
 #endif
 
-    float2 pos = float2(input.a_pos);
-    float2 extrude = extrusion(input);
+    float2 circle_center = float2(input.a_pos);
+    float2 extrude = input.a_extrude;
     float2 scaled_extrude = extrude * drawableVector[ubo_index].extrude_scale;
-
-    // multiply input.a_pos by 0.5, since we had it * 2 in order to sneak in extrusion data
-    float2 circle_center = floor(pos * 0.5);
 
     // Over terrain, the circle stands on the ground under its center.
 #ifdef TERRAIN
     float ele = input.a_ground_height;
-    float view_height = paintParams.world_size.y / paintParams.pixel_ratio;
-#ifdef PROJECTION_GLOBE
-    output.visibility = ground_visibility(projectTileWithElevation(circle_center, ele), view_height);
-#else
-    output.visibility = ground_visibility(mul(MLN_PROJECTION.matrix, float4(circle_center, ele, 1.0)), view_height);
-#endif
 #else
     float ele = 0.0;
 #endif
+#ifdef PROJECTION_GLOBE
+    float3 center_vector = projectToSphere(circle_center + MLN_PROJECTION.translate, float2(0.0, 0.0));
+#endif
+#ifdef TERRAIN
+    float view_height = paintParams.world_size.y / paintParams.pixel_ratio;
+#ifdef PROJECTION_GLOBE
+    float4 projected_center = interpolateProjection(circle_center, center_vector, ele);
+#else
+    float4 projected_center = mul(MLN_PROJECTION.matrix, float4(circle_center, ele, 1.0));
+#endif
+    output.visibility = ground_visibility(projected_center, view_height);
+#endif
     if (props.pitch_with_map != 0) {
 #ifdef PROJECTION_GLOBE
-        float3 center_vector = projectToSphere(circle_center + MLN_PROJECTION.translate, float2(0.0, 0.0));
         float angle_scale = drawableVector[ubo_index].globe_extrude_scale;
 #endif
         float2 corner_position = circle_center;
@@ -52,14 +52,18 @@ Varyings main(VertexInput input) {
             // Pitching the circle with the map effectively scales it with the map
             // To counteract the effect for pitch-scale: viewport, we rescale the
             // whole circle based on the pitch scaling effect at its central point
+#ifndef TERRAIN
 #ifdef PROJECTION_GLOBE
             float4 projected_center = interpolateProjection(circle_center, center_vector, ele);
-            angle_scale *= (radius + stroke_width) * (projected_center.w / paintParams.camera_to_center_distance);
 #else
             float4 projected_center = mul(MLN_PROJECTION.matrix, float4(circle_center, ele, 1.0));
 #endif
-            corner_position += scaled_extrude * (radius + stroke_width) *
-                               (projected_center.w / paintParams.camera_to_center_distance);
+#endif
+            float scale_factor = projected_center.w / paintParams.camera_to_center_distance;
+#ifdef PROJECTION_GLOBE
+            angle_scale *= (radius + stroke_width) * scale_factor;
+#endif
+            corner_position += scaled_extrude * (radius + stroke_width) * scale_factor;
         }
 
 #ifdef PROJECTION_GLOBE
@@ -69,13 +73,19 @@ Varyings main(VertexInput input) {
         output.position = mul(MLN_PROJECTION.matrix, float4(corner_position, ele, 1.0));
 #endif
     } else {
+#ifdef TERRAIN
+        output.position = projected_center;
+#else
 #ifdef PROJECTION_GLOBE
-        output.position = projectTileWithElevation(circle_center, ele);
+        output.position = interpolateProjection(circle_center, center_vector, ele);
+#else
+        output.position = mul(MLN_PROJECTION.matrix, float4(circle_center, ele, 1.0));
+#endif
+#endif
+#ifdef PROJECTION_GLOBE
         if (output.position.z / output.position.w > 1.0) {
             output.position.xy = (float2)10000.0;
         }
-#else
-        output.position = mul(MLN_PROJECTION.matrix, float4(circle_center, ele, 1.0));
 #endif
 
         float factor = props.scale_with_map != 0 ? paintParams.camera_to_center_distance : output.position.w;
@@ -155,7 +165,7 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[GROUND_VISIBILITY, PACKED, VERTEX],
+    vertex: &[GROUND_VISIBILITY, VERTEX],
     fragment: &[r"
 float4 main(Varyings input) : SV_Target {
     float4 fragColor = 0;
@@ -208,10 +218,4 @@ float4 main(Varyings input) : SV_Target {
     return mln_fog(fragColor, input.position);
 }
 "],
-};
-
-pub(crate) const CIRCLE_GRID: HlslSource = HlslSource {
-    shared: CIRCLE.shared,
-    vertex: &[GROUND_VISIBILITY, "float2 extrusion(VertexInput input) { return input.a_extrude; }", VERTEX],
-    fragment: CIRCLE.fragment,
 };

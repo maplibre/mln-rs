@@ -1,9 +1,6 @@
-use mln_engine::draw::ground::{FrameGround, height_binding};
+use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
-use mln_engine::draw::{
-    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding,
-};
-use mln_engine::layer::binders::PaintBinders as _;
+use mln_engine::draw::{Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Textures, VertexBinding};
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_vertices,
@@ -19,16 +16,12 @@ use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
-use crate::layers::circle::bucket::{CircleBinders, CircleBucket, CircleLayoutVertex};
+use crate::layers::circle::bucket::{CircleBinders, CircleLayoutVertex};
 use crate::layers::circle::layout::CircleLayout;
 use crate::layers::circle::programs;
 use crate::layers::circle::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use crate::layers::compare_sort_keys;
-use crate::layers::point_grid::{
-    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, compact_quad_bytes, needs_compact_quad_paint,
-    needs_globe_grid, per_quad,
-};
-use crate::layers::segments::SegmentBase;
+use crate::layers::point_grid::{GRID_VERTICES, MAX_QUAD_SAG_PX, PointGridTemplate, needs_globe_grid};
 
 /// The slots of the programs' textures that the draws bind.
 const GROUND_DEPTH_SLOT: TextureSlot = programs::CIRCLE.texture_slot("ground_depth");
@@ -54,29 +47,10 @@ fn viewport_geometry(
     screen.iter().map(|p| mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16)).collect()
 }
 
-/// Builds the per-instance paint binding for `CIRCLE_GRID`: reuses the quad
-/// paint buffer at `4 * stride` when within WebGL's 255-byte stride limit, or
-/// uploads a compact per-point buffer at `stride` when `4 * stride > 255`.
-fn grid_paint_binding(
-    res: &mut Resources<'_>,
-    bucket: &CircleBucket,
-    layer_id: &str,
-    binders: &CircleBinders,
-    paint: VertexBinding,
-) -> VertexBinding {
-    if !needs_compact_quad_paint(paint.stride as usize) {
-        return per_quad(paint);
-    }
-    let stride = paint.stride as usize;
-    let compact = if binders.depends_on_feature_state() {
-        compact_quad_bytes(&binders.interleaved_vertex_buffer.shared_vertex_vector.data(), stride)
-    } else if let Some(bytes) = bucket.compact_paint.get(layer_id) {
-        bytes.clone()
-    } else {
-        return per_quad(paint);
-    };
-    let buffer = res.vertices(&compact);
-    paint.with_buffer(&buffer)
+/// A tile's circle mesh and its cached terrain heights.
+pub(crate) struct CircleTile {
+    mesh: Mesh,
+    heights: GroundHeights,
 }
 
 /// A tile's draw that [`prepare`](Layer::prepare) pushes as draws of runs
@@ -86,6 +60,7 @@ struct TileDraw {
     tile_id: OverscaledTileID,
     projection: ProjectionUBO,
     block: CircleDrawableUBO,
+    range_offset: usize,
 }
 
 /// A segment of the draw of the tile at `tile` among a frame's
@@ -98,9 +73,9 @@ struct SortedSegment {
 
 #[derive(Default)]
 pub(crate) struct RenderCircleLayer {
-    /// Shared 3 by 3 grid template instanced for large map-aligned circles on
-    /// the globe, created on first use.
-    grid: Option<PointGridTemplate>,
+    /// Shared unit-quad / 3 by 3 grid template instanced for every circle,
+    /// created on first use.
+    template: Option<PointGridTemplate>,
     /// The frame's tiles' draws and their segments, kept from frame to
     /// frame for their memory.
     tiles: Vec<TileDraw>,
@@ -179,7 +154,7 @@ impl Layer for RenderCircleLayer {
     fn query_radius(data: TileData<'_, RenderCircleLayer>, layer: &EvaluatedLayer<Circle>) -> f32 {
         data.bucket.query_radius(layer)
     }
-    type Tile = PointDraw;
+    type Tile = CircleTile;
 
     const TERRAIN: OnTerrain = OnTerrain::Stands(GroundDepth::Occlusion);
 
@@ -215,8 +190,8 @@ impl Layer for RenderCircleLayer {
         cx: &mut TileCx<'_, '_, Self>,
         tile: FrameTile<'_, RenderCircleLayer>,
         _data: TileData<'_, RenderCircleLayer>,
-        _previous: Option<PointDraw>,
-    ) -> Option<PointDraw> {
+        _previous: Option<CircleTile>,
+    ) -> Option<CircleTile> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let bucket = render_data.bucket;
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
@@ -226,23 +201,37 @@ impl Layer for RenderCircleLayer {
         }
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
         let res = &mut cx.res;
-        let indexes = res.quad_indexes();
+        let template = self.template.get_or_insert_with(|| PointGridTemplate::new(res));
         let paint = binders.bind_paint(res, geometry, &cx.values.evaluated.paint);
-        let vertex_count = if bucket.segments.is_empty() { 0 } else { bucket.vertices.len() };
         let shader = res.shader_key(&programs::CIRCLE, paint.uniforms, cx.base.projection_variant);
+        let mut ranges: Vec<DrawRange> = bucket
+            .segments
+            .iter()
+            .map(|segment| PointGridTemplate::quad_range(segment.first_instance, segment.instance_count))
+            .collect();
+        if cx.base.projection_variant.is_globe() {
+            ranges.extend(
+                bucket
+                    .segments
+                    .iter()
+                    .map(|segment| PointGridTemplate::grid_range(segment.first_instance, segment.instance_count)),
+            );
+        }
         let mesh = res.mesh(MeshDesc {
             shader,
             color_mode: ColorMode::alpha_blended(),
             cull_face_mode: CullFaceMode::disabled(),
             mode: DrawMode::Triangles(),
-            vertices: [VertexBinding::of::<CircleLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
-            vertex_count,
-            instances: None,
-            indexes,
-            ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
+            vertices: vec![template.vertex_binding()],
+            vertex_count: GRID_VERTICES,
+            instances: Some(
+                [VertexBinding::of::<CircleLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
+            ),
+            indexes: template.indexes(),
+            ranges,
             textures: Textures::default(),
         });
-        Some(PointDraw::new(mesh))
+        Some(CircleTile { mesh, heights: GroundHeights::default() })
     }
 
     /// Pushes the frame's draws of the layer: the segments of all its tiles'
@@ -260,6 +249,7 @@ impl Layer for RenderCircleLayer {
         let layer = &*cx.values.evaluated;
         let evaluated = &layer.paint;
         let pitch_with_map = *evaluated.circle_pitch_alignment.uniform() == AlignmentType::Map;
+        let is_globe = cx.base.projection_variant.is_globe();
         // Over terrain, the circles stand on the frame's ground and hide
         // behind it.
         let ground = cx.frame.ground.as_deref();
@@ -280,9 +270,14 @@ impl Layer for RenderCircleLayer {
             if changes.paint
                 && let Some(paint) = binders.bind_paint(res, render_data.geometry(), evaluated).vertices
             {
-                draw.set_paint(res, &paint, |res| grid_paint_binding(res, bucket, layer_id, binders, paint.clone()));
+                draw.mesh.set_paint(res, &paint);
             }
-            draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", &bucket.centers);
+            if let Some(ground) = ground
+                && let Some(buffer) =
+                    draw.heights.stand(res, ground, tile_id.to_unwrapped(), bucket.centers.iter().copied())
+            {
+                draw.mesh.set_paint(res, &height_binding(&buffer, "ground_height"));
+            }
             let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, cx.frame);
             let max_radius = binders.circle_radius.statistics.max().unwrap_or_else(|| {
                 evaluated.circle_radius.constant_or(&CirclePaintProperties::default_circle_radius())
@@ -290,7 +285,8 @@ impl Layer for RenderCircleLayer {
             let max_stroke = binders.circle_stroke_width.statistics.max().unwrap_or_else(|| {
                 evaluated.circle_stroke_width.constant_or(&CirclePaintProperties::default_circle_stroke_width())
             });
-            let use_grid = pitch_with_map
+            let use_grid = is_globe
+                && pitch_with_map
                 && !bucket.segments.is_empty()
                 && needs_globe_grid(
                     projection.projection_transition,
@@ -298,53 +294,15 @@ impl Layer for RenderCircleLayer {
                     max_radius + max_stroke,
                     MAX_QUAD_SAG_PX,
                 );
-            let grid_template = &mut self.grid;
-            let projection_variant = cx.base.projection_variant;
-            let mesh = draw.mesh(use_grid, |heights_buffer| {
-                let geometry = render_data.geometry();
-                let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-                let paint = binders.bind_paint(res, geometry, evaluated);
-                let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
-                let mut instances = vec![per_quad(VertexBinding::of::<CircleLayoutVertex>(&vertices))];
-                if let Some(paint) = paint.vertices {
-                    instances.push(grid_paint_binding(res, bucket, layer_id, binders, paint));
-                }
-                if let Some(heights) = heights_buffer {
-                    instances.push(per_quad(height_binding(heights, "ground_height")));
-                }
-                let shader = res.shader_key(&programs::CIRCLE_GRID, paint.uniforms, projection_variant);
-                Some(
-                    res.mesh(MeshDesc {
-                        shader,
-                        color_mode: ColorMode::alpha_blended(),
-                        cull_face_mode: CullFaceMode::disabled(),
-                        mode: DrawMode::Triangles(),
-                        vertices: vec![template.vertex_binding()],
-                        vertex_count: GRID_VERTICES,
-                        instances: Some(instances),
-                        indexes: template.indexes(),
-                        // A range of each segment, of its quads' instances, as
-                        // the quads' mesh has, so that the frame draws them apart.
-                        ranges: bucket
-                            .segments
-                            .iter()
-                            .map(|segment| DrawRange {
-                                first_instance: (segment.vertex_offset / 4) as u32,
-                                ..PointGridTemplate::range(segment.vertex_length / 4)
-                            })
-                            .collect(),
-                        textures: Textures::default(),
-                    }),
-                )
-            });
-            mesh.set_texture(res, GROUND_DEPTH_SLOT, ground.and_then(FrameGround::depth));
+            draw.mesh.set_texture(res, GROUND_DEPTH_SLOT, ground.and_then(FrameGround::depth));
+            let range_offset = if use_grid { bucket.segments.len() } else { 0 };
             let index = tiles.len();
             segments.extend(bucket.segments.iter().enumerate().map(|(segment, base)| SortedSegment {
                 sort_key: base.sort_key,
                 tile: index,
                 segment,
             }));
-            tiles.push(TileDraw { mesh: mesh.clone(), tile_id, projection, block: draw_ubo });
+            tiles.push(TileDraw { mesh: draw.mesh.clone(), tile_id, projection, block: draw_ubo, range_offset });
         }
         // A stable sort keeps segments of one key in the tiles' order, and
         // each tile's in its own, by the order its layout sorted them by.
@@ -357,10 +315,10 @@ impl Layer for RenderCircleLayer {
                 .take_while(|(next, segment)| next.tile == first.tile && next.segment == *segment)
                 .count();
             rest = &rest[run..];
-            let Some(TileDraw { mesh, tile_id, projection, block }) = tiles.get(first.tile) else {
+            let Some(TileDraw { mesh, tile_id, projection, block, range_offset }) = tiles.get(first.tile) else {
                 continue;
             };
-            let ranges = first.segment..first.segment + run;
+            let ranges = range_offset + first.segment..range_offset + first.segment + run;
             out.main().push_ranges_at(mesh, ranges, *tile_id, projection, Draw::DEFAULT, *block);
         }
         out.main().block(&Self::props(layer));

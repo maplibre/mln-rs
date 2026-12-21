@@ -3,11 +3,9 @@
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
-macro_rules! circle_source {
-    ($extrude:literal) => {
-        concat!(
-            ground_visibility!(),
-            r"
+const CIRCLE_SOURCE: &str = concat!(
+    ground_visibility!(),
+    r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -57,32 +55,33 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const auto stroke_width = unpack_mix_float(vertx.stroke_width, drawable.stroke_width_t);
 #endif
 
-",
-            $extrude,
-            r"
+    const float2 circle_center = float2(vertx.pos);
+    const float2 extrude = vertx.extrude;
     const float2 scaled_extrude = extrude * drawable.extrude_scale;
-
-    // multiply a_pos by 0.5, since we had it * 2 in order to sneak in extrusion data
-    const float2 circle_center = floor(float2(vertx.pos) * 0.5);
 
     // Over terrain, the circle stands on the ground under its center.
     device const ProjectionUBO& projection = projectionVector[uboIndex];
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float view_height = paintParams.world_size.y / paintParams.pixel_ratio;
-#if defined(PROJECTION_GLOBE)
-    const float visibility = ground_visibility(projectTileWithElevation(circle_center, ele, projection), view_height, ground_depth);
-#else
-    const float visibility = ground_visibility(projection.matrix * float4(circle_center, ele, 1), view_height, ground_depth);
-#endif
 #else
     const float ele = 0.0;
+#endif
+#if defined(PROJECTION_GLOBE)
+    const float3 center_vector = projectToSphere(circle_center + projection.translate, float2(0.0, 0.0), projection);
+#endif
+#if defined(TERRAIN)
+    const float view_height = paintParams.world_size.y / paintParams.pixel_ratio;
+#if defined(PROJECTION_GLOBE)
+    const float4 projected_center = interpolateProjection(circle_center, center_vector, ele, projection);
+#else
+    const float4 projected_center = projection.matrix * float4(circle_center, ele, 1);
+#endif
+    const float visibility = ground_visibility(projected_center, view_height, ground_depth);
 #endif
 
     float4 position;
     if (props.pitch_with_map) {
 #if defined(PROJECTION_GLOBE)
-        const float3 center_vector = projectToSphere(circle_center + projectionVector[uboIndex].translate, float2(0.0, 0.0), projectionVector[uboIndex]);
         float angle_scale = drawable.globe_extrude_scale;
 #endif
         float2 corner_position = circle_center;
@@ -95,30 +94,40 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
             // Pitching the circle with the map effectively scales it with the map
             // To counteract the effect for pitch-scale: viewport, we rescale the
             // whole circle based on the pitch scaling effect at its central point
+#if !defined(TERRAIN)
 #if defined(PROJECTION_GLOBE)
-            const float4 projected_center = interpolateProjection(circle_center, center_vector, ele, projectionVector[uboIndex]);
-            angle_scale *= (radius + stroke_width) * (projected_center.w / paintParams.camera_to_center_distance);
+            const float4 projected_center = interpolateProjection(circle_center, center_vector, ele, projection);
 #else
             const float4 projected_center = projection.matrix * float4(circle_center, ele, 1);
 #endif
-            corner_position += scaled_extrude * (radius + stroke_width) *
-                               (projected_center.w / paintParams.camera_to_center_distance);
+#endif
+            const float scale_factor = projected_center.w / paintParams.camera_to_center_distance;
+#if defined(PROJECTION_GLOBE)
+            angle_scale *= (radius + stroke_width) * scale_factor;
+#endif
+            corner_position += scaled_extrude * (radius + stroke_width) * scale_factor;
         }
 
 #if defined(PROJECTION_GLOBE)
-        const float3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale, projectionVector[uboIndex]);
-        position = interpolateProjection(corner_position, corner_vector, ele, projectionVector[uboIndex]);
+        const float3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale, projection);
+        position = interpolateProjection(corner_position, corner_vector, ele, projection);
 #else
         position = projection.matrix * float4(corner_position, ele, 1);
 #endif
     } else {
+#if defined(TERRAIN)
+        position = projected_center;
+#else
 #if defined(PROJECTION_GLOBE)
-        position = projectTileWithElevation(circle_center, ele, projectionVector[uboIndex]);
+        position = interpolateProjection(circle_center, center_vector, ele, projection);
+#else
+        position = projection.matrix * float4(circle_center, ele, 1);
+#endif
+#endif
+#if defined(PROJECTION_GLOBE)
         if (position.z / position.w > 1.0) {
             position.xy = float2(10000.0);
         }
-#else
-        position = projection.matrix * float4(circle_center, ele, 1);
 #endif
 
         const float factor = props.scale_with_map ? paintParams.camera_to_center_distance : position.w;
@@ -132,7 +141,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     return {
         .position       = (props.pitch_with_map || (position.z >= 0.0 && position.z <= position.w))
-                              ? applyLayerDepth(position, projectionVector[uboIndex])
+                              ? applyLayerDepth(position, projection)
                               : position,
         .extrude        = extrude,
         .antialiasblur  = antialiasblur,
@@ -216,20 +225,11 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
 }
 ",
-        )
-    };
-}
+);
 
 pub(crate) const CIRCLE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;"),
-    fast_math: true,
-};
-
-pub(crate) const CIRCLE_GRID: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: circle_source!("    const float2 extrude = vertx.extrude;"),
+    source: CIRCLE_SOURCE,
     fast_math: true,
 };
