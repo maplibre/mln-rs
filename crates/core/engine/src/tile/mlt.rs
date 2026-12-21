@@ -453,8 +453,8 @@ struct Layer {
     extent: u32,
     geometry: GeometryValues,
     ids: Option<PresentVec<u64>>,
-    /// The property columns in wire order; of two with the same name, the
-    /// first.
+    /// The property columns, sorted by key.
+    /// Of two columns with the same name, the layer keeps the first in the tile.
     columns: Vec<(String, Column)>,
     column_index: HashMap<String, usize>,
     /// Pre-tessellated polygon triangles, rebased lazily on first geometry read.
@@ -533,6 +533,13 @@ impl Layer {
                 _ => return Err(format!("unsupported property column type {:?}", column.kind())),
             };
             layer.insert_column(next_name()?, values);
+        }
+        // Sorted by key, `MltFeature::properties` can build its map by appending.
+        layer.columns.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        for (i, (name, _)) in layer.columns.iter().enumerate() {
+            if let Some(index) = layer.column_index.get_mut(name) {
+                *index = i;
+            }
         }
         Ok(layer)
     }
