@@ -12,6 +12,11 @@ pub struct ColorReliefPaintProperties<S: Stage = Transitionable> {
     pub color_relief_color: S::ColorRamp,
     #[property(default = 1.0_f32)]
     pub color_relief_opacity: S::Of<f32>,
+    #[property(
+        name = "org.maplibre.mlnrs:color-relief-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub color_relief_lighting_mix: S::Of<f32>,
     #[property(default = ResamplingType::Linear)]
     pub resampling: S::Of<ResamplingType>,
 }

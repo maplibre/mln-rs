@@ -30,7 +30,7 @@ uniform_block! {
         pub brightness_high: f32,
         pub saturation_factor: f32,
         pub contrast_factor: f32,
-        pub pad1: f32,
+        pub lighting_mix: f32,
         pub pad2: f32,
         pub pad3: f32,
         /// The quad's top left corner (x, y) and top right corner (z, w), in

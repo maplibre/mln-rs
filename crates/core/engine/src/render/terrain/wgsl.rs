@@ -59,6 +59,46 @@ macro_rules! terrain_wgsl_surface {
             vertex: Some(concat!(
                 $crate::shadow_wgsl_project!(),
                 r"
+#ifdef LIGHTING
+// Surface slope `(dz/dx, dz/dy)` from the 12-texel cross
+// centered on `pos`, strictly inside the DEM's two-texel border.
+fn surface_slope(pos: vec2<f32>, dem_coords: vec4<f32>, dem_scale: vec4<f32>, tile_y: f32) -> vec2<f32> {
+    let dim = dem_coords.w;
+    if (dim == 0.0 || pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
+    let first = floor(coord);
+    let f = coord - first;
+    let texel = vec2<i32>(first);
+    let c00 = ground_texel_height(texel);
+    let c10 = ground_texel_height(texel + vec2<i32>(1, 0));
+    let c01 = ground_texel_height(texel + vec2<i32>(0, 1));
+    let c11 = ground_texel_height(texel + vec2<i32>(1, 1));
+    let top = c00 * (1.0 - f.x) + c10 * f.x;
+    let bottom = c01 * (1.0 - f.x) + c11 * f.x;
+
+    let l0 = ground_texel_height(texel + vec2<i32>(-1, 0));
+    let l1 = ground_texel_height(texel + vec2<i32>(-1, 1));
+    let r0 = ground_texel_height(texel + vec2<i32>(2, 0));
+    let r1 = ground_texel_height(texel + vec2<i32>(2, 1));
+    let u0 = ground_texel_height(texel + vec2<i32>(0, -1));
+    let u1 = ground_texel_height(texel + vec2<i32>(1, -1));
+    let d0 = ground_texel_height(texel + vec2<i32>(0, 2));
+    let d1 = ground_texel_height(texel + vec2<i32>(1, 2));
+
+    let h_left = (l0 * (1.0 - f.x) + c00 * f.x) * (1.0 - f.y) + (l1 * (1.0 - f.x) + c01 * f.x) * f.y;
+    let h_right = (c10 * (1.0 - f.x) + r0 * f.x) * (1.0 - f.y) + (c11 * (1.0 - f.x) + r1 * f.x) * f.y;
+    let h_up = (u0 * (1.0 - f.x) + u1 * f.x) * (1.0 - f.y) + top * f.y;
+    let h_down = bottom * (1.0 - f.y) + (d0 * (1.0 - f.x) + d1 * f.x) * f.y;
+
+    let inv_m = mix(dem_scale.xy, dem_scale.zw, tile_y);
+    let slope_x = (h_right - h_left) * 0.5 * terrain.exaggeration * inv_m.x;
+    let slope_y = (h_down - h_up) * 0.5 * terrain.exaggeration * inv_m.y;
+    return vec2<f32>(slope_x, slope_y);
+}
+#endif
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     // Where in the drape texture, its north-west corner at 0 and its rows from
@@ -72,6 +112,9 @@ struct VertexOutput {
 #ifdef SHADOWS
     @location(3) shadow_coord: vec3<f32>,
 #endif
+#ifdef LIGHTING
+    @location(4) ndotl: f32,
+#endif
 };
 
 @vertex
@@ -80,9 +123,13 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     let pos = vec2<f32>(in.pos.xy);
     let skirt = f32(in.pos.z);
-    let height = surface_height(pos, drawable.dem_coords);
-    let elev = height - skirt * terrain.skirt_length;
     let tile_pos = clamp(pos / 8192.0, vec2<f32>(0.0), vec2<f32>(1.0));
+    let height = surface_height(pos, drawable.dem_coords);
+#ifdef LIGHTING
+    let slope = surface_slope(pos, drawable.dem_coords, drawable.dem_scale, tile_pos.y);
+    let normal = normalize(vec3<f32>(slope, 1.0));
+#endif
+    let elev = height - skirt * terrain.skirt_length;
     var out: VertexOutput;
     out.position = projectTileFor3D(pos, elev, projection);
     out.drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz;
@@ -101,6 +148,21 @@ fn main(in: VertexInput) -> VertexOutput {
         projection,
     );
 #endif
+#ifdef LIGHTING
+#ifdef PROJECTION_GLOBE
+    let up = normalize(projection.anchor.xyz + projectToSphere(pos + projection.translate, pos, projection));
+    let east_raw = vec3<f32>(up.z, 0.0, -up.x);
+    let east_len = length(east_raw);
+    let east = select(vec3<f32>(1.0, 0.0, 0.0), east_raw / max(east_len, 1e-6), east_len > 1e-6);
+    let south = cross(east, up);
+    let lg = terrain.globe_light_dir.xyz;
+    let turned = vec3<f32>(-dot(lg, east), -dot(lg, south), dot(lg, up));
+    let local_light = mix(terrain.light_dir.xyz, turned, terrain.globe_light_dir.w);
+    out.ndotl = clamp(dot(normal, local_light), 0.0, 1.0);
+#else
+    out.ndotl = clamp(dot(normal, terrain.light_dir.xyz), 0.0, 1.0);
+#endif
+#endif
     return out;
 }
 "
@@ -117,6 +179,9 @@ struct FragmentInput {
 #ifdef SHADOWS
     @location(3) shadow_coord: vec3<f32>,
 #endif
+#ifdef LIGHTING
+    @location(4) ndotl: f32,
+#endif
 };
 
 @fragment
@@ -127,9 +192,22 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
                 $shade,
                 r"
 #ifdef SHADOWS
-    let occluded = shadow_occluded(in.shadow_coord, terrain.shadow_params.y);
-    let shadow_factor = 1.0 - terrain.shadow_params.x * occluded;
-    shaded = vec4<f32>(shaded.rgb * shadow_factor, shaded.a);
+    let occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w);
+    let neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    let neutral = 1.0;
+#endif
+#ifdef LIGHTING
+    let ndotl = clamp(in.ndotl, 0.0, 1.0);
+#ifdef SHADOWS
+    let direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
+#else
+    let direct = ndotl;
+#endif
+    let lit = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded = vec4<f32>(shaded.rgb * mix(vec3<f32>(neutral), lit, terrain.light_dir.w), shaded.a);
+#else
+    shaded = vec4<f32>(shaded.rgb * neutral, shaded.a);
 #endif
     return mln_fog(shaded, in.position.w);
 }

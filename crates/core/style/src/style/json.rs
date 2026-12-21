@@ -12,7 +12,7 @@ use crate::error::Error;
 use crate::expression::GlobalStateMap;
 use crate::feature::Value;
 use crate::layer::{Layer, SourceKind, convert_layer};
-use crate::light::{Light, convert_light};
+use crate::light::{Light, convert_light_with};
 use crate::member::is_extension_member;
 use crate::projection::{Projection, convert_projection};
 use crate::property::table::{Kind, Properties, StyleProperty, defined_properties};
@@ -213,8 +213,14 @@ impl Style {
                 let light = if value.is_null() {
                     Light::default()
                 } else {
-                    convert_light(&convertible, &functions, &mut error)
-                        .ok_or_else(|| conversion_error(&context, &error))?
+                    convert_light_with(
+                        &convertible,
+                        &functions,
+                        self.registry().experimental_style(),
+                        false,
+                        &mut error,
+                    )
+                    .ok_or_else(|| conversion_error(&context, &error))?
                 };
                 self.apply(Edit::SetLight(light))?;
             }

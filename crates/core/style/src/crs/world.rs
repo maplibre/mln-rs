@@ -44,6 +44,17 @@ impl GroundFrame {
         GroundFrame { east: scale(self.east, factor), north: scale(self.north, factor) }
     }
 
+    /// Grid units per ground meter along the grid's x and y axes.
+    /// The columns of the inverse frame give the ground displacement of
+    /// each grid step, even when the axes are skewed.
+    #[must_use]
+    pub fn grid_units_per_meter(self) -> Option<[f64; 2]> {
+        let Self { east: [ex, ey], north: [nx, ny] } = self;
+        let area = (ex * ny - nx * ey).abs();
+        let scale = [area / ey.hypot(ny), area / ex.hypot(nx)];
+        scale.iter().all(|s| s.is_finite() && *s > 0.0).then_some(scale)
+    }
+
     /// Whether every component of the frame is finite.
     #[must_use]
     pub fn is_finite(self) -> bool {

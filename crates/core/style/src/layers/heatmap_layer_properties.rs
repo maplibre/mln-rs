@@ -30,6 +30,8 @@ pub struct HeatmapPaintProperties<S: Stage = Transitionable> {
     pub heatmap_radius: S::Of<f32>,
     #[property(data_driven, default = 1.0_f32)]
     pub heatmap_weight: S::Of<f32>,
+    #[property(name = "org.maplibre.mlnrs:heatmap-lighting-mix", default = 0.0_f32)]
+    pub heatmap_lighting_mix: S::Of<f32>,
 }
 /// The default `heatmap-color`.
 #[must_use]

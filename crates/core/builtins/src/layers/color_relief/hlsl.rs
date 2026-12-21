@@ -5,6 +5,9 @@ pub(crate) const COLOR_RELIEF: HlslSource = HlslSource {
 struct Varyings {
     float4 position : SV_Position;
     float2 pos : TEXCOORD0;
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal : TEXCOORD1;
+#endif
 };
 ",
     vertex: &[r"
@@ -12,6 +15,9 @@ Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 
     output.position = projectTile(float2(input.a_pos), float2(input.a_pos));
+#ifdef PROJECTION_GLOBE
+    output.globe_normal = globeSurfaceNormal(float2(input.a_pos), float2(input.a_pos));
+#endif
 
     float2 dimension = tilePropsVector[ubo_index].dimension;
     float2 epsilon = 2.0 / dimension;
@@ -80,7 +86,12 @@ float4 main(Varyings input) : SV_Target {
     float denom = el_r - el_l;
     float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
 
-    return mln_fog(props.opacity * lerp(color_l, color_r, t), input.position);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(props.opacity * lerp(color_l, color_r, t), ndotl, props.lighting_mix), input.position);
 }
 "],
 };

@@ -48,8 +48,7 @@ const FRUSTUM_NDCS: [(f64, f64); 8] =
 pub struct ShadowParams {
     /// Effective shadow intensity in `[0, 1]` after horizon fade.
     pub intensity: f32,
-    /// Neutral darkening factor for ground and terrain surfaces:
-    /// `intensity * d / (1 - light_intensity + d)` with `d = light_intensity * cos(polar)`.
+    /// Neutral shadow darkening for unlit ground.
     pub ground_darkening: f32,
     /// Receiver normal-offset bias in meters (proportional to one shadow texel).
     pub normal_bias_m: f32,
@@ -397,10 +396,9 @@ impl ShadowFit {
         };
         let frame_receiver = ShadowFrameReceiver { flat_z, globe_rows };
 
-        // Ground darkening matches a bright horizontal surface's directional share.
-        let d = light_intensity * cos_polar;
-        let denom = 1.0 - light_intensity + d;
-        let ground_darkening = if denom > 1e-6 { intensity * d / denom } else { 0.0 };
+        let direct = light_intensity * cos_polar;
+        let total = 1.0 - light_intensity + direct;
+        let ground_darkening = if total > 1e-6 { (intensity * direct / total) as f32 } else { 0.0 };
 
         let texel_meters = texel_px * meters_per_pixel;
         // Normal offset proportional to 1.5 shadow texels keeps self-shadowing
@@ -413,7 +411,7 @@ impl ShadowFit {
 
         let params = ShadowParams {
             intensity: intensity as f32,
-            ground_darkening: ground_darkening as f32,
+            ground_darkening,
             normal_bias_m: normal_bias_m as f32,
             depth_bias: depth_bias as f32,
             slope_bias: slope_bias as f32,

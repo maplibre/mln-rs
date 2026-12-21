@@ -487,6 +487,9 @@ pub struct Evaluation {
     /// Whether the layer casts directional shadows into the frame's shadow map
     /// when `light.shadow-intensity > 0`.
     pub casts_shadow: bool,
+    /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit
+    /// `light.org.maplibre.mlnrs:ground-lighting-mix` for draped ground layers.
+    pub lighting_mix: Option<f32>,
 }
 
 impl Evaluation {
@@ -507,6 +510,7 @@ impl Evaluation {
         max_elevation: 0.0,
         min_elevation_from_buckets: false,
         casts_shadow: false,
+        lighting_mix: None,
     };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };
@@ -1429,6 +1433,12 @@ pub trait RenderLayer {
         self.base().evaluation.casts_shadow
     }
 
+    /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit
+    /// `light.org.maplibre.mlnrs:ground-lighting-mix` for draped ground layers.
+    fn lighting_mix(&self) -> Option<f32> {
+        self.base().evaluation.lighting_mix
+    }
+
     /// Whether the layer's draws can draw into a shared target
     /// ([`Layer::ROUTES`]).
     fn routes(&self) -> bool;
@@ -1531,6 +1541,9 @@ pub trait RenderLayer {
     /// Drops the map frame's draws of the layer, which a frame over terrain
     /// draws only in drapes; its tile values stay, for the drapes.
     fn remove_frame_draws(&mut self);
+
+    /// The main draw group, where an isolated ground receiver takes its shadow.
+    fn main_group(&mut self) -> &mut Group;
 
     /// Visits the groups of the layer's draws of the frame that take a place
     /// in the layers' order and depth, in drawing order: none unless the
@@ -1860,6 +1873,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.draws_dirty = true;
         self.prepared_epochs = None;
         self.clip_occluders.clear();
+    }
+
+    fn main_group(&mut self) -> &mut Group {
+        self.draws.main()
     }
 
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {

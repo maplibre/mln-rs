@@ -6,18 +6,29 @@ pub(crate) const BACKGROUND: HlslSource = HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal : TEXCOORD0;
+#endif
 };
 ",
     vertex: &[r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
     output.position = projectTile(float2(input.a_pos), float2(input.a_pos));
+#ifdef PROJECTION_GLOBE
+    output.globe_normal = globeSurfaceNormal(float2(input.a_pos), float2(input.a_pos));
+#endif
     return output;
 }
 "],
     fragment: &[r"
 float4 main(Varyings input) : SV_Target {
-    return mln_fog(props.color * props.opacity, input.position);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(props.color * props.opacity, ndotl, props.lighting_mix), input.position);
 }
 "],
 };
@@ -28,6 +39,9 @@ struct Varyings {
     float4 position : SV_Position;
     float2 pos_a : TEXCOORD0;
     float2 pos_b : TEXCOORD1;
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal : TEXCOORD2;
+#endif
 };
 ",
     vertex: &[
@@ -47,6 +61,9 @@ Varyings main(VertexInput input) {
                               float2(input.a_pos));
 
     output.position = projectTile(float2(input.a_pos), float2(input.a_pos));
+#ifdef PROJECTION_GLOBE
+    output.globe_normal = globeSurfaceNormal(float2(input.a_pos), float2(input.a_pos));
+#endif
     return output;
 }
 ",
@@ -67,7 +84,12 @@ float4 main(Varyings input) : SV_Target {
         color2 = image_texture.Sample(image_sampler, pos2);
     }
 
-    return mln_fog(lerp(color1, color2, props.mix) * props.opacity, input.position);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(lerp(color1, color2, props.mix) * props.opacity, ndotl, props.lighting_mix), input.position);
 }
 "],
 };

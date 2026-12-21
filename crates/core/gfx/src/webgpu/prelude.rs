@@ -238,6 +238,10 @@ fn projectTileFor3D(pos: vec2<f32>, elevation: f32, projection: ProjectionUBO) -
     return interpolateProjectionFor3D(pos, projectToSphere(pos + projection.translate, pos, projection), elevation, projection);
 }
 
+fn globeSurfaceNormal(pos: vec2<f32>, rawPos: vec2<f32>, projection: ProjectionUBO) -> vec3<f32> {
+    return projection.anchor.xyz + projectToSphere(pos + projection.translate, rawPos, projection);
+}
+
 fn applyLayerDepth(position: vec4<f32>, projection: ProjectionUBO) -> vec4<f32> {
     return position;
 }
@@ -322,5 +326,24 @@ fn mln_fog(color: vec4<f32>, inv_w: f32) -> vec4<f32> {
     let surface = pow(max(color.rgb / color.a, vec3<f32>(0.0)), gamma);
     let mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return vec4<f32>(pow(mixed, 1.0 / gamma) * color.a, color.a);
+}
+
+fn mln_globe_ndotl(globe_normal: vec3<f32>) -> f32 {
+    let n_len = length(globe_normal);
+    let globe = select(
+        paintParams.light_ambient.w,
+        max(dot(globe_normal / max(n_len, 1e-6), paintParams.light_globe_dir.xyz), 0.0),
+        n_len > 1e-6,
+    );
+    return mix(paintParams.light_ambient.w, globe, paintParams.light_globe_dir.w);
+}
+
+fn mln_light(color: vec4<f32>, ndotl: f32, lighting_mix: f32) -> vec4<f32> {
+    if (lighting_mix <= 0.0) {
+        return color;
+    }
+    let lit = min(vec3<f32>(1.0), paintParams.light_ambient.rgb + paintParams.light_direct.rgb * clamp(ndotl, 0.0, 1.0));
+    let factor = mix(vec3<f32>(1.0), lit, lighting_mix);
+    return vec4<f32>(color.rgb * factor, color.a);
 }
 ";

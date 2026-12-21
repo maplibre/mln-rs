@@ -87,7 +87,7 @@ pub mod terrain {
 
     /// HLSL terrain helpers.
     pub mod hlsl {
-        pub use crate::render::terrain::hlsl::GROUND_HEIGHT;
+        pub use crate::render::terrain::hlsl::{GROUND_HEIGHT, SURFACE_LIGHTING, TERRAIN};
     }
 
     pub mod msl {

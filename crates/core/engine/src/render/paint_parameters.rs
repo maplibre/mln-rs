@@ -491,7 +491,7 @@ impl<'a> PaintParameters<'a> {
         clip_masks: &'b mut ClipMasks,
         layer_composite: Option<&'b mut LayerComposite>,
         size: Size,
-        lit: bool,
+        into: DrawsInto,
     ) -> PaintParameters<'b> {
         let proj_matrix = &transform.proj_matrix;
         let scissor = Scissor::whole(size);
@@ -512,7 +512,7 @@ impl<'a> PaintParameters<'a> {
             clip_masks,
             layer_composite,
             composites_with_frame_depth: false,
-            into: DrawsInto::Drape { lit },
+            into,
             shared_target_size: None,
             terrain: false,
             ground: None,
@@ -526,13 +526,13 @@ impl<'a> PaintParameters<'a> {
         }
     }
 
-    /// A drape uses its own projection and leaves fog to the terrain surface.
+    /// A drape uses its own projection and leaves fog and ground lighting to the terrain surface.
     #[must_use]
     pub(crate) fn drape_paint_params(&self, transform: &TransformParameters, size: Size) -> GlobalPaintParamsUBO {
         let proj = &transform.proj_matrix;
         let pixels_to_gl_units =
             [(proj.x_axis.x / transform.pixel_scale) as f32, (proj.y_axis.y / transform.pixel_scale) as f32];
-        global_paint_params_ubo(&transform.view, size, pixels_to_gl_units, self.pixel_ratio, 1.0, &Fog::NONE)
+        global_paint_params_ubo(&transform.view, size, pixels_to_gl_units, self.pixel_ratio, 1.0, &Fog::NONE, None)
     }
 
     /// The frame as a layer reads it, to make its draws.
@@ -560,9 +560,11 @@ impl<'a> PaintParameters<'a> {
     }
 
     /// What every draw of the encode reads of its frame: the target's size
-    /// and the pixels' scale, the camera, the frame's values and its fog.
+    /// and the pixels' scale, the camera, the frame's values, its light and its fog.
     #[must_use]
     pub(crate) fn global_paint_params(&self) -> GlobalPaintParamsUBO {
+        let ground_light = (!matches!(self.into, DrawsInto::Drape { .. }))
+            .then(|| crate::render::light::GroundLight::of(self.light, self.view()));
         global_paint_params_ubo(
             self.view(),
             self.renderable_size,
@@ -570,6 +572,7 @@ impl<'a> PaintParameters<'a> {
             self.pixel_ratio,
             self.symbol_fade_change,
             &self.fog,
+            ground_light.as_ref(),
         )
     }
 
@@ -578,7 +581,7 @@ impl<'a> PaintParameters<'a> {
     /// drape's own, or a scaled shared target's.
     #[must_use]
     pub(crate) fn own_paint_params(&self) -> Option<GlobalPaintParamsUBO> {
-        if matches!(self.into, DrawsInto::Drape { .. }) {
+        if !matches!(self.into, DrawsInto::Map) {
             return Some(self.global_paint_params());
         }
         let size = self.shared_target_size?;
@@ -1072,7 +1075,16 @@ fn global_paint_params_ubo(
     pixel_ratio: f32,
     symbol_fade_change: f32,
     fog: &Fog,
+    ground_light: Option<&crate::render::light::GroundLight>,
 ) -> GlobalPaintParamsUBO {
+    let (light_ambient, light_direct, light_globe_dir) = match ground_light {
+        Some(light) => (
+            [light.ambient[0], light.ambient[1], light.ambient[2], light.flat_ndotl],
+            [light.direct[0], light.direct[1], light.direct[2], 0.0],
+            [light.globe_dir[0], light.globe_dir[1], light.globe_dir[2], view.projection_transition() as f32],
+        ),
+        None => ([0.0; 4], [0.0; 4], [0.0; 4]),
+    };
     GlobalPaintParamsUBO {
         units_to_pixels: [1.0 / pixels_to_gl_units[0], 1.0 / pixels_to_gl_units[1]],
         world_size: [size.width as f32, size.height as f32],
@@ -1089,6 +1101,9 @@ fn global_paint_params_ubo(
         fog_depth_range: fog.depth_range,
         fog_ground_blend: fog.ground_blend,
         fog_horizon_blend: fog.horizon_blend,
+        light_ambient,
+        light_direct,
+        light_globe_dir,
     }
 }
 

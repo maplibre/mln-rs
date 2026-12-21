@@ -67,3 +67,11 @@ properties. Adding a layer or setting a property explicitly returns an error.
   A layer's `org.maplibre.mlnrs:destination-target` names the target it draws
   into. Plugins can read these targets, as in the
   [image processing example](crates/plugins/image-process/README.md).
+- `org.maplibre.mlnrs:ground-lighting-mix` in the root `light` object controls
+  how much light reaches ground layers, from `0` (off, the default) to `1`
+  (fully lit). Background, fill, line, raster, hillshade and color relief layers
+  inherit this value. Circle, heatmap and symbol layers default to `0`. Set
+  `org.maplibre.mlnrs:<type>-lighting-mix` on a layer to override its default.
+  Terrain uses the DEM slope and the globe uses the surface normal. When a
+  non-normal blend requires terrain layers with different mixes to share a
+  texture, each layer receives flat lighting before blending.

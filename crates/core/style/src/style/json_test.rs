@@ -169,6 +169,57 @@ fn collision_groups_are_skipped_on_load_and_refused_on_edit_by_default() {
     assert_fails(style_with_dots().add_layer(labels, None), ErrorKind::InvalidArgument, "experimental");
 }
 
+#[test]
+fn ground_lighting_mix_is_skipped_on_load_and_refused_on_edit_by_default() {
+    const GROUND_MIX: &str = "org.maplibre.mlnrs:ground-lighting-mix";
+    const LINE_MIX: &str = "org.maplibre.mlnrs:line-lighting-mix";
+    const SYMBOL_MIX: &str = "org.maplibre.mlnrs:symbol-lighting-mix";
+
+    let doc = format!(
+        r#"{{"version":8,"light":{{"intensity":0.5,"{GROUND_MIX}":0.75}},"sources":{{"points":{EMPTY_GEOJSON_SOURCE}}},"layers":[
+            {{"id":"route","type":"line","source":"points","paint":{{"{LINE_MIX}":0,"line-width":4}}}},
+            {{"id":"arrows","type":"symbol","source":"points","paint":{{"{SYMBOL_MIX}":1,"icon-opacity":0.9}}}}
+        ]}}"#
+    );
+
+    let mut standard = Style::new(StyleRegistry::with_builtins());
+    standard.load_json(&doc);
+    assert_eq!(standard.root_property_json("light").unwrap().as_deref(), Some(r#"{"intensity":0.5}"#));
+    assert_eq!(property(&standard, "route", "line-width").as_deref(), Some("4.0"));
+    assert_eq!(property(&standard, "route", LINE_MIX), None);
+    assert_eq!(property(&standard, "arrows", SYMBOL_MIX), None);
+
+    assert_fails(
+        standard.set_root_property_json("light", &format!(r#"{{"{GROUND_MIX}":1}}"#)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(standard.set_layer_property_json("route", LINE_MIX, "0"), ErrorKind::InvalidArgument, "experimental");
+    assert_fails(
+        standard.set_layer_property_json("route", &format!("{LINE_MIX}-transition"), r#"{"duration":100}"#),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(
+        standard.set_layer_property_json("arrows", SYMBOL_MIX, "1"),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+
+    let mut experimental = Style::new(StyleRegistry::experimental_builtins());
+    experimental.load_json(&doc);
+    assert!(experimental.root_property_json("light").unwrap().unwrap().contains(GROUND_MIX));
+    assert_eq!(property(&experimental, "route", LINE_MIX).as_deref(), Some("0.0"));
+    assert_eq!(property(&experimental, "arrows", SYMBOL_MIX).as_deref(), Some("1.0"));
+    assert!(experimental.layer("route").unwrap().members().is_empty());
+
+    experimental.set_root_property_json("light", &format!(r#"{{"{GROUND_MIX}":0.5}}"#)).unwrap();
+    set_property(&mut experimental, "route", LINE_MIX, "0.25");
+    assert_eq!(property(&experimental, "route", LINE_MIX).as_deref(), Some("0.25"));
+    set_property(&mut experimental, "route", LINE_MIX, "null");
+    assert_eq!(property(&experimental, "route", LINE_MIX), None);
+}
+
 /// A name of an extension's (`<namespace>:<name>`) that a layer's type has
 /// a property of is that property, not a member of the layer.
 #[test]

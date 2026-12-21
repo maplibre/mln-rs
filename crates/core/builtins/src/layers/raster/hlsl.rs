@@ -7,6 +7,9 @@ struct Varyings {
     float3 pos0 : TEXCOORD0;
     float3 pos1 : TEXCOORD1;
     float2 fade : TEXCOORD2;
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal : TEXCOORD3;
+#endif
 };
 ",
     vertex: &[r"
@@ -29,6 +32,9 @@ Varyings main(VertexInput input) {
     float2 projective = (across_top * fractional.x + down_left * fractional.y + top_left) / denominator;
     float2 position = lerp(projective, bilinear, props.image_warp.z);
     output.position = projectTile(position, position);
+#ifdef PROJECTION_GLOBE
+    output.globe_normal = globeSurfaceNormal(position, position);
+#endif
 
     // We are using Int16 for texture position coordinates to give us enough precision for
     // fractional coordinates. We use 8192 to scale the texture coordinates in the buffer
@@ -76,7 +82,12 @@ float4 main(Varyings input) : SV_Target {
     float3 high_vec = float3(props.brightness_low, props.brightness_low, props.brightness_low);
     float3 low_vec = float3(props.brightness_high, props.brightness_high, props.brightness_high);
 
-    return mln_fog(float4(lerp(high_vec, low_vec, rgb) * alpha, alpha), input.position);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(float4(lerp(high_vec, low_vec, rgb) * alpha, alpha), ndotl, props.lighting_mix), input.position);
 }
 "],
 };

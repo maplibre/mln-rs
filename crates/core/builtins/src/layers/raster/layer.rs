@@ -34,7 +34,7 @@ use mln_style::types::{RasterResamplingType, ResamplingType};
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 use crate::layers::raster::programs;
 use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
-use crate::layers::{opaque_2d, opaque_image};
+use crate::layers::{draped_lighting_mix, layer_lighting_mix, opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE0_SLOT: TextureSlot = programs::RASTER.texture_slot("image0");
@@ -189,7 +189,7 @@ impl RenderRasterLayer {
     /// Gives the frame's draws of the layer of `values`, in `group`, what
     /// they share: how they composite, and their block, which puts their
     /// vertices on `quad`.
-    fn share_frame_draws(values: &LayerValues<Raster>, group: &mut Group, quad: &ImageQuad) {
+    fn share_frame_draws(values: &LayerValues<Raster>, frame: &LayerFrame<'_>, group: &mut Group, quad: &ImageQuad) {
         let composite = Self::composite(&values.evaluated);
         let evaluated = &values.evaluated.paint;
         let props = RasterEvaluatedPropsUBO {
@@ -199,7 +199,7 @@ impl RenderRasterLayer {
             brightness_high: *evaluated.raster_brightness_max.uniform(),
             saturation_factor: saturation_factor(*evaluated.raster_saturation.uniform()),
             contrast_factor: contrast_factor(*evaluated.raster_contrast.uniform()),
-            pad1: 0.0,
+            lighting_mix: layer_lighting_mix(frame, *evaluated.raster_lighting_mix.uniform()),
             pad2: 0.0,
             pad3: 0.0,
             coords_top: quad.coords_top,
@@ -332,7 +332,11 @@ impl Layer for RenderRasterLayer {
             return Evaluation::NONE;
         }
         let evaluation = if Self::draws_opaque(evaluated) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
-        Evaluation { drapes_by_zoom: false, ..evaluation }
+        Evaluation {
+            drapes_by_zoom: false,
+            lighting_mix: draped_lighting_mix(*evaluated.paint.raster_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// The images' shader.
@@ -444,6 +448,6 @@ impl Layer for RenderRasterLayer {
         self.parent_textures.retain(|image, _| parent_images.contains(image));
 
         let quad = render_tiles.iter().find_map(|tile| tile.data()).map_or(ImageQuad::TILE, RasterTile::quad);
-        Self::share_frame_draws(cx.values, out.main(), &quad);
+        Self::share_frame_draws(cx.values, cx.frame, out.main(), &quad);
     }
 }

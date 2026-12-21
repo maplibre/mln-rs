@@ -37,6 +37,9 @@ struct VertexOutput {
     // How much of the circle the ground in front of its center leaves.
     @location(9) visibility: f32,
 #endif
+#ifdef PROJECTION_GLOBE
+    @location(10) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
@@ -124,12 +127,14 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef PROJECTION_GLOBE
         let corner_vector = globeRotateVector(center_vector, extrude * angle_scale, projection);
         position = interpolateProjection(corner_position, corner_vector, ele, projection);
+        out.globe_normal = projection.anchor.xyz + corner_vector;
 #else
         position = projection.matrix * vec4<f32>(corner_position, ele, 1.0);
 #endif
     } else {
 #ifdef PROJECTION_GLOBE
         position = projectTileWithElevation(circle_center, ele, projection);
+        out.globe_normal = globeSurfaceNormal(circle_center, vec2<f32>(0.0, 0.0), projection);
         if (position.z / position.w > 1.0) {
             position.x = 10000.0;
             position.y = 10000.0;
@@ -191,6 +196,9 @@ struct FragmentInput {
 #ifdef TERRAIN
     @location(9) visibility: f32,
 #endif
+#ifdef PROJECTION_GLOBE
+    @location(10) globe_normal: vec3<f32>,
+#endif
 };
 
 @fragment
@@ -244,11 +252,17 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     }
 
     let final_color = mix(color * opacity, stroke_color * stroke_opacity, color_t);
-#ifdef TERRAIN
-    return mln_fog(opacity_t * final_color * in.visibility, in.position.w);
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.globe_normal);
 #else
-    return mln_fog(opacity_t * final_color, in.position.w);
+    let ndotl = paintParams.light_ambient.w;
 #endif
+#ifdef TERRAIN
+    let shaded = opacity_t * final_color * in.visibility;
+#else
+    let shaded = opacity_t * final_color;
+#endif
+    return mln_fog(mln_light(shaded, ndotl, props.lighting_mix), in.position.w);
 }
 ";
 

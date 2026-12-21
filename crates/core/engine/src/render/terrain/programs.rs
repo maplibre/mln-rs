@@ -38,7 +38,10 @@ pub const TERRAIN_SURFACE: ProgramBuffer = ProgramBuffer::uniform::<TerrainSurfa
 /// fragment stages).
 pub const TERRAIN_SURFACE_BOTH: ProgramBuffer = ProgramBuffer { stages: Stages::Both, ..TERRAIN_SURFACE };
 
-/// Raise the grid to the tile's DEM and apply fog to its shaded drape.
+/// Define enabling DEM surface-normal lighting on terrain surface shaders.
+pub const LIGHTING_DEFINE: &str = "LIGHTING";
+
+/// Raise the grid to the tile's DEM and apply lighting, shadows, and fog to its shaded drape.
 pub static TERRAIN: Program = Program {
     name: "TerrainShader",
     buffers: &[TERRAIN_DRAWABLE, TERRAIN_SURFACE_BOTH],
@@ -51,14 +54,15 @@ pub static TERRAIN: Program = Program {
     instance_attributes: &[],
     textures: &[SHADOW_MAP, ProgramTexture::new("drape", Stages::Fragment), GROUND_DEM],
     properties: &[],
-    defines: &[SHADOWS_DEFINE],
+    defines: &[SHADOWS_DEFINE, LIGHTING_DEFINE],
     sources: Sources::NONE
         .wgsl(&wgsl::TERRAIN)
         .msl(&msl::TERRAIN)
         .hlsl(&hlsl::TERRAIN)
         .glsl(&glsl::TERRAIN)
         .spirv(mln_gfx::include_spirv!("../../spirv/TerrainShader.br"))
-        .glsl_es(&glsl::TERRAIN_ES),
+        .glsl_es(&glsl::TERRAIN_ES)
+        .defines(&[LIGHTING_DEFINE]),
 };
 
 /// The ground's depth: the terrain's surface, as [`TERRAIN`] raises it,

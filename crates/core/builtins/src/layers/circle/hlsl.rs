@@ -65,12 +65,14 @@ Varyings main(VertexInput input) {
 #ifdef PROJECTION_GLOBE
         float3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale);
         output.position = interpolateProjection(corner_position, corner_vector, ele);
+        output.globe_normal = MLN_PROJECTION.anchor.xyz + corner_vector;
 #else
         output.position = mul(MLN_PROJECTION.matrix, float4(corner_position, ele, 1.0));
 #endif
     } else {
 #ifdef PROJECTION_GLOBE
         output.position = projectTileWithElevation(circle_center, ele);
+        output.globe_normal = globeSurfaceNormal(circle_center, float2(0.0, 0.0));
         if (output.position.z / output.position.w > 1.0) {
             output.position.xy = (float2)10000.0;
         }
@@ -153,6 +155,9 @@ struct Varyings {
 #ifdef TERRAIN
     float visibility : TEXCOORD9;
 #endif
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal : TEXCOORD10;
+#endif
 };
 ",
     vertex: &[GROUND_VISIBILITY, PACKED, VERTEX],
@@ -205,7 +210,12 @@ float4 main(Varyings input) : SV_Target {
 #ifdef TERRAIN
     fragColor *= input.visibility;
 #endif
-    return mln_fog(fragColor, input.position);
+#ifdef PROJECTION_GLOBE
+    float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+    float ndotl = paintParams.light_ambient.w;
+#endif
+    return mln_fog(mln_light(fragColor, ndotl, props.lighting_mix), input.position);
 }
 "],
 };

@@ -166,7 +166,7 @@ impl RenderCircleLayer {
             stroke_opacity: *evaluated.circle_stroke_opacity.uniform(),
             scale_with_map: i32::from(*evaluated.circle_pitch_scale.uniform() == CirclePitchScaleType::Map),
             pitch_with_map: i32::from(*evaluated.circle_pitch_alignment.uniform() == AlignmentType::Map),
-            pad1: 0.0,
+            lighting_mix: evaluated.circle_lighting_mix.uniform().clamp(0.0, 1.0),
         }
     }
 }
@@ -195,7 +195,7 @@ impl Layer for RenderCircleLayer {
             && (evaluated.circle_opacity.constant_or(&1.0) > 0.0
                 || evaluated.circle_stroke_opacity.constant_or(&1.0) > 0.0)
         {
-            Evaluation::TRANSLUCENT
+            Evaluation { lighting_mix: Some(*evaluated.circle_lighting_mix.uniform()), ..Evaluation::TRANSLUCENT }
         } else {
             Evaluation::NONE
         }

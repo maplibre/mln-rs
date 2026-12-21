@@ -211,15 +211,9 @@ impl RenderOrchestrator {
             DrawOrder::BottomUp
                 if parameters.pass_state.pass == Pass::Translucent && self.ground_shadow_pass.is_active() =>
             {
-                let mut ground_drawn = false;
-                for layer in &mut self.layers {
-                    if !ground_drawn
-                        && !layer.is_routed()
-                        && layer.is_renderable()
-                        && (layer.volume() || layer.casts_shadow())
-                    {
+                for (index, layer) in self.layers.iter_mut().enumerate() {
+                    if index == self.ground_shadow_pass.before_layer() {
                         self.ground_shadow_pass.render(gpu, parameters);
-                        ground_drawn = true;
                     }
                     layer.render(gpu, parameters, order, false);
                 }
@@ -554,6 +548,7 @@ impl RenderOrchestrator {
         }
         self.stacks = if frame.terrain {
             let layers = &mut self.layers;
+            let light = paint_parameters.light;
             let draped = |&index: &u32| {
                 let layer = &mut layers[index as usize];
                 // A routed layer draws in its shared target's pass, in no
@@ -565,12 +560,15 @@ impl RenderOrchestrator {
                     return Some((index, Some(Draped::OnGround)));
                 }
                 let draped = layer.terrain().drapes().then(|| {
+                    let mix = light.resolved_ground_lighting_mix(
+                        layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER),
+                    );
                     if layer.surface_shading(&paint_parameters.frame()).is_some() {
-                        Draped::Lit
+                        Draped::Lit(mix)
                     } else if layer.blends() {
-                        Draped::Blends
+                        Draped::Blends(mix)
                     } else {
-                        Draped::Plain
+                        Draped::Plain(mix)
                     }
                 });
                 Some((index, draped))
@@ -583,6 +581,13 @@ impl RenderOrchestrator {
         if let Some(drapes) = self.terrain.begin_drapes(paint_parameters, self.stacks.len()) {
             let mut contents = SourceContents::default();
             for stack in 0..self.stacks.len() {
+                let lit = self.stacks.lit_layer(stack).is_some();
+                let blend_light = self.stacks.lights_before_blending(stack).then(|| {
+                    let light = paint_parameters.light;
+                    let [r, g, b] =
+                        crate::render::light::GroundLight::of(light, paint_parameters.view()).flat_factor(1.0);
+                    [r, g, b, *light.ground_lighting_mix.uniform()]
+                });
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
                         &*self.layers[*index as usize],
@@ -591,8 +596,7 @@ impl RenderOrchestrator {
                         &self.found_tiles,
                         &mut contents,
                     );
-                    let lit = self.stacks.lit_layer(stack).is_some();
-                    drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit);
+                    drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit, blend_light);
                 }
             }
             let allow_defer = update_parameters.mode == MapMode::Continuous && update_parameters.still_image.is_none();
@@ -612,13 +616,12 @@ impl RenderOrchestrator {
                         &mut contents,
                     );
                     let render_layer = &mut *self.layers[*index as usize];
-                    let lit = self.stacks.lit_layer(stack).is_some();
                     let stores = crate::layer::render_layer::FrameStores {
                         images: self.tile_store.images(),
                         atlas: self.tile_store.atlas_ref(),
                         placements: &self.placements,
                     };
-                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, lit, stores);
+                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, stores);
                     if continuous {
                         prepared = prepared.merge(render_layer.repaint());
                     }
@@ -641,11 +644,10 @@ impl RenderOrchestrator {
         );
         self.ground_shadow_pass.update(
             gpu,
-            paint_parameters.context,
-            paint_parameters.transform_params,
+            paint_parameters,
             update_parameters,
-            paint_parameters.shadow.as_deref(),
-            frame.terrain,
+            frame.background_lighting_mix,
+            &mut self.layers,
             &globe_cover,
         );
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());

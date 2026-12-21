@@ -14,4 +14,9 @@ pub struct BackgroundPaintProperties<S: Stage = Transitionable> {
     pub background_opacity: S::Of<f32>,
     #[property(cross_faded, default = Image::default())]
     pub background_pattern: S::Of<Image>,
+    #[property(
+        name = "org.maplibre.mlnrs:background-lighting-mix",
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub background_lighting_mix: S::Of<f32>,
 }

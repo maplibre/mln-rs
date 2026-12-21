@@ -79,6 +79,45 @@ static float surface_height(float2 pos, float4 dem_coords, texture2d<float, acce
     return ground_height(pos, dem_coords, dem, props);
 }
 
+#if defined(LIGHTING)
+static float2 surface_slope(float2 pos, float4 dem_coords, float4 dem_scale, float tile_y,
+                            texture2d<float, access::read> dem, device const TerrainSurfaceUBO& props) {
+    const float dim = dem_coords.w;
+    if (dim == 0.0 || pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y) {
+        return float2(0.0, 0.0);
+    }
+    const float2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
+    const float2 first = floor(coord);
+    const float2 f = coord - first;
+    const int2 texel = int2(first);
+    const float c00 = ground_texel_height(dem, texel, props);
+    const float c10 = ground_texel_height(dem, texel + int2(1, 0), props);
+    const float c01 = ground_texel_height(dem, texel + int2(0, 1), props);
+    const float c11 = ground_texel_height(dem, texel + int2(1, 1), props);
+    const float top = c00 * (1.0 - f.x) + c10 * f.x;
+    const float bottom = c01 * (1.0 - f.x) + c11 * f.x;
+
+    const float l0 = ground_texel_height(dem, texel + int2(-1, 0), props);
+    const float l1 = ground_texel_height(dem, texel + int2(-1, 1), props);
+    const float r0 = ground_texel_height(dem, texel + int2(2, 0), props);
+    const float r1 = ground_texel_height(dem, texel + int2(2, 1), props);
+    const float u0 = ground_texel_height(dem, texel + int2(0, -1), props);
+    const float u1 = ground_texel_height(dem, texel + int2(1, -1), props);
+    const float d0 = ground_texel_height(dem, texel + int2(0, 2), props);
+    const float d1 = ground_texel_height(dem, texel + int2(1, 2), props);
+
+    const float h_left = (l0 * (1.0 - f.x) + c00 * f.x) * (1.0 - f.y) + (l1 * (1.0 - f.x) + c01 * f.x) * f.y;
+    const float h_right = (c10 * (1.0 - f.x) + r0 * f.x) * (1.0 - f.y) + (c11 * (1.0 - f.x) + r1 * f.x) * f.y;
+    const float h_up = (u0 * (1.0 - f.x) + u1 * f.x) * (1.0 - f.y) + top * f.y;
+    const float h_down = bottom * (1.0 - f.y) + (d0 * (1.0 - f.x) + d1 * f.x) * f.y;
+
+    const float2 inv_m = mix(dem_scale.xy, dem_scale.zw, tile_y);
+    const float slope_x = (h_right - h_left) * 0.5 * props.exaggeration * inv_m.x;
+    const float slope_y = (h_down - h_up) * 0.5 * props.exaggeration * inv_m.y;
+    return float2(slope_x, slope_y);
+}
+#endif
+
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 drape_pos;
@@ -90,6 +129,9 @@ struct FragmentStage {
 #if defined(SHADOWS)
     float3 shadow_coord;
 #endif
+#if defined(LIGHTING)
+    float ndotl;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -97,10 +139,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const ProjectionUBO& projection = projectionVector[uboIndex];
     const float2 pos = float2(vertx.pos.xy);
     const float skirt = float(vertx.pos.z);
+    const float2 tile_pos = clamp(pos / 8192.0, float2(0.0), float2(1.0));
     const float height = surface_height(pos, drawable.dem_coords, ground_dem, terrain);
+#if defined(LIGHTING)
+    const float2 slope = surface_slope(pos, drawable.dem_coords, drawable.dem_scale, tile_pos.y, ground_dem, terrain);
+    const float3 normal = normalize(float3(slope, 1.0));
+#endif
     const float elev = height - skirt * terrain.skirt_length;
     const float4 position = projectTileFor3D(pos, elev, projection);
-    const float2 tile_pos = clamp(pos / 8192.0, float2(0.0), float2(1.0));
     FragmentStage out;
     out.position = position;
     out.drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz;
@@ -119,6 +165,21 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         projection
     );
 #endif
+#if defined(LIGHTING)
+#if defined(PROJECTION_GLOBE)
+    const float3 up = normalize(projection.anchor.xyz + projectToSphere(pos + projection.translate, pos, projection));
+    const float3 east_raw = float3(up.z, 0.0, -up.x);
+    const float east_len = length(east_raw);
+    const float3 east = east_len > 1e-6 ? east_raw / east_len : float3(1.0, 0.0, 0.0);
+    const float3 south = cross(east, up);
+    const float3 lg = terrain.globe_light_dir.xyz;
+    const float3 turned = float3(-dot(lg, east), -dot(lg, south), dot(lg, up));
+    const float3 local_light = mix(terrain.light_dir.xyz, turned, terrain.globe_light_dir.w);
+    out.ndotl = clamp(dot(normal, local_light), 0.0, 1.0);
+#else
+    out.ndotl = clamp(dot(normal, terrain.light_dir.xyz), 0.0, 1.0);
+#endif
+#endif
     return out;
 }
 
@@ -129,9 +190,22 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
                 $shade,
                 r"
 #if defined(SHADOWS)
-    const float occluded = shadow_occluded(in.shadow_coord, terrain.shadow_params.y, shadow_map, shadow_map_sampler);
-    const float shadow_factor = 1.0 - terrain.shadow_params.x * occluded;
-    shaded.rgb *= shadow_factor;
+    const float occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w, shadow_map, shadow_map_sampler);
+    const float neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    const float neutral = 1.0;
+#endif
+#if defined(LIGHTING)
+    const float ndotl = clamp(in.ndotl, 0.0, 1.0);
+#if defined(SHADOWS)
+    const float direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
+#else
+    const float direct = ndotl;
+#endif
+    const float3 lit = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded.rgb *= mix(float3(neutral), lit, terrain.light_dir.w);
+#else
+    shaded.rgb *= neutral;
 #endif
     return half4(mln_fog(shaded, in.position.w, paintParams));
 }

@@ -32,7 +32,7 @@ macro_rules! symbol_sdf_varyings {
     ($dir:literal $(, $extra:expr)?) => {
         concat!(
             "MLN_LOC(0) ", $dir, " highp vec2 v_tex;\n",
-            "MLN_LOC(11) flat ", $dir, " highp float v_anchor_inv_w;\n",
+            "MLN_LOC(11) flat ", $dir, " highp vec2 v_anchor;\n",
             "// The fade opacity, times the opacity when it's per vertex.\n",
             "MLN_LOC(1) ", $dir, " float v_fade_opacity;\n",
             "// A glyph's edge's gamma, scaled by clip w, and the inner edge of its halo:\n",
@@ -82,10 +82,18 @@ void main() {
     vec4 pos_offset = vec4(a_pos_offset);
     vec2 translation = MLN_ELEM(drawableVector).translation;
 
+    vec2 translated_a_pos = pos_offset.xy + translation;
+#ifdef PROJECTION_GLOBE
+    highp vec3 sphere_offset = projectToSphere(translated_a_pos + MLN_PROJECTION.translate, vec2(0.0));
+    vec4 projectedPoint = interpolateProjection(translated_a_pos, sphere_offset, a_height_offset);
+#else
+    vec4 projectedPoint = projectTileWithElevation(translated_a_pos, a_height_offset);
+#endif
+
     // How much of the symbol the ground in front of its anchor leaves.
 #ifdef TERRAIN
     highp float ground_visible = ground_visibility(
-        projectTileWithElevation(pos_offset.xy + translation, a_height_offset),
+        projectedPoint,
         paintParams.world_size.y / paintParams.pixel_ratio);
 #else
     highp float ground_visible = 1.0;
@@ -110,7 +118,6 @@ void main() {
         return;
     }
 
-    vec2 a_pos = pos_offset.xy;
     vec2 a_offset = pos_offset.zw;
     highp float segment_angle = -a_projected_pos[2];
 
@@ -126,8 +133,6 @@ void main() {
     }
 
     int pitch_with_map = MLN_ELEM(drawableVector).pitch_with_map;
-    vec2 translated_a_pos = a_pos + translation;
-    vec4 projectedPoint = projectTileWithElevation(translated_a_pos, a_height_offset);
     if (pitch_with_map == 0) {
         // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
         // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
@@ -147,7 +152,14 @@ void main() {
         }
     }
     highp float camera_to_anchor_distance = projectedPoint.w;
-    v_anchor_inv_w = 1.0 / camera_to_anchor_distance;
+    // Fog and lighting are constant across a glyph or icon. The anchor's
+    // sphere offset also gives its normal, before elevation and projection.
+    highp float ndotl = paintParams.light_ambient.w;
+#ifdef PROJECTION_GLOBE
+    highp vec3 normal = normalize(MLN_PROJECTION.anchor.xyz + sphere_offset);
+    ndotl = mix(ndotl, max(dot(normal, paintParams.light_globe_dir.xyz), 0.0), paintParams.light_globe_dir.w);
+#endif
+    v_anchor = vec2(1.0 / camera_to_anchor_distance, ndotl);
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
     // We counteract part of that effect by multiplying by the perspective ratio.
@@ -333,7 +345,7 @@ void main() {
         alpha = min(smoothstep(v_halo_edge - gammaScaled, v_halo_edge + gammaScaled, dist), 1.0 - alpha);
     }
 
-    fragColor = mln_fog(color * (alpha * opacity), v_anchor_inv_w);
+    fragColor = mln_fog(mln_light(color * (alpha * opacity), v_anchor.y, props.lighting_mix), v_anchor.x);
 }
 "
         )
@@ -344,7 +356,7 @@ macro_rules! symbol_icon_decls {
     () => {
         r"
 MLN_LOC(0) out highp vec2 v_tex;
-MLN_LOC(11) flat out highp float v_anchor_inv_w;
+MLN_LOC(11) flat out highp vec2 v_anchor;
 // The fade opacity, times the opacity when it's per vertex.
 MLN_LOC(1) out float v_fade_opacity;
 // The texture coordinate is relative to the quad's atlas origin, which
@@ -372,7 +384,7 @@ macro_rules! text_and_icon_cull {
 macro_rules! text_and_icon_branch {
     () => {
         r"    if (v_is_icon != 0) {
-        fragColor = mln_fog(texture(u_texture_icon, uv) * opacity, v_anchor_inv_w);
+        fragColor = mln_fog(mln_light(texture(u_texture_icon, uv) * opacity, v_anchor.y, props.lighting_mix), v_anchor.x);
         return;
     }
 "
@@ -390,7 +402,7 @@ pub(crate) const SYMBOL_ICON: GlslSource = GlslSource {
     fragment: r"
 
 MLN_LOC(0) in highp vec2 v_tex;
-MLN_LOC(11) flat in highp float v_anchor_inv_w;
+MLN_LOC(11) flat in highp vec2 v_anchor;
 MLN_LOC(1) in float v_fade_opacity;
 
 // The texture coordinate is relative to the quad's atlas origin, which
@@ -405,7 +417,7 @@ void main() {
     opacity = v_fade_opacity; // fade_opacity is baked in for this case
 #endif
 
-    fragColor = mln_fog(texture(u_texture, atlas_pos(v_tex_origin, v_tex)) * opacity, v_anchor_inv_w);
+    fragColor = mln_fog(mln_light(texture(u_texture, atlas_pos(v_tex_origin, v_tex)) * opacity, v_anchor.y, props.lighting_mix), v_anchor.x);
 }
 ",
 };

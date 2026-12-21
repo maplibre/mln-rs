@@ -140,6 +140,55 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
         "property-type": "data-driven"
     });
 
+    spec["light"]["org.maplibre.mlnrs:ground-lighting-mix"] = json!({
+        "type": "number",
+        "property-type": "data-constant",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1,
+        "expression": {
+            "interpolated": true,
+            "parameters": ["zoom"]
+        },
+        "transition": true,
+        "doc": "Default lighting mix applied to draped ground layers (0 = unlit, 1 = fully lit by ambient and directional light)."
+    });
+
+    for kind in ["background", "fill", "line", "raster", "hillshade", "color-relief"] {
+        let key = format!("paint_{kind}");
+        let prop = format!("org.maplibre.mlnrs:{kind}-lighting-mix");
+        spec[&key][&prop] = json!({
+            "type": "number",
+            "property-type": "data-constant",
+            "minimum": 0,
+            "maximum": 1,
+            "expression": {
+                "interpolated": true,
+                "parameters": ["zoom"]
+            },
+            "transition": true,
+            "doc": "How strongly global lighting affects this layer (0 = unlit, 1 = fully lit). Inherits `light.org.maplibre.mlnrs:ground-lighting-mix` when unset."
+        });
+    }
+
+    for kind in ["circle", "heatmap", "symbol"] {
+        let key = format!("paint_{kind}");
+        let prop = format!("org.maplibre.mlnrs:{kind}-lighting-mix");
+        spec[&key][&prop] = json!({
+            "type": "number",
+            "property-type": "data-constant",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1,
+            "expression": {
+                "interpolated": true,
+                "parameters": ["zoom"]
+            },
+            "transition": true,
+            "doc": "How strongly global lighting affects this layer (0 = unlit, 1 = fully lit)."
+        });
+    }
+
     Ok(spec)
 }
 

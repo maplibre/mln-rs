@@ -202,7 +202,10 @@ fn draw(pipeline: PipelineId, bindings: BindingsId, geometry: GeometryId, index_
 
 /// The quad over the tile, as two triangles.
 fn quad(gpu: &mut (impl Gpu + ?Sized)) -> Result<(BufferId, BufferId), GpuError> {
-    let e = EXTENT as i16;
+    quad_with_extent(gpu, EXTENT as i16)
+}
+
+fn quad_with_extent(gpu: &mut (impl Gpu + ?Sized), e: i16) -> Result<(BufferId, BufferId), GpuError> {
     let quad: [[i16; 2]; 4] = [[0, 0], [e, 0], [0, e], [e, e]];
     let vertices = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&quad))?;
     let indices = buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(&[0u16, 1, 2, 1, 2, 3]))?;

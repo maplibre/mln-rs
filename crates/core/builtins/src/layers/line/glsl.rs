@@ -113,6 +113,7 @@ macro_rules! project_line {
     vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
     gl_Position = projectTile(extrudedPos);
     v_tile_x = antimeridianClipX(extrudedPos);
+    v_globe_normal = globeSurfaceNormal(extrudedPos, vec2(0.0, 0.0));
     vec4 projected_extrude = gl_Position - projected_no_extrude;
 #else
     vec4 projected_extrude = MLN_PROJECTION.matrix * vec4(dist / ratio, 0.0, 0.0);
@@ -156,6 +157,7 @@ MLN_LOC(5) out lowp float v_opacity;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(6) out highp float v_tile_x;
+MLN_LOC(7) out highp vec3 v_globe_normal;
 #endif
 
 void main() {
@@ -232,6 +234,7 @@ MLN_LOC(5) in lowp float v_opacity;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(6) in highp float v_tile_x;
+MLN_LOC(7) in highp vec3 v_globe_normal;
 #endif
 
 void main() {
@@ -275,7 +278,12 @@ void main() {
     float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
-    fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };
@@ -313,6 +321,7 @@ MLN_LOC(8) out float v_floorwidth;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) out highp float v_tile_x;
+MLN_LOC(10) out highp vec3 v_globe_normal;
 #endif
 
 void main() {
@@ -400,6 +409,7 @@ MLN_LOC(8) in float v_floorwidth;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(10) in highp vec3 v_globe_normal;
 #endif
 
 void main() {
@@ -495,7 +505,12 @@ void main() {
 
     vec4 color = mix(color_a, color_b, fade);
 
-    fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };
@@ -535,6 +550,7 @@ MLN_LOC(8) out lowp float v_floorwidth;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) out highp float v_tile_x;
+MLN_LOC(11) out highp vec3 v_globe_normal;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -653,6 +669,7 @@ MLN_LOC(8) in lowp float v_floorwidth;
 
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(11) in highp vec3 v_globe_normal;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -725,7 +742,12 @@ void main() {
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-    fragColor = mln_fog(color * (alpha * opacity), gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };

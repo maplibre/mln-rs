@@ -6,16 +6,16 @@
 use smallvec::SmallVec;
 
 /// How a frame layer that drapes takes part in its stack.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Draped {
-    /// It draws its colors over the layers under it.
-    Plain,
+    /// It draws its colors over the layers under it, with the stack's lighting mix.
+    Plain(f32),
     /// It blends with the layers under it otherwise than by covering them
     /// (a layer blend other than `normal`), so they must be in its drapes.
-    Blends,
+    Blends(f32),
     /// Its shading comes from the terrain surface pass, so its drapes hold
     /// view-independent data (e.g. slopes) that don't redraw as the map turns.
-    Lit,
+    Lit(f32),
     /// It stands on terrain and draws onto the ground under it
     /// ([`Evaluation::draws_on_ground`]): over the layers under it, in their
     /// drapes, whose run it ends as any layer that stands does.
@@ -24,20 +24,28 @@ pub(crate) enum Draped {
     OnGround,
 }
 
+#[derive(Clone, Copy)]
+struct Stack {
+    end: usize,
+    lit: bool,
+    /// A mixed blend has no single surface mix. Its layers shade before blending.
+    surface_mix: Option<f32>,
+}
+
 /// A frame's stacks of draped layers: each a run of consecutive frame layers
 /// that drape, ended by a frame layer that doesn't, with that layer where it
 /// draws onto the ground ([`Draped::OnGround`]). A layer that the surface
 /// shades ([`Draped::Lit`]) has a stack to itself unless a layer in the same
 /// run blends over it ([`Draped::Blends`]), which needs the layers under it
-/// in its drapes, in colors.
+/// in its drapes, in colors. Consecutive plain layers with different lighting
+/// mixes split into separate stacks above any blending layer so the terrain
+/// surface pass applies each stack's lighting mix cleanly.
 #[derive(Default)]
 pub(crate) struct DrapeStacks {
     /// The draped layers' style indexes, stack after stack, each stack in
     /// drawing order.
     layers: SmallVec<[u32; 16]>,
-    /// Where each stack's layers end in `layers`, and whether its single layer
-    /// provides custom terrain surface shading.
-    ends: SmallVec<[(usize, bool); 4]>,
+    ends: SmallVec<[Stack; 4]>,
 }
 
 impl DrapeStacks {
@@ -63,26 +71,49 @@ impl DrapeStacks {
     /// Adds the stacks of `run`, a run of draped layers, and empties it.
     fn end_run(&mut self, run: &mut SmallVec<[(u32, Draped); 16]>) {
         // The layers under the last that blends are in its drapes.
-        let blended = run.iter().rposition(|(_, draped)| *draped == Draped::Blends).map_or(0, |last| last + 1);
+        let blended =
+            run.iter().rposition(|(_, draped)| matches!(draped, Draped::Blends(_))).map_or(0, |last| last + 1);
+        let mut current = None;
+        let mut mixed = false;
         for (at, (index, draped)) in run.drain(..).enumerate() {
-            match draped {
-                Draped::Lit if at >= blended => {
-                    self.end_stack(false);
+            let mix = match draped {
+                Draped::OnGround => {
                     self.layers.push(index);
-                    self.end_stack(true);
+                    continue;
                 }
-                _ => self.layers.push(index),
+                Draped::Plain(mix) | Draped::Lit(mix) | Draped::Blends(mix) => mix,
+            };
+            let differs = current.is_some_and(|previous: f32| previous.to_bits() != mix.to_bits());
+            if at < blended {
+                mixed |= differs;
+            } else {
+                let lit = matches!(draped, Draped::Lit(_));
+                if mixed || differs || lit {
+                    self.end_stack(false, (!mixed).then_some(current.unwrap_or_default()));
+                    mixed = false;
+                }
+                if lit {
+                    self.layers.push(index);
+                    self.end_stack(true, Some(mix));
+                    current = None;
+                    continue;
+                }
             }
+            current = Some(mix);
+            self.layers.push(index);
         }
-        self.end_stack(false);
+        self.end_stack(false, (!mixed).then_some(current.unwrap_or_default()));
     }
 
-    /// Ends the stack in progress, if it has layers, marking whether its
-    /// single layer supplies custom surface shading.
-    fn end_stack(&mut self, lit: bool) {
-        if self.ends.last().map_or(0, |&(end, _)| end) < self.layers.len() {
-            self.ends.push((self.layers.len(), lit));
+    fn end_stack(&mut self, lit: bool, surface_mix: Option<f32>) {
+        let end = self.layers.len();
+        if self.ends.last().map_or(0, |stack| stack.end) < end {
+            self.ends.push(Stack { end, lit, surface_mix });
         }
+    }
+
+    pub(crate) fn lights_before_blending(&self, stack: usize) -> bool {
+        self.ends[stack].surface_mix.is_none()
     }
 
     /// How many stacks the frame has.
@@ -97,15 +128,21 @@ impl DrapeStacks {
 
     /// The style indexes of the layers of `stack`, in drawing order.
     pub(crate) fn layers(&self, stack: usize) -> &[u32] {
-        let start = stack.checked_sub(1).map_or(0, |previous| self.ends[previous].0);
-        &self.layers[start..self.ends[stack].0]
+        let start = stack.checked_sub(1).map_or(0, |previous| self.ends[previous].end);
+        &self.layers[start..self.ends[stack].end]
     }
 
     /// The style index of the single layer that applies custom surface shading
     /// to `stack`, or `None` for a stack whose drapes hold its layers' final
     /// colors.
     pub(crate) fn lit_layer(&self, stack: usize) -> Option<usize> {
-        self.ends[stack].1.then(|| self.layers(stack)[0] as usize)
+        self.ends[stack].lit.then(|| self.layers(stack)[0] as usize)
+    }
+
+    /// The resolved lighting mix in `[0, 1]` applied to `stack` on the terrain
+    /// surface pass.
+    pub(crate) fn lighting_mix(&self, stack: usize) -> f32 {
+        self.ends[stack].surface_mix.unwrap_or_default()
     }
 
     /// The style index of each stack's first layer, where its surface draws,
@@ -119,9 +156,9 @@ impl DrapeStacks {
 mod tests {
     use super::{DrapeStacks, Draped};
 
-    const PLAIN: Option<Draped> = Some(Draped::Plain);
-    const BLENDS: Option<Draped> = Some(Draped::Blends);
-    const LIT: Option<Draped> = Some(Draped::Lit);
+    const PLAIN: Option<Draped> = Some(Draped::Plain(0.0));
+    const BLENDS: Option<Draped> = Some(Draped::Blends(0.0));
+    const LIT: Option<Draped> = Some(Draped::Lit(0.0));
     const STANDS: Option<Draped> = None;
     const ON_GROUND: Option<Draped> = Some(Draped::OnGround);
 
@@ -195,5 +232,43 @@ mod tests {
         for (layers, stacks, lit) in cases {
             assert_eq!((stacks.iter().map(|stack| stack.to_vec()).collect(), lit.to_vec()), stacks_of(layers));
         }
+    }
+
+    #[test]
+    fn only_mixed_blends_require_lighting_before_compositing() {
+        let stacks = DrapeStacks::of([
+            (0, Some(Draped::Plain(1.0))),
+            (1, BLENDS),
+            (2, PLAIN),
+            (3, STANDS),
+            (4, Some(Draped::Plain(0.5))),
+            (5, Some(Draped::Blends(0.5))),
+        ]);
+        assert_eq!(stacks.layers(0), &[0, 1]);
+        assert!(stacks.lights_before_blending(0));
+        assert_eq!(stacks.lighting_mix(0), 0.0);
+        assert_eq!(stacks.layers(1), &[2]);
+        assert!(!stacks.lights_before_blending(1));
+        assert_eq!(stacks.lighting_mix(2), 0.5);
+    }
+
+    /// Consecutive draped layers with different lighting mixes split into
+    /// separate stacks so an unlit overlay (e.g. a navigation route) stays
+    /// unlit above a lit basemap.
+    #[test]
+    fn differing_lighting_mix_splits_plain_drape_stacks() {
+        let stacks = DrapeStacks::of([
+            (0, Some(Draped::Plain(1.0))),
+            (1, Some(Draped::Plain(1.0))),
+            (2, Some(Draped::Plain(0.0))),
+            (3, Some(Draped::Plain(0.5))),
+        ]);
+        assert_eq!(stacks.len(), 3);
+        assert_eq!(stacks.layers(0), &[0, 1]);
+        assert_eq!(stacks.lighting_mix(0), 1.0);
+        assert_eq!(stacks.layers(1), &[2]);
+        assert_eq!(stacks.lighting_mix(1), 0.0);
+        assert_eq!(stacks.layers(2), &[3]);
+        assert_eq!(stacks.lighting_mix(2), 0.5);
     }
 }

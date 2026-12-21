@@ -1,0 +1,66 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "A lit fill retains blue ambient light in shadow over a neutrally shadowed background. The translucent stripe blends both shadow colors."
+    }
+  },
+  "center": [0, 0],
+  "pitch": 50,
+  "bearing": -20,
+  "zoom": 18,
+  "light": {
+    "anchor": "map",
+    "position": [1.5, 250, 50],
+    "color": "#ff8000",
+    "intensity": 0.8,
+    "ambient-color": "#3366ff",
+    "ambient-intensity": 0.5,
+    "shadow-intensity": 1,
+    "org.maplibre.mlnrs:ground-lighting-mix": 0
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": "local://data/shadow-buildings.geojson"
+    },
+    "ground": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[0, -0.001], [0.001, -0.001], [0.001, 0.001], [0, 0.001], [0, -0.001]]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "white" }
+    },
+    {
+      "id": "ground",
+      "type": "fill",
+      "source": "ground",
+      "paint": { "fill-color": "white", "org.maplibre.mlnrs:fill-lighting-mix": 1 }
+    },
+    {
+      "id": "stripe",
+      "type": "line",
+      "source": "ground",
+      "paint": { "line-color": "white", "line-width": 36, "line-opacity": 0.5 }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-base": ["get", "base"],
+        "fill-extrusion-height": ["get", "height"],
+        "fill-extrusion-color": "#f4f1ea"
+      }
+    }
+  ]
+}

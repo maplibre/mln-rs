@@ -37,4 +37,6 @@ pub struct CirclePaintProperties<S: Stage = Transitionable> {
     pub circle_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub circle_translate_anchor: S::Of<TranslateAnchorType>,
+    #[property(name = "org.maplibre.mlnrs:circle-lighting-mix", default = 0.0_f32)]
+    pub circle_lighting_mix: S::Of<f32>,
 }

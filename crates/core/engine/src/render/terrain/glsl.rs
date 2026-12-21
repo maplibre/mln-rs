@@ -89,6 +89,43 @@ macro_rules! terrain_glsl_surface {
                 $crate::terrain_glsl_terrain_props!(),
                 $crate::shadow_glsl_project!(),
                 r"
+#ifdef LIGHTING
+highp vec2 surface_slope(highp vec2 pos, highp vec4 dem_coords, highp vec4 dem_scale, highp float tile_y) {
+    highp float dim = dem_coords.w;
+    if (dim == 0.0 || pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y) {
+        return vec2(0.0, 0.0);
+    }
+    highp vec2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
+    highp vec2 first = floor(coord);
+    highp vec2 f = coord - first;
+    ivec2 texel = ivec2(first);
+    highp float c00 = ground_texel_height(texel);
+    highp float c10 = ground_texel_height(texel + ivec2(1, 0));
+    highp float c01 = ground_texel_height(texel + ivec2(0, 1));
+    highp float c11 = ground_texel_height(texel + ivec2(1, 1));
+    highp float top = c00 * (1.0 - f.x) + c10 * f.x;
+    highp float bottom = c01 * (1.0 - f.x) + c11 * f.x;
+
+    highp float l0 = ground_texel_height(texel + ivec2(-1, 0));
+    highp float l1 = ground_texel_height(texel + ivec2(-1, 1));
+    highp float r0 = ground_texel_height(texel + ivec2(2, 0));
+    highp float r1 = ground_texel_height(texel + ivec2(2, 1));
+    highp float u0 = ground_texel_height(texel + ivec2(0, -1));
+    highp float u1 = ground_texel_height(texel + ivec2(1, -1));
+    highp float d0 = ground_texel_height(texel + ivec2(0, 2));
+    highp float d1 = ground_texel_height(texel + ivec2(1, 2));
+
+    highp float h_left = (l0 * (1.0 - f.x) + c00 * f.x) * (1.0 - f.y) + (l1 * (1.0 - f.x) + c01 * f.x) * f.y;
+    highp float h_right = (c10 * (1.0 - f.x) + r0 * f.x) * (1.0 - f.y) + (c11 * (1.0 - f.x) + r1 * f.x) * f.y;
+    highp float h_up = (u0 * (1.0 - f.x) + u1 * f.x) * (1.0 - f.y) + top * f.y;
+    highp float h_down = bottom * (1.0 - f.y) + (d0 * (1.0 - f.x) + d1 * f.x) * f.y;
+
+    highp vec2 inv_m = mix(dem_scale.xy, dem_scale.zw, tile_y);
+    highp float slope_x = (h_right - h_left) * 0.5 * terrain.exaggeration * inv_m.x;
+    highp float slope_y = (h_down - h_up) * 0.5 * terrain.exaggeration * inv_m.y;
+    return vec2(slope_x, slope_y);
+}
+#endif
 
 MLN_LOC(0) out vec2 v_drape_pos;
 // The position within the tile itself, 0 to 1 from its top left
@@ -99,13 +136,20 @@ MLN_LOC(2) out float v_cap;
 #ifdef SHADOWS
 MLN_LOC(3) out highp vec3 v_shadow_coord;
 #endif
+#ifdef LIGHTING
+MLN_LOC(4) out highp float v_ndotl;
+#endif
 
 void main() {
     vec2 pos = vec2(a_pos.xy);
     float skirt = float(a_pos.z);
-    float height = surface_height(pos, MLN_ELEM(drawableVector).dem_coords);
-    float elev = height - skirt * terrain.skirt_length;
     vec2 tile_pos = clamp(pos / 8192.0, vec2(0.0), vec2(1.0));
+    float height = surface_height(pos, MLN_ELEM(drawableVector).dem_coords);
+#ifdef LIGHTING
+    highp vec2 slope = surface_slope(pos, MLN_ELEM(drawableVector).dem_coords, MLN_ELEM(drawableVector).dem_scale, tile_pos.y);
+    highp vec3 normal = normalize(vec3(slope, 1.0));
+#endif
+    float elev = height - skirt * terrain.skirt_length;
     gl_Position = projectTileFor3D(pos, elev);
     vec2 drape_pos = tile_pos * MLN_ELEM(drawableVector).drape_coords.x + MLN_ELEM(drawableVector).drape_coords.yz;
 #ifdef MLN_GL
@@ -127,6 +171,21 @@ void main() {
         terrain.shadow_globe_row2.xyz
     );
 #endif
+#ifdef LIGHTING
+#ifdef PROJECTION_GLOBE
+    highp vec3 up = normalize(MLN_PROJECTION.anchor.xyz + projectToSphere(pos + MLN_PROJECTION.translate, pos));
+    highp vec3 east_raw = vec3(up.z, 0.0, -up.x);
+    highp float east_len = length(east_raw);
+    highp vec3 east = east_len > 1e-6 ? east_raw / east_len : vec3(1.0, 0.0, 0.0);
+    highp vec3 south = cross(east, up);
+    highp vec3 lg = terrain.globe_light_dir.xyz;
+    highp vec3 turned = vec3(-dot(lg, east), -dot(lg, south), dot(lg, up));
+    highp vec3 local_light = mix(terrain.light_dir.xyz, turned, terrain.globe_light_dir.w);
+    v_ndotl = clamp(dot(normal, local_light), 0.0, 1.0);
+#else
+    v_ndotl = clamp(dot(normal, terrain.light_dir.xyz), 0.0, 1.0);
+#endif
+#endif
 }
 "
             ),
@@ -140,6 +199,9 @@ MLN_LOC(2) in float v_cap;
 #ifdef SHADOWS
 MLN_LOC(3) in highp vec3 v_shadow_coord;
 #endif
+#ifdef LIGHTING
+MLN_LOC(4) in highp float v_ndotl;
+#endif
 
 ",
                 $defs,
@@ -151,9 +213,22 @@ void main() {
                 $shade,
                 r"
 #ifdef SHADOWS
-    highp float occluded = shadow_occluded(v_shadow_coord, terrain.shadow_params.y);
-    highp float shadow_factor = 1.0 - terrain.shadow_params.x * occluded;
-    shaded.rgb *= shadow_factor;
+    highp float occluded = shadow_occluded(v_shadow_coord, terrain.light_direct.w);
+    highp float neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    highp float neutral = 1.0;
+#endif
+#ifdef LIGHTING
+    highp float ndotl = clamp(v_ndotl, 0.0, 1.0);
+#ifdef SHADOWS
+    highp float direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
+#else
+    highp float direct = ndotl;
+#endif
+    highp vec3 lit = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded.rgb *= mix(vec3(neutral), lit, terrain.light_dir.w);
+#else
+    shaded.rgb *= neutral;
 #endif
     fragColor = mln_fog(shaded, gl_FragCoord.w);
 }

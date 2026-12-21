@@ -96,9 +96,9 @@ void main() {
 MLN_LOC(0) in highp vec3 v_shadow_coord;
 
 void main() {
-    highp float occluded = shadow_occluded(v_shadow_coord, props.shadow_params.y);
-    highp float factor = 1.0 - props.shadow_params.x * occluded;
-    fragColor = vec4(factor, factor, factor, 1.0);
+    highp float occluded = shadow_occluded(v_shadow_coord, props.shadow_params.w);
+    highp vec3 factor = vec3(1.0) - props.shadow_params.rgb * occluded;
+    fragColor = vec4(factor, 1.0);
 }
 "
     ),

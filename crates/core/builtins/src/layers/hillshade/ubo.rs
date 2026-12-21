@@ -19,7 +19,7 @@ uniform_block! {
         /// `curve_rate` is 0.
         pub curve_rate: f32,
         pub curve_scale: f32,
-        pub pad0: f32,
+        pub lighting_mix: f32,
         /// Vertical midpoint curvature of `log2(stretch)` along east and north
         /// (`center - corner_avg`), weighted by `4 * row_t * (1 - row_t)`.
         pub scale_curve: [f32; 2],
@@ -40,6 +40,7 @@ impl HillshadeTilePropsUBO {
         exaggeration: f32,
         method: i32,
         num_lights: i32,
+        lighting_mix: f32,
     ) -> HillshadeTilePropsUBO {
         let (curve_rate, curve_scale) = standard_slope_curve(exaggeration);
         HillshadeTilePropsUBO {
@@ -48,7 +49,7 @@ impl HillshadeTilePropsUBO {
             num_lights,
             curve_rate,
             curve_scale,
-            pad0: 0.0,
+            lighting_mix,
             scale_curve: frame.scale_curve,
             ground_frames: frame.corners,
         }
@@ -126,7 +127,7 @@ mod tests {
     #[test]
     fn standard_slope_curve_follows_the_exponential_scaling_through_a_base_of_one() {
         for exaggeration in [0.0, 0.25, 0.49, 0.4998, 0.499_999, 0.5, 0.500_001, 0.5003, 0.51, 0.75, 1.0_f32] {
-            let ubo = HillshadeTilePropsUBO::new(HILLSHADE_SQUARE_AXES, exaggeration, 0, 1);
+            let ubo = HillshadeTilePropsUBO::new(HILLSHADE_SQUARE_AXES, exaggeration, 0, 1, 0.0);
             for step in 0..=32 {
                 let slope = FRAC_PI_2 * f64::from(step) / 32.0;
                 let s = slope as f32;

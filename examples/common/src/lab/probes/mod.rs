@@ -12,6 +12,7 @@ mod open_now;
 mod roof_gallery;
 mod starfield;
 mod street_names;
+mod sunlight;
 mod true_width;
 mod weather;
 
@@ -22,6 +23,7 @@ use crate::lab::Probe;
 pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
         Box::new(landmarks::LandmarksProbe::default()),
+        Box::new(sunlight::SunlightProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(global_atmosphere::GlobalAtmosphereProbe::default()),
         Box::new(aerial_video::AerialVideoProbe::default()),
@@ -51,7 +53,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 14);
+        assert_eq!(snapshot.showcases.len(), 15);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();

@@ -308,7 +308,11 @@ impl Layer for RenderLineLayer {
         } else {
             Evaluation::NONE
         };
-        Evaluation { drapes_by_bearing, ..evaluation }
+        Evaluation {
+            drapes_by_bearing,
+            lighting_mix: crate::layers::draped_lighting_mix(*evaluated.line_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// A tile's draw stays while it draws in the layer's passes and, of a
@@ -411,7 +415,7 @@ impl Layer for RenderLineLayer {
             }
         }
 
-        out.main().block(&Self::props(&cx.values.evaluated));
+        out.main().block(&Self::props(&cx.values.evaluated, cx.frame));
     }
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
@@ -802,7 +806,7 @@ impl RenderLineLayer {
     }
 
     /// The block of the layer's values that its draws share.
-    fn props(layer: &EvaluatedLayer<Line>) -> LineEvaluatedPropsUBO {
+    fn props(layer: &EvaluatedLayer<Line>, frame: &LayerFrame<'_>) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
             color: evaluated.line_color.constant_or(&LinePaintProperties::default_line_color()).to_premultiplied(),
@@ -812,7 +816,7 @@ impl RenderLineLayer {
             offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
             width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
             floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
-            pad0: 0.0,
+            lighting_mix: crate::layers::layer_lighting_mix(frame, *evaluated.line_lighting_mix.uniform()),
             pad1: 0.0,
         }
     }

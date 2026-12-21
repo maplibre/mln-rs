@@ -29,6 +29,8 @@ pub(crate) struct Frame {
     /// What the frame clears to: the map's clear color, or the style's
     /// bottom solid background layer when it replaces the clear.
     pub(crate) background_color: Color,
+    /// Lighting of a solid background folded into the clear color.
+    pub(crate) background_lighting_mix: Option<f32>,
     pub(crate) symbol_fade_change: f32,
     /// [`Repaint::Now`] while a transition or a fade still runs, which the
     /// next frame continues, or when the map changes next on its own: a
@@ -60,6 +62,7 @@ impl Frame {
             sky: None,
             terrain: false,
             background_color: Color::default(),
+            background_lighting_mix: None,
             symbol_fade_change: 0.0,
             repaint: Repaint::Idle,
             loaded: false,

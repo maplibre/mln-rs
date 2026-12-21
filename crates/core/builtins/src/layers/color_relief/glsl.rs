@@ -12,9 +12,15 @@ pub(crate) const COLOR_RELIEF: GlslSource = GlslSource {
     vertex: r"
 
 MLN_LOC(0) out vec2 v_pos;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(1) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(vec2(a_pos), vec2(a_pos));
+#endif
 
     vec2 dimension = MLN_ELEM(tilePropsVector).dimension;
     highp vec2 epsilon = 2.0 / dimension;
@@ -31,6 +37,9 @@ precision highp float;
 #endif
 
 MLN_LOC(0) in vec2 v_pos;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(1) in highp vec3 v_globe_normal;
+#endif
 
 float getElevationStop(int stop, int color_ramp_size) {
     float x = (float(stop) + 0.5) / float(color_ramp_size);
@@ -69,7 +78,12 @@ void main() {
     float denom = el_r - el_l;
     float t = (abs(denom) < 0.0001) ? 0.0 : clamp((el - el_l) / denom, 0.0, 1.0);
 
-    fragColor = mln_fog(props.opacity * mix(color_l, color_r, t), gl_FragCoord.w);
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(props.opacity * mix(color_l, color_r, t), ndotl, props.lighting_mix), gl_FragCoord.w);
 }
 ",
 };

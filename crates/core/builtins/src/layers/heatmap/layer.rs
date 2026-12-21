@@ -4,9 +4,8 @@
 
 use std::rc::Rc;
 
-use glam::dcamera::rh::proj::opengl::orthographic;
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
-use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
+use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, globe_ray_matrix, tile_projection_ubo};
 use mln_engine::draw::{
     Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources, Target, Texture, Textures,
     Uniforms, VertexAttribute, VertexBinding, VertexBuffer,
@@ -309,7 +308,14 @@ impl Layer for RenderHeatmapLayer {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;
-        if *evaluated.paint.heatmap_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+        if *evaluated.paint.heatmap_opacity.uniform() > 0.0 {
+            Evaluation {
+                lighting_mix: Some(*evaluated.paint.heatmap_lighting_mix.uniform()),
+                ..Evaluation::TRANSLUCENT
+            }
+        } else {
+            Evaluation::NONE
+        }
     }
 
     /// The kernels' shader, of the variant that reads the constant paint
@@ -850,20 +856,29 @@ impl RenderHeatmapLayer {
         let Some((_, draw)) = texture.as_ref() else {
             return;
         };
-        let size = cx.destination_size();
-        let m = orthographic(0.0, f64::from(size.width), f64::from(size.height), 0.0, -1.0, 1.0);
+        let lighting_mix = cx.values.evaluated.paint.heatmap_lighting_mix.uniform().clamp(0.0, 1.0);
+        let view = cx.frame.view;
+        let (globe_rays, globe_camera) = if lighting_mix > 0.0 && view.is_globe() {
+            (
+                globe_ray_matrix(view).as_mat4().to_cols_array(),
+                view.globe_camera_position().as_vec3().extend(0.0).to_array(),
+            )
+        } else {
+            Default::default()
+        };
         let (inv_w_slope, inv_w_intercept) = if cx.frame.fog && ground_depth.is_none() {
             mln_engine::draw::projection::ground_inv_w(cx.frame)
         } else {
             Default::default()
         };
         let props = HeatmapTexturePropsUBO {
-            matrix: m.as_mat4().to_cols_array(),
+            globe_rays,
+            globe_camera,
             opacity: *cx.values.evaluated.paint.heatmap_opacity.uniform(),
             inv_w_slope,
             inv_w_intercept,
             density_range,
-            pad1: 0.0,
+            lighting_mix,
             cubic_size,
         };
         out.main().push(draw, Draw::DEFAULT, ()).block(&props);

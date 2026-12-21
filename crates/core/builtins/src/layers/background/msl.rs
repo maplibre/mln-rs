@@ -15,6 +15,9 @@ struct FragmentStage {
     float4 position [[position, invariant]];
     float2 pos_a;
     float2 pos_b;
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(VertexStage in [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -36,6 +39,9 @@ FragmentStage vertex vertexMain(VertexStage in [[stage_in]] MLN_VERTEX_BINDINGS)
         .position = projectTile(float2(in.pos.xy), float2(in.pos.xy), projectionVector[uboIndex]),
         .pos_a = pos_a,
         .pos_b = pos_b,
+#if defined(PROJECTION_GLOBE)
+        .globe_normal = globeSurfaceNormal(pos, pos, projectionVector[uboIndex]),
+#endif
     };
 }
 
@@ -55,7 +61,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         color2 = image.sample(image_sampler, pos2);
     }
 
-    return half4(mln_fog(float4(mix(color1, color2, props.mix) * props.opacity), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(mix(color1, color2, props.mix) * props.opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     ),
@@ -69,16 +80,27 @@ pub(crate) const BACKGROUND: MslSource = MslSource {
 
 struct FragmentStage {
     float4 position [[position, invariant]];
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(VertexStage in [[stage_in]] MLN_VERTEX_BINDINGS) {
     return {
-        .position = projectTile(float2(in.pos.xy), float2(in.pos.xy), projectionVector[uboIndex])
+        .position = projectTile(float2(in.pos.xy), float2(in.pos.xy), projectionVector[uboIndex]),
+#if defined(PROJECTION_GLOBE)
+        .globe_normal = globeSurfaceNormal(float2(in.pos.xy), float2(in.pos.xy), projectionVector[uboIndex]),
+#endif
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    return half4(mln_fog(float4(props.color * props.opacity), in.position.w, paintParams));
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(float4(props.color * props.opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
     fast_math: true,

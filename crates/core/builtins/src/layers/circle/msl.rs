@@ -39,6 +39,9 @@ struct FragmentStage {
     // How much of the circle the ground in front of its center leaves.
     float visibility;
 #endif
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -80,6 +83,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 
     float4 position;
+#if defined(PROJECTION_GLOBE)
+    float3 globe_normal;
+#endif
     if (props.pitch_with_map) {
 #if defined(PROJECTION_GLOBE)
         const float3 center_vector = projectToSphere(circle_center + projectionVector[uboIndex].translate, float2(0.0, 0.0), projectionVector[uboIndex]);
@@ -108,12 +114,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(PROJECTION_GLOBE)
         const float3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale, projectionVector[uboIndex]);
         position = interpolateProjection(corner_position, corner_vector, ele, projectionVector[uboIndex]);
+        globe_normal = projectionVector[uboIndex].anchor.xyz + corner_vector;
 #else
         position = projection.matrix * float4(corner_position, ele, 1);
 #endif
     } else {
 #if defined(PROJECTION_GLOBE)
         position = projectTileWithElevation(circle_center, ele, projectionVector[uboIndex]);
+        globe_normal = globeSurfaceNormal(circle_center, float2(0.0, 0.0), projectionVector[uboIndex]);
         if (position.z / position.w > 1.0) {
             position.xy = float2(10000.0);
         }
@@ -160,6 +168,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(TERRAIN)
         .visibility     = visibility,
+#endif
+#if defined(PROJECTION_GLOBE)
+        .globe_normal   = globe_normal,
 #endif
     };
 }
@@ -209,11 +220,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
 #if defined(TERRAIN)
     const float4 shaded = float4(opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t) * in.visibility);
-    return half4(mln_fog(shaded, in.position.w, paintParams));
 #else
     const float4 shaded = float4(opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t));
-    return half4(mln_fog(shaded, in.position.w, paintParams));
 #endif
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    return half4(mln_fog(mln_light(shaded, ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
 }
 ",
         )

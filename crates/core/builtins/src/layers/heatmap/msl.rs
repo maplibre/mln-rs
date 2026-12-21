@@ -138,17 +138,19 @@ pub(crate) const HEATMAP_TEXTURE: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 pos;
+    float3 ray;
 };
 
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     const float2 pos = float2(vertx.pos);
-    const float4 position = ubo.matrix * float4(pos * paintParams.world_size, 0, 1);
+    const float4 position = float4(pos * float2(2.0, -2.0) + float2(-1.0, 1.0), 0, 1);
 
     return {
         .position    = position,
         .pos         = pos,
+        .ray         = (ubo.globe_rays * position).xyz,
     };
 }
 
@@ -184,7 +186,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float inv_w = dot(in.pos, ubo.inv_w_slope) + ubo.inv_w_intercept;
 #endif
-    return half4(mln_fog(color, inv_w, paintParams));
+    float ndotl = paintParams.light_ambient.w;
+    if (ubo.lighting_mix > 0.0 && paintParams.light_globe_dir.w > 0.0) {
+        float3 ray = normalize(in.ray);
+        float3 eye = ubo.globe_camera.xyz;
+        float3 closest = eye - ray * dot(eye, ray);
+        ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)), paintParams);
+    }
+    return half4(mln_fog(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, paintParams));
 }
 "
     ),

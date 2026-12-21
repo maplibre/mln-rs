@@ -317,6 +317,15 @@ fn cast_matrix(m: &DMat4) -> [f32; 16] {
     m.as_mat4().to_cols_array()
 }
 
+/// Maps clip coordinates to camera-relative unit-sphere space. A fullscreen
+/// pass can interpolate the resulting rays and intersect them with the globe.
+#[must_use]
+pub fn globe_ray_matrix(view: &View) -> DMat4 {
+    // Subtract in f64 before a near-surface camera and a point one pixel
+    // from it round to the same coordinates in the shader.
+    DMat4::from_translation(-view.globe_camera_position()) * view.inverse_globe_view_projection_matrix()
+}
+
 /// Reciprocal clip w on the sea-level plane as a function of normalized
 /// screen coordinates (origin at the top left). A full-screen color pass
 /// can use `dot(uv, slope) + intercept` when it has no geometry of its own.

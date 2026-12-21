@@ -51,6 +51,7 @@ use crate::layers::hillshade::ubo::{
     MAX_ILLUMINATION_SOURCES,
 };
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
+use crate::layers::{draped_lighting_mix, layer_lighting_mix};
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: TextureSlot = programs::HILLSHADE.texture_slot("image");
@@ -325,6 +326,7 @@ impl Layer for RenderHillshadeLayer {
             *paint.hillshade_exaggeration.uniform(),
             method_to_int(*paint.hillshade_method.uniform()),
             num_lights as i32,
+            0.0,
         );
         Some(&mut self.surface)
     }
@@ -338,7 +340,12 @@ impl Layer for RenderHillshadeLayer {
         } else {
             Evaluation::NONE
         };
-        Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), drapes_by_zoom: false, ..evaluation }
+        Evaluation {
+            drapes_by_bearing: lit_by_bearing(evaluated),
+            drapes_by_zoom: false,
+            lighting_mix: draped_lighting_mix(*evaluated.paint.hillshade_lighting_mix.uniform()),
+            ..evaluation
+        }
     }
 
     /// The shader that prepares a tile's DEM and the one that shades it.
@@ -532,6 +539,7 @@ impl RenderHillshadeLayer {
             *evaluated.hillshade_exaggeration.uniform(),
             method_to_int(*evaluated.hillshade_method.uniform()),
             num_lights as i32,
+            layer_lighting_mix(frame, *evaluated.hillshade_lighting_mix.uniform()),
         );
         (tile_props, projection)
     }

@@ -1,0 +1,60 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "Globe ground lighting shades the sphere with a smooth day-night terminator."
+    }
+  },
+  "center": [0, 20],
+  "zoom": -0.2,
+  "projection": {
+    "type": "globe"
+  },
+  "light": {
+    "anchor": "map",
+    "position": [1, 90, 80],
+    "color": "#ffebd0",
+    "intensity": 0.9,
+    "ambient-color": "#1a2b4d",
+    "ambient-intensity": 0.25,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "band": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[
+            [-170, -20],
+            [170, -20],
+            [170, 20],
+            [-170, 20],
+            [-170, -20]
+          ]]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#d8e6f2"
+      }
+    },
+    {
+      "id": "equator-band",
+      "type": "fill",
+      "source": "band",
+      "paint": {
+        "fill-color": "#e8dfc8"
+      }
+    }
+  ]
+}

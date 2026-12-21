@@ -238,6 +238,10 @@ inline float4 projectTileFor3D(float2 pos, float elevation, device const Project
     return interpolateProjectionFor3D(pos, projectToSphere(pos + projection.translate, pos, projection), elevation, projection);
 }
 
+inline float3 globeSurfaceNormal(float2 pos, float2 rawPos, device const ProjectionUBO& projection) {
+    return projection.anchor.xyz + projectToSphere(pos + projection.translate, rawPos, projection);
+}
+
 inline float4 applyLayerDepth(float4 position, device const ProjectionUBO&) {
     return position;
 }
@@ -310,5 +314,22 @@ static float4 mln_fog(float4 color, float inv_w, device const GlobalPaintParamsU
     const float3 surface = pow(max(color.rgb / color.a, float3(0.0)), float3(2.2));
     const float3 mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return float4(pow(mixed, float3(1.0 / 2.2)) * color.a, color.a);
+}
+
+static float mln_globe_ndotl(float3 globe_normal, device const GlobalPaintParamsUBO& params) {
+    const float n_len = length(globe_normal);
+    const float globe = n_len > 1e-6
+        ? max(dot(globe_normal / n_len, params.light_globe_dir.xyz), 0.0)
+        : params.light_ambient.w;
+    return mix(params.light_ambient.w, globe, params.light_globe_dir.w);
+}
+
+static float4 mln_light(float4 color, float ndotl, float lighting_mix, device const GlobalPaintParamsUBO& params) {
+    if (lighting_mix <= 0.0) {
+        return color;
+    }
+    const float3 lit = min(float3(1.0), params.light_ambient.rgb + params.light_direct.rgb * clamp(ndotl, 0.0, 1.0));
+    const float3 factor = mix(float3(1.0), lit, lighting_mix);
+    return float4(color.rgb * factor, color.a);
 }
 ";

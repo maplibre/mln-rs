@@ -1,0 +1,66 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "3D terrain lights draped ground with DEM surface normals while an unlit line splits into its own drape stack."
+    }
+  },
+  "center": [0, 0],
+  "zoom": 11,
+  "pitch": 40,
+  "bearing": 20,
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 2
+  },
+  "light": {
+    "anchor": "map",
+    "position": [1, 90, 65],
+    "color": "#ffd9a8",
+    "intensity": 0.85,
+    "ambient-color": "#3b5688",
+    "ambient-intensity": 0.35,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill/{z}-{x}-{y}.terrain.png"],
+      "tileSize": 256,
+      "minzoom": 11,
+      "maxzoom": 11
+    },
+    "route": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [[-0.08, -0.02], [0.08, 0.02]]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#ffffff"
+      }
+    },
+    {
+      "id": "route-unlit",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-color": "#ffffff",
+        "line-width": 4,
+        "org.maplibre.mlnrs:line-lighting-mix": 0
+      }
+    }
+  ]
+}

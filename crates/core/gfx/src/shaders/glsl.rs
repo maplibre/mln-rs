@@ -208,6 +208,10 @@ vec4 projectTileFor3D(vec2 pos, float elevation) {
     return interpolateProjectionFor3D(pos, projectToSphere(pos + MLN_PROJECTION.translate, pos), elevation);
 }
 
+highp vec3 globeSurfaceNormal(highp vec2 pos, highp vec2 rawPos) {
+    return MLN_PROJECTION.anchor.xyz + projectToSphere(pos + MLN_PROJECTION.translate, rawPos);
+}
+
 vec4 applyLayerDepth(vec4 position) {
     return position;
 }
@@ -307,5 +311,22 @@ highp vec4 mln_fog(highp vec4 color, highp float inv_w) {
     highp vec3 surface = pow(max(color.rgb / color.a, vec3(0.0)), vec3(2.2));
     highp vec3 mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return vec4(pow(mixed, vec3(1.0 / 2.2)) * color.a, color.a);
+}
+
+highp float mln_globe_ndotl(highp vec3 globe_normal) {
+    highp float n_len = length(globe_normal);
+    highp float globe = n_len > 1e-6
+        ? max(dot(globe_normal / n_len, paintParams.light_globe_dir.xyz), 0.0)
+        : paintParams.light_ambient.w;
+    return mix(paintParams.light_ambient.w, globe, paintParams.light_globe_dir.w);
+}
+
+highp vec4 mln_light(highp vec4 color, highp float ndotl, highp float lighting_mix) {
+    if (lighting_mix <= 0.0) {
+        return color;
+    }
+    highp vec3 lit = min(vec3(1.0), paintParams.light_ambient.rgb + paintParams.light_direct.rgb * clamp(ndotl, 0.0, 1.0));
+    highp vec3 factor = mix(vec3(1.0), lit, lighting_mix);
+    return vec4(color.rgb * factor, color.a);
 }
 ";

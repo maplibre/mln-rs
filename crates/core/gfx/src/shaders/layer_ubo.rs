@@ -32,6 +32,15 @@ uniform_block! {
         /// Where in the fog's depth the fog starts to turn to
         /// `fog_horizon_color`, from 0 to 1.
         pub fog_horizon_blend: f32,
+        /// Ambient light RGB (`ambient_color * ambient_intensity`, or
+        /// `color * (1 - intensity)` when unset), and `w` = flat horizontal
+        /// `clamp(L_map.z, 0, 1)`.
+        pub light_ambient: [f32; 4],
+        /// Direct light RGB (`color * intensity`), with `w` unused (`0`).
+        pub light_direct: [f32; 4],
+        /// Normalized directional light in globe unit-sphere space, and `w` =
+        /// `projection_transition`.
+        pub light_globe_dir: [f32; 4],
     }
 }
 

@@ -219,6 +219,10 @@ float4 projectTileFor3D(float2 pos, float elevation) {
     return interpolateProjectionFor3D(pos, projectToSphere(pos + MLN_PROJECTION.translate, pos), elevation);
 }
 
+float3 globeSurfaceNormal(float2 pos, float2 rawPos) {
+    return MLN_PROJECTION.anchor.xyz + projectToSphere(pos + MLN_PROJECTION.translate, rawPos);
+}
+
 float4 applyLayerDepth(float4 position) {
     return position;
 }
@@ -319,5 +323,22 @@ float4 mln_fog(float4 color, float inv_w) {
 // supply reciprocal depth directly to the scalar overload.
 float4 mln_fog(float4 color, float4 position) {
     return mln_fog(color, rcp(position.w));
+}
+
+float mln_globe_ndotl(float3 globe_normal) {
+    float n_len = length(globe_normal);
+    float globe = n_len > 1e-6
+        ? max(dot(globe_normal / n_len, paintParams.light_globe_dir.xyz), 0.0)
+        : paintParams.light_ambient.w;
+    return lerp(paintParams.light_ambient.w, globe, paintParams.light_globe_dir.w);
+}
+
+float4 mln_light(float4 color, float ndotl, float lighting_mix) {
+    if (lighting_mix <= 0.0) {
+        return color;
+    }
+    float3 lit = min((float3)1.0, paintParams.light_ambient.rgb + paintParams.light_direct.rgb * saturate(ndotl));
+    float3 factor = lerp((float3)1.0, lit, lighting_mix);
+    return float4(color.rgb * factor, color.a);
 }
 ";

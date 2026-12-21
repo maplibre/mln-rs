@@ -34,6 +34,6 @@ uniform_block! {
         pub stroke_opacity: f32,
         pub scale_with_map: i32,
         pub pitch_with_map: i32,
-        pub pad1: f32,
+        pub lighting_mix: f32,
     }
 }

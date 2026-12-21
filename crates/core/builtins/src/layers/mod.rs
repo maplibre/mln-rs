@@ -50,7 +50,7 @@ use std::f64::consts::PI;
 
 use glam::DVec2;
 use mln_engine::RegistryBuilder;
-use mln_engine::draw::{Depth, Draw, SubLayer};
+use mln_engine::draw::{Depth, Draw, LayerFrame, SubLayer};
 use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
 use mln_engine::tile::UnwrappedTileID;
 use mln_gfx::gpu::Caps;
@@ -61,9 +61,23 @@ use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::functions::RegisterError;
 use mln_style::geometry::Point;
+use mln_style::interpolate::NO_NUMBER;
 use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
 use smallvec::SmallVec;
+
+/// An explicit per-layer `*-lighting-mix` override, or `None` when unset
+/// ([`NO_NUMBER`]) so a draped layer inherits `light.ground-lighting-mix`.
+pub(crate) fn draped_lighting_mix(raw: f32) -> Option<f32> {
+    (raw > NO_NUMBER).then_some(raw)
+}
+
+/// The resolved lighting mix for a draped layer's fragment shader: `0` when
+/// deferring lighting to the terrain surface (which uses DEM
+/// normals instead), otherwise the layer's override or `light.ground-lighting-mix`.
+pub(crate) fn layer_lighting_mix(frame: &LayerFrame<'_>, raw: f32) -> f32 {
+    if frame.defers_ground_lighting() { 0.0 } else { frame.light.resolved_ground_lighting_mix(raw) }
+}
 
 /// Adds the enabled built-in layer types, each as its module's `register`
 /// does. Fails for a name that an earlier call took.

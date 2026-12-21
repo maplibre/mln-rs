@@ -1,0 +1,48 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "description": "An unlit magenta overlay multiplies a white terrain background lit cyan. The red channel is halved exactly once."
+    }
+  },
+  "center": [0, 0],
+  "zoom": 11,
+  "terrain": { "source": "dem", "exaggeration": 0 },
+  "light": {
+    "position": [1, 0, 0],
+    "color": "#80ffff",
+    "intensity": 1,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill/{z}-{x}-{y}.terrain.png"],
+      "tileSize": 256,
+      "minzoom": 11,
+      "maxzoom": 11
+    },
+    "overlay": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]]
+      }
+    }
+  },
+  "layers": [
+    { "id": "ground", "type": "background", "paint": { "background-color": "white" } },
+    {
+      "id": "overlay",
+      "type": "fill",
+      "source": "overlay",
+      "paint": {
+        "fill-color": "#ff80ff",
+        "fill-layer-blend": "multiply",
+        "org.maplibre.mlnrs:fill-lighting-mix": 0
+      }
+    }
+  ]
+}

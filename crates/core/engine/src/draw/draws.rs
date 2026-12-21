@@ -58,6 +58,8 @@ pub(crate) enum DrawsInto {
     /// A drape of a terrain tile, whose shading the terrain's surface adds
     /// where `lit` ([`SurfaceShading`](crate::render::terrain::SurfaceShading)).
     Drape { lit: bool },
+    /// Layers with different mixes must be shaded before a non-normal blend.
+    BlendedDrape,
 }
 
 /// The frame a layer makes its draws for, as it reads it: the camera, the
@@ -152,6 +154,12 @@ impl LayerFrame<'_> {
     /// map target itself.
     #[must_use]
     pub fn is_drape(&self) -> bool {
+        !matches!(self.into, DrawsInto::Map)
+    }
+
+    /// Whether ground lighting is applied after this layer draws.
+    #[must_use]
+    pub fn defers_ground_lighting(&self) -> bool {
         matches!(self.into, DrawsInto::Drape { .. })
     }
 
@@ -541,6 +549,9 @@ pub struct Group {
     /// surface, after they draw into a texture of their own; `None` where
     /// they draw straight onto the frame.
     composite: Option<Composite>,
+    /// Applied to the layer's own color before blending when the ground
+    /// below it needs a different shadow multiplier.
+    pub(crate) ground_shadow: Option<Box<Group>>,
     /// The tiles whose masks the stencil buffer holds when the draws draw:
     /// none where no draw clips.
     stencil_tiles: Vec<UnwrappedTileID>,
@@ -568,6 +579,7 @@ impl Default for Group {
             uploaded_clip_depth: None,
             meshes_dirty: false,
             composite: None,
+            ground_shadow: None,
             stencil_tiles: Vec::new(),
             stencil_runs: Vec::new(),
             pending: Vec::new(),
@@ -757,6 +769,7 @@ impl Group {
     /// of the meshes that dropped.
     pub(crate) fn clear(&mut self) {
         self.composite = None;
+        self.ground_shadow = None;
         self.draws.clear();
         self.projections.clear();
         self.projections_dirty = false;
@@ -832,12 +845,16 @@ impl Group {
     /// apart in the layer composite, if there are any and they composite.
     #[must_use]
     pub(crate) fn composited(&self) -> Option<(SimpleIdentity, Composite)> {
-        self.composite.filter(|_| !self.draws.is_empty()).map(|composite| (self.id, composite))
+        if self.draws.is_empty() {
+            return None;
+        }
+        let composite = self.composite.or(self.ground_shadow.is_some().then_some(Composite::NORMAL))?;
+        Some((self.id, composite))
     }
 
     /// Composited groups already draw into an RGBA texture.
     pub(crate) fn needs_frame_alpha(&self, context: &Context) -> bool {
-        self.composite.is_none()
+        self.composited().is_none()
             && self.draws.iter().any(|draw| context.mesh(&draw.mesh).is_some_and(DrawObjects::reads_destination_alpha))
     }
 
@@ -852,6 +869,9 @@ impl Group {
     /// draws, in drawing order. Skips work when the group's draws and
     /// `clip_depth` haven't changed since the previous upload.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
+        if let Some(shadow) = &mut self.ground_shadow {
+            shadow.upload(gpu, context, None);
+        }
         if !self.projections.is_empty() && (self.projections_dirty || self.uploaded_clip_depth != clip_depth) {
             let mut changed = self.projections_dirty;
             for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
@@ -933,12 +953,15 @@ impl Group {
         if self.draws.is_empty() {
             return targets;
         }
-        let targets = if self.composite.is_some() && layer_composite.composites(self.id) {
+        let targets = if self.composited().is_some() && layer_composite.composites(self.id) {
             layer_composite.prepare_pipeline(gpu, context, self.id, targets, layer_depth_test, spawn);
             layer_composite.group_targets(self.id, targets)
         } else {
             targets
         };
+        if let Some(shadow) = &self.ground_shadow {
+            shadow.prepare_pipelines(gpu, context, layer_composite, targets, false, spawn);
+        }
         let tests = |mask| DepthState::from(&DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, 1.0) });
         let disabled = StencilState::from(&StencilMode::disabled());
         for draw in &self.draws {
@@ -977,7 +1000,8 @@ impl Group {
             return PaintParameters::MAX_STENCIL_VALUE + 1;
         }
         if !self.stencil_tiles.is_empty() {
-            return self.stencil_tiles.len().saturating_mul(2);
+            let shadow = self.ground_shadow.as_ref().map_or(0, |group| group.stencil_budget());
+            return self.stencil_tiles.len().saturating_mul(2).saturating_add(shadow);
         }
         if self.draws.iter().any(|draw| matches!(draw.depth, Depth::Volume { .. }) && draw.clip) {
             return 2;
@@ -1001,8 +1025,12 @@ impl Group {
         // the opaque where its layer draws there, and the translucent
         // otherwise. Drawn in both, it would cover itself. Each pass decides
         // by the frame's pass, before a composite takes its place.
-        let drawn_in = if parameters.opaque_pass_enabled_for_layer() { Pass::Opaque } else { Pass::Translucent };
-        let composited = (self.composite.is_some() && parameters.pass_state.pass == Pass::Translucent)
+        let drawn_in = if self.ground_shadow.is_none() && parameters.opaque_pass_enabled_for_layer() {
+            Pass::Opaque
+        } else {
+            Pass::Translucent
+        };
+        let composited = (self.composited().is_some() && parameters.pass_state.pass == Pass::Translucent)
             .then(|| {
                 parameters.begin_composited(gpu, self.id, self.stencil_budget() > PaintParameters::MAX_STENCIL_VALUE)
             })
@@ -1065,6 +1093,9 @@ impl Group {
             parameters.context.put_mesh(&draw.mesh, objects);
         }
         if let Some(composited) = composited {
+            if drawing && let Some(shadow) = &mut self.ground_shadow {
+                drawn &= shadow.render(gpu, parameters);
+            }
             parameters.end_composited(gpu, composited);
         }
         drawn

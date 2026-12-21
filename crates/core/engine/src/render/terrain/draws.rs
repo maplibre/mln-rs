@@ -9,6 +9,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::{Define, Program};
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
+use mln_style::crs::LocalGroundFrame;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::mesh::{TerrainMesh, TerrainVertex};
@@ -25,6 +26,7 @@ use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeAr
 use crate::draw::vertices::VertexBuffer;
 use crate::layer::layer_drawing::TileMap;
 use crate::log_target;
+use crate::render::light::GroundLight;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::shadow::SHADOWS_DEFINE;
 use crate::render::terrain::programs;
@@ -35,6 +37,7 @@ const SHADOW_MAP_SLOT: TextureSlot = programs::TERRAIN.texture_slot("shadow_map"
 const GROUND_DEM_SLOT: TextureSlot = programs::TERRAIN.texture_slot("ground_dem");
 const DRAPE_SLOT: TextureSlot = programs::TERRAIN.texture_slot("drape");
 const TERRAIN_SHADOWS: Define = programs::TERRAIN.define(SHADOWS_DEFINE);
+const TERRAIN_LIGHTING: Define = programs::TERRAIN.define(programs::LIGHTING_DEFINE);
 
 /// A grid, in the context's stores.
 struct SharedMesh {
@@ -104,8 +107,10 @@ impl TerrainDraws {
         let stacks = drapes.stacks();
         let draws = stacks > 0 || ground;
         let has_shadows = parameters.shadow.as_deref().is_some_and(|shadow| shadow.params().ground_darkening > 1e-5);
-        let shaders =
-            cover.filter(|_| draws).and_then(|_| self.shaders(gpu, parameters.context, parameters.view(), has_shadows));
+        let has_lighting = (0..stacks).any(|s| lights.lighting_mix(s) > 0.0);
+        let shaders = cover
+            .filter(|_| draws)
+            .and_then(|_| self.shaders(gpu, parameters.context, parameters.view(), has_shadows, has_lighting));
         let (Some((cover, dems)), Some([surface_shader, depth_shader])) = (cover, shaders) else {
             self.stacks.clear();
             self.depth = None;
@@ -174,14 +179,20 @@ impl TerrainDraws {
         for stack in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground) {
             stack.tiles.set_tiles(cover.tiles.iter().map(|tile| tile.id));
         }
+        let ground_light = GroundLight::of(parameters.light, view);
         let mut tile_block = Vec::new();
         for (index, tile) in cover.tiles.iter().enumerate() {
-            let bound = tile.dem.and_then(|(id, coords)| Some((dems.dem(&id)?, coords)));
-            let (dem_texture, dem_coords) = match bound {
-                Some(((texture, dim), coords)) => {
-                    (texture, [coords.scale, coords.offset[0], coords.offset[1], dim as f32])
+            let bound = tile.dem.and_then(|(id, coords)| Some((dems.dem(&id)?, id.canonical.z, coords)));
+            let (dem_texture, dem_coords, dem_scale) = match bound {
+                Some(((texture, dim), dem_z, coords)) => {
+                    let scale = if has_lighting && dim > 0 {
+                        dem_texel_scale(tile.id.canonical, dem_z, dim, view.world())
+                    } else {
+                        [0.0; 4]
+                    };
+                    (texture, [coords.scale, coords.offset[0], coords.offset[1], dim as f32], scale)
                 }
-                None => (dems.flat(), [0.0; 4]),
+                None => (dems.flat(), [0.0; 4], [0.0; 4]),
             };
             let unwrapped = tile.id.to_unwrapped();
             let projection = view.projection_data_with(&unwrapped, proj_matrix).ubo_with_depth(0.0, remap_clip_z);
@@ -204,6 +215,7 @@ impl TerrainDraws {
                 // surface depth's draws draw so everywhere.
                 let mut drape_coords = [1.0, 0.0, 0.0, 0.0];
                 let stack_shadow = matches!(set, Set::Stack(_)) && has_shadows;
+                let stack_lighting = set.stack().is_some_and(|s| lights.lighting_mix(s) > 0.0);
                 let draw = if matches!(set, Set::Ground) {
                     let Some(mesh) = ground_mesh.map(|index| &meshes[index]) else {
                         continue;
@@ -231,6 +243,7 @@ impl TerrainDraws {
                     let draw = entry.value.get_or_insert_with(mesh);
                     if let Some(objects) = context.mesh_mut(draw) {
                         objects.set_shader_define(TERRAIN_SHADOWS, stack_shadow);
+                        objects.set_shader_define(TERRAIN_LIGHTING, stack_lighting);
                         objects.set_texture(DRAPE_SLOT, Some(&drape));
                         objects.set_texture(SHADOW_MAP_SLOT, stack_shadow.then_some(shadow_map).flatten());
                     }
@@ -249,6 +262,7 @@ impl TerrainDraws {
                 let drawable = TerrainDrawableUBO {
                     dem_coords,
                     drape_coords,
+                    dem_scale,
                     shadow_flat: shadow_tile.flat,
                     shadow_globe: shadow_tile.globe,
                 };
@@ -269,18 +283,18 @@ impl TerrainDraws {
                 }
             }
         }
-        let surface_ubo = match shadow {
-            Some(shadow) => {
-                let p = shadow.params();
-                TerrainSurfaceUBO::with_shadow(
-                    &surface.props,
-                    [p.ground_darkening, p.depth_bias, 0.0, 0.0],
-                    shadow.frame_receiver(),
-                )
-            }
-            None => TerrainSurfaceUBO::new(&surface.props),
-        };
+        let projection_transition = view.projection_transition() as f32;
         for (set, StackDraws { frame, .. }) in sets(&mut self.stacks, &mut self.depth, &mut self.ground) {
+            let surface_ubo = match set {
+                Set::Stack(stack) => TerrainSurfaceUBO::for_frame(
+                    &surface.props,
+                    &ground_light,
+                    lights.lighting_mix(stack),
+                    projection_transition,
+                    shadow,
+                ),
+                Set::Depth | Set::Ground => TerrainSurfaceUBO::new(&surface.props),
+            };
             frame.block(&surface_ubo);
             if let Some((layout, bytes)) =
                 set.stack().and_then(|stack| stack_shadings[stack].as_deref()).and_then(|s| s.uniform_block())
@@ -309,15 +323,22 @@ impl TerrainDraws {
         context: &mut Context,
         view: &View,
         shadows: bool,
+        lighting: bool,
     ) -> Option<[ShaderKey; 2]> {
         let variant = variant(view);
         let surface_shader = context.shader_key(&programs::TERRAIN, Uniforms::default(), variant);
         let depth_shader = context.shader_key(&programs::TERRAIN_DEPTH, Uniforms::default(), variant);
         let shaders = [surface_shader, depth_shader];
         let mut check = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ()));
-        if check.is_ok() && shadows {
-            let shadow_shader = shaders[0].clone().with_define(TERRAIN_SHADOWS);
-            check = context.shader(gpu, &shadow_shader).map(|_| ());
+        if check.is_ok() && (shadows || lighting) {
+            let mut active = shaders[0].clone();
+            if shadows {
+                active = active.with_define(TERRAIN_SHADOWS);
+            }
+            if lighting {
+                active = active.with_define(TERRAIN_LIGHTING);
+            }
+            check = context.shader(gpu, &active).map(|_| ());
         }
         if let Err(error) = check {
             if !self.failed {
@@ -400,6 +421,27 @@ fn sets<'a>(
     stacks
         .chain(depth.iter_mut().map(|draws| (Set::Depth, draws)))
         .chain(ground.iter_mut().map(|draws| (Set::Ground, draws)))
+}
+
+/// Reciprocal horizontal meters per DEM texel along the grid axes at the
+/// tile's north and south edges: `[inv_mx_n, inv_my_n, inv_mx_s, inv_my_s]`.
+fn dem_texel_scale(tile: CanonicalTileID, dem_z: u8, dim: u32, world: &mln_style::crs::WorldMapping) -> [f32; 4] {
+    let tiles = 2f64.powi(i32::from(tile.z));
+    let x = (f64::from(tile.x) + 0.5) / tiles;
+    let y_n = f64::from(tile.y) / tiles;
+    let y_s = (f64::from(tile.y) + 1.0) / tiles;
+    let y_c = (f64::from(tile.y) + 0.5) / tiles;
+    let mut frames = [LocalGroundFrame::Unavailable; 3];
+    world.local_ground_frames(&[[x, y_n], [x, y_s], [x, y_c]], &mut frames);
+    let dem_texels_per_world = f64::from(dim) * 2f64.powi(i32::from(dem_z));
+    let inv_m = |frame: LocalGroundFrame| -> Option<[f32; 2]> {
+        let scale = frame.metric_frame()?.grid_units_per_meter()?.map(|s| (s * dem_texels_per_world) as f32);
+        scale.iter().all(|s| s.is_finite()).then_some(scale)
+    };
+    let center = inv_m(frames[2]).unwrap_or([0.0, 0.0]);
+    let north = inv_m(frames[0]).unwrap_or(center);
+    let south = inv_m(frames[1]).unwrap_or(center);
+    [north[0], north[1], south[0], south[1]]
 }
 
 /// The variant of the surface's shader in `view`: the globe's while it
