@@ -21,9 +21,11 @@ fn process_weight(i: u32) -> f32 {
     return process_vec4_at(process.weights[i / 4u], i % 4u);
 }
 
+#ifdef HAS_OPS
 fn process_ramp_at(i: u32) -> f32 {
     return process_vec4_at(process.ramp_at[i / 4u], i % 4u);
 }
+#endif
 
 fn process_sample(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(image, image_sampler, uv, 0.0);
@@ -43,6 +45,7 @@ fn process_with_coverage(c: vec4<f32>, a: f32) -> vec4<f32> {
     return vec4<f32>(process_unpremultiplied(c) * coverage, coverage);
 }
 
+#ifdef KERNEL_BLUR
 fn process_blur(uv: vec2<f32>) -> vec4<f32> {
     let step = process.step.xy;
     var sum = process_sample(uv) * process_weight(0u);
@@ -64,7 +67,9 @@ fn process_blur(uv: vec2<f32>) -> vec4<f32> {
     }
     return sum;
 }
+#endif
 
+#ifdef KERNEL_CONVOLVE
 fn process_convolve(uv: vec2<f32>) -> vec4<f32> {
     let side = i32(process.kernel_info.y);
     let half_side = side / 2;
@@ -78,7 +83,9 @@ fn process_convolve(uv: vec2<f32>) -> vec4<f32> {
     let s = clamp(sum, vec4<f32>(0.0), vec4<f32>(1.0));
     return vec4<f32>(min(s.rgb, vec3<f32>(s.a)), s.a);
 }
+#endif
 
+#ifdef KERNEL_MORPH
 fn process_morph(uv: vec2<f32>) -> vec4<f32> {
     let reach = i32(process.kernel_info.y);
     let erode = process.kernel_info.z > 0.5;
@@ -93,7 +100,9 @@ fn process_morph(uv: vec2<f32>) -> vec4<f32> {
     }
     return c;
 }
+#endif
 
+#ifdef HAS_OPS
 fn process_bands(x: f32, width: f32, fw: f32) -> f32 {
     let w = max(fw, 0.0001);
     let lo = x - w * 0.5;
@@ -126,7 +135,9 @@ fn process_combine(c: vec4<f32>, o: vec4<f32>, mode: u32) -> vec4<f32> {
         default: { return c + o * (1.0 - c.a); }
     }
 }
+#endif
 
+#ifdef HAS_NOISE
 // A hash of an integer lattice point, repeating every 256 points.
 fn process_lattice_hash(p: vec2<f32>) -> f32 {
     let wrapped = p - floor(p * (1.0 / 256.0)) * 256.0;
@@ -151,27 +162,31 @@ fn process_gradient_noise(p: vec2<f32>) -> f32 {
     let top = mix(process_corner(i, f, vec2<f32>(0.0, 1.0)), process_corner(i, f, vec2<f32>(1.0, 1.0)), u.x);
     return mix(bottom, top, u.y) * 1.4142135;
 }
+#endif
 
 @fragment
 fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = position.xy * process.pass_info.xy;
+
+#ifdef KERNEL_BLUR
+    var c = process_blur(uv);
+#else
+#ifdef KERNEL_CONVOLVE
+    var c = process_convolve(uv);
+#else
+#ifdef KERNEL_MORPH
+    var c = process_morph(uv);
+#else
+    var c = process_sample(uv + process.step.zw);
+#endif
+#endif
+#endif
+
+#ifdef HAS_OPS
     let screen_uv = uv;
     let centred = (screen_uv - vec2<f32>(0.5)) * (2.0 * process.view_info.xy);
 
-    var c: vec4<f32>;
-    let kernel_kind = u32(process.kernel_info.x);
-    if (kernel_kind == 1u) {
-        c = process_blur(uv);
-    } else if (kernel_kind == 2u) {
-        c = process_convolve(uv);
-    } else if (kernel_kind == 3u) {
-        c = process_morph(uv);
-    } else if (kernel_kind == 4u) {
-        c = process_sample(uv + process.step.zw);
-    } else {
-        c = process_sample(uv);
-    }
-
+#ifdef HAS_NOISE
     let ndc = vec3<f32>(screen_uv.x * 2.0 - 1.0, 1.0 - screen_uv.y * 2.0, 1.0);
     let wh = vec3<f32>(
         dot(process.unproject[0].xyz, ndc),
@@ -180,6 +195,7 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     );
     let world_valid = wh.z > 0.000001;
     let world = wh.xy / max(wh.z, 0.000001);
+#endif
 
     let count = u32(process.pass_info.z);
     for (var i = 0u; i < count; i++) {
@@ -216,7 +232,9 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         } else if (kind == 9u) {
             let o = textureSampleLevel(other, other_sampler, uv, 0.0);
             c = process_combine(c, o, u32(a.y));
-        } else if (kind == 10u) {
+        }
+#ifdef HAS_NOISE
+        else if (kind == 10u) {
             let p = world * a.w;
             let footprint = max(length(dpdx(p)), length(dpdy(p)));
             let weight = select(0.0, 1.0 - smoothstep(0.5, 1.0, footprint), world_valid);
@@ -248,7 +266,9 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
                 c = process_with_coverage(c, c.a + a.y * weight * n);
             }
         }
+#endif
     }
+#endif
     return c;
 }
 ",

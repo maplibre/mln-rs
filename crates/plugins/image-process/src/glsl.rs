@@ -31,9 +31,11 @@ highp float process_weight(int i) {
     return process_vec4_at(process.weights[i / 4], i % 4);
 }
 
+#ifdef HAS_OPS
 highp float process_ramp_at(int i) {
     return process_vec4_at(process.ramp_at[i / 4], i % 4);
 }
+#endif
 
 highp vec4 process_sample(highp vec2 uv) {
     return textureLod(u_image, uv, 0.0);
@@ -53,6 +55,7 @@ highp vec4 process_with_coverage(highp vec4 c, highp float a) {
     return vec4(process_unpremultiplied(c) * coverage, coverage);
 }
 
+#ifdef KERNEL_BLUR
 highp vec4 process_blur(highp vec2 uv) {
     highp vec2 step_uv = process.step.xy;
     highp vec4 sum = process_sample(uv) * process_weight(0);
@@ -74,7 +77,9 @@ highp vec4 process_blur(highp vec2 uv) {
     }
     return sum;
 }
+#endif
 
+#ifdef KERNEL_CONVOLVE
 highp vec4 process_convolve(highp vec2 uv) {
     int side = int(process.kernel_info.y);
     int half_side = side / 2;
@@ -89,7 +94,9 @@ highp vec4 process_convolve(highp vec2 uv) {
     highp vec4 s = clamp(sum, vec4(0.0), vec4(1.0));
     return vec4(min(s.rgb, vec3(s.a)), s.a);
 }
+#endif
 
+#ifdef KERNEL_MORPH
 highp vec4 process_morph(highp vec2 uv) {
     int reach = int(process.kernel_info.y);
     bool erode = process.kernel_info.z > 0.5;
@@ -104,7 +111,9 @@ highp vec4 process_morph(highp vec2 uv) {
     }
     return c;
 }
+#endif
 
+#ifdef HAS_OPS
 highp float process_bands(highp float x, highp float width, highp float fw) {
     highp float w = max(fw, 0.0001);
     highp float lo = x - w * 0.5;
@@ -143,7 +152,9 @@ highp vec4 process_combine(highp vec4 c, highp vec4 o, int mode) {
     }
     return c + o * (1.0 - c.a);
 }
+#endif
 
+#ifdef HAS_NOISE
 // A hash of an integer lattice point, repeating every 256 points.
 highp float process_lattice_hash(highp vec2 p) {
     highp vec2 wrapped = p - floor(p * (1.0 / 256.0)) * 256.0;
@@ -168,9 +179,22 @@ highp float process_gradient_noise(highp vec2 p) {
     highp float top = mix(process_corner(i, f, vec2(0.0, 1.0)), process_corner(i, f, vec2(1.0, 1.0)), u.x);
     return mix(bottom, top, u.y) * 1.4142135;
 }
+#endif
 
 void main() {
     highp vec2 uv = gl_FragCoord.xy * process.pass_info.xy;
+
+#ifdef KERNEL_BLUR
+    highp vec4 c = process_blur(uv);
+#elif defined(KERNEL_CONVOLVE)
+    highp vec4 c = process_convolve(uv);
+#elif defined(KERNEL_MORPH)
+    highp vec4 c = process_morph(uv);
+#else
+    highp vec4 c = process_sample(uv + vec2(process.step.z, process.step.w * PROCESS_Y_SIGN));
+#endif
+
+#ifdef HAS_OPS
 #ifdef MLN_GL
     highp vec2 screen_uv = vec2(uv.x, 1.0 - uv.y);
 #else
@@ -178,20 +202,7 @@ void main() {
 #endif
     highp vec2 centred = (screen_uv - vec2(0.5)) * (2.0 * process.view_info.xy);
 
-    highp vec4 c;
-    int kernel_kind = int(process.kernel_info.x);
-    if (kernel_kind == 1) {
-        c = process_blur(uv);
-    } else if (kernel_kind == 2) {
-        c = process_convolve(uv);
-    } else if (kernel_kind == 3) {
-        c = process_morph(uv);
-    } else if (kernel_kind == 4) {
-        c = process_sample(uv + vec2(process.step.z, process.step.w * PROCESS_Y_SIGN));
-    } else {
-        c = process_sample(uv);
-    }
-
+#ifdef HAS_NOISE
     highp vec3 ndc = vec3(screen_uv.x * 2.0 - 1.0, 1.0 - screen_uv.y * 2.0, 1.0);
     highp vec3 wh = vec3(
         dot(process.unproject[0].xyz, ndc),
@@ -200,6 +211,7 @@ void main() {
     );
     bool world_valid = wh.z > 0.000001;
     highp vec2 world = wh.xy / max(wh.z, 0.000001);
+#endif
 
     int count = int(process.pass_info.z);
     for (int i = 0; i < count; i++) {
@@ -236,7 +248,9 @@ void main() {
         } else if (kind == 9) {
             highp vec4 o = textureLod(u_other, uv, 0.0);
             c = process_combine(c, o, int(a.y));
-        } else if (kind == 10) {
+        }
+#ifdef HAS_NOISE
+        else if (kind == 10) {
             highp vec2 p = world * a.w;
             highp float footprint = max(length(dFdx(p)), length(dFdy(p)));
             highp float weight = world_valid ? (1.0 - smoothstep(0.5, 1.0, footprint)) : 0.0;
@@ -268,7 +282,9 @@ void main() {
                 c = process_with_coverage(c, c.a + a.y * weight * n);
             }
         }
+#endif
     }
+#endif
     fragColor = c;
 }
 ",

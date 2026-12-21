@@ -11,7 +11,9 @@ use mln_plugin::{
 };
 
 use crate::members::{GradientKind, NoiseAnchor, OPERATIONS_MEMBER, Operation, Operations, SOURCE_MEMBER, TargetName};
-use crate::plan::{EvaluatedGradient, EvaluatedOperation, FrameParams, OriginalInput, Size, plan, unproject_plane};
+use crate::plan::{
+    EvaluatedGradient, EvaluatedOperation, FrameParams, OriginalInput, PassVariant, Size, plan, unproject_plane,
+};
 use crate::program::create_program;
 
 /// The style layer type name for [`ImageProcessPlugin`].
@@ -64,9 +66,19 @@ impl PassInputs<TextureSlot> {
     }
 }
 
-/// A pass's quad over what it draws into, with the textures it samples.
+/// Textures bound to a pass mesh; `other` and `original` are populated only
+/// when the pass's [`PassVariant`] declares them.
+#[derive(Clone, Debug, PartialEq)]
+struct PassTextures {
+    image: Texture,
+    other: Option<Texture>,
+    original: Option<Texture>,
+}
+
+/// A pass's quad over what it draws into, with the textures and variant it uses.
 struct PassMesh {
-    textures: PassInputs<Texture>,
+    textures: PassTextures,
+    variant: PassVariant,
     /// Whether it blends over what it draws into, as the last pass does.
     blends: bool,
     mesh: Mesh,
@@ -319,16 +331,17 @@ impl LayerInstance for ImageProcessInstance {
             let mut input = source_tex.clone();
             let mut scratch_textures: Vec<Texture> = Vec::with_capacity(scratch_count);
             for (index, (pass, other)) in passes.iter().zip(others).enumerate() {
-                let other = other.unwrap_or_else(|| input.clone());
-                let original = match pass.original {
+                let variant = pass.variant();
+                let other = variant.uses_other().then(|| other.unwrap_or_else(|| input.clone()));
+                let original = variant.uses_original().then(|| match pass.original {
                     Some(OriginalInput::Source) => source_tex.clone(),
                     Some(OriginalInput::Scratch(k)) => {
                         scratch_textures.get(k).cloned().unwrap_or_else(|| input.clone())
                     }
                     None => input.clone(),
-                };
-                let textures = PassInputs { image: input.clone(), other, original };
-                if self.ensure_mesh(&mut res, index, textures, index == scratch_count).is_err() {
+                });
+                let textures = PassTextures { image: input.clone(), other, original };
+                if self.ensure_mesh(&mut res, index, textures, variant, index == scratch_count).is_err() {
                     return;
                 }
                 if index < scratch_count {
@@ -400,16 +413,21 @@ impl ImageProcessInstance {
         target.texture().ok_or_else(|| Error::native("scratch render target missing texture"))
     }
 
-    /// Makes the mesh of the pass at `index` sample `textures`, blending
-    /// where it `blends`: the one it has, for the same.
+    /// Makes the mesh of the pass at `index` sample `textures` with `variant`,
+    /// blending where it `blends`: the one it has, for the same.
     fn ensure_mesh(
         &mut self,
         res: &mut Resources<'_>,
         index: usize,
-        textures: PassInputs<Texture>,
+        textures: PassTextures,
+        variant: PassVariant,
         blends: bool,
     ) -> Result<()> {
-        if self.passes.get(index).is_some_and(|pass| pass.textures == textures && pass.blends == blends) {
+        if self
+            .passes
+            .get(index)
+            .is_some_and(|pass| pass.textures == textures && pass.variant == variant && pass.blends == blends)
+        {
             return Ok(());
         }
         let corners: [[i16; 2]; 4] = [[0, 0], [1, 0], [0, 1], [1, 1]];
@@ -423,13 +441,19 @@ impl ImageProcessInstance {
             first_vertex: 0,
             attributes: &attrs,
         }];
-        let PassInputs { image, other, original } = &textures;
-        let bound = [(self.slots.image, image), (self.slots.other, other), (self.slots.original, original)];
+        let mut bound = Vec::with_capacity(3);
+        bound.push((self.slots.image, &textures.image));
+        if let Some(other) = &textures.other {
+            bound.push((self.slots.other, other));
+        }
+        if let Some(original) = &textures.original {
+            bound.push((self.slots.original, original));
+        }
         let color_mode = if blends { ColorMode::AlphaBlended } else { ColorMode::Unblended };
         let mesh = res.create_mesh(&MeshDesc {
             program: &self.program,
             projection_variant: ProjectionVariant::Mercator,
-            extra_defines: &[],
+            extra_defines: variant.defines(),
             paint_attributes: None,
             color_mode,
             cull_face_mode: CullFaceMode::DISABLED,
@@ -441,7 +465,7 @@ impl ImageProcessInstance {
             ranges: &[DrawRange::indexes(6)],
             textures: &bound,
         })?;
-        let pass = PassMesh { textures, blends, mesh };
+        let pass = PassMesh { textures, variant, blends, mesh };
         if index == self.passes.len() {
             self.passes.push(pass);
         } else {
