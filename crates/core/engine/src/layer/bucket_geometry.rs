@@ -19,8 +19,6 @@ use std::borrow::Cow;
 
 #[cfg(target_family = "wasm")]
 use mln_wire::host_bytes::HostBytes;
-#[cfg(target_family = "wasm")]
-use mln_wire::payload::Payload;
 use mln_wire::payload::pod;
 
 use crate::draw::context::Context;
@@ -197,10 +195,10 @@ impl<T: bytemuck::Pod> mln_wire::Wire for GeometryVec<T> {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Some(match pod::read_payload::<T>(r)? {
+        Some(match pod::read_values(r)? {
             #[cfg(target_family = "wasm")]
-            Payload::Host(bytes) => GeometryVec::of(Data::Host(bytes)),
-            bytes => GeometryVec::new(bytemuck::pod_collect_to_vec(&bytes.into_vec())),
+            pod::Values::Host(bytes) => GeometryVec::of(Data::Host(bytes)),
+            pod::Values::Owned(values) => GeometryVec::new(values),
         })
     }
 }

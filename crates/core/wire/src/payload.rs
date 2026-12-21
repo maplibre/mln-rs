@@ -14,9 +14,10 @@
 //! the payloads go to another instance, so each array is copied out of wasm
 //! memory once, into the JS array the host transfers (`Payload::Host`); the
 //! other instance reads them as the JS arrays they arrived in. Each field
-//! copies its array into wasm memory, but for `pod::read_payload` and
-//! `raw::read`, whose callers can keep it in JS. A decoded image can travel
-//! as an `ImageBitmap` (`bitmap`), which only payloads carry.
+//! copies its array into wasm memory, but for `pod::read_values`,
+//! `pod::read_payload` and `raw::read`, whose callers can keep it in JS. A
+//! decoded image can travel as an `ImageBitmap` (`bitmap`), which only
+//! payloads carry.
 
 use std::sync::Arc;
 
@@ -181,21 +182,33 @@ fn write_shared(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer<'_>) {
     }
 }
 
-/// Reads what `write` wrote.
-fn read_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
+/// Inline bytes can be copied straight to their destination.
+enum Array<'a> {
+    Inline(&'a [u8]),
+    External(Payload),
+}
+
+fn read_array<'a>(r: &mut crate::Reader<'a>) -> Option<Array<'a>> {
     match r.byte()? {
         0 => {
             let len = r.length()?;
-            Some(Payload::Bytes(r.take(len)?.to_vec()))
+            Some(Array::Inline(r.take(len)?))
         }
         1 => {
             let index = r.varint()?;
             let payload =
                 usize::try_from(index).ok().and_then(|index| r.context_mut::<Payloads>()?.0.get_mut(index)?.take());
-            payload.or_else(|| r.fail("a payload the message doesn't have"))
+            payload.map(Array::External).or_else(|| r.fail("a payload the message doesn't have"))
         }
         _ => r.fail_tag(),
     }
+}
+
+fn read_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
+    Some(match read_array(r)? {
+        Array::Inline(bytes) => Payload::Bytes(bytes.to_vec()),
+        Array::External(payload) => payload,
+    })
 }
 
 /// Reads an array's bytes: not a bitmap.
@@ -309,26 +322,57 @@ pub mod bitmap {
 
 /// A `Vec` of plain values, as their bytes.
 pub mod pod {
-    use super::Payload;
+    use super::{Array, Payload};
 
     pub fn write<T: bytemuck::Pod>(values: &[T], w: &mut crate::Writer<'_>) {
         super::write(bytemuck::cast_slice(values), w);
     }
 
     pub fn read<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Vec<T>> {
-        Some(match read_payload::<T>(r)? {
+        Some(match read_values(r)? {
+            Values::Owned(values) => values,
             #[cfg(all(target_family = "wasm", feature = "js"))]
-            Payload::Host(bytes) => bytes.to_pod_vec(),
-            bytes => bytemuck::pod_collect_to_vec(&bytes.into_vec()),
+            Values::Host(bytes) => bytes.to_pod_vec(),
         })
     }
 
-    /// The values' bytes as they arrived, a whole number of `T`s.
-    pub fn read_payload<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Payload> {
-        let bytes = super::read_bytes(r)?;
-        if !bytes.len().is_multiple_of(size_of::<T>()) {
+    /// Plain values in Rust memory or in a transferable JS array.
+    pub enum Values<T> {
+        Owned(Vec<T>),
+        #[cfg(all(target_family = "wasm", feature = "js"))]
+        Host(super::HostBytes),
+    }
+
+    /// Copies directly into the typed vector, leaving JS arrays in the host.
+    pub fn read_values<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Values<T>> {
+        let array = super::read_array(r)?;
+        let bytes = match array {
+            Array::Inline(bytes) => bytes,
+            Array::External(Payload::Bytes(ref bytes)) => bytes.as_slice(),
+            Array::External(Payload::Shared(ref bytes)) => bytes.as_slice(),
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Array::External(Payload::Host(bytes)) => {
+                check_len::<T>(r, bytes.len())?;
+                return Some(Values::Host(bytes));
+            }
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Array::External(Payload::Bitmap(_)) => return r.fail("an image where bytes belong"),
+        };
+        check_len::<T>(r, bytes.len())?;
+        Some(Values::Owned(bytemuck::pod_collect_to_vec(bytes)))
+    }
+
+    fn check_len<T>(r: &mut crate::Reader<'_>, len: usize) -> Option<()> {
+        if size_of::<T>() == 0 || !len.is_multiple_of(size_of::<T>()) {
             return r.fail("bytes that are not a whole number of values");
         }
+        Some(())
+    }
+
+    /// The values' bytes as they arrived, a whole number of nonempty `T`s.
+    pub fn read_payload<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Payload> {
+        let bytes = super::read_bytes(r)?;
+        check_len::<T>(r, bytes.len())?;
         Some(bytes)
     }
 }
@@ -366,6 +410,16 @@ mod tests {
         let inline = crate::to_vec(&message()).unwrap();
         assert!(inline.len() > 5 * PAYLOAD_MIN);
         assert_eq!(crate::from_slice::<Message>(&inline).unwrap(), message());
+    }
+
+    #[test]
+    fn plain_values_require_whole_elements() {
+        let mut inline = crate::Reader::new(&[0, 3, 1, 2, 3]);
+        assert!(pod::read::<u16>(&mut inline).is_none());
+
+        let mut payloads = Payloads::from(vec![Payload::Bytes(vec![1, 2, 3])]);
+        let mut external = crate::Reader::new(&[1, 0]).with_context(&mut payloads);
+        assert!(pod::read::<u16>(&mut external).is_none());
     }
 
     /// A message that refers to a payload it doesn't have is malformed.
