@@ -177,6 +177,16 @@ impl Work {
     /// `self.tessellated`, each ending at one of `ring_ends`, into
     /// `self.triangles`.
     pub(super) fn triangulate(&mut self, ring_ends: &[usize], tessellator: &mut Tessellator) {
+        self.triangles.clear();
+        // Fast path for a single ring of 3 or 4 vertices: a triangle needs no
+        // earcut, and a simple quad has at most one reflex corner whose
+        // diagonal splits it into two triangles.
+        if let &[len] = ring_ends
+            && let Some(ring) = self.tessellated.get(..len)
+            && triangulate_small(ring, &mut self.triangles)
+        {
+            return;
+        }
         let mut start = 0;
         let rings: SmallVec<[&[Point<f64>]; 4]> = ring_ends
             .iter()
@@ -186,7 +196,6 @@ impl Work {
                 ring
             })
             .collect();
-        self.triangles.clear();
         self.triangles.extend_from_slice(tessellator.triangulate(&rings));
     }
 }
@@ -229,7 +238,8 @@ impl RoofScratch {
             FillExtrusionRoofShapeType::Hipped | FillExtrusionRoofShapeType::Mansard => true,
             _ => gabled && matches!(direction, Direction::Along),
         };
-        let framed = skeletal && if gabled { footprint.fills_frame(work) } else { footprint.is_rectangle(work) };
+        let framed =
+            skeletal.then(|| if gabled { footprint.fills_frame(work) } else { footprint.is_rectangle(work) }).flatten();
         let mut attempt = |build: &mut dyn FnMut(&mut Surface<'_>, &mut Work) -> bool| {
             roof.clear();
             let mut surface = Surface { origin, roof: &mut *roof, face: &mut *face };
@@ -237,7 +247,7 @@ impl RoofScratch {
         };
         let (along_outline, direction) = match shape {
             _ if skeletal => {
-                let skeleton = !framed
+                let skeleton = framed.is_none()
                     && attempt(&mut |surface, work| skeleton::build(&footprint, shape, surface, work, tessellator));
                 (skeleton, Direction::Along)
             }
@@ -247,7 +257,9 @@ impl RoofScratch {
             _ => (false, direction),
         };
         along_outline
-            || attempt(&mut |surface, work| planes::build(&footprint, shape, direction, surface, work, tessellator))
+            || attempt(&mut |surface, work| {
+                planes::build(&footprint, shape, direction, framed, surface, work, tessellator)
+            })
     }
 }
 
@@ -280,35 +292,32 @@ impl Footprint<'_> {
         self.points.get(..self.ring_ends.first().copied().unwrap_or(0)).unwrap_or_default()
     }
 
-    /// Whether the polygon has no holes and covers [`FILLS_FRAME`] of its
-    /// frame, as a rectangle does.
-    fn fills_frame(&self, work: &mut Work) -> bool {
+    /// The polygon's frame if it has no holes and covers [`FILLS_FRAME`] of
+    /// that frame, as a rectangle does.
+    fn fills_frame(&self, work: &mut Work) -> Option<Frame> {
         let outer = self.outer();
         if self.ring_ends.len() != 1 {
-            return false;
+            return None;
         }
-        let Some(frame) = Frame::of(outer, Direction::Along, &mut work.hull, &mut work.sorted) else {
-            return false;
-        };
+        let frame = Frame::of(outer, Direction::Along, &mut work.hull, &mut work.sorted)?;
         let area = (0..outer.len()).map(|i| outer[i].perp_dot(outer[(i + 1) % outer.len()])).sum::<f64>().abs() / 2.0;
-        area >= FILLS_FRAME * 4.0 * frame.half_u * frame.half_v
+        (area >= FILLS_FRAME * 4.0 * frame.half_u * frame.half_v).then_some(frame)
     }
 
-    /// Whether the polygon is a rectangle without holes, whatever vertices
-    /// it has along its walls: its roof over its skeleton is the roof of
-    /// its frame's planes. Not asked of a ring with more vertices than a
-    /// skeleton is worked out of, whose roof is the frame's either way.
-    fn is_rectangle(&self, work: &mut Work) -> bool {
+    /// The polygon's frame if it is a rectangle without holes, whatever
+    /// vertices it has along its walls: its roof over its skeleton is the
+    /// roof of its frame's planes. Not asked of a ring with more vertices
+    /// than a skeleton is worked out of, whose roof is the frame's either
+    /// way.
+    fn is_rectangle(&self, work: &mut Work) -> Option<Frame> {
         if self.ring_ends.len() != 1 || self.outer().len() > skeleton::MAX_VERTICES {
-            return false;
+            return None;
         }
         let outer: SmallVec<[DVec2; 5]> = work.skeleton.corners(self.outer()).take(5).collect();
         if outer.len() != 4 {
-            return false;
+            return None;
         }
-        let Some(frame) = Frame::of(&outer, Direction::Along, &mut work.hull, &mut work.sorted) else {
-            return false;
-        };
+        let frame = Frame::of(&outer, Direction::Along, &mut work.hull, &mut work.sorted)?;
         // Each corner at a corner of the frame of its own.
         let mut corners = 0u8;
         for &point in &outer {
@@ -316,11 +325,11 @@ impl Footprint<'_> {
             if (u.abs() - frame.half_u).abs() > RECTANGLE_TOLERANCE
                 || (v.abs() - frame.half_v).abs() > RECTANGLE_TOLERANCE
             {
-                return false;
+                return None;
             }
             corners |= 1 << (u8::from(u > 0.0) | u8::from(v > 0.0) << 1);
         }
-        corners == 0b1111
+        (corners == 0b1111).then_some(frame)
     }
 
     /// The rings.
@@ -392,6 +401,44 @@ fn clip(points: &[DVec2], normal: DVec2, offset: f64) -> Piece {
     kept
 }
 
+/// Triangulates a single 3- or 4-vertex ring without invoking `earcut`.
+/// Returns `false` if the ring has more vertices or a degenerate quad whose
+/// winding isn't clear, letting the caller fall back to `earcut`.
+fn triangulate_small(ring: &[Point<f64>], out: &mut Vec<[u32; 3]>) -> bool {
+    match ring {
+        [_, _, _] => {
+            out.push([0, 1, 2]);
+            true
+        }
+        [p0, p1, p2, p3] => {
+            let pts = [DVec2::new(p0.x, p0.y), DVec2::new(p1.x, p1.y), DVec2::new(p2.x, p2.y), DVec2::new(p3.x, p3.y)];
+            let turns = [
+                (pts[1] - pts[0]).perp_dot(pts[2] - pts[1]),
+                (pts[2] - pts[1]).perp_dot(pts[3] - pts[2]),
+                (pts[3] - pts[2]).perp_dot(pts[0] - pts[3]),
+                (pts[0] - pts[3]).perp_dot(pts[1] - pts[0]),
+            ];
+            let pos = turns.iter().filter(|&&t| t > 0.0).count();
+            let neg = turns.iter().filter(|&&t| t < 0.0).count();
+            let split = match (pos, neg) {
+                (4, 0) | (0, 4) => 0usize,
+                // One reflex corner: its diagonal lies strictly inside a simple quad.
+                (3, 1) => turns.iter().position(|&t| t < 0.0).map_or(0, |i| (i + 1) % 4),
+                (1, 3) => turns.iter().position(|&t| t > 0.0).map_or(0, |i| (i + 1) % 4),
+                _ => return false,
+            };
+            let a = split as u32;
+            let b = ((split + 1) % 4) as u32;
+            let c = ((split + 2) % 4) as u32;
+            let d = ((split + 3) % 4) as u32;
+            out.push([a, b, c]);
+            out.push([a, c, d]);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// The vertices of the face of a roof's surface that is being built, which
 /// its triangles share: the surface's vertex at each place and height.
 type FaceVertices = HashMap<(i16, i16, u16), u32>;
@@ -420,6 +467,41 @@ impl Surface<'_> {
             vertices.push(SurfaceVertex { at, fraction, gradient: gradient.as_vec2() });
             vertices.len() as u32 - 1
         })
+    }
+
+    /// Pushes a vertex directly without face-local deduplication, returning
+    /// its index in `roof.vertices`.
+    fn push_vertex(&mut self, point: DVec2, fraction: f64, gradient: DVec2) -> u32 {
+        let at = snap(point, self.origin);
+        let fraction = fraction.clamp(0.0, 1.0) as f32;
+        let index = self.roof.vertices.len() as u32;
+        self.roof.vertices.push(SurfaceVertex { at, fraction, gradient: gradient.as_vec2() });
+        index
+    }
+
+    /// Adds a triangle from already-pushed vertex indices `[a, b, c]`,
+    /// skipping degenerate ones whose corners snapped to the same point and
+    /// height.
+    fn triangle_indices(&mut self, [a, b, c]: [u32; 3]) {
+        let key = |i: u32| {
+            let v = self.roof.vertices[i as usize];
+            (v.at.x, v.at.y, (v.fraction * f32::from(u16::MAX)).round() as u16)
+        };
+        let (ka, kb, kc) = (key(a), key(b), key(c));
+        if ka == kb || kb == kc || kc == ka {
+            return;
+        }
+        let at = |i: u32| {
+            let p = self.roof.vertices[i as usize].at;
+            DVec2::new(f64::from(p.x), f64::from(p.y))
+        };
+        let turn = (at(b) - at(a)).perp_dot(at(c) - at(a));
+        if turn <= 0.0 {
+            self.roof.triangles.push([a, b, c]);
+        }
+        if turn >= 0.0 {
+            self.roof.triangles.push([a, c, b]);
+        }
     }
 
     /// Adds the triangle of `corners` to the face: each a point from the

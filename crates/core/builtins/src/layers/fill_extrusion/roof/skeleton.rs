@@ -451,21 +451,37 @@ impl Scratch {
             work.tessellated.clear();
             work.tessellated.extend(corners.iter().map(|&(p, _)| Point::new(p.x, p.y)));
             work.triangulate(&[corners.len()], tessellator);
-            for (i, slope) in slopes.iter().enumerate() {
-                let to = slopes.get(i + 1).map_or(f64::INFINITY, |next| next.from);
+            if let [slope] = slopes {
+                // Single-slope face (`gabled`, `hipped`): each corner is
+                // pushed once without going through the per-face hash map.
                 let gradient = inward * (slope.slope / run);
-                surface.start_face();
-                for triangle in &work.triangles {
-                    let triangle = triangle.map(|i| corners[i as usize]);
-                    let mut piece = if slopes.len() == 1 {
-                        Corners::from_slice(&triangle)
-                    } else {
-                        band(&triangle, slope.from, to)
-                    };
-                    for (_, depth) in &mut piece {
-                        *depth = slope.fraction + (*depth - slope.from) * slope.slope;
+                let indices: SmallVec<[u32; 8]> = corners
+                    .iter()
+                    .map(|&(point, depth)| {
+                        let fraction = slope.fraction + (depth - slope.from) * slope.slope;
+                        surface.push_vertex(point, fraction, gradient)
+                    })
+                    .collect();
+                for &[a, b, c] in &work.triangles {
+                    if let (Some(&ia), Some(&ib), Some(&ic)) =
+                        (indices.get(a as usize), indices.get(b as usize), indices.get(c as usize))
+                    {
+                        surface.triangle_indices([ia, ib, ic]);
                     }
-                    surface.polygon(&piece, gradient);
+                }
+            } else {
+                for (i, slope) in slopes.iter().enumerate() {
+                    let to = slopes.get(i + 1).map_or(f64::INFINITY, |next| next.from);
+                    let gradient = inward * (slope.slope / run);
+                    surface.start_face();
+                    for triangle in &work.triangles {
+                        let triangle = triangle.map(|i| corners[i as usize]);
+                        let mut piece = band(&triangle, slope.from, to);
+                        for (_, depth) in &mut piece {
+                            *depth = slope.fraction + (*depth - slope.from) * slope.slope;
+                        }
+                        surface.polygon(&piece, gradient);
+                    }
                 }
             }
         }

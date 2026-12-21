@@ -241,11 +241,13 @@ pub(super) fn build(
     footprint: &Footprint<'_>,
     shape: FillExtrusionRoofShapeType,
     direction: Direction,
+    frame: Option<Frame>,
     surface: &mut Surface<'_>,
     work: &mut Work,
     tessellator: &mut Tessellator,
 ) -> bool {
-    let Some(frame) = Frame::of(footprint.outer(), direction, &mut work.hull, &mut work.sorted) else {
+    let Some(frame) = frame.or_else(|| Frame::of(footprint.outer(), direction, &mut work.hull, &mut work.sorted))
+    else {
         return false;
     };
     let roof = Planes::new(shape, &frame);
