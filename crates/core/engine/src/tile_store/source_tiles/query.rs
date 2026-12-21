@@ -233,6 +233,10 @@ impl SourceTiles {
                     query,
                     feature_state,
                 )?;
+                if found_by_tile.len() == canonical_tile_start && tile_found.is_empty() {
+                    tile_found = found;
+                    continue;
+                }
                 for (layer_id, features) in found {
                     let earlier: Vec<&[crate::query::feature_index::Found]> = found_by_tile[canonical_tile_start..]
                         .iter()
@@ -264,6 +268,10 @@ impl SourceTiles {
             sort::sort_by_key(&mut found_by_tile, |(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
         }
         for (_, found) in found_by_tile {
+            if result.is_empty() {
+                result = found;
+                continue;
+            }
             for (layer_id, features) in found {
                 result.entry(layer_id).or_default().extend(features);
             }
