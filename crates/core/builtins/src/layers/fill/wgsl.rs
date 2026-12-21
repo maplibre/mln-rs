@@ -640,7 +640,6 @@ fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
-    let projection = projectionVector[globalIndex.value];
 #ifdef HAS_UNIFORM_u_outline_pos_arc
     let start = vec2<f32>(in.outline_pos);
 #else
@@ -651,6 +650,10 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
 #endif
+    if (all(start == end)) {
+        return out;
+    }
+    let projection = projectionVector[globalIndex.value];
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection), start, end, in.pos, projection);
     out.position = corner.position;
@@ -696,14 +699,19 @@ fn tile_position(word: u32) -> vec2<f32> {
 fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
 
-    let drawable = drawableVector[globalIndex.value];
-    let projection = projectionVector[globalIndex.value];
     // Four vertices a segment, in the order of the instanced quad's corners. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     let segment = instance_index + vertex_index / 4u;
+    let start_word = outlineVertices[segment];
+    let end_word = outlineEnds[segment];
+    if (start_word == end_word) {
+        return out;
+    }
+    let drawable = drawableVector[globalIndex.value];
+    let projection = projectionVector[globalIndex.value];
     let quad_corner = vertex_index % 4u;
-    let start = tile_position(outlineVertices[segment]);
-    let end = tile_position(outlineEnds[segment]);
+    let start = tile_position(start_word);
+    let end = tile_position(end_word);
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection),
                                 start, end,
@@ -759,11 +767,6 @@ fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let index = globalIndex.value;
     let drawable = drawableVector[index];
-    let tileProps = tilePropsVector[index];
-    let projection = projectionVector[index];
-"#,
-        pattern_vertex_setup!(),
-        r#"
 #ifdef HAS_UNIFORM_u_outline_pos_arc
     let start = vec2<f32>(in.outline_pos);
 #else
@@ -774,6 +777,14 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
 #endif
+    if (all(start == end)) {
+        return out;
+    }
+    let tileProps = tilePropsVector[index];
+    let projection = projectionVector[index];
+"#,
+        pattern_vertex_setup!(),
+        r#"
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection), start, end, in.pos, projection);
     let pos = mix(start, end, corner.t);

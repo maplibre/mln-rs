@@ -247,19 +247,23 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: MslSource = MslSource {
         pattern_stage!("    float2 v_pos;\n"),
         outline_corner!(),
         r"
-FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {",
-        pattern_vertex_setup!(),
-        r"
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 #if defined(HAS_UNIFORM_u_outline_pos_arc)
     const float2 start = float2(vertx.outline_pos);
 #else
-    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawableVector[uboIndex].corner_distance);
 #endif
 #if defined(HAS_UNIFORM_u_outline_end_arc)
     const float2 end = float2(vertx.outline_end);
 #else
-    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
+    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawableVector[uboIndex].corner_distance);
 #endif
+    if (all(start == end)) {
+        return { .position = float4(0.0) };
+    }
+",
+        pattern_vertex_setup!(),
+        r"
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -373,6 +377,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
 #endif
+    if (all(start == end)) {
+        return { .position = float4(0.0) };
+    }
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
@@ -406,16 +413,20 @@ pub(crate) const FILL_OUTLINE_PULLED: MslSource = MslSource {
         outline_stages!(),
         r"
 FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
-
-    device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
-
     // Four vertices a segment, in the order of the instanced quad's corners:
     // a vertex of the fill and the end of the segment that starts there. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = instance_id + vertex_id / 4;
+    const uint start_word = outlineVertices[segment];
+    const uint end_word = outlineEnds[segment];
+    if (start_word == end_word) {
+        return { .position = float4(0.0) };
+    }
+
+    device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
     const uint quad_corner = vertex_id % 4;
-    const float2 start = float2(as_type<short2>(outlineVertices[segment]));
-    const float2 end = float2(as_type<short2>(outlineEnds[segment]));
+    const float2 start = float2(as_type<short2>(start_word));
+    const float2 end = float2(as_type<short2>(end_word));
     const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
                                                 projectTile(end, end, projectionVector[uboIndex]),
                                                 short2(quad_corner >> 1, quad_corner & 1), paintParams.world_size);
