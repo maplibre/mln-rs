@@ -36,7 +36,9 @@ struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
 #ifndef DEPTH_ONLY
     @location(0) normal_esu: vec3<f32>,
+#ifdef HAS_TEXTURE
     @location(1) uv: vec2<f32>,
+#endif
     @location(2) color_lin: vec4<f32>,
     @location(3) light_dir: vec3<f32>,
 #ifdef SHADOWS
@@ -109,7 +111,9 @@ fn main(in: VertexInput) -> VertexOutput {
         out.position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
 #ifndef DEPTH_ONLY
         out.normal_esu = vec3<f32>(0.0, 0.0, 1.0);
+#ifdef HAS_TEXTURE
         out.uv = vec2<f32>(0.0, 0.0);
+#endif
         out.color_lin = vec4<f32>(0.0);
         out.light_dir = props.light_dir.xyz;
 #ifdef SHADOWS
@@ -243,7 +247,9 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 #endif
 
+#ifdef HAS_TEXTURE
     out.uv = vec2<f32>(in.pos_u.w, in.normal_v.w);
+#endif
     var mat_factor = drawable.base_color_factor;
 #ifndef HAS_UNIFORM_u_material_color
     let mat_t = drawable.shadow_globe.w;
@@ -274,7 +280,9 @@ fn main() -> @location(0) vec4<f32> {
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) normal_esu: vec3<f32>,
+#ifdef HAS_TEXTURE
     @location(1) uv: vec2<f32>,
+#endif
     @location(2) color_lin: vec4<f32>,
     @location(3) light_dir: vec3<f32>,
 #ifdef SHADOWS
@@ -289,16 +297,18 @@ fn main(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @locati
     var base_rgb = in.color_lin.rgb;
     var base_alpha = in.color_lin.a;
 
+#ifdef HAS_TEXTURE
     let texel = textureSample(base_color, base_color_sampler, in.uv);
-    if (drawable.has_texture != 0) {
-        let tex_srgb = select(vec3<f32>(0.0), clamp(texel.rgb / texel.a, vec3<f32>(0.0), vec3<f32>(1.0)), texel.a > 0.0);
-        base_rgb *= gltf_srgb_to_linear(tex_srgb);
-        base_alpha *= texel.a;
-    }
+    let tex_srgb = select(vec3<f32>(0.0), clamp(texel.rgb / texel.a, vec3<f32>(0.0), vec3<f32>(1.0)), texel.a > 0.0);
+    base_rgb *= gltf_srgb_to_linear(tex_srgb);
+    base_alpha *= texel.a;
+#endif
 
-    if (drawable.alpha_mode == 1 && base_alpha < drawable.emissive_and_cutoff.w) {
+#ifdef ALPHA_MASK
+    if (base_alpha < drawable.emissive_and_cutoff.w) {
         discard;
     }
+#endif
 
     var mat_alpha = 1.0;
     if (drawable.alpha_mode == 2) {

@@ -122,7 +122,17 @@ fn plugins(root: &Path, generate: bool) -> mln_plugin::Result<()> {
     mln_space::StarfieldPlugin::default().init(&Host::from_backend(&host("crates/plugins/space/src/starfield.br")))?;
     mln_space::BackdropPlugin::default().init(&Host::from_backend(&host("crates/plugins/space/src/backdrop.br")))?;
     mln_gltf::GltfPlugin::new().init(&Host::from_backend(&PluginHost {
-        defines: &[&[], &["SHADOWS"], &["DEPTH_ONLY"]],
+        defines: &[
+            &[],
+            &["SHADOWS"],
+            &["ALPHA_MASK"],
+            &["HAS_TEXTURE"],
+            &["SHADOWS", "ALPHA_MASK"],
+            &["SHADOWS", "HAS_TEXTURE"],
+            &["ALPHA_MASK", "HAS_TEXTURE"],
+            &["SHADOWS", "ALPHA_MASK", "HAS_TEXTURE"],
+            &["DEPTH_ONLY"],
+        ],
         ..host("crates/plugins/gltf/src/shader.br")
     }))?;
     let file = "ffi/plugin-c/examples/quad.br";

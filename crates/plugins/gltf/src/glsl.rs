@@ -36,7 +36,9 @@ highp vec3 gltf_rotate_to_enu(highp vec3 v, highp float heading_rad, highp float
 
 #ifndef DEPTH_ONLY
 MLN_LOC(0) out highp vec3 v_normal_esu;
+#ifdef HAS_TEXTURE
 MLN_LOC(1) out highp vec2 v_uv;
+#endif
 MLN_LOC(2) out highp vec4 v_color_lin;
 MLN_LOC(3) out highp vec3 v_light_dir;
 #ifdef SHADOWS
@@ -88,7 +90,9 @@ void main() {
         gl_Position = vec4(0.0);
 #ifndef DEPTH_ONLY
         v_normal_esu = vec3(0.0, 0.0, 1.0);
+#ifdef HAS_TEXTURE
         v_uv = vec2(0.0);
+#endif
         v_color_lin = vec4(0.0);
         v_light_dir = props.light_dir.xyz;
 #ifdef SHADOWS
@@ -226,7 +230,9 @@ void main() {
 #endif
 #endif
 
+#ifdef HAS_TEXTURE
     v_uv = vec2(a_pos_u.w, a_normal_v.w);
+#endif
     highp vec4 mat_factor = MLN_ELEM(drawableVector).base_color_factor;
 #if !defined(HAS_UNIFORM_u_material_color)
     highp float mat_t = MLN_ELEM(drawableVector).shadow_globe.w;
@@ -252,6 +258,7 @@ void main() {
     fragColor = vec4(0.0);
 }
 #else
+#ifdef HAS_TEXTURE
 highp float gltf_srgb_to_linear_ch(highp float c) {
     highp float x = clamp(c, 0.0, 1.0);
     return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
@@ -264,6 +271,7 @@ highp vec3 gltf_srgb_to_linear(highp vec3 c) {
         gltf_srgb_to_linear_ch(c.z)
     );
 }
+#endif
 
 highp float gltf_linear_to_srgb_ch(highp float c) {
     highp float x = clamp(c, 0.0, 1.0);
@@ -279,7 +287,9 @@ highp vec3 gltf_linear_to_srgb(highp vec3 c) {
 }
 
 MLN_LOC(0) in highp vec3 v_normal_esu;
+#ifdef HAS_TEXTURE
 MLN_LOC(1) in highp vec2 v_uv;
+#endif
 MLN_LOC(2) in highp vec4 v_color_lin;
 MLN_LOC(3) in highp vec3 v_light_dir;
 #ifdef SHADOWS
@@ -290,21 +300,22 @@ void main() {
     highp vec4 emissive_cutoff = MLN_ELEM(drawableVector).emissive_and_cutoff;
     int alpha_mode = MLN_ELEM(drawableVector).alpha_mode;
     int unlit = MLN_ELEM(drawableVector).unlit;
-    int has_texture = MLN_ELEM(drawableVector).has_texture;
 
     highp vec3 base_rgb = v_color_lin.rgb;
     highp float base_alpha = v_color_lin.a;
 
+#ifdef HAS_TEXTURE
     highp vec4 texel = texture(u_base_color, v_uv);
-    if (has_texture != 0) {
-        highp vec3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, vec3(0.0), vec3(1.0)) : vec3(0.0);
-        base_rgb *= gltf_srgb_to_linear(tex_srgb);
-        base_alpha *= texel.a;
-    }
+    highp vec3 tex_srgb = texel.a > 0.0 ? clamp(texel.rgb / texel.a, vec3(0.0), vec3(1.0)) : vec3(0.0);
+    base_rgb *= gltf_srgb_to_linear(tex_srgb);
+    base_alpha *= texel.a;
+#endif
 
-    if (alpha_mode == 1 && base_alpha < emissive_cutoff.w) {
+#ifdef ALPHA_MASK
+    if (base_alpha < emissive_cutoff.w) {
         discard;
     }
+#endif
 
     highp float mat_alpha = alpha_mode == 2 ? base_alpha : 1.0;
     highp float final_alpha = clamp(mat_alpha * props.globe_light_dir.w, 0.0, 1.0);
