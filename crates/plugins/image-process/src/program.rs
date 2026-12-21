@@ -15,6 +15,17 @@ use crate::msl;
 #[cfg(feature = "wgsl")]
 use crate::wgsl;
 
+/// Shader define selecting the Gaussian blur / sharpen / high-pass kernel.
+pub(crate) const KERNEL_BLUR_DEFINE: &str = "KERNEL_BLUR";
+/// Shader define selecting the 2D convolution kernel.
+pub(crate) const KERNEL_CONVOLVE_DEFINE: &str = "KERNEL_CONVOLVE";
+/// Shader define selecting the morphological dilate / erode kernel.
+pub(crate) const KERNEL_MORPH_DEFINE: &str = "KERNEL_MORPH";
+/// Shader define enabling the pointwise operations loop and `other` target binding.
+pub(crate) const HAS_OPS_DEFINE: &str = "HAS_OPS";
+/// Shader define enabling ground-plane homography unprojection and noise ops (`10..=12`).
+pub(crate) const HAS_NOISE_DEFINE: &str = "HAS_NOISE";
+
 /// A pass's block: how it samples its input through a kernel, and the
 /// pointwise operations it then applies, in order.
 #[repr(C)]
@@ -93,13 +104,13 @@ pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
             name: "other",
             read: TextureRead::Filtered,
             stages: ShaderStages::Fragment,
-            variants: Variants::All,
+            variants: Variants::Defined(HAS_OPS_DEFINE),
         },
         TextureDesc {
             name: "original",
             read: TextureRead::Filtered,
             stages: ShaderStages::Fragment,
-            variants: Variants::All,
+            variants: Variants::Defined(KERNEL_BLUR_DEFINE),
         },
     ];
     host.create_program(&ProgramDesc {

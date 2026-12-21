@@ -27,9 +27,11 @@ static float process_weight(device const ImageProcessUBO& process, uint i) {
     return process_vec4_at(process.weights[i / 4u], i % 4u);
 }
 
+#if defined(HAS_OPS)
 static float process_ramp_at(device const ImageProcessUBO& process, uint i) {
     return process_vec4_at(process.ramp_at[i / 4u], i % 4u);
 }
+#endif
 
 // A premultiplied color's straight RGB, white where it covers nothing.
 static float3 process_unpremultiplied(float4 c) {
@@ -45,6 +47,7 @@ static float4 process_with_coverage(float4 c, float a) {
     return float4(process_unpremultiplied(c) * coverage, coverage);
 }
 
+#if defined(KERNEL_BLUR)
 static float4 process_blur(
     device const ImageProcessUBO& process,
     texture2d<float, access::sample> image,
@@ -74,7 +77,9 @@ static float4 process_blur(
     }
     return sum;
 }
+#endif
 
+#if defined(KERNEL_CONVOLVE)
 static float4 process_convolve(
     device const ImageProcessUBO& process,
     texture2d<float, access::sample> image,
@@ -93,7 +98,9 @@ static float4 process_convolve(
     const float4 s = clamp(sum, float4(0.0), float4(1.0));
     return float4(min(s.rgb, float3(s.a)), s.a);
 }
+#endif
 
+#if defined(KERNEL_MORPH)
 static float4 process_morph(
     device const ImageProcessUBO& process,
     texture2d<float, access::sample> image,
@@ -113,7 +120,9 @@ static float4 process_morph(
     }
     return c;
 }
+#endif
 
+#if defined(HAS_OPS)
 static float process_bands(float x, float width, float fw) {
     const float w = max(fw, 0.0001);
     const float lo = x - w * 0.5;
@@ -148,7 +157,9 @@ static float4 process_combine(float4 c, float4 o, int mode) {
         default: return c + o * (1.0 - c.a);
     }
 }
+#endif
 
+#if defined(HAS_NOISE)
 // A hash of an integer lattice point, repeating every 256 points.
 static float process_lattice_hash(float2 p) {
     const float2 wrapped = p - floor(p * (1.0 / 256.0)) * 256.0;
@@ -173,26 +184,26 @@ static float process_gradient_noise(float2 p) {
     const float top = mix(process_corner(i, f, float2(0.0, 1.0)), process_corner(i, f, float2(1.0, 1.0)), u.x);
     return mix(bottom, top, u.y) * 1.4142135;
 }
+#endif
 
 float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     const float2 uv = in.position.xy * process.pass_info.xy;
+
+#if defined(KERNEL_BLUR)
+    float4 c = process_blur(process, image, image_sampler, original, original_sampler, uv);
+#elif defined(KERNEL_CONVOLVE)
+    float4 c = process_convolve(process, image, image_sampler, uv);
+#elif defined(KERNEL_MORPH)
+    float4 c = process_morph(process, image, image_sampler, uv);
+#else
+    float4 c = image.sample(image_sampler, uv + process.step.zw, level(0.0));
+#endif
+
+#if defined(HAS_OPS)
     const float2 screen_uv = uv;
     const float2 centred = (screen_uv - float2(0.5)) * (2.0 * process.view_info.xy);
 
-    float4 c;
-    const uint kernel_kind = uint(process.kernel_info.x);
-    if (kernel_kind == 1u) {
-        c = process_blur(process, image, image_sampler, original, original_sampler, uv);
-    } else if (kernel_kind == 2u) {
-        c = process_convolve(process, image, image_sampler, uv);
-    } else if (kernel_kind == 3u) {
-        c = process_morph(process, image, image_sampler, uv);
-    } else if (kernel_kind == 4u) {
-        c = image.sample(image_sampler, uv + process.step.zw, level(0.0));
-    } else {
-        c = image.sample(image_sampler, uv, level(0.0));
-    }
-
+#if defined(HAS_NOISE)
     const float3 ndc = float3(screen_uv.x * 2.0 - 1.0, 1.0 - screen_uv.y * 2.0, 1.0);
     const float3 wh = float3(
         dot(process.unproject[0].xyz, ndc),
@@ -201,6 +212,7 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
     );
     const bool world_valid = wh.z > 0.000001;
     const float2 world = wh.xy / max(wh.z, 0.000001);
+#endif
 
     const uint count = uint(process.pass_info.z);
     for (uint i = 0u; i < count; i++) {
@@ -237,7 +249,9 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
         } else if (kind == 9u) {
             const float4 o = other.sample(other_sampler, uv, level(0.0));
             c = process_combine(c, o, int(a.y));
-        } else if (kind == 10u) {
+        }
+#if defined(HAS_NOISE)
+        else if (kind == 10u) {
             const float2 p = world * a.w;
             const float footprint = max(length(dfdx(p)), length(dfdy(p)));
             const float weight = world_valid ? (1.0 - smoothstep(0.5, 1.0, footprint)) : 0.0;
@@ -269,7 +283,9 @@ float4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS
                 c = process_with_coverage(c, c.a + a.y * weight * n);
             }
         }
+#endif
     }
+#endif
     return c;
 }
 ",
