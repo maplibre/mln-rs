@@ -38,6 +38,43 @@ pub(super) fn resting_layout(format: TextureFormat, usage: TextureUsage) -> vk::
     }
 }
 
+/// The pipeline stages and accesses that may first touch a texture of
+/// `format`, `usage` and `mipmapped` after a layout transition into its
+/// resting layout.
+pub(super) fn texture_dst_sync(
+    format: TextureFormat,
+    usage: TextureUsage,
+    mipmapped: bool,
+) -> (vk::PipelineStageFlags, vk::AccessFlags) {
+    let mut stages = vk::PipelineStageFlags::empty();
+    let mut access = vk::AccessFlags::empty();
+    if usage.sampled {
+        stages |= vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER;
+        access |= vk::AccessFlags::SHADER_READ;
+        if !format.is_depth() {
+            stages |= vk::PipelineStageFlags::TRANSFER;
+            access |= vk::AccessFlags::TRANSFER_WRITE;
+        }
+    }
+    if usage.render_target {
+        if format.is_depth() {
+            stages |= vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
+            access |= vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE;
+        } else {
+            stages |= vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
+            access |= vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE;
+        }
+    }
+    if usage.copy_src || mipmapped {
+        stages |= vk::PipelineStageFlags::TRANSFER;
+        access |= vk::AccessFlags::TRANSFER_READ;
+        if mipmapped {
+            access |= vk::AccessFlags::TRANSFER_WRITE;
+        }
+    }
+    (stages, access)
+}
+
 /// Of `aspect`, `level_count` mip levels from `base_mip_level`.
 pub(super) fn levels(aspect: vk::ImageAspectFlags, base_mip_level: u32, level_count: u32) -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange { aspect_mask: aspect, base_mip_level, level_count, base_array_layer: 0, layer_count: 1 }

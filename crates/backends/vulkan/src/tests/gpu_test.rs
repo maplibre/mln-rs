@@ -366,3 +366,155 @@ fn allocated_vulkan_image_with_layout_and_timeline_sync_copies_and_signals_relea
         unsafe { device.ash_device().destroy_semaphore(sem, None) };
     }
 }
+
+// A render target sampled in a vertex shader synchronizes both RAW (pass
+// write -> vertex read) and WAR (vertex read -> subsequent pass overwrite)
+// within one submission.
+#[test]
+fn vertex_sampled_render_target_synchronizes_raw_and_war_across_passes() {
+    use mln_builtins::conformance::programs::VERTEX_TEXEL;
+    use mln_gfx::color_mode::{BlendFunction, Mask};
+    use mln_gfx::cull_face_mode::CullFaceMode;
+    use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
+    use mln_gfx::gpu::{
+        BindGroupEntry, BindingsDesc, BufferDesc, BufferSlice, BufferUsage, DepthState, Draw, DynamicState, FixedState,
+        GeometryDesc, PipelineDesc, Scissor, ShaderKey, StencilState, TargetFormats, VertexAttribute,
+        VertexBufferBinding, VertexBufferLayout, VertexStep,
+    };
+    use mln_gfx::shaders::bindings::PROJECTION_ID;
+    use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+    use mln_gfx::stencil_mode::StencilMode;
+    use mln_gfx::texture2d::SamplerState;
+    use mln_gfx::types::CompareFunction;
+
+    let Some(device) = super::device() else { return };
+    let mut gpu = VulkanGpu::new(&device).unwrap();
+    let size = Size::new(2, 2);
+    let source = gpu
+        .create_texture(&TextureDesc {
+            label: "source",
+            size,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { sampled: true, render_target: true, copy_src: false },
+            mipmapped: false,
+        })
+        .unwrap();
+    let out_desc = TextureDesc {
+        label: "out",
+        size,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { sampled: false, render_target: true, copy_src: true },
+        mipmapped: false,
+    };
+    let first_out = gpu.create_texture(&out_desc).unwrap();
+    let second_out = gpu.create_texture(&out_desc).unwrap();
+
+    let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL)).unwrap();
+    let sampler = gpu.create_sampler(SamplerState::default()).unwrap();
+    let projection = [ProjectionUBO::default()];
+    let projection_bytes = bytemuck::cast_slice(&projection);
+    let projection_buf = gpu
+        .create_buffer(&BufferDesc {
+            label: "projection",
+            size: projection_bytes.len() as u64,
+            usage: BufferUsage::Storage,
+        })
+        .unwrap();
+    gpu.write_buffer(projection_buf, 0, projection_bytes).unwrap();
+    let bindings = gpu
+        .create_bindings(&BindingsDesc {
+            label: "vertex texel",
+            shader,
+            entries: &[
+                BindGroupEntry::Texture { slot: VERTEX_TEXEL.texture_slot("image"), texture: source, sampler },
+                BindGroupEntry::Buffer {
+                    id: PROJECTION_ID.into(),
+                    buffer: projection_buf,
+                    offset: 0,
+                    size: projection_bytes.len() as u64,
+                },
+            ],
+        })
+        .unwrap();
+    let vertices: [[i16; 4]; 4] = [[-1, -1, 0, 0], [1, -1, 0, 0], [-1, 1, 0, 0], [1, 1, 0, 0]];
+    let indices: [u16; 6] = [0, 1, 2, 1, 2, 3];
+    let vbytes = bytemuck::cast_slice(&vertices);
+    let ibytes = bytemuck::cast_slice(&indices);
+    let vbuf =
+        gpu.create_buffer(&BufferDesc { label: "v", size: vbytes.len() as u64, usage: BufferUsage::Vertex }).unwrap();
+    let ibuf =
+        gpu.create_buffer(&BufferDesc { label: "i", size: ibytes.len() as u64, usage: BufferUsage::Index }).unwrap();
+    gpu.write_buffer(vbuf, 0, vbytes).unwrap();
+    gpu.write_buffer(ibuf, 0, ibytes).unwrap();
+    let layout = [VertexBufferLayout {
+        stride: 8,
+        step: VertexStep::Vertex,
+        attributes: vec![VertexAttribute { location: 0, format: AttributeDataType::Short4, offset: 0 }],
+    }];
+    let geometry = gpu
+        .create_geometry(&GeometryDesc {
+            shader,
+            vertex_buffers: &[VertexBufferBinding {
+                layout: &layout[0],
+                slice: BufferSlice { buffer: vbuf, offset: 0 },
+            }],
+            index_buffer: ibuf,
+        })
+        .unwrap();
+    let pipeline = gpu
+        .create_pipeline(&PipelineDesc {
+            shader,
+            vertex_buffers: &layout,
+            targets: TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None },
+            state: FixedState {
+                primitive: DrawModeType::Triangles,
+                cull: CullFaceMode::disabled(),
+                blend: BlendFunction::Replace,
+                color_mask: Mask { r: true, g: true, b: true, a: true },
+                depth: DepthState { compare: CompareFunction::Always, write: false },
+                stencil: StencilState::from(&StencilMode::disabled()),
+            },
+        })
+        .unwrap();
+    let draw = Draw {
+        pipeline,
+        bindings,
+        geometry,
+        index_count: 6,
+        first_index: 0,
+        base_vertex: 0,
+        instance_count: 1,
+        first_instance: 0,
+        global_index: 0,
+        dynamic: DynamicState {
+            depth_range: (0.0, 1.0),
+            scissor: Scissor { x: 0, y: 0, width: size.width, height: size.height },
+            stencil_reference: 0,
+            blend_constant: Rgba::new(0.0, 0.0, 0.0, 0.0),
+            line_width: 1.0,
+        },
+    };
+
+    // Pass 1 (write red) -> Pass 2 (RAW vertex read) -> Pass 3 (WAR overwrite green) -> Pass 4 (RAW vertex read).
+    for (clear, out) in [(Rgba::new(1.0, 0.0, 0.0, 1.0), first_out), (Rgba::new(0.0, 1.0, 0.0, 1.0), second_out)] {
+        gpu.begin_pass(&PassDesc {
+            label: "write source",
+            color: Some(ColorAttachment { texture: source, load: LoadOp::Clear(clear) }),
+            depth_stencil: None,
+        })
+        .unwrap();
+        gpu.end_pass().unwrap();
+
+        gpu.begin_pass(&PassDesc {
+            label: "read source in vertex",
+            color: Some(ColorAttachment { texture: out, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
+            depth_stencil: None,
+        })
+        .unwrap();
+        gpu.draw(&draw).unwrap();
+        gpu.end_pass().unwrap();
+    }
+
+    assert_eq!(read_texels(&mut gpu, first_out, TextureRegion::whole(size)).unwrap()[..4], [255, 0, 0, 255]);
+    assert_eq!(read_texels(&mut gpu, second_out, TextureRegion::whole(size)).unwrap()[..4], [0, 255, 0, 255]);
+}
