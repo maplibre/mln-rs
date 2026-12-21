@@ -809,10 +809,15 @@ impl MltFeature<'_> {
         self.layer.column(key)?.values.get(self.index)
     }
 
-    /// Every property; an absent value is a null.
+    /// The properties the feature has a value for.
+    /// A column without a value for this feature is left out, not given as null.
     pub(crate) fn properties(&self) -> PropertyMap {
         (self.layer.columns.iter())
-            .map(|(key, column)| (key.clone(), column.values.get(self.index).map_or(Value::Null, Value::from)))
+            .filter_map(|(key, column)| {
+                // Read the value first so that a column without one doesn't clone its key.
+                let value = column.values.get(self.index)?;
+                Some((key.clone(), Value::from(value)))
+            })
             .collect()
     }
 
@@ -925,12 +930,12 @@ mod tests {
         );
         assert_eq!(line.feature_type(), FeatureType::LineString);
 
-        // 8-bit integers read as integers; an absent value is none, and a
-        // null among the properties.
+        // 8-bit integers read as integers.
+        // An absent value reads as none and is left out of the properties.
         assert_eq!(polygon.value_ref("small"), Some(ValueRef::Int(-1)));
         assert_eq!(polygon.value_ref("name"), Some(ValueRef::String("n")));
         assert_eq!(line.value_ref("name"), None);
-        assert_eq!(line.properties().get("name"), Some(&Value::Null));
+        assert_eq!(line.properties(), PropertyMap::from([("small".to_owned(), Value::Int(-2))]));
         assert_eq!(line.value_ref("nothing"), None);
     }
 
