@@ -21,8 +21,7 @@ pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
-    /// The pre-tessellated triangles of an MLT polygon feature: the tile's
-    /// shared index buffer and the range of this feature's triangles in it.
+    /// An MLT polygon feature's pre-tessellated triangles: an index buffer and this feature's range in it.
     triangles: Option<(Arc<[u32]>, Range<usize>)>,
 }
 
