@@ -165,8 +165,9 @@ function jsonText(string) {
   return pointer;
 }
 // wasm32 layout of mln_runtime_options (align 8):
-// size @ 0, asset_path @ 4, cache_path @ 12, registry @ 24, user_agent @ 32.
-const MLN_RUNTIME_OPTIONS_SIZE = 40;
+// size @ 0, fields @ 4, asset_path @ 8, cache_path @ 16, registry @ 24,
+// user_agent @ 32, worker_thread_count @ 40.
+const MLN_RUNTIME_OPTIONS_SIZE = 48;
 const MLN_RUNTIME_OPTIONS_REGISTRY_OFFSET = 24;
 // A mln_diagnostic for each call, whose message a failure reports.
 const DIAGNOSTIC_SIZE = 4 + 4096;

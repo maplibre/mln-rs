@@ -380,10 +380,12 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_runtime_options {
         pub size: u32,
+        pub fields: u32,
         pub asset_path: BufferView,
         pub cache_path: BufferView,
         pub registry: mln_registry,
         pub user_agent: BufferView,
+        pub worker_thread_count: u32,
     }
 
     #[repr(C)]
@@ -1368,10 +1370,12 @@ impl CMapHost {
         let mut diag = new_diag();
         let rt_opts = c_abi::mln_runtime_options {
             size: size_of::<c_abi::mln_runtime_options>() as u32,
+            fields: 0,
             asset_path: view_from_str(asset_path),
             cache_path: view_empty(),
             registry: registry.raw(),
             user_agent: view_empty(),
+            worker_thread_count: 0,
         };
         let mut runtime = c_abi::MLN_HANDLE_NULL;
         let st = unsafe { c_abi::mln_runtime_create(&raw const rt_opts, &raw mut runtime, &raw mut diag) };

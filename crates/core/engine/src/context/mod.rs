@@ -7,6 +7,8 @@ mod offline;
 #[cfg(not(target_family = "wasm"))]
 mod tests;
 
+#[cfg(not(target_family = "wasm"))]
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -50,8 +52,7 @@ pub fn network_status() -> NetworkReachability {
     NetworkController::global().effective_status()
 }
 
-/// Where a [`Context`] keeps its assets and cache, and the network status its
-/// requests follow.
+/// Resources and background work shared by a [`Context`]'s maps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextOptions {
     /// The directory that `asset://` URLs load from. `None` uses the working
@@ -71,6 +72,11 @@ pub struct ContextOptions {
     /// browser, when the resource transform doesn't set its own. `None` uses the
     /// library's default.
     pub user_agent: Option<String>,
+    /// Maximum number of background workers shared by this context's maps.
+    /// Workers start on demand. `None` chooses a limit from the available
+    /// parallelism, up to eight. An explicit limit can exceed eight.
+    #[cfg(not(target_family = "wasm"))]
+    pub worker_thread_count: Option<NonZeroUsize>,
     /// In the browser, where the browser's fetch looks for a response that
     /// the host fetched ahead before it fetches a whole resource:
     /// `take(url)` returns a promise of the `Response` fetched for exactly
@@ -213,9 +219,11 @@ mod wasm_state {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn default_pool_threads() -> usize {
-    // Leave room for the UI and render threads when the device has enough cores.
-    std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(4, 8))
+fn default_pool_threads(parallelism: NonZeroUsize) -> usize {
+    // Leave room for the UI and render threads while keeping at least half
+    // the CPUs available for background work on small devices.
+    let n = parallelism.get();
+    (n - (n / 2).min(2)).min(8)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -322,7 +330,11 @@ impl Context {
             None => (Arc::clone(NetworkController::global().status()), true),
         };
         #[cfg(not(target_family = "wasm"))]
-        let pool = Pool::new(default_pool_threads());
+        let pool =
+            Pool::new(options.worker_thread_count.map_or_else(
+                || std::thread::available_parallelism().map_or(4, default_pool_threads),
+                NonZeroUsize::get,
+            ));
         #[cfg(target_family = "wasm")]
         let (pool, web_state) = {
             let pool = Pool::local();

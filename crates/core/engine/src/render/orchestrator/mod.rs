@@ -197,7 +197,7 @@ impl RenderOrchestrator {
             GlyphStore::new(local_glyphs, glyph_cache, thread_pool.clone(), font_face_engine, Arc::clone(&waker));
         let jobs = match pool.threads() {
             0 => JOBS_WITHOUT_THREADS,
-            threads => JOBS_PER_THREAD * threads,
+            threads => JOBS_PER_THREAD.saturating_mul(threads),
         };
         let pool_workers = PoolWorkers::new(thread_pool.clone(), jobs);
         let tile_store = TileStore::new(

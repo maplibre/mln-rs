@@ -533,6 +533,8 @@ mod tests {
 
         let options = mln_runtime_options {
             size: size_of::<mln_runtime_options>() as u32,
+            fields: 0,
+            worker_thread_count: 0,
             asset_path: mln_buffer_view { data: core::ptr::null(), size: 0 },
             cache_path: mln_buffer_view { data: core::ptr::null(), size: 0 },
             registry: reg,
