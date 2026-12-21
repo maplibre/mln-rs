@@ -109,22 +109,24 @@ fn longest_axis(hull: &[DVec2]) -> Option<DVec2> {
     if count < 3 {
         return None;
     }
-    let farthest = |key: &dyn Fn(DVec2) -> f64| {
-        (0..count).max_by(|&i, &j| key(hull[i]).total_cmp(&key(hull[j]))).unwrap_or_default()
+    let farthest = |key: fn(DVec2, DVec2) -> f64, dir: DVec2| {
+        (0..count).max_by(|&i, &j| key(hull[i], dir).total_cmp(&key(hull[j], dir))).unwrap_or_default()
     };
     // The hull's vertex after `from` that is farthest along `key`: as the
     // edge turns around the hull, so do the vertices farthest from it.
-    let advance = |from: usize, key: &dyn Fn(DVec2) -> f64| {
+    let advance = |from: usize, key: fn(DVec2, DVec2) -> f64, dir: DVec2| {
         let mut at = from;
         for _ in 0..count {
             let next = (at + 1) % count;
-            if key(hull[next]) <= key(hull[at]) {
+            if key(hull[next], dir) <= key(hull[at], dir) {
                 break;
             }
             at = next;
         }
         at
     };
+    let pos_dot = |p: DVec2, dir: DVec2| p.dot(dir);
+    let neg_dot = |p: DVec2, dir: DVec2| -p.dot(dir);
     let mut best: Option<(f64, DVec2)> = None;
     let (mut ahead, mut across, mut behind) = (0, 0, 0);
     for i in 0..count {
@@ -132,13 +134,13 @@ fn longest_axis(hull: &[DVec2]) -> Option<DVec2> {
         let Some(along) = (b - a).try_normalize() else { continue };
         let side = along.perp();
         if best.is_none() {
-            ahead = farthest(&|p| p.dot(along));
-            across = farthest(&|p| p.dot(side));
-            behind = farthest(&|p| -p.dot(along));
+            ahead = farthest(pos_dot, along);
+            across = farthest(pos_dot, side);
+            behind = farthest(neg_dot, along);
         } else {
-            ahead = advance(ahead, &|p| p.dot(along));
-            across = advance(across, &|p| p.dot(side));
-            behind = advance(behind, &|p| -p.dot(along));
+            ahead = advance(ahead, pos_dot, along);
+            across = advance(across, pos_dot, side);
+            behind = advance(behind, neg_dot, along);
         }
         let length = (hull[ahead] - hull[behind]).dot(along);
         let width = (hull[across] - a).dot(side);
