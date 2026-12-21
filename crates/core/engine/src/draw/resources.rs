@@ -59,6 +59,13 @@ impl<'a> Resources<'a> {
         Target::new(self.context, size, kind, clear)
     }
 
+    /// A target of `size` and `format`, which clears to `clear` before its
+    /// draws. Its texture is sampled linearly and clamped to its edges.
+    #[must_use]
+    pub fn target_with_format(&mut self, size: Size, format: TextureFormat, clear: Rgba) -> Target {
+        Target::with_format(self.context, size, format, clear)
+    }
+
     /// A buffer of a copy of `vertices`, which the first draw that reads it
     /// uploads.
     #[must_use]
@@ -484,5 +491,16 @@ impl Resources<'_> {
         let result = f(&mut Resources::new(&mut gpu, &mut context));
         context.tear_down(&mut gpu);
         result
+    }
+
+    /// Marks `target` as holding or not holding what was drawn into it, for tests.
+    pub fn set_target_holds(&mut self, target: &Target, holds: bool) {
+        if let Some(objects) = self.context.target_mut(target) {
+            if holds {
+                objects.declare();
+            } else {
+                objects.end(false);
+            }
+        }
     }
 }
