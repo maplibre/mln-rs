@@ -3,13 +3,16 @@
 
 use std::sync::{Arc, Weak};
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, StoreOp, TargetFormats, TextureFormat};
+use mln_gfx::gpu::{
+    ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, StoreOp, TargetFormats, TextureFormat,
+};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{AttributeDataType, Rgba, Size};
 
 use super::elevation::TileGroundStamp;
-use super::{TerrainElevation, TileGround};
+use super::{Surface, TerrainElevation, TileGround};
+use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::objects::Mesh;
 use crate::draw::resources::{GpuTexture, Resources};
@@ -216,6 +219,32 @@ impl StandingDraw {
     }
 }
 
+/// The inputs that produced the current contents of [`GroundDepth`]'s texture.
+struct GroundDepthKey {
+    view: View,
+    size: Size,
+    scissor: Scissor,
+    elevation: Weak<TerrainElevation>,
+    surface: Surface,
+}
+
+impl GroundDepthKey {
+    fn matches(
+        &self,
+        view: &View,
+        size: Size,
+        scissor: Scissor,
+        elevation: &Arc<TerrainElevation>,
+        surface: Surface,
+    ) -> bool {
+        self.size == size
+            && self.scissor == scissor
+            && self.surface == surface
+            && self.elevation.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, elevation))
+            && self.view == *view
+    }
+}
+
 /// The texture of the ground's depth, of the frame's size, the depth
 /// attachment it draws with, and the pass that draws it. The pass draws
 /// into neither of the frame's attachments, which a window's framebuffer
@@ -225,6 +254,9 @@ pub(crate) struct GroundDepth {
     texture: Option<(Texture, Size)>,
     /// The depth the pass tests, made with it, of the texture's size.
     depth: Option<GpuTexture>,
+    /// Inputs whose ground depth already sits in `texture`, cleared on texture
+    /// recreation/drop or a failed render/submission.
+    rendered: Option<GroundDepthKey>,
 }
 
 impl GroundDepth {
@@ -248,9 +280,46 @@ impl GroundDepth {
                     });
                 });
                 self.depth = None;
+                self.rendered = None;
                 self.texture.insert((texture, size)).0.clone()
             }
         }
+    }
+
+    /// The size of the allocated ground-depth texture, if any.
+    pub(crate) fn size(&self) -> Option<Size> {
+        self.texture.as_ref().map(|(_, size)| *size)
+    }
+
+    /// Whether the texture already holds valid ground depth for these inputs.
+    pub(crate) fn is_current(
+        &self,
+        view: &View,
+        size: Size,
+        scissor: Scissor,
+        elevation: &Arc<TerrainElevation>,
+        surface: Surface,
+    ) -> bool {
+        self.texture.is_some()
+            && self.rendered.as_ref().is_some_and(|key| key.matches(view, size, scissor, elevation, surface))
+    }
+
+    /// Records that the texture now holds valid ground depth for these inputs.
+    pub(crate) fn mark_rendered(
+        &mut self,
+        view: View,
+        size: Size,
+        scissor: Scissor,
+        elevation: &Arc<TerrainElevation>,
+        surface: Surface,
+    ) {
+        self.rendered = Some(GroundDepthKey { view, size, scissor, elevation: Arc::downgrade(elevation), surface });
+    }
+
+    /// Forces the next ground-depth pass to re-render (e.g. after a failed
+    /// render or submission).
+    pub(crate) fn invalidate(&mut self) {
+        self.rendered = None;
     }
 
     /// The pass that draws the ground into the texture, cleared to no
@@ -291,6 +360,7 @@ impl GroundDepth {
     pub(crate) fn clear(&mut self) {
         self.texture = None;
         self.depth = None;
+        self.rendered = None;
     }
 }
 
@@ -335,6 +405,80 @@ mod tests {
 
             assert!(heights.is_valid_for(&ground(vec![tile(2, 3, 3), tile(2, 0, 0)]), target), "a tile elsewhere");
             assert!(!heights.is_valid_for(&ground(vec![tile(2, 0, 0), tile(2, 1, 0)]), target), "a tile on its edge");
+        });
+    }
+
+    #[test]
+    fn ground_depth_cache_skips_stationary_and_invalidates_on_change() {
+        let make_elevation = || {
+            let cover = TerrainCover {
+                source_id: "dem".to_owned(),
+                tile_size: 512,
+                tiles: vec![TerrainTile { id: OverscaledTileID::new(2, 0, CanonicalTileID::new(2, 0, 0)), dem: None }],
+                center: None,
+                dem_tiles: Vec::new(),
+                ranges: ElevationRanges::default(),
+                world: WorldMapping::default(),
+                full_globe: false,
+            };
+            let unpack = DemUnpack::of(RasterEncoding::Terrarium);
+            Arc::new(TerrainElevation::new(&cover, None, unpack, 1.0))
+        };
+        let make_view = |pitch: f64| {
+            let mut state = crate::camera::TransformState::default();
+            state.set_size(mln_style::size::Size::new(512, 512));
+            state.set_pitch(pitch);
+            state.view().clone()
+        };
+
+        let size = Size::new(512, 512);
+        let scissor = Scissor::whole(Size::new(256, 256));
+        let view = make_view(0.5);
+        let elevation = make_elevation();
+        let surface = Surface::new(RasterEncoding::Terrarium, 1.0, Some(100.0));
+
+        crate::tests::with_context(|_gpu, context| {
+            let mut ground_depth = GroundDepth::default();
+            let _tex = ground_depth.texture(context, size);
+            assert!(!ground_depth.is_current(&view, size, scissor, &elevation, surface));
+
+            // Stationary repaint hits the cache.
+            ground_depth.mark_rendered(view.clone(), size, scissor, &elevation, surface);
+            assert!(ground_depth.is_current(&view, size, scissor, &elevation, surface));
+
+            // Any input change misses the cache.
+            assert!(!ground_depth.is_current(&make_view(0.6), size, scissor, &elevation, surface), "view");
+            assert!(!ground_depth.is_current(&view, Size::new(511, 512), scissor, &elevation, surface), "size");
+            assert!(
+                !ground_depth.is_current(
+                    &view,
+                    size,
+                    Scissor { x: 1, y: 0, width: 255, height: 256 },
+                    &elevation,
+                    surface,
+                ),
+                "scissor"
+            );
+            assert!(!ground_depth.is_current(&view, size, scissor, &make_elevation(), surface), "elevation Arc");
+            assert!(
+                !ground_depth.is_current(
+                    &view,
+                    size,
+                    scissor,
+                    &elevation,
+                    Surface::new(RasterEncoding::Terrarium, 2.0, Some(100.0)),
+                ),
+                "surface"
+            );
+
+            // Failed submit invalidation misses until re-rendered.
+            ground_depth.invalidate();
+            assert!(!ground_depth.is_current(&view, size, scissor, &elevation, surface));
+
+            // Resizing the target texture clears the cache too.
+            ground_depth.mark_rendered(view.clone(), size, scissor, &elevation, surface);
+            let _resized = ground_depth.texture(context, Size::new(1024, 1024));
+            assert!(!ground_depth.is_current(&view, size, scissor, &elevation, surface));
         });
     }
 }
