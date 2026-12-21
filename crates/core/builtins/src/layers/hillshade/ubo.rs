@@ -75,8 +75,9 @@ uniform_block! {
     /// colors are the premultiplied `mln::Color` as r, g, b, a floats.
     pub struct HillshadeEvaluatedPropsUBO {
         pub accent: [f32; 4],
-        pub altitudes: [f32; 4],
-        pub azimuths: [f32; 4],
+        /// Precomputed light directions per source:
+        /// `[sin(az) * cos(alt), -cos(az) * cos(alt), sin(alt), az]`.
+        pub light_dirs: [[f32; 4]; MAX_ILLUMINATION_SOURCES],
         pub shadows: [[f32; 4]; MAX_ILLUMINATION_SOURCES],
         pub highlights: [[f32; 4]; MAX_ILLUMINATION_SOURCES],
     }

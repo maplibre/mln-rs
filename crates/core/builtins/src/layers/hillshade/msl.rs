@@ -19,7 +19,7 @@ float get_aspect(float2 deriv) {
 
 // MapLibre's legacy hillshade algorithm (Method 0: STANDARD)
 void standard_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps, device const HillshadeEvaluatedPropsUBO& props, thread half4& fragColor) {
-    float azimuth = props.azimuths.x + PI;
+    float azimuth = props.light_dirs[0].w + PI;
     float slope = atan(0.625 * length(deriv));
     float aspect = get_aspect(deriv);
 
@@ -40,14 +40,10 @@ void standard_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tilePr
 // Basic directional hillshade (Method 4: BASIC)
 void basic_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps, device const HillshadeEvaluatedPropsUBO& props, thread half4& fragColor) {
     deriv = deriv * tileProps.exaggeration * 2.0;
-    float azimuth = props.azimuths.x + PI;
-    float cos_az = cos(azimuth);
-    float sin_az = sin(azimuth);
-    float cos_alt = cos(props.altitudes.x);
-    float sin_alt = sin(props.altitudes.x);
+    float4 light = props.light_dirs[0];
 
     // Calculate the cosine of the angle between the light vector and the surface normal
-    float cang = (sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv));
+    float cang = (light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv));
     float shade = clamp(cang, 0.0, 1.0);
 
     // Blend shadow and highlight based on intensity
@@ -61,24 +57,17 @@ void basic_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps
 // Multidirectional hillshade (Method 3: MULTIDIRECTIONAL)
 void multidirectional_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps, device const HillshadeEvaluatedPropsUBO& props, thread half4& fragColor) {
     deriv = deriv * tileProps.exaggeration * 2.0;
+    float denom = sqrt(1.0 + dot(deriv, deriv));
     float4 total_color = float4(0, 0, 0, 0);
 
     int num_lights = min(tileProps.num_lights, 4);
 
     // Iterate through all light sources
     for (int i = 0; i < num_lights; i++) {
-        // Access altitude and azimuth from vec4 UBOs
-        float altitude = (i == 0) ? props.altitudes.x : (i == 1) ? props.altitudes.y : (i == 2) ? props.altitudes.z : props.altitudes.w;
-        float azimuth = (i == 0) ? props.azimuths.x : (i == 1) ? props.azimuths.y : (i == 2) ? props.azimuths.z : props.azimuths.w;
-
-        float cos_alt = cos(altitude);
-        float sin_alt = sin(altitude);
-        // Negate cos/sin azimuth for correct light direction
-        float cos_az = -cos(azimuth);
-        float sin_az = -sin(azimuth);
+        float4 light = props.light_dirs[i];
 
         // Calculate the cosine of the angle between the light vector and the surface normal
-        float cang = (sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv));
+        float cang = (light.z - dot(deriv, light.xy)) / denom;
         float shade = clamp(cang, 0.0, 1.0);
 
         // Accumulate shadow/highlight contribution from each light
@@ -96,14 +85,10 @@ void multidirectional_hillshade(float2 deriv, device const HillshadeTilePropsUBO
 void combined_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps, device const HillshadeEvaluatedPropsUBO& props, thread half4& fragColor) {
     // Only supports one light source (index 0)
     deriv = deriv * tileProps.exaggeration * 2.0;
-    float azimuth = props.azimuths.x + PI;
-    float cos_az = cos(azimuth);
-    float sin_az = sin(azimuth);
-    float cos_alt = cos(props.altitudes.x);
-    float sin_alt = sin(props.altitudes.x);
+    float4 light = props.light_dirs[0];
 
     // Calculate the angle between the light vector and the surface normal
-    float cang = acos((sin_alt - (deriv.y * cos_az * cos_alt - deriv.x * sin_az * cos_alt)) / sqrt(1.0 + dot(deriv, deriv)));
+    float cang = acos((light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv)));
 
     cang = clamp(cang, 0.0, PI / 2.0);
 
@@ -119,7 +104,7 @@ void igor_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tileProps,
     // Only supports one light source (index 0)
     deriv = deriv * tileProps.exaggeration * 2.0;
     float aspect = get_aspect(deriv);
-    float azimuth = props.azimuths.x + PI;
+    float azimuth = props.light_dirs[0].w + PI;
 
     // Slope strength is magnitude of slope vector, normalized to [0, 1]
     float slope_strength = atan(length(deriv)) * 2.0 / PI;

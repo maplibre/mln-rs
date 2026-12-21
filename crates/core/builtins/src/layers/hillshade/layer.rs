@@ -22,15 +22,16 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::UnwrappedTileID;
 use mln_engine::tile::dem::DemUnpack;
-use mln_gfx::gpu::ShaderKey;
+use mln_gfx::gpu::{ShaderKey, TextureFormat};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::block::{Block, UniformBlock};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
+use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba, Size};
+use mln_style::bitmap::PremultipliedImage;
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
@@ -68,21 +69,83 @@ pub(crate) struct HillshadeTile {
 }
 
 /// What the layer keeps of a tile's DEM: the target its slopes are
-/// prepared in, and the draw that prepares them.
+/// prepared in, and the draw that prepares them while the target does not yet
+/// hold them.
 struct DemTarget {
     /// The id of the tile's contents.
     id: ImageId,
-    target: Target,
-    /// The DEM, which `prepare` samples.
-    _dem: Texture,
-    /// The mesh of the draw that prepares the slopes, and the blocks it
-    /// reads.
-    prepare: Mesh,
+    slopes: PreparedSlopes,
     blocks: (HillshadePrepareDrawableUBO, HillshadePrepareTilePropsUBO),
     /// The generation of the DEM's border the target was made at.
     generation: u64,
     /// The [`log2_world_width`] its slopes are prepared for.
     log2_world_width: f32,
+}
+
+/// The slope render target and the DEM prepare resources held only while the
+/// target still needs to be prepared.
+struct PreparedSlopes {
+    target: Target,
+    prepare: Option<DemPrepare>,
+}
+
+/// The DEM texture and prepare mesh held only while the slope target still
+/// needs to be prepared.
+struct DemPrepare {
+    _dem: Texture,
+    mesh: Mesh,
+}
+
+impl DemPrepare {
+    fn new(res: &mut Resources<'_>, dem_image: Arc<PremultipliedImage>, shader: ShaderKey, quad: TileGeometry) -> Self {
+        // Nearest, as the Sobel kernel samples exact texel values.
+        let sampler = SamplerState {
+            filter: TextureFilterType::Nearest,
+            wrap_u: TextureWrapType::Clamp,
+            wrap_v: TextureWrapType::Clamp,
+            ..Default::default()
+        };
+        let dem = res.raster_texture(RasterImage::Pixels(dem_image), sampler, false);
+        let mesh = hillshade_mesh(res, shader, ColorMode::unblended(), quad, &dem);
+        Self { _dem: dem, mesh }
+    }
+}
+
+impl PreparedSlopes {
+    fn new(
+        res: &mut Resources<'_>,
+        size: Size,
+        dem_image: Arc<PremultipliedImage>,
+        shader: ShaderKey,
+        quad: TileGeometry,
+    ) -> Self {
+        // The draw into the target covers every texel, unblended. Slopes only
+        // occupy the R and G channels; sampling Rg8Unorm returns `(r, g, 0, 1)`
+        // so `pixel.a == 1.0` for terrain drapes with half the texture memory.
+        let target = res.target_with_format(size, TextureFormat::Rg8Unorm, Rgba::TRANSPARENT);
+        let prepare = Some(DemPrepare::new(res, dem_image, shader, quad));
+        Self { target, prepare }
+    }
+
+    /// Releases the DEM texture and prepare mesh once `target` holds its
+    /// prepared slopes, or ensures they exist when the target needs preparing.
+    fn sync(
+        &mut self,
+        res: &mut Resources<'_>,
+        dem_image: &Arc<PremultipliedImage>,
+        geometry: &mut MaskedTileGeometry,
+    ) -> Option<(&Target, &Mesh)> {
+        if self.target.holds(res) {
+            self.prepare = None;
+            return None;
+        }
+        let prepare = self.prepare.get_or_insert_with(|| {
+            let shader = res.shader_key(&programs::HILLSHADE_PREPARE, Uniforms::default(), ProjectionVariant::Mercator);
+            let quad = geometry.quad(res);
+            DemPrepare::new(res, Arc::clone(dem_image), shader, quad)
+        });
+        Some((&self.target, &prepare.mesh))
+    }
 }
 
 #[derive(Default)]
@@ -188,6 +251,29 @@ fn illumination_properties(evaluated: &HillshadePaintProperties<PossiblyEvaluate
     }
 }
 
+/// Pack a light's altitude and azimuth (both in radians) into the shader's
+/// precomputed light direction `[sin(az) * cos(alt), -cos(az) * cos(alt), sin(alt), az]`.
+fn light_dir(altitude: f32, azimuth: f32) -> [f32; 4] {
+    let (sin_alt, cos_alt) = altitude.sin_cos();
+    let (sin_az, cos_az) = azimuth.sin_cos();
+    [sin_az * cos_alt, -cos_az * cos_alt, sin_alt, azimuth]
+}
+
+/// Rotate precomputed light directions by `-bearing` (in radians) for
+/// viewport-anchored illumination.
+fn rotate_light_dirs(dirs: &mut [[f32; 4]], bearing: f32) {
+    if bearing == 0.0 {
+        return;
+    }
+    let (sin_b, cos_b) = bearing.sin_cos();
+    for dir in dirs {
+        let (x, y) = (dir[0], dir[1]);
+        dir[0] = x * cos_b + y * sin_b;
+        dir[1] = y * cos_b - x * sin_b;
+        dir[3] -= bearing;
+    }
+}
+
 /// Pack illumination properties into the UBO format
 fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Color) -> HillshadeEvaluatedPropsUBO {
     let mut ubo = HillshadeEvaluatedPropsUBO {
@@ -196,14 +282,11 @@ fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Co
         ..HillshadeEvaluatedPropsUBO::default()
     };
 
-    // Pack altitudes (up to 4)
-    for (i, &altitude) in illumination.altitude_radians.iter().take(4).enumerate() {
-        ubo.altitudes[i] = altitude;
-    }
-
-    // Pack azimuths (up to 4)
-    for (i, &azimuth) in illumination.direction_radians.iter().take(4).enumerate() {
-        ubo.azimuths[i] = azimuth;
+    // Pack precomputed light directions (up to 4)
+    for (dir, (&altitude, &azimuth)) in
+        ubo.light_dirs.iter_mut().zip(illumination.altitude_radians.iter().zip(&illumination.direction_radians))
+    {
+        *dir = light_dir(altitude, azimuth);
     }
 
     // Pack shadow and highlight colors (up to 4)
@@ -379,7 +462,8 @@ impl Layer for RenderHillshadeLayer {
         let target = dem_target(previous, res, dem, &tile_id.to_unwrapped(), log2_world_width, geometry);
 
         let geometry = geometry.of_mask(res, projection, &tile_id.canonical, tile.mask());
-        let mesh = hillshade_mesh(res, hillshade_shader, ColorMode::alpha_blended(), geometry, target.target.texture());
+        let mesh =
+            hillshade_mesh(res, hillshade_shader, ColorMode::alpha_blended(), geometry, target.slopes.target.texture());
         let ground_frames = hillshade_ground_frames(&tile_id.canonical, world);
         Some(HillshadeTile { mesh, dem: target, world: world.clone(), ground_frames })
     }
@@ -408,16 +492,18 @@ impl Layer for RenderHillshadeLayer {
         let mut illumination = None;
         for tile in render_tiles {
             let tile_id = tile.draw_id();
-            if !tile.data().is_some_and(DemContents::has_data) {
+            let Some(dem) = tile.data().filter(|dem| dem.has_data()) else {
                 cx.tiles.drop_value(&tile.id());
                 continue;
-            }
+            };
             let Some(HillshadeTile { mesh: kept, dem: target, ground_frames, .. }) = cx.tiles.get_mut(&tile.id())
             else {
                 continue;
             };
-            if !target.target.holds(&cx.res) {
-                out.target(&target.target).push(&target.prepare, Draw::DEFAULT, target.blocks);
+            if let Some((slope_target, prepare)) =
+                target.slopes.sync(&mut cx.res, dem.dem().shared_image(), &mut self.geometry)
+            {
+                out.target(slope_target).push(prepare, Draw::DEFAULT, target.blocks);
             }
             let sampler = SamplerState {
                 filter: resampling_filter,
@@ -425,7 +511,7 @@ impl Layer for RenderHillshadeLayer {
                 wrap_v: TextureWrapType::Clamp,
                 ..Default::default()
             };
-            cx.res.set_sampler(target.target.texture(), sampler);
+            cx.res.set_sampler(target.slopes.target.texture(), sampler);
 
             let draw = Draw { order: kept.seq(), ..Draw::DEFAULT };
             let Illumination { num_lights, .. } = *illumination
@@ -473,7 +559,7 @@ impl DemTarget {
         shader: ShaderKey,
         quad: TileGeometry,
     ) -> DemTarget {
-        let (dem_contents_id, generation) = (dem.id(), dem.generation());
+        let (id, generation) = (dem.id(), dem.generation());
         let (prepared_size, stride, encoding, dem_image) = {
             let dem = dem.dem();
             // Prepare slopes over a one-pixel border around the tile's interior
@@ -481,19 +567,7 @@ impl DemTarget {
             // linear sampling interpolates seamlessly across tile edges.
             ((dem.dim as u32).saturating_add(2), dem.stride, dem.encoding, Arc::clone(dem.shared_image()))
         };
-        // The draw into the target covers every texel, unblended.
-        let size = Size::new(prepared_size, prepared_size);
-        let target = res.target(size, TextureChannelDataType::UnsignedByte, Rgba::TRANSPARENT);
-
-        // Nearest, as the Sobel kernel samples exact texel values.
-        let sampler = SamplerState {
-            filter: TextureFilterType::Nearest,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-        let dem = res.raster_texture(RasterImage::Pixels(dem_image), sampler, false);
-        let prepare = hillshade_mesh(res, shader, ColorMode::unblended(), quad, &dem);
+        let slopes = PreparedSlopes::new(res, Size::new(prepared_size, prepared_size), dem_image, shader, quad);
         let extent = f64::from(EXTENT);
         let m =
             orthographic(0.0, extent, -extent, 0.0, -1.0, 1.0) * DMat4::from_translation(DVec3::new(0.0, -extent, 0.0));
@@ -508,7 +582,7 @@ impl DemTarget {
             ..HillshadePrepareTilePropsUBO::default()
         };
         let blocks = (draw_ubo, tile_props);
-        DemTarget { id: dem_contents_id, target, _dem: dem, prepare, blocks, generation, log2_world_width }
+        DemTarget { id, slopes, blocks, generation, log2_world_width }
     }
 }
 
@@ -566,10 +640,8 @@ impl RenderHillshadeLayer {
         };
         if *evaluated.hillshade_illumination_anchor.uniform() == HillshadeIlluminationAnchorType::Viewport {
             let bearing = -frame.view.bearing_rad() as f32;
-            let lights = illumination.num_lights.min(illumination.props.azimuths.len());
-            for azimuth in &mut illumination.props.azimuths[..lights] {
-                *azimuth -= bearing;
-            }
+            let lights = illumination.num_lights.min(illumination.props.light_dirs.len());
+            rotate_light_dirs(&mut illumination.props.light_dirs[..lights], bearing);
         }
         illumination
     }
@@ -582,6 +654,7 @@ mod tests {
     use mln_style::crs::Crs;
 
     use super::*;
+    use crate::layers::test_support::with_resources;
 
     // The slopes are scaled by the width of the map's world: the equator's
     // length on a Mercator map, and `extent_at_zoom0 * meters_per_unit` of
@@ -599,5 +672,43 @@ mod tests {
         crs.meters_per_unit = 2.0;
         let scaled = WorldMapping::new(Arc::new(crs));
         assert_abs_diff_eq!(log2_world_width(&scaled), 8.491_853, epsilon = 1e-6);
+    }
+
+    #[test]
+    fn prepared_slopes_uses_rg8_and_releases_dem_once_held() {
+        with_resources(|res| {
+            let dem_image = Arc::new(PremultipliedImage::new(mln_style::size::Size::new(8, 8)));
+            let mut geometry = MaskedTileGeometry::new();
+            let quad = geometry.quad(res);
+            let shader = res.shader_key(&programs::HILLSHADE_PREPARE, Uniforms::default(), ProjectionVariant::Mercator);
+            let mut slopes = PreparedSlopes::new(res, Size::new(6, 6), Arc::clone(&dem_image), shader, quad);
+
+            assert_eq!(slopes.target.format(res), Some(TextureFormat::Rg8Unorm));
+            assert!(slopes.sync(res, &dem_image, &mut geometry).is_some());
+            assert!(slopes.prepare.is_some());
+
+            // Once the target holds its prepared slopes, the DEM texture and prepare mesh drop.
+            res.set_target_holds(&slopes.target, true);
+            assert!(slopes.sync(res, &dem_image, &mut geometry).is_none());
+            assert!(slopes.prepare.is_none());
+
+            // If the target loses its contents (eviction / failed submit), prepare resources rebuild.
+            res.set_target_holds(&slopes.target, false);
+            assert!(slopes.sync(res, &dem_image, &mut geometry).is_some());
+            assert!(slopes.prepare.is_some());
+        });
+    }
+
+    #[test]
+    fn rotated_light_dirs_match_direct_trig() {
+        let alt = deg2radf(45.0);
+        let az = deg2radf(335.0);
+        let bearing = deg2radf(37.5);
+        let mut dirs = [light_dir(alt, az)];
+        rotate_light_dirs(&mut dirs, bearing);
+        let expected = light_dir(alt, az - bearing);
+        for (actual, expected) in dirs[0].into_iter().zip(expected) {
+            assert_abs_diff_eq!(actual, expected, epsilon = 1e-6);
+        }
     }
 }

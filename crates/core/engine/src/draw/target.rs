@@ -20,6 +20,7 @@ use mln_gfx::{Rgba, Size};
 use crate::draw::context::Context;
 use crate::draw::resources::Resources;
 use crate::draw::store::{Shared, TargetKey, Texture};
+use crate::draw::texture2d::Texture2D;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
 
@@ -49,6 +50,11 @@ impl Target {
     /// `kind` ([`Context::render_target_type`]).
     pub(crate) fn new(context: &mut Context, size: Size, kind: TextureChannelDataType, clear: Rgba) -> Target {
         let format = texture_format(TexturePixelType::Rgba, context.render_target_type(kind));
+        Target::with_format(context, size, format, clear)
+    }
+
+    /// See [`Resources::target_with_format`].
+    pub(crate) fn with_format(context: &mut Context, size: Size, format: TextureFormat, clear: Rgba) -> Target {
         let texture = context.add_texture_with(|texture| {
             texture.set_size(size);
             texture.set_format(format);
@@ -86,6 +92,13 @@ impl Target {
         if let Some(mut texture) = context.texture_mut(&self.texture) {
             texture.set_size(size);
         }
+    }
+
+    /// The format of the target's texture, if it is still in the context's
+    /// store.
+    #[must_use]
+    pub fn format(&self, res: &Resources<'_>) -> Option<TextureFormat> {
+        res.context.texture(&self.texture).map(Texture2D::format)
     }
 
     /// Whether the target holds what draws drew into it: from the frame
