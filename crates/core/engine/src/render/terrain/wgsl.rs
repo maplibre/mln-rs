@@ -60,7 +60,7 @@ macro_rules! terrain_wgsl_surface {
                 $crate::shadow_wgsl_project!(),
                 r"
 #ifdef LIGHTING
-// Height in meters and surface slope `(dz/dx, dz/dy)` from the 12-texel cross
+// Surface slope `(dz/dx, dz/dy)` from the 12-texel cross
 // centered on `pos`, strictly inside the DEM's two-texel border.
 fn surface_slope(pos: vec2<f32>, dem_coords: vec4<f32>, dem_scale: vec4<f32>, tile_y: f32) -> vec2<f32> {
     let dim = dem_coords.w;
@@ -191,30 +191,23 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 ",
                 $shade,
                 r"
+#ifdef SHADOWS
+    let occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w);
+    let neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    let neutral = 1.0;
+#endif
 #ifdef LIGHTING
     let ndotl = clamp(in.ndotl, 0.0, 1.0);
-    let unshadowed = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    let base_light = mix(vec3<f32>(1.0), unshadowed, terrain.light_dir.w);
 #ifdef SHADOWS
-    let occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w);
-    let s = terrain.light_ambient.w * occluded;
-    let shadowed = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    let shadow_ratio = select(vec3<f32>(1.0), shadowed / max(unshadowed, vec3<f32>(1e-5)), unshadowed > vec3<f32>(1e-5));
-    shaded = vec4<f32>(shaded.rgb * base_light * shadow_ratio, shaded.a);
+    let direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
 #else
-    shaded = vec4<f32>(shaded.rgb * base_light, shaded.a);
+    let direct = ndotl;
 #endif
-#endif
-#ifndef LIGHTING
-#ifdef SHADOWS
-    let ndotl = clamp(terrain.light_dir.z, 0.0, 1.0);
-    let unshadowed = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    let occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w);
-    let s = terrain.light_ambient.w * occluded;
-    let shadowed = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    let shadow_ratio = select(vec3<f32>(1.0), shadowed / max(unshadowed, vec3<f32>(1e-5)), unshadowed > vec3<f32>(1e-5));
-    shaded = vec4<f32>(shaded.rgb * shadow_ratio, shaded.a);
-#endif
+    let lit = min(vec3<f32>(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded = vec4<f32>(shaded.rgb * mix(vec3<f32>(neutral), lit, terrain.light_dir.w), shaded.a);
+#else
+    shaded = vec4<f32>(shaded.rgb * neutral, shaded.a);
 #endif
     return mln_fog(shaded, in.position.w);
 }

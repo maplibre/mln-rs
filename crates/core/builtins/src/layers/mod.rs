@@ -73,10 +73,10 @@ pub(crate) fn draped_lighting_mix(raw: f32) -> Option<f32> {
 }
 
 /// The resolved lighting mix for a draped layer's fragment shader: `0` when
-/// rendering into a terrain drape texture (terrain lights the surface with DEM
+/// deferring lighting to the terrain surface (which uses DEM
 /// normals instead), otherwise the layer's override or `light.ground-lighting-mix`.
 pub(crate) fn layer_lighting_mix(frame: &LayerFrame<'_>, raw: f32) -> f32 {
-    if frame.is_drape() { 0.0 } else { frame.light.resolved_ground_lighting_mix(raw) }
+    if frame.defers_ground_lighting() { 0.0 } else { frame.light.resolved_ground_lighting_mix(raw) }
 }
 
 /// Adds the enabled built-in layer types, each as its module's `register`

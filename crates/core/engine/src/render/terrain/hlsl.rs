@@ -43,7 +43,7 @@ float surface_height(float2 pos, float4 dem_coords) {
 }
 ";
 
-pub const SURFACE_SLOPE: &str = r"
+const SURFACE_SLOPE: &str = r"
 #ifdef LIGHTING
 float2 surface_slope(float2 pos, float4 dem_coords, float4 dem_scale, float tile_y) {
     float dim = dem_coords.w;
@@ -83,7 +83,32 @@ float2 surface_slope(float2 pos, float4 dem_coords, float4 dem_scale, float tile
 #endif
 ";
 
-pub(crate) const TERRAIN: HlslSource = HlslSource {
+/// Completes a terrain fragment after any custom shading of the drape.
+pub const SURFACE_LIGHTING: &str = r"
+#ifdef SHADOWS
+    float occluded = shadow_occluded(input.shadow_coord, terrain.light_direct.w);
+    float neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    float neutral = 1.0;
+#endif
+#ifdef LIGHTING
+    float ndotl = clamp(input.ndotl, 0.0, 1.0);
+#ifdef SHADOWS
+    float direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
+#else
+    float direct = ndotl;
+#endif
+    float3 lit = min((float3)(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded.rgb *= lerp((float3)(neutral), lit, terrain.light_dir.w);
+#else
+    shaded.rgb *= neutral;
+#endif
+    return mln_fog(shaded, input.position);
+}
+";
+
+/// Shared grid projection and varyings for terrain surface programs.
+pub const TERRAIN: HlslSource = HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
@@ -167,34 +192,8 @@ float4 main(Varyings input) : SV_Target {
     float4 color = drape_texture.Sample(drape_sampler, input.drape_pos);
     float4 shaded = color;
 
-#ifdef LIGHTING
-    float ndotl = saturate(input.ndotl);
-    float3 unshadowed = min((float3)1.0, terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    float3 base_light = lerp((float3)1.0, unshadowed, terrain.light_dir.w);
-#ifdef SHADOWS
-    float occluded = shadow_occluded(input.shadow_coord, terrain.light_direct.w);
-    float s = terrain.light_ambient.w * occluded;
-    float3 shadowed = min((float3)1.0, terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    float3 shadow_ratio = unshadowed > (float3)1e-5 ? shadowed / max(unshadowed, (float3)1e-5) : (float3)1.0;
-    shaded.rgb *= base_light * shadow_ratio;
-#else
-    shaded.rgb *= base_light;
-#endif
-#endif
-#ifndef LIGHTING
-#ifdef SHADOWS
-    float ndotl = saturate(terrain.light_dir.z);
-    float3 unshadowed = min((float3)1.0, terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    float occluded = shadow_occluded(input.shadow_coord, terrain.light_direct.w);
-    float s = terrain.light_ambient.w * occluded;
-    float3 shadowed = min((float3)1.0, terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    float3 shadow_ratio = unshadowed > (float3)1e-5 ? shadowed / max(unshadowed, (float3)1e-5) : (float3)1.0;
-    shaded.rgb *= shadow_ratio;
-#endif
-#endif
-    return mln_fog(shaded, input.position);
-}
 ",
+        SURFACE_LIGHTING,
     ],
 };
 

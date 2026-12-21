@@ -587,6 +587,13 @@ impl RenderOrchestrator {
         if let Some(drapes) = self.terrain.begin_drapes(paint_parameters, self.stacks.len()) {
             let mut contents = SourceContents::default();
             for stack in 0..self.stacks.len() {
+                let lit = self.stacks.lit_layer(stack).is_some();
+                let blend_light = self.stacks.lights_before_blending(stack).then(|| {
+                    let light = paint_parameters.light;
+                    let [r, g, b] =
+                        crate::render::light::GroundLight::of(light, paint_parameters.view()).flat_factor(1.0);
+                    [r, g, b, *light.ground_lighting_mix.uniform()]
+                });
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
                         &*self.layers[*index as usize],
@@ -595,8 +602,7 @@ impl RenderOrchestrator {
                         &self.found_tiles,
                         &mut contents,
                     );
-                    let lit = self.stacks.lit_layer(stack).is_some();
-                    drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit);
+                    drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit, blend_light);
                 }
             }
             let allow_defer = update_parameters.mode == MapMode::Continuous && update_parameters.still_image.is_none();
@@ -616,13 +622,12 @@ impl RenderOrchestrator {
                         &mut contents,
                     );
                     let render_layer = &mut *self.layers[*index as usize];
-                    let lit = self.stacks.lit_layer(stack).is_some();
                     let stores = crate::layer::render_layer::FrameStores {
                         images: self.tile_store.images(),
                         atlas: self.tile_store.atlas_ref(),
                         placements: &self.placements,
                     };
-                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, lit, stores);
+                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, stores);
                     if continuous {
                         prepared = prepared.merge(render_layer.repaint());
                     }

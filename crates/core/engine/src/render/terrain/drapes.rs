@@ -293,12 +293,19 @@ struct DrapeKey {
     /// Whether the terrain surface shades this stack's drapes (slopes rather
     /// than shaded colors).
     lit: bool,
+    /// Flat RGB factor and inherited mix baked into a mixed blend.
+    blend_light: Option<[f32; 4]>,
     /// Whether any layer in this stack had an active paint transition or
     /// continuous/scheduled repaint during evaluation or draw preparation.
     has_transition: bool,
 }
 
 impl DrapeKey {
+    fn target(&self) -> crate::draw::draws::DrawsInto {
+        use crate::draw::draws::DrawsInto;
+        if self.blend_light.is_some() { DrawsInto::BlendedDrape } else { DrawsInto::Drape { lit: self.lit } }
+    }
+
     fn same_global_state(&self, drawn: &DrapeKey) -> bool {
         match (&self.global_state, &drawn.global_state) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -318,6 +325,7 @@ impl DrapeKey {
             _ => false,
         };
         self.lit == drawn.lit
+            && self.blend_light == drawn.blend_light
             && self.tiles == drawn.tiles
             && self.bearing == drawn.bearing
             && same_paint
@@ -345,6 +353,7 @@ impl DrapeKey {
             _ => false,
         };
         self.lit == drawn.lit
+            && self.blend_light == drawn.blend_light
             && !self.has_transition
             && !drawn.has_transition
             && self.bearing == drawn.bearing
@@ -549,6 +558,7 @@ impl Drapes {
                 drape.key.paint = None;
                 drape.key.bearing = None;
                 drape.key.lit = false;
+                drape.key.blend_light = None;
                 drape.key.has_transition = false;
                 drape.by_zoom = false;
                 drape.crossfading = false;
@@ -625,6 +635,7 @@ impl Drapes {
         layer: &dyn RenderLayer,
         source: Option<FrameSourceTiles<'_>>,
         lit: bool,
+        blend_light: Option<[f32; 4]>,
     ) {
         let base = layer.base();
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
@@ -647,6 +658,7 @@ impl Drapes {
                 key.bearing = Some(-drape.transform.view.bearing_rad());
             }
             key.lit = lit;
+            key.blend_light = blend_light;
             key.has_transition |= transitioning;
             *stack_by_zoom |= by_zoom;
             *stack_crossfading |= crossfading;
@@ -917,13 +929,7 @@ impl Drapes {
 
     /// Makes the draws of `layer`, a layer of `stack` that drapes, in every
     /// drape of the stack that [`choose`](Self::choose) chose, with the
-    /// drape's `parameters`, from its `source`, for the surface to shade if
-    /// it `lit` the stack ([`PaintParameters::drape_lit`]). The stack's
-    /// layers update in drawing order.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "drape layer update needs stack, gpu, parameters, layer, source, lit, and stores"
-    )]
+    /// drape's parameters and source, in drawing order.
     pub(crate) fn update_layer(
         &mut self,
         stack: usize,
@@ -931,14 +937,14 @@ impl Drapes {
         parameters: &mut PaintParameters<'_>,
         layer: &mut dyn RenderLayer,
         source: Option<FrameSourceTiles<'_>>,
-        lit: bool,
         stores: FrameStores<'_>,
     ) {
         let (globe, tiles) = (self.globe, &self.tiles);
         let style = Arc::clone(&layer.base().style);
         let was_idle = layer.repaint() == Repaint::Idle;
         for Drape { tile, transform, clip_masks, stacks, .. } in &mut self.drapes {
-            let Some(StackDrape { size, layers, previous, .. }) = stacks.get_mut(stack).filter(|drape| drape.updated)
+            let Some(StackDrape { size, layers, previous, key, .. }) =
+                stacks.get_mut(stack).filter(|drape| drape.updated)
             else {
                 continue;
             };
@@ -950,7 +956,7 @@ impl Drapes {
                 None => DrapeLayer { style: Arc::clone(&style), draws: Draws::default() },
             };
             let size = Size::new(*size, *size);
-            let mut parameters = parameters.drape(transform, clip_masks, None, size, lit);
+            let mut parameters = parameters.drape(transform, clip_masks, None, size, key.target());
             let drape = DrapeTile { tile: *tile, globe, tiles, stores };
             layer.update_drape_draws(gpu, &mut parameters, source, drape, &mut kept.draws);
             layers.push(kept);
@@ -1366,7 +1372,8 @@ impl Drapes {
                     });
                 }
                 state.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
-                let mut drape_parameters = parameters.drape(transform, clip_masks, Some(layer_composite), size, false);
+                let mut drape_parameters =
+                    parameters.drape(transform, clip_masks, Some(layer_composite), size, key.target());
                 let drawn_pass = drape_parameters
                     .with_pass(gpu, pass, state, |gpu, drape_parameters| {
                         drape_parameters.pass_state.pass = Pass::Opaque;
@@ -1455,6 +1462,20 @@ mod tests {
     use crate::camera::transform::Transform;
     use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
     use crate::render::terrain::{ElevationRanges, TerrainTile};
+
+    #[test]
+    fn a_change_in_baked_lighting_invalidates_blended_drapes_even_during_zoom() {
+        let drawn = DrapeKey { blend_light: Some([1.0; 4]), ..Default::default() };
+        let mut current = DrapeKey { blend_light: drawn.blend_light, ..Default::default() };
+        assert!(current.same(&drawn));
+        assert!(current.same_except_zoom(&drawn));
+        current.blend_light = Some([0.6, 0.7, 0.8, 1.0]);
+        assert!(!current.same(&drawn));
+        assert!(!current.same_except_zoom(&drawn));
+        current.blend_light = Some([1.0, 1.0, 1.0, 0.5]);
+        assert!(!current.same(&drawn));
+        assert!(!current.can_stand_in(&drawn));
+    }
 
     /// A view of the globe at `zoom` over 512 by 512 pixels.
     fn globe(center: LatLng, zoom: f64) -> View {
@@ -1654,7 +1675,7 @@ mod tests {
             };
             let mut drapes = Drapes::default();
             drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
-            drapes.key_layer(0, layer, None, false);
+            drapes.key_layer(0, layer, None, false, None);
             drapes.drapes[0].stacks[0].key.zoom = zoom;
             std::mem::take(&mut drapes.drapes[0].stacks[0].key)
         };

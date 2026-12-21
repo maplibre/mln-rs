@@ -189,30 +189,23 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 ",
                 $shade,
                 r"
+#if defined(SHADOWS)
+    const float occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w, shadow_map, shadow_map_sampler);
+    const float neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    const float neutral = 1.0;
+#endif
 #if defined(LIGHTING)
     const float ndotl = clamp(in.ndotl, 0.0, 1.0);
-    const float3 unshadowed = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    const float3 base_light = mix(float3(1.0), unshadowed, terrain.light_dir.w);
 #if defined(SHADOWS)
-    const float occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w, shadow_map, shadow_map_sampler);
-    const float s = terrain.light_ambient.w * occluded;
-    const float3 shadowed = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    const float3 shadow_ratio = select(float3(1.0), shadowed / max(unshadowed, float3(1e-5)), unshadowed > float3(1e-5));
-    shaded.rgb *= base_light * shadow_ratio;
+    const float direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
 #else
-    shaded.rgb *= base_light;
+    const float direct = ndotl;
 #endif
-#endif
-#if !defined(LIGHTING)
-#if defined(SHADOWS)
-    const float ndotl = clamp(terrain.light_dir.z, 0.0, 1.0);
-    const float3 unshadowed = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    const float occluded = shadow_occluded(in.shadow_coord, terrain.light_direct.w, shadow_map, shadow_map_sampler);
-    const float s = terrain.light_ambient.w * occluded;
-    const float3 shadowed = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    const float3 shadow_ratio = select(float3(1.0), shadowed / max(unshadowed, float3(1e-5)), unshadowed > float3(1e-5));
-    shaded.rgb *= shadow_ratio;
-#endif
+    const float3 lit = min(float3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded.rgb *= mix(float3(neutral), lit, terrain.light_dir.w);
+#else
+    shaded.rgb *= neutral;
 #endif
     return half4(mln_fog(shaded, in.position.w, paintParams));
 }

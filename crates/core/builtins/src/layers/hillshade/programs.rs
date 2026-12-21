@@ -81,5 +81,6 @@ pub static TERRAIN_HILLSHADE: Program = Program {
         .hlsl(&hlsl::TERRAIN_HILLSHADE)
         .glsl(&glsl::TERRAIN_HILLSHADE)
         .spirv(mln_gfx::include_spirv!("../../spirv/TerrainHillshadeShader.br"))
-        .glsl_es(&glsl::TERRAIN_HILLSHADE_ES),
+        .glsl_es(&glsl::TERRAIN_HILLSHADE_ES)
+        .defines(terrain::TERRAIN.sources.defines),
 };

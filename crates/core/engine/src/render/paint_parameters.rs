@@ -491,7 +491,7 @@ impl<'a> PaintParameters<'a> {
         clip_masks: &'b mut ClipMasks,
         layer_composite: Option<&'b mut LayerComposite>,
         size: Size,
-        lit: bool,
+        into: DrawsInto,
     ) -> PaintParameters<'b> {
         let proj_matrix = &transform.proj_matrix;
         let scissor = Scissor::whole(size);
@@ -512,7 +512,7 @@ impl<'a> PaintParameters<'a> {
             clip_masks,
             layer_composite,
             composites_with_frame_depth: false,
-            into: DrawsInto::Drape { lit },
+            into,
             shared_target_size: None,
             terrain: false,
             ground: None,
@@ -581,7 +581,7 @@ impl<'a> PaintParameters<'a> {
     /// drape's own, or a scaled shared target's.
     #[must_use]
     pub(crate) fn own_paint_params(&self) -> Option<GlobalPaintParamsUBO> {
-        if matches!(self.into, DrawsInto::Drape { .. }) {
+        if !matches!(self.into, DrawsInto::Map) {
             return Some(self.global_paint_params());
         }
         let size = self.shared_target_size?;

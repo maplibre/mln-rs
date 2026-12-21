@@ -283,10 +283,6 @@ impl TerrainDraws {
                 }
             }
         }
-        let shadow_state = shadow.map(|shadow| {
-            let p = shadow.params();
-            (p.intensity, p.depth_bias, shadow.frame_receiver())
-        });
         let projection_transition = view.projection_transition() as f32;
         for (set, StackDraws { frame, .. }) in sets(&mut self.stacks, &mut self.depth, &mut self.ground) {
             let surface_ubo = match set {
@@ -295,7 +291,7 @@ impl TerrainDraws {
                     &ground_light,
                     lights.lighting_mix(stack),
                     projection_transition,
-                    shadow_state,
+                    shadow,
                 ),
                 Set::Depth | Set::Ground => TerrainSurfaceUBO::new(&surface.props),
             };

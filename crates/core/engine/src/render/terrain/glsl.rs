@@ -212,30 +212,23 @@ void main() {
 ",
                 $shade,
                 r"
+#ifdef SHADOWS
+    highp float occluded = shadow_occluded(v_shadow_coord, terrain.light_direct.w);
+    highp float neutral = 1.0 - terrain.ground_darkening * occluded;
+#else
+    highp float neutral = 1.0;
+#endif
 #ifdef LIGHTING
     highp float ndotl = clamp(v_ndotl, 0.0, 1.0);
-    highp vec3 unshadowed = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    highp vec3 base_light = mix(vec3(1.0), unshadowed, terrain.light_dir.w);
 #ifdef SHADOWS
-    highp float occluded = shadow_occluded(v_shadow_coord, terrain.light_direct.w);
-    highp float s = terrain.light_ambient.w * occluded;
-    highp vec3 shadowed = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    highp vec3 shadow_ratio = mix(vec3(1.0), shadowed / max(unshadowed, vec3(1e-5)), greaterThan(unshadowed, vec3(1e-5)));
-    shaded.rgb *= base_light * shadow_ratio;
+    highp float direct = ndotl * (1.0 - terrain.light_ambient.w * occluded);
 #else
-    shaded.rgb *= base_light;
+    highp float direct = ndotl;
 #endif
-#endif
-#ifndef LIGHTING
-#ifdef SHADOWS
-    highp float ndotl = clamp(terrain.light_dir.z, 0.0, 1.0);
-    highp vec3 unshadowed = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl);
-    highp float occluded = shadow_occluded(v_shadow_coord, terrain.light_direct.w);
-    highp float s = terrain.light_ambient.w * occluded;
-    highp vec3 shadowed = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * ndotl * (1.0 - s));
-    highp vec3 shadow_ratio = mix(vec3(1.0), shadowed / max(unshadowed, vec3(1e-5)), greaterThan(unshadowed, vec3(1e-5)));
-    shaded.rgb *= shadow_ratio;
-#endif
+    highp vec3 lit = min(vec3(1.0), terrain.light_ambient.rgb + terrain.light_direct.rgb * direct);
+    shaded.rgb *= mix(vec3(neutral), lit, terrain.light_dir.w);
+#else
+    shaded.rgb *= neutral;
 #endif
     fragColor = mln_fog(shaded, gl_FragCoord.w);
 }

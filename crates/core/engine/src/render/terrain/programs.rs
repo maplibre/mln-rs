@@ -61,7 +61,8 @@ pub static TERRAIN: Program = Program {
         .hlsl(&hlsl::TERRAIN)
         .glsl(&glsl::TERRAIN)
         .spirv(mln_gfx::include_spirv!("../../spirv/TerrainShader.br"))
-        .glsl_es(&glsl::TERRAIN_ES),
+        .glsl_es(&glsl::TERRAIN_ES)
+        .defines(&[LIGHTING_DEFINE]),
 };
 
 /// The ground's depth: the terrain's surface, as [`TERRAIN`] raises it,

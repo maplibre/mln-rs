@@ -48,7 +48,7 @@ const FRUSTUM_NDCS: [(f64, f64); 8] =
 pub struct ShadowParams {
     /// Effective shadow intensity in `[0, 1]` after horizon fade.
     pub intensity: f32,
-    /// Maximum channel of [`ground_darkening_rgb`](Self::ground_darkening_rgb).
+    /// Neutral shadow darkening for unlit ground.
     pub ground_darkening: f32,
     /// Per-channel RGB relative shadow darkening on flat horizontal ground,
     /// removing direct light while preserving `ambient-color`.
@@ -401,9 +401,9 @@ impl ShadowFit {
 
         // Ground darkening stays neutral when `ground-lighting-mix` is 0 and
         // shifts toward ambient tint as the ground participates in lighting.
-        let neutral = (intensity * (light_intensity * cos_polar)
-            / (1.0 - light_intensity + light_intensity * cos_polar))
-            .clamp(0.0, 1.0) as f32;
+        let direct = light_intensity * cos_polar;
+        let total = 1.0 - light_intensity + direct;
+        let neutral = if total > 1e-6 { (intensity * direct / total) as f32 } else { 0.0 };
         let ground_mix = light.ground_lighting_mix.uniform().clamp(0.0, 1.0);
         let ground_darkening_rgb = if ground_mix > 0.0 {
             let ground_light = crate::render::light::GroundLight::of(light, view);

@@ -58,6 +58,8 @@ pub(crate) enum DrawsInto {
     /// A drape of a terrain tile, whose shading the terrain's surface adds
     /// where `lit` ([`SurfaceShading`](crate::render::terrain::SurfaceShading)).
     Drape { lit: bool },
+    /// Layers with different mixes must be shaded before a non-normal blend.
+    BlendedDrape,
 }
 
 /// The frame a layer makes its draws for, as it reads it: the camera, the
@@ -152,6 +154,12 @@ impl LayerFrame<'_> {
     /// map target itself.
     #[must_use]
     pub fn is_drape(&self) -> bool {
+        !matches!(self.into, DrawsInto::Map)
+    }
+
+    /// Whether ground lighting is applied after this layer draws.
+    #[must_use]
+    pub fn defers_ground_lighting(&self) -> bool {
         matches!(self.into, DrawsInto::Drape { .. })
     }
 

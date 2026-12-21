@@ -54,7 +54,7 @@ uniform_block! {
         pub unpack_scale: f32,
         pub exaggeration: f32,
         pub skirt_length: f32,
-        pub pad0: f32,
+        pub ground_darkening: f32,
         /// `[L_map.x, L_map.y, L_map.z, lighting_mix]`.
         pub light_dir: [f32; 4],
         /// `[L_globe.x, L_globe.y, L_globe.z, projection_transition]`.
@@ -81,7 +81,7 @@ impl TerrainSurfaceUBO {
             unpack_scale: props.unpack_scale,
             exaggeration: props.exaggeration,
             skirt_length: props.skirt_length,
-            pad0: 0.0,
+            ground_darkening: 0.0,
             light_dir: [0.0; 4],
             globe_light_dir: [0.0; 4],
             light_ambient: [0.0; 4],
@@ -95,29 +95,29 @@ impl TerrainSurfaceUBO {
 
     /// The block of a surface with per-stack lighting and optional shadow state.
     #[must_use]
-    pub(crate) const fn for_frame(
+    pub(crate) fn for_frame(
         props: &TerrainProps,
         light: &crate::render::light::GroundLight,
         lighting_mix: f32,
         projection_transition: f32,
-        shadow: Option<(f32, f32, crate::render::shadow::ShadowFrameReceiver)>,
+        shadow: Option<&crate::render::shadow::FrameShadow>,
     ) -> TerrainSurfaceUBO {
-        let (shadow_intensity, depth_bias, shadow_frame) = match shadow {
-            Some((intensity, bias, frame)) => (intensity, bias, frame),
-            None => {
-                (0.0, 0.0, crate::render::shadow::ShadowFrameReceiver { flat_z: [0.0; 4], globe_rows: [[0.0; 4]; 3] })
-            }
-        };
-        TerrainSurfaceUBO {
+        let mut block = TerrainSurfaceUBO {
             light_dir: [light.map_dir[0], light.map_dir[1], light.map_dir[2], lighting_mix],
             globe_light_dir: [light.globe_dir[0], light.globe_dir[1], light.globe_dir[2], projection_transition],
-            light_ambient: [light.ambient[0], light.ambient[1], light.ambient[2], shadow_intensity],
-            light_direct: [light.direct[0], light.direct[1], light.direct[2], depth_bias],
-            shadow_flat_z: shadow_frame.flat_z,
-            shadow_globe_row0: shadow_frame.globe_rows[0],
-            shadow_globe_row1: shadow_frame.globe_rows[1],
-            shadow_globe_row2: shadow_frame.globe_rows[2],
+            light_ambient: [light.ambient[0], light.ambient[1], light.ambient[2], 0.0],
+            light_direct: [light.direct[0], light.direct[1], light.direct[2], 0.0],
             ..TerrainSurfaceUBO::new(props)
+        };
+        if let Some(shadow) = shadow {
+            let params = shadow.params();
+            let receiver = shadow.frame_receiver();
+            block.ground_darkening = params.ground_darkening;
+            block.light_ambient[3] = params.intensity;
+            block.light_direct[3] = params.depth_bias;
+            block.shadow_flat_z = receiver.flat_z;
+            [block.shadow_globe_row0, block.shadow_globe_row1, block.shadow_globe_row2] = receiver.globe_rows;
         }
+        block
     }
 }
