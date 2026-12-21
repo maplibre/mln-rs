@@ -376,14 +376,6 @@ pub(crate) const FILL_OUTLINE_INSTANCED: HlslSource = HlslSource {
         r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
-#if !defined(HAS_UNIFORM_u_outline_color)
-    output.color = unpack_mix_color(input.a_outline_color, drawableVector[ubo_index].outline_color_t);
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
-#endif
-
 #if defined(HAS_UNIFORM_u_outline_pos_arc)
     float2 start = float2(input.a_outline_pos);
 #else
@@ -394,6 +386,18 @@ Varyings main(VertexInput input) {
 #else
     float2 end = round_corner(float2(input.a_outline_end), float4(input.a_outline_end_arc), drawableVector[ubo_index].corner_distance);
 #endif
+    if (all(start == end)) {
+        return output;
+    }
+
+#if !defined(HAS_UNIFORM_u_outline_color)
+    output.color = unpack_mix_color(input.a_outline_color, drawableVector[ubo_index].outline_color_t);
+#endif
+
+#if !defined(HAS_UNIFORM_u_opacity)
+    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+#endif
+
     float2 pos;
     float t;
     output.position = outline_corner(projectTile(start, start), projectTile(end, end), float2(input.a_pos), pos, t);
@@ -423,6 +427,11 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     // Four vertices a segment, in the order of the instanced quad's corners. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = (instance_id + first_instance) + (vertex_id + first_vertex) / 4u;
+    const uint start_word = outlineVertices[segment];
+    const uint end_word = outlineEnds[segment];
+    if (start_word == end_word) {
+        return output;
+    }
     const uint quad_corner = (vertex_id + first_vertex) % 4u;
 
     // The segment's paint values are its start's.
@@ -443,8 +452,8 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 
     // The fill's vertices and the ends of the outline segments that start at
     // them, a word each: x and y in its halves.
-    const float2 start = tile_position(outlineVertices[segment]);
-    const float2 end = tile_position(outlineEnds[segment]);
+    const float2 start = tile_position(start_word);
+    const float2 end = tile_position(end_word);
     const float2 corner = float2(float(quad_corner >> 1u), float(quad_corner & 1u));
     float2 pos;
     float t;
@@ -468,9 +477,7 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: HlslSource = HlslSource {
         concat!(
             r"
 Varyings main(VertexInput input) {
-    Varyings output = (Varyings)0;",
-            pattern_vertex_setup!(),
-            r"
+    Varyings output = (Varyings)0;
 #if defined(HAS_UNIFORM_u_outline_pos_arc)
     float2 start = float2(input.a_outline_pos);
 #else
@@ -481,6 +488,12 @@ Varyings main(VertexInput input) {
 #else
     float2 end = round_corner(float2(input.a_outline_end), float4(input.a_outline_end_arc), drawableVector[ubo_index].corner_distance);
 #endif
+    if (all(start == end)) {
+        return output;
+    }
+",
+            pattern_vertex_setup!(),
+            r"
     float2 pos;
     float t;
     output.position = outline_corner(projectTile(start, start), projectTile(end, end), float2(input.a_pos), pos, t);
