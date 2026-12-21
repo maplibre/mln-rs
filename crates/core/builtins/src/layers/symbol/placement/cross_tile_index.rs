@@ -181,14 +181,13 @@ impl LayerIndex {
             // matching index entry here.
             Err(_) => self.rewrap(tile, state.bucket_instance_id),
         };
-        let indexed = previous
-            .and_then(|at| self.tiles.get(at))
-            .is_some_and(|existing| existing.bucket_instance_id == state.bucket_instance_id);
-        if indexed {
+        if let Some(at) = previous
+            && self.tiles[at].bucket_instance_id == state.bucket_instance_id
+        {
             if tile.overscale_factor() <= 1 && !state.has_uninitialized_symbols {
                 return false;
             }
-            return self.update_viewport(tile, projector, bucket, state, ids, heights);
+            return self.update_viewport(at, projector, bucket, state, ids, heights);
         }
         if let Some(existing) = previous.and_then(|at| self.tiles.get(at)) {
             // The new bucket replaces this one, and may take its ids. Its
@@ -232,7 +231,7 @@ impl LayerIndex {
     /// Returns whether an id changed; the index stays as it is if none did.
     fn update_viewport(
         &mut self,
-        tile: OverscaledTileID,
+        at: usize,
         projector: &TileProjector<'_>,
         bucket: &SymbolBucket,
         state: &mut SymbolPlacementState,
@@ -242,6 +241,7 @@ impl LayerIndex {
         if state.cross_tile_ids.len() != bucket.symbol_instances.len() {
             state.cross_tile_ids.resize(bucket.symbol_instances.len(), None);
         }
+        let tile = self.tiles[at].tile;
         // The symbols that came into view, in the bucket's order.
         let mut entered: Vec<usize> = Vec::new();
         let mut left = false;
@@ -266,7 +266,7 @@ impl LayerIndex {
         // Every symbol that came into view takes an id, so the ids changed.
         self.match_symbols(tile, bucket, state, entered, ids);
         state.cross_tile_ids_revision = state.cross_tile_ids_revision.wrapping_add(1);
-        self.store(tile, bucket, state);
+        self.tiles[at].rebuild(bucket, state);
         true
     }
 
@@ -414,12 +414,30 @@ struct IndexedSymbol {
 
 impl TileIndex {
     fn new(tile: OverscaledTileID, bucket: &SymbolBucket, state: &SymbolPlacementState) -> Self {
+        let mut index = TileIndex {
+            tile,
+            bucket_instance_id: state.bucket_instance_id,
+            bucket_leader_id: Arc::clone(&bucket.bucket_leader_id),
+            keys: Vec::new(),
+            symbols: Vec::new(),
+        };
+        index.rebuild(bucket, state);
+        index
+    }
+
+    /// Reuse the same bucket's storage as symbols enter and leave the view.
+    fn rebuild(&mut self, bucket: &SymbolBucket, state: &SymbolPlacementState) {
         let pools: &SymbolInstancePools = &bucket.symbol_instance_pools;
         let with_ids = || {
             bucket.symbol_instances.iter().enumerate().filter_map(|(i, symbol)| Some((symbol, state.cross_tile_id(i)?)))
         };
-        let mut keys = Vec::with_capacity(with_ids().map(|(symbol, _)| pools.key(symbol).len()).sum());
-        let mut symbols = Vec::with_capacity(with_ids().count());
+        let Self { tile, keys, symbols, .. } = self;
+        keys.clear();
+        symbols.clear();
+        if symbols.capacity() == 0 {
+            keys.reserve_exact(with_ids().map(|(symbol, _)| pools.key(symbol).len()).sum());
+            symbols.reserve_exact(with_ids().count());
+        }
         for (symbol, id) in with_ids() {
             let key = pools.key(symbol);
             symbols.push(IndexedSymbol {
@@ -431,14 +449,7 @@ impl TileIndex {
             keys.extend_from_slice(key);
         }
         // A stable sort, so symbols with one key stay in the bucket's order.
-        symbols.sort_by(|a, b| key_of(&keys, a).cmp(key_of(&keys, b)));
-        TileIndex {
-            tile,
-            bucket_instance_id: state.bucket_instance_id,
-            bucket_leader_id: Arc::clone(&bucket.bucket_leader_id),
-            keys,
-            symbols,
-        }
+        symbols.sort_by(|a, b| key_of(keys, a).cmp(key_of(keys, b)));
     }
 
     fn ids(&self) -> impl Iterator<Item = NonZeroU32> + '_ {
