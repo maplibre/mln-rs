@@ -3,6 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::hash::{HashMap, HashSet};
@@ -10,7 +11,7 @@ use mln_style::size::Size;
 
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
-use crate::layer::ImageId;
+use crate::layer::{ImageId, RasterImage};
 use crate::tile_store::dem::DemContents;
 
 /// The DEM textures of a frame's terrain tiles, kept while a tile reads
@@ -38,8 +39,8 @@ impl DemTextures {
         let (texture, _) = match self.textures.entry(id) {
             Entry::Occupied(entry) if entry.get().1 == generation => entry.into_mut(),
             entry => {
-                let image = dem.dem().image().clone();
-                let texture = context.add_texture_with(|texture| texture.set_image(Some(Rc::new(image))));
+                let image = RasterImage::Pixels(Arc::clone(dem.dem().shared_image()));
+                let texture = context.add_texture_with(|texture| texture.set_image(Some(image)));
                 entry.insert_entry((texture, generation)).into_mut()
             }
         };

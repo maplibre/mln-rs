@@ -8,7 +8,6 @@
 // holds them (`Target::holds`): once, unless the frame that drew them failed,
 // and again in a new target when the world's width changes.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
@@ -19,7 +18,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     DemContents, DemTiles, EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain,
-    PrepareCx, RasterLayoutVertex, ShadersCx, SurfaceShading, TileCx, TileData, UpdateCx,
+    PrepareCx, RasterImage, RasterLayoutVertex, ShadersCx, SurfaceShading, TileCx, TileData, UpdateCx,
 };
 use mln_engine::tile::UnwrappedTileID;
 use mln_engine::tile::dem::DemUnpack;
@@ -473,7 +472,7 @@ impl DemTarget {
             // Prepare slopes over a one-pixel border around the tile's interior
             // (`dim + 2`) using the DEM's two-pixel border (`dim + 4`), so
             // linear sampling interpolates seamlessly across tile edges.
-            ((dem.dim as u32).saturating_add(2), dem.stride, dem.encoding, dem.image().clone())
+            ((dem.dim as u32).saturating_add(2), dem.stride, dem.encoding, Arc::clone(dem.shared_image()))
         };
         // The draw into the target covers every texel, unblended.
         let size = Size::new(prepared_size, prepared_size);
@@ -486,7 +485,7 @@ impl DemTarget {
             wrap_v: TextureWrapType::Clamp,
             ..Default::default()
         };
-        let dem = res.image_texture(Rc::new(dem_image), sampler);
+        let dem = res.raster_texture(RasterImage::Pixels(dem_image), sampler, false);
         let prepare = hillshade_mesh(res, shader, ColorMode::unblended(), quad, &dem);
         let extent = f64::from(EXTENT);
         let m =
