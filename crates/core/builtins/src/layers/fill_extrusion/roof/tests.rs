@@ -85,18 +85,44 @@ fn assert_closed(roof: &Roof, label: &str) {
 fn a_roof_closes_the_top_of_its_walls(
     #[values(Skillion, Gabled, Hipped, HalfHipped, Pyramidal, Mansard, Gambrel, Saltbox, Round, Dome)]
     shape: FillExtrusionRoofShapeType,
-    #[values("rectangle", "odd rectangle", "l shape", "courtyard", "turned", "octagon", "small", "tiny")] polygon: &str,
+    #[values(
+        "rectangle",
+        "odd rectangle",
+        "l shape",
+        "u shape",
+        "courtyard",
+        "two courtyards",
+        "turned",
+        "octagon",
+        "small",
+        "tiny"
+    )]
+    polygon: &str,
 ) {
     let rings = match polygon {
         "rectangle" => vec![rectangle(100, 100, 200, 120)],
         // Its ridge and its center are on half units.
         "odd rectangle" => vec![rectangle(7, 11, 201, 101)],
         "l shape" => vec![l_shape()],
+        "u shape" => vec![ring(&[(0, 0), (300, 0), (300, 200), (220, 200), (220, 80), (80, 80), (80, 200), (0, 200)])],
         "courtyard" => vec![rectangle(100, 100, 300, 300), {
             let mut hole = rectangle(200, 200, 100, 100);
             hole.reverse();
             hole
         }],
+        "two courtyards" => vec![
+            rectangle(0, 0, 400, 200),
+            {
+                let mut hole = rectangle(40, 40, 100, 120);
+                hole.reverse();
+                hole
+            },
+            {
+                let mut hole = rectangle(240, 50, 100, 110);
+                hole.reverse();
+                hole
+            },
+        ],
         "turned" => vec![ring(&[(100, 40), (260, 160), (200, 240), (40, 120)])],
         // Their steepest faces are narrower than a tile unit.
         "small" => vec![rectangle(100, 100, 20, 20)],
@@ -259,4 +285,135 @@ fn non_directional_shapes_ignore_across_orientation() {
             assert_eq!(across, along, "{shape:?}");
         }
     }
+}
+
+#[rstest]
+#[case::multi_hole_courtyard(
+    &[
+        (0.0, 0.0), (400.0, 0.0), (400.0, 200.0), (0.0, 200.0),
+        (40.0, 40.0), (40.0, 160.0), (140.0, 160.0), (140.0, 40.0),
+        (240.0, 40.0), (240.0, 160.0), (340.0, 160.0), (340.0, 40.0),
+    ],
+    &[4, 8, 12],
+)]
+#[case::u_shape(
+    &[
+        (0.0, 0.0), (300.0, 0.0), (300.0, 200.0), (220.0, 200.0),
+        (220.0, 80.0), (80.0, 80.0), (80.0, 200.0), (0.0, 200.0),
+    ],
+    &[8],
+)]
+#[case::touching_courtyards(
+    &[
+        (0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0),
+        (2.0, 2.0), (2.0, 8.0), (10.0, 5.0),
+        (10.0, 5.0), (18.0, 8.0), (18.0, 2.0),
+    ],
+    &[4, 7, 10],
+)]
+#[case::pinched_ring(
+    &[(9.0, 7.0), (17.0, 10.0), (3.0, 2.0), (0.0, 1.0), (3.0, 10.0), (3.0, 2.0)],
+    &[6],
+)]
+fn wavefront_solver_builds_valid_polygons(#[case] coords: &[(f64, f64)], #[case] ring_ends: &[usize]) {
+    use super::straight_skeleton::{SkeletonOut, WavefrontSolver};
+
+    let pts: Vec<DVec2> = coords.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
+    let mut solver = WavefrontSolver::default();
+    let mut out = SkeletonOut::default();
+    assert!(solver.build(&pts, ring_ends, &mut out));
+    assert!((0..out.face_count()).all(|k| out.face_vertices(k).is_some_and(|v| v.len() >= 3)));
+}
+
+#[rstest]
+#[case::empty(&[], &[])]
+#[case::too_few_vertices(&[(0.0, 0.0), (10.0, 0.0)], &[2])]
+#[case::non_finite(&[(0.0, 0.0), (f64::NAN, 0.0), (5.0, 5.0)], &[3])]
+#[case::collinear_zero_area(&[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)], &[3])]
+#[case::self_crossing(
+    &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (4.0, 10.0), (8.0, -2.0), (0.0, 10.0)],
+    &[6],
+)]
+#[case::short_crossing_notch(
+    &[
+        (0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0),
+        (0.0, 500.001), (0.001, 500.001), (0.0005, 500.0015), (0.0005, 500.0005),
+    ],
+    &[8],
+)]
+#[case::crossing_touch_wedges(
+    &[(0.0, 0.0), (10.0, 0.0), (5.0, 5.0), (4.0, 8.0), (6.0, 8.0), (5.0, 5.0)],
+    &[6],
+)]
+#[case::hole_outside_outer_ring(
+    &[
+        (0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0),
+        (120.0, 10.0), (140.0, 10.0), (140.0, 40.0), (120.0, 40.0),
+    ],
+    &[4, 8],
+)]
+#[case::nested_holes(
+    &[
+        (0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0),
+        (20.0, 20.0), (20.0, 80.0), (80.0, 80.0), (80.0, 20.0),
+        (40.0, 40.0), (40.0, 60.0), (60.0, 60.0), (60.0, 40.0),
+    ],
+    &[4, 8, 12],
+)]
+#[case::near_touching_sliver(
+    &[
+        (846.0, 3.652_000_000_000_000_4e-6),
+        (848.0, 3.659e-6),
+        (849.0, 3.661e-6),
+        (863.0, 3.654e-6),
+        (866.0, 3.669_000_000_000_000_4e-6),
+        (856.0, 3.673_000_000_000_000_2e-6),
+        (872.0, 3.672e-6),
+        (846.0, 3.7e-6),
+        (842.0, 3.689e-6),
+        (835.0, 3.691_000_000_000_000_3e-6),
+        (829.0, 3.690_000_000_000_000_2e-6),
+        (817.0, 3.684_000_000_000_000_2e-6),
+        (836.0, 3.666e-6),
+    ],
+    &[13],
+)]
+fn wavefront_solver_rejects_invalid_polygons(#[case] coords: &[(f64, f64)], #[case] ring_ends: &[usize]) {
+    use super::straight_skeleton::{SkeletonOut, WavefrontSolver};
+
+    let pts: Vec<DVec2> = coords.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
+    let mut solver = WavefrontSolver::default();
+    let mut out = SkeletonOut::default();
+    assert!(!solver.build(&pts, ring_ends, &mut out));
+}
+
+#[test]
+fn touching_courtyards_keep_shared_corner_at_eaves() {
+    let polygon = vec![
+        rectangle(0, 0, 200, 100),
+        ring(&[(20, 20), (20, 80), (100, 50)]),
+        ring(&[(100, 50), (180, 80), (180, 20)]),
+    ];
+    let roof = roof(&polygon, Hipped, None).expect("touching courtyards should build a hipped roof");
+    assert_closed(&roof, "touching courtyards hipped");
+    let shared = Point::new(100, 50);
+    assert!(
+        roof.vertices.iter().any(|v| v.at == shared && v.fraction == 0.0),
+        "shared courtyard corner must stay at eaves height",
+    );
+}
+
+#[test]
+fn consecutive_duplicate_on_shallow_bend_matches_deduplicated_hipped_roof() {
+    let duplicated = vec![ring(&[(0, 0), (10, 1), (10, 1), (20, 1), (30, 0), (30, 20), (0, 20)])];
+    let deduplicated = vec![ring(&[(0, 0), (10, 1), (20, 1), (30, 0), (30, 20), (0, 20)])];
+    let dup_roof = roof(&duplicated, Hipped, None).expect("duplicated bend should build a hipped roof");
+    let dedup_roof = roof(&deduplicated, Hipped, None).expect("deduplicated bend should build a hipped roof");
+    assert_closed(&dup_roof, "duplicated bend hipped");
+    assert!(outline(&dup_roof).into_iter().flatten().all(|(_, rise)| rise == 0.0));
+    let unique = |r: &Roof| -> BTreeSet<(i16, i16, i32)> {
+        r.vertices.iter().map(|v| (v.at.x, v.at.y, (v.fraction * 4096.0).round() as i32)).collect()
+    };
+    assert_eq!(unique(&dup_roof), unique(&dedup_roof));
+    assert!((area(&dup_roof) - area(&dedup_roof)).abs() <= 1e-6);
 }

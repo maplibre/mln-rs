@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description.workspace = true
-license = "BSD-2-Clause AND ISC"
+license = "BSD-2-Clause AND ISC AND MIT"
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -34,7 +34,7 @@ layer-background = []
 layer-circle = []
 layer-color-relief = ["dep:half"]
 layer-fill = ["dep:earcut"]
-layer-fill-extrusion = ["dep:earcut", "dep:geo-straight-skeleton"]
+layer-fill-extrusion = ["dep:earcut"]
 layer-heatmap = ["dep:earcut"]
 layer-hillshade = []
 layer-line = []
@@ -77,7 +77,6 @@ bench = ["layer-symbol", "mln_engine/bench"]
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 earcut = { workspace = true, optional = true }
 geo-index.workspace = true
-geo-straight-skeleton = { workspace = true, optional = true }
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
