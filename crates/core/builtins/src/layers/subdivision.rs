@@ -38,9 +38,9 @@ pub(crate) fn subdivide_polygon(
     tessellator: &mut Tessellator,
 ) -> SubdividedPolygon {
     let points: Vec<Point<i16>> = polygon.iter().flatten().copied().collect();
-    let triangles = tessellator.triangulate(polygon).to_vec();
+    let triangles = tessellator.triangulate(polygon);
     let outline = if outline { Some(polygon) } else { None };
-    subdivide_mesh(&points, &triangles, outline, true, Some(canonical), granularity).0
+    subdivide_mesh(&points, triangles, outline, true, Some(canonical), granularity).0
 }
 
 /// Splits a polygon and its outline at grid lines without extending the
@@ -183,6 +183,7 @@ impl Subdivider {
         }
 
         let mut split = Vec::new();
+        let mut ring = Vec::new();
         let mut sources = Vec::new();
         for (source, &triangle) in triangles.iter().enumerate() {
             let corners = triangle.map(|i| self.position(i));
@@ -194,7 +195,7 @@ impl Subdivider {
             let first_row = (min.y / self.cell_size).floor() as i32;
             let end_row = (max.y / self.cell_size).ceil() as i32;
             for row in first_row..end_row {
-                let ring = self.row_ring(row, &corners, &triangle);
+                self.row_ring(row, &corners, &triangle, &mut ring);
                 scanline_triangulate_vertex_ring(&self.vertices, &ring, &mut split);
             }
             sources.resize(split.len(), source as u32);
@@ -205,11 +206,11 @@ impl Subdivider {
     /// The convex ring of the part of the triangle with `corners` and
     /// vertex `indices` that lies in a row of cells, with a vertex wherever
     /// its edges cross a cell boundary.
-    fn row_ring(&mut self, row: i32, corners: &[DVec2; 3], indices: &[u32; 3]) -> Vec<u32> {
+    fn row_ring(&mut self, row: i32, corners: &[DVec2; 3], indices: &[u32; 3], ring: &mut Vec<u32>) {
         let top = f64::from(row) * self.cell_size;
         let bottom = top + self.cell_size;
         let row = Row { top, bottom };
-        let mut ring = Vec::new();
+        ring.clear();
 
         for edge in 0..3 {
             let a = corners[edge];
@@ -239,7 +240,7 @@ impl Subdivider {
             let enter_x = a.x + dir.x * t_enter.max(0.0);
             let exit_x = a.x + dir.x * t_exit.min(1.0);
             if dir.x != 0.0 {
-                self.add_edge_crossings(&mut ring, a, b, enter_x, exit_x);
+                self.add_edge_crossings(ring, a, b, enter_x, exit_x);
             }
             if !horizontal && t_exit < 1.0 {
                 ring.push(self.index(a + dir * t_exit));
@@ -248,10 +249,9 @@ impl Subdivider {
                 ring.push(b_index);
             }
             if !horizontal && (b.y <= top || b.y >= bottom) {
-                self.add_boundary_crossings(&mut ring, a, b, c, exit_x, row);
+                self.add_boundary_crossings(ring, a, b, c, exit_x, row);
             }
         }
-        ring
     }
 
     /// Adds where the edge from `a` to `b` crosses the vertical cell
