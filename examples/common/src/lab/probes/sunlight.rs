@@ -25,12 +25,12 @@ const PRESET_TRANSITION_MS: u32 = 350;
 fn building_paint(ao: bool) -> [(&'static str, &'static str); 7] {
     [
         ("fill-extrusion-opacity", "1"),
-        ("fill-extrusion-color", r##"["coalesce",["get","colour"],"#e2dcd2"]"##),
-        ("fill-extrusion-vertical-gradient", "true"),
-        ("fill-extrusion-ambient-occlusion-wall-intensity", if ao { "0.55" } else { "0" }),
-        ("fill-extrusion-ambient-occlusion-wall-radius", "4.5"),
-        ("fill-extrusion-ambient-occlusion-ground-intensity", if ao { "0.65" } else { "0" }),
-        ("fill-extrusion-ambient-occlusion-ground-radius", "5"),
+        ("fill-extrusion-color", r##""#dedede""##),
+        ("fill-extrusion-vertical-gradient", "false"),
+        ("fill-extrusion-ambient-occlusion-wall-intensity", if ao { "0.15" } else { "0" }),
+        ("fill-extrusion-ambient-occlusion-wall-radius", "2"),
+        ("fill-extrusion-ambient-occlusion-ground-intensity", if ao { "0.18" } else { "0" }),
+        ("fill-extrusion-ambient-occlusion-ground-radius", "2.5"),
     ]
 }
 
@@ -160,7 +160,7 @@ const KEYFRAMES: &[DayKeyframe] = &[
         azimuth: 248.0,
         polar: 68.0,
         sun_rgb: [255.0, 184.0, 108.0],
-        sun_intensity: 0.95,
+        sun_intensity: 0.78,
         ambient_rgb: [126.0, 163.0, 216.0],
         ambient_intensity: 0.72,
         sky_rgb: [74.0, 115.0, 178.0],
@@ -245,6 +245,8 @@ pub(crate) struct SunlightProbe {
     active_city: String,
     time_hours: f64,
     animate: bool,
+    directional_intensity: Option<f64>,
+    ambient_intensity: Option<f64>,
     ground_mix: f64,
     shadow_intensity: f64,
     ambient_occlusion: bool,
@@ -259,6 +261,8 @@ impl Default for SunlightProbe {
             active_city: "san-francisco".to_owned(),
             time_hours: 16.75,
             animate: false,
+            directional_intensity: None,
+            ambient_intensity: None,
             ground_mix: 1.0,
             shadow_intensity: 0.85,
             ambient_occlusion: true,
@@ -282,8 +286,14 @@ impl SunlightProbe {
         }
     }
 
-    fn light_json(&self, transition_ms: u32) -> String {
-        let s = sample_day(self.time_hours);
+    fn daylight(&self) -> DayKeyframe {
+        let mut sample = sample_day(self.time_hours);
+        sample.sun_intensity = self.directional_intensity.unwrap_or(sample.sun_intensity);
+        sample.ambient_intensity = self.ambient_intensity.unwrap_or(sample.ambient_intensity);
+        sample
+    }
+
+    fn light_json(&self, s: &DayKeyframe, transition_ms: u32) -> String {
         let tr = json!({ "duration": transition_ms, "delay": 0 });
         json!({
             "anchor": "map",
@@ -305,8 +315,7 @@ impl SunlightProbe {
         .to_string()
     }
 
-    fn sky_json(&self, transition_ms: u32) -> String {
-        let s = sample_day(self.time_hours);
+    fn sky_json(s: &DayKeyframe, transition_ms: u32) -> String {
         let tr = json!({ "duration": transition_ms, "delay": 0 });
         json!({
             "sky-color": rgb_hex(s.sky_rgb),
@@ -323,9 +332,14 @@ impl SunlightProbe {
         .to_string()
     }
 
+    fn apply_light(&self, cx: &mut ProbeCx<'_>) {
+        cx.set_root_property("light", &self.light_json(&self.daylight(), 0));
+    }
+
     fn apply_atmosphere(&self, cx: &mut ProbeCx<'_>, transition_ms: u32) {
-        let light = self.light_json(transition_ms);
-        let sky = self.sky_json(transition_ms);
+        let sample = self.daylight();
+        let light = self.light_json(&sample, transition_ms);
+        let sky = Self::sky_json(&sample, transition_ms);
         cx.edit_style(|style| {
             style.set_root_property_json("light", &light)?;
             style.set_root_property_json("sky", &sky)
@@ -453,25 +467,17 @@ impl Probe for SunlightProbe {
 
     fn controls(&self, _host: &HostState) -> Vec<Control> {
         let items = CITIES.iter().map(|c| PlaceItem::new(c.id, c.name, c.subtitle)).collect();
-        let ground_display = if self.ground_mix <= 0.005 {
-            "Off".to_owned()
-        } else {
-            format!("{}%", (self.ground_mix * 100.0).round() as i32)
+        let intensity = |id: &str, label: &str, value: f64| {
+            Control::slider_display(id, label, value, 0.0, 1.0, 0.01, format!("{:.0}%", value * 100.0))
         };
-        let shadow_display = if self.shadow_intensity <= 0.005 {
-            "Off".to_owned()
-        } else {
-            format!("{}%", (self.shadow_intensity * 100.0).round() as i32)
-        };
-        let sample = sample_day(self.time_hours);
+        let sample = self.daylight();
         let altitude = (90.0 - sample.polar).round() as i32;
         let azimuth = sample.azimuth.round() as i32;
 
         vec![
-            Control::places("places", "Hilly cities", items, Some(self.active_city.clone())),
             Control::segmented_compact(
                 "preset",
-                "Time preset",
+                "Lighting preset",
                 self.preset_key(),
                 vec![
                     SegmentOption::new("dawn", "Dawn"),
@@ -489,20 +495,15 @@ impl Probe for SunlightProbe {
                 0.25,
                 format_clock(self.time_hours),
             ),
+            intensity("directional_intensity", "Directional intensity", sample.sun_intensity),
+            intensity("ambient_intensity", "Ambient intensity", sample.ambient_intensity),
+            intensity("ground_mix", "Ground light mix", self.ground_mix),
+            intensity("shadow_intensity", "Shadow intensity", self.shadow_intensity),
             Control::switch("animate", "Animate day", self.animate),
-            Control::slider_display("ground_mix", "Ground lighting", self.ground_mix, 0.0, 1.0, 0.05, ground_display),
-            Control::slider_display(
-                "shadow_intensity",
-                "Cast shadows",
-                self.shadow_intensity,
-                0.0,
-                1.0,
-                0.05,
-                shadow_display,
-            ),
             Control::switch("ambient_occlusion", "Ambient occlusion", self.ambient_occlusion),
             Control::switch("shade_labels", "Shade map labels", self.shade_labels),
-            Control::stat("sun_info", format!("Sun {azimuth}° · {altitude}° high · Try Globe for Earth curvature")),
+            Control::stat("sun_info", format!("Azimuth {azimuth}° · Elevation {altitude}°")),
+            Control::places("places", "Cities", items, Some(self.active_city.clone())),
         ]
     }
 
@@ -527,6 +528,8 @@ impl Probe for SunlightProbe {
             }
             ("preset", ControlValue::String(preset)) => {
                 self.animate = false;
+                self.directional_intensity = None;
+                self.ambient_intensity = None;
                 self.time_hours = match preset.as_str() {
                     "dawn" => 6.5,
                     "noon" => 12.5,
@@ -545,16 +548,24 @@ impl Probe for SunlightProbe {
             ("animate", ControlValue::Bool(on)) => {
                 self.animate = on;
             }
+            ("directional_intensity", ControlValue::Number(v)) => {
+                self.directional_intensity = Some(v.clamp(0.0, 1.0));
+                self.apply_light(cx);
+            }
+            ("ambient_intensity", ControlValue::Number(v)) => {
+                self.ambient_intensity = Some(v.clamp(0.0, 1.0));
+                self.apply_light(cx);
+            }
             ("ground_mix", ControlValue::Number(v)) => {
                 self.ground_mix = v.clamp(0.0, 1.0);
-                self.apply_atmosphere(cx, 0);
+                self.apply_light(cx);
                 if self.shade_labels {
                     self.apply_label_mix(cx);
                 }
             }
             ("shadow_intensity", ControlValue::Number(v)) => {
                 self.shadow_intensity = v.clamp(0.0, 1.0);
-                self.apply_atmosphere(cx, 0);
+                self.apply_light(cx);
             }
             ("ambient_occlusion", ControlValue::Bool(on)) => {
                 self.ambient_occlusion = on;
@@ -600,7 +611,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
     use super::*;
-    use crate::lab::Lab;
+    use crate::lab::{ControlKind, Lab};
 
     fn test_map_with_liberty_like_layers() -> mln_engine::Map {
         let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
@@ -621,7 +632,7 @@ mod tests {
                         "id": "building-3d",
                         "type": "fill-extrusion",
                         "source": "vec",
-                        "paint": { "fill-extrusion-color": "#d8d3cb", "fill-extrusion-opacity": 0.8, "fill-extrusion-vertical-gradient": false }
+                        "paint": { "fill-extrusion-color": "#d8d3cb", "fill-extrusion-opacity": 0.8, "fill-extrusion-vertical-gradient": true }
                     },
                     { "id": "place-labels", "type": "symbol", "source": "vec" }
                 ]
@@ -637,118 +648,95 @@ mod tests {
         let mut probe = SunlightProbe::default();
         for hour in [5.5, 6.5, 9.5, 12.5, 16.75, 19.25, 20.0] {
             probe.time_hours = hour;
-            map.set_style_root_property("light", &probe.light_json(0)).unwrap_or_else(|e| {
+            map.set_style_root_property("light", &probe.light_json(&probe.daylight(), 0)).unwrap_or_else(|e| {
                 panic!("light JSON at {hour}h should parse: {e}");
             });
-            map.set_style_root_property("sky", &probe.sky_json(0)).unwrap_or_else(|e| {
+            map.set_style_root_property("sky", &SunlightProbe::sky_json(&probe.daylight(), 0)).unwrap_or_else(|e| {
                 panic!("sky JSON at {hour}h should parse: {e}");
             });
         }
     }
 
-    #[test]
-    fn sunlight_applies_ground_lighting_ao_label_mix_animation_and_restores_on_deactivate() {
-        let mut map = test_map_with_liberty_like_layers();
-        let original_light = map.style().root_property_json("light").unwrap();
-        let mut lab = Lab::new();
+    fn light(map: &mln_engine::Map) -> serde_json::Value {
+        serde_json::from_str(&map.style().root_property_json("light").unwrap().unwrap()).unwrap()
+    }
 
+    fn paint(map: &mln_engine::Map, layer: &str, property: &str) -> serde_json::Value {
+        serde_json::from_str(&map.style().layer_property_json(layer, property).unwrap().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn light_sliders_keep_manual_intensities_during_animation_until_a_preset_is_selected() {
+        let mut map = test_map_with_liberty_like_layers();
+        let mut lab = Lab::new();
+        lab.select_probe(Some("sunlight"), &mut map);
+        let settings = [
+            ("directional_intensity", "intensity", 0.25),
+            ("ambient_intensity", "ambient-intensity", 0.75),
+            ("ground_mix", GROUND_LIGHTING_MIX, 0.5),
+        ];
+        for (id, _, value) in settings {
+            lab.set_control(id, ControlValue::Number(value), &mut map);
+        }
+        let position = light(&map)["position"].clone();
+        lab.set_control("animate", ControlValue::Bool(true), &mut map);
+        let _ = lab.tick(1000.0, &mut map);
+        let animated = light(&map);
+        assert_ne!(animated["position"], position);
+        let controls = lab.snapshot().active.unwrap().controls;
+        for (id, property, expected) in settings {
+            let slider = controls.iter().find(|control| control.id == id).unwrap();
+            let ControlKind::Slider { value, .. } = slider.kind else { panic!("{id} must be a slider") };
+            assert_eq!(value, expected);
+            assert_eq!(animated[property], expected);
+        }
+
+        lab.set_control("preset", ControlValue::String("noon".into()), &mut map);
+        let noon = light(&map);
+        let sample = sample_day(12.5);
+        assert!((noon["intensity"].as_f64().unwrap() - sample.sun_intensity).abs() < 1e-5);
+        assert!((noon["ambient-intensity"].as_f64().unwrap() - sample.ambient_intensity).abs() < 1e-5);
+        assert_eq!(noon[GROUND_LIGHTING_MIX], 0.5);
+    }
+
+    #[test]
+    fn sunlight_uses_neutral_buildings_and_restores_the_catalog_style() {
+        let mut map = test_map_with_liberty_like_layers();
+        let original_light = light(&map);
+        let original_color = paint(&map, BUILDING_3D_LAYER, "fill-extrusion-color");
+        let mut lab = Lab::new();
         let effects = lab.select_probe(Some("sunlight"), &mut map);
         assert!(effects.iter().any(|e| matches!(e, LabEffect::LoadCatalogStyle("liberty-3d"))));
-
-        // Lighting, ground-lighting-mix, shadows, sky, hidden hillshade, opaque AO buildings.
-        let light: serde_json::Value =
-            serde_json::from_str(&map.style().root_property_json("light").unwrap().unwrap()).unwrap();
-        assert_eq!(light["anchor"], "map");
-        assert_eq!(light[GROUND_LIGHTING_MIX].as_f64().unwrap(), 1.0);
-        assert!((light["shadow-intensity"].as_f64().unwrap() - 0.85).abs() < 1e-4);
-        assert_eq!(
-            map.style().layer_property_json(TERRAIN_HILLSHADE, "visibility").unwrap().as_deref(),
-            Some(r#""none""#)
-        );
-        assert_eq!(
-            map.style()
-                .layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-opacity")
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap(),
-            1.0
-        );
-        assert!(
-            map.style()
-                .layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-ambient-occlusion-wall-intensity")
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap()
-                > 0.5
-        );
-        assert_eq!(
-            map.style()
-                .layer_property_json("place-labels", SYMBOL_LIGHTING_MIX)
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap(),
-            0.0
-        );
-
-        // Opting labels into scene lighting tracks ground_mix.
+        assert_eq!(light(&map)[GROUND_LIGHTING_MIX], 1.0);
+        assert_eq!(paint(&map, TERRAIN_HILLSHADE, "visibility"), "none");
+        assert_eq!(paint(&map, BUILDING_3D_LAYER, "fill-extrusion-color"), "rgba(222,222,222,1)");
+        assert_eq!(paint(&map, BUILDING_3D_LAYER, "fill-extrusion-opacity").as_f64(), Some(1.0));
+        let ao =
+            ["fill-extrusion-ambient-occlusion-wall-intensity", "fill-extrusion-ambient-occlusion-ground-intensity"];
+        for property in ao {
+            let strength = paint(&map, BUILDING_3D_LAYER, property).as_f64().unwrap();
+            assert!(strength > 0.0 && strength <= 0.2);
+        }
+        lab.set_control("ambient_occlusion", ControlValue::Bool(false), &mut map);
+        for property in ao {
+            assert_eq!(paint(&map, BUILDING_3D_LAYER, property).as_f64(), Some(0.0));
+        }
+        assert_eq!(paint(&map, "place-labels", SYMBOL_LIGHTING_MIX).as_f64(), Some(0.0));
         lab.set_control("shade_labels", ControlValue::Bool(true), &mut map);
         lab.set_control("ground_mix", ControlValue::Number(0.5), &mut map);
-        assert_eq!(
-            map.style()
-                .layer_property_json("place-labels", SYMBOL_LIGHTING_MIX)
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap(),
-            0.5
-        );
+        assert_eq!(paint(&map, "place-labels", SYMBOL_LIGHTING_MIX), 0.5);
 
-        // Turning AO off zeros both wall and ground AO intensities.
-        lab.set_control("ambient_occlusion", ControlValue::Bool(false), &mut map);
-        assert_eq!(
-            map.style()
-                .layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-ambient-occlusion-ground-intensity")
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap(),
-            0.0
-        );
-
-        // Animating advances the sun across ticks.
-        assert!(!lab.needs_tick());
         lab.set_control("animate", ControlValue::Bool(true), &mut map);
         assert!(lab.needs_tick());
-        let before_light = map.style().root_property_json("light").unwrap().unwrap();
-        let _ = lab.tick(1000.0, &mut map);
-        let after_light = map.style().root_property_json("light").unwrap().unwrap();
-        assert_ne!(before_light, after_light);
-
-        // Deactivating restores hillshade visibility, sky, building opacity, and the original light.
         let _ = lab.select_probe(None, &mut map);
         assert!(!lab.needs_tick());
         assert_eq!(map.style().layer_property_json(TERRAIN_HILLSHADE, "visibility").unwrap(), None);
-        let reset_sky: serde_json::Value =
+        let sky: serde_json::Value =
             serde_json::from_str(&map.style().root_property_json("sky").unwrap().unwrap()).unwrap();
-        assert_eq!(reset_sky["sky-color"], "rgba(136,198,252,1)");
-        assert!(
-            (map.style()
-                .layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-opacity")
-                .unwrap()
-                .unwrap()
-                .parse::<f32>()
-                .unwrap()
-                - 0.8)
-                .abs()
-                < 1e-4
-        );
-        assert_eq!(map.style().root_property_json("light").unwrap(), original_light);
-        assert_eq!(
-            map.style().layer_property_json(BUILDING_3D_LAYER, "fill-extrusion-vertical-gradient").unwrap().as_deref(),
-            Some("false")
-        );
+        assert_eq!(sky["sky-color"], "rgba(136,198,252,1)");
+        assert_eq!(light(&map), original_light);
+        assert_eq!(paint(&map, BUILDING_3D_LAYER, "fill-extrusion-color"), original_color);
+        assert_eq!(paint(&map, BUILDING_3D_LAYER, "fill-extrusion-vertical-gradient"), true);
+        assert!((paint(&map, BUILDING_3D_LAYER, "fill-extrusion-opacity").as_f64().unwrap() - 0.8).abs() < 1e-4);
     }
 }
