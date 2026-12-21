@@ -8,7 +8,9 @@ pub(crate) const RASTER: WgslSource = WgslSource {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos0: vec3<f32>,
+#ifdef RASTER_FADE
     @location(1) pos1: vec3<f32>,
+#endif
     // How much of the parent's image shows, and the fading opacity.
     @location(2) fade: vec2<f32>,
 #ifdef PROJECTION_GLOBE
@@ -47,7 +49,9 @@ fn main(in: VertexInput) -> VertexOutput {
     let tex = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y));
     let pos0 = tex / 8192.0;
     out.pos0 = vec3<f32>(pos0 * weight, weight);
+#ifdef RASTER_FADE
     out.pos1 = vec3<f32>((pos0 * drawable.scale_parent + drawable.tl_parent) * weight, weight);
+#endif
     out.fade = vec2<f32>(drawable.fade_t, drawable.fade_opacity);
 
     return out;
@@ -59,7 +63,9 @@ fn main(in: VertexInput) -> VertexOutput {
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos0: vec3<f32>,
+#ifdef RASTER_FADE
     @location(1) pos1: vec3<f32>,
+#endif
     @location(2) fade: vec2<f32>,
 #ifdef PROJECTION_GLOBE
     @location(3) globe_normal: vec3<f32>,
@@ -69,10 +75,16 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let color0 = textureSample(image0, image0_sampler, in.pos0.xy / in.pos0.z);
+#ifdef RASTER_FADE
     let color1 = textureSample(image1, image1_sampler, in.pos1.xy / in.pos1.z);
-
     // Premultiplied colors blend, and the blend's color is then unpremultiplied.
-    var color = mix(color0, color1, in.fade.x);
+    let sampled = mix(color0, color1, in.fade.x);
+#else
+    let sampled = color0;
+#endif
+
+#ifdef RASTER_COLOR_ADJUST
+    var color = sampled;
     if (color.a > 0.0) {
         color = vec4<f32>(color.rgb / color.a, color.a);
     }
@@ -92,12 +104,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let low_vec = vec3<f32>(props.brightness_high, props.brightness_high, props.brightness_high);
 
     let final_rgb = mix(high_vec, low_vec, rgb) * color.a;
+    let out_color = vec4<f32>(final_rgb, color.a);
+#else
+    let out_color = sampled * (props.opacity * in.fade.y);
+#endif
 #ifdef PROJECTION_GLOBE
     let ndotl = mln_globe_ndotl(in.globe_normal);
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(vec4<f32>(final_rgb, color.a), ndotl, props.lighting_mix), in.position.w);
+    return mln_fog(mln_light(out_color, ndotl, props.lighting_mix), in.position.w);
 }
 ",
     ),

@@ -5,7 +5,9 @@ pub(crate) const RASTER: HlslSource = HlslSource {
 struct Varyings {
     float4 position : SV_Position;
     float3 pos0 : TEXCOORD0;
+#ifdef RASTER_FADE
     float3 pos1 : TEXCOORD1;
+#endif
     float2 fade : TEXCOORD2;
 #ifdef PROJECTION_GLOBE
     float3 globe_normal : TEXCOORD3;
@@ -42,23 +44,31 @@ Varyings main(VertexInput input) {
     // This is also the same value as the EXTENT we are using for our tile buffer pos coordinates,
     // so math for modifying either is consistent.
     float2 position0 = float2(input.a_texture_pos) / 8192.0;
-    float2 position1 = (position0 * drawableVector[ubo_index].scale_parent) + drawableVector[ubo_index].tl_parent;
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
     float weight = lerp(1.0 / denominator, 1.0, props.image_warp.z);
     output.pos0 = float3(position0 * weight, weight);
+#ifdef RASTER_FADE
+    float2 position1 = (position0 * drawableVector[ubo_index].scale_parent) + drawableVector[ubo_index].tl_parent;
     output.pos1 = float3(position1 * weight, weight);
+#endif
     output.fade = float2(drawableVector[ubo_index].fade_t, drawableVector[ubo_index].fade_opacity);
     return output;
 }
 "],
     fragment: &[r"
 float4 main(Varyings input) : SV_Target {
-    // read and cross-fade colors from the main and parent tiles
     float4 color0 = image0_texture.Sample(image0_sampler, input.pos0.xy / input.pos0.z);
+#ifdef RASTER_FADE
+    // read and cross-fade colors from the main and parent tiles
     float4 color1 = image1_texture.Sample(image1_sampler, input.pos1.xy / input.pos1.z);
     // Premultiplied colors blend, and the blend's color is then unpremultiplied.
     float4 color = lerp(color0, color1, input.fade.x);
+#else
+    float4 color = color0;
+#endif
+
+#ifdef RASTER_COLOR_ADJUST
     if (color.a > 0.0) {
         color.rgb = color.rgb / color.a;
     }
@@ -82,12 +92,16 @@ float4 main(Varyings input) : SV_Target {
     float3 high_vec = float3(props.brightness_low, props.brightness_low, props.brightness_low);
     float3 low_vec = float3(props.brightness_high, props.brightness_high, props.brightness_high);
 
+    float4 out_color = float4(lerp(high_vec, low_vec, rgb) * alpha, alpha);
+#else
+    float4 out_color = color * (props.opacity * input.fade.y);
+#endif
 #ifdef PROJECTION_GLOBE
     float ndotl = mln_globe_ndotl(input.globe_normal);
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(float4(lerp(high_vec, low_vec, rgb) * alpha, alpha), ndotl, props.lighting_mix), input.position);
+    return mln_fog(mln_light(out_color, ndotl, props.lighting_mix), input.position);
 }
 "],
 };
