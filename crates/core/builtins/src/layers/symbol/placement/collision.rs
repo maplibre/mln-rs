@@ -92,6 +92,7 @@ pub(crate) struct PartCollision<'a> {
 /// its line, at `font_size`.
 #[derive(Clone, Copy)]
 pub(crate) struct LabelRun<'a> {
+    pub(crate) previous: Option<Vec2>,
     pub(crate) symbol: &'a PlacedSymbol,
     /// The paired vertical run for a `WritingMode::Both` line label, drawn
     /// when the line is steeper on screen than level.
@@ -399,7 +400,7 @@ fn place_path_line_label(
         font_size
     };
     let mut placer = LinePlacer::new(part.label_plane, line_placer);
-    let mut path = placer.begin(LineLabel::new(symbol, run.pools), font_size);
+    let mut path = placer.begin(LineLabel::new(symbol, run.pools).with_previous(run.previous), font_size);
     let (active_symbol, flip) = match path.orient(part.keep_upright) {
         Ok(LinePlacement::Empty) => return PlacedFeatureResult::default(),
         Ok(LinePlacement::Single { flip, .. } | LinePlacement::Span { flip, .. }) => (symbol, flip),
@@ -410,7 +411,7 @@ fn place_path_line_label(
             let Some(vertical) = run.vertical_symbol else {
                 return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
             };
-            path = placer.begin(LineLabel::new(vertical, run.pools), font_size);
+            path = placer.begin(LineLabel::new(vertical, run.pools).with_previous(run.previous), font_size);
             match path.orient(part.keep_upright) {
                 Ok(LinePlacement::Empty) => return PlacedFeatureResult::default(),
                 Ok(LinePlacement::Single { flip, .. } | LinePlacement::Span { flip, .. }) => (vertical, flip),
@@ -643,7 +644,8 @@ mod tests {
                 angle: 0.0,
                 height_offset: 0.0,
             };
-            let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 16.0 };
+            let run =
+                LabelRun { previous: None, symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 16.0 };
             let boxes =
                 [CollisionBox { anchor, x1: -20.0, y1: -10.0, x2: 20.0, y2: 10.0, signed_distance_from_anchor: 0.0 }];
             let feature = CollisionFeature { boxes: PoolRange::default(), line_collision: LineCollision::None };
@@ -805,7 +807,8 @@ mod tests {
                 case.line_offset,
                 WritingMode::Horizontal,
             );
-            let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
+            let run =
+                LabelRun { previous: None, symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
             let part = PartCollision { keep_upright: case.keep_upright, ..base_part };
             let mut shapes = Vec::new();
             let result = place_feature(&index, &part, &feature, &[], &run, None, &mut shapes, &mut scratch);
@@ -860,7 +863,13 @@ mod tests {
                 [0.0, 0.0],
                 WritingMode::Vertical,
             );
-            let run = LabelRun { symbol: &horiz, vertical_symbol: Some(&vert), pools: &pools, font_size: 24.0 };
+            let run = LabelRun {
+                previous: None,
+                symbol: &horiz,
+                vertical_symbol: Some(&vert),
+                pools: &pools,
+                font_size: 24.0,
+            };
             let mut shapes = Vec::new();
             let result = place_feature(&index, &base_part, &feature, &[], &run, None, &mut shapes, &mut scratch);
             let centers: Vec<Vec2> = shapes

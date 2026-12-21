@@ -1,0 +1,83 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 220,
+      "height": 320,
+      "fadeDuration": 0,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setBearing",
+          2
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "The road crosses vertical from a bearing of -8° to 2°. Maple Street still reads from bottom to top."
+    }
+  },
+  "center": [
+    1,
+    1
+  ],
+  "zoom": 12,
+  "bearing": -8,
+  "sources": {
+    "road": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            1,
+            0.96
+          ],
+          [
+            1,
+            1.04
+          ]
+        ]
+      }
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "road",
+      "type": "line",
+      "source": "road",
+      "paint": {
+        "line-width": 36,
+        "line-color": "#dce7ef"
+      }
+    },
+    {
+      "id": "street-name",
+      "type": "symbol",
+      "source": "road",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+        "text-field": "Maple Street",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-keep-upright": true,
+        "text-size": 23
+      }
+    }
+  ]
+}
