@@ -307,6 +307,20 @@ style_enum! {
 }
 
 style_enum! {
+    /// A GeoJSON source's `heightMode`: how layers draw the Z coordinates of
+    /// its positions. Only line layers read them.
+    pub enum HeightMode {
+        /// Not at all: at the ground, flat or draped.
+        #[default]
+        None => "none",
+        /// As meters above the terrain, or above zero without terrain.
+        Ground => "ground",
+        /// As meters above zero.
+        Absolute => "absolute",
+    }
+}
+
+style_enum! {
     pub enum HillshadeMethodType {
         #[default]
         Standard => "standard",

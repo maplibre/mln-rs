@@ -453,6 +453,7 @@ impl RenderOrchestrator {
         // The buckets whose vertex data the frame's feature state and symbol
         // placement change, which the draws that copied it copy again.
         let mut changed_buckets = ChangedBuckets::default();
+        self.raise_layers(&frame);
         self.update_render_tiles(&mut frame, &mut changed_buckets);
         self.update_layer_tiles(update_parameters, &frame);
 

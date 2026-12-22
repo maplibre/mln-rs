@@ -33,7 +33,7 @@ fn the_points_that_matter_at_a_tolerance_are_the_simplified_line() {
         (0.84716, 0.45844), (0.85138, 0.46279), (0.85397, 0.47115), (0.86636, 0.48077),
     ]
     .iter()
-    .map(|&(x, y)| Vertex::new(x, y, 0.0))
+    .map(|&(x, y)| Vertex::new(x, y, 0.0, 0.0))
     .collect();
 
     #[rustfmt::skip]
@@ -49,7 +49,7 @@ fn the_points_that_matter_at_a_tolerance_are_the_simplified_line() {
         (0.85397, 0.47115), (0.86636, 0.48077),
     ];
 
-    simplify(&mut points, 0.001);
+    simplify(&mut points, 0.001, 0.0);
 
     let result: Vec<&Vertex> = points.iter().filter(|p| p.importance > 0.005 * 0.005).collect();
 

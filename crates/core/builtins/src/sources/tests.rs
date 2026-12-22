@@ -4,15 +4,19 @@
 
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::query::FeatureExtensionValue;
-use mln_engine::source::{Described, Fetch, Load, SourceType};
+use mln_engine::source::{Described, Fetch, Load, SourceHeights, SourceType};
 use mln_style::conversion::{Convertible, Error};
 use mln_style::error::ErrorKind;
-use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+use mln_style::feature::{Feature, Heights, Identifier, PropertyMap, Value};
+use mln_style::range::Range;
 use mln_style::source::{SourceData, convert_source};
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
 use mln_style::sources::tileset::{TilesetSourceType, VectorKind, vector_source};
+use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
+use mln_style::types::HeightMode;
 use mln_style::{Edit, Source, Style};
 use rstest::rstest;
 
@@ -133,8 +137,7 @@ fn inline_geojson_describes_its_source() {
     let data = SourceData::<GeoJsonSourceType>::recover(&source).unwrap();
     assert!(matches!(GeoJsonSource::load(data), Load::Describe));
     let source = described_geojson(&source, None);
-    let features =
-        geojson_data(&source).expect("the GeoJSON's data").tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+    let features = geojson_data(&source).expect("the GeoJSON's data").tile(&CanonicalTileID::new(0, 0, 0));
     assert_eq!(1, features.len());
 }
 
@@ -176,11 +179,7 @@ fn set_data_replaces_inline_geojson() {
 /// The ids of the features of `geojson`'s tile 0/0/0, built with `options`.
 fn tile_ids(geojson: &str, options: GeoJSONOptions) -> Vec<Identifier> {
     let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
-    let mut ids: Vec<_> = data
-        .tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0))
-        .iter()
-        .map(|feature| feature.id.clone())
-        .collect();
+    let mut ids: Vec<_> = data.tile(&CanonicalTileID::new(0, 0, 0)).iter().map(|feature| feature.id.clone()).collect();
     ids.sort_by_key(|id| format!("{id:?}"));
     ids
 }
@@ -233,7 +232,7 @@ fn generated_ids_leave_clusters_ids_of_their_own() {
             ..GeoJSONOptions::default()
         };
         let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
-        data.tile(&mln_style::tile_id::CanonicalTileID::new(1, 1, 0))
+        data.tile(&CanonicalTileID::new(1, 1, 0))
     };
     let cluster_id = |features: &[Feature<i16, Arc<PropertyMap>>]| {
         let cluster = features.iter().find(|feature| feature.properties.contains_key("cluster")).expect("a cluster");
@@ -267,6 +266,58 @@ fn geojson_filter_drops_features_before_they_take_ids() {
     assert_eq!([Identifier::Uint(0)], *tile_ids(&point(1), options()));
 }
 
+/// With a height mode, a tile's features have the heights of their
+/// positions: a line keeps those that only its heights set apart from a
+/// straight one, a cut has the height between its neighbors', and a ring that
+/// the tile winds the other way has its heights the other way too.
+#[test]
+fn a_height_mode_gives_a_tiles_features_heights() {
+    let geojson = r#"{"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"hidden": true}, "geometry": {"type": "Point", "coordinates": [0, 0, 7]}},
+        {"type": "Feature", "properties": {}, "geometry":
+            {"type": "LineString", "coordinates": [[-90, 0, -1000], [0, 0, 2000000], [90, 0]]}},
+        {"type": "Feature", "properties": {}, "geometry":
+            {"type": "Polygon", "coordinates": [[[10, 10, 1], [80, 10, 2], [80, 60, 3], [10, 60, 4], [10, 10, 1]]]}}
+    ]}"#;
+    let filter = converted_source(r#"{"type": "geojson", "filter": ["!", ["has", "hidden"]]}"#).unwrap();
+    let options = GeoJSONOptions {
+        height_mode: HeightMode::Ground,
+        filter: geojson_options(&filter).options.filter.clone(),
+        ..GeoJSONOptions::default()
+    };
+    let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options.clone())).unwrap();
+    let range = Range::new(-1000.0, 2_000_000.0);
+    assert_eq!(data.heights(), Some(SourceHeights { mode: HeightMode::Ground, range }));
+    let heights = |data: &dyn GeoJSONData, tile, feature| {
+        let tile = data.tile_data(&tile);
+        let layer = tile.layer("").unwrap().unwrap();
+        let geometry = layer.feature(feature).unwrap().geometry().unwrap().into_owned();
+        let heights = geometry.heights().cloned();
+        (geometry.iter().flatten().map(|p| [p.x, p.y]).collect::<Vec<_>>(), heights)
+    };
+    let world = CanonicalTileID::new(0, 0, 0);
+    let (line, line_heights) = heights(&*data, world, 0);
+    assert_eq!(line, [[2048, 4096], [4096, 4096], [6144, 4096]]);
+    let meters = vec![-1000.0, 2_000_000.0, 0.0];
+    assert_eq!(line_heights, Some(Heights { mode: HeightMode::Ground, meters }));
+
+    let (ring, ring_heights) = heights(&*data, world, 1);
+    let ring_heights = ring_heights.unwrap().meters;
+    assert_eq!(ring.len(), ring_heights.len());
+    let east = |i: usize| ring[i][0] > 5000;
+    assert!((0..4).all(|i| east(i) == matches!(ring_heights[i], 2.0 | 3.0)), "{ring:?} {ring_heights:?}");
+
+    // The tile's buffer ends a 64th of it west of the line's middle.
+    let (cut, cut_heights) = heights(&*data, CanonicalTileID::new(1, 1, 0), 0);
+    let along = f32::from(cut[0][0]) / -4096.0;
+    assert_abs_diff_eq!(cut_heights.unwrap().meters[0], 2_000_000.0 - 2_001_000.0 * along, epsilon = 1.0);
+
+    let flat = GeoJSONOptions { height_mode: HeightMode::None, ..options };
+    let flat = create_geojson_data(geojson.parse().unwrap(), &Arc::new(flat)).unwrap();
+    assert_eq!(heights(&*flat, world, 0), (vec![[2048, 4096], [6144, 4096]], None));
+    assert_eq!(flat.heights(), None);
+}
+
 #[test]
 fn unclustered_geojson_answers_cluster_queries_with_null() {
     let point = r#"{"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}}"#;
@@ -295,7 +346,7 @@ fn a_cluster_id_above_u32_is_an_unknown_cluster() {
         r#"{{"type": "geojson", "cluster": true, "data": {{"type": "FeatureCollection", "features": [{point}, {point}]}}}}"#
     );
     let source = described_geojson(&converted_source(&json).unwrap(), None);
-    let tile = geojson_data(&source).expect("data").tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+    let tile = geojson_data(&source).expect("data").tile(&CanonicalTileID::new(0, 0, 0));
     let [cluster] = &tile[..] else { panic!("one cluster: {tile:?}") };
     let Some(Value::Uint(id)) = cluster.properties.get("cluster_id") else { panic!("a cluster ID") };
     let query = |id: u64| {

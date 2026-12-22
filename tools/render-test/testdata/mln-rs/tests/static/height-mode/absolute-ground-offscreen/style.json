@@ -1,0 +1,55 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A line near the camera loads its tile, whose ground is below the view, and doesn't show.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.01717
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            -0.0027,
+            1280
+          ],
+          [
+            0.02,
+            -0.0027,
+            1280
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
+      }
+    }
+  ]
+}

@@ -59,6 +59,17 @@
 //! read the ground's height, and one that hides behind the ground reads its
 //! depth ([`draw::ground`](crate::draw::ground)).
 //!
+//! # Heights
+//!
+//! Positions may have heights, as a GeoJSON source's with a `heightMode` do. A
+//! type whose layers draw them says so
+//! ([`DRAWS_HEIGHTS`](mln_style::layer::StyleLayerType::DRAWS_HEIGHTS)). Such a
+//! layer over such a source is raised ([`RenderLayerBase::raised`]): whatever
+//! its type says of layers on the ground, the engine then has it draw 3D
+//! geometry that stands on terrain. Its bucket finds the heights with a
+//! feature's geometry
+//! ([`GeometryCollection::heights`](mln_style::feature::GeometryCollection::heights)).
+//!
 //! # Shared targets
 //!
 //! The experimental style members in [`mln_style::targets`] declare shared
@@ -139,7 +150,7 @@ pub use crate::layer::layer_type::EvaluatedLayer;
 pub use crate::layer::layout::{BuildCx, Layout, LayoutCx, layers_by_id};
 pub use crate::layer::render_layer::{
     DynamicPlacementParams, EvaluateCx, Evaluation, FrameQuery, GroundDepth, Layer, LayerValues, OnTerrain, PrepareCx,
-    ShadersCx, TileCx, UpdateCx,
+    Raised, RenderLayerBase, ShadersCx, TileCx, UpdateCx,
 };
 pub use crate::layer::tile_input::{
     DemTiles, Features, ImageId, LayerBucket, NoTiles, RasterTile, RasterTileContent, RasterTiles, TileData, TileInput,

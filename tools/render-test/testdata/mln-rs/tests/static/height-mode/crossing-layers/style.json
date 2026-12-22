@@ -1,0 +1,111 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Of two filtered layers of one source that cross, the upper one's lower line stays under the other.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 14,
+  "sources": {
+    "roads": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "level": 1
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.01,
+                  0,
+                  60
+                ],
+                [
+                  0.01,
+                  0,
+                  60
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "level": 0
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0,
+                  -0.01,
+                  0
+                ],
+                [
+                  0,
+                  0.01,
+                  0
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "level-1",
+      "type": "line",
+      "source": "roads",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 14
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "level"
+        ],
+        1
+      ]
+    },
+    {
+      "id": "level-0",
+      "type": "line",
+      "source": "roads",
+      "paint": {
+        "line-color": "red",
+        "line-width": 14
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "level"
+        ],
+        0
+      ]
+    }
+  ]
+}

@@ -25,10 +25,12 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use clip::{NONE_WHOLE, clip as clip_axis};
+pub(crate) use convert::FeatureHeights;
 use geometry::{Bbox, Feature, X, Y};
 use mln_engine::tile::FeatureParts;
 use mln_engine::tile::cut::WHOLE_POLYGON_TILES;
 use mln_style::hash::HashMap;
+use mln_style::types::HeightMode;
 use output::Tile;
 use parking_lot::{Mutex, RwLock};
 
@@ -46,11 +48,14 @@ pub struct TileOptions {
     /// Whether a line's pieces say where along the line they start and end,
     /// for line gradients.
     pub line_metrics: bool,
+    /// What the heights that a [`TileIndex`]'s tiles have of its features'
+    /// points are above, if they have any.
+    pub height_mode: HeightMode,
 }
 
 impl Default for TileOptions {
     fn default() -> Self {
-        TileOptions { tolerance: 3.0, extent: 4096, buffer: 64, line_metrics: false }
+        TileOptions { tolerance: 3.0, extent: 4096, buffer: 64, line_metrics: false, height_mode: HeightMode::None }
     }
 }
 
@@ -162,11 +167,21 @@ impl TileIndex {
     /// and below the square, and in a world that doesn't wrap, beside it.
     #[must_use]
     pub fn new(features: &[mln_style::feature::Feature<f64>], options: Options) -> Self {
+        Self::with_heights(features, None, options)
+    }
+
+    /// [`new`](Self::new), of features whose positions have `heights`, which
+    /// the tiles have where the options have a height mode.
+    pub(crate) fn with_heights(
+        features: &[mln_style::feature::Feature<f64>],
+        heights: Option<FeatureHeights<'_>>,
+        options: Options,
+    ) -> Self {
         let options = Options { max_zoom: options.max_zoom.min(MAX_ZOOM), ..options };
         let tile = &options.tile;
         let tolerance = tile.tolerance / f64::from(tile.extent) / 2f64.powi(i32::from(options.max_zoom));
         let buffer = f64::from(tile.buffer) / f64::from(tile.extent);
-        let features = convert::convert(features, tolerance, tile.line_metrics);
+        let features = convert::convert(features, heights, tolerance, tile.line_metrics);
         let features = if options.wrap {
             clip::wrap(features, buffer, tile.line_metrics)
         } else {
@@ -240,7 +255,8 @@ impl TileIndex {
             options.tile.tolerance / (2f64.powi(i32::from(id.z)) * f64::from(options.tile.extent))
         };
         let whole_under = options.tile.whole_polygon_tiles() / 2f64.powi(i32::from(id.z));
-        let tile = Tile::new(&features, id, options.tile.extent, tolerance, whole_under, options.tile.line_metrics);
+        let TileOptions { extent, line_metrics, height_mode, .. } = options.tile;
+        let tile = Tile::new(&features, id, extent, tolerance, whole_under, line_metrics, height_mode);
         let mut bbox = Bbox::EMPTY;
         for feature in features.iter() {
             bbox.extend(feature.bbox);
@@ -261,7 +277,11 @@ impl TileIndex {
         } else {
             Box::default()
         };
-        let parts = FeatureParts { features: Arc::new(tile.features), whole_polygons: tile.whole_polygons };
+        let parts = FeatureParts {
+            features: Arc::new(tile.features),
+            whole_polygons: tile.whole_polygons,
+            heights: tile.heights,
+        };
         let node = Arc::new(Node { features: Arc::new(parts), bbox, source: Mutex::new(source) });
         // A request that finds the tile before the tiles below it are cut
         // waits for them.
@@ -316,7 +336,7 @@ pub fn cut_tile(
     let z2 = 2f64.powi(i32::from(z));
     let tolerance = options.tolerance / f64::from(options.extent) / z2;
     let buffer = f64::from(options.buffer) / f64::from(options.extent);
-    let mut features = convert::convert(features, tolerance, options.line_metrics);
+    let mut features = convert::convert(features, None, tolerance, options.line_metrics);
     if wrap {
         features = clip::wrap(features, buffer, options.line_metrics);
     }
@@ -336,7 +356,8 @@ pub fn cut_tile(
     let (y1, y2) = ((f64::from(y) - before) / z2, (f64::from(y) + 1.0 + after) / z2);
     let column = clip_axis::<X>(&features, x1, x2, bbox.min.x, bbox.max.x, NONE_WHOLE, line_metrics);
     let features = clip_axis::<Y>(&column, y1, y2, bbox.min.y, bbox.max.y, NONE_WHOLE, line_metrics);
-    Tile::new(&features, TileId { z, x, y }, options.extent, tolerance, NONE_WHOLE, line_metrics).features
+    let id = TileId { z, x, y };
+    Tile::new(&features, id, options.extent, tolerance, NONE_WHOLE, line_metrics, HeightMode::None).features
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use mln_style::color::Color;
 use mln_style::expression::Dependency;
 use mln_style::layer::{ErasedLayerStyle, LayerStyle, PaintSet, SourceKind, StyleLayerType};
 use mln_style::time::Instant;
-use mln_style::types::{LayerBlendType, TranslateAnchorType, VisibilityType};
+use mln_style::types::{HeightMode, LayerBlendType, TranslateAnchorType, VisibilityType};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 use smallvec::SmallVec;
 
@@ -294,6 +294,43 @@ impl<'a> LayerUpdateParameters<'a> {
     }
 }
 
+/// How a layer draws the heights of its source's positions, of a type that
+/// draws them ([`StyleLayerType::DRAWS_HEIGHTS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raised {
+    /// What the heights are above; never [`HeightMode::None`].
+    pub mode: HeightMode,
+    /// How many raised layers the frame draws under this one, whose lines it
+    /// is to cover where they cross at the same height.
+    pub order: u32,
+    /// How many of those are each a casing of the next: they draw features
+    /// that the next draws too, which is to cover them everywhere. At least as
+    /// many as of any raised layer under this one.
+    pub casings: u32,
+}
+
+impl Raised {
+    /// How much nearer the camera than it is, as a share of its distance, the
+    /// layer tests its depth, for its lines to cover those of the raised
+    /// layers under it: about half a pixel, so that a line at height 0 shows
+    /// on the planet, whose triangles bend otherwise than its. Over `terrain`
+    /// it is a few pixels: a ribbon is as high across as along its middle, and
+    /// the ground may be steep.
+    #[must_use]
+    pub fn nearer(&self, terrain: bool) -> f64 {
+        /// A few steps of a 24-bit depth buffer.
+        const LAYER: f64 = 5e-5;
+        /// Where a sloping line turns, its casing's wider join is level
+        /// farther along it, and so a little nearer than the line.
+        const CASING: f64 = 1.25e-3;
+        // The most layers that count, so that lines don't show through what
+        // is well in front of them.
+        let (layers, casings) = (self.order.min(50), self.casings.min(8));
+        let ground = if terrain { 3e-3 } else { 5e-4 };
+        ground + LAYER * f64::from(layers) + CASING * f64::from(casings)
+    }
+}
+
 /// What every render layer has, whatever its type.
 pub struct RenderLayerBase {
     pub(crate) evaluated_properties: Arc<dyn ErasedEvaluatedLayer>,
@@ -312,6 +349,12 @@ pub struct RenderLayerBase {
     /// The shared target that the frame's draws of the layer draw into
     /// instead of the map, if any.
     pub(crate) route: Option<usize>,
+
+    /// How the layer draws the heights of its source's positions, where it
+    /// does. It then draws as 3D geometry that stands on terrain, whatever
+    /// its type says of layers on the ground ([`Layer::TERRAIN`],
+    /// [`Layer::VOLUME`], [`Layer::ROUTES`]).
+    pub raised: Option<Raised>,
 
     /// Where the tiles the layer's update found are among the frame's
     /// ([`LayerUpdateParameters::found`]).
@@ -351,6 +394,7 @@ impl RenderLayerBase {
             is_renderable: false,
             projection_variant: ProjectionVariant::Mercator,
             route: None,
+            raised: None,
             found: 0..0,
             elevation_bounds: (0.0, 0.0),
         }
@@ -802,7 +846,8 @@ pub trait Layer: Sized + 'static {
     /// The order the layer draws its source's tiles in.
     const TILE_ORDER: TileOrder = TileOrder::ById;
 
-    /// How the layer meets terrain.
+    /// How the layer meets terrain, unless it is raised
+    /// ([`RenderLayerBase::raised`]).
     const TERRAIN: OnTerrain = OnTerrain::Flat;
 
     /// Whether the layer draws 3D geometry, whose depth it writes in the
@@ -1078,12 +1123,17 @@ impl<L: Layer> Hosted<L> {
         }
     }
 
-    /// The subset of `epochs` that affect layers of type `L`.
-    fn relevant_epochs(epochs: DrawFrameEpochs) -> DrawFrameEpochs {
+    /// How the layer meets terrain.
+    fn on_terrain(&self) -> OnTerrain {
+        if self.base.raised.is_some() { OnTerrain::Stands(GroundDepth::None) } else { L::TERRAIN }
+    }
+
+    /// The subset of `epochs` that affect the layer.
+    fn relevant_epochs(&self, epochs: DrawFrameEpochs) -> DrawFrameEpochs {
         DrawFrameEpochs {
             base: epochs.base,
             light: epochs.light,
-            ground: if L::TERRAIN.stands() { epochs.ground } else { 0 },
+            ground: if self.on_terrain().stands() { epochs.ground } else { 0 },
             shadow: epochs.shadow,
             images: epochs.images,
         }
@@ -1203,7 +1253,7 @@ impl<L: Layer> Hosted<L> {
         into: DrawsFor<'_>,
         stores: FrameStores<'_>,
     ) {
-        let epochs = Self::relevant_epochs(parameters.draw_epochs);
+        let epochs = self.relevant_epochs(parameters.draw_epochs);
         let is_map = matches!(into, DrawsFor::Map(_));
         let can_retain = L::RETAIN_DRAWS
             && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
@@ -1414,7 +1464,8 @@ pub trait RenderLayer {
         stores: FrameStores<'_>,
     );
 
-    /// How the layer meets terrain ([`Layer::TERRAIN`]).
+    /// How the layer meets terrain ([`Layer::TERRAIN`]), as standing on it
+    /// while the layer is raised ([`RenderLayerBase::raised`]).
     fn terrain(&self) -> OnTerrain;
 
     /// Whether the layer stands on terrain and, with its values of the
@@ -1425,7 +1476,8 @@ pub trait RenderLayer {
         false
     }
 
-    /// Whether the layer draws 3D geometry ([`Layer::VOLUME`]).
+    /// Whether the layer draws 3D geometry ([`Layer::VOLUME`]), as a raised
+    /// one does.
     fn volume(&self) -> bool;
 
     /// Whether the layer casts directional shadows into the frame's shadow map.
@@ -1442,6 +1494,10 @@ pub trait RenderLayer {
     /// Whether the layer's draws can draw into a shared target
     /// ([`Layer::ROUTES`]).
     fn routes(&self) -> bool;
+
+    /// Makes `raised` how the layer draws the heights of its source's
+    /// positions, if its type does.
+    fn set_raised(&mut self, _raised: Option<Raised>) {}
 
     /// Makes `route` the shared target that the frame's draws of the layer
     /// draw into instead of the map, or with `None` the map.
@@ -1711,10 +1767,11 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn add_shaders(&mut self, res: Resources<'_>, globe: bool, terrain: bool, keys: &mut Vec<ShaderKey>) {
-        let projection = if terrain && L::TERRAIN.drapes() {
+        let on_terrain = self.on_terrain();
+        let projection = if terrain && on_terrain.drapes() {
             ProjectionVariant::Mercator
         } else {
-            ProjectionVariant::new(globe, terrain && L::TERRAIN.stands())
+            ProjectionVariant::new(globe, terrain && on_terrain.stands())
         };
         if self.shaders_added == Some(projection) || self.values.evaluated.render_passes.is_empty() {
             return;
@@ -1732,7 +1789,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         targets: &mut SharedTargets,
         stores: FrameStores<'_>,
     ) {
-        let stands = L::TERRAIN.stands() && parameters.ground.is_some();
+        let stands = self.on_terrain().stands() && parameters.ground.is_some();
         self.use_projection_variant(ProjectionVariant::new(parameters.view().is_globe(), stands));
         if !has_tiles::<L>() {
             // A layer that picks tiles draws those its update picked.
@@ -1756,19 +1813,31 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn terrain(&self) -> OnTerrain {
-        L::TERRAIN
+        self.on_terrain()
     }
 
     fn draws_on_ground(&self) -> bool {
-        L::TERRAIN.stands() && self.base.evaluation.draws_on_ground
+        self.on_terrain().stands() && self.base.evaluation.draws_on_ground
     }
 
     fn volume(&self) -> bool {
-        L::VOLUME
+        L::VOLUME || self.base.raised.is_some()
     }
 
     fn routes(&self) -> bool {
-        L::ROUTES
+        L::ROUTES && self.base.raised.is_none()
+    }
+
+    fn set_raised(&mut self, raised: Option<Raised>) {
+        let raised = raised.filter(|_| L::Style::DRAWS_HEIGHTS);
+        let mode = |raised: Option<Raised>| raised.map(|raised| raised.mode);
+        if mode(self.base.raised) != mode(raised) {
+            self.retire_draws();
+            self.shaders_added = None;
+        } else if self.base.raised != raised {
+            self.draws_dirty = true;
+        }
+        self.base.raised = raised;
     }
 
     fn set_route(&mut self, route: Option<usize>) {
@@ -1804,7 +1873,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     ) {
         // Only a layer that drapes, or that draws onto the ground it stands
         // on, builds the code of its draws in a drape.
-        if L::TERRAIN.drapes() {
+        if self.on_terrain().drapes() {
             // A drape is flat: the layer's draws are Mercator's.
             self.use_projection_variant(ProjectionVariant::Mercator);
         } else if !self.draws_on_ground() {
@@ -1932,7 +2001,11 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
     ) -> Hit {
-        self.layer.hit(&self.values, region, feature, geometry, feature_state)
+        let hit = self.layer.hit(&self.values, region, feature, geometry, feature_state);
+        match (hit, self.base.raised) {
+            (Hit::At(distance), Some(raised)) => Hit::At(distance * (1.0 - raised.nearer(region.ground.is_some()))),
+            _ => hit,
+        }
     }
 
     fn hit_frame(

@@ -197,6 +197,7 @@ impl<K: TestTilesetKind> TileOrigin for TestTilesetOrigin<K> {
             overscale: K::VECTOR,
             prefetch: true,
             synchronous: false,
+            heights: None,
         };
         if K::INFO.layer_kind == SourceKind::RasterDem {
             update.set_encoding(tileset.raster_encoding.unwrap_or(RasterEncoding::Mapbox));

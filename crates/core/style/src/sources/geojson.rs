@@ -12,7 +12,7 @@ mod reproject;
 use std::sync::{Arc, OnceLock};
 
 use geojson::GeoJson;
-pub use reproject::features_to_world;
+pub use reproject::{features_to_world, raised_features_to_world};
 
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error as ConversionError};
@@ -21,6 +21,7 @@ use crate::filter::Filter;
 use crate::layer::SourceKind;
 use crate::range::Range;
 use crate::source::{JsonObject, Source, SourceData, SourceTypeInfo, StyleSourceType};
+use crate::types::HeightMode;
 use crate::{Edit, constants};
 
 /// A `clusterProperties` member: its map expression, then its reduce
@@ -37,6 +38,9 @@ pub struct GeoJSONOptions {
     pub buffer: u16,
     pub tolerance: f64,
     pub line_metrics: bool,
+    /// How line layers draw the Z coordinates of the positions. Clusters
+    /// have none.
+    pub height_mode: HeightMode,
 
     // Clustering options
     pub cluster: bool,
@@ -76,6 +80,7 @@ impl Default for GeoJSONOptions {
             buffer: 128,
             tolerance: 0.375,
             line_metrics: false,
+            height_mode: HeightMode::None,
             cluster: false,
             cluster_radius: 50,
             cluster_max_zoom: 17,
@@ -99,6 +104,7 @@ impl std::fmt::Debug for GeoJSONOptions {
             .field("buffer", &self.buffer)
             .field("tolerance", &self.tolerance)
             .field("line_metrics", &self.line_metrics)
+            .field("height_mode", &self.height_mode)
             .field("cluster", &self.cluster)
             .field("cluster_radius", &self.cluster_radius)
             .field("cluster_max_zoom", &self.cluster_max_zoom)
@@ -190,6 +196,7 @@ impl StyleSourceType for GeoJsonSourceType {
         put("buffer", options.buffer.into());
         put("tolerance", options.tolerance.into());
         put("lineMetrics", options.line_metrics.into());
+        put("heightMode", options.height_mode.as_str().into());
         put("cluster", options.cluster.into());
         put("clusterRadius", options.cluster_radius.into());
         put("clusterMaxZoom", options.cluster_max_zoom.into());

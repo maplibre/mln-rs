@@ -95,6 +95,36 @@ pub fn tile_projection_ubo_with_depth(
     tile_projection(tile_id, frame, transform).ubo_with_depth(setback, remap)
 }
 
+/// The tile's projection with the same depth as the frame's 3D layers, but
+/// with each point's depth that of one `nearer` of its distance nearer the
+/// camera: what lies on the ground then draws over it, and hides behind what
+/// stands in front of both. The bias is as many pixels at any distance.
+#[must_use]
+pub fn tile_projection_ubo_nearer(
+    tile_id: &UnwrappedTileID,
+    frame: &LayerFrame<'_>,
+    transform: TileTransform,
+    nearer: f64,
+) -> ProjectionUBO {
+    let mut data = tile_projection(tile_id, frame, transform);
+    bring_depth_nearer(&mut data.main_matrix, nearer);
+    bring_depth_nearer(&mut data.fallback_matrix, nearer);
+    data.ubo_with_depth(0.0, needs_depth_remap(frame.view, frame.clip_depth))
+}
+
+/// Makes the depth of each point that `matrix`, a perspective, projects that
+/// of one `nearer` of its distance nearer the camera.
+fn bring_depth_nearer(matrix: &mut DMat4, nearer: f64) {
+    // A perspective's clip z is `a * w + b` everywhere, so its depth is
+    // `a + b / w`, and that of a point nearer by a factor grows b by it.
+    let (z, w) = (matrix.row(2), matrix.row(3));
+    let sq_length = w.truncate().length_squared();
+    if sq_length > 0.0 {
+        let a = z.truncate().dot(w.truncate()) / sq_length;
+        matrix.w_axis.z += (z.w - a * w.w) * (1.0 / (1.0 - nearer) - 1.0);
+    }
+}
+
 /// The shader block of `tile_id` for `transform_params` with no translation,
 /// using the same per-frame cache as [`tile_projection_ubo`].
 #[must_use]
@@ -346,6 +376,30 @@ mod tests {
     use super::*;
     use crate::camera::transform::Transform;
     use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
+
+    /// A point's depth becomes that of one nearer the camera, on the same
+    /// pixel, on both projections.
+    #[test]
+    fn a_nearer_depth_is_that_of_a_nearer_point() {
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
+        transform.jump_to(&CameraOptions { zoom: Some(3.0), pitch: Some(50.0), ..Default::default() });
+        let mercator = transform.view().clone();
+        transform.set_projection(ViewProjection::vertical_perspective());
+        for view in [mercator, transform.view().clone()] {
+            let tile = UnwrappedTileID::new(3, 4, 4);
+            let matrix = TransformParameters::new(&view).projection_data_for_tile(&tile, false).main_matrix;
+            let camera = matrix.inverse().z_axis;
+            let camera = camera.truncate() / camera.w;
+            let point = DVec3::new(0.3, 0.2, 0.9);
+            let nearer_point = point.lerp(camera, 0.01);
+            let mut nearer = matrix;
+            bring_depth_nearer(&mut nearer, 0.01);
+            let (at, expected) = (nearer.project_point3(point), matrix.project_point3(nearer_point));
+            assert!(at.distance(expected) < 1e-9, "{at} {expected}");
+            assert!(at.z < matrix.project_point3(point).z);
+        }
+    }
 
     #[test]
     fn tile_projection_ubo_matches_projection_data_and_canonicalizes_zero_translate() {

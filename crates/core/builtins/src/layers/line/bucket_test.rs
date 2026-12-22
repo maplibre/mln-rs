@@ -6,7 +6,7 @@ use mln_engine::text::atlas::ImagePositions;
 use mln_engine::tile::OverscaledTileID;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::crs::WorldMapping;
-use mln_style::feature::Value;
+use mln_style::feature::{Heights, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::layer::{LayerStyle, convert_layer};
 use mln_style::layers::Line;
@@ -15,6 +15,7 @@ use mln_style::property::evaluated::Evaluated;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::HeightMode;
 
 use super::LineBucket;
 use crate::layers::tessellator::Tessellator;
@@ -68,6 +69,45 @@ fn a_line_bucket_with_a_clipped_line_has_progress_for_every_vertex() {
         let progress = if rows.is_empty() { 0 } else { bucket.vertices.len() };
         assert_eq!(bucket.progress.len(), progress, "{clips:?}");
     }
+}
+
+/// The points of a line, and their heights if it has them.
+type RaisedLine<'a> = (&'a [(i16, i16)], Option<&'a [f32]>);
+
+/// A line bucket of `lines`, one feature each, with their heights in `mode`.
+fn raised_bucket(mode: HeightMode, lines: &[RaisedLine<'_>]) -> LineBucket {
+    let mut bucket = line_bucket(&[]);
+    for &(line, meters) in lines {
+        let mut geometry = collection(&[line]);
+        if let Some(meters) = meters {
+            geometry.set_heights(Heights { mode, meters: meters.to_vec() });
+        }
+        add_feature(&mut bucket, &TestFeature::new(FeatureType::LineString, &geometry));
+    }
+    bucket
+}
+
+/// Each vertex of lines with heights keeps the height where it is, and
+/// whether it climbs there.
+#[test]
+fn raised_lines_have_a_height_for_every_vertex() {
+    let level: &[(i16, i16)] = &[(0, 0), (4000, 0)];
+    let climbs: &[(i16, i16)] = &[(0, 0), (4000, 0), (4000, 0)];
+    let lines: [RaisedLine<'_>; 2] = [(level, Some(&[0.0, 5.0])), (climbs, Some(&[10.0, 20.0, 900_000.0]))];
+    let bucket = raised_bucket(HeightMode::Absolute, &lines);
+    let raised = bucket.raised.data();
+    assert_eq!(raised.len(), bucket.vertices.len());
+    for vertex in raised.iter() {
+        let expected = match (vertex.at, vertex.faces_camera) {
+            ([0, 0], 0.0) => &[0.0, 10.0][..],
+            ([4000, 0], 0.0) => &[5.0, 20.0],
+            ([4000, 0], 1.0) => &[20.0, 900_000.0],
+            _ => panic!("{vertex:?}"),
+        };
+        assert!(expected.contains(&vertex.height), "{vertex:?}");
+    }
+    // Lines without heights keep none.
+    assert!(raised_bucket(HeightMode::Absolute, &[(level, None)]).raised.is_empty());
 }
 
 #[test]

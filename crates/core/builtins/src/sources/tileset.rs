@@ -462,6 +462,7 @@ impl TileOrigin for Tilesets {
             overscale: self.tiles.overscale(),
             prefetch: true,
             synchronous: false,
+            heights: None,
         })
     }
 

@@ -1,11 +1,14 @@
 //! Ranks a line's points for simplification, by Douglas-Peucker.
 
+use glam::DVec3;
+
 use super::geometry::Vertex;
 
 /// Sets each point's importance: its squared distance from the segment that
 /// Douglas-Peucker would replace it with, for the points farther than
-/// `tolerance`, and 1 for the ends. The others keep theirs.
-pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
+/// `tolerance`, and 1 for the ends. The others keep theirs. A meter of height
+/// is `height_scale` long.
+pub(super) fn simplify(points: &mut [Vertex], tolerance: f64, height_scale: f64) {
     let Some(last) = points.len().checked_sub(1) else { return };
     points[0].importance = 1.0;
     points[last].importance = 1.0;
@@ -19,7 +22,7 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
         let mut max_sq_dist = sq_tolerance;
         let mut min_pos_to_mid = 0;
         for (i, p) in points.iter().enumerate().take(last).skip(first + 1) {
-            let sq_dist = sq_seg_dist(*p, a, b);
+            let sq_dist = sq_seg_dist(*p, a, b, height_scale);
             if sq_dist > max_sq_dist {
                 farthest = Some(i);
                 max_sq_dist = sq_dist;
@@ -36,7 +39,7 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
             }
         }
         if let Some(index) = farthest {
-            points[index].importance = max_sq_dist;
+            points[index].importance = max_sq_dist as f32;
             if index - first > 1 {
                 ranges.push((first, index));
             }
@@ -47,21 +50,15 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
     }
 }
 
-/// The squared distance from `p` to the segment from `a` to `b`.
-fn sq_seg_dist(p: Vertex, a: Vertex, b: Vertex) -> f64 {
-    let (mut x, mut y) = (a.x, a.y);
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if dx != 0.0 || dy != 0.0 {
-        let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
-        if t > 1.0 {
-            (x, y) = (b.x, b.y);
-        } else if t > 0.0 {
-            x += dx * t;
-            y += dy * t;
-        }
-    }
-    let (dx, dy) = (p.x - x, p.y - y);
-    dx * dx + dy * dy
+/// The squared distance from `p` to the segment from `a` to `b`, with a
+/// meter of height `height_scale` long.
+fn sq_seg_dist(p: Vertex, a: Vertex, b: Vertex, height_scale: f64) -> f64 {
+    let at = |v: Vertex| DVec3::new(v.x, v.y, f64::from(v.height) * height_scale);
+    let (p, a, b) = (at(p), at(a), at(b));
+    let along = b - a;
+    let sq_length = along.length_squared();
+    let t = if sq_length == 0.0 { 0.0 } else { ((p - a).dot(along) / sq_length).clamp(0.0, 1.0) };
+    p.distance_squared(if t == 1.0 { b } else { a + along * t })
 }
 
 #[cfg(test)]

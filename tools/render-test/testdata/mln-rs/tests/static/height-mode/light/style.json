@@ -1,0 +1,170 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The ground's lighting and buildings' shadows darken a road, but not a raised line above it, which casts no shadow.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 14,
+  "pitch": 40,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      90,
+      60
+    ],
+    "intensity": 0.6,
+    "shadow-intensity": 0.8,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.009000000000000001,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    0.003
+                  ],
+                  [
+                    -0.009000000000000001,
+                    0.003
+                  ],
+                  [
+                    -0.009000000000000001,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.003,
+                    -0.003
+                  ],
+                  [
+                    0.009000000000000001,
+                    -0.003
+                  ],
+                  [
+                    0.009000000000000001,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "road": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            0.001
+          ],
+          [
+            0.015,
+            0.001
+          ]
+        ]
+      }
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.002,
+            150
+          ],
+          [
+            0.015,
+            -0.002,
+            150
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 6
+      }
+    },
+    {
+      "id": "road",
+      "type": "line",
+      "source": "road",
+      "paint": {
+        "line-color": "orange",
+        "line-width": 12
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#ccc",
+        "fill-extrusion-height": 300
+      }
+    }
+  ]
+}

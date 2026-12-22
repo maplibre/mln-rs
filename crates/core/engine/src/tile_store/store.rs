@@ -33,7 +33,7 @@ use crate::render::orchestrator::drop_on_workers;
 use crate::render::tile::RenderTile;
 use crate::source::erased::ErasedOrigin;
 use crate::source::source_state::SourceFeatureState;
-use crate::source::{Cover, TileKind};
+use crate::source::{Cover, SourceHeights, TileKind};
 use crate::storage::FileSource;
 use crate::text::glyph_store::GlyphStore;
 use crate::tile::cut::{Ancestor, Cut, CutData};
@@ -210,6 +210,9 @@ pub(crate) struct SourceInfo {
     /// What the tiles covered as the origin last said, or `None` while it
     /// has nothing to make tiles from.
     pub(crate) cover: Option<Cover>,
+    /// The heights that the tiles have, of the last cover: tiles can stay
+    /// while the origin has nothing to make others from.
+    pub(crate) heights: Option<SourceHeights>,
     /// How a raster-dem source's pixels encode elevations, as its origin
     /// last set it.
     pub(crate) dem_encoding: RasterEncoding,
@@ -237,6 +240,7 @@ impl SourceInfo {
             kind: origin.kind(),
             origin: Some(origin),
             cover: None,
+            heights: None,
             dem_encoding: RasterEncoding::Mapbox,
             data_version: 0,
             counter: 0,

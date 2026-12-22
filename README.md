@@ -75,7 +75,8 @@ properties. Adding a layer or setting a property explicitly returns an error.
 - `org.maplibre.mlnrs:ground-lighting-mix` in the root `light` object controls
   how much light reaches ground layers, from `0` (off, the default) to `1`
   (fully lit). Background, fill, line, raster, hillshade and color relief layers
-  inherit this value. Circle, heatmap and symbol layers default to `0`. Set
+  inherit this value. Circle, heatmap and symbol layers default to `0`, as do
+  line layers that draw above the ground (a GeoJSON source's `heightMode`). Set
   `org.maplibre.mlnrs:<type>-lighting-mix` on a layer to override its default.
   Terrain uses the DEM slope and the globe uses the surface normal. When a
   non-normal blend requires terrain layers with different mixes to share a

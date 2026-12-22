@@ -13,6 +13,7 @@ use mln_style::collections::VecMap;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::geo::{LatLngBounds, WrapMode};
 use mln_style::property::value::PropertyValue;
+use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
@@ -218,6 +219,19 @@ pub(crate) struct SourceTiles {
     /// benchmarks' measure of what a frame shows (`crate::bench`).
     #[cfg(feature = "bench")]
     pub(crate) ideal: Vec<OverscaledTileID>,
+}
+
+/// How far below and above the ground the source's positions reach that a
+/// layer of `update` draws at their heights, in meters with the terrain's
+/// exaggeration, which raises them as it does the ground. Known before the
+/// tiles load, unlike what their buckets hold, so that a tile whose content
+/// stands in view loads though its ground isn't. Heights above zero rather
+/// than the ground count from the ground here too: a cover too large by it.
+fn raised_content_elevations(update: &CoverUpdate<'_, '_>) -> Range<f64> {
+    let drawn = update.layers.iter().any(|layer| layer.style().draws_heights());
+    let Some(heights) = update.cover.heights.filter(|_| drawn) else { return Range::new(0.0, 0.0) };
+    let exaggeration = update.parameters.terrain.map_or(1.0, |terrain| terrain.ranges.exaggeration);
+    Range::new(f64::from(heights.range.min) * exaggeration, f64::from(heights.range.max) * exaggeration)
 }
 
 impl SourceTiles {
@@ -553,15 +567,17 @@ impl SourceTiles {
         let mut pan_tiles: Vec<OverscaledTileID> = Vec::new();
 
         let requested_zoom = zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2();
+        let raised = raised_content_elevations(update);
+        let view = &view.with_min_content_elevation(view.params().min_content_elevation.min(raised.min));
         let tile_cover_parameters = TileCoverParameters {
             zoom_tolerance: parameters.tile_lod_zoom_tolerance,
             requested_zoom: Some(requested_zoom),
             round_zoom: info.round_zoom,
-            max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
+            max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)).max(raised.max),
             // A raster tile's pixels stay inside it, and in tile mode the one
             // tile draws its neighbors' features from its buffer.
             content_overflows: self.info.kind == TileKind::Geometry && parameters.mode != MapMode::Tile,
-            ..TileCoverParameters::new(parameters.view)
+            ..TileCoverParameters::new(view)
         };
 
         // While terrain draws, every source's cover holds the tiles under
@@ -1218,6 +1234,9 @@ impl SourceTiles {
         let cover = origin.update(UpdateParts { source, tiles: self, ctx, map, needs_relayout });
         self.info.origin = Some(origin);
         self.info.cover = cover;
+        if let Some(cover) = cover {
+            self.info.heights = cover.heights;
+        }
         cover
     }
 

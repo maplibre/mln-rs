@@ -81,7 +81,7 @@ pub(super) fn clip_line<const AXIS: usize>(
     pieces: &mut Parts<Line>,
 ) {
     let [_, .., last] = line.points[..] else { return };
-    let new_piece = || Line { points: Vec::new(), length: line.length, start: line.start, end: line.end };
+    let new_piece = || Line { points: Vec::new(), ..*line };
     let mut piece = new_piece();
     // How far along the whole line `a` is.
     let mut distance = line.start;
@@ -89,7 +89,7 @@ pub(super) fn clip_line<const AXIS: usize>(
     for pair in line.points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (ak, bk) = (a.get::<AXIS>(), b.get::<AXIS>());
-        let segment = if line_metrics { (b.x - a.x).hypot(b.y - a.y) } else { 0.0 };
+        let segment = if line_metrics { a.distance(b, line.height_scale) } else { 0.0 };
 
         if ak < k1 || ak > k2 {
             // Outside: the segment may enter at the edge it comes from. When
@@ -222,7 +222,9 @@ fn progress<const AXIS: usize>(a: Vertex, b: Vertex, k: f64) -> f64 {
 
 /// The point `t` along the segment from `a` to `b`, which is `k` on `AXIS`.
 fn intersect<const AXIS: usize>(a: Vertex, b: Vertex, k: f64, t: f64) -> Vertex {
-    if AXIS == X { Vertex::new(k, (b.y - a.y) * t + a.y, 1.0) } else { Vertex::new((b.x - a.x) * t + a.x, k, 1.0) }
+    let height = a.height + (b.height - a.height) * t as f32;
+    let (x, y) = if AXIS == X { (k, (b.y - a.y) * t + a.y) } else { ((b.x - a.x) * t + a.x, k) };
+    Vertex::new(x, y, height, 1.0)
 }
 
 /// `features` with a copy of what lies within `buffer` (in the unit square)

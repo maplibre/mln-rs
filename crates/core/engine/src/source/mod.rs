@@ -27,6 +27,7 @@ use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::source::{SourceData, StyleSourceType};
 use mln_style::tileset::{RasterEncoding, Tileset};
+use mln_style::types::HeightMode;
 
 use crate::exec::pool::Pool;
 use crate::map::MapMode;
@@ -228,6 +229,16 @@ pub struct SourceImage {
     pub coordinates: [LatLng; 4],
 }
 
+/// The heights of the positions of a source that has them: a GeoJSON
+/// source's with a `heightMode`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SourceHeights {
+    /// What the heights are above; never [`HeightMode::None`].
+    pub mode: HeightMode,
+    /// The lowest and the highest of them, and 0, in meters.
+    pub range: Range<f32>,
+}
+
 /// What a source's tiles cover, and how the views they draw choose them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cover {
@@ -250,6 +261,8 @@ pub struct Cover {
     /// Whether the tiles' geometry lays out in the update that delivers it,
     /// on the renderer's thread, rather than on the tile workers.
     pub synchronous: bool,
+    /// The heights of the source's positions, if it has them.
+    pub heights: Option<SourceHeights>,
 }
 
 /// Where a source's tiles get their data: what each tile has of the

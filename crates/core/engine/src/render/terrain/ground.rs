@@ -49,6 +49,12 @@ impl FrameGround {
         &self.elevation
     }
 
+    /// How many times higher the ground draws than its DEM says.
+    #[must_use]
+    pub fn exaggeration(&self) -> f32 {
+        self.elevation.exaggeration()
+    }
+
     /// The ground under the points of `tile`.
     #[must_use]
     pub fn tile(&self, tile: UnwrappedTileID) -> TileGround<'_> {

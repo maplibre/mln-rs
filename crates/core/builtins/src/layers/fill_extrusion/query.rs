@@ -12,15 +12,8 @@ use smallvec::SmallVec;
 
 use crate::layers::fill_extrusion::bucket::{RoofStyle, polygon_centroid};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
+use crate::layers::shown::{Shown, distance_to_face};
 use crate::layers::tessellator::Tessellator;
-
-/// A point of an extrusion as the view shows it: in pixels from the view's
-/// bottom left, and how far from the camera.
-#[derive(Clone, Copy)]
-struct Shown {
-    at: Vec2,
-    distance: f64,
-}
 
 /// How a feature's extrusions stand.
 pub(crate) struct Extrusion<'a> {
@@ -65,10 +58,10 @@ fn point_bounds(region: &QueryRegion<'_>, extrusion: &Extrusion<'_>) -> Option<(
 
 /// Where `region`'s query meets the extrusions of the polygons of
 /// `geometry`, which stand as `extrusion` says: at the distance from the
-/// camera of the nearest roof or wall it meets ([`distance`]). Over terrain,
-/// each polygon stands on the ground under its centroid, as the layer draws
-/// it, its base 10 m lower where it is at the ground. Like the layer, it has
-/// no walls along the lines the tile was clipped at.
+/// camera of the nearest roof or wall it meets ([`distance_to_face`]). Over
+/// terrain, each polygon stands on the ground under its centroid, as the layer
+/// draws it, its base 10 m lower where it is at the ground. Like the layer, it
+/// has no walls along the lines the tile was clipped at.
 pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extrusion: &Extrusion<'_>) -> Hit {
     // A single feature may group buildings across the entire tile. Only
     // project the roofs and walls of footprints the ray can reach.
@@ -130,7 +123,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                     top(&vertex.at, vertex.fraction)
                 });
                 if polygons_intersect(&query, &face.map(|p| p.at)) {
-                    nearest = nearest.min(distance(&query, &face));
+                    nearest = nearest.min(distance_to_face(&query, &face));
                 }
             }
             for (ring, rises) in roof.rings() {
@@ -141,7 +134,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                     }
                     let face = [top(&a, rise[0]), top(&b, rise[1]), show(&b, ground + base), show(&a, ground + base)];
                     if polygons_intersect(&query, &face.map(|p| p.at)) {
-                        nearest = nearest.min(distance(&query, &face));
+                        nearest = nearest.min(distance_to_face(&query, &face));
                     }
                 }
             }
@@ -163,7 +156,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
         if meets_roof(&query, &roof)
             && let Some((_, outer)) = rings.first()
         {
-            nearest = nearest.min(distance(&query, outer));
+            nearest = nearest.min(distance_to_face(&query, outer));
         }
         for (ring, (bottom, top)) in polygon.iter().zip(&rings) {
             for i in 0..top.len() {
@@ -173,7 +166,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                 }
                 let face = [top[i], top[j], bottom[j], bottom[i]];
                 if polygons_intersect(&query, &face.map(|p| p.at)) {
-                    nearest = nearest.min(distance(&query, &face));
+                    nearest = nearest.min(distance_to_face(&query, &face));
                 }
             }
         }
@@ -190,39 +183,6 @@ fn meets_roof(query: &[Vec2], rings: &[Vec<Vec2>]) -> bool {
     };
     polygons_intersect(query, outer)
         && !holes.iter().any(|hole| query.iter().all(|&p| ring_contains(hole, p)) && !rings_cross(query, hole))
-}
-
-/// How far from the camera `query` meets the flat `face`: for a point, where
-/// its line of sight meets the face's plane, through the first corners that
-/// span it; for a polygon, the face's nearest corner. Infinite for a face
-/// with no span.
-fn distance(query: &[Vec2], face: &[Shown]) -> f64 {
-    let [point] = query else {
-        return face.iter().map(|p| p.distance).fold(f64::INFINITY, f64::min);
-    };
-    let Some((a, rest)) = face.split_first() else {
-        return f64::INFINITY;
-    };
-    let Some(i) = rest.iter().position(|b| b.at != a.at) else {
-        return f64::INFINITY;
-    };
-    let b = rest[i];
-    // The inverse of the distance runs linearly across the view.
-    let (p, ab) = (point.as_dvec2() - a.at.as_dvec2(), b.at.as_dvec2() - a.at.as_dvec2());
-    for c in &rest[i + 1..] {
-        let ac = c.at.as_dvec2() - a.at.as_dvec2();
-        let (ab_ab, ab_ac, ac_ac) = (ab.dot(ab), ab.dot(ac), ac.dot(ac));
-        let denominator = ab_ab * ac_ac - ab_ac * ab_ac;
-        let v = (ac_ac * p.dot(ab) - ab_ac * p.dot(ac)) / denominator;
-        let w = (ab_ab * p.dot(ac) - ab_ac * p.dot(ab)) / denominator;
-        let u = 1.0 - v - w;
-        let inverse = u / a.distance + v / b.distance + w / c.distance;
-        let distance = 1.0 / inverse;
-        if distance.is_finite() {
-            return distance;
-        }
-    }
-    f64::INFINITY
 }
 
 #[cfg(test)]

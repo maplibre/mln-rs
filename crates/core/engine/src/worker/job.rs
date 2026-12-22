@@ -662,7 +662,8 @@ fn data_bytes(data: &TileData) -> usize {
         TileData::Features(features) => features_bytes(features),
         TileData::Parts(parts) => {
             let whole = parts.whole_polygons.iter().map(|whole| polygon_coordinate_count(&whole.polygon) * 4);
-            features_bytes(&parts.features) + whole.sum::<usize>()
+            let heights = parts.heights.iter().map(|heights| size_of_val(heights) + heights.meters.len() * 4);
+            features_bytes(&parts.features) + whole.sum::<usize>() + heights.sum::<usize>()
         }
         // The ancestor stays while the map side holds it, whatever the
         // cache keeps: a cut tile's own data is about its share of it.

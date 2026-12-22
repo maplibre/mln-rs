@@ -1,0 +1,248 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Buildings that draw after raised lines hide those behind them, and are hidden by those before them, however thin, translucent or blurred.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.002
+  ],
+  "zoom": 14,
+  "pitch": 60,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.009000000000000001,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    0.003
+                  ],
+                  [
+                    -0.009000000000000001,
+                    0.003
+                  ],
+                  [
+                    -0.009000000000000001,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.003,
+                    -0.003
+                  ],
+                  [
+                    0.009000000000000001,
+                    -0.003
+                  ],
+                  [
+                    0.009000000000000001,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "line0": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            150
+          ],
+          [
+            0.015,
+            -0.004,
+            150
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line1": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            200
+          ],
+          [
+            0.015,
+            -0.004,
+            200
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line2": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            250
+          ],
+          [
+            0.015,
+            -0.004,
+            250
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line3": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            300
+          ],
+          [
+            0.015,
+            -0.004,
+            300
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line4": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            0.006,
+            150
+          ],
+          [
+            0.015,
+            0.006,
+            150
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "thin",
+      "type": "line",
+      "source": "line0",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 1
+      }
+    },
+    {
+      "id": "translucent",
+      "type": "line",
+      "source": "line1",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 5,
+        "line-opacity": 0.4
+      }
+    },
+    {
+      "id": "blurred",
+      "type": "line",
+      "source": "line2",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 8,
+        "line-blur": 6
+      }
+    },
+    {
+      "id": "solid",
+      "type": "line",
+      "source": "line3",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 5
+      }
+    },
+    {
+      "id": "behind",
+      "type": "line",
+      "source": "line4",
+      "paint": {
+        "line-color": "red",
+        "line-width": 5
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#ccc",
+        "fill-extrusion-height": 300
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ use mln_style::sources::geojson::{
 };
 use mln_style::sources::image::ImageSourceOptions;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType};
+use mln_style::types::HeightMode;
 use mln_style::{Edit, Source, SourceInstance};
 
 use crate::sources::geojson::{ClusterQueries, Features, GeoJSONData, Page, create_geojson_data_in, set_data};
@@ -53,6 +54,8 @@ pub struct GeoJsonSourceOptions {
     pub buffer: u16,
     /// Whether line features carry their length, for `line-progress`.
     pub line_metrics: bool,
+    /// How line layers draw the Z coordinates of the positions.
+    pub height_mode: HeightMode,
     /// Whether points gather into clusters.
     pub cluster: bool,
     /// How far apart points cluster, in pixels, at most 4095.
@@ -86,6 +89,7 @@ impl GeoJsonSourceOptions {
             tolerance: options.tolerance,
             buffer: options.buffer,
             line_metrics: options.line_metrics,
+            height_mode: options.height_mode,
             cluster: options.cluster,
             cluster_radius: options.cluster_radius,
             cluster_max_zoom: options.cluster_max_zoom,
@@ -136,6 +140,7 @@ impl GeoJsonSourceOptions {
             tolerance: self.tolerance,
             buffer: self.buffer,
             line_metrics: self.line_metrics,
+            height_mode: self.height_mode,
             cluster: self.cluster,
             cluster_radius: self.cluster_radius,
             cluster_max_zoom: self.cluster_max_zoom,

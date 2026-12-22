@@ -113,7 +113,7 @@ pub(crate) struct ElevationRanges {
     /// The zoom levels of the DEM.
     dem_zooms: Range<u8>,
     max_overscale: Option<u8>,
-    exaggeration: f64,
+    pub(crate) exaggeration: f64,
 }
 
 impl Default for ElevationRanges {

@@ -11,8 +11,8 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image};
-use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
-use mln_style::geometry::{FeatureType, Point};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Heights};
+use mln_style::geometry::FeatureType;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -23,10 +23,15 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
-use crate::layers::line::mesh::{LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, add_line, line_length};
+use crate::layers::line::mesh::{
+    LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, LineVertices, add_line, add_raised_line, line_length,
+    runs_length,
+};
+use crate::layers::line::raised::{self, RaisedVertex};
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
 use crate::layers::tessellator::Tessellator;
+use crate::layers::tile_units_per_ground_meter;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
@@ -153,6 +158,10 @@ pub(crate) struct LineBucket {
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
     pub(crate) progress: GeometryVec<LineProgressVertex>,
+    /// What each of `vertices` keeps of its line's heights, for lines whose
+    /// source has them; empty for others. It stays with the bucket, since the
+    /// heights that draw depend on the frame's ground.
+    pub(crate) raised: GeometryVec<RaisedVertex>,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
     /// color ramp, which `progress` indexes.
@@ -186,6 +195,7 @@ impl LineBucket {
             layout,
             vertices: GeometryVec::default(),
             progress: GeometryVec::default(),
+            raised: GeometryVec::default(),
             clips: Vec::new(),
             max_clip_length: 0.0,
             triangles: GeometryVec::default(),
@@ -236,12 +246,12 @@ impl LineBucket {
         !self.segments.is_empty()
     }
 
-    /// Adds `lines`, the lines of `feature`'s geometry in the tile
-    /// `canonical` of the world square of `world`. The feature's layout
-    /// values and clip range are read once, for the first line it draws.
+    /// Adds `geometry`, the lines of `feature` in the tile `canonical` of the
+    /// world square of `world`. The feature's layout values and clip range
+    /// are read once, for the first line it draws.
     pub(crate) fn add_geometry(
         &mut self,
-        lines: &[GeometryCoordinates],
+        geometry: &GeometryCollection,
         feature: &dyn GeometryTileFeature,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
@@ -249,13 +259,23 @@ impl LineBucket {
     ) {
         let closed = feature.feature_type() == FeatureType::Polygon;
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);
+        let raises = geometry.heights().map(|heights| (heights, tile_units_per_ground_meter(world, canonical)));
+        let mut first_point = 0;
         let mut options = None;
-        for line in lines {
+        for line in geometry.iter() {
+            let points = first_point..first_point + line.len();
+            first_point = points.end;
             if line.len() < if closed { 3 } else { 2 } {
                 warn_invalid_geometry();
                 continue;
             }
             let options = options.get_or_insert_with(|| self.line_options(feature, closed, canonical, world));
+            if let Some((Heights { mode, meters }, units_per_meter)) = raises {
+                let heights = meters.get(points).unwrap_or_default();
+                let runs = raised::runs(line, heights, closed, units_per_meter, raised::pieces(*mode, granularity));
+                self.add_raised(&runs, units_per_meter, *options, tessellator);
+                continue;
+            }
             let subdivided;
             let line = if granularity >= 2 {
                 subdivided = subdivide_vertex_line(line, granularity, false);
@@ -263,7 +283,8 @@ impl LineBucket {
             } else {
                 line
             };
-            let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip, line)), ..*options };
+            let clip = options.clip.map(|clip| self.add_clip(clip, line_length(line)));
+            let options = LineOptions { clip, ..*options };
             let (vertices, progress) = (self.vertices.get_mut(), self.progress.get_mut());
             if options.clip.is_some() {
                 progress.resize(vertices.len(), LineProgressVertex::default());
@@ -276,11 +297,38 @@ impl LineBucket {
         }
     }
 
-    /// `clip`, of the clipped line `line`, with the row of the color ramp
-    /// that covers it: the last row if the line before covered the same
-    /// part, and a new one otherwise.
-    fn add_clip(&mut self, clip: LineClip, line: &[Point<i16>]) -> LineClip {
-        self.max_clip_length = self.max_clip_length.max(line_length(line));
+    /// Adds the raised line of `runs`, in a tile where a meter is
+    /// `units_per_meter` long.
+    fn add_raised(
+        &mut self,
+        runs: &[raised::Run],
+        units_per_meter: f64,
+        options: LineOptions,
+        tessellator: &mut Tessellator,
+    ) {
+        if runs.is_empty() {
+            return;
+        }
+        let clip = options.clip.map(|clip| self.add_clip(clip, runs_length(runs, units_per_meter)));
+        let options = LineOptions { clip, ..options };
+        let (vertices, progress, raised) = (self.vertices.get_mut(), self.progress.get_mut(), self.raised.get_mut());
+        if options.clip.is_some() {
+            progress.resize(vertices.len(), LineProgressVertex::default());
+        }
+        let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
+        let buffers = LineVertices { vertices, progress, raised };
+        add_raised_line(buffers, &mut triangles, &mut tessellator.line, runs, units_per_meter, &options);
+        if !self.progress.is_empty() {
+            let count = self.vertices.len();
+            self.progress.get_mut().resize(count, LineProgressVertex::default());
+        }
+    }
+
+    /// `clip`, of a clipped line `length` tile units long, with the row of the
+    /// color ramp that covers it: the last row if the line before covered the
+    /// same part, and a new one otherwise.
+    fn add_clip(&mut self, clip: LineClip, length: f64) -> LineClip {
+        self.max_clip_length = self.max_clip_length.max(length);
         if self.clips.last() != Some(&(clip.start, clip.end)) {
             self.clips.push((clip.start, clip.end));
         }

@@ -311,6 +311,7 @@ impl TileOrigin for TestGeoJsonOrigin {
             overscale: true,
             prefetch: false,
             synchronous,
+            heights: None,
         })
     }
 

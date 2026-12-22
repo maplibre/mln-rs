@@ -673,6 +673,7 @@ impl TileOrigin for Origin {
             overscale: self.kind == TileKind::Geometry,
             prefetch: options.fetches_optional,
             synchronous: false,
+            heights: None,
         })
     }
 

@@ -3,7 +3,7 @@ use approx::assert_ulps_eq;
 use super::*;
 
 fn vertices(points: &[(f64, f64)]) -> Vec<Vertex> {
-    points.iter().map(|&(x, y)| Vertex::new(x, y, 0.0)).collect()
+    points.iter().map(|&(x, y)| Vertex::new(x, y, 0.0, 0.0)).collect()
 }
 
 fn line(points: &[(f64, f64)]) -> Line {

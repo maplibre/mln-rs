@@ -15,7 +15,17 @@ macro_rules! project_line {
     () => {
         r"
     let ratio = max(drawable.ratio, 1e-6);
-    let dist = outset * a_extrude * LINE_NORMAL_SCALE;
+#ifdef LINE_HEIGHT
+    // Where the line climbs, it faces the camera: it spreads across the way
+    // from the point under the camera.
+    let from_camera = pos - drawable.camera_at;
+    let camera_distance = length(from_camera);
+    let right = select(vec2<f32>(1.0, 0.0), vec2<f32>(-from_camera.y, from_camera.x) / max(camera_distance, 1e-6), camera_distance > 0.0);
+    let extrude = mix(a_extrude, right * a_extrude.x, in.height.y);
+#else
+    let extrude = a_extrude;
+#endif
+    let dist = outset * extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
@@ -24,9 +34,14 @@ macro_rules! project_line {
 #ifdef PROJECTION_GLOBE
     let projection = projectionVector[globalIndex.value];
     let adjustedThickness = projectLineThickness(pos.y, projection);
-    let projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness, projection);
     let extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
+#ifdef LINE_HEIGHT
+    let projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, in.height.x, projection);
+    let position_globe = projectTileFor3D(extrudedPos, in.height.x, projection);
+#else
+    let projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness, projection);
     let position_globe = projectTile(extrudedPos, projection);
+#endif
     out.v_tile_x = antimeridianClipX(extrudedPos, projection);
     out.v_globe_normal = globeSurfaceNormal(extrudedPos, vec2<f32>(0.0, 0.0), projection);
     let projected_extrude = position_globe - projected_no_extrude;
@@ -35,17 +50,56 @@ macro_rules! project_line {
     let projection = projectionVector[globalIndex.value];
     let projected_extrude = projection.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
     let projected_offset = projection.matrix * vec4<f32>(offset2 / ratio, 0.0, 0.0);
+#ifdef LINE_HEIGHT
+    let extrudedPos = pos + (offset2 + dist) / ratio;
+    let position = projection.matrix * vec4<f32>(pos, in.height.x, 1.0) + projected_offset + projected_extrude;
+#else
     let position = applyLayerDepth(projection.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projection);
+#endif
 #ifdef TILE_CLIP
     let d = (offset2 + dist) / ratio + projection.translate;
     out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
 #endif
 #endif
 
+#ifdef LINE_HEIGHT
+    out.v_raised = vec3<f32>(extrudedPos, drawable.raised_part);
+#endif
+
     // Calculate gamma scale
     let extrude_length_without_perspective = length(dist);
     let extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
     let gamma_scale = extrude_length_without_perspective / max(extrude_length_with_perspective, 1e-6);
+"
+    };
+}
+
+/// Which fragments of a raised line are its draw's.
+macro_rules! raised_fragment {
+    () => {
+        r"
+#ifdef LINE_HEIGHT
+// Whether the fragment is of the draw of a raised line that writes depth: the
+// line inside its antialiased edges, and at least the middle half of it,
+// however thin or blurred it is. The other draw has the edges, through which
+// what is drawn later behind the line shows. `shown` is how much of a dash or a
+// pattern is there.
+fn raised_line_writes_depth(dist: f32, width2: vec2<f32>, alpha: f32, shown: f32, drawn: f32) -> bool {
+    let from_edge = select(width2.x - dist, min(width2.x - dist, dist - width2.y), width2.y > 0.0);
+    let half_width = select(width2.x, (width2.x - width2.y) / 2.0, width2.y > 0.0);
+    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
+}
+
+// Whether another draw of the raised line, or another tile, has the fragment.
+// A stencil mask of the tile lies on the ground and can't clip what is above
+// it, so this clips by the line's place in the tile's plane. The tile ends a
+// hundredth of a pixel early on both sides, so that of the tiles on either side
+// of a seam through pixels' centers one draws them, whatever the rounding.
+fn raised_line_discards(raised: vec3<f32>, writes_depth: bool) -> bool {
+    let at = raised.xy + fwidth(raised.xy) * 0.01;
+    return any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(8192.0)) || writes_depth != (raised.z < 0.5);
+}
+#endif
 "
     };
 }
@@ -99,6 +153,9 @@ struct VertexOutput {
 #ifdef TILE_CLIP
     @location(9) v_tile_clip: vec4<f32>,
 #endif
+#endif
+#ifdef LINE_HEIGHT
+    @location(11) v_raised: vec3<f32>,
 #endif
 };
 
@@ -166,6 +223,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -195,6 +253,9 @@ struct FragmentInput {
 #ifdef TILE_CLIP
     @location(9) v_tile_clip: vec4<f32>,
 #endif
+#endif
+#ifdef LINE_HEIGHT
+    @location(11) v_raised: vec3<f32>,
 #endif
 };
 
@@ -292,7 +353,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+    let drawn = mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+#ifdef LINE_HEIGHT
+    let raised = drawn * props.raised_opacity;
+    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, pattern_color.a, raised.a))) {
+        discard;
+    }
+    return raised;
+#else
+    return drawn;
+#endif
 }
 ",
     )),
@@ -336,6 +406,9 @@ struct VertexOutput {
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
+#endif
+#ifdef LINE_HEIGHT
+    @location(12) v_raised: vec3<f32>,
 #endif
 };
 
@@ -439,6 +512,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -473,6 +547,9 @@ struct FragmentInput {
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
+#endif
+#ifdef LINE_HEIGHT
+    @location(12) v_raised: vec3<f32>,
 #endif
 };
 
@@ -544,7 +621,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity * sdf_alpha), ndotl, props.lighting_mix), in.position.w);
+    let drawn = mln_fog(mln_light(color * (alpha * opacity * sdf_alpha), ndotl, props.lighting_mix), in.position.w);
+#ifdef LINE_HEIGHT
+    let raised = drawn * props.raised_opacity;
+    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, sdf_alpha, raised.a))) {
+        discard;
+    }
+    return raised;
+#else
+    return drawn;
+#endif
 }
 ",
     )),
@@ -580,6 +666,9 @@ struct VertexOutput {
 #ifdef TILE_CLIP
     @location(6) v_tile_clip: vec4<f32>,
 #endif
+#endif
+#ifdef LINE_HEIGHT
+    @location(8) v_raised: vec3<f32>,
 #endif
 };
 
@@ -646,6 +735,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -672,6 +762,9 @@ struct FragmentInput {
 #ifdef TILE_CLIP
     @location(6) v_tile_clip: vec4<f32>,
 #endif
+#endif
+#ifdef LINE_HEIGHT
+    @location(8) v_raised: vec3<f32>,
 #endif
 };
 
@@ -720,7 +813,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+    let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+#ifdef LINE_HEIGHT
+    let raised = drawn * props.raised_opacity;
+    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, 1.0, raised.a))) {
+        discard;
+    }
+    return raised;
+#else
+    return drawn;
+#endif
 }
 ",
     )),

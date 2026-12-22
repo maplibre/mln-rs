@@ -12,20 +12,31 @@ use super::ubo::{
     LineSDFDrawableUBO, LineSDFTilePropsUBO, LineTilePropsUnionUBO,
 };
 use super::{glsl, hlsl, msl, wgsl};
-use crate::layers::TILE_CLIP_DEFINES;
 use crate::shaders::IMAGE;
 
 /// The define of the line programs' variants that color along a gradient.
 const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 
+/// The define of the line programs' variants that draw lines at their
+/// height.
+const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
+
 /// The defines of the line programs that support `line-gradient`.
-const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE];
+const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE];
+
+/// The defines of the line pattern program.
+const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE];
 
 /// The define of the line programs' variants that clip to their tile.
 pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
 
 /// The define of the line programs' variants that color along a gradient.
 pub(crate) const LINE_GRADIENT: Define = LINE.define(LINE_GRADIENT_DEFINE);
+
+/// The define of the line programs' variants that draw lines at their
+/// height, in two parts ([`RaisedPart`](super::layer::RaisedPart)), and clip
+/// them to their tile.
+pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
 
 /// The tile's color ramp texture, read under [`LINE_GRADIENT`].
 const LINE_COLOR_RAMP: ProgramTexture =
@@ -57,6 +68,10 @@ const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
 /// A vertex's progress along its clipped line, and the row of the tile's
 /// color ramp that covers the clipped line.
 const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Variants::Defined(LINE_GRADIENT_DEFINE));
+
+/// The height a raised vertex draws at, in meters, and 1 where its line
+/// climbs and it spreads across the view.
+const LINE_HEIGHTS: Attribute = Attribute::new("height", Float2).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
@@ -96,6 +111,7 @@ pub static LINE: Program = Program {
         LINE_GAP_WIDTH,
         LINE_OFFSET,
         LINE_WIDTH,
+        LINE_HEIGHTS,
     ],
     instance_attributes: &[],
     textures: &[LINE_COLOR_RAMP],
@@ -134,6 +150,7 @@ pub static LINE_PATTERN: Program = Program {
         LINE_WIDTH,
         LINE_PATTERN_FROM,
         LINE_PATTERN_TO,
+        LINE_HEIGHTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -146,7 +163,7 @@ pub static LINE_PATTERN: Program = Program {
         Property::new("pattern_from"),
         Property::new("pattern_to"),
     ],
-    defines: TILE_CLIP_DEFINES,
+    defines: LINE_PATTERN_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::LINE_PATTERN)
         .msl(&msl::LINE_PATTERN)
@@ -175,6 +192,7 @@ pub static LINE_SDF: Program = Program {
         LINE_WIDTH,
         LINE_FLOOR_WIDTH,
         LINE_DASHARRAY,
+        LINE_HEIGHTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE, LINE_COLOR_RAMP],

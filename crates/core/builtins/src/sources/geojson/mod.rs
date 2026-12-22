@@ -16,28 +16,32 @@
 pub mod cluster;
 pub mod tile;
 
+use std::f64::consts::PI;
 use std::sync::{Arc, Weak};
 
+use geo_types::Coord;
 use geojson::GeoJson;
 use mln_engine::MapMode;
 use mln_engine::exec::pool::TaskGroup;
 use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{
-    Cover, Described, Fetch, Load, LoadContext, OfflineResources, OriginUpdate, Replier, Respond, SourceType, Supply,
-    TileOrigin, TilePayload,
+    Cover, Described, Fetch, Load, LoadContext, OfflineResources, OriginUpdate, Replier, Respond, SourceHeights,
+    SourceType, Supply, TileOrigin, TilePayload,
 };
 use mln_engine::storage::Data;
 use mln_engine::tile::{FeatureParts, TileData};
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{GroundFrame, WorldMapping};
 use mln_style::error::Error;
 use mln_style::expression::{
     EvaluationContext, Expr, evaluate_accumulated, from_expression_value, with_geojson_feature,
 };
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
-use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, features_to_world};
+use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, raised_features_to_world};
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::HeightMode;
 use mln_style::{Edit, Source, constants};
 use parking_lot::Mutex;
 
@@ -96,7 +100,14 @@ impl SourceType for GeoJsonSource {
     }
 
     fn supply(_source: &Source) -> Supply {
-        Supply::tiles(GeoJsonOrigin { data: None, version: 0, cuts: None, synchronous: false, warned: None })
+        Supply::tiles(GeoJsonOrigin {
+            data: None,
+            version: 0,
+            cuts: None,
+            synchronous: false,
+            height_mode: None,
+            warned: None,
+        })
     }
 
     /// The "supercluster" extension: a cluster feature's "children",
@@ -125,6 +136,7 @@ fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<FeaturePa
 /// A `TileIndex`'s tiles, which it cuts as they are asked for.
 struct IndexData {
     index: tile::TileIndex,
+    heights: Option<SourceHeights>,
     /// How lng/lat maps to the world square the data is tiled in.
     world: WorldMapping,
 }
@@ -146,6 +158,10 @@ impl GeoJSONData for IndexData {
 
     fn cuts_on_demand(&self) -> bool {
         true
+    }
+
+    fn heights(&self) -> Option<SourceHeights> {
+        self.heights
     }
 
     fn world(&self) -> &WorldMapping {
@@ -230,10 +246,12 @@ impl cluster::Aggregate for ClusterExpressions<'_> {
 }
 
 /// The data of `features`, in lng/lat, tiled or clustered at their places
-/// in the world square of `world`. Only the features of a feature
+/// in the world square of `world`, with the `heights` of their positions
+/// where `options` has a height mode. Only the features of a feature
 /// collection (`collection`) cluster.
 fn create(
     features: Features,
+    mut heights: Vec<Vec<f32>>,
     collection: bool,
     options: &Arc<GeoJSONOptions>,
     world: &WorldMapping,
@@ -262,12 +280,32 @@ fn create(
             buffer: (scale * f64::from(options.buffer)).round() as u16,
             tolerance: scale * options.tolerance,
             line_metrics: options.line_metrics,
+            height_mode: options.height_mode,
         },
         wrap: world.wraps(),
         ..Default::default()
     };
-    let index = tile::TileIndex::new(&features_to_world(features, world), tile_options);
-    Ok(Arc::new(IndexData { index, world: world.clone() }))
+    let features = raised_features_to_world(features, &mut heights, world);
+    let scale = |at| world_units_per_meter(world, at);
+    let raised =
+        (options.height_mode != HeightMode::None).then_some(tile::FeatureHeights { meters: &heights, scale: &scale });
+    let index = tile::TileIndex::with_heights(&features, raised, tile_options);
+    let heights = (options.height_mode != HeightMode::None).then(|| {
+        let include = |range: Range<f32>, &height: &f32| Range::new(range.min.min(height), range.max.max(height));
+        let range = heights.iter().flatten().fold(Range::new(0.0, 0.0), include);
+        SourceHeights { mode: options.height_mode, range }
+    });
+    Ok(Arc::new(IndexData { index, heights, world: world.clone() }))
+}
+
+/// How long a meter is at `at` in the world square of `world`.
+fn world_units_per_meter(world: &WorldMapping, at: Coord) -> f64 {
+    let extent = f64::from(constants::EXTENT);
+    let root = CanonicalTileID::new(0, 0, 0);
+    world.tile_ground_frame(&root, [at.x * extent, at.y * extent]).map_or_else(
+        || (PI * (1.0 - 2.0 * at.y)).cosh() / world.world_extent_meters(),
+        |GroundFrame { east, north }| (east[0].hypot(east[1]) * north[0].hypot(north[1])).sqrt() / extent,
+    )
 }
 
 /// A tile's features, in tile coordinates. Features that come from one
@@ -292,6 +330,12 @@ pub trait GeoJSONData: Send + Sync {
     /// than reading it from an index made with the data, as clusters do.
     fn cuts_on_demand(&self) -> bool {
         false
+    }
+
+    /// The heights of the positions of data tiled with a height mode, which
+    /// clusters aren't.
+    fn heights(&self) -> Option<SourceHeights> {
+        None
     }
 
     /// The data's clusters; `None` for data that isn't clustered.
@@ -345,13 +389,21 @@ pub fn create_geojson_data_in(
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
+    let clusters = options.cluster && collection;
+    let raised = options.height_mode != HeightMode::None && !clusters;
+    let mut heights = if raised { mln_style::feature::geojson::heights(&geojson) } else { Vec::new() };
     let mut features =
         mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
     if let Some(filter) = &options.filter {
-        features.retain(|feature| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx)));
+        let keep = |feature: &_| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx));
+        if heights.is_empty() {
+            features.retain(keep);
+        } else {
+            (features, heights) = features.into_iter().zip(heights).filter(|(feature, _)| keep(feature)).unzip();
+        }
     }
     assign_ids(&mut features, options);
-    create(features, collection, options, world)
+    create(features, heights, collection, options, world)
 }
 
 /// Gives `features` the ids that `options` asks for: their index for
@@ -424,6 +476,8 @@ struct GeoJsonOrigin {
     /// work.
     cuts: Option<TaskGroup>,
     synchronous: bool,
+    /// What the heights that the tiles have are above, if they have any.
+    height_mode: Option<HeightMode>,
     /// The data tiled for another projection that the origin warned about.
     warned: Option<Weak<dyn GeoJSONData>>,
 }
@@ -548,7 +602,13 @@ impl TileOrigin for GeoJsonOrigin {
             // Tiles of data tiled for another projection would draw in the
             // wrong place, unlike those of data that went.
             let tiled_elsewhere = data.is_none() && described.is_some();
-            if update.map().mode != MapMode::Continuous || tiled_elsewhere {
+            // As would those whose heights are above something else.
+            let height_mode = match data {
+                Some(data) => data.heights().map(|heights| heights.mode),
+                None => self.height_mode,
+            };
+            let raised_elsewhere = std::mem::replace(&mut self.height_mode, height_mode) != height_mode;
+            if update.map().mode != MapMode::Continuous || tiled_elsewhere || raised_elsewhere {
                 // Clearing the tiles in order to avoid render tests being
                 // flaky.
                 update.clear_tiles();
@@ -564,7 +624,7 @@ impl TileOrigin for GeoJsonOrigin {
                 );
             }
         }
-        data?;
+        let data = data?;
         Some(Cover {
             tile_size: constants::TILE_SIZE_I,
             zoom_range: source.options.zoom_range(),
@@ -573,6 +633,7 @@ impl TileOrigin for GeoJsonOrigin {
             overscale: true,
             prefetch: false,
             synchronous,
+            heights: data.heights(),
         })
     }
 

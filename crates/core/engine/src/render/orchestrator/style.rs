@@ -20,12 +20,13 @@ use smallvec::SmallVec;
 use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::feature_transform::SourceTransforms;
 use crate::layer::layer_drawing::ChangedBuckets;
-use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
+use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, Raised, RenderLayer};
 use crate::map::MapMode;
 use crate::render::events::Repaint;
 use crate::render::frame::Frame;
 use crate::render::paint_parameters::TransformParameters;
 use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
+use crate::source::SourceHeights;
 use crate::source::render_source::{self, RenderSource, RenderTileParameters, TileOrder};
 use crate::tile::DataTileID;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -157,6 +158,48 @@ impl RenderOrchestrator {
         min
     }
 
+    /// Tells each layer of the frame whose source's positions have heights
+    /// how to draw them.
+    pub(super) fn raise_layers(&mut self, frame: &Frame) {
+        for (at, &index) in frame.layers.iter().enumerate() {
+            let layer = &*self.layers[index as usize];
+            let raised = self.source_heights(layer).map(|heights| {
+                let style = layer.base().style.base();
+                let (mut order, mut casings) = (0, 0);
+                for &under in &frame.layers[..at] {
+                    let under = self.layers[under as usize].base();
+                    if let Some(raised) = under.raised {
+                        let under = under.style.base();
+                        // Layers with different filters mostly draw different
+                        // features, and one without draws all.
+                        let shares_features = under.source == style.source
+                            && (under.filter == style.filter
+                                || under.filter.expression.is_none()
+                                || style.filter.expression.is_none());
+                        order += 1;
+                        casings = casings.max(raised.casings + u32::from(shares_features));
+                    }
+                }
+                Raised { mode: heights.mode, order, casings }
+            });
+            self.layers[index as usize].set_raised(raised);
+        }
+    }
+
+    /// The heights of the positions of `layer`'s source, if it draws them.
+    fn source_heights(&self, layer: &dyn RenderLayer) -> Option<SourceHeights> {
+        let source = layer_source_id(layer).filter(|_| layer.base().style.draws_heights())?;
+        self.source_tiles(source)?.info.heights
+    }
+
+    /// How far below the ground, in meters with the terrain's exaggeration (0
+    /// or negative), the frame's raised layers reach.
+    fn min_raised_elevation(&self, frame: &Frame) -> f64 {
+        let exaggeration = self.terrain.cover().map_or(1.0, |cover| cover.ranges.exaggeration);
+        let heights = frame.layers.iter().filter_map(|&index| self.source_heights(&*self.layers[index as usize]));
+        heights.fold(0.0_f64, |min, heights| min.min(f64::from(heights.range.min) * exaggeration))
+    }
+
     pub(super) fn update_render_tiles(&mut self, frame: &mut Frame, changed_buckets: &mut ChangedBuckets) {
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
         for &index in &frame.layers {
@@ -177,10 +220,10 @@ impl RenderOrchestrator {
             }
         }
 
-        let min_elevation = self.min_content_elevation(frame);
+        let min_elevation = f64::from(self.min_content_elevation(frame)).min(self.min_raised_elevation(frame));
         if min_elevation < 0.0 {
             let tile_projections = std::mem::take(&mut frame.transform.tile_projections);
-            let view = frame.transform.view.with_min_content_elevation(f64::from(min_elevation));
+            let view = frame.transform.view.with_min_content_elevation(min_elevation);
             frame.transform = TransformParameters::new(&view);
             frame.transform.tile_projections = tile_projections;
             self.view = view;

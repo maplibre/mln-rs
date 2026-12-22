@@ -1,0 +1,81 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query finds a climb where line-offset moves it to.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        128,
+        165
+      ]
+    }
+  },
+  "center": [
+    0,
+    0.004
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "mast": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.01,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  600
+                ],
+                [
+                  0.01,
+                  0,
+                  600
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "mast",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 8,
+        "line-offset": 30
+      }
+    }
+  ]
+}

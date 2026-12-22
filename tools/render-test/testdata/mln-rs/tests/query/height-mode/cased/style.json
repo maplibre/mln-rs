@@ -1,0 +1,134 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query of a box finds a line before its casing, whose corners are nearer.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          100,
+          60
+        ],
+        [
+          156,
+          100
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12.5,
+  "pitch": 60,
+  "bearing": 20,
+  "sources": {
+    "casing": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "casing"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.03,
+                  -0.01,
+                  200
+                ],
+                [
+                  0,
+                  0.012,
+                  200
+                ],
+                [
+                  0.03,
+                  -0.01,
+                  200
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "line"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.03,
+                  -0.01,
+                  200
+                ],
+                [
+                  0,
+                  0.012,
+                  200
+                ],
+                [
+                  0.03,
+                  -0.01,
+                  200
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "casing",
+      "type": "line",
+      "source": "casing",
+      "layout": {
+        "line-join": "round",
+        "line-cap": "round"
+      },
+      "paint": {
+        "line-color": "black",
+        "line-width": 14
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-join": "round",
+        "line-cap": "round"
+      },
+      "paint": {
+        "line-color": "yellow",
+        "line-width": 8
+      }
+    }
+  ]
+}

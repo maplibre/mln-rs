@@ -1,14 +1,14 @@
 use std::rc::Rc;
 use std::sync::Once;
 
-use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::projection::{TileMatrix, TileTransform, tile_projection_ubo, tile_projection_ubo_nearer};
 use mln_engine::draw::{
-    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures, Uniforms,
-    VertexBinding, refresh_paint_attributes,
+    Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
+    Uniforms, VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
+    QueryRegion, Raised, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
@@ -18,17 +18,18 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
-use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
+use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::expression::EvaluationContext;
+use mln_style::geometry::FeatureType;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::property::stage::PossiblyEvaluated;
-use mln_style::types::{LineCapType, TranslateAnchorType};
+use mln_style::types::{LayerBlendType, LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
@@ -36,6 +37,7 @@ use crate::layers::line::bucket::{LineBinders, LineBucket};
 use crate::layers::line::dashes::{LineAtlas, LinePatternCap};
 use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex};
 use crate::layers::line::programs;
+use crate::layers::line::raised::{self, DrawnHeights, RaisedLine};
 use crate::layers::line::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO, LineSDFDrawableUBO,
     LineSDFTilePropsUBO,
@@ -62,6 +64,48 @@ enum LineType {
     GradientSdf,
 }
 
+/// The two draws of each tile's raised lines. All tiles' solid parts draw
+/// before any edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RaisedPart {
+    /// The lines inside their antialiased edges, which writes depth.
+    Solid = 0,
+    /// The edges, which only test it: what draws behind the lines later shows
+    /// through them.
+    Edges = 1,
+}
+
+impl RaisedPart {
+    const ALL: [RaisedPart; 2] = [RaisedPart::Solid, RaisedPart::Edges];
+
+    fn depth(self) -> Depth {
+        let mask = match self {
+            RaisedPart::Solid => DepthMaskType::ReadWrite,
+            RaisedPart::Edges => DepthMaskType::ReadOnly,
+        };
+        Depth::Volume { mask }
+    }
+}
+
+/// How the draws of a layer of `paint` composite onto `frame`, and what
+/// opacity they have themselves. A raised layer composites with the frame's
+/// depth. A frame that can't composite with its depth, as a window's on
+/// OpenGL can't, applies the layer's opacity to each of its lines instead;
+/// with a blend that must composite, its lines then show through what is in
+/// front of them.
+fn composite(
+    paint: &LinePaintProperties<PossiblyEvaluated>,
+    raised: bool,
+    frame: &LayerFrame<'_>,
+) -> (Option<Composite>, f32) {
+    let (opacity, blend) = (*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform());
+    if raised && !frame.composites_with_frame_depth && blend == LayerBlendType::Normal {
+        return (None, opacity);
+    }
+    let frame_depth = raised && frame.composites_with_frame_depth;
+    (Composite::of(opacity, blend).map(|composite| Composite { frame_depth, ..composite }), 1.0)
+}
+
 /// What the layer keeps of a tile: the draw of its bucket's lines, as it was
 /// built for the bucket.
 pub(crate) struct LineTile {
@@ -71,6 +115,8 @@ pub(crate) struct LineTile {
     /// before each frame draws it.
     atlases: Option<AtlasBinding>,
     line_type: LineType,
+    /// The heights that the mesh of raised lines reads.
+    heights: DrawnHeights,
     /// The passes the draw draws in.
     passes: Passes,
     /// The ends of the dashes of the bucket, which pick its pattern in the
@@ -82,6 +128,7 @@ pub(crate) struct LineTile {
 }
 
 /// The blocks of a draw, of the program of its line type.
+#[derive(Clone, Copy)]
 enum LineBlocks {
     Simple(LineDrawableUBO),
     Pattern(LinePatternDrawableUBO, LinePatternTilePropsUBO),
@@ -89,6 +136,19 @@ enum LineBlocks {
 }
 
 impl LineBlocks {
+    /// The blocks of the draw of `part` of raised lines, whose climbs face the
+    /// camera above `camera_at`.
+    fn raised(mut self, part: RaisedPart, camera_at: [f32; 2]) -> Self {
+        let (raised_part, at) = match &mut self {
+            LineBlocks::Simple(drawable) => (&mut drawable.raised_part, &mut drawable.camera_at),
+            LineBlocks::Pattern(drawable, _) => (&mut drawable.raised_part, &mut drawable.camera_at),
+            LineBlocks::Sdf(drawable, _) => (&mut drawable.raised_part, &mut drawable.camera_at),
+        };
+        *raised_part = f32::from(part as u8);
+        *at = camera_at;
+        self
+    }
+
     /// Pushes `draw` of `mesh` of the tile `tile`, with the blocks and
     /// `projection`, into `group`.
     fn push(self, group: &mut Group, mesh: &Mesh, tile: OverscaledTileID, projection: &ProjectionUBO, draw: Draw) {
@@ -332,9 +392,10 @@ impl Layer for RenderLineLayer {
             !has_pattern && (!paint.line_dasharray.is_constant() || !paint.line_dasharray.faded().from.is_empty());
         let has_gradient = !transitioning.line_gradient.value().is_undefined();
         let (line_type, program) = line_program(has_dasharray, has_pattern, has_gradient);
-        let key = line_key(&mut cx.res, program, line_type, LineBinders::uniforms(paint), cx.projection);
+        let raised = cx.base.raised.is_some();
+        let key = line_key(&mut cx.res, program, line_type, LineBinders::uniforms(paint), cx.projection, raised);
         cx.add(key);
-        if !shader_tile_clip(cx.res.caps(), cx.projection) {
+        if !raised && !shader_tile_clip(cx.res.caps(), cx.projection) {
             cx.add_clip_masks();
         }
         if Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()).is_some() {
@@ -361,7 +422,8 @@ impl Layer for RenderLineLayer {
         self.build_tile(cx, render_data, binders, &render_data.layer.paint, passes)
     }
 
-    /// Pushes the frame's draws of the layer, those of each of its tiles.
+    /// Pushes the frame's draws of the layer, those of each of its tiles: of
+    /// raised lines, one for each of their parts.
     fn prepare(
         &mut self,
         cx: &mut PrepareCx<'_, '_, Self>,
@@ -370,10 +432,13 @@ impl Layer for RenderLineLayer {
     ) {
         self.dashes.upload(&mut cx.res);
         let paint = &cx.values.evaluated.paint;
-        out.main().composite(Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()));
+        let raised = cx.base.raised;
+        let (composite, opacity) = composite(paint, raised.is_some(), cx.frame);
+        out.main().composite(composite);
 
         let passes = render_passes(cx.values);
-        let tile_clip = cx.res.caps().shader_tile_clip
+        let tile_clip = raised.is_none()
+            && cx.res.caps().shader_tile_clip
             && !cx.frame.is_drape()
             && !cx.frame.view.is_globe()
             && !cx.frame.terrain
@@ -399,8 +464,16 @@ impl Layer for RenderLineLayer {
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 binders.bind_paint(res, render_data.geometry(), evaluated).vertices
             });
+            if let Some(raised) = raised {
+                let (ground, tile_id) = (cx.frame.ground.as_deref(), tile_id.to_unwrapped());
+                if let Some(heights) = cached.heights.update(res, bucket, raised.mode, ground, tile_id) {
+                    cached.mesh.bind_vertices(res, &heights);
+                }
+            }
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
-            if let Some((blocks, projection)) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
+            if let Some((blocks, projection)) =
+                self.uniforms(&cx.values.evaluated, &tile, cached, raised, cx.frame, res)
+            {
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
@@ -411,11 +484,21 @@ impl Layer for RenderLineLayer {
                 if let Some(atlases) = &cached.atlases {
                     atlases.bind(&cached.mesh, res, cx.frame);
                 }
-                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
+                if raised.is_none() {
+                    blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
+                    continue;
+                }
+                let camera_at = raised::camera_at(cx.frame.view, &tile_id.to_unwrapped()).as_vec2().to_array();
+                for part in RaisedPart::ALL {
+                    // A mesh's seq stays far below 2^56.
+                    let order = ((part as i64) << 56) + draw.order;
+                    let draw = Draw { order, depth: part.depth(), clip: false, ..draw };
+                    blocks.raised(part, camera_at).push(out.main(), &cached.mesh, tile_id, &projection, draw);
+                }
             }
         }
 
-        out.main().block(&Self::props(&cx.values.evaluated, cx.frame));
+        out.main().block(&Self::props(&cx.values.evaluated, raised.is_some(), opacity, cx.frame));
     }
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
@@ -469,6 +552,21 @@ impl Layer for RenderLineLayer {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
         let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
+        if let Some(heights) = geometry.heights() {
+            let offset = evaluated.line_offset.evaluate(&EvaluationContext::with_zoom_feature_state(
+                zoom,
+                Some(feature),
+                Some(feature_state),
+            ));
+            let line = RaisedLine {
+                width: Self::line_width(evaluated, feature, zoom, feature_state),
+                offset,
+                translate: *evaluated.line_translate.uniform(),
+                translate_anchor: *evaluated.line_translate_anchor.uniform(),
+            };
+            let closed = feature.feature_type() == FeatureType::Polygon;
+            return raised::hit(region, geometry, heights, closed, &line);
+        }
         // Translate query geometry
         let translated_query_geometry = mln_engine::query::translate_query_geometry(
             query_geometry,
@@ -520,19 +618,25 @@ fn line_program(has_dasharray: bool, has_pattern: bool, has_gradient: bool) -> (
 }
 
 /// The key of the lines' shader of `program` and `line_type`, which reads
-/// `uniforms`, in `projection`.
+/// `uniforms`, in `projection`, of lines at their height if `raised`.
 fn line_key(
     res: &mut Resources<'_>,
     program: &'static Program,
     line_type: LineType,
     uniforms: Uniforms,
     projection: ProjectionVariant,
+    raised: bool,
 ) -> ShaderKey {
+    // Raised lines stand on terrain by their heights alone, which have the
+    // ground's in them.
+    let projection = ProjectionVariant::new(projection.is_globe(), false);
     let mut key = res.shader_key(program, uniforms, projection);
     if matches!(line_type, LineType::Gradient | LineType::GradientSdf) {
         key = key.with_define(programs::LINE_GRADIENT);
     }
-    if shader_tile_clip(res.caps(), projection) {
+    if raised {
+        key = key.with_define(programs::LINE_HEIGHT);
+    } else if shader_tile_clip(res.caps(), projection) {
         key = key.with_define(programs::TILE_CLIP);
     }
     key
@@ -589,7 +693,8 @@ impl RenderLineLayer {
             LineType::Gradient => textures[LINE_RAMP_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?),
             LineType::Simple => {}
         }
-        let shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant);
+        let raised = cx.base.raised;
+        let shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant, raised.is_some());
         if let Some(atlases) = &atlases {
             // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);
@@ -599,10 +704,19 @@ impl RenderLineLayer {
         // A gradient has a ramp only where the bucket has clipped lines,
         // whose progress it moved.
         let progress = if gradient { Some(bucket_vertices(geometry, &bucket.progress)?) } else { None };
+        // The heights without the ground, which the frame's draws put them on.
+        let mut heights = DrawnHeights::default();
+        // A bucket of data from before the source had heights has none.
+        if raised.is_some() && bucket.raised.len() != bucket.vertices.len() {
+            return None;
+        }
+        let flat =
+            raised.and_then(|raised| heights.update(res, bucket, raised.mode, None, UnwrappedTileID::new(0, 0, 0)));
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
         let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
             .into_iter()
             .chain(progress.as_ref().map(VertexBinding::of::<LineProgressVertex>))
+            .chain(flat)
             .chain(paint.vertices)
             .collect();
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
@@ -621,7 +735,8 @@ impl RenderLineLayer {
             textures,
         });
         let color_ramp_version = gradient.then_some(self.color_ramp_version);
-        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp_version })
+        let dash_cap = dash_pattern_cap(bucket);
+        Some(LineTile { mesh, atlases, line_type, heights, passes, dash_cap, color_ramp_version })
     }
 
     /// The texture of the color ramp of `values` for the clipped lines of
@@ -677,6 +792,7 @@ impl RenderLineLayer {
         layer: &EvaluatedLayer<Line>,
         tile: &LineUniformTile<'_>,
         cached: &LineTile,
+        raised: Option<Raised>,
         frame: &LayerFrame<'_>,
         res: &mut Resources<'_>,
     ) -> Option<(LineBlocks, ProjectionUBO)> {
@@ -689,15 +805,20 @@ impl RenderLineLayer {
         let int_zoom = state.integer_zoom();
         let pixel_scale = frame.pixel_scale() as f32;
 
-        let projection = tile_projection_ubo(
-            &tile_id,
-            frame,
-            TileTransform {
-                translate: *evaluated.line_translate.uniform(),
-                anchor: *evaluated.line_translate_anchor.uniform(),
-                ..TileTransform::NONE
-            },
-        );
+        let transform = TileTransform {
+            translate: *evaluated.line_translate.uniform(),
+            anchor: *evaluated.line_translate_anchor.uniform(),
+            ..TileTransform::NONE
+        };
+        let projection = if let Some(raised) = raised {
+            // As extrusions project, whose depth raised lines test: over
+            // terrain, with the matrix that the ground's depth is of.
+            let matrix = if frame.terrain { TileMatrix::Main } else { TileMatrix::NearClipped };
+            let nearer = raised.nearer(frame.terrain);
+            tile_projection_ubo_nearer(&tile_id, frame, TileTransform { matrix, ..transform }, nearer)
+        } else {
+            tile_projection_ubo(&tile_id, frame, transform)
+        };
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
@@ -711,6 +832,9 @@ impl RenderLineLayer {
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
                 ramp_height,
+                raised_part: 0.0,
+                pad1: 0.0,
+                camera_at: [0.0; 2],
             }),
             LineType::Pattern => {
                 let texture_size =
@@ -725,9 +849,8 @@ impl RenderLineLayer {
                     pattern_from_t: binders.line_pattern.interpolation_factor(zoom).0,
                     pattern_to_t: binders.line_pattern.interpolation_factor(zoom).1,
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
-                    pad1: 0.0,
-                    pad2: 0.0,
-                    pad3: 0.0,
+                    raised_part: 0.0,
+                    camera_at: [0.0; 2],
                 };
                 let pattern = evaluated.line_pattern.faded();
                 let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| cast_tlbr(position.tlbr()));
@@ -797,6 +920,9 @@ impl RenderLineLayer {
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
                     atlas_height: sdf.atlas_height,
                     ramp_height,
+                    raised_part: 0.0,
+                    pad1: 0.0,
+                    camera_at: [0.0; 2],
                 };
                 let tile_props = LineSDFTilePropsUBO { sdfgamma: sdf.sdfgamma, mix: crossfade.t, pad1: 0.0, pad2: 0.0 };
                 LineBlocks::Sdf(drawable, tile_props)
@@ -805,9 +931,16 @@ impl RenderLineLayer {
         Some((blocks, projection))
     }
 
-    /// The block of the layer's values that its draws share.
-    fn props(layer: &EvaluatedLayer<Line>, frame: &LayerFrame<'_>) -> LineEvaluatedPropsUBO {
+    /// The block of the layer's values that its draws share, and the
+    /// opacity of raised lines (`raised`).
+    fn props(
+        layer: &EvaluatedLayer<Line>,
+        raised: bool,
+        raised_opacity: f32,
+        frame: &LayerFrame<'_>,
+    ) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
+        let lighting_mix = *evaluated.line_lighting_mix.uniform();
         LineEvaluatedPropsUBO {
             color: evaluated.line_color.constant_or(&LinePaintProperties::default_line_color()).to_premultiplied(),
             blur: evaluated.line_blur.constant_or(&LinePaintProperties::default_line_blur()),
@@ -816,8 +949,14 @@ impl RenderLineLayer {
             offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
             width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
             floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
-            lighting_mix: crate::layers::layer_lighting_mix(frame, *evaluated.line_lighting_mix.uniform()),
-            pad1: 0.0,
+            // The ground's lighting isn't for what is above it: raised lines
+            // are lit only by their own mix.
+            lighting_mix: if raised {
+                crate::layers::draped_lighting_mix(lighting_mix).unwrap_or_default()
+            } else {
+                crate::layers::layer_lighting_mix(frame, lighting_mix)
+            },
+            raised_opacity,
         }
     }
 }

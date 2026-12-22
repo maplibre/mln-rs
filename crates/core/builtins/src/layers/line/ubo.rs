@@ -20,6 +20,14 @@ uniform_block! {
         pub width_t: f32,
         /// The rows of the tile's color ramp, under a gradient.
         pub ramp_height: f32,
+
+        /// Which part of a raised line the draw draws
+        /// ([`RaisedPart`](super::layer::RaisedPart)).
+        pub raised_part: f32,
+        pub pad1: f32,
+        /// The point under the camera, in tile units, which a raised line's
+        /// climbs face.
+        pub camera_at: [f32; 2],
     }
 }
 
@@ -40,9 +48,10 @@ uniform_block! {
         pub pattern_from_t: f32,
         pub pattern_to_t: f32,
         pub floorwidth_t: f32,
-        pub pad1: f32,
-        pub pad2: f32,
-        pub pad3: f32,
+
+        /// As in [`LineDrawableUBO`].
+        pub raised_part: f32,
+        pub camera_at: [f32; 2],
     }
 }
 
@@ -83,6 +92,11 @@ uniform_block! {
         pub atlas_height: f32,
         /// The rows of the tile's color ramp, under dashes over a gradient.
         pub ramp_height: f32,
+
+        /// As in [`LineDrawableUBO`].
+        pub raised_part: f32,
+        pub pad1: f32,
+        pub camera_at: [f32; 2],
     }
 }
 
@@ -107,19 +121,21 @@ uniform_block! {
         pub width: f32,
         pub floorwidth: f32,
         pub lighting_mix: f32,
-        pub pad1: f32,
+        /// What a raised line's color is multiplied by, where
+        /// `line-layer-opacity` can't composite the layer.
+        pub raised_opacity: f32,
     }
 }
 
 /// Any line per-drawable uniform block, as large as the largest,
-/// `LineSDFDrawableUBO`'s 64 bytes: the element of the buffer that the draws
+/// `LineSDFDrawableUBO`'s 80 bytes: the element of the buffer that the draws
 /// of a layer's programs write.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C, align(16))]
 pub struct LineDrawableUnionUBO {
-    bytes: [u8; 64],
+    bytes: [u8; 80],
 }
-const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 4 * 16);
+const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 5 * 16);
 
 /// Any line per-tile uniform block, as large as the largest,
 /// `LinePatternTilePropsUBO`'s 64 bytes: the element of the buffer that the

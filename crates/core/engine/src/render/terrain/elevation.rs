@@ -140,6 +140,14 @@ pub struct TerrainElevation {
     clearance_zooms: Vec<u8>,
 }
 
+impl TerrainElevation {
+    /// How many times higher the ground draws than its DEM says.
+    #[must_use]
+    pub fn exaggeration(&self) -> f32 {
+        self.exaggeration
+    }
+}
+
 impl fmt::Debug for TerrainElevation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TerrainElevation")
@@ -1068,6 +1076,12 @@ impl<'a> TileGround<'a> {
     #[must_use]
     pub fn new(ground: &'a TerrainElevation, tile: UnwrappedTileID) -> Self {
         TileGround { ground, tile }
+    }
+
+    /// How many times higher the ground draws than its DEM says.
+    #[must_use]
+    pub fn exaggeration(&self) -> f32 {
+        self.ground.exaggeration
     }
 
     /// Pre-resolves the DEM tile(s) covering inclusive tile-unit `bounds` for

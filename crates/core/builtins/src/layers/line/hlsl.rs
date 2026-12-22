@@ -1,5 +1,31 @@
 use mln_gfx::shaders::source::HlslSource;
 
+/// Which fragments of a raised line are its draw's.
+const RAISED_FRAGMENT: &str = r"
+#ifdef LINE_HEIGHT
+// Whether the fragment is of the draw of a raised line that writes depth: the
+// line inside its antialiased edges, and at least the middle half of it,
+// however thin or blurred it is. The other draw has the edges, through which
+// what is drawn later behind the line shows. `shown` is how much of a dash or a
+// pattern is there.
+bool raised_line_writes_depth(float dist, float2 width2, float alpha, float shown, float drawn) {
+    float from_edge = width2.y > 0.0 ? min(width2.x - dist, dist - width2.y) : width2.x - dist;
+    float half_width = width2.y > 0.0 ? (width2.x - width2.y) / 2.0 : width2.x;
+    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
+}
+
+// Whether another draw of the raised line, or another tile, has the fragment.
+// A stencil mask of the tile lies on the ground and can't clip what is above
+// it, so this clips by the line's place in the tile's plane. The tile ends a
+// hundredth of a pixel early on both sides, so that of the tiles on either side
+// of a seam through pixels' centers one draws them, whatever the rounding.
+bool raised_line_discards(float3 raised, bool writes_depth) {
+    float2 at = raised.xy + fwidth(raised.xy) * 0.01;
+    return any(at < 0.0) || any(at >= 8192.0) || writes_depth != (raised.z < 0.5);
+}
+#endif
+";
+
 const PROJECT_LINE: &str = r"
 // The maximum allowed miter limit is 2.0 at the moment. The extrude normal is stored
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
@@ -29,6 +55,14 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
+#ifdef LINE_HEIGHT
+    // Where the line climbs, it faces the camera: it spreads across the way
+    // from the point under the camera.
+    float2 from_camera = pos - drawableVector[ubo_index].camera_at;
+    float camera_distance = length(from_camera);
+    float2 right = camera_distance > 0.0 ? float2(-from_camera.y, from_camera.x) / camera_distance : float2(1.0, 0.0);
+    a_extrude = lerp(a_extrude, right * a_extrude.x, input.a_height.y);
+#endif
     float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
@@ -38,15 +72,28 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     float ratio = drawableVector[ubo_index].ratio;
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
-    float4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
     float2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
+#ifdef LINE_HEIGHT
+    float4 projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, input.a_height.x);
+    output.position = projectTileFor3D(extrudedPos, input.a_height.x);
+#else
+    float4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
     output.position = projectTile(extrudedPos);
+#endif
     output.tile_x = antimeridianClipX(extrudedPos);
     output.globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0));
     float4 projected_extrude = output.position - projected_no_extrude;
 #else
     float4 projected_extrude = mul(MLN_PROJECTION.matrix, float4(dist / ratio, 0.0, 0.0));
+#ifdef LINE_HEIGHT
+    float2 extrudedPos = pos + (offset2 + dist) / ratio;
+    output.position = mul(MLN_PROJECTION.matrix, float4(pos + offset2 / ratio, input.a_height.x, 1.0)) + projected_extrude;
+#else
     output.position = applyLayerDepth(mul(MLN_PROJECTION.matrix, float4(pos + offset2 / ratio, 0.0, 1.0)) + projected_extrude);
+#endif
+#endif
+#ifdef LINE_HEIGHT
+    output.raised = float3(extrudedPos, drawableVector[ubo_index].raised_part);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -79,6 +126,9 @@ struct Varyings {
 #ifdef PROJECTION_GLOBE
     float tile_x : TEXCOORD6;
     float3 globe_normal : TEXCOORD7;
+#endif
+#ifdef LINE_HEIGHT
+    float3 raised : TEXCOORD8;
 #endif
 };
 ",
@@ -125,7 +175,9 @@ Varyings main(VertexInput input) {
 }
 ",
     ],
-    fragment: &[r"
+    fragment: &[
+        RAISED_FRAGMENT,
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -167,9 +219,17 @@ float4 main(Varyings input) : SV_Target {
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+    float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+#ifdef LINE_HEIGHT
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, alpha, 1.0, drawn.a))) {
+        discard;
+    }
+#endif
+    return drawn;
 }
-"],
+",
+    ],
 };
 
 pub(crate) const LINE_PATTERN: HlslSource = HlslSource {
@@ -198,6 +258,9 @@ struct Varyings {
 #ifdef PROJECTION_GLOBE
     float tile_x : TEXCOORD9;
     float3 globe_normal : TEXCOORD10;
+#endif
+#ifdef LINE_HEIGHT
+    float3 raised : TEXCOORD11;
 #endif
 };
 ",
@@ -253,7 +316,9 @@ Varyings main(VertexInput input) {
 }
 ",
     ],
-    fragment: &[r"
+    fragment: &[
+        RAISED_FRAGMENT,
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -347,9 +412,17 @@ float4 main(Varyings input) : SV_Target {
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+    float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+#ifdef LINE_HEIGHT
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, alpha, color.a, drawn.a))) {
+        discard;
+    }
+#endif
+    return drawn;
 }
-"],
+",
+    ],
 };
 
 pub(crate) const LINE_SDF: HlslSource = HlslSource {
@@ -381,6 +454,9 @@ struct Varyings {
 #endif
 #if !defined(HAS_UNIFORM_u_dasharray)
     nointerpolation float dash_width : TEXCOORD10;
+#endif
+#ifdef LINE_HEIGHT
+    float3 raised : TEXCOORD12;
 #endif
 };
 ",
@@ -456,7 +532,9 @@ Varyings main(VertexInput input) {
 }
 ",
     ],
-    fragment: &[r"
+    fragment: &[
+        RAISED_FRAGMENT,
+        r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -513,15 +591,24 @@ float4 main(Varyings input) : SV_Target {
 #else
     float sdfgamma = tilePropsVector[ubo_index].sdfgamma / input.dash_width;
 #endif
-    float alpha = clamp(min(dist - (input.width2.y - blur2), input.width2.x - dist) / blur2, 0.0, 1.0) *
-                  smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
+    float edge_alpha = clamp(min(dist - (input.width2.y - blur2), input.width2.x - dist) / blur2, 0.0, 1.0);
+    float sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
+    float alpha = edge_alpha * sdf_alpha;
 
 #ifdef PROJECTION_GLOBE
     float ndotl = mln_globe_ndotl(input.globe_normal);
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+    float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+#ifdef LINE_HEIGHT
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, edge_alpha, sdf_alpha, drawn.a))) {
+        discard;
+    }
+#endif
+    return drawn;
 }
-"],
+",
+    ],
 };

@@ -13,6 +13,8 @@ impl StyleLayerType for Line {
     type PaintProperties = LinePaintProperties<Transitionable>;
     type Extra = ();
 
+    const DRAWS_HEIGHTS: bool = true;
+
     fn layer_blend(paint: &LinePaintProperties<PossiblyEvaluated>) -> LayerBlendType {
         *paint.line_layer_blend.uniform()
     }

@@ -12,7 +12,7 @@ fn convert(json: &str) -> Result<GeoJSONOptions, String> {
 fn options_read_the_members_they_have() {
     let converted = convert(
         r#"{"maxzoom": 1, "buffer": 2, "tolerance": 3, "cluster": true, "clusterRadius": 4, "clusterMaxZoom": 5,
-            "clusterMinPoints": 6, "lineMetrics": true, "generateId": true,
+            "clusterMinPoints": 6, "lineMetrics": true, "heightMode": "ground", "generateId": true,
             "clusterProperties": {
                 "max": ["max", ["get", "scalerank"]],
                 "sum": [["+", ["accumulated"], ["get", "sum"]], ["get", "scalerank"]]
@@ -35,6 +35,7 @@ fn options_read_the_members_they_have() {
             converted.generate_id
         )
     );
+    assert_eq!((HeightMode::None, HeightMode::Ground), (defaults.height_mode, converted.height_mode));
     assert_eq!(["max", "sum"], *converted.cluster_properties.keys().map(String::as_str).collect::<Vec<_>>());
 
     let empty = convert("{}").unwrap();
@@ -80,6 +81,7 @@ fn an_invalid_option_fails_the_options_and_names_itself() {
     for (json, error) in [
         (r#"{"maxzoom": "should not be a string"}"#, "GeoJSON source maxzoom"),
         (r#"{"generateId": "yes"}"#, "GeoJSON source generateId"),
+        (r#"{"heightMode": "terrain"}"#, "GeoJSON source heightMode"),
         (r#"{"promoteId": 1}"#, "GeoJSON source promoteId"),
         (r#"{"promoteId": {}}"#, "GeoJSON source promoteId"),
         (r#"{"promoteId": {"a": "foo", "b": "bar"}}"#, "GeoJSON source promoteId"),

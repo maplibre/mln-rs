@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::error::Error;
 use crate::feature::{Identifier, PropertyMap, Value, ValueRef};
 use crate::geometry::{FeatureType, Point};
+use crate::types::HeightMode;
 
 /// Normalized vector tile coordinates. Each geometry coordinate represents a
 /// point in a bidimensional space, varying from -V...0...+V, where V is the
@@ -13,23 +14,45 @@ pub type GeometryCoordinate = Point<i16>;
 
 pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 
+/// The heights of a geometry's points, of a source whose positions have them.
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
+pub struct Heights {
+    /// What the heights are above; never [`HeightMode::None`].
+    pub mode: HeightMode,
+    /// In meters, numbered from 0 across the geometry's rings in order.
+    pub meters: Vec<f32>,
+}
+
 /// The rings or lines of a feature's geometry, with the triangles of a
-/// pre-tessellated polygon.
+/// pre-tessellated polygon, and the heights of its points.
 ///
-/// `Clone` keeps the triangles. `==` compares only the rings: the triangles
-/// are a tessellation of them.
+/// `Clone` keeps the triangles and the heights. `==` compares only the rings.
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
     /// The pre-tessellated triangles of an MLT polygon feature.
     /// Clones share them, such as an overzoomed tile's copies of its ancestor's geometry.
     triangles: Option<Arc<[u32]>>,
+    /// Boxed, as few sources have them.
+    heights: Option<Box<Heights>>,
 }
 
 impl GeometryCollection {
     #[must_use]
     pub const fn new() -> Self {
-        GeometryCollection { rings: Vec::new(), triangles: None }
+        GeometryCollection { rings: Vec::new(), triangles: None, heights: None }
+    }
+
+    /// The heights of the points of the rings; `None` where the source has
+    /// none. Nothing checks that there are as many as points.
+    #[must_use]
+    pub fn heights(&self) -> Option<&Heights> {
+        self.heights.as_deref()
+    }
+
+    /// Sets the [heights](Self::heights).
+    pub fn set_heights(&mut self, heights: Heights) {
+        self.heights = Some(Box::new(heights));
     }
 
     /// The triangles of a pre-tessellated polygon: three indices per
@@ -55,7 +78,7 @@ impl PartialEq for GeometryCollection {
 
 impl From<Vec<GeometryCoordinates>> for GeometryCollection {
     fn from(rings: Vec<GeometryCoordinates>) -> Self {
-        GeometryCollection { rings, triangles: None }
+        GeometryCollection { rings, triangles: None, heights: None }
     }
 }
 

@@ -14,6 +14,36 @@ macro_rules! line_constants {
     };
 }
 
+/// Which fragments of a raised line are its draw's.
+macro_rules! raised_fragment {
+    () => {
+        r"
+#if defined(LINE_HEIGHT)
+// Whether the fragment is of the draw of a raised line that writes depth: the
+// line inside its antialiased edges, and at least the middle half of it,
+// however thin or blurred it is. The other draw has the edges, through which
+// what is drawn later behind the line shows. `shown` is how much of a dash or a
+// pattern is there.
+static bool raised_line_writes_depth(float dist, float2 width2, float alpha, float shown, float drawn) {
+    const float from_edge = width2.y > 0.0 ? min(width2.x - dist, dist - width2.y) : width2.x - dist;
+    const float half_width = width2.y > 0.0 ? (width2.x - width2.y) / 2.0 : width2.x;
+    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
+}
+
+// Whether another draw of the raised line, or another tile, has the fragment.
+// A stencil mask of the tile lies on the ground and can't clip what is above
+// it, so this clips by the line's place in the tile's plane. The tile ends a
+// hundredth of a pixel early on both sides, so that of the tiles on either side
+// of a seam through pixels' centers one draws them, whatever the rounding.
+static bool raised_line_discards(float3 raised, bool writes_depth) {
+    const float2 at = raised.xy + fwidth(raised.xy) * 0.01;
+    return any(at < 0.0) || any(at >= 8192.0) || writes_depth != (raised.z < 0.5);
+}
+#endif
+"
+    };
+}
+
 macro_rules! project_line {
     () => {
         r"
@@ -29,8 +59,18 @@ macro_rules! project_line {
     const float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     const float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
+#if defined(LINE_HEIGHT)
+    // Where the line climbs, it faces the camera: it spreads across the way
+    // from the point under the camera.
+    const float2 from_camera = pos - float2(drawable.camera_at);
+    const float camera_distance = length(from_camera);
+    const float2 right = camera_distance > 0.0 ? float2(-from_camera.y, from_camera.x) / camera_distance : float2(1.0, 0.0);
+    const float2 extrude = mix(a_extrude, right * a_extrude.x, vertx.height.y);
+#else
+    const float2 extrude = a_extrude;
+#endif
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
-    const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
+    const float2 dist = outset * extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
@@ -38,14 +78,24 @@ macro_rules! project_line {
 
 #if defined(PROJECTION_GLOBE)
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector[uboIndex]);
-    const float4 projected_no_extrude = projectTile(pos + offset2 / drawable.ratio * adjustedThickness, projectionVector[uboIndex]);
     const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio * adjustedThickness;
+#if defined(LINE_HEIGHT)
+    const float4 projected_no_extrude = projectTileFor3D(pos + offset2 / drawable.ratio * adjustedThickness, vertx.height.x, projectionVector[uboIndex]);
+    const float4 position = projectTileFor3D(extrudedPos, vertx.height.x, projectionVector[uboIndex]);
+#else
+    const float4 projected_no_extrude = projectTile(pos + offset2 / drawable.ratio * adjustedThickness, projectionVector[uboIndex]);
     const float4 position = projectTile(extrudedPos, projectionVector[uboIndex]);
+#endif
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     device const ProjectionUBO& projection = projectionVector[uboIndex];
     const float4 projected_extrude = projection.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
+#if defined(LINE_HEIGHT)
+    const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio;
+    const float4 position = projection.matrix * float4(pos + offset2 / drawable.ratio, vertx.height.x, 1.0) + projected_extrude;
+#else
     const float4 position = applyLayerDepth(projection.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projection);
+#endif
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -67,6 +117,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float3 raised;
 #endif
     float2 width2;
     float linesofar;
@@ -131,6 +184,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
+#if defined(LINE_HEIGHT)
+        .raised       = float3(extrudedPos, drawable.raised_part),
+#endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
@@ -154,6 +210,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
+",
+        raised_fragment!(),
+        r"
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 
 #if defined(PROJECTION_GLOBE)
@@ -248,7 +307,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
+    float4 drawn = mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+#if defined(LINE_HEIGHT)
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(in.raised, raised_line_writes_depth(dist, in.width2, alpha, color.a, drawn.a))) {
+        discard_fragment();
+    }
+#endif
+    return half4(drawn);
 }
 ",
     ),
@@ -267,6 +333,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float3 raised;
 #endif
     float2 width2;
     float2 normal;
@@ -349,6 +418,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
+#if defined(LINE_HEIGHT)
+        .raised       = float3(extrudedPos, drawable.raised_part),
+#endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
@@ -376,6 +448,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
+",
+        raised_fragment!(),
+        r"
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 
 #if defined(PROJECTION_GLOBE)
@@ -434,15 +509,23 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float sdfgamma = tileProps.sdfgamma / in.dash_width;
 #endif
-    const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0) *
-                        smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
+    const float edge_alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
+    const float sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
+    const float alpha = edge_alpha * sdf_alpha;
 
 #if defined(PROJECTION_GLOBE)
     const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
+    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+#if defined(LINE_HEIGHT)
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(in.raised, raised_line_writes_depth(dist, in.width2, edge_alpha, sdf_alpha, drawn.a))) {
+        discard_fragment();
+    }
+#endif
+    return half4(drawn);
 }
 ",
     ),
@@ -461,6 +544,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float3 raised;
 #endif
     float2 width2;
     float2 normal;
@@ -514,6 +600,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tile_x      = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
+#if defined(LINE_HEIGHT)
+        .raised       = float3(extrudedPos, drawable.raised_part),
+#endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,
         .gamma_scale = half(extrude_length_without_perspective / extrude_length_with_perspective),
@@ -533,6 +622,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
+",
+        raised_fragment!(),
+        r"
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 #if defined(PROJECTION_GLOBE)
     if (clippedAtAntimeridian(in.tile_x)) {
@@ -573,7 +665,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
+    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+#if defined(LINE_HEIGHT)
+    drawn *= props.raised_opacity;
+    if (raised_line_discards(in.raised, raised_line_writes_depth(dist, in.width2, alpha, 1.0, drawn.a))) {
+        discard_fragment();
+    }
+#endif
+    return half4(drawn);
 }
 ",
     ),

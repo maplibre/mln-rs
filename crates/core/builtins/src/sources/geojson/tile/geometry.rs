@@ -17,16 +17,18 @@ pub(super) const Y: usize = 1;
 pub(super) struct Vertex {
     pub(super) x: f64,
     pub(super) y: f64,
+    /// In meters; 0 in a source without heights.
+    pub(super) height: f32,
     /// The squared distance that simplifying the line through this point
     /// would move it by: a tile keeps the points that matter more than its
     /// squared tolerance. Ends of lines and points that cutting adds have 1,
     /// more than any tolerance.
-    pub(super) importance: f64,
+    pub(super) importance: f32,
 }
 
 impl Vertex {
-    pub(super) fn new(x: f64, y: f64, importance: f64) -> Self {
-        Vertex { x, y, importance }
+    pub(super) fn new(x: f64, y: f64, height: f32, importance: f32) -> Self {
+        Vertex { x, y, height, importance }
     }
 
     /// The coordinate on `AXIS`.
@@ -36,6 +38,13 @@ impl Vertex {
 
     pub(super) fn coord(self) -> Coord {
         Coord { x: self.x, y: self.y }
+    }
+
+    /// How far `other` is in the world square, with a meter of height
+    /// `height_scale` long there.
+    pub(super) fn distance(self, other: Vertex, height_scale: f64) -> f64 {
+        let across = (other.x - self.x).hypot(other.y - self.y);
+        if height_scale == 0.0 { across } else { across.hypot(f64::from(other.height - self.height) * height_scale) }
     }
 
     pub(super) fn same_position(self, other: Vertex) -> bool {
@@ -53,6 +62,9 @@ pub(super) struct Line {
     /// tracks them only with line metrics.
     pub(super) start: f64,
     pub(super) end: f64,
+    /// How long a meter of height is in the world square, for lengths along
+    /// a line that climbs; 0 in a source without heights.
+    pub(super) height_scale: f64,
 }
 
 /// A polygon's ring, or what cutting left of one.

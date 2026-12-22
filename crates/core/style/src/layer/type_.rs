@@ -281,6 +281,11 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
         None
     }
 
+    /// Whether the type's layers draw the heights of their source's positions
+    /// (a GeoJSON source's `heightMode`): over a source that has them, they
+    /// draw as 3D geometry above the ground rather than on it.
+    const DRAWS_HEIGHTS: bool = false;
+
     /// The property that names the collision groups the layer is in, if the
     /// type has one, such as a symbol layer's
     /// `org.maplibre.mlnrs:symbol-collision-groups`. What the layer places
@@ -500,6 +505,11 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>>;
 
+    /// [`StyleLayerType::DRAWS_HEIGHTS`] of the layer's type.
+    fn draws_heights(&self) -> bool {
+        false
+    }
+
     /// [`StyleLayerType::collision_groups`] of the layer.
     fn collision_groups(&self) -> Option<&PropertyValue<Vec<String>>> {
         None
@@ -578,6 +588,10 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>> {
         T::content_elevation(self)
+    }
+
+    fn draws_heights(&self) -> bool {
+        T::DRAWS_HEIGHTS
     }
 
     fn collision_groups(&self) -> Option<&PropertyValue<Vec<String>>> {

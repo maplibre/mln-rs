@@ -35,6 +35,57 @@ pub fn geometry(geometry: geojson::Geometry) -> Result<Geometry<f64>, Error> {
     Geometry::try_from(geometry)
 }
 
+/// The heights of the positions of each of [`features`]' features: their Z
+/// coordinates in meters, 0 for a position without one, in the order that
+/// `geo_types` holds the positions, which closes the rings that aren't.
+#[must_use]
+pub fn heights(geojson: &GeoJson) -> Vec<Vec<f32>> {
+    let of = |geometry: Option<&geojson::Geometry>| {
+        let mut heights = Vec::new();
+        if let Some(geometry) = geometry {
+            add_heights(&geometry.value, &mut heights);
+        }
+        heights
+    };
+    match geojson {
+        GeoJson::Geometry(g) => vec![of(Some(g))],
+        GeoJson::Feature(f) => vec![of(f.geometry.as_ref())],
+        GeoJson::FeatureCollection(c) => c.features.iter().map(|f| of(f.geometry.as_ref())).collect(),
+    }
+}
+
+fn add_heights(value: &GeometryValue, heights: &mut Vec<f32>) {
+    /// Higher than any map shows, and low enough to measure with.
+    const MAX: f64 = 1e9;
+    let height = |p: &Position| {
+        let z = p.as_slice().get(2).copied().filter(|z| z.is_finite());
+        z.map_or(0.0, |z| z.clamp(-MAX, MAX) as f32)
+    };
+    let line = |line: &[Position], heights: &mut Vec<f32>| heights.extend(line.iter().map(height));
+    let ring = |ring: &[Position], heights: &mut Vec<f32>| {
+        line(ring, heights);
+        if let (Some(first), Some(last)) = (ring.first(), ring.last())
+            && first.as_slice().get(..2) != last.as_slice().get(..2)
+        {
+            heights.push(height(first));
+        }
+    };
+    match value {
+        GeometryValue::Point { coordinates } => heights.push(height(coordinates)),
+        GeometryValue::MultiPoint { coordinates } | GeometryValue::LineString { coordinates } => {
+            line(coordinates, heights);
+        }
+        GeometryValue::MultiLineString { coordinates } => coordinates.iter().for_each(|l| line(l, heights)),
+        GeometryValue::Polygon { coordinates } => coordinates.iter().for_each(|r| ring(r, heights)),
+        GeometryValue::MultiPolygon { coordinates } => coordinates.iter().flatten().for_each(|r| ring(r, heights)),
+        GeometryValue::GeometryCollection { geometries } => {
+            for geometry in geometries {
+                add_heights(&geometry.value, heights);
+            }
+        }
+    }
+}
+
 fn check_positions(value: &GeometryValue) -> Result<(), Error> {
     let check = |p: &Position| if p.len() < 2 { Err(Error::PositionTooShort(p.len())) } else { Ok(()) };
     match value {
@@ -199,6 +250,27 @@ mod tests {
         assert_eq!(features.len(), 1);
         assert!(matches!(features[0].geometry, Some(Geometry::LineString(_))));
         assert!(features[0].properties.is_empty());
+    }
+
+    /// A height for each position that the features hold: a ring that isn't
+    /// closed holds its first position again.
+    #[test]
+    fn heights_match_the_positions() {
+        let geojson: GeoJson = json!({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {}, "geometry": null},
+            {"type": "Feature", "properties": {}, "geometry": {"type": "GeometryCollection", "geometries": [
+                {"type": "LineString", "coordinates": [[0, 0, 5], [1, 0], [2, 0, -7.5, 9]]},
+                {"type": "Polygon", "coordinates": [[[0, 0, 1], [1, 0, 2], [1, 1, 3]]]},
+            ]}},
+        ]})
+        .to_string()
+        .parse()
+        .unwrap();
+        assert_eq!(heights(&geojson), [vec![], vec![5.0, 0.0, -7.5, 1.0, 2.0, 3.0, 1.0]]);
+        let features = features(geojson).unwrap();
+        let Some(Geometry::GeometryCollection(parts)) = &features[1].geometry else { panic!("{features:?}") };
+        let Geometry::Polygon(polygon) = &parts.0[1] else { panic!("{parts:?}") };
+        assert_eq!(polygon.exterior().0.len(), 4);
     }
 
     /// The crate reads `[1]` as a position, and its conversion would index

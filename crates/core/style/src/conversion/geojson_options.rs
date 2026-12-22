@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use super::{Convertible, Error};
+use super::{Converter as _, Convertible, Error};
 use crate::expression::Functions;
 use crate::expression::parse::create_expression;
 use crate::filter::convert_filter;
 use crate::sources::geojson::{ClusterProperties, GeoJSONOptions};
+use crate::types::HeightMode;
 
 // A number outside an option's integer range saturates (`as`).
 
@@ -96,6 +97,14 @@ pub fn convert_geojson_options(
             error.message = "GeoJSON source lineMetrics value must be a boolean".to_owned();
             return None;
         }
+    }
+
+    if let Some(height_mode_value) = value.object_member("heightMode") {
+        let Some(height_mode) = HeightMode::convert(&height_mode_value, error) else {
+            error.message = "GeoJSON source heightMode value must be none, ground or absolute".to_owned();
+            return None;
+        };
+        options.height_mode = height_mode;
     }
 
     if let Some(generate_id_value) = value.object_member("generateId") {

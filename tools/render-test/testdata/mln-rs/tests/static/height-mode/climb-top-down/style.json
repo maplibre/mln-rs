@@ -1,0 +1,92 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Masts around the point under the camera lean away from it, each as wide as another.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 13.5,
+  "sources": {
+    "masts": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              0.004,
+              0,
+              0
+            ],
+            [
+              0.004,
+              0,
+              700
+            ]
+          ],
+          [
+            [
+              -0.004,
+              0,
+              0
+            ],
+            [
+              -0.004,
+              0,
+              700
+            ]
+          ],
+          [
+            [
+              0,
+              0.004,
+              0
+            ],
+            [
+              0,
+              0.004,
+              700
+            ]
+          ],
+          [
+            [
+              0.003,
+              -0.003,
+              0
+            ],
+            [
+              0.003,
+              -0.003,
+              700
+            ]
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "masts",
+      "type": "line",
+      "source": "masts",
+      "paint": {
+        "line-color": "red",
+        "line-width": 8
+      }
+    }
+  ]
+}

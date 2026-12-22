@@ -1,0 +1,87 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query finds a line above the terrain where the terrain raises it to.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        60,
+        115
+      ]
+    }
+  },
+  "center": [
+    11.52,
+    47.36
+  ],
+  "zoom": 11,
+  "pitch": 60,
+  "terrain": {
+    "source": "terrain",
+    "exaggeration": 1.5
+  },
+  "sources": {
+    "repeat": {
+      "type": "raster",
+      "tiles": [
+        "local://tiles/white-with-x.png"
+      ],
+      "tileSize": 256
+    },
+    "terrain": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/terrain-shading/{z}-{x}-{y}.terrain.png"
+      ],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  11.42,
+                  47.34,
+                  400
+                ],
+                [
+                  11.62,
+                  47.38,
+                  400
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "ground"
+    }
+  },
+  "layers": [
+    {
+      "id": "repeat",
+      "type": "raster",
+      "source": "repeat"
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 6
+      }
+    }
+  ]
+}

@@ -209,6 +209,7 @@ fn given_cover(kind: mln_style::layer::SourceKind) -> crate::source::Cover {
         overscale: !raster,
         prefetch: true,
         synchronous: false,
+        heights: None,
     }
 }
 

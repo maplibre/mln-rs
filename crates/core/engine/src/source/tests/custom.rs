@@ -533,6 +533,7 @@ fn synchronous_missing_during_refresh_re_plans_to_parent_fallback() {
                 overscale: false,
                 prefetch: false,
                 synchronous: false,
+                heights: None,
             })
         }
 
