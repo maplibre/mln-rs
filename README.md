@@ -72,9 +72,8 @@ properties. Adding a layer or setting a property explicitly returns an error.
   (fully lit). Background, fill, line, raster, hillshade and color relief layers
   inherit this value. Circle, heatmap and symbol layers default to `0`. Set
   `org.maplibre.mlnrs:<type>-lighting-mix` on a layer to override its default.
-  Terrain uses the DEM slope and the globe uses the surface normal. Setting the
-  root mix makes the globe's atmosphere share the ground's sun direction, color
-  and intensity. The mix controls only the surface, so the sun stays in place
-  even at zero. Use `sky.atmosphere-blend` to adjust the haze. When a non-normal
-  blend requires terrain layers with different mixes to share a texture, each
-  layer receives flat lighting before blending.
+  Terrain uses the DEM slope and the globe uses the surface normal. The
+  atmosphere follows the sun's direction, color and intensity independently of
+  the ground mix. Use `sky.atmosphere-blend` to adjust its visibility. When a
+  non-normal blend requires terrain layers with different mixes to share a
+  texture, each layer receives flat lighting before blending.

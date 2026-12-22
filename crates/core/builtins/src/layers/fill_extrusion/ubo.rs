@@ -55,10 +55,9 @@ uniform_block! {
     /// `roof_height` is negative for roofs as high as their shape's pitch
     /// makes them, which their vertices hold. `opacity` is what the
     /// draws multiply their color by, besides each extrusion's own opacity
-    /// where it has one. `light_position` is the light in the map's
-    /// frame, x east, y south and z up, and `globe_light_position` the same
-    /// light in the unit sphere's frame, turned from the frame of the
-    /// sphere's surface at the map's center. The variants that darken the
+    /// where it has one. `light_position` uses inward wall normals in the
+    /// map frame. `globe_light_position` points toward the sun in the
+    /// unit sphere's frame. The variants that darken the
     /// walls near the ground read how much, from 0 to 1
     /// (`wall_occlusion_intensity`), and over how many meters up the walls
     /// the darkening fades (`wall_occlusion_radius`).

@@ -1,16 +1,11 @@
-use std::f64::consts::PI;
-
-use glam::{DMat3, DMat4, DVec3, Vec3};
+use glam::{DMat4, Vec3};
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{Gpu, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
 use mln_style::color::Color;
-use mln_style::geo::WrapMode;
-use mln_style::types::LightAnchorType;
 
-use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::draws::{Depth, Draw, SingleDraw, SubLayer};
 use crate::draw::indexes::DrawIndexes;
@@ -18,7 +13,7 @@ use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
 use crate::draw::projection::globe_ray_matrix;
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
-use crate::render::light::{EvaluatedLight, GroundLight};
+use crate::render::light::GroundLight;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::sky::EvaluatedSky;
 use crate::render::static_data::RenderStaticData;
@@ -39,28 +34,6 @@ fn fullscreen_draw(context: &mut Context, shader: ShaderKey, color_mode: ColorMo
     };
     let mesh = Mesh::new(context, shader, color_mode, CullFaceMode::disabled(), geometry, Textures::default());
     SingleDraw::new(mesh, Draw { depth, ..Draw::DEFAULT })
-}
-
-/// Without ground lighting the atmosphere uses a globe-wide sun. A map-anchored light
-/// is fixed to the globe, so its direction is already in that frame. A
-/// viewport-anchored light is fixed to the view, so it goes back through the
-/// globe's rotation into the view, inverted.
-fn standalone_sun(light: &EvaluatedLight, state: &View) -> Vec3 {
-    let position = light.position.uniform().cartesian();
-    let mut sun = -DVec3::new(f64::from(position[0]), f64::from(position[1]), f64::from(position[2]));
-
-    if *light.anchor.uniform() == LightAnchorType::Viewport {
-        let center = state.center(WrapMode::Unwrapped);
-        let view_to_globe = DMat3::from_rotation_y(center.longitude() * PI / 180.0)
-            * DMat3::from_rotation_x(-center.latitude() * PI / 180.0)
-            * DMat3::from_rotation_z(-state.bearing_rad())
-            * DMat3::from_rotation_x(state.pitch())
-            * DMat3::from_rotation_z(-state.roll())
-            * DMat3::from_rotation_z(state.north_orientation_angle());
-        sun = view_to_globe * sun;
-    }
-
-    sun.as_vec3()
 }
 
 /// The atmosphere's height in the globe's radii: 100 km over the Earth's.
@@ -97,7 +70,6 @@ impl SkyPass {
         gpu: &mut dyn Gpu,
         parameters: &mut PaintParameters<'_>,
         evaluated: Option<&EvaluatedSky>,
-        ground_lighting: bool,
     ) {
         let state = parameters.view();
         let viewport_size = parameters.renderable_size;
@@ -161,18 +133,12 @@ impl SkyPass {
             fullscreen_draw(context, shader, ColorMode::screen(), Depth::Volume { mask: DepthMaskType::ReadOnly })
         });
 
-        // The ground mix changes the surface response, never the position of
-        // the sun. Keep the same light even when the mix reaches zero.
-        let (sun, direct) = if ground_lighting {
-            let ground = GroundLight::of(light, state);
-            (Vec3::from_array(ground.globe_dir), Vec3::from_array(ground.direct))
-        } else {
-            (standalone_sun(light, state), Vec3::ONE)
-        };
+        let sun = GroundLight::of(light, state);
+        let direct = Vec3::from_array(sun.direct);
         let props = AtmospherePropsUBO {
             inv_view_projection: state.inverse_globe_view_projection_matrix().as_mat4().to_cols_array(),
             camera_position: camera.as_vec3().extend(0.0).to_array(),
-            sun_position: sun.extend(atmosphere_blend).to_array(),
+            sun_position: Vec3::from_array(sun.globe_dir).extend(atmosphere_blend).to_array(),
             sunlight: direct.extend(direct.max_element()).to_array(),
         };
         atmosphere.block(&props).write(gpu, context, ());
@@ -194,35 +160,5 @@ impl SkyPass {
     #[must_use]
     pub(crate) fn has_atmosphere(&self) -> bool {
         self.atmosphere.is_some()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use approx::assert_abs_diff_eq;
-    use mln_style::geo::UnwrappedLatLng;
-    use mln_style::property::evaluated::Evaluated;
-    use mln_style::types::Position;
-
-    use super::*;
-    use crate::camera::{NorthOrientation, TransformState};
-
-    /// A viewport light at [1.5, 90, 90] stays on the right of the view. With
-    /// north down, that is west of the center: seen from 0°N 0°E, over 0°N
-    /// 90°W, which is -x in the globe's frame (+x points to 0°N 90°E, +y to
-    /// the North Pole and +z to 0°N 0°E).
-    #[test]
-    fn a_viewport_light_turns_with_the_north_orientation() {
-        let light = EvaluatedLight {
-            anchor: Evaluated::Constant(LightAnchorType::Viewport),
-            position: Evaluated::Constant(Position::new([1.5, 90.0, 90.0])),
-            ..EvaluatedLight::default()
-        };
-        let mut state = TransformState::default();
-        state.set_size(mln_style::size::Size::new(512, 512));
-        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
-        state.set_north_orientation(NorthOrientation::Downwards);
-        let sun = standalone_sun(&light, state.view());
-        assert_abs_diff_eq!(Vec3::new(-1.5, 0.0, 0.0), sun, epsilon = 1e-5);
     }
 }

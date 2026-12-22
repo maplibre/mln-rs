@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Turning off direct light leaves only ambient ground light, with no solar glow.",
+      "description": "With no root ground mix and zero direct intensity, the atmosphere adds no glow. The background opts into ambient ground light.",
       "width": 256,
       "height": 256
     }
@@ -29,8 +29,7 @@
     "color": "#ffb86c",
     "intensity": 0,
     "ambient-color": "#7ea3d8",
-    "ambient-intensity": 0.45,
-    "org.maplibre.mlnrs:ground-lighting-mix": 1
+    "ambient-intensity": 0.45
   },
   "sources": {},
   "layers": [
@@ -38,7 +37,8 @@
       "id": "surface",
       "type": "background",
       "paint": {
-        "background-color": "#7589a0"
+        "background-color": "#7589a0",
+        "org.maplibre.mlnrs:background-lighting-mix": 1
       }
     }
   ]

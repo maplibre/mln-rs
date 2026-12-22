@@ -7,7 +7,7 @@ use mln_style::property::stage::{PossiblyEvaluated, Transitioning};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 
 use crate::camera::View;
-use crate::render::shadow::{globe_tangent_frame, light_position};
+use crate::render::shadow::{globe_sun_vector, light_position};
 
 pub(crate) type TransitioningLight = LightProperties<Transitioning>;
 /// The style's light, evaluated for the frame.
@@ -41,16 +41,7 @@ impl GroundLight {
             if len.is_finite() && len > 1e-6 { (v / len).to_array() } else { [0.0, 0.0, 1.0] }
         };
         let map_dir = normalize(light_position(light, view));
-        // `map_dir.xy` points away from the light (shadow direction) while
-        // `map_dir.z` points toward it; negate `xy` so `globe_dir` points
-        // toward the light on the unit sphere (e.g. azimuth 90° lights the
-        // eastern hemisphere).
-        let (east, south, up) = globe_tangent_frame(view);
-        let globe_dir = normalize(
-            (east * (-f64::from(map_dir[0])) + south * (-f64::from(map_dir[1])) + up * f64::from(map_dir[2]))
-                .as_vec3()
-                .to_array(),
-        );
+        let globe_dir = normalize(globe_sun_vector(map_dir, view));
         let intensity = light.intensity.uniform().clamp(0.0, 1.0);
         let [lr, lg, lb, _] = light.color.uniform().to_premultiplied();
         let direct = [lr * intensity, lg * intensity, lb * intensity];
@@ -133,10 +124,6 @@ impl RenderLight {
         self.transitioning.has_transition()
     }
 
-    pub(crate) fn ground_lighting_configured(&self) -> bool {
-        !self.transitioning.ground_lighting_mix.is_undefined()
-    }
-
     pub(crate) fn evaluated(&self) -> &EvaluatedLight {
         &self.evaluated
     }
@@ -152,7 +139,7 @@ mod tests {
     use mln_style::types::{LightAnchorType, Position};
 
     use super::GroundLight;
-    use crate::camera::View;
+    use crate::camera::{NorthOrientation, TransformState, View};
 
     fn light_with(
         position: Position,
@@ -215,6 +202,19 @@ mod tests {
         assert_abs_diff_eq!(half_lit[0] * (1.0 - half_darkening[0]), 0.15, epsilon = 1e-5);
         assert_abs_diff_eq!(half_lit[1] * (1.0 - half_darkening[1]), 0.20, epsilon = 1e-5);
         assert_abs_diff_eq!(half_lit[2] * (1.0 - half_darkening[2]), 0.35, epsilon = 1e-5);
+    }
+
+    #[test]
+    fn a_viewport_light_turns_with_the_north_orientation() {
+        let mut light = light_with(Position::new([1.5, 90.0, 90.0]), Color::white(), 0.5, None, None);
+        light.anchor = Evaluated::Constant(LightAnchorType::Viewport);
+        let mut state = TransformState::default();
+        state.set_size(mln_style::size::Size::new(512, 512));
+        state.set_lat_lng_zoom(&mln_style::geo::UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
+        state.set_north_orientation(NorthOrientation::Downwards);
+        // With north down, the right side of the view is west of the center.
+        let sun = GroundLight::of(&light, state.view());
+        assert_abs_diff_eq!(glam::Vec3::from_array(sun.globe_dir), -glam::Vec3::X, epsilon = 1e-5);
     }
 
     #[test]

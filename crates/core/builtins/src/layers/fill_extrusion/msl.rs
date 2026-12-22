@@ -117,7 +117,7 @@ float3 light_at(const float2 pos, device const ProjectionUBO& projection, device
     const float3 east = normalize(float3(up.z, 0.0, -up.x));
     const float3 south = cross(east, up);
     const float3 light = float3(props.globe_light_position);
-    const float3 turned = float3(dot(light, east), dot(light, south), dot(light, up));
+    const float3 turned = float3(-dot(light, east), -dot(light, south), dot(light, up));
     return mix(float3(props.light_position), turned, projection.projection_transition);
 #else
     return float3(props.light_position);
