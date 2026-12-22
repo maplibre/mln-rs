@@ -1,0 +1,199 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 432,
+      "height": 288,
+      "description": "A lit onion dome bulges beyond its walls. At zero roof height the same roof retracts to the wall line and lies flat."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": 16
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000969,
+                    0.001
+                  ],
+                  [
+                    0.00095694,
+                    0.001045
+                  ],
+                  [
+                    0.000924,
+                    0.00107794
+                  ],
+                  [
+                    0.000879,
+                    0.00109
+                  ],
+                  [
+                    0.000834,
+                    0.00107794
+                  ],
+                  [
+                    0.00080106,
+                    0.001045
+                  ],
+                  [
+                    0.000789,
+                    0.001
+                  ],
+                  [
+                    0.00080106,
+                    0.000955
+                  ],
+                  [
+                    0.000834,
+                    0.00092206
+                  ],
+                  [
+                    0.000879,
+                    0.00091
+                  ],
+                  [
+                    0.000924,
+                    0.00092206
+                  ],
+                  [
+                    0.00095694,
+                    0.000955
+                  ],
+                  [
+                    0.000969,
+                    0.001
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": 0
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.001211,
+                    0.001
+                  ],
+                  [
+                    0.00119894,
+                    0.001045
+                  ],
+                  [
+                    0.001166,
+                    0.00107794
+                  ],
+                  [
+                    0.001121,
+                    0.00109
+                  ],
+                  [
+                    0.001076,
+                    0.00107794
+                  ],
+                  [
+                    0.00104306,
+                    0.001045
+                  ],
+                  [
+                    0.001031,
+                    0.001
+                  ],
+                  [
+                    0.00104306,
+                    0.000955
+                  ],
+                  [
+                    0.001076,
+                    0.00092206
+                  ],
+                  [
+                    0.001121,
+                    0.00091
+                  ],
+                  [
+                    0.001166,
+                    0.00092206
+                  ],
+                  [
+                    0.00119894,
+                    0.000955
+                  ],
+                  [
+                    0.001211,
+                    0.001
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "center": [
+    0.001,
+    0.001133
+  ],
+  "zoom": 18.64,
+  "pitch": 66,
+  "bearing": 0,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8e4dc"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-color": "#d9cfc0",
+        "fill-extrusion-roof-color": "#b4533a",
+        "fill-extrusion-height": [
+          "+",
+          11,
+          [
+            "get",
+            "roof"
+          ]
+        ],
+        "fill-extrusion-roof-height": [
+          "get",
+          "roof"
+        ]
+      },
+      "layout": {
+        "fill-extrusion-roof-shape": "onion"
+      }
+    }
+  ],
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      120,
+      58
+    ],
+    "intensity": 0.52
+  }
+}

@@ -84,11 +84,10 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
     ) -> f32;
     /// The bucket of the layout, with no features yet.
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Self::Type>) -> Self::Bucket;
-    /// Adds `feature`, the feature at `index`, with its `geometry` and the
-    /// patterns of its layers, to `bucket`.
+    /// Adds `feature` to `bucket` and indexes the geometry it draws for queries.
     fn add_feature(
         bucket: &mut Self::Bucket,
-        cx: &BuildCx<'_, Self::Type>,
+        cx: &mut BuildCx<'_, Self::Type>,
         index: usize,
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
@@ -224,7 +223,6 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                     record_sdf_pattern(&mut bucket, layer_id, &pattern.max);
                 }
 
-                cx.index(i, &geometries);
                 S::add_feature(&mut bucket, cx, i, &feature, &geometries, patterns, tessellator);
                 Ok(())
             };
@@ -282,13 +280,14 @@ impl PatternLayoutSpec for FillLayoutSpec {
     }
     fn add_feature(
         bucket: &mut FillBucket,
-        cx: &BuildCx<'_, Fill>,
+        cx: &mut BuildCx<'_, Fill>,
         index: usize,
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        cx.index(index, geometry);
         bucket.add_geometry(geometry, cx.canonical(), tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
@@ -338,13 +337,14 @@ impl PatternLayoutSpec for LineLayoutSpec {
     }
     fn add_feature(
         bucket: &mut LineBucket,
-        cx: &BuildCx<'_, Line>,
+        cx: &mut BuildCx<'_, Line>,
         index: usize,
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        cx.index(index, geometry);
         bucket.add_geometry(geometry, feature, cx.canonical(), cx.world(), tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));

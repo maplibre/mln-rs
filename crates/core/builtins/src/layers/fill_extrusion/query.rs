@@ -116,6 +116,9 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             let laid_out = extrusion.roof.lay_out(&polygon, &region.tile_id.canonical, [x, y], tessellator)?;
             let roof_height = if extrusion.roof_height < 0.0 { laid_out.pitch_height() } else { extrusion.roof_height };
             let roof_height = roof_height.min((height - extrusion.base).max(0.0));
+            if roof_height == 0.0 && !laid_out.roof.downward.is_empty() {
+                return None;
+            }
             let top = |p: &GeometryCoordinate, fraction: f32| {
                 show(p, ground + height - roof_height * (1.0 - f64::from(fraction)))
             };

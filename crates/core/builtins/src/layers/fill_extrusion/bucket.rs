@@ -609,13 +609,33 @@ impl FillExtrusionBucket {
 
         let vertices = self.vertices.get_mut();
         let surface_first = vertices.len();
-        vertices.extend(built.vertices.iter().map(|vertex| Self::layout_vertex(vertex.at, 0, true, None)));
+        // A flattened fan would cover recesses. At zero
+        // height draw the triangulated footprint from the outline instead.
+        // Pitched walls have no shared normal, leaving bits 2–4 of a2.x
+        // for the flat cap, the bulb and the underside respectively.
+        let onion = !built.downward.is_empty();
+        if onion {
+            for v in &mut vertices[first..surface_first] {
+                v.a2[0] |= 4;
+            }
+            vertices.extend(built.vertices.iter().zip(&built.downward).map(|(v, &down)| FillExtrusionLayoutVertex {
+                a1: [v.at.x, v.at.y],
+                a2: [1 | 8 | (u16::from(down) << 4), 0],
+            }));
+        } else {
+            vertices.extend(built.vertices.iter().map(|vertex| Self::layout_vertex(vertex.at, 0, true, None)));
+        }
         roofs.extend(built.vertices.iter().map(|vertex| {
             FillExtrusionRoofVertex::surface(vertex.fraction, height, vertex.gradient.as_dvec2() * height_units)
         }));
         let skip = (surface_first - first) as u32;
         let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.triangle_segments };
-        triangles.add(vertices, first, built.triangles.iter().map(|triangle| triangle.map(|i| i + skip)));
+        let mesh = built.triangles.iter().map(|triangle| triangle.map(|i| i + skip));
+        if onion {
+            triangles.add(vertices, first, mesh.chain(built.flat_cap.iter().copied()));
+        } else {
+            triangles.add(vertices, first, mesh);
+        }
         true
     }
 
@@ -757,7 +777,7 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
 
     fn add_feature(
         bucket: &mut FillExtrusionBucket,
-        cx: &BuildCx<'_, FillExtrusion>,
+        cx: &mut BuildCx<'_, FillExtrusion>,
         index: usize,
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
@@ -769,6 +789,14 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         let whole = roof.footprints(feature);
         bucket.add_geometry(whole.as_deref().unwrap_or(geometry), cx.canonical(), &roof, tessellator);
         let length = bucket.vertices.len();
+        if roof.shape == FillExtrusionRoofShapeType::Onion {
+            // A line of sight can hit the bulge without reaching a wall.
+            let positions =
+                bucket.vertices.data()[first..length].iter().map(|v| Point::new(v.a1[0], v.a1[1])).collect::<Vec<_>>();
+            cx.index(index, &GeometryCollection::from(vec![positions]));
+        } else {
+            cx.index(index, geometry);
+        }
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
         let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());
         if by_elevation && length > first {

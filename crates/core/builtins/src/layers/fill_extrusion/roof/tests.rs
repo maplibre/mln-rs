@@ -54,13 +54,14 @@ fn outline(roof: &Roof) -> Vec<Vec<(Point<i16>, f32)>> {
     roof.rings().map(|(ring, rises)| ring.iter().copied().zip(rises.iter().copied()).collect()).collect()
 }
 
-/// The area of `roof`'s surface as seen from above.
+/// Signed projected area. The underside of an overhang cancels
+/// the part of the upper surface beyond the walls.
 fn area(roof: &Roof) -> f64 {
     let at = |i: u32| {
         let p = roof.vertices[i as usize].at;
         DVec2::new(f64::from(p.x), f64::from(p.y))
     };
-    roof.triangles.iter().map(|&[a, b, c]| (at(b) - at(a)).perp_dot(at(c) - at(a)).abs() / 2.0).sum()
+    roof.triangles.iter().map(|&[a, b, c]| (at(c) - at(a)).perp_dot(at(b) - at(a)) / 2.0).sum()
 }
 
 /// Checks that `roof` closes the top of its polygon's walls: every edge of
@@ -167,7 +168,7 @@ fn a_roof_closes_the_top_of_its_walls(
     let facing = matches!(shape, SideHipped | SideHalfHipped).then_some(DVec2::X);
     let roof = roof(&rings, shape, facing).unwrap_or_else(|| panic!("{label}: no roof"));
     assert_closed(&roof, &label);
-    // It covers the polygon and no more.
+    // The projected area, counting the underside with its sign, matches the walls.
     let ring_area = |ring: &Vec<Point<i16>>| {
         let sum: i64 = ring
             .windows(2)

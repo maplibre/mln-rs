@@ -57,13 +57,13 @@ macro_rules! roof_height {
 /// A roof vertex's `top`, how high it is, and `normal`, which way its
 /// surface faces: at the extrusion's height and up, or on a roof that isn't
 /// flat, as far down from there as the vertex is from the roof's top, on a
-/// surface with the vertex's slope. The normal leans the way the roof rises,
-/// into the extrusion, as the walls' normals point: the light's x and y
-/// point away from the light.
+/// surface with the vertex's slope. The underside of an overhang reverses
+/// the normal. At zero roof height the outline replaces the bulb.
 macro_rules! roof_surface {
     () => {
         concat!(
             r"
+    highp vec2 roof_pos = vec2(a_pos);
     highp float top = height;
     vec3 normal = vec3(0.0, 0.0, 1.0);
 #ifdef PITCHED_ROOFS
@@ -71,7 +71,11 @@ macro_rules! roof_surface {
             roof_height!(),
             r"
     top -= roof_height * (1.0 - float(a_roof.x) / 65535.0);
-    normal = normalize(vec3((vec2(a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+    bool down = (uint(a_decimals_ed.x) & 16u) != 0u && roof_height > 0.0;
+    normal = normalize(vec3((vec2(a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
+    if (roof_pitch_height > 0.0 && (uint(a_decimals_ed.x) & (roof_height == 0.0 ? 8u : 4u)) != 0u) {
+        roof_pos = vec2(0.0);
+    }
 #endif
 "
         )
@@ -463,13 +467,13 @@ void main() {
     float ele = 0.0;
 #endif
     float z = top + ele;
-    gl_Position = projectTileFor3D(vec2(a_pos), z);
+    gl_Position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     v_wall_height = 1.0e9;
 #endif
 
-    vec2 light = light_of(normal, light_at(vec2(a_pos)), t, base, height);
-    set_plain_color(color, normal, light, opacity, z - ele, MLN_ELEM(drawableVector).color_t, vec2(a_pos), z);
+    vec2 light = light_of(normal, light_at(roof_pos), t, base, height);
+    set_plain_color(color, normal, light, opacity, z - ele, MLN_ELEM(drawableVector).color_t, roof_pos, z);
 #if defined(ELEVATION_COLOR) && !defined(WALL_OCCLUSION)
     if (roofed) {
         v_color = shade(roof_color, light, opacity, 1.0);
@@ -816,7 +820,7 @@ void main() {
     float ele = 0.0;
 #endif
     float z = top + ele;
-    gl_Position = projectTileFor3D(vec2(a_pos), z);
+    gl_Position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     v_wall_height = 1.0e9;
 #endif
@@ -858,7 +862,7 @@ void main() {
     vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    vec2 pos = vec2(a_pos); // extrusion top
+    vec2 pos = roof_pos; // extrusion top
 
     float ndotl = clamp(dot(normal, light_at(pos)), 0.0, 1.0);
     highp float peak = max(0.5 + props.light_intensity, 1.0);
