@@ -941,11 +941,7 @@ fn draw(
     orchestrator.account_main_pass_groups(parameters, pass.targets.depth_stencil.is_some(), &mut state);
     parameters.with_pass(gpu, pass, state, |gpu, parameters| {
         // The sky.
-        if let Some(sky) = orchestrator.sky() {
-            parameters.pass_state.pass = Pass::Translucent;
-            parameters.pass_state.current_layer = num_draw_groups as u32 + 1;
-            sky.render(gpu, parameters);
-        }
+        orchestrator.sky_pass().render_sky(gpu, parameters, num_draw_groups as u32 + 1);
 
         // The opaque pass: front to back with the depth buffer, except on the
         // globe, where 2D layers carry no depth and are painted bottom to top.
@@ -969,11 +965,7 @@ fn draw(
         orchestrator.render_draw_groups(gpu, parameters, DrawOrder::BottomUp);
 
         // The atmosphere.
-        if let Some(atmosphere) = orchestrator.atmosphere() {
-            parameters.pass_state.pass = Pass::Translucent;
-            parameters.pass_state.current_layer = num_draw_groups as u32 + 1;
-            atmosphere.render(gpu, parameters);
-        }
+        orchestrator.sky_pass().render_atmosphere(gpu, parameters, num_draw_groups as u32 + 1);
 
         // The frame, where it drew into the layer composite's texture, copied
         // into the target.

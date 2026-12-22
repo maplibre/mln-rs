@@ -687,22 +687,20 @@ impl Layer {
         Ok(geometry)
     }
 
-    /// The triangles of the tessellated polygons: each polygon and
-    /// multi-polygon takes the next count of triangles from the index
-    /// buffer. A feature whose triangles name a vertex it doesn't have, or
-    /// that the counts run out before, has none.
+    /// The triangles of the tessellated polygons.
+    /// The triangle offsets give every feature a run of the index buffer, an empty one for a point or a line.
+    /// A polygon gets no triangles if its run is missing or names a vertex outside the polygon.
     fn triangles(&self) -> Option<Triangles> {
         let values = &self.geometry;
-        let (indices, counts) = (values.index_buffer()?, values.triangle_offsets()?);
+        let (indices, offsets) = (values.index_buffer()?, values.triangle_offsets()?);
         let mut rebased = Vec::with_capacity(indices.len());
         let mut of_feature = vec![None; self.len()];
         let (mut ring_lens, mut ring_shifts) = (Vec::new(), Vec::new());
-        let mut runs = counts.windows(2);
         for (index, &t) in values.vector_types().iter().enumerate() {
             if !matches!(t, GeometryType::Polygon | GeometryType::MultiPolygon) {
                 continue;
             }
-            let Some(run) = runs.next() else { break };
+            let Some(run) = offsets.get(index..index + 2) else { break };
             let Some(corners) = indices.get(run[0] as usize * 3..run[1] as usize * 3) else { break };
             if corners.is_empty() {
                 continue;
@@ -875,7 +873,7 @@ mod tests {
     use std::path::Path;
 
     use mln_style::geometry::Point;
-    use mlt_core::encoder::{EncoderConfig, Network, Profile};
+    use mlt_core::encoder::{EncoderConfig, Network, Profile, Tessellation};
     use mlt_core::geo_types::Coord;
     use mlt_core::{LayerWriter, PropKind};
 
@@ -956,6 +954,24 @@ mod tests {
         });
         let here = std::ptr::from_ref(tile.layer("admin").unwrap().0) as usize;
         assert!(layers.iter().all(|&layer| layer == here));
+    }
+
+    /// The point has an empty run in the triangle offsets, and the polygon's run comes after it.
+    #[test]
+    fn a_polygon_after_a_point_carries_its_triangles() {
+        let mut layer = LayerWriter::new("l", EXTENT as u32).unwrap();
+        let mut point = layer.feature(GeometryType::Point);
+        point.points([Coord { x: 5, y: 5 }]).unwrap();
+        point.finish().unwrap();
+        let mut polygon = layer.feature(GeometryType::Polygon);
+        polygon.exterior_ring([Coord { x: 0, y: 0 }, Coord { x: 100, y: 0 }, Coord { x: 100, y: 100 }]).unwrap();
+        polygon.finish().unwrap();
+        let config =
+            EncoderConfig::from_profile(Profile::Web(Network::Offline)).with_tessellation(Tessellation::Always);
+        let tile = MltTile::new(Arc::new(layer.encode(config).unwrap()));
+        let polygon = tile.layer("l").unwrap().feature(1).unwrap();
+        assert_eq!(polygon.feature_type(), FeatureType::Polygon);
+        assert_eq!(polygon.geometry().unwrap().triangles(), [1, 2, 0]);
     }
 
     fn rebase(corners: &[u32], first_vertex: u32, rings: &[(u32, u32)]) -> Option<Vec<u32>> {

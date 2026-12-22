@@ -549,11 +549,17 @@ pub struct mln_network_state {
  MLN_NETWORK_STATUS_ONLINE otherwise.*/
     pub status: mln_network_status,
 }
+pub const MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT: mln_runtime_option_field = 1;
+/// The fields that mln_runtime_options sets explicitly.
+pub type mln_runtime_option_field = u32;
+/// A set of mln_runtime_option_field bits.
+pub type mln_runtime_option_fields = u32;
 /// Options for mln_runtime_create().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_options {
     pub size: u32,
+    pub fields: mln_runtime_option_fields,
     /** The directory that `asset://` URLs load from. Empty uses the working
  directory, or the app's assets on Android.*/
     pub asset_path: mln_buffer_view,
@@ -569,6 +575,10 @@ pub struct mln_runtime_options {
  browser, when the resource transform doesn't set its own. Empty uses the
  library's default.*/
     pub user_agent: mln_buffer_view,
+    /** Maximum number of background workers shared by this runtime's maps.
+ Workers start on demand. Omit for automatic sizing. An explicit count
+ must be positive and can exceed the automatic limit. Native only.*/
+    pub worker_thread_count: u32,
 }
 /// Statistics about the frames that a map renders.
 #[repr(C)]

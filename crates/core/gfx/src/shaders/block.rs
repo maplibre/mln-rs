@@ -182,10 +182,16 @@ macro_rules! uniform_block {
         }
     ) => {
         $(#[$meta])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+        #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
         #[repr(C, align(16))]
         $vis struct $name {
             $($(#[$member_meta])* pub $member: $ty,)*
+        }
+
+        impl ::core::default::Default for $name {
+            fn default() -> Self {
+                <Self as bytemuck::Zeroable>::zeroed()
+            }
         }
 
         const _: () = {
