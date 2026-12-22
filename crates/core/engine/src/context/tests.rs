@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -18,6 +19,28 @@ fn test_context() -> Context {
     let options =
         ContextOptions { network_status: Some(Arc::new(NetworkStatus::default())), ..ContextOptions::default() };
     Context::with_registry(&options, registry()).expect("create context")
+}
+
+#[test]
+fn automatic_worker_limit_leaves_room_for_rendering_and_scales_with_parallelism() {
+    let limit = |n| super::default_pool_threads(NonZeroUsize::new(n).unwrap());
+    assert_eq!(limit(1), 1);
+    assert_eq!(limit(2), 1);
+    assert_eq!(limit(3), 2);
+    assert_eq!(limit(4), 2);
+    assert_eq!(limit(6), 4);
+    assert_eq!(limit(8), 6);
+    assert_eq!(limit(12), 10);
+    assert_eq!(limit(32), 30);
+}
+
+#[test]
+fn explicit_worker_limit_replaces_the_automatic_limit() {
+    for count in [1, 12] {
+        let options = ContextOptions { worker_thread_count: NonZeroUsize::new(count), ..ContextOptions::default() };
+        let context = Context::with_registry(&options, registry()).unwrap();
+        assert_eq!(context.pool().threads(), count);
+    }
 }
 
 #[test]
