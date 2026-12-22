@@ -103,10 +103,32 @@ impl Light {
 
 /// Experimental `light` property name gated behind `enable_experimental_style()`.
 pub(crate) const EXPERIMENTAL_GROUND_LIGHTING_MIX: &str = "org.maplibre.mlnrs:ground-lighting-mix";
+/// Experimental `light.anchor` value gated behind `enable_experimental_style()`.
+pub(crate) const EXPERIMENTAL_LIGHT_ANCHOR_PLANET: &str = "org.maplibre.mlnrs:planet";
 
 fn is_experimental_light_property(name: &str) -> bool {
     name == EXPERIMENTAL_GROUND_LIGHTING_MIX
         || name.strip_suffix("-transition") == Some(EXPERIMENTAL_GROUND_LIGHTING_MIX)
+}
+
+fn contains_string(value: &Convertible<'_>, needle: &str) -> bool {
+    if value.to_string().as_deref() == Some(needle) {
+        return true;
+    }
+    if value.is_array() {
+        return (0..value.array_length()).any(|i| contains_string(&value.array_member(i), needle));
+    }
+    if value.is_object() {
+        let mut found = false;
+        let _ = value.each_member(|_, child| {
+            if contains_string(child, needle) {
+                found = true;
+            }
+            None
+        });
+        return found;
+    }
+    false
 }
 
 /// Converts the style's `light`, whose expressions parse against `functions`.
@@ -136,6 +158,16 @@ pub(crate) fn convert_light_with(
         };
         if !experimental_style && is_experimental_light_property(&name) {
             let message = format!("light: enable experimental style features to use '{name}'");
+            if skip_experimental {
+                tracing::warn!(target: crate::log_target::PARSE_STYLE, error = %message, "Style light property is invalid");
+                continue;
+            }
+            error.message = message;
+            return None;
+        }
+        if !experimental_style && name == "anchor" && contains_string(&member, EXPERIMENTAL_LIGHT_ANCHOR_PLANET) {
+            let message =
+                format!("light: enable experimental style features to use anchor '{EXPERIMENTAL_LIGHT_ANCHOR_PLANET}'");
             if skip_experimental {
                 tracing::warn!(target: crate::log_target::PARSE_STYLE, error = %message, "Style light property is invalid");
                 continue;

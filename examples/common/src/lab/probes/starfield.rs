@@ -89,6 +89,7 @@ impl StarfieldProbe {
             "version": 8,
             "name": "Night sky",
             "projection": { "type": "globe" },
+            "light": { "anchor": "viewport", "position": [1.5, 330, 150] },
             "sky": { "atmosphere-blend": 0.85, "sky-color": "#121839", "horizon-color": "#98cafa" },
             "sources": { "earth": { "type": "vector", "url": "https://tiles.openfreemap.org/planet" } },
             "layers": [

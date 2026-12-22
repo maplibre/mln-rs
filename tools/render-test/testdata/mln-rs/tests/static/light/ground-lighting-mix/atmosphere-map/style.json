@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "The warm glow follows the sunlit side of a rotated globe away from the prime meridian. The opposite side receives only cool ambient light.",
+      "description": "The Rayleigh atmosphere follows the sunlit side of a rotated globe away from the prime meridian with a warm terminator, while the opposite side receives only cool ambient light.",
       "width": 256,
       "height": 256
     }

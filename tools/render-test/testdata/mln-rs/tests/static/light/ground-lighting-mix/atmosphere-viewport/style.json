@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A viewport sun keeps its warm atmospheric glow on the left even when the map turns and the ground mix reaches zero.",
+      "description": "A viewport sun keeps the Rayleigh atmospheric glow on the left even when the map turns and the ground mix reaches zero.",
       "width": 256,
       "height": 256
     }

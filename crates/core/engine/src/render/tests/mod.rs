@@ -97,7 +97,7 @@ fn style_with_registry(registry: &crate::Registry, json: &str) -> Style {
         style.apply(Edit::AddLayer { layer: layer.clone(), before: None }).unwrap();
     }
     style.apply(Edit::SetTerrain(parsed.terrain().map(|terrain| (**terrain).clone()))).unwrap();
-    style.apply(Edit::SetSky(parsed.sky().map(|sky| (**sky).clone()))).unwrap();
+    style.apply(Edit::SetSky(parsed.sky().map(|sky| Box::new((**sky).clone())))).unwrap();
     style.apply(Edit::SetTransition(parsed.transition())).unwrap();
     style
 }

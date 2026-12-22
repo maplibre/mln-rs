@@ -15,6 +15,10 @@ const BASE_STYLE: &str = "liberty-3d";
 const BUILDING_3D_LAYER: &str = "building-3d";
 const GROUND_LIGHTING_MIX: &str = "org.maplibre.mlnrs:ground-lighting-mix";
 const SYMBOL_LIGHTING_MIX: &str = "org.maplibre.mlnrs:symbol-lighting-mix";
+const PLANET_LIGHT_ANCHOR: &str = "org.maplibre.mlnrs:planet";
+const ATMOSPHERE_RIM_BLEND: &str = "org.maplibre.mlnrs:atmosphere-rim-blend";
+const ATMOSPHERE_HALO_COLOR: &str = "org.maplibre.mlnrs:atmosphere-halo-color";
+const ATMOSPHERE_HALO_SIZE: &str = "org.maplibre.mlnrs:atmosphere-halo-size";
 
 const MIN_HOUR: f64 = 5.5;
 const MAX_HOUR: f64 = 20.0;
@@ -232,6 +236,29 @@ fn format_clock(hours: f64) -> String {
     format!("{h:02}:{m:02}")
 }
 
+/// Converts a local `(azimuth, polar)` sun direction at `(lat_deg, lon_deg)`
+/// into Earth's fixed planetary frame (`org.maplibre.mlnrs:planet`).
+fn local_to_planet_position(lat_deg: f64, lon_deg: f64, azimuth_deg: f64, polar_deg: f64) -> [f64; 3] {
+    let (sin_lng, cos_lng) = lon_deg.to_radians().sin_cos();
+    let (sin_lat, cos_lat) = lat_deg.to_radians().sin_cos();
+    let east = [cos_lng, 0.0, -sin_lng];
+    let south = [sin_lng * sin_lat, -cos_lat, cos_lng * sin_lat];
+    let up = [sin_lng * cos_lat, sin_lat, cos_lng * cos_lat];
+
+    let (sin_az, cos_az) = azimuth_deg.to_radians().sin_cos();
+    let (sin_p, cos_p) = polar_deg.to_radians().sin_cos();
+    let le = sin_az * sin_p;
+    let ls = -cos_az * sin_p;
+    let lu = cos_p;
+    let sx = east[0] * le + south[0] * ls + up[0] * lu;
+    let sy = east[1] * le + south[1] * ls + up[1] * lu;
+    let sz = east[2] * le + south[2] * ls + up[2] * lu;
+
+    let planet_polar = sz.clamp(-1.0, 1.0).acos().to_degrees();
+    let planet_azimuth = sx.atan2(sy).to_degrees().rem_euclid(360.0);
+    [1.5, planet_azimuth, planet_polar]
+}
+
 /// Snapshot of style state captured before patching so [`Probe::deactivate`]
 /// restores the host catalog style cleanly.
 #[derive(Default)]
@@ -295,11 +322,21 @@ impl SunlightProbe {
         sample
     }
 
+    fn active_city_preset(&self) -> &'static CityPreset {
+        CITIES.iter().find(|c| c.id == self.active_city).unwrap_or(&CITIES[0])
+    }
+
     fn light_json(&self, s: &DayKeyframe, transition_ms: u32) -> String {
         let tr = json!({ "duration": transition_ms, "delay": 0 });
+        let (anchor, position) = if self.viewport_light {
+            ("viewport", [1.5, s.azimuth, s.polar])
+        } else {
+            let city = self.active_city_preset();
+            (PLANET_LIGHT_ANCHOR, local_to_planet_position(city.lat, city.lon, s.azimuth, s.polar))
+        };
         json!({
-            "anchor": if self.viewport_light { "viewport" } else { "map" },
-            "position": [1.5, s.azimuth, s.polar],
+            "anchor": anchor,
+            "position": position,
             "position-transition": tr,
             "color": rgb_hex(s.sun_rgb),
             "color-transition": tr,
@@ -329,7 +366,10 @@ impl SunlightProbe {
             "sky-horizon-blend": 0.65,
             "horizon-fog-blend": 0.75,
             "fog-ground-blend": 0.6,
-            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 5, 0.35, 7, 0],
+            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 5, 0.15, 7, 0],
+            ATMOSPHERE_RIM_BLEND: ["interpolate", ["linear"], ["zoom"], 5, 1.0, 7, 0],
+            ATMOSPHERE_HALO_COLOR: "rgba(100, 175, 255, 0.4)",
+            ATMOSPHERE_HALO_SIZE: 0.08,
         })
         .to_string()
     }
@@ -526,6 +566,9 @@ impl Probe for SunlightProbe {
             ("places", ControlValue::String(place)) => {
                 if let Some(city) = CITIES.iter().find(|c| c.id == place) {
                     self.active_city = place;
+                    if !self.viewport_light {
+                        self.apply_light(cx);
+                    }
                     Self::fly_to_city(city, cx);
                 }
             }
@@ -685,7 +728,7 @@ mod tests {
         for (id, _, value) in settings {
             lab.set_control(id, ControlValue::Number(value), &mut map);
         }
-        assert_eq!(light(&map)["anchor"], "map");
+        assert_eq!(light(&map)["anchor"], PLANET_LIGHT_ANCHOR);
         lab.set_control("viewport_light", ControlValue::Bool(true), &mut map);
         let position = light(&map)["position"].clone();
         lab.set_control("animate", ControlValue::Bool(true), &mut map);

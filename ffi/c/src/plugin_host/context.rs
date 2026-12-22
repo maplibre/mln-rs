@@ -509,13 +509,14 @@ pub(crate) fn frame_info(handle: u64) -> Result<HostReply, Error> {
         placement_fade: f.placement_fade,
     };
     let light = f.light;
-    let anchor = match *light.anchor.uniform() {
-        LightAnchorType::Map => WireLightAnchor::Map,
-        LightAnchorType::Viewport => WireLightAnchor::Viewport,
+    let (anchor, position) = match *light.anchor.uniform() {
+        LightAnchorType::Map => (WireLightAnchor::Map, light.position.uniform().cartesian()),
+        LightAnchorType::Viewport => (WireLightAnchor::Viewport, light.position.uniform().cartesian()),
+        LightAnchorType::Planet => (WireLightAnchor::Map, mln_engine::draw::shadow::light_position(light, f.view)),
     };
     let light_info = WireLightInfo {
         anchor,
-        position: light.position.uniform().cartesian(),
+        position,
         color: from_color(*light.color.uniform()),
         intensity: *light.intensity.uniform(),
         ambient: light.ambient().map(|(color, intensity)| WireAmbientLight { color: from_color(color), intensity }),
