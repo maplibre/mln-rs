@@ -15,7 +15,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     if (props.axis.z != 0.0) {
         float t = 0.5 + dot(in.point, props.axis.xy);
         if (props.axis.z == 2.0) {
-            t = length(in.point * props.axis.xy);
+            t = length((in.point - props.params.zw) * props.axis.xy);
         }
         base = mix(base, props.end_color, clamp((t - props.axis.w) * props.params.x, 0.0, 1.0));
     }

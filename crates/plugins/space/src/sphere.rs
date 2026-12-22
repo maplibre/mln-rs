@@ -1,7 +1,7 @@
 //! The starfield and panorama use the same orientation at infinity.
 
 use glam::{Mat3, Mat4, Vec3};
-use mln_plugin::{Frame, LatLng, Result, TileId, TileTransform};
+use mln_plugin::{Frame, LatLng, Result, TileId, TileTransform, Vec2};
 
 // A direction has w = 0, dropping the camera and tile translations. On a flat
 // map express that same sphere in the local east, north, up frame at the center.
@@ -18,6 +18,18 @@ fn camera(frame: Frame<'_>) -> Result<Mat4> {
     let local = Mat4::from_rotation_x(info.center.latitude.to_radians() as f32)
         * Mat4::from_rotation_y(-info.center.longitude.to_radians() as f32);
     Ok(m * scale * local)
+}
+
+/// Where the map's center draws, in clip space: the middle of the viewport
+/// unless its padding or the camera's focus moves it.
+pub(crate) fn focal_point(frame: Frame<'_>) -> Result<Vec2> {
+    // The camera looks at the center, so project the direction it looks in:
+    // the one along which clip w grows, as w is the distance ahead of it.
+    let camera = camera(frame)?;
+    let ahead = camera.row(3).truncate();
+    let point = Vec3::new(camera.row(0).truncate().dot(ahead), camera.row(1).truncate().dot(ahead), 0.0)
+        / ahead.length_squared();
+    Ok(if point.is_finite() { Vec2::new(point.x, point.y) } else { Vec2::new(0.0, 0.0) })
 }
 
 pub(crate) fn projection(frame: Frame<'_>, center: LatLng, roll: f32) -> Result<Mat4> {
