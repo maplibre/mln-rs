@@ -45,6 +45,14 @@ pub(crate) struct SurfaceVertex {
     pub(crate) gradient: Vec2,
 }
 
+/// An overhanging roof retracts to the walls at zero height. Its
+/// underside has the opposite normal to a slope seen from above.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Overhang {
+    pub(crate) flat_at: Point<i16>,
+    pub(crate) downward: bool,
+}
+
 /// A polygon's roof.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Roof {
@@ -55,8 +63,9 @@ pub(crate) struct Roof {
     /// after ring.
     pub(crate) rises: Vec<f32>,
     pub(crate) vertices: Vec<SurfaceVertex>,
-    /// The surface's triangles, counter-clockwise in tile space, but for
-    /// those that stand upright, which face both ways.
+    /// One per surface vertex for roofs with an overhang, empty otherwise.
+    pub(crate) overhang: Vec<Overhang>,
+    /// The surface's triangles face outwards, including under overhangs.
     pub(crate) triangles: Vec<[u32; 3]>,
     /// The distance in tile units that the roof rises over: its height is
     /// this times the tangent of its pitch.
@@ -85,6 +94,7 @@ impl Roof {
         self.outline.iter_mut().for_each(Vec::clear);
         self.rises.clear();
         self.vertices.clear();
+        self.overhang.clear();
         self.triangles.clear();
         self.run = 0.0;
     }

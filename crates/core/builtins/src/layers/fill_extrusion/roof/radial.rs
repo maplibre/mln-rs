@@ -6,7 +6,7 @@ use glam::DVec2;
 use mln_style::types::FillExtrusionRoofShapeType;
 use smallvec::SmallVec;
 
-use super::{Footprint, Frame, Surface, Work};
+use super::{Footprint, Frame, Overhang, Surface, Work, snap};
 
 /// How far inside every edge's line the top has to be, in tile units, for
 /// each edge to have a side of the roof.
@@ -58,8 +58,8 @@ pub(super) fn profile(shape: FillExtrusionRoofShapeType) -> Profile {
                 (1.0 - angle.cos(), angle.sin(), slope)
             })
             .collect(),
-        // A steep flank rounds into a shoulder, then sweeps up to the
-        // tip. Each ring is inside the previous one, even at the widest part.
+        // A clipped onion needs one height at each inset to meet
+        // the walls. Keep its profile inside the frame.
         Onion => SmallVec::from_slice(&[
             (0.0, 0.0, 6.0),
             (0.02, 0.16, 3.4),
@@ -116,16 +116,23 @@ pub(super) fn build(
         return false;
     }
 
+    surface.roof.level_outline(footprint.polygon);
+    surface.roof.run = run;
+    if shape == Onion {
+        onion(&edges, top, surface);
+        return true;
+    }
+
     let steps = profile(shape);
     let gradient = |i: usize| {
         let (a, _, inward) = edges[i];
         inward / (top - a).dot(inward)
     };
     for (i, &(a, b, _)) in edges.iter().enumerate() {
-        // Smooth the light across each shared spoke, except at the tip
+        // Smooth the cone across each shared spoke, except at the tip
         // where each sector keeps its own slope.
         let face = gradient(i);
-        let (ga, gb) = if matches!(shape, Cone | Onion) {
+        let (ga, gb) = if shape == Cone {
             let n = edges.len();
             ((gradient((i + n - 1) % n) + face) * 0.5, (face + gradient((i + 1) % n)) * 0.5)
         } else {
@@ -146,7 +153,70 @@ pub(super) fn build(
             previous = Some((high_a, high_b));
         }
     }
-    surface.roof.level_outline(footprint.polygon);
-    surface.roof.run = run;
     true
+}
+
+/// Inset, height and signed slope of the onion's meridian. The lower
+/// rings flare out beyond the eaves, then the shoulder turns back in.
+/// The two rings either side of the vertical tangent have finite slopes.
+const ONION: &[(f64, f64, f64)] = &[
+    (0.0, 0.0, -0.82),
+    (-0.064, 0.065, -1.2),
+    (-0.110, 0.130, -1.85),
+    (-0.135, 0.195, -4.0),
+    (-0.140, 0.235, -16.0),
+    (-0.139, 0.270, 9.0),
+    (-0.120, 0.335, 2.2),
+    (-0.074, 0.402, 1.15),
+    (0.0, 0.470, 0.78),
+    (0.110, 0.545, 0.57),
+    (0.245, 0.615, 0.46),
+    (0.460, 0.705, 0.44),
+    (0.680, 0.806, 0.52),
+    (0.855, 0.904, 0.61),
+    (1.0, 1.0, 0.72),
+];
+
+/// Sweep the profile along each spoke, sharing it with the sectors
+/// on both sides. A spoke points from a wall corner toward the apex.
+fn onion(edges: &Edges, top: DVec2, surface: &mut Surface<'_>) {
+    let gradient = |i: usize| {
+        let (a, _, inward) = edges[i];
+        inward / (top - a).dot(inward)
+    };
+    let count = edges.len();
+    for (i, &(from, to, inward)) in edges.iter().enumerate() {
+        let previous = gradient((i + count - 1) % count);
+        let current = gradient(i);
+        let spoke = (previous + current) * 0.5;
+        // The apex belongs to the sector that ends at this spoke.
+        let tip = if (to - from).perp_dot(inward) > 0.0 { current } else { previous };
+        let wall = snap(from, surface.origin);
+        for &(inset, fraction, slope) in ONION {
+            let point = from.lerp(top, inset);
+            let g = if fraction == 1.0 { tip } else { spoke };
+            let index = surface.push_vertex(point, fraction, g * slope);
+            let at = surface.roof.vertices[index as usize].at;
+            surface
+                .roof
+                .overhang
+                .push(Overhang { flat_at: if inset < 0.0 { wall } else { at }, downward: slope < 0.0 });
+        }
+    }
+    // Follow the eave's winding through the turn of the profile. Sorting
+    // each triangle in plan would turn the underside inside out.
+    for (i, &(a, b, inward)) in edges.iter().enumerate() {
+        let mut left = (i * ONION.len()) as u32;
+        let mut right = (((i + 1) % count) * ONION.len()) as u32;
+        if (b - a).perp_dot(inward) > 0.0 {
+            std::mem::swap(&mut left, &mut right);
+        }
+        for step in 0..ONION.len() as u32 - 1 {
+            let (a, b) = (left + step, right + step);
+            surface.roof.triangles.push([a, b, b + 1]);
+            if step + 2 < ONION.len() as u32 {
+                surface.roof.triangles.push([a, b + 1, a + 1]);
+            }
+        }
+    }
 }

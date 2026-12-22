@@ -219,6 +219,7 @@ Varyings main(VertexInput input) {
 #endif
 
     float top = height;
+    float2 roof_pos = float2(input.a_pos);
     float3 normal = float3(0.0, 0.0, 1.0);
 #ifdef PITCHED_ROOFS
 
@@ -237,7 +238,11 @@ Varyings main(VertexInput input) {
     roof_height = min(roof_height < 0.0 ? roof_pitch_height : roof_height, roof_pitch_height == 0.0 ? 0.0 : max(height - base, 0.0));
 
     top -= roof_height * (1.0 - float(input.a_roof.x) / 65535.0);
-    normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+    bool down = (input.a_decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
+    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
+        roof_pos += float2(input.a_decimals_ed >> 1u) - 16384.0;
+    }
 #endif
 
     float t = 1.0;
@@ -249,13 +254,13 @@ Varyings main(VertexInput input) {
     float ele = 0.0;
 #endif
     float z = top + ele;
-    output.position = projectTileFor3D(float2(input.a_pos), z);
+    output.position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     output.wall_height = 1.0e9;
 #endif
 
-    float2 light = light_of(normal, light_at(float2(input.a_pos)), t, base, height);
-    set_plain_color(output, color, normal, light, opacity, z - ele, drawableVector[ubo_index].color_t, float2(input.a_pos), z);
+    float2 light = light_of(normal, light_at(roof_pos), t, base, height);
+    set_plain_color(output, color, normal, light, opacity, z - ele, drawableVector[ubo_index].color_t, roof_pos, z);
 #if defined(ELEVATION_COLOR) && !defined(WALL_OCCLUSION)
     if (roofed) {
         output.color = shade(roof_color, light, opacity, 1.0);
@@ -678,6 +683,7 @@ Varyings main(VertexInput input) {
 #endif
 
     float top = height;
+    float2 roof_pos = float2(input.a_pos);
     float3 normal = float3(0.0, 0.0, 1.0);
 #ifdef PITCHED_ROOFS
 
@@ -696,7 +702,11 @@ Varyings main(VertexInput input) {
     roof_height = min(roof_height < 0.0 ? roof_pitch_height : roof_height, roof_pitch_height == 0.0 ? 0.0 : max(height - base, 0.0));
 
     top -= roof_height * (1.0 - float(input.a_roof.x) / 65535.0);
-    normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+    bool down = (input.a_decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
+    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
+        roof_pos += float2(input.a_decimals_ed >> 1u) - 16384.0;
+    }
 #endif
 
     float t = 1.0;
@@ -708,7 +718,7 @@ Varyings main(VertexInput input) {
     float ele = 0.0;
 #endif
     float z = top + ele;
-    output.position = projectTileFor3D(float2(input.a_pos), z);
+    output.position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     output.wall_height = 1.0e9;
 #endif
@@ -746,7 +756,7 @@ Varyings main(VertexInput input) {
     float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    float2 pos = float2(input.a_pos); // extrusion top
+    float2 pos = roof_pos; // extrusion top
 
     float ndotl = clamp(dot(normal, light_at(pos)), 0.0, 1.0);
     float peak = max(0.5 + props.light_intensity, 1.0);

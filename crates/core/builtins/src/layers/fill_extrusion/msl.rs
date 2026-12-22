@@ -52,19 +52,23 @@ macro_rules! roof_height {
 /// A roof vertex's `top`, how high it is, and `normal`, which way its
 /// surface faces: at the extrusion's height and up, or on a roof that isn't
 /// flat, as far down from there as the vertex is from the roof's top, on a
-/// surface with the vertex's slope. The normal leans the way the roof rises,
-/// into the extrusion, as the walls' normals point: the light's x and y
-/// point away from the light.
+/// surface with the vertex's slope. The underside of an overhang reverses
+/// the normal. At zero roof height the overhang retracts to the wall.
 macro_rules! roof_surface {
     () => {
         concat!(
             r"
+    float2 roof_pos = float2(vertx.pos);
 #if defined(PITCHED_ROOFS)
 ",
             roof_height!(),
             r"
     const float top = height - roof_height * (1.0 - float(vertx.roof.x) / 65535.0);
-    const float3 normal = normalize(float3((float2(vertx.roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+    bool down = (vertx.decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    const float3 normal = normalize(float3((float2(vertx.roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
+    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
+        roof_pos += float2(vertx.decimals_ed >> 1u) - 16384.0;
+    }
 #else
     const float top = height;
     const float3 normal = float3(0.0, 0.0, 1.0);
@@ -899,7 +903,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
     const float z = top + ele;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
-    const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
+    const float4 position = opacity > 0.0 ? projectTileFor3D(roof_pos, z, projectionVector[uboIndex]) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
@@ -931,7 +935,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    const float2 pos = float2(vertx.pos); // extrusion top
+    const float2 pos = roof_pos; // extrusion top
 
     const float ndotl = clamp(dot(normal, light_at(pos, projectionVector[uboIndex], props)), 0.0, 1.0);
     const float peak = max(0.5 + props.light_intensity, 1.0);
@@ -1086,7 +1090,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
     const float z = top + ele;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
-    const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
+    const float4 position = opacity > 0.0 ? projectTileFor3D(roof_pos, z, projectionVector[uboIndex]) : float4(0.0);
 
     // The walls' color, which a roof without one of its own has.
 #if defined(ELEVATION_COLOR)
@@ -1112,8 +1116,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     }
 #endif
 
-    const float2 light = light_of(normal, light_at(float2(vertx.pos), projectionVector[uboIndex], props), t, base, height, props);
-    FragmentStage out = plain_stage(position, color, normal, light, opacity, z - ele, drawable.color_t, float2(vertx.pos), z, drawable, projectionVector[uboIndex], props);
+    const float2 light = light_of(normal, light_at(roof_pos, projectionVector[uboIndex], props), t, base, height, props);
+    FragmentStage out = plain_stage(position, color, normal, light, opacity, z - ele, drawable.color_t, roof_pos, z, drawable, projectionVector[uboIndex], props);
 #if defined(WALL_OCCLUSION)
     out.wall_height = 1.0e9;
 #endif

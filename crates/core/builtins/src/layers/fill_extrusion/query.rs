@@ -124,7 +124,12 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             for triangle in &roof.triangles {
                 let face = triangle.map(|i| {
                     let vertex = roof.vertices[i as usize];
-                    top(&vertex.at, vertex.fraction)
+                    let at = if roof_height == 0.0 && !roof.overhang.is_empty() {
+                        roof.overhang[i as usize].flat_at
+                    } else {
+                        vertex.at
+                    };
+                    top(&at, vertex.fraction)
                 });
                 if polygons_intersect(&query, &face.map(|p| p.at)) {
                     nearest = nearest.min(distance(&query, &face));
