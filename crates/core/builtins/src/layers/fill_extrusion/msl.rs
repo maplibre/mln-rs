@@ -53,7 +53,7 @@ macro_rules! roof_height {
 /// surface faces: at the extrusion's height and up, or on a roof that isn't
 /// flat, as far down from there as the vertex is from the roof's top, on a
 /// surface with the vertex's slope. The underside of an overhang reverses
-/// the normal. At zero roof height the overhang retracts to the wall.
+/// the normal. At zero roof height the outline replaces the bulb.
 macro_rules! roof_surface {
     () => {
         concat!(
@@ -64,10 +64,10 @@ macro_rules! roof_surface {
             roof_height!(),
             r"
     const float top = height - roof_height * (1.0 - float(vertx.roof.x) / 65535.0);
-    bool down = (vertx.decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    bool down = (vertx.decimals_ed.x & 16u) != 0u && roof_height > 0.0;
     const float3 normal = normalize(float3((float2(vertx.roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
-    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
-        roof_pos += float2(vertx.decimals_ed >> 1u) - 16384.0;
+    if (roof_pitch_height > 0.0 && (vertx.decimals_ed.x & (roof_height == 0.0 ? 8u : 4u)) != 0u) {
+        roof_pos = float2(0.0);
     }
 #else
     const float top = height;

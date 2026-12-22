@@ -45,14 +45,6 @@ pub(crate) struct SurfaceVertex {
     pub(crate) gradient: Vec2,
 }
 
-/// An overhanging roof retracts to the walls at zero height. Its
-/// underside has the opposite normal to a slope seen from above.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Overhang {
-    pub(crate) flat_at: Point<i16>,
-    pub(crate) downward: bool,
-}
-
 /// A polygon's roof.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Roof {
@@ -63,8 +55,10 @@ pub(crate) struct Roof {
     /// after ring.
     pub(crate) rises: Vec<f32>,
     pub(crate) vertices: Vec<SurfaceVertex>,
-    /// One per surface vertex for roofs with an overhang, empty otherwise.
-    pub(crate) overhang: Vec<Overhang>,
+    /// Which surface normals point down. Empty for roofs without overhangs.
+    pub(crate) downward: Vec<bool>,
+    /// The flat cap of an overhanging roof, indexed into the outline.
+    pub(crate) flat_cap: Vec<[u32; 3]>,
     /// The surface's triangles face outwards, including under overhangs.
     pub(crate) triangles: Vec<[u32; 3]>,
     /// The distance in tile units that the roof rises over: its height is
@@ -94,7 +88,8 @@ impl Roof {
         self.outline.iter_mut().for_each(Vec::clear);
         self.rises.clear();
         self.vertices.clear();
-        self.overhang.clear();
+        self.downward.clear();
+        self.flat_cap.clear();
         self.triangles.clear();
         self.run = 0.0;
     }
@@ -162,6 +157,9 @@ pub(super) fn build<'t>(
     // The scratch is the tessellator's, which triangulates the roof too.
     let mut scratch = std::mem::take(&mut tessellator.roof);
     let built = scratch.build(polygon, shape, direction, tessellator);
+    if built && !scratch.roof.downward.is_empty() {
+        scratch.roof.flat_cap.extend(tessellator.triangulate(polygon).iter().map(|&[a, b, c]| [a, c, b]));
+    }
     tessellator.roof = scratch;
     built.then_some(&tessellator.roof.roof)
 }

@@ -116,6 +116,9 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             let laid_out = extrusion.roof.lay_out(&polygon, &region.tile_id.canonical, [x, y], tessellator)?;
             let roof_height = if extrusion.roof_height < 0.0 { laid_out.pitch_height() } else { extrusion.roof_height };
             let roof_height = roof_height.min((height - extrusion.base).max(0.0));
+            if roof_height == 0.0 && !laid_out.roof.downward.is_empty() {
+                return None;
+            }
             let top = |p: &GeometryCoordinate, fraction: f32| {
                 show(p, ground + height - roof_height * (1.0 - f64::from(fraction)))
             };
@@ -124,12 +127,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             for triangle in &roof.triangles {
                 let face = triangle.map(|i| {
                     let vertex = roof.vertices[i as usize];
-                    let at = if roof_height == 0.0 && !roof.overhang.is_empty() {
-                        roof.overhang[i as usize].flat_at
-                    } else {
-                        vertex.at
-                    };
-                    top(&at, vertex.fraction)
+                    top(&vertex.at, vertex.fraction)
                 });
                 if polygons_intersect(&query, &face.map(|p| p.at)) {
                     nearest = nearest.min(distance(&query, &face));

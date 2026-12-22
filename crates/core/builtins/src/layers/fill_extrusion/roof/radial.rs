@@ -6,7 +6,7 @@ use glam::DVec2;
 use mln_style::types::FillExtrusionRoofShapeType;
 use smallvec::SmallVec;
 
-use super::{Footprint, Frame, Overhang, Surface, Work, snap};
+use super::{Footprint, Frame, Surface, Work};
 
 /// How far inside every edge's line the top has to be, in tile units, for
 /// each edge to have a side of the roof.
@@ -94,7 +94,7 @@ pub(super) fn sample(steps: &Profile, inset: f64) -> (f64, f64) {
 /// Builds the roof of `shape` over `footprint` into
 /// `surface`: a side from each edge to the top, over the middle of its
 /// frame. `false` for a polygon with holes, and for one whose edges don't
-/// all face that point.
+/// all face that point unless the roof can overhang a recess.
 pub(super) fn build(
     footprint: &Footprint<'_>,
     shape: FillExtrusionRoofShapeType,
@@ -102,6 +102,7 @@ pub(super) fn build(
     work: &mut Work,
 ) -> bool {
     use FillExtrusionRoofShapeType::{Cone, Onion};
+    // Scaling a courtyard to the apex would seal it.
     if footprint.ring_ends.len() != 1 {
         return false;
     }
@@ -112,12 +113,14 @@ pub(super) fn build(
     };
     let top = frame.center;
     let run = margin(&edges, top);
-    if run <= MIN_MARGIN {
+    if run <= MIN_MARGIN && shape != Onion {
         return false;
     }
 
     surface.roof.level_outline(footprint.polygon);
-    surface.roof.run = run;
+    // An onion sweeps scaled copies of the outline toward the apex.
+    // Where the center is outside an edge, use the frame for the pitch.
+    surface.roof.run = if run > MIN_MARGIN { run } else { frame.half_span() };
     if shape == Onion {
         onion(&edges, top, surface);
         return true;
@@ -177,30 +180,30 @@ const ONION: &[(f64, f64, f64)] = &[
     (1.0, 1.0, 0.72),
 ];
 
-/// Sweep the profile along each spoke, sharing it with the sectors
-/// on both sides. A spoke points from a wall corner toward the apex.
+/// The signed distance to the edge decides which side of the bulb faces
+/// down. On a recessed edge it can be the side above the shoulder.
 fn onion(edges: &Edges, top: DVec2, surface: &mut Surface<'_>) {
-    let gradient = |i: usize| {
-        let (a, _, inward) = edges[i];
-        inward / (top - a).dot(inward)
-    };
     let count = edges.len();
+    let face = |a: DVec2, inward: DVec2| {
+        let run = (top - a).dot(inward);
+        (inward / run.abs().max(MIN_MARGIN).copysign(run), run.is_sign_negative())
+    };
     for (i, &(from, to, inward)) in edges.iter().enumerate() {
-        let previous = gradient((i + count - 1) % count);
-        let current = gradient(i);
-        let spoke = (previous + current) * 0.5;
-        // The apex belongs to the sector that ends at this spoke.
+        let (a, _, prev) = edges[(i + count - 1) % count];
+        let previous = face(a, prev);
+        let current = face(from, inward);
         let tip = if (to - from).perp_dot(inward) > 0.0 { current } else { previous };
-        let wall = snap(from, surface.origin);
+        // Average normals with the same vertical direction. At a turn
+        // from facing up to facing down, use the corner's bisector.
+        let spoke = if previous.1 == current.1 {
+            ((previous.0 + current.0) * 0.5, current.1)
+        } else {
+            face(from, (prev + inward).try_normalize().unwrap_or(inward))
+        };
         for &(inset, fraction, slope) in ONION {
-            let point = from.lerp(top, inset);
-            let g = if fraction == 1.0 { tip } else { spoke };
-            let index = surface.push_vertex(point, fraction, g * slope);
-            let at = surface.roof.vertices[index as usize].at;
-            surface
-                .roof
-                .overhang
-                .push(Overhang { flat_at: if inset < 0.0 { wall } else { at }, downward: slope < 0.0 });
+            let (gradient, reversed) = if fraction == 1.0 { tip } else { spoke };
+            surface.push_vertex(from.lerp(top, inset), fraction, gradient * slope);
+            surface.roof.downward.push((slope < 0.0) != reversed);
         }
     }
     // Follow the eave's winding through the turn of the profile. Sorting

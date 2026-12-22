@@ -238,10 +238,10 @@ Varyings main(VertexInput input) {
     roof_height = min(roof_height < 0.0 ? roof_pitch_height : roof_height, roof_pitch_height == 0.0 ? 0.0 : max(height - base, 0.0));
 
     top -= roof_height * (1.0 - float(input.a_roof.x) / 65535.0);
-    bool down = (input.a_decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    bool down = (input.a_decimals_ed.x & 16u) != 0u && roof_height > 0.0;
     normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
-    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
-        roof_pos += float2(input.a_decimals_ed >> 1u) - 16384.0;
+    if (roof_pitch_height > 0.0 && (input.a_decimals_ed.x & (roof_height == 0.0 ? 8u : 4u)) != 0u) {
+        roof_pos = float2(0.0, 0.0);
     }
 #endif
 
@@ -702,10 +702,10 @@ Varyings main(VertexInput input) {
     roof_height = min(roof_height < 0.0 ? roof_pitch_height : roof_height, roof_pitch_height == 0.0 ? 0.0 : max(height - base, 0.0));
 
     top -= roof_height * (1.0 - float(input.a_roof.x) / 65535.0);
-    bool down = (input.a_decimals_ed.y & 1u) != 0u && roof_height > 0.0;
+    bool down = (input.a_decimals_ed.x & 16u) != 0u && roof_height > 0.0;
     normal = normalize(float3((float2(input.a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0)) * (down ? -1.0 : 1.0);
-    if (roof_height == 0.0 && roof_pitch_height > 0.0) {
-        roof_pos += float2(input.a_decimals_ed >> 1u) - 16384.0;
+    if (roof_pitch_height > 0.0 && (input.a_decimals_ed.x & (roof_height == 0.0 ? 8u : 4u)) != 0u) {
+        roof_pos = float2(0.0, 0.0);
     }
 #endif
 
