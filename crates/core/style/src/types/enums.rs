@@ -141,7 +141,7 @@ macro_rules! style_enum {
         }
     };
 
-    (@property_traits $t:ident) => {
+    (@property_traits $t:ident $(, experimental($fallback:ident, $($extra:ident),+))?) => {
         impl crate::interpolate::Interpolate for $t {
             fn interpolate(&self, _to: &Self, _t: f64) -> Self {
                 *self
@@ -155,6 +155,12 @@ macro_rules! style_enum {
         }
 
         impl crate::expression::ValueConverter for $t {
+            $(
+                fn experimental_fallback(&self) -> Option<Self> {
+                    matches!(self, $(Self::$extra)|+).then_some(Self::$fallback)
+                }
+            )?
+
             fn expression_type() -> crate::expression::Type {
                 crate::expression::Type::String
             }
@@ -187,14 +193,14 @@ macro_rules! style_enum {
     };
 
     (
-        @unknown_fallback($fallback:ident)
+        @unknown_fallback($fallback:ident) $( @experimental($($extra:ident),+) )?
         $(#[$meta:meta])*
         pub enum $t:ident {
             $($body:tt)*
         }
     ) => {
         style_enum!(@define $(#[$meta])* pub enum $t { $($body)* });
-        style_enum!(@property_traits $t);
+        style_enum!(@property_traits $t $(, experimental($fallback, $($extra),+))?);
 
         impl crate::conversion::Converter for $t {
             fn convert(
@@ -313,6 +319,7 @@ style_enum! {
 
 style_enum! {
     @unknown_fallback(Flat)
+    @experimental(SideHipped, SideHalfHipped, DoubleSaltbox, QuadrupleSaltbox, Cone, Onion)
     /// A roof shape that isn't one of the spec's is a flat roof, so that a style
     /// with a shape of a later spec still draws.
     pub enum FillExtrusionRoofShapeType {
@@ -328,6 +335,12 @@ style_enum! {
         Saltbox => "saltbox",
         Round => "round",
         Dome => "dome",
+        SideHipped => "side_hipped",
+        SideHalfHipped => "side_half_hipped",
+        DoubleSaltbox => "double_saltbox",
+        QuadrupleSaltbox => "quadruple_saltbox",
+        Cone => "cone",
+        Onion => "onion",
     }
 }
 

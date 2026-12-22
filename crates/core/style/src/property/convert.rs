@@ -26,15 +26,30 @@ where
     }
     let convert_default =
         |value: &Convertible<'_>, error: &mut Error| convert::<T>(value, error).map(|d| d.to_expression_value());
-    match parse_property_value(value, T::expression_type, convert_default, options, functions, error)? {
-        Parsed::Undefined => Some(PropertyValue::Undefined),
-        Parsed::Constant => Some(PropertyValue::Constant(convert::<T>(value, error)?)),
-        Parsed::Expression(base, default_value) => {
-            let expression = PropertyExpression::from_parts(base, default_value);
-            // A literal with no value as `T`, such as NaN, stays an expression,
-            // which evaluates to the property's default.
-            let constant = expression.expression().literal_value().and_then(T::from_expression_value);
-            Some(constant.map_or(PropertyValue::Expression(expression), PropertyValue::Constant))
+    let parsed = parse_property_value(value, T::expression_type, convert_default, options, functions, error)?;
+    parsed.into_property(value, false, error)
+}
+
+impl Parsed {
+    pub(super) fn into_property<T: Converter + ValueConverter>(
+        self,
+        value: &Convertible<'_>,
+        experimental_style: bool,
+        error: &mut Error,
+    ) -> Option<PropertyValue<T>> {
+        let constant =
+            |v: T| PropertyValue::Constant(if experimental_style { v } else { v.experimental_fallback().unwrap_or(v) });
+        match self {
+            Self::Undefined => Some(PropertyValue::Undefined),
+            Self::Constant => Some(constant(convert::<T>(value, error)?)),
+            Self::Expression(mut base, default_value) => {
+                // Feature values are known only at layout, often on a tile worker.
+                base.experimental_style = experimental_style;
+                let expression = PropertyExpression::from_parts(base, default_value);
+                // A literal with no value as T, such as NaN, stays an expression.
+                let literal = expression.expression().literal_value().and_then(T::from_expression_value);
+                Some(literal.map_or(PropertyValue::Expression(expression), constant))
+            }
         }
     }
 }

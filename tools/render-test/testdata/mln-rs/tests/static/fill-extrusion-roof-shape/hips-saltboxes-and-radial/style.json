@@ -1,0 +1,623 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 640,
+      "height": 432,
+      "description": "From west to east, side_hipped and side_half_hipped roofs face east, face west, then fall back to hips at both ends. Double and quadruple saltboxes show two and four slopes meeting a flat top. The last row compares pyramidal, cone and onion roofs on identical footprints, then a round vault."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_hipped",
+              "direction": 90
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000561,
+                    0.000402
+                  ],
+                  [
+                    -0.000345,
+                    0.000402
+                  ],
+                  [
+                    -0.000345,
+                    0.000518
+                  ],
+                  [
+                    -0.000561,
+                    0.000518
+                  ],
+                  [
+                    -0.000561,
+                    0.000402
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_hipped",
+              "direction": 270
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000259,
+                    0.000402
+                  ],
+                  [
+                    -4.3e-05,
+                    0.000402
+                  ],
+                  [
+                    -4.3e-05,
+                    0.000518
+                  ],
+                  [
+                    -0.000259,
+                    0.000518
+                  ],
+                  [
+                    -0.000259,
+                    0.000402
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_hipped"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    4.3e-05,
+                    0.000402
+                  ],
+                  [
+                    0.000259,
+                    0.000402
+                  ],
+                  [
+                    0.000259,
+                    0.000518
+                  ],
+                  [
+                    4.3e-05,
+                    0.000518
+                  ],
+                  [
+                    4.3e-05,
+                    0.000402
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "double_saltbox"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000345,
+                    0.000402
+                  ],
+                  [
+                    0.000561,
+                    0.000402
+                  ],
+                  [
+                    0.000561,
+                    0.000518
+                  ],
+                  [
+                    0.000345,
+                    0.000518
+                  ],
+                  [
+                    0.000345,
+                    0.000402
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_half_hipped",
+              "direction": 90
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000561,
+                    -5.8e-05
+                  ],
+                  [
+                    -0.000345,
+                    -5.8e-05
+                  ],
+                  [
+                    -0.000345,
+                    5.8e-05
+                  ],
+                  [
+                    -0.000561,
+                    5.8e-05
+                  ],
+                  [
+                    -0.000561,
+                    -5.8e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_half_hipped",
+              "direction": 270
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000259,
+                    -5.8e-05
+                  ],
+                  [
+                    -4.3e-05,
+                    -5.8e-05
+                  ],
+                  [
+                    -4.3e-05,
+                    5.8e-05
+                  ],
+                  [
+                    -0.000259,
+                    5.8e-05
+                  ],
+                  [
+                    -0.000259,
+                    -5.8e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "side_half_hipped"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    4.3e-05,
+                    -5.8e-05
+                  ],
+                  [
+                    0.000259,
+                    -5.8e-05
+                  ],
+                  [
+                    0.000259,
+                    5.8e-05
+                  ],
+                  [
+                    4.3e-05,
+                    5.8e-05
+                  ],
+                  [
+                    4.3e-05,
+                    -5.8e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "quadruple_saltbox"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000345,
+                    -5.8e-05
+                  ],
+                  [
+                    0.000561,
+                    -5.8e-05
+                  ],
+                  [
+                    0.000561,
+                    5.8e-05
+                  ],
+                  [
+                    0.000345,
+                    5.8e-05
+                  ],
+                  [
+                    0.000345,
+                    -5.8e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "pyramidal"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000363,
+                    -0.00046
+                  ],
+                  [
+                    -0.00036985,
+                    -0.00042556
+                  ],
+                  [
+                    -0.00038936,
+                    -0.00039636
+                  ],
+                  [
+                    -0.00041856,
+                    -0.00037685
+                  ],
+                  [
+                    -0.000453,
+                    -0.00037
+                  ],
+                  [
+                    -0.00048744,
+                    -0.00037685
+                  ],
+                  [
+                    -0.00051664,
+                    -0.00039636
+                  ],
+                  [
+                    -0.00053615,
+                    -0.00042556
+                  ],
+                  [
+                    -0.000543,
+                    -0.00046
+                  ],
+                  [
+                    -0.00053615,
+                    -0.00049444
+                  ],
+                  [
+                    -0.00051664,
+                    -0.00052364
+                  ],
+                  [
+                    -0.00048744,
+                    -0.00054315
+                  ],
+                  [
+                    -0.000453,
+                    -0.00055
+                  ],
+                  [
+                    -0.00041856,
+                    -0.00054315
+                  ],
+                  [
+                    -0.00038936,
+                    -0.00052364
+                  ],
+                  [
+                    -0.00036985,
+                    -0.00049444
+                  ],
+                  [
+                    -0.000363,
+                    -0.00046
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "cone"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -6.1e-05,
+                    -0.00046
+                  ],
+                  [
+                    -6.785e-05,
+                    -0.00042556
+                  ],
+                  [
+                    -8.736e-05,
+                    -0.00039636
+                  ],
+                  [
+                    -0.00011656,
+                    -0.00037685
+                  ],
+                  [
+                    -0.000151,
+                    -0.00037
+                  ],
+                  [
+                    -0.00018544,
+                    -0.00037685
+                  ],
+                  [
+                    -0.00021464,
+                    -0.00039636
+                  ],
+                  [
+                    -0.00023415,
+                    -0.00042556
+                  ],
+                  [
+                    -0.000241,
+                    -0.00046
+                  ],
+                  [
+                    -0.00023415,
+                    -0.00049444
+                  ],
+                  [
+                    -0.00021464,
+                    -0.00052364
+                  ],
+                  [
+                    -0.00018544,
+                    -0.00054315
+                  ],
+                  [
+                    -0.000151,
+                    -0.00055
+                  ],
+                  [
+                    -0.00011656,
+                    -0.00054315
+                  ],
+                  [
+                    -8.736e-05,
+                    -0.00052364
+                  ],
+                  [
+                    -6.785e-05,
+                    -0.00049444
+                  ],
+                  [
+                    -6.1e-05,
+                    -0.00046
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "onion"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000241,
+                    -0.00046
+                  ],
+                  [
+                    0.00023415,
+                    -0.00042556
+                  ],
+                  [
+                    0.00021464,
+                    -0.00039636
+                  ],
+                  [
+                    0.00018544,
+                    -0.00037685
+                  ],
+                  [
+                    0.000151,
+                    -0.00037
+                  ],
+                  [
+                    0.00011656,
+                    -0.00037685
+                  ],
+                  [
+                    8.736e-05,
+                    -0.00039636
+                  ],
+                  [
+                    6.785e-05,
+                    -0.00042556
+                  ],
+                  [
+                    6.1e-05,
+                    -0.00046
+                  ],
+                  [
+                    6.785e-05,
+                    -0.00049444
+                  ],
+                  [
+                    8.736e-05,
+                    -0.00052364
+                  ],
+                  [
+                    0.00011656,
+                    -0.00054315
+                  ],
+                  [
+                    0.000151,
+                    -0.00055
+                  ],
+                  [
+                    0.00018544,
+                    -0.00054315
+                  ],
+                  [
+                    0.00021464,
+                    -0.00052364
+                  ],
+                  [
+                    0.00023415,
+                    -0.00049444
+                  ],
+                  [
+                    0.000241,
+                    -0.00046
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "round"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000345,
+                    -0.000518
+                  ],
+                  [
+                    0.000561,
+                    -0.000518
+                  ],
+                  [
+                    0.000561,
+                    -0.000402
+                  ],
+                  [
+                    0.000345,
+                    -0.000402
+                  ],
+                  [
+                    0.000345,
+                    -0.000518
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "center": [
+    0,
+    -0.000112
+  ],
+  "zoom": 18.0,
+  "pitch": 55,
+  "bearing": -24,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8e4dc"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-height": 19,
+        "fill-extrusion-color": "#d9cfc0",
+        "fill-extrusion-roof-color": "#b4533a",
+        "fill-extrusion-roof-height": [
+          "match",
+          [
+            "get",
+            "shape"
+          ],
+          [
+            "cone",
+            "pyramidal",
+            "onion"
+          ],
+          15,
+          7
+        ]
+      },
+      "layout": {
+        "fill-extrusion-roof-shape": [
+          "get",
+          "shape"
+        ],
+        "fill-extrusion-roof-direction": [
+          "get",
+          "direction"
+        ]
+      }
+    }
+  ],
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      75,
+      47
+    ],
+    "intensity": 0.5
+  }
+}

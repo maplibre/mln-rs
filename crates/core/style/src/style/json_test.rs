@@ -43,6 +43,43 @@ fn set_property(style: &mut Style, layer_id: &str, name: &str, json: &str) {
 }
 
 #[test]
+fn proposed_roof_shapes_require_opt_in_for_constants_and_feature_values() {
+    use crate::expression::EvaluationContext;
+    use crate::feature::Value;
+    use crate::layers::FillExtrusion;
+    use crate::tests::util::{StubGeometryTileFeature, property_map, style_of};
+    use crate::types::FillExtrusionRoofShapeType::{Flat, Gabled, Onion};
+
+    const SHAPE: &str = "fill-extrusion-roof-shape";
+    for (registry, expected) in
+        [(StyleRegistry::with_builtins(), Flat), (StyleRegistry::experimental_builtins(), Onion)]
+    {
+        let mut style = Style::new(registry);
+        style.add_source_json("points", EMPTY_GEOJSON_SOURCE);
+        style.add_layer_json(r#"{"id":"roofs","type":"fill-extrusion","source":"points","layout":{"fill-extrusion-roof-shape":"onion"}}"#, None).unwrap();
+        let read = |style: &Style| property(style, "roofs", SHAPE).unwrap();
+        assert_eq!(read(&style), format!(r#""{}""#, expected.as_str()));
+        set_property(&mut style, "roofs", SHAPE, r#"["literal","onion"]"#);
+        assert_eq!(read(&style), format!(r#""{}""#, expected.as_str()));
+        let evaluate = |style: &Style, name: &str| {
+            let feature = StubGeometryTileFeature::new(property_map(&[("shape", Value::String(name.into()))]));
+            let layout = &style_of::<FillExtrusion>(style.layer("roofs").unwrap()).layout;
+            layout
+                .fill_extrusion_roof_shape
+                .as_expression()
+                .unwrap()
+                .evaluate(&EvaluationContext::from_feature(Some(&feature)), Flat)
+        };
+        set_property(&mut style, "roofs", SHAPE, r#"["get","shape"]"#);
+        assert_eq!(evaluate(&style, "onion"), expected);
+        assert_eq!(evaluate(&style, "gabled"), Gabled);
+        assert_eq!(evaluate(&style, "unknown"), Flat);
+        set_property(&mut style, "roofs", SHAPE, r#"{"type":"identity","property":"shape","default":"gabled"}"#);
+        assert_eq!(evaluate(&style, "onion"), if expected == Flat { Gabled } else { Onion });
+    }
+}
+
+#[test]
 fn roof_orientation_is_skipped_on_load_and_refused_on_edit_by_default() {
     use crate::expression::EvaluationContext;
     use crate::feature::Value;

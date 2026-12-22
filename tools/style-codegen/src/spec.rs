@@ -132,7 +132,7 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
             }
         },
         "default": "along",
-        "doc": "Controls how the roof ridge is oriented relative to the building footprint when `fill-extrusion-roof-direction` is omitted. Matches OSM `roof:orientation` and Overture Maps `roof_orientation`. Unknown values fall back to `along`. Ignored when `fill-extrusion-roof-direction` is set, and has no effect on non-directional shapes (`flat`, `hipped`, `mansard`, `pyramidal`, `dome`).",
+        "doc": "Controls how the roof ridge is oriented relative to the building footprint when `fill-extrusion-roof-direction` is omitted. Matches OSM `roof:orientation` and Overture Maps `roof_orientation`. Unknown values fall back to `along`. Ignored when `fill-extrusion-roof-direction` is set, and has no effect on non-directional shapes (`flat`, `hipped`, `mansard`, `quadruple_saltbox`, `pyramidal`, `cone`, `dome`, `onion`). Without a direction, `side_hipped` falls back to `hipped` and `side_half_hipped` to `half_hipped`.",
         "expression": {
             "interpolated": false,
             "parameters": ["zoom", "feature"]

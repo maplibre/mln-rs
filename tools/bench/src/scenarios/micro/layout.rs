@@ -254,9 +254,9 @@ fn ranked_pois(fixtures: &Fixtures) -> Style {
 }
 
 /// Liberty's sources with one layer, its buildings extruded as Liberty
-/// extrudes them, under roofs of the ten shapes that aren't flat: each
-/// building's by its height in whole meters, which spreads the shapes over
-/// a tile's buildings, since the tiles don't say what roofs they have.
+/// extrudes them, under a mix of pitched roofs. Each
+/// building's height in whole meters selects its shape, since the tiles
+/// don't say what roofs they have.
 fn roofed_buildings(fixtures: &Fixtures) -> Style {
     let mut style = fixtures.style_value(Tiles::Street);
     let shapes =

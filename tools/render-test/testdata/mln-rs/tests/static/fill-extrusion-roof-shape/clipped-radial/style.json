@@ -1,0 +1,350 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 576,
+      "height": 320,
+      "description": "Dome, cone and onion profiles on L-shaped footprints and around courtyards. The walls follow the curved roof where the footprint cuts it, and the courtyards stay open."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "dome"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000461,
+                    6.9e-05
+                  ],
+                  [
+                    -0.000231,
+                    6.9e-05
+                  ],
+                  [
+                    -0.000231,
+                    0.00016675
+                  ],
+                  [
+                    -0.00036325,
+                    0.00016675
+                  ],
+                  [
+                    -0.00036325,
+                    0.000299
+                  ],
+                  [
+                    -0.000461,
+                    0.000299
+                  ],
+                  [
+                    -0.000461,
+                    6.9e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "cone"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000115,
+                    6.9e-05
+                  ],
+                  [
+                    0.000115,
+                    6.9e-05
+                  ],
+                  [
+                    0.000115,
+                    0.00016675
+                  ],
+                  [
+                    -1.725e-05,
+                    0.00016675
+                  ],
+                  [
+                    -1.725e-05,
+                    0.000299
+                  ],
+                  [
+                    -0.000115,
+                    0.000299
+                  ],
+                  [
+                    -0.000115,
+                    6.9e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "onion"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000231,
+                    6.9e-05
+                  ],
+                  [
+                    0.000461,
+                    6.9e-05
+                  ],
+                  [
+                    0.000461,
+                    0.00016675
+                  ],
+                  [
+                    0.00032875,
+                    0.00016675
+                  ],
+                  [
+                    0.00032875,
+                    0.000299
+                  ],
+                  [
+                    0.000231,
+                    0.000299
+                  ],
+                  [
+                    0.000231,
+                    6.9e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "dome"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000461,
+                    -0.000299
+                  ],
+                  [
+                    -0.000231,
+                    -0.000299
+                  ],
+                  [
+                    -0.000231,
+                    -6.9e-05
+                  ],
+                  [
+                    -0.000461,
+                    -6.9e-05
+                  ],
+                  [
+                    -0.000461,
+                    -0.000299
+                  ]
+                ],
+                [
+                  [
+                    -0.0004127,
+                    -0.0002507
+                  ],
+                  [
+                    -0.0004127,
+                    -0.0001173
+                  ],
+                  [
+                    -0.0002793,
+                    -0.0001173
+                  ],
+                  [
+                    -0.0002793,
+                    -0.0002507
+                  ],
+                  [
+                    -0.0004127,
+                    -0.0002507
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "cone"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000115,
+                    -0.000299
+                  ],
+                  [
+                    0.000115,
+                    -0.000299
+                  ],
+                  [
+                    0.000115,
+                    -6.9e-05
+                  ],
+                  [
+                    -0.000115,
+                    -6.9e-05
+                  ],
+                  [
+                    -0.000115,
+                    -0.000299
+                  ]
+                ],
+                [
+                  [
+                    -6.67e-05,
+                    -0.0002507
+                  ],
+                  [
+                    -6.67e-05,
+                    -0.0001173
+                  ],
+                  [
+                    6.67e-05,
+                    -0.0001173
+                  ],
+                  [
+                    6.67e-05,
+                    -0.0002507
+                  ],
+                  [
+                    -6.67e-05,
+                    -0.0002507
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "roof": "onion"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.000231,
+                    -0.000299
+                  ],
+                  [
+                    0.000461,
+                    -0.000299
+                  ],
+                  [
+                    0.000461,
+                    -6.9e-05
+                  ],
+                  [
+                    0.000231,
+                    -6.9e-05
+                  ],
+                  [
+                    0.000231,
+                    -0.000299
+                  ]
+                ],
+                [
+                  [
+                    0.0002793,
+                    -0.0002507
+                  ],
+                  [
+                    0.0002793,
+                    -0.0001173
+                  ],
+                  [
+                    0.0004127,
+                    -0.0001173
+                  ],
+                  [
+                    0.0004127,
+                    -0.0002507
+                  ],
+                  [
+                    0.0002793,
+                    -0.0002507
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "center": [
+    0,
+    -4.1e-05
+  ],
+  "zoom": 18.15,
+  "pitch": 37,
+  "bearing": -11,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8e4dc"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-height": 14,
+        "fill-extrusion-color": "#d9cfc0",
+        "fill-extrusion-roof-color": "#b4533a",
+        "fill-extrusion-roof-height": 8
+      },
+      "layout": {
+        "fill-extrusion-roof-shape": [
+          "get",
+          "roof"
+        ]
+      }
+    }
+  ],
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      70,
+      54
+    ],
+    "intensity": 0.5
+  }
+}

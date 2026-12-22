@@ -38,6 +38,8 @@ pub struct PropertyExpressionBase {
     captured_global_state: Option<Arc<GlobalStateMap>>,
     global_state_refs: Option<Arc<VecSet<String>>>,
     host_function_refs: Option<Arc<VecSet<String>>>,
+    /// Whether the style accepts experimental values from this expression.
+    pub(crate) experimental_style: bool,
     use_integer_zoom: bool,
     global_state_pinned: bool,
     is_zoom_constant: bool,
@@ -59,6 +61,7 @@ impl PropertyExpressionBase {
             captured_global_state: None,
             global_state_refs,
             host_function_refs,
+            experimental_style: false,
             use_integer_zoom: false,
             global_state_pinned: false,
             is_zoom_constant,
@@ -211,16 +214,24 @@ impl mln_wire::Wire for PropertyExpressionBase {
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
         shared::write::<SharedExpression>(&self.expression, w);
         self.captured_global_state.write(w);
-        self.use_integer_zoom.write(w);
-        self.global_state_pinned.write(w);
+        w.push(
+            u8::from(self.use_integer_zoom)
+                | u8::from(self.global_state_pinned) << 1
+                | u8::from(self.experimental_style) << 2,
+        );
     }
 
     #[inline(never)]
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
         let mut base = PropertyExpressionBase::new(shared::read::<SharedExpression>(r)?);
         base.captured_global_state = mln_wire::Wire::read(r)?;
-        base.use_integer_zoom = mln_wire::Wire::read(r)?;
-        base.global_state_pinned = mln_wire::Wire::read(r)?;
+        let flags = r.byte()?;
+        if flags > 0b111 {
+            return r.fail("invalid property expression flags");
+        }
+        base.use_integer_zoom = flags & 1 != 0;
+        base.global_state_pinned = flags & 2 != 0;
+        base.experimental_style = flags & 4 != 0;
         Some(base)
     }
 }
@@ -244,7 +255,7 @@ impl PropertyExpressionInner {
 
     #[inline(never)]
     fn eq_expr(&self, other: &Self) -> bool {
-        self.base.expression == other.base.expression
+        self.base.experimental_style == other.base.experimental_style && self.base.expression == other.base.expression
     }
 
     #[inline(never)]
@@ -362,8 +373,10 @@ impl<T: Clone + ValueConverter> PropertyExpression<T> {
     #[must_use]
     pub fn try_evaluate(&self, context: &EvaluationContext<'_>) -> Option<T> {
         let context = self.inner.base.effective_context(context);
+        let allowed = |value: &T| self.experimental_style || value.experimental_fallback().is_none();
         T::evaluate(self.inner.base.expression(), &context)
-            .or_else(|| self.inner.default_value.as_ref().and_then(T::from_expression_value))
+            .filter(allowed)
+            .or_else(|| self.inner.default_value.as_ref().and_then(T::from_expression_value).filter(allowed))
     }
 
     pub fn evaluate(&self, context: &EvaluationContext<'_>, final_default_value: T) -> T {
