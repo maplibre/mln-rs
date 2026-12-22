@@ -29,7 +29,7 @@ use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::property::stage::PossiblyEvaluated;
-use mln_style::types::{LayerBlendType, LineCapType, TranslateAnchorType};
+use mln_style::types::{AlignmentType, LayerBlendType, LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
@@ -114,6 +114,7 @@ pub(crate) struct LineTile {
 }
 
 /// The blocks of a draw, of the program of its line type.
+#[derive(Clone, Copy)]
 enum LineBlocks {
     Simple(LineDrawableUBO),
     Pattern(LinePatternDrawableUBO, LinePatternTilePropsUBO),
@@ -364,10 +365,12 @@ impl Layer for RenderLineLayer {
             !has_pattern && (!paint.line_dasharray.is_constant() || !paint.line_dasharray.faded().from.is_empty());
         let has_gradient = !transitioning.line_gradient.value().is_undefined();
         let (line_type, program) = line_program(has_dasharray, has_pattern, has_gradient);
-        let raised = cx.base.raised.is_some();
+        // That of an expression differs by the tiles' zoom.
+        let alignment = cx.values.style.layout.line_pitch_alignment.as_constant().copied().unwrap_or_default();
+        let raised = cx.base.raised.map(|_| alignment);
         let key = line_key(&mut cx.res, program, line_type, LineBinders::uniforms(paint), cx.projection, raised);
         cx.add(key);
-        if !raised && !shader_tile_clip(cx.res.caps(), cx.projection) {
+        if raised.is_none() && !shader_tile_clip(cx.res.caps(), cx.projection) {
             cx.add_clip_masks();
         }
         if Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()).is_some() {
@@ -404,6 +407,7 @@ impl Layer for RenderLineLayer {
         self.dashes.upload(&mut cx.res);
         let paint = &cx.values.evaluated.paint;
         let raised = cx.base.raised;
+        let occludes = raised.is_some() && cx.base.occludes;
         let (composite, opacity) = composite(paint, raised.is_some(), cx.frame);
         out.main().composite(composite);
 
@@ -464,10 +468,19 @@ impl Layer for RenderLineLayer {
                     atlases.bind(&cached.mesh, res, cx.frame);
                 }
                 blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
+                if occludes {
+                    let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
+                    let draw = Draw { opaque: false, depth, ..draw };
+                    blocks.push(out.late_depth(), &cached.mesh, tile_id, &projection, draw);
+                }
             }
         }
 
-        out.main().block(&Self::props(&cx.values.evaluated, raised.is_some(), opacity, cx.frame));
+        let props = Self::props(&cx.values.evaluated, raised.is_some(), opacity, cx.frame);
+        out.main().block(&props);
+        if occludes {
+            out.late_depth().block(&LineEvaluatedPropsUBO { raised_opacity: 0.0, ..props });
+        }
     }
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
@@ -532,6 +545,7 @@ impl Layer for RenderLineLayer {
                 offset,
                 translate: *evaluated.line_translate.uniform(),
                 translate_anchor: *evaluated.line_translate_anchor.uniform(),
+                pitch_alignment: LineBucket::pitch_alignment_at(&values.style.layout, region.tile_id.overscaled_z),
             };
             let closed = feature.feature_type() == FeatureType::Polygon;
             return raised::hit(region, geometry, heights, closed, &line);
@@ -587,14 +601,15 @@ fn line_program(has_dasharray: bool, has_pattern: bool, has_gradient: bool) -> (
 }
 
 /// The key of the lines' shader of `program` and `line_type`, which reads
-/// `uniforms`, in `projection`, of lines at their height if `raised`.
+/// `uniforms`, in `projection`, of lines at their height if `raised`, which
+/// have that alignment.
 fn line_key(
     res: &mut Resources<'_>,
     program: &'static Program,
     line_type: LineType,
     uniforms: Uniforms,
     projection: ProjectionVariant,
-    raised: bool,
+    raised: Option<AlignmentType>,
 ) -> ShaderKey {
     // Raised lines stand on terrain by their heights alone, which have the
     // ground's in them.
@@ -603,8 +618,11 @@ fn line_key(
     if matches!(line_type, LineType::Gradient | LineType::GradientSdf) {
         key = key.with_define(programs::LINE_GRADIENT);
     }
-    if raised {
+    if let Some(alignment) = raised {
         key = key.with_define(programs::LINE_HEIGHT);
+        if alignment == AlignmentType::Viewport {
+            key = key.with_define(programs::LINE_VIEWPORT);
+        }
     } else if shader_tile_clip(res.caps(), projection) {
         key = key.with_define(programs::TILE_CLIP);
     }
@@ -663,7 +681,8 @@ impl RenderLineLayer {
             LineType::Simple => {}
         }
         let raised = cx.base.raised;
-        let shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant, raised.is_some());
+        let alignment = raised.map(|_| bucket.pitch_alignment());
+        let shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant, alignment);
         if let Some(atlases) = &atlases {
             // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);
@@ -789,7 +808,6 @@ impl RenderLineLayer {
         } else {
             tile_projection_ubo(&tile_id, frame, transform)
         };
-        let camera_at = if raised { raised::camera_at(frame.view, &tile_id).as_vec2().to_array() } else { [0.0; 2] };
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
@@ -803,9 +821,6 @@ impl RenderLineLayer {
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
                 ramp_height,
-                camera_at,
-                pad1: 0.0,
-                pad2: 0.0,
             }),
             LineType::Pattern => {
                 let texture_size =
@@ -820,8 +835,9 @@ impl RenderLineLayer {
                     pattern_from_t: binders.line_pattern.interpolation_factor(zoom).0,
                     pattern_to_t: binders.line_pattern.interpolation_factor(zoom).1,
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
-                    camera_at,
                     pad1: 0.0,
+                    pad2: 0.0,
+                    pad3: 0.0,
                 };
                 let pattern = evaluated.line_pattern.faded();
                 let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| cast_tlbr(position.tlbr()));
@@ -891,9 +907,6 @@ impl RenderLineLayer {
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
                     atlas_height: sdf.atlas_height,
                     ramp_height,
-                    camera_at,
-                    pad1: 0.0,
-                    pad2: 0.0,
                 };
                 let tile_props = LineSDFTilePropsUBO { sdfgamma: sdf.sdfgamma, mix: crossfade.t, pad1: 0.0, pad2: 0.0 };
                 LineBlocks::Sdf(drawable, tile_props)
@@ -920,10 +933,9 @@ impl RenderLineLayer {
             offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
             width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
             floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
-            // The ground's lighting isn't for what is above it: raised lines
-            // are lit only by their own mix.
+            // Terrain lights the lines that drape over it, and not those above.
             lighting_mix: if raised {
-                crate::layers::draped_lighting_mix(lighting_mix).unwrap_or_default()
+                frame.light.resolved_ground_lighting_mix(lighting_mix)
             } else {
                 crate::layers::layer_lighting_mix(frame, lighting_mix)
             },

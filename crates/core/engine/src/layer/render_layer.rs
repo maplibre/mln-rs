@@ -320,6 +320,10 @@ pub struct RenderLayerBase {
     /// [`Layer::VOLUME`], [`Layer::ROUTES`]).
     pub raised: Option<HeightMode>,
 
+    /// Whether a 3D layer above the raised layer is to hide behind what it
+    /// draws, whose depth it then writes ([`Draws::late_depth`]).
+    pub occludes: bool,
+
     /// Where the tiles the layer's update found are among the frame's
     /// ([`LayerUpdateParameters::found`]).
     found: Range<usize>,
@@ -359,6 +363,7 @@ impl RenderLayerBase {
             projection_variant: ProjectionVariant::Mercator,
             route: None,
             raised: None,
+            occludes: false,
             found: 0..0,
             elevation_bounds: (0.0, 0.0),
         }
@@ -1460,8 +1465,9 @@ pub trait RenderLayer {
     fn routes(&self) -> bool;
 
     /// Makes `raised` what the heights of the source's positions are above
-    /// ([`RenderLayerBase::raised`]).
-    fn set_raised(&mut self, _raised: Option<HeightMode>) {}
+    /// ([`RenderLayerBase::raised`]), and `occludes` whether 3D layers above
+    /// are to hide behind the layer ([`RenderLayerBase::occludes`]).
+    fn set_raised(&mut self, _raised: Option<HeightMode>, _occludes: bool) {}
 
     /// Makes `route` the shared target that the frame's draws of the layer
     /// draw into instead of the map, or with `None` the map.
@@ -1580,6 +1586,15 @@ pub trait RenderLayer {
 
     /// Draws the layer's shadow-caster draws into the open depth-only shadow pass.
     fn render_shadows(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>);
+
+    /// The group of the layer's draws that write depth late
+    /// ([`Draws::late_depth`]), if the frame has any.
+    fn late_depth_group(&self) -> Option<&Group> {
+        None
+    }
+
+    /// Draws them into the open pass of `gpu`, the context's.
+    fn render_late_depth(&mut self, _gpu: &mut dyn Gpu, _parameters: &mut PaintParameters<'_>) {}
 
     /// Draws the pass's draws of the layer's groups into the open pass of
     /// `gpu`, the context's, in `order`, each at its depth, and, in the
@@ -1792,11 +1807,15 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         L::ROUTES && self.base.raised.is_none()
     }
 
-    fn set_raised(&mut self, raised: Option<HeightMode>) {
+    fn set_raised(&mut self, raised: Option<HeightMode>, occludes: bool) {
         if self.base.raised != raised {
             self.retire_draws();
             self.shaders_added = None;
             self.base.raised = raised;
+        }
+        if self.base.occludes != occludes {
+            self.draws_dirty = true;
+            self.base.occludes = occludes;
         }
     }
 
@@ -1929,6 +1948,16 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     fn render_shadows(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
         if self.base.is_renderable {
             self.draws.render_shadows(gpu, parameters);
+        }
+    }
+
+    fn late_depth_group(&self) -> Option<&Group> {
+        self.draws.late_depth_group().filter(|_| self.base.is_renderable && self.base.route.is_none())
+    }
+
+    fn render_late_depth(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
+        if self.base.is_renderable && self.base.route.is_none() {
+            self.draws.render_late_depth(gpu, parameters);
         }
     }
 

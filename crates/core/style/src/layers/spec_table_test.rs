@@ -51,6 +51,7 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::layout("line-miter-limit").data_driven().interpolated(),
             PropertyInfo::layout("line-round-limit").data_driven().interpolated(),
             PropertyInfo::layout("line-sort-key").data_driven(),
+            PropertyInfo::layout("org.maplibre.mlnrs:line-pitch-alignment"),
         ],
     ),
     (

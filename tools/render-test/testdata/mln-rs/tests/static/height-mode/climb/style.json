@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A line that goes straight up, and one that nearly does, face the camera, which sees their other segments from the side.",
+      "description": "A line aligned to the map, which the view sees from the side, stops where it goes straight up and starts again above.",
       "width": 256,
       "height": 256
     }
@@ -52,25 +52,6 @@
         ]
       },
       "heightMode": "absolute"
-    },
-    "mast": {
-      "type": "geojson",
-      "data": {
-        "type": "LineString",
-        "coordinates": [
-          [
-            0,
-            0,
-            0
-          ],
-          [
-            0,
-            0,
-            400
-          ]
-        ]
-      },
-      "heightMode": "absolute"
     }
   },
   "layers": [
@@ -88,19 +69,6 @@
       "paint": {
         "line-color": "blue",
         "line-width": 6
-      }
-    },
-    {
-      "id": "mast",
-      "type": "line",
-      "source": "mast",
-      "paint": {
-        "line-color": "red",
-        "line-width": 6,
-        "line-dasharray": [
-          2,
-          1
-        ]
       }
     }
   ]

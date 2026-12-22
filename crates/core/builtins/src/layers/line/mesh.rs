@@ -7,7 +7,7 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
 
-use crate::layers::line::raised::{RaisedVertex, Run};
+use crate::layers::line::raised::{RaisedPoint, RaisedVertex};
 use crate::layers::segments::{Indexed, VertexBuffer, doubled};
 
 /// Whether a vertex is rounded or sharp.
@@ -229,42 +229,59 @@ pub(crate) fn add_line(
     triangles.add(&mut buffers, first, mesh.iter().copied());
 }
 
-/// Adds the mesh of the raised line of `runs`, in a tile where a meter is
-/// `units_per_meter` long, as [`add_line`] does, with what each of its
-/// vertices keeps of the line's heights. A run that climbs is a ribbon that
-/// faces the camera, without joins or caps, which `line-offset` doesn't move.
+/// Adds the mesh of the raised line that passes `places`, in a tile where a
+/// meter is `units_per_meter` long, as [`add_line`] does, with what each of its
+/// vertices keeps of the line's heights. In the map's plane, the line stops
+/// where it goes straight up and starts again above. With `faces_viewport`, the
+/// vertices are for the shader to extrude across the line's way in the view:
+/// they hold how far along it a cap goes in place of the extrusion, and in place
+/// of the offset, where the vertex is between the segments of a join, from 0 to
+/// 1, and how long a miter joins them.
 pub(crate) fn add_raised_line(
     LineVertices { vertices, progress, raised }: LineVertices<'_>,
     triangles: &mut Indexed<'_>,
     scratch: &mut LineScratch,
-    runs: &[Run],
+    places: &[Place],
     units_per_meter: f64,
+    faces_viewport: bool,
     options: &LineOptions,
 ) {
-    let clip = options.clip.map(|clip| Clip { clip, length: runs_length(runs, units_per_meter) });
+    let clip = options.clip.map(|clip| Clip { clip, length: raised_length(places, units_per_meter) });
     let first = vertices.len();
     scratch.triangles.clear();
     let buffers = Buffers { vertices, progress: clip.is_some().then_some(progress), raised: Some(raised) };
     let mut strip = Strip::new(buffers, &mut scratch.triangles, clip, units_per_meter);
-    // A ring that climbs somewhere is as many open lines.
-    let closed = options.closed && matches!(runs, [run] if run.places.len() >= 4);
-    let options = LineOptions { closed, ..*options };
-    for run in runs {
-        strip.last = [None; 2];
-        if run.climbs {
-            strip.add_climb(&run.places);
-        } else {
-            strip.add_line(&run.places, &options);
+    strip.faces_viewport = faces_viewport;
+    if faces_viewport {
+        strip.add_facing_line(places, options);
+    } else {
+        let level = |places: &[Place]| places.windows(2).all(|segment| segment[0].at != segment[1].at);
+        let options = LineOptions { closed: options.closed && places.len() >= 4 && level(places), ..*options };
+        let mut rest = places;
+        while let Some(&start) = rest.first() {
+            let count = 1 + rest.windows(2).take_while(|segment| segment[0].at != segment[1].at).count();
+            let (part, above) = rest.split_at(count);
+            strip.last = [None; 2];
+            strip.height = start.height;
+            if part.len() >= 2 {
+                strip.add_line(part, &options);
+            }
+            if let (Some(&from), Some(&to)) = (part.last(), above.first()) {
+                strip.distance += strip.length(from, to);
+                if clip.is_none() {
+                    strip.distance %= MAX_LINE_DISTANCE;
+                }
+            }
+            rest = above;
         }
     }
     let Strip { mut buffers, triangles: mesh, .. } = strip;
     triangles.add(&mut buffers, first, mesh.iter().copied());
 }
 
-/// The length of the raised line of `runs`, in tile units.
-pub(crate) fn runs_length(runs: &[Run], units_per_meter: f64) -> f64 {
-    let segments = runs.iter().flat_map(|run| run.places.windows(2));
-    segments.map(|segment| raised_distance(segment[0], segment[1], units_per_meter)).sum()
+/// The length of the raised line that passes `places`, in tile units.
+pub(crate) fn raised_length(places: &[Place], units_per_meter: f64) -> f64 {
+    places.windows(2).map(|segment| raised_distance(segment[0], segment[1], units_per_meter)).sum()
 }
 
 /// The vertices of a bucket's lines, and those of its buffers beside them.
@@ -431,8 +448,11 @@ struct Strip<'a> {
     distance: f64,
     /// How high the vertices being added are, in meters.
     height: f32,
-    /// Whether the vertices being added are of a climb.
-    climbs: bool,
+    /// For a line that faces the viewport, the places that the segments
+    /// beside the vertices being added come from and go to.
+    beside: [Place; 2],
+    /// Whether the line faces the viewport.
+    faces_viewport: bool,
     /// How long a meter of height is, for distances along a raised line; 0
     /// for another.
     units_per_meter: f64,
@@ -454,7 +474,8 @@ impl<'a> Strip<'a> {
             last: [None; 2],
             distance: 0.0,
             height: 0.0,
-            climbs: false,
+            beside: [Place { at: Point::new(0, 0), height: 0.0 }; 2],
+            faces_viewport: false,
             units_per_meter,
             clip,
         }
@@ -524,20 +545,54 @@ impl<'a> Strip<'a> {
         }
     }
 
-    /// Adds the vertices of `places`, which climb: a pair at each, which the
-    /// shader spreads across the view.
-    fn add_climb(&mut self, places: &[Place]) {
-        self.climbs = true;
-        let mut prev = None;
-        for &place in places {
-            if let Some(from) = prev {
-                self.advance(from, place, DVec2::X);
-            }
-            self.height = place.height;
-            self.add_pair(place.at, DVec2::X, DVec2::ZERO, 0.0, 0.0, VertexRound::Sharp);
-            prev = Some(place);
+    /// Adds the vertices of `places` for a line that faces the viewport
+    /// ([`add_raised_line`]).
+    fn add_facing_line(&mut self, places: &[Place], options: &LineOptions) {
+        /// How many pairs of vertices fan out over a round join, two for
+        /// another.
+        const ROUND_JOIN: u32 = 6;
+        let n = places.len();
+        if n < 2 {
+            return;
         }
-        self.climbs = false;
+        let closed = options.closed && n >= 4;
+        let (pairs, miter_limit) = match options.join {
+            LineJoinType::Miter => (2, f64::from(options.miter_limit)),
+            LineJoinType::Round => (ROUND_JOIN, f64::from(options.round_limit)),
+            LineJoinType::Bevel => (2, 1.05),
+        };
+        for (i, &at) in places.iter().enumerate() {
+            let before = i.checked_sub(1).or(closed.then(|| n - 2)).map(|i| places[i]);
+            let after = places.get(i + 1).or(closed.then(|| &places[1])).copied();
+            if i > 0 {
+                self.advance(places[i - 1], at, DVec2::X);
+            }
+            self.height = at.height;
+            self.beside = [before.unwrap_or(at), after.unwrap_or(at)];
+            let mut add = |along: f64, turn: f64, round: VertexRound| {
+                self.add_pair(at.at, DVec2::new(along, 0.0), DVec2::new(turn, miter_limit), 0.0, 0.0, round);
+            };
+            if before.is_some() && after.is_some() {
+                for pair in 0..pairs {
+                    add(0.0, f64::from(pair) / f64::from(pairs - 1), VertexRound::Sharp);
+                }
+                continue;
+            }
+            // How far along the line its cap goes, before its start.
+            let along = if before.is_some() { 1.0 } else { -1.0 };
+            let cap = match options.cap {
+                LineCapType::Butt => None,
+                LineCapType::Square => Some(VertexRound::Sharp),
+                LineCapType::Round => Some(VertexRound::Round),
+            };
+            let mut ends = [Some((0.0, VertexRound::Sharp)), cap.map(|round| (along, round))];
+            if before.is_none() {
+                ends.reverse();
+            }
+            for (along, round) in ends.into_iter().flatten() {
+                add(along, 0.0, round);
+            }
+        }
     }
 
     /// The length of the segment from `from` to `to`, in tile units.
@@ -551,7 +606,6 @@ impl<'a> Strip<'a> {
     /// where the distance starts over, extruded along `normal`. One that rises
     /// for longer than [`MAX_RESET_LENGTH`] doesn't: its dashes stretch.
     fn advance(&mut self, mut from: Place, to: Place, normal: DVec2) {
-        let offset = if self.climbs { DVec2::ZERO } else { normal };
         let mut length = self.length(from, to);
         while self.clip.is_none() && self.distance + length >= MAX_LINE_DISTANCE {
             // Just past half the range, where `add_pair` starts it over.
@@ -563,7 +617,12 @@ impl<'a> Strip<'a> {
             }
             self.distance += self.length(from, reset);
             self.height = reset.height;
-            self.add_pair(reset.at, normal, offset, 0.0, 0.0, VertexRound::Sharp);
+            if self.faces_viewport {
+                self.beside = [from, to];
+                self.add_pair(reset.at, DVec2::ZERO, DVec2::Y, 0.0, 0.0, VertexRound::Sharp);
+            } else {
+                self.add_pair(reset.at, normal, normal, 0.0, 0.0, VertexRound::Sharp);
+            }
             from = reset;
             length = self.length(from, to);
         }
@@ -703,8 +762,9 @@ impl<'a> Strip<'a> {
             None => self.distance,
         };
         if let Some(raised) = &mut self.buffers.raised {
-            let faces_camera = f32::from(u8::from(self.climbs));
-            raised.push(RaisedVertex { at: [at.x, at.y], height: self.height, faces_camera });
+            let at = RaisedPoint { at: [at.x, at.y], height: self.height };
+            let [before, after] = if self.faces_viewport { self.beside.map(RaisedPoint::from) } else { [at; 2] };
+            raised.push(RaisedVertex { at, before, after });
         }
         self.buffers.vertices.push(LineLayoutVertex::new(
             at,
@@ -850,8 +910,8 @@ mod tests {
             let (mut indexes, mut segments) = (Vec::new(), Vec::new());
             let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
             let buffers = LineVertices { vertices: &mut vertices, progress: &mut progress, raised: &mut raised };
-            let runs = [Run { climbs: true, places }];
-            add_raised_line(buffers, &mut triangles, &mut LineScratch::default(), &runs, 50.0, &LineOptions::default());
+            let (scratch, options) = (&mut LineScratch::default(), LineOptions::default());
+            add_raised_line(buffers, &mut triangles, scratch, &places, 50.0, true, &options);
             assert!((6..1000).contains(&vertices.len()), "{height}: {}", vertices.len());
         }
     }

@@ -7,6 +7,37 @@ macro_rules! line_constants {
     () => {
         r"
 const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
+
+#ifdef LINE_VIEWPORT
+// Which way is to the right of a line on the screen, in pixels, y down, at a
+// vertex of it at `at`, whose segments come from `before` and go to `after`. A
+// miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
+// of the way from the one to the other. On the inside of the turn, which `side`,
+// 1 to the right and -1 to the left, is on or not, a longer one still does.
+fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, miter_limit: f32) -> vec2<f32> {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    var arrives = (at.xy * before.w - before.xy * at.w) * units;
+    var leaves = (after.xy * at.w - at.xy * after.w) * units;
+    let shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = select(vec2<f32>(1.0, 0.0), arrives, length(arrives) > shortest);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    let cos_angle = dot(arrives, leaves);
+    let cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    var way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    let sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * select(miter_limit, 2.0, sin_angle * side > 0.0) < 1.0) {
+        let angle = atan2(sin_angle, cos_angle) * turn;
+        way = vec2<f32>(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    return vec2<f32>(-way.y, way.x);
+}
+#endif
 "
     };
 }
@@ -16,16 +47,31 @@ macro_rules! project_line {
         r"
     let ratio = max(drawable.ratio, 1e-6);
 #ifdef LINE_HEIGHT
-    // Where the line climbs, it faces the camera: it spreads across the way
-    // from the point under the camera.
-    let from_camera = pos - drawable.camera_at;
-    let camera_distance = length(from_camera);
-    let right = select(vec2<f32>(1.0, 0.0), vec2<f32>(-from_camera.y, from_camera.x) / max(camera_distance, 1e-6), camera_distance > 0.0);
-    let extrude = mix(a_extrude, right * a_extrude.x, in.height.y);
+    let raised = in.raised;
 #else
-    let extrude = a_extrude;
+    let raised = vec4<f32>(0.0);
 #endif
-    let dist = outset * extrude * LINE_NORMAL_SCALE;
+#ifdef LINE_VIEWPORT
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    let projection = projectionVector[globalIndex.value];
+    let center = projectTileFor3D(pos, raised.x, projection);
+    let before = projectTileFor3D(raised.yz, raised.w, projection);
+    let after = projectTileFor3D(in.after.xy, in.after.z, projection);
+    let join = -v_normal.y * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE;
+    let right = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, join.x, join.y);
+    let dist = -v_normal.y * outset * (right + vec2<f32>(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
+    let position = center + vec4<f32>(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    let extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    out.v_tile_x = antimeridianClipX(pos, projection);
+    out.v_globe_normal = globeSurfaceNormal(pos, vec2<f32>(0.0, 0.0), projection);
+#endif
+#else
+    let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
@@ -36,8 +82,8 @@ macro_rules! project_line {
     let adjustedThickness = projectLineThickness(pos.y, projection);
     let extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
 #ifdef LINE_HEIGHT
-    let projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, in.height.x, projection);
-    let position_globe = projectTileFor3D(extrudedPos, in.height.x, projection);
+    let projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, raised.x, projection);
+    let position_globe = projectTileFor3D(extrudedPos, raised.x, projection);
 #else
     let projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness, projection);
     let position_globe = projectTile(extrudedPos, projection);
@@ -52,13 +98,14 @@ macro_rules! project_line {
     let projected_offset = projection.matrix * vec4<f32>(offset2 / ratio, 0.0, 0.0);
 #ifdef LINE_HEIGHT
     let extrudedPos = pos + (offset2 + dist) / ratio;
-    let position = projection.matrix * vec4<f32>(pos, in.height.x, 1.0) + projected_offset + projected_extrude;
+    let position = projection.matrix * vec4<f32>(pos, raised.x, 1.0) + projected_offset + projected_extrude;
 #else
     let position = applyLayerDepth(projection.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projection);
 #endif
 #ifdef TILE_CLIP
     let d = (offset2 + dist) / ratio + projection.translate;
     out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
 #endif
 
@@ -83,8 +130,10 @@ macro_rules! finish_raised_line {
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
+    // The draw that writes depth late has no opacity, and is where the line covers
+    // half a pixel.
     let tile_at = in.v_tile_at + fwidth(in.v_tile_at) * 0.01;
-    if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0))) {
+    if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0)) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
         discard;
     }
     return drawn * props.raised_opacity;
@@ -343,6 +392,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
+    let coverage = alpha * pattern_color.a;
     let drawn = mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
@@ -603,6 +653,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
+    let coverage = alpha * sdf_alpha;
     let drawn = mln_fog(mln_light(color * (alpha * opacity * sdf_alpha), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
@@ -787,6 +838,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
+    let coverage = alpha;
     let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),

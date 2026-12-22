@@ -80,6 +80,19 @@ fn proposed_roof_shapes_require_opt_in_for_constants_and_feature_values() {
 }
 
 #[test]
+fn line_pitch_alignment_needs_the_experimental_style() {
+    const ALIGNMENT: &str = "org.maplibre.mlnrs:line-pitch-alignment";
+    let layer = r#"{"id":"flight","type":"line","source":"points",
+        "layout":{"org.maplibre.mlnrs:line-pitch-alignment":"viewport"}}"#;
+    assert_fails(style_with_dots().add_layer_json(layer, None), ErrorKind::InvalidArgument, "experimental");
+
+    let mut experimental = Style::new(StyleRegistry::experimental_builtins());
+    experimental.add_source_json("points", EMPTY_GEOJSON_SOURCE);
+    experimental.add_layer_json(layer, None).unwrap();
+    assert_eq!(property(&experimental, "flight", ALIGNMENT).as_deref(), Some(r#""viewport""#));
+}
+
+#[test]
 fn roof_orientation_is_skipped_on_load_and_refused_on_edit_by_default() {
     use crate::expression::EvaluationContext;
     use crate::feature::Value;

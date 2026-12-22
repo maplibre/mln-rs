@@ -1,9 +1,8 @@
-//! Lines at the heights of their positions (a source's `heightMode`): where
-//! they climb, what their vertices keep of their heights, the heights those
-//! draw at in a frame, and where a query meets them.
+//! Lines at the heights of their positions (a source's `heightMode`): what
+//! their vertices keep of their heights, the heights those draw at in a frame,
+//! and where a query meets them.
 
 use glam::{DVec2, Vec2};
-use mln_engine::camera::View;
 use mln_engine::draw::ground::{FrameGround, GroundHeights};
 use mln_engine::draw::{RenderTile, Resources, VertexAttribute, VertexBinding};
 use mln_engine::geo::intersection_tests::polygons_intersect;
@@ -14,30 +13,47 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Heights};
 use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
-use mln_style::types::{HeightMode, TranslateAnchorType};
+use mln_style::types::{AlignmentType, HeightMode, TranslateAnchorType};
 use smallvec::SmallVec;
 
 use crate::layers::line::bucket::LineBucket;
 use crate::layers::line::mesh::{Place, distance};
-use crate::layers::tile_units_per_ground_meter;
 
 /// What the CPU keeps of a raised line's vertex, to give it its height above
 /// the ground that a frame draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct RaisedVertex {
-    /// The point of the line that the vertex is at, in tile units.
-    pub(crate) at: [i16; 2],
-    /// The line's height there, in meters, as its source has it.
-    pub(crate) height: f32,
-    /// 1 for a vertex of a climb, which spreads across the view, and 0 for
-    /// one that spreads across the line in the map's plane.
-    pub(crate) faces_camera: f32,
+    /// The point of the line that the vertex is at.
+    pub(crate) at: RaisedPoint,
+    /// Those that the line's segments there come from and go to, for a line
+    /// aligned to the viewport, or `at` where it has none.
+    pub(crate) before: RaisedPoint,
+    pub(crate) after: RaisedPoint,
 }
 
-/// The attribute that a raised line's vertices read: the height in meters
-/// that the vertex draws at, and [`RaisedVertex::faces_camera`].
-const HEIGHT: VertexAttribute = VertexAttribute { name: "height", format: AttributeDataType::Float2, offset: 0 };
+/// A point of a raised line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct RaisedPoint {
+    /// In tile units.
+    pub(crate) at: [i16; 2],
+    /// In meters, as the line's source has it.
+    pub(crate) height: f32,
+}
+
+impl From<Place> for RaisedPoint {
+    fn from(place: Place) -> RaisedPoint {
+        RaisedPoint { at: [place.at.x, place.at.y], height: place.height }
+    }
+}
+
+/// What a raised line's vertices read: the height in meters that the vertex
+/// draws at, and the points beside it, in tile units with the heights that
+/// they draw at.
+type DrawnVertex = [f32; 7];
+const RAISED: VertexAttribute = VertexAttribute { name: "raised", format: AttributeDataType::Float4, offset: 0 };
+const AFTER: VertexAttribute = VertexAttribute { name: "after", format: AttributeDataType::Float3, offset: 16 };
 
 /// How many pieces across a tile a line above the ground is cut into, to
 /// follow it: as many as the terrain's grid has cells there.
@@ -49,53 +65,33 @@ pub(crate) fn pieces(mode: HeightMode, granularity: u32) -> u32 {
     if mode == HeightMode::Ground { PIECES_OVER_GROUND.max(granularity) } else { granularity }
 }
 
-/// A segment that goes less than this far across for its rise is a climb,
-/// within 10 degrees of straight up: a ribbon in the map's plane shows
-/// nothing of it from the side, and rounding to tile units turns it any way.
-const CLIMB: f64 = 0.176;
-
 /// The shortest piece, in tile units, that a cut leaves of a segment. A
 /// shorter one's direction is off by its rounding to tile units.
 const MIN_PIECE: f64 = 16.0;
 
-/// Consecutive segments of a raised line that all climb, or none does.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Run {
-    pub(crate) climbs: bool,
-    pub(crate) places: Vec<Place>,
-}
-
-/// The runs of `line`, whose points are `heights` meters up, in a tile where
-/// a meter is `units_per_meter` long, without repeated points; for a `closed`
-/// one, back to its first point. With at least two `pieces`, the segments that
-/// don't climb are cut into pieces no longer than one of that many across a
-/// tile, and where they cross the tile's edges, as the tiles beside it cut them
-/// there.
-pub(crate) fn runs(line: &[Point<i16>], heights: &[f32], closed: bool, units_per_meter: f64, pieces: u32) -> Vec<Run> {
+/// The places that `line` passes, whose points are `heights` meters up, without
+/// repeated ones; for a `closed` one, back to its first. With at least two
+/// `pieces`, its segments are cut into pieces no longer than one of that many
+/// across a tile, and where they cross the tile's edges, as the tiles beside it
+/// cut them there.
+pub(crate) fn places(line: &[Point<i16>], heights: &[f32], closed: bool, pieces: u32) -> Vec<Place> {
     let heights = heights.iter().copied().chain(std::iter::repeat(0.0));
-    let mut places = line.iter().zip(heights).map(|(&at, height)| Place { at, height });
-    let mut runs: Vec<Run> = Vec::new();
-    let Some(first) = places.next() else { return runs };
-    let mut from = first;
+    let mut points = line.iter().zip(heights).map(|(&at, height)| Place { at, height });
+    let Some(first) = points.next() else { return Vec::new() };
     let opened = closed && line.last() != Some(&first.at);
-    for to in places.chain(opened.then_some(first)) {
+    let mut places = vec![first];
+    let mut from = first;
+    for to in points.chain(opened.then_some(first)) {
         if to == from {
             continue;
         }
-        let rise = f64::from((to.height - from.height).abs()) * units_per_meter;
-        let climbs = distance(from.at, to.at) < CLIMB * rise;
-        if runs.last().is_none_or(|run| run.climbs != climbs) {
-            runs.push(Run { climbs, places: vec![from] });
+        if pieces >= 2 {
+            cut(from, to, f64::from(EXTENT) / f64::from(pieces), &mut places);
         }
-        if let Some(run) = runs.last_mut() {
-            if !climbs && pieces >= 2 {
-                cut(from, to, f64::from(EXTENT) / f64::from(pieces), &mut run.places);
-            }
-            run.places.push(to);
-        }
+        places.push(to);
         from = to;
     }
-    runs
+    places
 }
 
 /// Adds to `places` where the segment from `from` to `to` crosses the tile's
@@ -167,9 +163,7 @@ impl DrawnHeights {
             let vertices = bucket.raised.data();
             let bounds = bounds(&vertices);
             let mut sampler = ground.tile(tile).sampler(bounds);
-            let height =
-                |vertex: &RaisedVertex| [sampler.height(vertex.at) + vertex.height * exaggeration, vertex.faces_camera];
-            let heights: Vec<f32> = vertices.iter().flat_map(height).collect();
+            let heights = drawn(&vertices, |point| sampler.height(point.at) + point.height * exaggeration);
             self.grounded.write_for(res, ground, tile, bounds, &heights)?
         } else {
             if self.exaggeration == Some(exaggeration) {
@@ -177,24 +171,27 @@ impl DrawnHeights {
             }
             self.exaggeration = Some(exaggeration);
             self.grounded = GroundHeights::default();
-            let height = |vertex: &RaisedVertex| [vertex.height * exaggeration, vertex.faces_camera];
-            let heights: Vec<f32> = bucket.raised.data().iter().flat_map(height).collect();
-            res.vertices(&heights)
+            res.vertices(&drawn(&bucket.raised.data(), |point| point.height * exaggeration))
         };
-        Some(VertexBinding::new(&buffer, size_of::<[f32; 2]>() as u32, vec![HEIGHT]))
+        let attributes =
+            if bucket.pitch_alignment() == AlignmentType::Viewport { vec![RAISED, AFTER] } else { vec![RAISED] };
+        Some(VertexBinding::new(&buffer, size_of::<DrawnVertex>() as u32, attributes))
     }
 }
 
-/// The point under the camera of `view`, in the units of `tile`, in the world
-/// copy nearest the tile on the globe, which has none.
-pub(crate) fn camera_at(view: &View, tile: &UnwrappedTileID) -> DVec2 {
-    let tiles = f64::from(tile.canonical.z).exp2();
-    let center = DVec2::new(f64::from(tile.canonical.x) + 0.5, f64::from(tile.canonical.y) + 0.5) / tiles;
-    let mut from_center = view.eye_position().truncate() - center - DVec2::new(f64::from(tile.wrap), 0.0);
-    if view.is_globe() {
-        from_center.x -= from_center.x.round();
+/// What `vertices` read, each a [`DrawnVertex`], with the heights that
+/// `height` gives their points.
+fn drawn(vertices: &[RaisedVertex], mut height: impl FnMut(&RaisedPoint) -> f32) -> Vec<f32> {
+    let mut drawn = Vec::with_capacity(vertices.len() * size_of::<DrawnVertex>() / size_of::<f32>());
+    for RaisedVertex { at, before, after } in vertices {
+        let at_height = height(at);
+        drawn.push(at_height);
+        for point in [before, after] {
+            let height = if point == at { at_height } else { height(point) };
+            drawn.extend([f32::from(point.at[0]), f32::from(point.at[1]), height]);
+        }
     }
-    (from_center * tiles + 0.5) * f64::from(EXTENT)
+    drawn
 }
 
 /// How a raised line draws, for a query.
@@ -204,6 +201,7 @@ pub(crate) struct RaisedLine {
     pub(crate) offset: f32,
     pub(crate) translate: [f32; 2],
     pub(crate) translate_anchor: TranslateAnchorType,
+    pub(crate) pitch_alignment: AlignmentType,
 }
 
 /// Where `region`'s query meets the lines of `geometry`, which are `heights`
@@ -221,7 +219,6 @@ pub(crate) fn hit(
 ) -> Hit {
     let view = region.view;
     let tile = region.tile_id.to_unwrapped();
-    let units_per_meter = tile_units_per_ground_meter(view.world(), &tile.canonical);
     let granularity = if view.is_globe() {
         SubdivisionGranularitySetting::globe().line.granularity_for_zoom_level(tile.canonical.z)
     } else {
@@ -230,7 +227,7 @@ pub(crate) fn hit(
     let pieces = pieces(heights.mode, granularity);
     let translate = RenderTile::tile_unit_translation(&tile, line.translate, line.translate_anchor, view);
     let translate = Vec2::from_array(translate).as_dvec2();
-    let camera = camera_at(view, &tile);
+    let faces_viewport = line.pitch_alignment == AlignmentType::Viewport;
     let exaggeration = region.ground.map_or(1.0, |ground| f64::from(ground.exaggeration()));
     let size = view.size();
     let view_size = DVec2::new(f64::from(size.width), f64::from(size.height));
@@ -245,7 +242,8 @@ pub(crate) fn hit(
         (at.as_vec2(), shown.signed_distance_from_camera, shown.occluded)
     };
     // What is nearer the camera than this is as good as behind it.
-    let near = 0.01 * view.camera_to_center_distance();
+    let center_distance = view.camera_to_center_distance();
+    let near = 0.01 * center_distance;
 
     let mut hit = false;
     // How far that point shows from the query's middle, and is from the camera.
@@ -254,50 +252,55 @@ pub(crate) fn hit(
     for points in geometry.iter() {
         let meters = heights.meters.get(first..first + points.len()).unwrap_or_default();
         first += points.len();
-        for run in runs(points, meters, closed, units_per_meter, pieces) {
-            for segment in run.places.windows(2) {
-                let Some(places) = in_tile(segment[0], segment[1]) else { continue };
-                let [from, to] = places.map(|place| DVec2::new(f64::from(place.at.x), f64::from(place.at.y)));
-                let units = f64::from(region.pixels_to_tile_units)
-                    * region.projector.map_aligned_scale_at(&Point::new(from.x, from.y));
-                let half_width = f64::from(line.width) / 2.0 * units;
-                let along = (to - from).normalize_or_zero();
-                let (side, offset) = if run.climbs {
-                    ((from - camera).perp().try_normalize().unwrap_or(DVec2::X), DVec2::ZERO)
-                } else {
-                    // To the line's right, y down.
-                    (along.perp(), along.perp() * f64::from(line.offset) * units)
-                };
-                let side = side * half_width;
-                let mut ends = [(from, places[0]), (to, places[1])].map(|(at, place)| {
-                    let ground = if heights.mode == HeightMode::Ground { region.ground_height(place.at) } else { 0.0 };
-                    (at + translate + offset, ground + f64::from(place.height) * exaggeration)
-                });
-                // The part before the camera, whose distance grows evenly
-                // along the segment.
-                let distances = ends.map(|(at, elevation)| show(at, elevation).1);
-                if distances[0].max(distances[1]) <= near {
-                    continue;
-                }
-                if let Some(behind) = distances.iter().position(|&distance| distance < near) {
-                    let ((at, elevation), other) = (ends[behind], ends[1 - behind]);
-                    let t = (near - distances[behind]) / (distances[1 - behind] - distances[behind]);
-                    ends[behind] = (at.lerp(other.0, t), elevation + (other.1 - elevation) * t);
-                }
-                let [(a, near_a, hidden_a), (b, near_b, hidden_b)] = ends.map(|(at, elevation)| show(at, elevation));
-                if hidden_a || hidden_b {
-                    continue;
-                }
+        for segment in places(points, meters, closed, pieces).windows(2) {
+            let Some(places) = in_tile(segment[0], segment[1]) else { continue };
+            let [from, to] = places.map(|place| DVec2::new(f64::from(place.at.x), f64::from(place.at.y)));
+            let units = f64::from(region.pixels_to_tile_units)
+                * region.projector.map_aligned_scale_at(&Point::new(from.x, from.y));
+            // To the line's right, y down.
+            let across = if faces_viewport { DVec2::ZERO } else { (to - from).normalize_or_zero().perp() * units };
+            let offset = translate + across * f64::from(line.offset);
+            let mut ends = [(from, places[0]), (to, places[1])].map(|(at, place)| {
+                let ground = if heights.mode == HeightMode::Ground { region.ground_height(place.at) } else { 0.0 };
+                (at + offset, ground + f64::from(place.height) * exaggeration)
+            });
+            // The part before the camera, whose distance grows evenly along
+            // the segment.
+            let distances = ends.map(|(at, elevation)| show(at, elevation).1);
+            if distances[0].max(distances[1]) <= near {
+                continue;
+            }
+            if let Some(behind) = distances.iter().position(|&distance| distance < near) {
+                let ((at, elevation), other) = (ends[behind], ends[1 - behind]);
+                let t = (near - distances[behind]) / (distances[1 - behind] - distances[behind]);
+                ends[behind] = (at.lerp(other.0, t), elevation + (other.1 - elevation) * t);
+            }
+            let [(mut a, near_a, hidden_a), (mut b, near_b, hidden_b)] =
+                ends.map(|(at, elevation)| show(at, elevation));
+            if hidden_a || hidden_b {
+                continue;
+            }
+            let ribbon = if faces_viewport {
+                // To the line's right, y up, as far as a pixel of the map's
+                // center is wide at each end.
+                let right = -(b - a).try_normalize().unwrap_or(Vec2::X).perp();
+                let [at_a, at_b] = [near_a, near_b].map(|near| right * (center_distance / near) as f32);
+                (a, b) = (a + at_a * line.offset, b + at_b * line.offset);
+                let half_width = line.width / 2.0;
+                [a + at_a * half_width, b + at_b * half_width, b - at_b * half_width, a - at_a * half_width]
+            } else {
                 let [(from, low), (to, high)] = ends;
-                let ribbon = [(from + side, low), (to + side, high), (to - side, high), (from - side, low)];
-                hit |= polygons_intersect(&query, &ribbon.map(|(at, elevation)| show(at, elevation).0));
-                let t = ((middle - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
-                let from_middle = middle.distance(a.lerp(b, t));
-                if from_middle < nearest.0 {
-                    // The reciprocal of the distance grows evenly in the view.
-                    let t = f64::from(t);
-                    nearest = (from_middle, 1.0 / ((1.0 - t) / near_a + t / near_b));
-                }
+                let side = across * f64::from(line.width) / 2.0;
+                [(from + side, low), (to + side, high), (to - side, high), (from - side, low)]
+                    .map(|(at, elevation)| show(at, elevation).0)
+            };
+            hit |= polygons_intersect(&query, &ribbon);
+            let t = ((middle - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let from_middle = middle.distance(a.lerp(b, t));
+            if from_middle < nearest.0 {
+                // The reciprocal of the distance grows evenly in the view.
+                let t = f64::from(t);
+                nearest = (from_middle, 1.0 / ((1.0 - t) / near_a + t / near_b));
             }
         }
     }
@@ -322,10 +325,11 @@ fn in_tile(from: Place, to: Place) -> Option<[Place; 2]> {
     (start < end).then(|| [from.toward(to, start), from.toward(to, end)])
 }
 
-/// The bounds of the points that `vertices` are at.
+/// The bounds of the points of `vertices`.
 fn bounds(vertices: &[RaisedVertex]) -> ([i16; 2], [i16; 2]) {
-    let Some(first) = vertices.first() else { return ([0; 2], [0; 2]) };
-    vertices.iter().fold((first.at, first.at), |(min, max), RaisedVertex { at, .. }| {
+    let mut points = vertices.iter().flat_map(|vertex| [vertex.at.at, vertex.before.at, vertex.after.at]);
+    let Some(first) = points.next() else { return ([0; 2], [0; 2]) };
+    points.fold((first, first), |(min, max), at| {
         ([min[0].min(at[0]), min[1].min(at[1])], [max[0].max(at[0]), max[1].max(at[1])])
     })
 }
@@ -341,57 +345,40 @@ mod tests {
     /// A place's x, y and height.
     type At = (i16, i16, f32);
 
-    /// Whether each run of a line climbs, and its places, in a tile where a
-    /// meter is two units long.
-    fn runs_of(line: &[At], pieces: u32) -> Vec<(bool, Vec<At>)> {
+    fn places_of(line: &[At], closed: bool, pieces: u32) -> Vec<At> {
         let points: Vec<_> = line.iter().map(|&(x, y, _)| Point::new(x, y)).collect();
         let heights: Vec<_> = line.iter().map(|&(.., height)| height).collect();
-        let place = |p: &Place| (p.at.x, p.at.y, p.height);
-        runs(&points, &heights, false, 2.0, pieces)
-            .iter()
-            .map(|run| (run.climbs, run.places.iter().map(place).collect()))
-            .collect()
+        places(&points, &heights, closed, pieces).iter().map(|p| (p.at.x, p.at.y, p.height)).collect()
     }
 
-    /// Where a line goes straight up, or nearly, is a run of its own between
-    /// those that go across.
+    /// A line keeps the points where only its height changes, and not repeated
+    /// ones.
     #[test]
-    fn a_line_splits_where_it_climbs() {
-        let line = [(0, 0, 0.0), (100, 0, 10.0), (100, 0, 60.0), (101, 0, 90.0), (300, 0, 90.0)];
-        let expected = [
-            (false, vec![(0, 0, 0.0), (100, 0, 10.0)]),
-            (true, vec![(100, 0, 10.0), (100, 0, 60.0), (101, 0, 90.0)]),
-            (false, vec![(101, 0, 90.0), (300, 0, 90.0)]),
-        ];
-        assert_eq!(runs_of(&line, 1), expected);
-        let mast = [(5, 5, 0.0), (5, 5, 20.0)];
-        assert_eq!(runs_of(&mast, 128), [(true, mast.to_vec())]);
-        // A repeated position isn't a segment.
-        assert_eq!(runs_of(&[(5, 5, 1.0), (5, 5, 1.0)], 1), []);
+    fn a_line_passes_each_place_once() {
+        let mast = [(5, 5, 0.0), (5, 5, 0.0), (5, 5, 20.0)];
+        assert_eq!(places_of(&mast, false, 128), mast[1..]);
+        assert_eq!(places_of(&mast[..2], false, 1), mast[..1]);
     }
 
     /// A ring goes back to its first point, whether or not it repeats it.
     #[test]
     fn a_ring_ends_where_it_starts() {
-        let ring = [(0, 0), (100, 0), (100, 100)].map(|(x, y)| Point::new(x, y));
-        let closed = [place(0, 0, 1.0), place(100, 0, 2.0), place(100, 100, 3.0), place(0, 0, 1.0)];
-        let expected = [Run { climbs: false, places: closed.to_vec() }];
-        assert_eq!(runs(&ring, &[1.0, 2.0, 3.0], true, 1.0, 1), expected);
-        let ring = closed.map(|place| place.at);
-        assert_eq!(runs(&ring, &[1.0, 2.0, 3.0, 1.0], true, 1.0, 1), expected);
+        let ring = [(0, 0, 1.0), (100, 0, 2.0), (100, 100, 3.0), (0, 0, 1.0)];
+        assert_eq!(places_of(&ring[..3], true, 1), ring);
+        assert_eq!(places_of(&ring, true, 1), ring);
     }
 
     /// Tiles beside each other cut a line where it crosses their edge, at the
     /// same height, so that both sample the ground there.
     #[test]
     fn neighbors_cut_a_line_at_their_edge() {
-        let across = |x: i16| runs_of(&[(x - 1000, 0, 0.0), (x + 1000, 100, 200.0)], 8);
+        let across = |x: i16| places_of(&[(x - 1000, 0, 0.0), (x + 1000, 100, 200.0)], false, 8);
         let (left, right) = (across(EXTENT as i16), across(0));
-        assert!(left[0].1.contains(&(EXTENT as i16, 50, 100.0)), "{left:?}");
-        assert!(right[0].1.contains(&(0, 50, 100.0)), "{right:?}");
+        assert!(left.contains(&(EXTENT as i16, 50, 100.0)), "{left:?}");
+        assert!(right.contains(&(0, 50, 100.0)), "{right:?}");
         // Not so close to a point that the piece would lose its direction.
         let short = [(-3, 0, 0.0), (500, 0, 0.0)];
-        assert_eq!(runs_of(&short, 8), [(false, short.to_vec())]);
+        assert_eq!(places_of(&short, false, 8), short);
     }
 
     #[test]

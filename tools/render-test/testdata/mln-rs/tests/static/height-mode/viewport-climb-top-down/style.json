@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Masts around the point under the camera lean away from it, each as wide as another.",
+      "description": "Masts around the point under the camera that face the viewport lean away from it, each as wide as another.",
       "width": 256,
       "height": 256
     }
@@ -86,6 +86,9 @@
       "paint": {
         "line-color": "red",
         "line-width": 8
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
       }
     }
   ]

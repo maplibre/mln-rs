@@ -140,6 +140,25 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
         "property-type": "data-driven"
     });
 
+    spec["layout_line"]["org.maplibre.mlnrs:line-pitch-alignment"] = json!({
+        "type": "enum",
+        "values": {
+            "map": {
+                "doc": "The line is flat in the plane of the map. Where it goes straight up, it doesn't show."
+            },
+            "viewport": {
+                "doc": "The line faces the viewport, as wide across its way on the screen whichever way it goes."
+            }
+        },
+        "default": "map",
+        "doc": "Orientation of a line above the ground, of a GeoJSON source with a `heightMode`. Other lines are always aligned to the map.",
+        "expression": {
+            "interpolated": false,
+            "parameters": ["zoom"]
+        },
+        "property-type": "data-constant"
+    });
+
     spec["light"]["org.maplibre.mlnrs:ground-lighting-mix"] = json!({
         "type": "number",
         "property-type": "data-constant",

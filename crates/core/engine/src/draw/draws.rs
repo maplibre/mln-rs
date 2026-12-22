@@ -1185,6 +1185,9 @@ pub struct Draws {
     /// Boxed lazily because most layers and all terrain drapes never cast
     /// shadows, keeping `Draws` compact in per-drape layer arrays.
     shadow: Option<Box<Group>>,
+    /// Draws that write the depth of what the main group draws, after the
+    /// raised layers above it. Boxed, as few layers have any.
+    late_depth: Option<Box<Group>>,
     /// The groups of the draws into the layer's targets, each with its
     /// target: the frame's, in the order the layer first pushed into them,
     /// then those of the last frame that the frame hasn't drawn into yet,
@@ -1212,6 +1215,16 @@ impl Draws {
     /// Shadow draws must not clip or composite.
     pub fn shadow(&mut self) -> &mut Group {
         self.shadow.get_or_insert_with(Box::default)
+    }
+
+    /// The group of the frame's draws that write the depth of what a raised
+    /// layer draws, where it
+    /// [occludes](crate::layer::RenderLayerBase::occludes): they draw below
+    /// the next 3D layer that isn't raised, after the raised layers between,
+    /// whose lines then never test depth against each other's. They must not
+    /// show, clip or composite.
+    pub fn late_depth(&mut self) -> &mut Group {
+        self.late_depth.get_or_insert_with(Box::default)
     }
 
     /// The group of the frame's draws into `target`, a target of the
@@ -1282,6 +1295,7 @@ impl Draws {
         self.reset();
         self.targets.clear();
         self.shadow = None;
+        self.late_depth = None;
     }
 
     /// Drops the frame's draws and lends.
@@ -1292,8 +1306,8 @@ impl Draws {
         self.frame_targets = 0;
         self.lends = [false; 2];
         self.main.clear();
-        if let Some(shadow) = &mut self.shadow {
-            shadow.clear();
+        for group in [&mut self.shadow, &mut self.late_depth].into_iter().flatten() {
+            group.clear();
         }
     }
 
@@ -1314,6 +1328,13 @@ impl Draws {
             shadow.finish(gpu, context, paint_params, []);
             if !shadow.draws() {
                 self.shadow = None;
+            }
+        }
+        if let Some(late_depth) = &mut self.late_depth {
+            debug_assert!(late_depth.composite.is_none(), "depth draws cannot composite");
+            late_depth.finish(gpu, context, paint_params, []);
+            if !late_depth.draws() {
+                self.late_depth = None;
             }
         }
         self.main.finish(gpu, context, paint_params, tiles);
@@ -1353,15 +1374,21 @@ impl Draws {
         }
     }
 
+    /// The group of draws that write depth late, if the layer has any.
+    pub(crate) fn late_depth_group(&self) -> Option<&Group> {
+        self.late_depth.as_deref().filter(|_| self.started)
+    }
+
     /// Uploads the meshes of the groups' draws: those into the frame's
-    /// targets, the shadow-caster group, then the main group's.
+    /// targets, the shadow-caster group, those that write depth late, then
+    /// the main group's.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
         if self.started {
             for (_, group) in &mut self.targets[..self.frame_targets] {
                 group.upload(gpu, context, None);
             }
-            if let Some(shadow) = &mut self.shadow {
-                shadow.upload(gpu, context, None);
+            for group in [&mut self.shadow, &mut self.late_depth].into_iter().flatten() {
+                group.upload(gpu, context, None);
             }
             self.main.upload(gpu, context, clip_depth);
         }
@@ -1374,6 +1401,16 @@ impl Draws {
             && shadow.draws()
         {
             shadow.render(gpu, parameters);
+        }
+    }
+
+    /// Draws the draws that write depth late into the open pass of `gpu`, the
+    /// context's.
+    pub(crate) fn render_late_depth(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
+        if self.started
+            && let Some(late_depth) = &mut self.late_depth
+        {
+            late_depth.render(gpu, parameters);
         }
     }
 

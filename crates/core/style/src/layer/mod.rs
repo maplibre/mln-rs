@@ -227,6 +227,7 @@ impl Layer {
             let base = name.strip_suffix("-transition").unwrap_or(name);
             let blocked_layout = scope != Some(PropertyScope::Paint)
                 && ((name == "org.maplibre.mlnrs:symbol-collision-groups" && layer_kind == "symbol")
+                    || (name == "org.maplibre.mlnrs:line-pitch-alignment" && layer_kind == "line")
                     || (name == "org.maplibre.mlnrs:fill-extrusion-roof-orientation"
                         && layer_kind == "fill-extrusion"));
             let blocked_paint = scope != Some(PropertyScope::Layout)

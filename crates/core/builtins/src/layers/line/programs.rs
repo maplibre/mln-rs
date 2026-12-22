@@ -1,6 +1,6 @@
 //! The lines' programs.
 
-use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float4, Short2, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float3, Float4, Short2, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -21,11 +21,15 @@ const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 /// height.
 const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
 
+/// The define of the line programs' variants that draw lines at their height
+/// facing the viewport, with [`LINE_HEIGHT_DEFINE`].
+const LINE_VIEWPORT_DEFINE: &str = "LINE_VIEWPORT";
+
 /// The defines of the line programs that support `line-gradient`.
-const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE];
+const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
 
 /// The defines of the line pattern program.
-const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE];
+const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
 
 /// The define of the line programs' variants that clip to their tile.
 pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
@@ -36,6 +40,9 @@ pub(crate) const LINE_GRADIENT: Define = LINE.define(LINE_GRADIENT_DEFINE);
 /// The define of the line programs' variants that draw lines at their
 /// height, and clip them to their tile.
 pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
+
+/// The define of those that face the viewport, too.
+pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
 
 /// The tile's color ramp texture, read under [`LINE_GRADIENT`].
 const LINE_COLOR_RAMP: ProgramTexture =
@@ -68,9 +75,14 @@ const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
 /// color ramp that covers the clipped line.
 const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Variants::Defined(LINE_GRADIENT_DEFINE));
 
-/// The height a raised vertex draws at, in meters, and 1 where its line
-/// climbs and it spreads across the view.
-const LINE_HEIGHTS: Attribute = Attribute::new("height", Float2).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
+/// The height a raised vertex draws at, in meters, and the point that its
+/// segment comes from, as [`LINE_AFTER`]: one attribute, as the dashed lines
+/// have no more to spare.
+const LINE_RAISED: Attribute = Attribute::new("raised", Float4).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
+
+/// The point that the segment of a vertex that faces the viewport goes to, in
+/// tile units, and its height in meters.
+const LINE_AFTER: Attribute = Attribute::new("after", Float3).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
@@ -110,7 +122,8 @@ pub static LINE: Program = Program {
         LINE_GAP_WIDTH,
         LINE_OFFSET,
         LINE_WIDTH,
-        LINE_HEIGHTS,
+        LINE_RAISED,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[LINE_COLOR_RAMP],
@@ -149,7 +162,8 @@ pub static LINE_PATTERN: Program = Program {
         LINE_WIDTH,
         LINE_PATTERN_FROM,
         LINE_PATTERN_TO,
-        LINE_HEIGHTS,
+        LINE_RAISED,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -191,7 +205,8 @@ pub static LINE_SDF: Program = Program {
         LINE_WIDTH,
         LINE_FLOOR_WIDTH,
         LINE_DASHARRAY,
-        LINE_HEIGHTS,
+        LINE_RAISED,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[IMAGE, LINE_COLOR_RAMP],

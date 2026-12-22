@@ -1,0 +1,158 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "As absolute-globe, with lines that face the viewport.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0.5,
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 0
+  },
+  "sources": {
+    "near": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -30,
+            -20,
+            200000
+          ],
+          [
+            30,
+            -20,
+            200000
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "far": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            150,
+            30,
+            200000
+          ],
+          [
+            175,
+            30,
+            200000
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "under": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -20,
+            20,
+            -300000
+          ],
+          [
+            20,
+            20,
+            -300000
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "surface": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -40,
+            0
+          ],
+          [
+            0,
+            30
+          ],
+          [
+            40,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "near",
+      "type": "line",
+      "source": "near",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 6
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "far",
+      "type": "line",
+      "source": "far",
+      "paint": {
+        "line-color": "red",
+        "line-width": 6
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "under",
+      "type": "line",
+      "source": "under",
+      "paint": {
+        "line-color": "orange",
+        "line-width": 6
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "surface",
+      "type": "line",
+      "source": "surface",
+      "paint": {
+        "line-color": "green",
+        "line-width": 3
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}

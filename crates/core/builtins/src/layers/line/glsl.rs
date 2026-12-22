@@ -78,6 +78,37 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
+
+#ifdef LINE_VIEWPORT
+// Which way is to the right of a line on the screen, in pixels, y down, at a
+// vertex of it at `at`, whose segments come from `before` and go to `after`. A
+// miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
+// of the way from the one to the other. On the inside of the turn, which `side`,
+// 1 to the right and -1 to the left, is on or not, a longer one still does.
+vec2 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float miter_limit) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    vec2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    vec2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : vec2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    vec2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+        float angle = atan(sin_angle, cos_angle) * turn;
+        way = vec2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    return vec2(-way.y, way.x);
+}
+#endif
 "#
     };
 }
@@ -91,8 +122,10 @@ macro_rules! finish_raised_line {
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
+    // The draw that writes depth late has no opacity, and is where the line covers
+    // half a pixel.
     highp vec2 tile_at = v_tile_at + fwidth(v_tile_at) * 0.01;
-    if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0)))) {
+    if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0))) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
         discard;
     }
     fragColor *= props.raised_opacity;
@@ -118,13 +151,29 @@ macro_rules! project_line {
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
 #ifdef LINE_HEIGHT
-    // Where the line climbs, it faces the camera: it spreads across the way
-    // from the point under the camera.
-    vec2 from_camera = pos - MLN_ELEM(drawableVector).camera_at;
-    float camera_distance = length(from_camera);
-    vec2 right = camera_distance > 0.0 ? vec2(-from_camera.y, from_camera.x) / camera_distance : vec2(1.0, 0.0);
-    a_extrude = mix(a_extrude, right * a_extrude.x, a_height.y);
+    vec4 raised = a_raised;
+#else
+    vec4 raised = vec4(0.0);
 #endif
+#ifdef LINE_VIEWPORT
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    vec4 center = projectTileFor3D(pos, raised.x);
+    vec4 before = projectTileFor3D(raised.yz, raised.w);
+    vec4 after = projectTileFor3D(a_after.xy, a_after.z);
+    vec2 join = -normal.y * vec2(a_offset_normal) * LINE_NORMAL_SCALE;
+    vec2 right = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y);
+    vec2 dist = -normal.y * outset * (right + vec2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    vec2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    vec4 projected_extrude = vec4(dist * to_clip, 0.0, 0.0);
+    gl_Position = center + vec4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    vec2 extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    v_tile_x = antimeridianClipX(pos);
+    v_globe_normal = globeSurfaceNormal(pos, vec2(0.0, 0.0));
+#endif
+#else
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -138,8 +187,8 @@ macro_rules! project_line {
     float adjustedThickness = projectLineThickness(pos.y);
     vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
 #ifdef LINE_HEIGHT
-    vec4 projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, a_height.x);
-    gl_Position = projectTileFor3D(extrudedPos, a_height.x);
+    vec4 projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, raised.x);
+    gl_Position = projectTileFor3D(extrudedPos, raised.x);
 #else
     vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
     gl_Position = projectTile(extrudedPos);
@@ -151,9 +200,10 @@ macro_rules! project_line {
     vec4 projected_extrude = MLN_PROJECTION.matrix * vec4(dist / ratio, 0.0, 0.0);
 #ifdef LINE_HEIGHT
     vec2 extrudedPos = pos + (offset2 + dist) / ratio;
-    gl_Position = MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, a_height.x, 1.0) + projected_extrude;
+    gl_Position = MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, raised.x, 1.0) + projected_extrude;
 #else
     gl_Position = applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+#endif
 #endif
 #endif
 #ifdef LINE_HEIGHT
@@ -332,6 +382,7 @@ void main() {
 #else
     highp float ndotl = paintParams.light_ambient.w;
 #endif
+    float coverage = alpha;
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),
@@ -571,6 +622,7 @@ void main() {
 #else
     highp float ndotl = paintParams.light_ambient.w;
 #endif
+    float coverage = alpha * color.a;
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),
@@ -820,6 +872,7 @@ void main() {
 #else
     highp float ndotl = paintParams.light_ambient.w;
 #endif
+    float coverage = alpha;
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),

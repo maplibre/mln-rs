@@ -68,6 +68,10 @@ properties. Adding a layer or setting a property explicitly returns an error.
   rectangle otherwise); `"across"` aligns the ridge with the shorter axis.
   Unknown values fall back to `"along"` (or a legacy function's default), and an
   explicit numeric `fill-extrusion-roof-direction` takes precedence.
+- `org.maplibre.mlnrs:line-pitch-alignment` in a line layer's layout aligns
+  lines above the ground, of a GeoJSON source with a `heightMode`: to `"map"`
+  (default), flat, or to `"viewport"`, facing it, which also shows where a line
+  goes straight up. Other lines are always aligned to the map.
 - `org.maplibre.mlnrs:targets` at the style root declares shared render targets.
   A layer's `org.maplibre.mlnrs:destination-target` names the target it draws
   into. Plugins can read these targets, as in the
@@ -75,8 +79,7 @@ properties. Adding a layer or setting a property explicitly returns an error.
 - `org.maplibre.mlnrs:ground-lighting-mix` in the root `light` object controls
   how much light reaches ground layers, from `0` (off, the default) to `1`
   (fully lit). Background, fill, line, raster, hillshade and color relief layers
-  inherit this value. Circle, heatmap and symbol layers default to `0`, as do
-  line layers that draw above the ground (a GeoJSON source's `heightMode`). Set
+  inherit this value. Circle, heatmap and symbol layers default to `0`. Set
   `org.maplibre.mlnrs:<type>-lighting-mix` on a layer to override its default.
   Terrain uses the DEM slope and the globe uses the surface normal. When a
   non-normal blend requires terrain layers with different mixes to share a

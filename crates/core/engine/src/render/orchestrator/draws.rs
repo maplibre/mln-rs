@@ -84,6 +84,9 @@ impl RenderOrchestrator {
                 }
                 current_layer = current_layer.wrapping_sub(1);
             });
+            if let Some(group) = layer.late_depth_group() {
+                group.prepare_pipelines(gpu, context, layer_composite, passes.targets, false, spawn);
+            }
         }
         if let Some(shadow_targets) = self.shadow_pass.targets() {
             for layer in &self.layers {
@@ -199,28 +202,26 @@ impl RenderOrchestrator {
         order: DrawOrder,
     ) {
         match order {
-            DrawOrder::BottomUp if parameters.pass_state.pass == Pass::Translucent && !self.stacks.is_empty() => {
-                let mut starts = self.stacks.starts().enumerate().peekable();
-                for (index, layer) in self.layers.iter_mut().enumerate() {
-                    if let Some((stack, _)) = starts.next_if(|&(_, start)| start as usize == index) {
+            DrawOrder::BottomUp => {
+                let translucent = parameters.pass_state.pass == Pass::Translucent;
+                let mut stacks = self.stacks.starts().enumerate().peekable();
+                let ground_shadow = translucent && self.stacks.is_empty() && self.ground_shadow_pass.is_active();
+                // The layers from here on haven't written their late depth.
+                let mut late_depth = 0;
+                for index in 0..self.layers.len() {
+                    if let Some((stack, _)) = stacks.next_if(|&(_, start)| translucent && start as usize == index) {
                         self.terrain.render(stack, gpu, parameters);
                     }
-                    layer.render(gpu, parameters, order, false);
-                }
-            }
-            DrawOrder::BottomUp
-                if parameters.pass_state.pass == Pass::Translucent && self.ground_shadow_pass.is_active() =>
-            {
-                for (index, layer) in self.layers.iter_mut().enumerate() {
-                    if index == self.ground_shadow_pass.before_layer() {
+                    if ground_shadow && index == self.ground_shadow_pass.before_layer() {
                         self.ground_shadow_pass.render(gpu, parameters);
                     }
-                    layer.render(gpu, parameters, order, false);
-                }
-            }
-            DrawOrder::BottomUp => {
-                for layer in &mut self.layers {
-                    layer.render(gpu, parameters, order, false);
+                    if translucent && self.layers[index].volume() && self.layers[index].base().raised.is_none() {
+                        for layer in &mut self.layers[late_depth..index] {
+                            layer.render_late_depth(gpu, parameters);
+                        }
+                        late_depth = index;
+                    }
+                    self.layers[index].render(gpu, parameters, order, false);
                 }
             }
             DrawOrder::TopDown => {

@@ -18,6 +18,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::HeightMode;
 
 use super::LineBucket;
+use crate::layers::line::raised::{RaisedPoint, RaisedVertex};
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::{TestFeature, collection, with_resources};
 
@@ -87,24 +88,27 @@ fn raised_bucket(mode: HeightMode, lines: &[RaisedLine<'_>]) -> LineBucket {
     bucket
 }
 
-/// Each vertex of lines with heights keeps the height where it is, and
-/// whether it climbs there.
+/// Each vertex of lines with heights keeps the height where it is.
 #[test]
 fn raised_lines_have_a_height_for_every_vertex() {
     let level: &[(i16, i16)] = &[(0, 0), (4000, 0)];
-    let climbs: &[(i16, i16)] = &[(0, 0), (4000, 0), (4000, 0)];
-    let lines: [RaisedLine<'_>; 2] = [(level, Some(&[0.0, 5.0])), (climbs, Some(&[10.0, 20.0, 900_000.0]))];
+    let bent: &[(i16, i16)] = &[(0, 0), (4000, 0), (4000, 900)];
+    let lines: [RaisedLine<'_>; 2] = [(level, Some(&[0.0, 5.0])), (bent, Some(&[10.0, 20.0, 900_000.0]))];
     let bucket = raised_bucket(HeightMode::Absolute, &lines);
     let raised = bucket.raised.data();
     assert_eq!(raised.len(), bucket.vertices.len());
-    for vertex in raised.iter() {
-        let expected = match (vertex.at, vertex.faces_camera) {
-            ([0, 0], 0.0) => &[0.0, 10.0][..],
-            ([4000, 0], 0.0) => &[5.0, 20.0],
-            ([4000, 0], 1.0) => &[20.0, 900_000.0],
-            _ => panic!("{vertex:?}"),
+    for RaisedVertex { at: RaisedPoint { at, height }, .. } in raised.iter() {
+        // Along the way, as around the sharp corner, it is between the ends'.
+        let along = f32::from(at[0]) / 4000.0;
+        let expected = if at[1] == 0 {
+            [5.0 * along, 10.0 + 10.0 * along]
+        } else {
+            [20.0 + 899_980.0 * f32::from(at[1]) / 900.0; 2]
         };
-        assert!(expected.contains(&vertex.height), "{vertex:?}");
+        assert!(
+            expected.iter().any(|expected| (height - expected).abs() < 0.01 * expected.max(1.0)),
+            "{at:?} {height}"
+        );
     }
     // Lines without heights keep none.
     assert!(raised_bucket(HeightMode::Absolute, &[(level, None)]).raised.is_empty());

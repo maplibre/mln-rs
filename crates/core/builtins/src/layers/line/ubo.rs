@@ -20,12 +20,6 @@ uniform_block! {
         pub width_t: f32,
         /// The rows of the tile's color ramp, under a gradient.
         pub ramp_height: f32,
-
-        /// The point under the camera, in tile units, which a raised line's
-        /// climbs face.
-        pub camera_at: [f32; 2],
-        pub pad1: f32,
-        pub pad2: f32,
     }
 }
 
@@ -47,8 +41,8 @@ uniform_block! {
         pub pattern_to_t: f32,
         pub floorwidth_t: f32,
         pub pad1: f32,
-        /// As in [`LineDrawableUBO`].
-        pub camera_at: [f32; 2],
+        pub pad2: f32,
+        pub pad3: f32,
     }
 }
 
@@ -89,11 +83,6 @@ uniform_block! {
         pub atlas_height: f32,
         /// The rows of the tile's color ramp, under dashes over a gradient.
         pub ramp_height: f32,
-
-        /// As in [`LineDrawableUBO`].
-        pub camera_at: [f32; 2],
-        pub pad1: f32,
-        pub pad2: f32,
     }
 }
 
@@ -119,20 +108,21 @@ uniform_block! {
         pub floorwidth: f32,
         pub lighting_mix: f32,
         /// What a raised line's color is multiplied by, where
-        /// `line-layer-opacity` can't composite the layer.
+        /// `line-layer-opacity` can't composite the layer; 0 in the draws
+        /// that write its depth late.
         pub raised_opacity: f32,
     }
 }
 
 /// Any line per-drawable uniform block, as large as the largest,
-/// `LineSDFDrawableUBO`'s 80 bytes: the element of the buffer that the draws
+/// `LineSDFDrawableUBO`'s 64 bytes: the element of the buffer that the draws
 /// of a layer's programs write.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C, align(16))]
 pub struct LineDrawableUnionUBO {
-    bytes: [u8; 80],
+    bytes: [u8; 64],
 }
-const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 5 * 16);
+const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 4 * 16);
 
 /// Any line per-tile uniform block, as large as the largest,
 /// `LinePatternTilePropsUBO`'s 64 bytes: the element of the buffer that the

@@ -18,14 +18,15 @@ use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintPr
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::stage::PossiblyEvaluated;
+use mln_style::property::value::PropertyValue;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::LineCapType;
+use mln_style::types::{AlignmentType, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
-    LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, LineVertices, add_line, add_raised_line, line_length,
-    runs_length,
+    LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, LineVertices, Place, add_line, add_raised_line,
+    line_length, raised_length,
 };
 use crate::layers::line::raised::{self, RaisedVertex};
 use crate::layers::segments::{Indexed, SegmentBase};
@@ -272,8 +273,8 @@ impl LineBucket {
             let options = options.get_or_insert_with(|| self.line_options(feature, closed, canonical, world));
             if let Some((Heights { mode, meters }, units_per_meter)) = raises {
                 let heights = meters.get(points).unwrap_or_default();
-                let runs = raised::runs(line, heights, closed, units_per_meter, raised::pieces(*mode, granularity));
-                self.add_raised(&runs, units_per_meter, *options, tessellator);
+                let places = raised::places(line, heights, closed, raised::pieces(*mode, granularity));
+                self.add_raised(&places, units_per_meter, *options, tessellator);
                 continue;
             }
             let subdivided;
@@ -297,27 +298,54 @@ impl LineBucket {
         }
     }
 
-    /// Adds the raised line of `runs`, in a tile where a meter is
+    /// How the layers' raised lines are aligned.
+    pub(crate) fn pitch_alignment(&self) -> AlignmentType {
+        *self.layout.line_pitch_alignment.uniform()
+    }
+
+    /// How a bucket of layers of `layout`, of a tile of zoom `zoom`, aligns
+    /// their raised lines.
+    pub(crate) fn pitch_alignment_at(layout: &LineLayoutProperties, zoom: u8) -> AlignmentType {
+        let default = LineLayoutProperties::default_line_pitch_alignment();
+        match &layout.line_pitch_alignment {
+            PropertyValue::Undefined => default,
+            PropertyValue::Constant(alignment) => *alignment,
+            PropertyValue::Expression(expression) => {
+                expression.evaluate(&EvaluationContext::new(f64::from(zoom)), default)
+            }
+        }
+    }
+
+    /// Adds the raised line that passes `places`, in a tile where a meter is
     /// `units_per_meter` long.
     fn add_raised(
         &mut self,
-        runs: &[raised::Run],
+        places: &[Place],
         units_per_meter: f64,
         options: LineOptions,
         tessellator: &mut Tessellator,
     ) {
-        if runs.is_empty() {
+        if places.len() < 2 {
             return;
         }
-        let clip = options.clip.map(|clip| self.add_clip(clip, runs_length(runs, units_per_meter)));
+        let clip = options.clip.map(|clip| self.add_clip(clip, raised_length(places, units_per_meter)));
         let options = LineOptions { clip, ..options };
+        let faces_viewport = self.pitch_alignment() == AlignmentType::Viewport;
         let (vertices, progress, raised) = (self.vertices.get_mut(), self.progress.get_mut(), self.raised.get_mut());
         if options.clip.is_some() {
             progress.resize(vertices.len(), LineProgressVertex::default());
         }
         let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
         let buffers = LineVertices { vertices, progress, raised };
-        add_raised_line(buffers, &mut triangles, &mut tessellator.line, runs, units_per_meter, &options);
+        add_raised_line(
+            buffers,
+            &mut triangles,
+            &mut tessellator.line,
+            places,
+            units_per_meter,
+            faces_viewport,
+            &options,
+        );
         if !self.progress.is_empty() {
             let count = self.vertices.len();
             self.progress.get_mut().resize(count, LineProgressVertex::default());

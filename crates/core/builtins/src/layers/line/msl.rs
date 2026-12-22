@@ -23,14 +23,46 @@ macro_rules! finish_raised_line {
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
+    // The draw that writes depth late has no opacity, and is where the line covers
+    // half a pixel.
     const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
-    if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
         discard_fragment();
     }
     drawn *= props.raised_opacity;
 #endif
     return half4(drawn);
 }
+#if defined(LINE_VIEWPORT)
+// Which way is to the right of a line on the screen, in pixels, y down, at a
+// vertex of it at `at`, whose segments come from `before` and go to `after`. A
+// miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
+// of the way from the one to the other. On the inside of the turn, which `side`,
+// 1 to the right and -1 to the left, is on or not, a longer one still does.
+inline float2 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : float2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    float2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+        float angle = atan2(sin_angle, cos_angle) * turn;
+        way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    return float2(-way.y, way.x);
+}
+#endif
 "
     };
 }
@@ -51,17 +83,28 @@ macro_rules! project_line {
     const float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
 #if defined(LINE_HEIGHT)
-    // Where the line climbs, it faces the camera: it spreads across the way
-    // from the point under the camera.
-    const float2 from_camera = pos - float2(drawable.camera_at);
-    const float camera_distance = length(from_camera);
-    const float2 right = camera_distance > 0.0 ? float2(-from_camera.y, from_camera.x) / camera_distance : float2(1.0, 0.0);
-    const float2 extrude = mix(a_extrude, right * a_extrude.x, vertx.height.y);
+    const float4 raised = vertx.raised;
 #else
-    const float2 extrude = a_extrude;
+    const float4 raised = float4(0.0);
 #endif
+#if defined(LINE_VIEWPORT)
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    const float4 center = projectTileFor3D(pos, raised.x, projectionVector[uboIndex]);
+    const float4 before = projectTileFor3D(raised.yz, raised.w, projectionVector[uboIndex]);
+    const float4 after = projectTileFor3D(vertx.after.xy, vertx.after.z, projectionVector[uboIndex]);
+    const float2 units_to_pixels = float2(paintParams.units_to_pixels);
+    const float2 join = -v_normal.y * float2(vertx.offset_normal) * LINE_NORMAL_SCALE;
+    const float2 right = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y);
+    const float2 dist = -v_normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    const float2 to_clip = paintParams.camera_to_center_distance / units_to_pixels;
+    const float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
+    const float4 position = center + float4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    const float2 extrudedPos = pos;
+#else
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
-    const float2 dist = outset * extrude * LINE_NORMAL_SCALE;
+    const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
@@ -71,8 +114,8 @@ macro_rules! project_line {
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector[uboIndex]);
     const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio * adjustedThickness;
 #if defined(LINE_HEIGHT)
-    const float4 projected_no_extrude = projectTileFor3D(pos + offset2 / drawable.ratio * adjustedThickness, vertx.height.x, projectionVector[uboIndex]);
-    const float4 position = projectTileFor3D(extrudedPos, vertx.height.x, projectionVector[uboIndex]);
+    const float4 projected_no_extrude = projectTileFor3D(pos + offset2 / drawable.ratio * adjustedThickness, raised.x, projectionVector[uboIndex]);
+    const float4 position = projectTileFor3D(extrudedPos, raised.x, projectionVector[uboIndex]);
 #else
     const float4 projected_no_extrude = projectTile(pos + offset2 / drawable.ratio * adjustedThickness, projectionVector[uboIndex]);
     const float4 position = projectTile(extrudedPos, projectionVector[uboIndex]);
@@ -83,9 +126,10 @@ macro_rules! project_line {
     const float4 projected_extrude = projection.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
 #if defined(LINE_HEIGHT)
     const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio;
-    const float4 position = projection.matrix * float4(pos + offset2 / drawable.ratio, vertx.height.x, 1.0) + projected_extrude;
+    const float4 position = projection.matrix * float4(pos + offset2 / drawable.ratio, raised.x, 1.0) + projected_extrude;
 #else
     const float4 position = applyLayerDepth(projection.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projection);
+#endif
 #endif
 #endif
 
@@ -295,6 +339,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
+    const float coverage = alpha * color.a;
     float4 drawn = mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
@@ -495,6 +540,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
+    const float coverage = alpha;
     float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
@@ -632,6 +678,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
+    const float coverage = alpha;
     float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
