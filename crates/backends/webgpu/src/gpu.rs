@@ -613,7 +613,6 @@ impl WebGpu {
             }
             index_table.reserve(device, max_index, deferred_destroy);
             bundles.clear();
-            open.state.global_index = None;
         }
 
         let mut handled_bundle = false;
@@ -743,8 +742,7 @@ fn encode_draw_run(
             ids.pipeline = Some(draw.pipeline);
             emit(out, &[cmd::SET_PIPELINE, pipeline.pipeline.id()]);
         }
-        let bindings_changed = ids.bindings != Some(draw.bindings);
-        if bindings_changed {
+        if ids.bindings != Some(draw.bindings) {
             ids.bindings = Some(draw.bindings);
             // Each shader declares its buffers and textures in a fixed order.
             for (i, group) in bindings.groups.iter().enumerate() {
@@ -759,18 +757,23 @@ fn encode_draw_run(
                 }
             }
         }
-        let changed = ids.global_index != Some(draw.global_index);
         match bindings.index {
-            DrawIndex::Immediate if changed => {
+            DrawIndex::Immediate if ids.global_index != Some(draw.global_index) => {
                 emit(out, &[cmd::SET_DRAW_INDEX, draw.global_index]);
                 ids.global_index = Some(draw.global_index);
             }
-            DrawIndex::Uniform(slot) if changed || bindings_changed => {
+            // Set even where a draw repeats the last one's index, as the
+            // ranges of one mesh do. Dynamic offsets last until the next
+            // `setBindGroup`, but in the render bundles of Safari versions
+            // without the fix below, only until the next draw, and the one
+            // after it reads index 0.
+            // Spec: https://gpuweb.github.io/gpuweb/#dom-gpubindingcommandsmixin-setbindgroup
+            // Fix: https://commits.webkit.org/326480@main
+            DrawIndex::Uniform(slot) => {
                 let (group, offset) = index_table
                     .and_then(|table| table.get(draw.global_index))
                     .ok_or_else(|| GpuError::Invalid("missing draw index".into()))?;
                 emit(out, &[cmd::SET_BIND_GROUP_DYNAMIC, slot, group, offset]);
-                ids.global_index = Some(draw.global_index);
                 if let Some(held) = bound.groups.get_mut(slot as usize) {
                     *held = None;
                 }
