@@ -14,7 +14,9 @@ const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
 // miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
 // of the way from the one to the other. On the inside of the turn, which `side`,
 // 1 to the right and -1 to the left, is on or not, a longer one still does.
-fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, miter_limit: f32) -> vec2<f32> {
+// Then how much farther along the line a pixel that way is, for segments of
+// `lengths`, in tile units at a distance from the camera of `focal`.
+fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, miter_limit: f32, lengths: vec2<f32>, focal: f32) -> vec3<f32> {
     // Which way a point moves, however far it goes, even from behind the camera.
     var arrives = (at.xy * before.w - before.xy * at.w) * units;
     var leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -25,6 +27,7 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     if (length(arrives) <= shortest) {
         arrives = leaves;
     }
+    let per_pixel = lengths * focal * at.w / max(vec2<f32>(length(arrives), length(leaves)), vec2<f32>(shortest));
     arrives = normalize(arrives);
     leaves = normalize(leaves);
     let cos_angle = dot(arrives, leaves);
@@ -35,7 +38,9 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
         let angle = atan2(sin_angle, cos_angle) * turn;
         way = vec2<f32>(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
-    return vec2<f32>(-way.y, way.x);
+    let right = vec2<f32>(-way.y, way.x);
+    let along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return vec3<f32>(right, along);
 }
 #endif
 "
@@ -60,7 +65,14 @@ macro_rules! project_line {
     let before = projectTileFor3D(raised.yz, raised.w, projection);
     let after = projectTileFor3D(in.after.xy, in.after.z, projection);
     let join = -v_normal.y * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE;
-    let right = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, join.x, join.y);
+    let lengths = vec2<f32>(
+        length(vec3<f32>(pos - raised.yz, (raised.x - raised.w) * in.after.w)),
+        length(vec3<f32>(in.after.xy - pos, (in.after.z - raised.x) * in.after.w)),
+    );
+    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    let right = sideways.xy;
+    // Along the line, the vertex is as far as where it draws, not where its corner is.
+    let farther = (-v_normal.y * outset - offset) * sideways.z;
     let dist = -v_normal.y * outset * (right + vec2<f32>(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
     let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
@@ -71,6 +83,7 @@ macro_rules! project_line {
     out.v_globe_normal = globeSurfaceNormal(pos, vec2<f32>(0.0, 0.0), projection);
 #endif
 #else
+    let farther = 0.0;
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
@@ -256,7 +269,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;
-    out.v_linesofar = v_linesofar;
+    out.v_linesofar = v_linesofar + farther;
 
     return out;
 }
@@ -525,11 +538,11 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_dash_width = in.dasharray.z;
 #endif
     let tex_a = vec2<f32>(
-        v_linesofar * patternscale_a.x / floorwidth,
+        (v_linesofar + farther) * patternscale_a.x / floorwidth,
         v_normal.y * patternscale_a.y + tex_y_a
     );
     let tex_b = vec2<f32>(
-        v_linesofar * patternscale_b.x / floorwidth,
+        (v_linesofar + farther) * patternscale_b.x / floorwidth,
         v_normal.y * patternscale_b.y + tex_y_b
     );
 

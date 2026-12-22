@@ -49,11 +49,11 @@ impl From<Place> for RaisedPoint {
 }
 
 /// What a raised line's vertices read: the height in meters that the vertex
-/// draws at, and the points beside it, in tile units with the heights that
-/// they draw at.
-type DrawnVertex = [f32; 7];
+/// draws at, the points beside it, in tile units with the heights that they
+/// draw at, and how many tile units a meter of those is along the line.
+type DrawnVertex = [f32; 8];
 const RAISED: VertexAttribute = VertexAttribute { name: "raised", format: AttributeDataType::Float4, offset: 0 };
-const AFTER: VertexAttribute = VertexAttribute { name: "after", format: AttributeDataType::Float3, offset: 16 };
+const AFTER: VertexAttribute = VertexAttribute { name: "after", format: AttributeDataType::Float4, offset: 16 };
 
 /// How many pieces across a tile a line above the ground is cut into, to
 /// follow it: as many as the terrain's grid has cells there.
@@ -155,6 +155,8 @@ impl DrawnHeights {
         tile: UnwrappedTileID,
     ) -> Option<VertexBinding> {
         let exaggeration = ground.map_or(1.0, FrameGround::exaggeration);
+        // The lengths of lines count the source's heights.
+        let units_per_meter = if exaggeration > 0.0 { bucket.units_per_meter / exaggeration } else { 0.0 };
         let buffer = if let Some(ground) = ground.filter(|_| mode == HeightMode::Ground) {
             if self.grounded.is_valid_for(ground, tile) {
                 return None;
@@ -163,7 +165,8 @@ impl DrawnHeights {
             let vertices = bucket.raised.data();
             let bounds = bounds(&vertices);
             let mut sampler = ground.tile(tile).sampler(bounds);
-            let heights = drawn(&vertices, |point| sampler.height(point.at) + point.height * exaggeration);
+            let heights =
+                drawn(&vertices, units_per_meter, |point| sampler.height(point.at) + point.height * exaggeration);
             self.grounded.write_for(res, ground, tile, bounds, &heights)?
         } else {
             if self.exaggeration == Some(exaggeration) {
@@ -171,7 +174,7 @@ impl DrawnHeights {
             }
             self.exaggeration = Some(exaggeration);
             self.grounded = GroundHeights::default();
-            res.vertices(&drawn(&bucket.raised.data(), |point| point.height * exaggeration))
+            res.vertices(&drawn(&bucket.raised.data(), units_per_meter, |point| point.height * exaggeration))
         };
         let attributes =
             if bucket.pitch_alignment() == AlignmentType::Viewport { vec![RAISED, AFTER] } else { vec![RAISED] };
@@ -180,8 +183,8 @@ impl DrawnHeights {
 }
 
 /// What `vertices` read, each a [`DrawnVertex`], with the heights that
-/// `height` gives their points.
-fn drawn(vertices: &[RaisedVertex], mut height: impl FnMut(&RaisedPoint) -> f32) -> Vec<f32> {
+/// `height` gives their points, a meter of which is `units_per_meter` long.
+fn drawn(vertices: &[RaisedVertex], units_per_meter: f32, mut height: impl FnMut(&RaisedPoint) -> f32) -> Vec<f32> {
     let mut drawn = Vec::with_capacity(vertices.len() * size_of::<DrawnVertex>() / size_of::<f32>());
     for RaisedVertex { at, before, after } in vertices {
         let at_height = height(at);
@@ -190,6 +193,7 @@ fn drawn(vertices: &[RaisedVertex], mut height: impl FnMut(&RaisedPoint) -> f32)
             let height = if point == at { at_height } else { height(point) };
             drawn.extend([f32::from(point.at[0]), f32::from(point.at[1]), height]);
         }
+        drawn.push(units_per_meter);
     }
     drawn
 }

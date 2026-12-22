@@ -1,6 +1,6 @@
 //! The lines' programs.
 
-use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float3, Float4, Short2, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float4, Short2, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -81,8 +81,8 @@ const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Vari
 const LINE_RAISED: Attribute = Attribute::new("raised", Float4).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
 
 /// The point that the segment of a vertex that faces the viewport goes to, in
-/// tile units, and its height in meters.
-const LINE_AFTER: Attribute = Attribute::new("after", Float3).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+/// tile units, its height in meters, and how many tile units a meter is.
+const LINE_AFTER: Attribute = Attribute::new("after", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 

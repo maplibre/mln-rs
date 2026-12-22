@@ -163,6 +163,8 @@ pub(crate) struct LineBucket {
     /// source has them; empty for others. It stays with the bucket, since the
     /// heights that draw depend on the frame's ground.
     pub(crate) raised: GeometryVec<RaisedVertex>,
+    /// How many tile units long a meter of those heights is.
+    pub(crate) units_per_meter: f32,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
     /// color ramp, which `progress` indexes.
@@ -197,6 +199,7 @@ impl LineBucket {
             vertices: GeometryVec::default(),
             progress: GeometryVec::default(),
             raised: GeometryVec::default(),
+            units_per_meter: 0.0,
             clips: Vec::new(),
             max_clip_length: 0.0,
             triangles: GeometryVec::default(),
@@ -328,6 +331,7 @@ impl LineBucket {
         if places.len() < 2 {
             return;
         }
+        self.units_per_meter = units_per_meter as f32;
         let clip = options.clip.map(|clip| self.add_clip(clip, raised_length(places, units_per_meter)));
         let options = LineOptions { clip, ..options };
         let faces_viewport = self.pitch_alignment() == AlignmentType::Viewport;

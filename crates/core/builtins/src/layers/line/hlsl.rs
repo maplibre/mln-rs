@@ -31,7 +31,9 @@ const PROJECT_LINE: &str = r"
 // miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
 // of the way from the one to the other. On the inside of the turn, which `side`,
 // 1 to the right and -1 to the left, is on or not, a longer one still does.
-float2 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit) {
+// Then how much farther along the line a pixel that way is, for segments of
+// `lengths`, in tile units at a distance from the camera of `focal`.
+float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
     // Which way a point moves, however far it goes, even from behind the camera.
     float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -42,6 +44,7 @@ float2 line_right(float4 at, float4 before, float4 after, float2 units, float si
     if (length(arrives) <= shortest) {
         arrives = leaves;
     }
+    float2 per_pixel = lengths * focal * at.w / max(float2(length(arrives), length(leaves)), float2(shortest, shortest));
     arrives = normalize(arrives);
     leaves = normalize(leaves);
     float cos_angle = dot(arrives, leaves);
@@ -52,11 +55,14 @@ float2 line_right(float4 at, float4 before, float4 after, float2 units, float si
         float angle = atan2(sin_angle, cos_angle) * turn;
         way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
-    return float2(-way.y, way.x);
+    float2 right = float2(-way.y, way.x);
+    float along = lerp(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return float3(right, along);
 }
 #endif
 
-void project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
+// Returns how much farther along the line the vertex draws than its corner is.
+float project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
@@ -90,7 +96,14 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     float4 before = projectTileFor3D(raised.yz, raised.w);
     float4 after = projectTileFor3D(input.a_after.xy, input.a_after.z);
     float2 join = -normal.y * float2(input.a_offset_normal) * LINE_NORMAL_SCALE;
-    float2 right = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y);
+    float2 lengths = float2(
+        length(float3(pos - raised.yz, (raised.x - raised.w) * input.a_after.w)),
+        length(float3(input.a_after.xy - pos, (input.a_after.z - raised.x) * input.a_after.w))
+    );
+    float3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    float2 right = sideways.xy;
+    // Along the line, the vertex is as far as where it draws, not where its corner is.
+    float farther = (-normal.y * outset - offset) * sideways.z;
     float2 dist = -normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
     float2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
@@ -101,6 +114,8 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.globe_normal = globeSurfaceNormal(pos, float2(0.0, 0.0));
 #endif
 #else
+    float farther = 0.0;
+
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -143,6 +158,7 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
+    return farther;
 }
 ";
 
@@ -344,8 +360,8 @@ Varyings main(VertexInput input) {
 
     float4 data = float4(input.a_data);
 
-    project_line(input, output, gapwidth, offset, width);
-    output.linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+    float farther = project_line(input, output, gapwidth, offset, width);
+    output.linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE + farther;
     return output;
 }
 ",
@@ -537,7 +553,7 @@ Varyings main(VertexInput input) {
     float4 data = float4(input.a_data);
     float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
 
-    project_line(input, output, gapwidth, offset, width);
+    linesofar += project_line(input, output, gapwidth, offset, width);
 
 #ifdef HAS_UNIFORM_u_dasharray
     float2 patternscale_a = drawableVector[ubo_index].patternscale_a;

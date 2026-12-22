@@ -85,7 +85,9 @@ macro_rules! line_constants {
 // miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
 // of the way from the one to the other. On the inside of the turn, which `side`,
 // 1 to the right and -1 to the left, is on or not, a longer one still does.
-vec2 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float miter_limit) {
+// Then how much farther along the line a pixel that way is, for segments of
+// `lengths`, in tile units at a distance from the camera of `focal`.
+vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float miter_limit, vec2 lengths, float focal) {
     // Which way a point moves, however far it goes, even from behind the camera.
     vec2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     vec2 leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -96,6 +98,7 @@ vec2 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
     if (length(arrives) <= shortest) {
         arrives = leaves;
     }
+    vec2 per_pixel = lengths * focal * at.w / max(vec2(length(arrives), length(leaves)), vec2(shortest, shortest));
     arrives = normalize(arrives);
     leaves = normalize(leaves);
     float cos_angle = dot(arrives, leaves);
@@ -106,7 +109,9 @@ vec2 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
         float angle = atan(sin_angle, cos_angle) * turn;
         way = vec2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
-    return vec2(-way.y, way.x);
+    vec2 right = vec2(-way.y, way.x);
+    float along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return vec3(right, along);
 }
 #endif
 "#
@@ -163,7 +168,14 @@ macro_rules! project_line {
     vec4 before = projectTileFor3D(raised.yz, raised.w);
     vec4 after = projectTileFor3D(a_after.xy, a_after.z);
     vec2 join = -normal.y * vec2(a_offset_normal) * LINE_NORMAL_SCALE;
-    vec2 right = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y);
+    vec2 lengths = vec2(
+        length(vec3(pos - raised.yz, (raised.x - raised.w) * a_after.w)),
+        length(vec3(a_after.xy - pos, (a_after.z - raised.x) * a_after.w))
+    );
+    vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    vec2 right = sideways.xy;
+    // Along the line, the vertex is as far as where it draws, not where its corner is.
+    highp float farther = (-normal.y * outset - offset) * sideways.z;
     vec2 dist = -normal.y * outset * (right + vec2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
     vec2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     vec4 projected_extrude = vec4(dist * to_clip, 0.0, 0.0);
@@ -174,6 +186,8 @@ macro_rules! project_line {
     v_globe_normal = globeSurfaceNormal(pos, vec2(0.0, 0.0));
 #endif
 #else
+    highp float farther = 0.0;
+
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -482,7 +496,7 @@ void main() {
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
         project_line!(),
-        r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+        r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE + farther;
 }
 ",
     ),
@@ -754,8 +768,8 @@ void main() {
     tex_y_b = tex_y_a;
     v_dash_width = a_dasharray.z;
 #endif
-    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
+    v_tex_a = vec2((linesofar + farther) * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
+    v_tex_b = vec2((linesofar + farther) * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
     ),

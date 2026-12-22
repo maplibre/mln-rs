@@ -17,7 +17,9 @@ macro_rules! line_constants {
 // miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
 // of the way from the one to the other. On the inside of the turn, which `side`,
 // 1 to the right and -1 to the left, is on or not, a longer one still does.
-inline float2 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit) {
+// Then how much farther along the line a pixel that way is, for segments of
+// `lengths`, in tile units at a distance from the camera of `focal`.
+inline float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
     // Which way a point moves, however far it goes, even from behind the camera.
     float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -28,6 +30,7 @@ inline float2 line_right(float4 at, float4 before, float4 after, float2 units, f
     if (length(arrives) <= shortest) {
         arrives = leaves;
     }
+    float2 per_pixel = lengths * focal * at.w / max(float2(length(arrives), length(leaves)), float2(shortest, shortest));
     arrives = normalize(arrives);
     leaves = normalize(leaves);
     float cos_angle = dot(arrives, leaves);
@@ -38,7 +41,9 @@ inline float2 line_right(float4 at, float4 before, float4 after, float2 units, f
         float angle = atan2(sin_angle, cos_angle) * turn;
         way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
-    return float2(-way.y, way.x);
+    float2 right = float2(-way.y, way.x);
+    float along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return float3(right, along);
 }
 #endif
 "#
@@ -97,13 +102,22 @@ macro_rules! project_line {
     const float4 after = projectTileFor3D(vertx.after.xy, vertx.after.z, projectionVector[uboIndex]);
     const float2 units_to_pixels = float2(paintParams.units_to_pixels);
     const float2 join = -v_normal.y * float2(vertx.offset_normal) * LINE_NORMAL_SCALE;
-    const float2 right = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y);
+    const float2 lengths = float2(
+        length(float3(pos - raised.yz, (raised.x - raised.w) * vertx.after.w)),
+        length(float3(vertx.after.xy - pos, (vertx.after.z - raised.x) * vertx.after.w))
+    );
+    const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    const float2 right = sideways.xy;
+    // Along the line, the vertex is as far as where it draws, not where its corner is.
+    const float farther = (-v_normal.y * outset - offset) * sideways.z;
     const float2 dist = -v_normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
     const float2 to_clip = paintParams.camera_to_center_distance / units_to_pixels;
     const float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
     const float4 position = center + float4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
     const float2 extrudedPos = pos;
 #else
+    const float farther = 0.0;
+
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
     const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
@@ -226,7 +240,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .linesofar    = linesofar,
+        .linesofar    = linesofar + farther,
 
 #if !defined(HAS_UNIFORM_u_blur)
         .blur         = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
@@ -451,8 +465,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = v_normal,
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .tex_a        = float2(linesofar * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
-        .tex_b        = float2(linesofar * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
+        .tex_a        = float2((linesofar + farther) * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
+        .tex_b        = float2((linesofar + farther) * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
 
 #if defined(LINE_GRADIENT)
         // Along the row of the tile's color ramp that covers the clipped line.
