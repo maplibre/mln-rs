@@ -12,6 +12,18 @@ static void runtime_options_with_small_size(void* descriptor) {
   ((mln_runtime_options*)descriptor)->size = sizeof(mln_runtime_options) - 1;
 }
 
+static void runtime_options_with_zero_workers(void* descriptor) {
+  mln_runtime_options* options = descriptor;
+  options->fields = MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT;
+  options->worker_thread_count = 0;
+}
+
+static void runtime_options_with_twelve_workers(void* descriptor) {
+  mln_runtime_options* options = descriptor;
+  options->fields = MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT;
+  options->worker_thread_count = 12;
+}
+
 static void runtime_options_with_user_agent(void* descriptor) {
   ((mln_runtime_options*)descriptor)->user_agent =
     MLN_BUFFER_LITERAL("MyApp/1.0");
@@ -28,6 +40,9 @@ static void runtime_options_with_whitespace_user_agent(void* descriptor) {
 
 static const mln_test_validation_case runtime_option_cases[] = {
   {"defaults", NULL, MLN_STATUS_OK, NULL},
+  {"twelve workers", runtime_options_with_twelve_workers, MLN_STATUS_OK, NULL},
+  {"zero workers", runtime_options_with_zero_workers, MLN_STATUS_INVALID_ARGUMENT,
+   "worker_thread_count"},
   {"valid user_agent", runtime_options_with_user_agent, MLN_STATUS_OK, NULL},
   {"undersized", runtime_options_with_small_size, MLN_STATUS_INVALID_ARGUMENT,
    "size"},

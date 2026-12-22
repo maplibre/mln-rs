@@ -15,12 +15,13 @@ use crate::callback::Registration;
 use crate::completion::{self, Generations, PendingCompletion};
 use crate::error::Error;
 use crate::events::EventBatch;
+use crate::generated::abi::KNOWN_RUNTIME_OPTION_FIELDS;
 use crate::generated::types::{
     MLN_CACHE_DATABASE_OPERATION_CLEAR, MLN_CACHE_DATABASE_OPERATION_INVALIDATE, MLN_CACHE_DATABASE_OPERATION_PACK,
     MLN_CACHE_DATABASE_OPERATION_RESET, MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_MODE_ONLINE,
-    MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE, mln_cache_database_operation, mln_completion,
-    mln_diagnostic, mln_network_mode, mln_network_state, mln_runtime, mln_runtime_event_handler, mln_runtime_options,
-    mln_status,
+    MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE, MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT,
+    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_network_mode, mln_network_state, mln_runtime,
+    mln_runtime_event_handler, mln_runtime_options, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, buffer};
@@ -80,19 +81,40 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             (RuntimeOptions::default(), handles::NULL)
         } else {
             // SAFETY: the caller's contract.
-            let options = unsafe { abi::read_sized(options) }?;
-            // SAFETY: the views of the caller's options.
+            let raw = unsafe { abi::read_sized_uninit(options) }?;
+            let options = raw.as_ptr();
+            // SAFETY: the mask and the unmasked members are always initialized.
+            let fields = abi::Fields::new(
+                unsafe { (*options).fields },
+                KNOWN_RUNTIME_OPTION_FIELDS,
+                "mln_runtime_options.fields",
+            )?;
+            #[cfg(target_family = "wasm")]
+            if fields.has(MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT) {
+                return Err(Error::new(mln_style::error::ErrorKind::Unsupported, "worker_thread_count is native only"));
+            }
+            // SAFETY: the caller initializes the views and registry, and the
+            // worker count only needs to be initialized when its bit is set.
             let runtime_options = unsafe {
                 RuntimeOptions {
-                    asset_path: path(options.asset_path, "mln_runtime_options.asset_path")?,
-                    cache_path: path(options.cache_path, "mln_runtime_options.cache_path")?,
+                    asset_path: path((*options).asset_path, "mln_runtime_options.asset_path")?,
+                    cache_path: path((*options).cache_path, "mln_runtime_options.cache_path")?,
                     network_status: None,
-                    user_agent: optional_text(options.user_agent, "mln_runtime_options.user_agent")?,
+                    user_agent: optional_text((*options).user_agent, "mln_runtime_options.user_agent")?,
+                    #[cfg(not(target_family = "wasm"))]
+                    worker_thread_count: fields
+                        .read(MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT, &raw const (*options).worker_thread_count)
+                        .map(|count| {
+                            std::num::NonZeroUsize::new(count as usize)
+                                .ok_or_else(|| Error::invalid_argument("worker_thread_count must be positive"))
+                        })
+                        .transpose()?,
                     #[cfg(target_family = "wasm")]
                     fetch_preloads: None,
                 }
             };
-            (runtime_options, options.registry)
+            // SAFETY: the registry is always initialized.
+            (runtime_options, unsafe { (*options).registry })
         };
         #[cfg(target_family = "wasm")]
         let (registry, keep_alive, web_plan) = if registry_handle == handles::NULL {
@@ -427,6 +449,27 @@ pub(crate) mod tests {
         // SAFETY: a local completion and a null diagnostic.
         assert_eq!(unsafe { mln_runtime_release(runtime, &raw const waiter.descriptor, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         assert_eq!(waiter.status(), MLN_STATUS_OK);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn worker_count_must_be_positive_when_set() {
+        // SAFETY: zero initializes the remaining options to their defaults.
+        let mut options = mln_runtime_options {
+            size: size_of::<mln_runtime_options>() as u32,
+            fields: MLN_RUNTIME_OPTION_WORKER_THREAD_COUNT,
+            ..unsafe { core::mem::zeroed() }
+        };
+        let mut runtime = handles::NULL;
+        // SAFETY: local options and output, no diagnostic.
+        let create = |options: &mln_runtime_options, runtime: &mut mln_runtime| unsafe {
+            mln_runtime_create(options, runtime, NO_DIAGNOSTIC)
+        };
+        assert_eq!(create(&options, &mut runtime), crate::generated::types::MLN_STATUS_INVALID_ARGUMENT);
+        assert_eq!(runtime, handles::NULL);
+        options.worker_thread_count = 1;
+        assert_eq!(create(&options, &mut runtime), MLN_STATUS_OK);
+        release(runtime);
     }
 
     fn network_state() -> mln_network_state {

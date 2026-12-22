@@ -1,6 +1,8 @@
 //! Layers that change after they drew: a property that comes to depend on
 //! the zoom, a new place in the style, and a new zoom on a tile the map keeps.
 
+use std::num::NonZeroUsize;
+
 use mln_rs::ContextOptions;
 use mln_rs::mln_engine::TileOperation;
 use mln_rs::mln_engine::camera::CameraOptions;
@@ -8,7 +10,7 @@ use mln_rs::mln_engine::map::MapEvent;
 use serde_json::json;
 
 use crate::support::display::Display;
-use crate::support::{StillMap, StillOptions, center_pixel, fixtures_root, ll};
+use crate::support::{StillMap, StillOptions, assert_same, center_pixel, fixtures_root, ll};
 
 /// A layer whose color comes to depend on the zoom draws the color of the
 /// zoom that the map moves to after.
@@ -54,10 +56,11 @@ fn a_paint_change_with_nothing_to_ease_asks_for_no_more_frames() {
 
 /// A still map over the streets fixtures, around them: their water as a
 /// fill and as a wide line, in `order`, on a background.
-fn streets_map(order: [&str; 2]) -> StillMap {
+fn streets_map(order: [&str; 2], worker_thread_count: Option<NonZeroUsize>) -> StillMap {
     let mut map = StillMap::new(StillOptions {
         context_options: ContextOptions {
             asset_path: Some(fixtures_root().join("test/fixtures/api/assets")),
+            worker_thread_count,
             ..ContextOptions::default()
         },
         ..StillOptions::default()
@@ -80,6 +83,15 @@ fn streets_map(order: [&str; 2]) -> StillMap {
     map
 }
 
+/// Reading assets and laying out their tiles share the same pool.
+#[test]
+fn one_worker_loads_and_draws_the_same_tiles_as_twelve() {
+    let render = |count| streets_map(["fill", "line"], NonZeroUsize::new(count)).render();
+    let single = render(1);
+    assert!(single.data.iter().any(|&channel| channel != 255), "only the white background was drawn");
+    assert_same(&single, &render(12));
+}
+
 /// How many tiles the map started to parse after the first `from` of its
 /// events.
 fn parses_since(map: &StillMap, from: usize) -> usize {
@@ -93,7 +105,7 @@ fn parses_since(map: &StillMap, from: usize) -> usize {
 /// as a style with the layers in that order draws them.
 #[test]
 fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
-    let mut map = streets_map(["fill", "line"]);
+    let mut map = streets_map(["fill", "line"], None);
     let before = map.render();
     assert!(parses_since(&map, 0) > 0);
 
@@ -103,7 +115,7 @@ fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
     assert_eq!(0, parses_since(&map, from), "moving a layer laid its tiles out again");
     assert!(before != moved, "the moved layer draws where it did");
     assert!(
-        streets_map(["line", "fill"]).render() == moved,
+        streets_map(["line", "fill"], None).render() == moved,
         "the moved layer draws otherwise than a layer in its place"
     );
 }
