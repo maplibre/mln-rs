@@ -22,6 +22,7 @@ import {
   type LayerSpecification,
   type ProjectionSpecification,
   setWorkerUrl,
+  type SkySpecification,
   type StyleSpecification,
 } from "maplibre-gl";
 
@@ -76,27 +77,41 @@ function withTerrain(
     );
   }
   next.terrain = { source: "terrain", exaggeration: terrain.exaggeration };
-  next.sky ??= terrain.sky;
+  next.sky ??= terrain.sky as SkySpecification | undefined;
   return next;
 }
 
 /**
- * `style` without mln-rs's `sparse` tileset property, which GL JS's validator
- * rejects; GL JS draws such a source as it would without it.
+ * `style` without mln-rs's `sparse` tileset property or `org.maplibre.mlnrs:*`
+ * sky extensions, which GL JS's validator rejects; GL JS draws the style as it
+ * would without them.
  */
-function withoutSparse(style: StyleSpecification): StyleSpecification {
-  if (!Object.values(style.sources).some((source) => "sparse" in source))
-    return style;
-  const sources = Object.fromEntries(
-    Object.entries(style.sources).map(([id, source]) => {
-      if (!("sparse" in source)) return [id, source];
-      const { sparse: _, ...rest } = source as typeof source & {
-        sparse: unknown;
-      };
-      return [id, rest];
-    }),
-  ) as StyleSpecification["sources"];
-  return { ...style, sources };
+function withoutMlnExtensions(style: StyleSpecification): StyleSpecification {
+  let next = style;
+  if (Object.values(next.sources).some((source) => "sparse" in source)) {
+    const sources = Object.fromEntries(
+      Object.entries(next.sources).map(([id, source]) => {
+        if (!("sparse" in source)) return [id, source];
+        const { sparse: _, ...rest } = source as typeof source & {
+          sparse: unknown;
+        };
+        return [id, rest];
+      }),
+    ) as StyleSpecification["sources"];
+    next = { ...next, sources };
+  }
+  if (
+    next.sky &&
+    Object.keys(next.sky).some((key) => key.startsWith("org.maplibre.mlnrs:"))
+  ) {
+    const sky = Object.fromEntries(
+      Object.entries(next.sky).filter(
+        ([key]) => !key.startsWith("org.maplibre.mlnrs:"),
+      ),
+    ) as SkySpecification;
+    next = { ...next, sky };
+  }
+  return next;
 }
 
 // Where the divider sits, as a fraction of the page's width. It stays when the
@@ -186,7 +201,7 @@ export function compare(
         notice.hidden = true;
       }
     });
-    return withoutSparse(
+    return withoutMlnExtensions(
       withTerrain(
         next,
         style.terrain,

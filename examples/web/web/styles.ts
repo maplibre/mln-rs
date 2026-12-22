@@ -34,6 +34,10 @@ import {
  * under the layer `before` if the style has it, else on top, and with `sky`,
  * that sky if the style has none.
  */
+export type CatalogSky = SkySpecification & {
+  [key: `org.maplibre.mlnrs:${string}`]: unknown;
+};
+
 export interface Terrain {
   source: RasterDEMSourceSpecification;
   exaggeration: number;
@@ -41,7 +45,7 @@ export interface Terrain {
     paint?: HillshadeLayerSpecification["paint"];
     before?: string;
   };
-  sky?: SkySpecification;
+  sky?: CatalogSky;
 }
 
 /**
