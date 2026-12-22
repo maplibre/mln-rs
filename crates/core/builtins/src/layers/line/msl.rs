@@ -10,29 +10,7 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / (127 / 2))
-"#
-    };
-}
 
-/// Clips a raised line to its tile, and applies the layer's opacity to it.
-macro_rules! finish_raised_line {
-    () => {
-        r"
-#if defined(LINE_HEIGHT)
-    // A stencil mask of the tile lies on the ground and can't clip what is above
-    // it, so this clips by the line's place in the tile's plane. The tile ends a
-    // hundredth of a pixel early on both sides, so that of the tiles on either side
-    // of a seam through pixels' centers one draws them, whatever the rounding.
-    // The draw that writes depth late has no opacity, and is where the line covers
-    // half a pixel.
-    const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
-    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
-        discard_fragment();
-    }
-    drawn *= props.raised_opacity;
-#endif
-    return half4(drawn);
-}
 #if defined(LINE_VIEWPORT)
 // Which way is to the right of a line on the screen, in pixels, y down, at a
 // vertex of it at `at`, whose segments come from `before` and go to `after`. A
@@ -63,6 +41,29 @@ inline float2 line_right(float4 at, float4 before, float4 after, float2 units, f
     return float2(-way.y, way.x);
 }
 #endif
+"#
+    };
+}
+
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+macro_rules! finish_raised_line {
+    () => {
+        r"
+#if defined(LINE_HEIGHT)
+    // A stencil mask of the tile lies on the ground and can't clip what is above
+    // it, so this clips by the line's place in the tile's plane. The tile ends a
+    // hundredth of a pixel early on both sides, so that of the tiles on either side
+    // of a seam through pixels' centers one draws them, whatever the rounding.
+    // The draw that writes depth late has no opacity, and is where the line covers
+    // half a pixel.
+    const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
+        discard_fragment();
+    }
+    drawn *= props.raised_opacity;
+#endif
+    return half4(drawn);
+}
 "
     };
 }
