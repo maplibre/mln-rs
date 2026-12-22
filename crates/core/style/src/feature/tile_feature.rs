@@ -30,29 +30,35 @@ pub struct Heights {
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
+    /// Behind one pointer, as few geometries have any. Clones share it, such as
+    /// an overzoomed tile's copies of its ancestor's geometry.
+    beside: Option<Arc<Beside>>,
+}
+
+/// What a geometry can have beside its rings.
+#[derive(Clone, Debug, Default)]
+struct Beside {
     /// The pre-tessellated triangles of an MLT polygon feature.
-    /// Clones share them, such as an overzoomed tile's copies of its ancestor's geometry.
     triangles: Option<Arc<[u32]>>,
-    /// Boxed, as few sources have them.
-    heights: Option<Box<Heights>>,
+    heights: Option<Heights>,
 }
 
 impl GeometryCollection {
     #[must_use]
     pub const fn new() -> Self {
-        GeometryCollection { rings: Vec::new(), triangles: None, heights: None }
+        GeometryCollection { rings: Vec::new(), beside: None }
     }
 
     /// The heights of the points of the rings; `None` where the source has
     /// none. Nothing checks that there are as many as points.
     #[must_use]
     pub fn heights(&self) -> Option<&Heights> {
-        self.heights.as_deref()
+        self.beside.as_ref()?.heights.as_ref()
     }
 
     /// Sets the [heights](Self::heights).
     pub fn set_heights(&mut self, heights: Heights) {
-        self.heights = Some(Box::new(heights));
+        Arc::make_mut(self.beside.get_or_insert_default()).heights = Some(heights);
     }
 
     /// The triangles of a pre-tessellated polygon: three indices per
@@ -61,12 +67,12 @@ impl GeometryCollection {
     /// checks that the indices are in range.
     #[must_use]
     pub fn triangles(&self) -> &[u32] {
-        self.triangles.as_deref().unwrap_or(&[])
+        self.beside.as_ref().and_then(|beside| beside.triangles.as_deref()).unwrap_or(&[])
     }
 
     /// Sets the [triangles](Self::triangles).
     pub fn set_triangles(&mut self, triangles: Arc<[u32]>) {
-        self.triangles = Some(triangles);
+        Arc::make_mut(self.beside.get_or_insert_default()).triangles = Some(triangles);
     }
 }
 
@@ -78,7 +84,7 @@ impl PartialEq for GeometryCollection {
 
 impl From<Vec<GeometryCoordinates>> for GeometryCollection {
     fn from(rings: Vec<GeometryCoordinates>) -> Self {
-        GeometryCollection { rings, triangles: None, heights: None }
+        GeometryCollection { rings, beside: None }
     }
 }
 

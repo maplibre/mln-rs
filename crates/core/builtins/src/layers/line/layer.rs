@@ -115,8 +115,9 @@ pub(crate) struct LineTile {
     /// before each frame draws it.
     atlases: Option<AtlasBinding>,
     line_type: LineType,
-    /// The heights that the mesh of raised lines reads.
-    heights: DrawnHeights,
+    /// The heights that the mesh of raised lines reads. Boxed, as they are
+    /// large and few layers have them.
+    heights: Option<Box<DrawnHeights>>,
     /// The passes the draw draws in.
     passes: Passes,
     /// The ends of the dashes of the bucket, which pick its pattern in the
@@ -464,9 +465,9 @@ impl Layer for RenderLineLayer {
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 binders.bind_paint(res, render_data.geometry(), evaluated).vertices
             });
-            if let Some(raised) = raised {
+            if let (Some(raised), Some(heights)) = (raised, &mut cached.heights) {
                 let (ground, tile_id) = (cx.frame.ground.as_deref(), tile_id.to_unwrapped());
-                if let Some(heights) = cached.heights.update(res, bucket, raised.mode, ground, tile_id) {
+                if let Some(heights) = heights.update(res, bucket, raised.mode, ground, tile_id) {
                     cached.mesh.bind_vertices(res, &heights);
                 }
             }
@@ -705,13 +706,14 @@ impl RenderLineLayer {
         // whose progress it moved.
         let progress = if gradient { Some(bucket_vertices(geometry, &bucket.progress)?) } else { None };
         // The heights without the ground, which the frame's draws put them on.
-        let mut heights = DrawnHeights::default();
+        let mut heights = raised.map(|_| Box::<DrawnHeights>::default());
         // A bucket of data from before the source had heights has none.
         if raised.is_some() && bucket.raised.len() != bucket.vertices.len() {
             return None;
         }
-        let flat =
-            raised.and_then(|raised| heights.update(res, bucket, raised.mode, None, UnwrappedTileID::new(0, 0, 0)));
+        let flat = raised.zip(heights.as_mut()).and_then(|(raised, heights)| {
+            heights.update(res, bucket, raised.mode, None, UnwrappedTileID::new(0, 0, 0))
+        });
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
         let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
             .into_iter()
