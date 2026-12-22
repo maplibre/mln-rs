@@ -1,0 +1,45 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The Rayleigh atmosphere follows the sunlit side of a rotated globe away from the prime meridian with a warm terminator, while the opposite side receives only cool ambient light.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    20,
+    24
+  ],
+  "bearing": 55,
+  "zoom": 0.35,
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 1
+  },
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      248,
+      68
+    ],
+    "color": "#ffb86c",
+    "intensity": 0.78,
+    "ambient-color": "#7ea3d8",
+    "ambient-intensity": 0.45,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {},
+  "layers": [
+    {
+      "id": "surface",
+      "type": "background",
+      "paint": {
+        "background-color": "#7589a0"
+      }
+    }
+  ]
+}

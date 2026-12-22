@@ -23,7 +23,6 @@ pub(crate) mod programs;
 pub(crate) mod ubo;
 pub(crate) mod wgsl;
 
-pub(crate) use fit::globe_tangent_frame;
 pub use fit::{ShadowFrameReceiver, ShadowParams, ShadowTileReceiver, globe_light_position, light_position};
 pub(crate) use ground::GroundShadowPass;
 pub use pass::FrameShadow;

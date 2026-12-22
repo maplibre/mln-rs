@@ -220,6 +220,57 @@ fn ground_lighting_mix_is_skipped_on_load_and_refused_on_edit_by_default() {
     assert_eq!(property(&experimental, "route", LINE_MIX), None);
 }
 
+#[test]
+fn planet_light_anchor_and_atmosphere_rim_are_gated_behind_experimental_style() {
+    const PLANET: &str = "org.maplibre.mlnrs:planet";
+    const RIM_BLEND: &str = "org.maplibre.mlnrs:atmosphere-rim-blend";
+    const HALO_COLOR: &str = "org.maplibre.mlnrs:atmosphere-halo-color";
+    const HALO_SIZE: &str = "org.maplibre.mlnrs:atmosphere-halo-size";
+
+    let doc = format!(
+        r#"{{"version":8,"light":{{"anchor":"{PLANET}","intensity":0.5}},"sky":{{"atmosphere-blend":0.25,"{RIM_BLEND}":1,"{HALO_COLOR}":"rgba(96, 168, 255, 0.5)","{HALO_SIZE}":0.1}},"sources":{{}},"layers":[]}}"#
+    );
+
+    let mut standard = Style::new(StyleRegistry::with_builtins());
+    standard.load_json(&doc);
+    assert_eq!(standard.root_property_json("light").unwrap().as_deref(), Some(r#"{"intensity":0.5}"#));
+    assert_eq!(standard.root_property_json("sky").unwrap().as_deref(), Some(r#"{"atmosphere-blend":0.25}"#));
+
+    assert_fails(
+        standard.set_root_property_json("light", &format!(r#"{{"anchor":"{PLANET}"}}"#)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(
+        standard.set_root_property_json("light", &format!(r#"{{"anchor":["step",["zoom"],"{PLANET}",12,"map"]}}"#)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(
+        standard.set_root_property_json("sky", &format!(r#"{{"{RIM_BLEND}":1}}"#)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(
+        standard.set_root_property_json("sky", &format!(r##"{{"{HALO_COLOR}":"#60a8ff"}}"##)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+    assert_fails(
+        standard.set_root_property_json("sky", &format!(r#"{{"{HALO_SIZE}":0.1}}"#)),
+        ErrorKind::InvalidArgument,
+        "experimental",
+    );
+
+    let mut experimental = Style::new(StyleRegistry::experimental_builtins());
+    experimental.load_json(&doc);
+    assert!(experimental.root_property_json("light").unwrap().unwrap().contains(PLANET));
+    let sky_json = experimental.root_property_json("sky").unwrap().unwrap();
+    assert!(sky_json.contains(RIM_BLEND));
+    assert!(sky_json.contains(HALO_COLOR));
+    assert!(sky_json.contains(HALO_SIZE));
+}
+
 /// A name of an extension's (`<namespace>:<name>`) that a layer's type has
 /// a property of is that property, not a member of the layer.
 #[test]

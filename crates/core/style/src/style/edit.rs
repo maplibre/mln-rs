@@ -57,9 +57,9 @@ pub enum Edit {
         layer: String,
         visibility: VisibilityType,
     },
-    SetLight(Light),
+    SetLight(Box<Light>),
     /// Sets the sky; `None` removes it.
-    SetSky(Option<Sky>),
+    SetSky(Option<Box<Sky>>),
     /// Sets the terrain; `None` removes it. Fails with `InvalidArgument` if
     /// the terrain's exaggeration is below 0 or not finite, or its source is
     /// in the style and isn't a `raster-dem` source.

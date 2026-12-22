@@ -279,7 +279,7 @@ fn light_at(pos: vec2<f32>, projection: ProjectionUBO) -> vec3<f32> {
     let east = normalize(vec3<f32>(up.z, 0.0, -up.x));
     let south = cross(east, up);
     let light = props.globe_light_position;
-    let turned = vec3<f32>(dot(light, east), dot(light, south), dot(light, up));
+    let turned = vec3<f32>(-dot(light, east), -dot(light, south), dot(light, up));
     return mix(props.light_position, turned, projection.projection_transition);
 #else
     return props.light_position;

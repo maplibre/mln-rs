@@ -1,0 +1,59 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "With the sun near the eastern horizon, the eastern roof and the ground beneath it are sunlit. Only ambient light reaches the western roof.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "bearing": 0,
+  "zoom": 0.65,
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 0.35
+  },
+  "light": {
+    "anchor": "map",
+    "position": [1, 90, 84],
+    "color": "#ffb86c",
+    "intensity": 0.78,
+    "ambient-color": "#7ea3d8",
+    "ambient-intensity": 0.45,
+    "org.maplibre.mlnrs:ground-lighting-mix": 1
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [[[-40, 5], [-26, 5], [-26, 18], [-40, 18], [-40, 5]]],
+          [[[26, 5], [40, 5], [40, 18], [26, 18], [26, 5]]]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "surface",
+      "type": "background",
+      "paint": {
+        "background-color": "#7589a0"
+      }
+    },
+    {
+      "id": "roofs",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-height": 80000,
+        "fill-extrusion-color": "#fcfcfc",
+        "fill-extrusion-vertical-gradient": false
+      }
+    }
+  ]
+}

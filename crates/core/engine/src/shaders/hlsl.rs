@@ -190,13 +190,60 @@ float4 scatter(float3 direction, float3 origin, float3 sun) {
 }
 
 float4 main(Varyings input) : SV_Target {
-    float3 camera = atmosphere.camera_position.xyz * EARTH_RADIUS;
-    float4 color = scatter(input.view_direction, camera, atmosphere.sun_position.xyz);
-    color.rgb = 1.0 - exp(-color.rgb);
-    color = pow(color, 1.0 / 2.2);
-    // Keep the halo premultiplied over transparent pixels outside the globe.
-    float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
-    return float4(color.rgb, alpha) * atmosphere.sun_position.w;
+    float3 ray = normalize(input.view_direction);
+    float3 cam = atmosphere.camera_position.xyz;
+    float surface_blend = atmosphere.sun_position.w;
+    float rim_blend = atmosphere.rim_params.x;
+    float halo_size = atmosphere.rim_params.y;
+
+    float2 ground = ray_sphere_intersection(cam, ray, 1.0);
+    bool hit_ground = ground.x <= ground.y && ground.x > 0.0;
+    float ndotv = 0.0;
+    if (hit_ground) {
+        float3 hit_pos = cam + ray * ground.x;
+        ndotv = clamp(dot(normalize(hit_pos), -ray), 0.0, 1.0);
+    }
+
+    float4 rayleigh = (float4)0.0;
+    if (surface_blend > 0.0 || rim_blend > 0.0) {
+        float one_minus = 1.0 - ndotv;
+        float limb = one_minus * one_minus * one_minus;
+        float blend = lerp(surface_blend, rim_blend, limb);
+        if (blend > 0.0) {
+            float3 camera = cam * EARTH_RADIUS;
+            float4 color = scatter(ray, camera, atmosphere.sun_position.xyz);
+            color.rgb = 1.0 - exp(-color.rgb);
+            color = pow(color, 1.0 / 2.2);
+            // Keep the halo premultiplied over transparent pixels outside the globe.
+            float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+            rayleigh = float4(color.rgb, alpha) * blend;
+        }
+    }
+
+    float4 halo = (float4)0.0;
+    if (halo_size > 0.0 && atmosphere.halo_color.a > 0.0) {
+        float falloff = 0.0;
+        if (hit_ground) {
+            float w = 1.0 - ndotv;
+            float w2 = w * w;
+            falloff = w2 * w2;
+        } else {
+            float t_closest = -dot(cam, ray);
+            if (t_closest > 0.0) {
+                float dist = length(cam + ray * t_closest) - 1.0;
+                if (dist < halo_size) {
+                    float w = clamp(1.0 - max(dist, 0.0) / halo_size, 0.0, 1.0);
+                    float w2 = w * w;
+                    falloff = w2 * w2;
+                }
+            }
+        }
+        halo = atmosphere.halo_color * falloff;
+    }
+
+    float3 rgb = rayleigh.rgb + halo.rgb - rayleigh.rgb * halo.rgb;
+    float alpha = max(rayleigh.a + halo.a - rayleigh.a * halo.a, max(rgb.r, max(rgb.g, rgb.b)));
+    return float4(rgb, alpha);
 }
 "],
 };

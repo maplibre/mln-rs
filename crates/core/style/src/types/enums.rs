@@ -353,7 +353,20 @@ style_enum! {
 
 pub type CirclePitchScaleType = TranslateAnchorType;
 pub type HillshadeIlluminationAnchorType = TranslateAnchorType;
-pub type LightAnchorType = TranslateAnchorType;
+
+style_enum! {
+    /// Coordinate frame that the style's directional `light` is anchored to.
+    pub enum LightAnchorType {
+        /// Aligned to the map's local compass (north and zenith at the center).
+        #[default]
+        Map => "map",
+        /// Aligned to the viewport's rotation.
+        Viewport => "viewport",
+        /// Experimental: fixed in Earth's 3D planetary frame (subsolar direction
+        /// referenced at 0°N, 0°E), independent of camera position and rotation.
+        Planet => "org.maplibre.mlnrs:planet",
+    }
+}
 
 style_enum! {
     pub enum SymbolPlacementType {
@@ -516,7 +529,8 @@ mod tests {
         assert_eq!("nearest".parse(), Ok(RasterResamplingType::Nearest));
         assert_eq!(RasterResamplingType::Nearest, ResamplingType::Nearest);
         assert_eq!("viewport".parse(), Ok(LightAnchorType::Viewport));
-        assert_eq!(LightAnchorType::Viewport, TranslateAnchorType::Viewport);
+        assert_eq!("org.maplibre.mlnrs:planet".parse(), Ok(LightAnchorType::Planet));
+        assert_eq!(LightAnchorType::Planet.as_str(), "org.maplibre.mlnrs:planet");
         assert_eq!(CirclePitchScaleType::Map, TranslateAnchorType::Map);
         assert_eq!(HillshadeIlluminationAnchorType::Viewport, TranslateAnchorType::Viewport);
 

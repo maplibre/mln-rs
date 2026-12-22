@@ -434,8 +434,8 @@ impl Style {
                     Ok(())
                 })?;
             }
-            Edit::SetLight(light) => self.light = Arc::new(light),
-            Edit::SetSky(sky) => self.sky = sky.map(Arc::new),
+            Edit::SetLight(light) => self.light = Arc::from(light),
+            Edit::SetSky(sky) => self.sky = sky.map(Arc::from),
             Edit::SetTerrain(terrain) => {
                 if let Some(terrain) = &terrain {
                     check_terrain(&self.sources, terrain)?;

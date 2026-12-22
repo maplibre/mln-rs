@@ -154,6 +154,45 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
         "doc": "Default lighting mix applied to draped ground layers (0 = unlit, 1 = fully lit by ambient and directional light)."
     });
 
+    spec["sky"]["org.maplibre.mlnrs:atmosphere-rim-blend"] = json!({
+        "type": "number",
+        "property-type": "data-constant",
+        "minimum": 0,
+        "maximum": 1,
+        "expression": {
+            "interpolated": true,
+            "parameters": ["zoom"]
+        },
+        "transition": true,
+        "doc": "Physical Rayleigh atmosphere visibility along the planet's limb and outer shell (0 = hidden, 1 = full). Inherits `atmosphere-blend` when unset."
+    });
+
+    spec["sky"]["org.maplibre.mlnrs:atmosphere-halo-color"] = json!({
+        "type": "color",
+        "property-type": "data-constant",
+        "default": "rgba(0, 0, 0, 0)",
+        "expression": {
+            "interpolated": true,
+            "parameters": ["zoom"]
+        },
+        "transition": true,
+        "doc": "Soft atmospheric halo glow color around the globe's limb."
+    });
+
+    spec["sky"]["org.maplibre.mlnrs:atmosphere-halo-size"] = json!({
+        "type": "number",
+        "property-type": "data-constant",
+        "default": 0.08,
+        "minimum": 0,
+        "maximum": 0.5,
+        "expression": {
+            "interpolated": true,
+            "parameters": ["zoom"]
+        },
+        "transition": true,
+        "doc": "Extent of the soft outer atmospheric halo in planet radii."
+    });
+
     for kind in ["background", "fill", "line", "raster", "hillshade", "color-relief"] {
         let key = format!("paint_{kind}");
         let prop = format!("org.maplibre.mlnrs:{kind}-lighting-mix");

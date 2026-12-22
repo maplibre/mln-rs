@@ -120,7 +120,7 @@ vec3 light_at(vec2 pos) {
     vec3 east = normalize(vec3(up.z, 0.0, -up.x));
     vec3 south = cross(east, up);
     vec3 light = props.globe_light_position;
-    vec3 turned = vec3(dot(light, east), dot(light, south), dot(light, up));
+    vec3 turned = vec3(-dot(light, east), -dot(light, south), dot(light, up));
     return mix(props.light_position, turned, MLN_PROJECTION.projection_transition);
 #else
     return props.light_position;

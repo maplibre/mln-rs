@@ -430,7 +430,7 @@ fn the_sky_loads_and_is_replaced_whole() {
             .set_property("fog-color", &Convertible::from(&serde_json::json!("red")), &Functions::with_builtins())
             .is_none()
     );
-    edit(&mut style, Edit::SetSky(Some(replacement)));
+    edit(&mut style, Edit::SetSky(Some(Box::new(replacement))));
     let sky = style.sky().expect("sky");
     assert!(sky.properties.sky_color.value.is_undefined());
     assert!(sky.properties.atmosphere_blend.value.is_undefined());
@@ -668,8 +668,8 @@ fn an_edit_replaces_only_the_part_it_changes() {
     case(Edit::SetLayerZoomRange { layer: "bg".to_owned(), min: 1.0, max: 2.0 }, &["layers"]);
     case(Edit::AddSource(vector_source("s")), &["sources"]);
     case(Edit::AddImage(make_image("i")), &["images"]);
-    case(Edit::SetLight(Light::new()), &["light"]);
-    case(Edit::SetSky(Some(Sky::new())), &["sky"]);
+    case(Edit::SetLight(Box::new(Light::new())), &["light"]);
+    case(Edit::SetSky(Some(Box::new(Sky::new()))), &["sky"]);
     case(Edit::SetTerrain(Some(Terrain::new("absent"))), &["terrain"]);
     case(Edit::SetProjection(Projection::new()), &["projection"]);
     case(Edit::SetTransition(PropertyTransition::with_duration(Duration::from_millis(1))), &["transition"]);

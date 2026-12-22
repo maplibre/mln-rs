@@ -7,7 +7,7 @@ use mln_style::property::stage::{PossiblyEvaluated, Transitioning};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 
 use crate::camera::View;
-use crate::render::shadow::{globe_tangent_frame, light_position};
+use crate::render::shadow::{globe_light_position, light_position};
 
 pub(crate) type TransitioningLight = LightProperties<Transitioning>;
 /// The style's light, evaluated for the frame.
@@ -41,16 +41,7 @@ impl GroundLight {
             if len.is_finite() && len > 1e-6 { (v / len).to_array() } else { [0.0, 0.0, 1.0] }
         };
         let map_dir = normalize(light_position(light, view));
-        // `map_dir.xy` points away from the light (shadow direction) while
-        // `map_dir.z` points toward it; negate `xy` so `globe_dir` points
-        // toward the light on the unit sphere (e.g. azimuth 90° lights the
-        // eastern hemisphere).
-        let (east, south, up) = globe_tangent_frame(view);
-        let globe_dir = normalize(
-            (east * (-f64::from(map_dir[0])) + south * (-f64::from(map_dir[1])) + up * f64::from(map_dir[2]))
-                .as_vec3()
-                .to_array(),
-        );
+        let globe_dir = normalize(globe_light_position(light, view));
         let intensity = light.intensity.uniform().clamp(0.0, 1.0);
         let [lr, lg, lb, _] = light.color.uniform().to_premultiplied();
         let direct = [lr * intensity, lg * intensity, lb * intensity];
@@ -148,7 +139,7 @@ mod tests {
     use mln_style::types::{LightAnchorType, Position};
 
     use super::GroundLight;
-    use crate::camera::View;
+    use crate::camera::{NorthOrientation, TransformState, View};
 
     fn light_with(
         position: Position,
@@ -214,6 +205,19 @@ mod tests {
     }
 
     #[test]
+    fn a_viewport_light_turns_with_the_north_orientation() {
+        let mut light = light_with(Position::new([1.5, 90.0, 90.0]), Color::white(), 0.5, None, None);
+        light.anchor = Evaluated::Constant(LightAnchorType::Viewport);
+        let mut state = TransformState::default();
+        state.set_size(mln_style::size::Size::new(512, 512));
+        state.set_lat_lng_zoom(&mln_style::geo::UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
+        state.set_north_orientation(NorthOrientation::Downwards);
+        // With north down, the right side of the view is west of the center.
+        let sun = GroundLight::of(&light, state.view());
+        assert_abs_diff_eq!(glam::Vec3::from_array(sun.globe_dir), -glam::Vec3::X, epsilon = 1e-5);
+    }
+
+    #[test]
     fn globe_dir_points_toward_sun_for_cardinal_azimuths() {
         let view = View::default(); // centered at (0, 0): east=(1,0,0), north=(0,1,0), up=(0,0,1)
         let east_sun = light_with(Position::new([1.0, 90.0, 60.0]), Color::white(), 0.5, None, None);
@@ -227,5 +231,38 @@ mod tests {
         assert_abs_diff_eq!(gl_north.globe_dir[0], 0.0, epsilon = 1e-5);
         assert!(gl_north.globe_dir[1] > 0.8, "azimuth 0° should point north: {:?}", gl_north.globe_dir);
         assert_abs_diff_eq!(gl_north.globe_dir[2], 0.5, epsilon = 1e-5);
+    }
+
+    #[test]
+    fn planet_anchor_stays_fixed_on_earth_and_projects_continuously_to_local_frame() {
+        let mut light = light_with(Position::new([1.5, 90.0, 90.0]), Color::white(), 0.5, None, None);
+        light.anchor = Evaluated::Constant(LightAnchorType::Planet);
+
+        // Sun at [r, 90°, 90°] in Earth's frame sits over (0°N, 90°E) => +X.
+        let mut state_a = TransformState::default();
+        state_a.set_size(mln_style::size::Size::new(512, 512));
+        state_a.set_lat_lng_zoom(&mln_style::geo::UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
+        let sun_a = GroundLight::of(&light, state_a.view());
+        assert_abs_diff_eq!(glam::Vec3::from_array(sun_a.globe_dir), glam::Vec3::X, epsilon = 1e-5);
+        assert_abs_diff_eq!(sun_a.flat_ndotl, 0.0, epsilon = 1e-5);
+
+        // Panning to (0°N, 90°E) leaves globe_dir unchanged (+X) and puts the sun overhead locally.
+        let mut state_b = TransformState::default();
+        state_b.set_size(mln_style::size::Size::new(512, 512));
+        state_b.set_lat_lng_zoom(&mln_style::geo::UnwrappedLatLng::new(0.0, 90.0).unwrap(), 1.0);
+        state_b.set_bearing_rad(55.0_f64.to_radians());
+        let sun_b = GroundLight::of(&light, state_b.view());
+        assert_abs_diff_eq!(glam::Vec3::from_array(sun_b.globe_dir), glam::Vec3::X, epsilon = 1e-5);
+        assert_abs_diff_eq!(sun_b.flat_ndotl, 1.0, epsilon = 1e-5);
+
+        // Panning to (0°N, 160°E) keeps globe_dir at +X (70° west of center, still above horizon: cos(70°)).
+        let mut state_c = TransformState::default();
+        state_c.set_size(mln_style::size::Size::new(512, 512));
+        state_c.set_lat_lng_zoom(&mln_style::geo::UnwrappedLatLng::new(0.0, 160.0).unwrap(), 1.0);
+        let sun_c = GroundLight::of(&light, state_c.view());
+        assert_abs_diff_eq!(glam::Vec3::from_array(sun_c.globe_dir), glam::Vec3::X, epsilon = 1e-5);
+        assert_abs_diff_eq!(sun_c.flat_ndotl, 70.0_f32.to_radians().cos(), epsilon = 1e-4);
+        // Sun is west of 160°E, so map_dir.x (pointing away from sun = east) is positive.
+        assert!(sun_c.map_dir[0] > 0.9, "shadow direction should point east: {:?}", sun_c.map_dir);
     }
 }

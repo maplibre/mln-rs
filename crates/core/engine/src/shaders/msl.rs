@@ -112,13 +112,60 @@ float4 atmosphereScatter(float3 direction, float3 origin, float3 sun) {
 }
 
 half4 fragment fragmentMain(AtmosphereFragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    const float3 camera = atmosphere.camera_position.xyz * EarthRadius;
-    float4 color = atmosphereScatter(in.view_direction, camera, atmosphere.sun_position.xyz);
-    color.rgb = 1.0 - exp(-color.rgb);
-    color = pow(color, float4(1.0 / 2.2));
-    // Keep the halo premultiplied over transparent pixels outside the globe.
-    float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
-    return half4(float4(color.rgb, alpha) * atmosphere.sun_position.w);
+    const float3 ray = normalize(in.view_direction);
+    const float3 cam = atmosphere.camera_position.xyz;
+    const float surfaceBlend = atmosphere.sun_position.w;
+    const float rimBlend = atmosphere.rim_params.x;
+    const float haloSize = atmosphere.rim_params.y;
+
+    const float2 ground = atmosphereRaySphereIntersection(cam, ray, 1.0);
+    const bool hitGround = ground.x <= ground.y && ground.x > 0.0;
+    float ndotv = 0.0;
+    if (hitGround) {
+        const float3 hitPos = cam + ray * ground.x;
+        ndotv = clamp(dot(normalize(hitPos), -ray), 0.0, 1.0);
+    }
+
+    float4 rayleigh = float4(0.0);
+    if (surfaceBlend > 0.0 || rimBlend > 0.0) {
+        const float oneMinus = 1.0 - ndotv;
+        const float limb = oneMinus * oneMinus * oneMinus;
+        const float blend = mix(surfaceBlend, rimBlend, limb);
+        if (blend > 0.0) {
+            const float3 camera = cam * EarthRadius;
+            float4 color = atmosphereScatter(ray, camera, atmosphere.sun_position.xyz);
+            color.rgb = 1.0 - exp(-color.rgb);
+            color = pow(color, float4(1.0 / 2.2));
+            // Keep the halo premultiplied over transparent pixels outside the globe.
+            const float alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+            rayleigh = float4(color.rgb, alpha) * blend;
+        }
+    }
+
+    float4 halo = float4(0.0);
+    if (haloSize > 0.0 && atmosphere.halo_color.a > 0.0) {
+        float falloff = 0.0;
+        if (hitGround) {
+            const float w = 1.0 - ndotv;
+            const float w2 = w * w;
+            falloff = w2 * w2;
+        } else {
+            const float tClosest = -dot(cam, ray);
+            if (tClosest > 0.0) {
+                const float dist = length(cam + ray * tClosest) - 1.0;
+                if (dist < haloSize) {
+                    const float w = clamp(1.0 - max(dist, 0.0) / haloSize, 0.0, 1.0);
+                    const float w2 = w * w;
+                    falloff = w2 * w2;
+                }
+            }
+        }
+        halo = atmosphere.halo_color * falloff;
+    }
+
+    const float3 rgb = rayleigh.rgb + halo.rgb - rayleigh.rgb * halo.rgb;
+    const float alpha = max(rayleigh.a + halo.a - rayleigh.a * halo.a, max(rgb.r, max(rgb.g, rgb.b)));
+    return half4(float4(rgb, alpha));
 }
 ",
     fast_math: true,

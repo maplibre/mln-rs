@@ -35,8 +35,12 @@ uniform_block! {
     pub struct AtmospherePropsUBO {
         pub inv_view_projection: [f32; 4 * 4],
         pub camera_position: [f32; 4],
-        /// The fourth component stores the evaluated atmosphere blend.
+        /// Unit sun direction on the unit sphere; `.w` holds the interior atmosphere blend.
         pub sun_position: [f32; 4],
+        /// Premultiplied soft halo color scaled by altitude and projection fade.
+        pub halo_color: [f32; 4],
+        /// `.x` holds the Rayleigh rim blend; `.y` holds the outer halo extent in planet radii.
+        pub rim_params: [f32; 4],
     }
 }
 

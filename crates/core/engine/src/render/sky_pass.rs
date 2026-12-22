@@ -1,14 +1,10 @@
-use std::f64::consts::PI;
-
-use glam::{DMat3, DMat4, DVec2, DVec3};
+use glam::{DMat4, DVec2, DVec3, Vec3};
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{Gpu, Scissor, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode, Size};
 use mln_style::color::Color;
-use mln_style::geo::WrapMode;
-use mln_style::types::LightAnchorType;
 
 use crate::camera::View;
 use crate::draw::context::Context;
@@ -18,7 +14,7 @@ use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
 use crate::draw::projection::globe_ray_matrix;
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
-use crate::render::light::EvaluatedLight;
+use crate::render::light::GroundLight;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::sky::EvaluatedSky;
 use crate::render::static_data::RenderStaticData;
@@ -39,29 +35,6 @@ fn fullscreen_draw(context: &mut Context, shader: ShaderKey, color_mode: ColorMo
     };
     let mesh = Mesh::new(context, shader, color_mode, CullFaceMode::disabled(), geometry, Textures::default());
     SingleDraw::new(mesh, Draw { depth, ..Draw::DEFAULT })
-}
-
-/// The direction of the sun in the globe's frame, where the atmosphere traces
-/// its rays (`get_inverse_globe_view_projection_matrix`). A map-anchored light
-/// is fixed to the globe, so its direction is already in that frame. A
-/// viewport-anchored light is fixed to the view, so it goes back through the
-/// globe's rotation into the view, inverted.
-fn sun_position(light: &EvaluatedLight, state: &View, blend: f32) -> [f32; 4] {
-    let position = light.position.uniform().cartesian();
-    let mut sun = -DVec3::new(f64::from(position[0]), f64::from(position[1]), f64::from(position[2]));
-
-    if *light.anchor.uniform() == LightAnchorType::Viewport {
-        let center = state.center(WrapMode::Unwrapped);
-        let view_to_globe = DMat3::from_rotation_y(center.longitude() * PI / 180.0)
-            * DMat3::from_rotation_x(-center.latitude() * PI / 180.0)
-            * DMat3::from_rotation_z(-state.bearing_rad())
-            * DMat3::from_rotation_x(state.pitch())
-            * DMat3::from_rotation_z(-state.roll())
-            * DMat3::from_rotation_z(state.north_orientation_angle());
-        sun = view_to_globe * sun;
-    }
-
-    sun.normalize_or_zero().as_vec3().extend(blend).to_array()
 }
 
 /// Padding in device pixels added around computed sky and atmosphere scissor
@@ -151,13 +124,19 @@ fn mercator_sky_scissor(
     (!scissor.is_empty()).then_some(scissor)
 }
 
-/// Conservative screen-space scissor covering the globe + atmosphere bounding
-/// sphere (`r = 1.0 + ATMOSPHERE_HEIGHT`), padded by 2 px and intersected with
-/// `frame_scissor`. Falls back to `frame_scissor` when the camera is inside or
-/// near the sphere or the sphere crosses the camera eye plane.
-fn atmosphere_scissor(view: &View, camera: DVec3, viewport_size: Size, frame_scissor: Scissor) -> Scissor {
+/// Conservative screen-space scissor covering the globe + atmosphere/halo
+/// bounding sphere (`r = 1.0 + extra_radius`), padded by 2 px and intersected
+/// with `frame_scissor`. Falls back to `frame_scissor` when the camera is
+/// inside or near the sphere or the sphere crosses the camera eye plane.
+fn atmosphere_scissor(
+    view: &View,
+    camera: DVec3,
+    viewport_size: Size,
+    frame_scissor: Scissor,
+    extra_radius: f64,
+) -> Scissor {
     let clipped_frame = frame_scissor.clamp(viewport_size);
-    let radius = 1.0 + ATMOSPHERE_HEIGHT;
+    let radius = 1.0 + extra_radius.max(0.0);
     if camera.length() <= radius * 1.01 {
         return clipped_frame;
     }
@@ -280,8 +259,10 @@ impl SkyPass {
         let sky_blend = projection_transition as f32;
         let globe_camera = state.is_globe().then(|| state.globe_camera_position());
         let camera_altitude = globe_camera.map(|camera| camera.length() - 1.0);
-        let atmosphere_blend =
-            *evaluated.atmosphere_blend.uniform() * camera_altitude.map_or(0.0, atmosphere_altitude_blend) as f32;
+        let altitude_fade = camera_altitude.map_or(0.0, atmosphere_altitude_blend) as f32;
+        let surface_blend = evaluated.atmosphere_blend.uniform().clamp(0.0, 1.0) * altitude_fade;
+        let rim_blend = evaluated.resolved_atmosphere_rim_blend() * altitude_fade;
+        let sky_atmosphere_blend = surface_blend.max(rim_blend);
 
         let sky_color = color_components(evaluated.sky_color.uniform());
         let horizon_color = color_components(evaluated.horizon_color.uniform());
@@ -328,15 +309,26 @@ impl SkyPass {
                 globe_center: globe_center.to_array(),
                 pixels_per_radian: state.camera_to_center_distance() as f32,
                 pixel_ratio,
-                atmosphere_blend,
+                atmosphere_blend: sky_atmosphere_blend,
                 pad0: 0.0,
             };
             sky.block(&props).write(gpu, context, ());
         }
 
-        let atmosphere_blend = atmosphere_blend * sky_blend;
-        let active_atmosphere = globe_camera.filter(|_| atmosphere_blend > 0.0).and_then(|camera| {
-            let scissor = atmosphere_scissor(state, camera, viewport_size, frame_scissor);
+        let surface_blend = surface_blend * sky_blend;
+        let rim_blend = rim_blend * sky_blend;
+        let halo_fade = altitude_fade * sky_blend;
+        let halo_raw = color_components(evaluated.atmosphere_halo_color.uniform());
+        let halo_color =
+            [halo_raw[0] * halo_fade, halo_raw[1] * halo_fade, halo_raw[2] * halo_fade, halo_raw[3] * halo_fade];
+        let halo_size =
+            if halo_color[3] > 0.0 { evaluated.atmosphere_halo_size.uniform().clamp(0.0, 0.5) } else { 0.0 };
+        let has_rayleigh = surface_blend > 0.0 || rim_blend > 0.0;
+        let has_halo = halo_color[3] > 0.0 && halo_size > 0.0;
+        let extra_radius = (if has_rayleigh { ATMOSPHERE_HEIGHT } else { 0.0 }).max(f64::from(halo_size));
+
+        let active_atmosphere = globe_camera.filter(|_| has_rayleigh || has_halo).and_then(|camera| {
+            let scissor = atmosphere_scissor(state, camera, viewport_size, frame_scissor, extra_radius);
             (!scissor.is_empty()).then_some((camera, scissor))
         });
 
@@ -349,10 +341,13 @@ impl SkyPass {
                 fullscreen_draw(context, shader, ColorMode::screen(), Depth::Volume { mask: DepthMaskType::ReadOnly })
             });
 
+            let sun = GroundLight::of(light, state);
             let props = AtmospherePropsUBO {
                 inv_view_projection: state.inverse_globe_view_projection_matrix().as_mat4().to_cols_array(),
                 camera_position: camera.as_vec3().extend(0.0).to_array(),
-                sun_position: sun_position(light, state, atmosphere_blend),
+                sun_position: Vec3::from_array(sun.globe_dir).extend(surface_blend).to_array(),
+                halo_color,
+                rim_params: [rim_blend, halo_size, 0.0, 0.0],
             };
             atmosphere.block(&props).write(gpu, context, ());
         }
@@ -389,35 +384,15 @@ impl SkyPass {
 
 #[cfg(test)]
 mod tests {
-    use approx::assert_abs_diff_eq;
-    use glam::Vec3;
+    use std::f64::consts::PI;
+
     use mln_style::geo::UnwrappedLatLng;
     use mln_style::property::evaluated::Evaluated;
-    use mln_style::types::Position;
     use rstest::rstest;
 
     use super::*;
     use crate::camera::{NorthOrientation, TransformState, ViewProjection};
     use crate::geo::EdgeInsets;
-
-    /// A viewport light at [1.5, 90, 90] stays on the right of the view. With
-    /// north down, that is west of the center: seen from 0°N 0°E, over 0°N
-    /// 90°W, which is -x in the globe's frame (+x points to 0°N 90°E, +y to
-    /// the North Pole and +z to 0°N 0°E).
-    #[test]
-    fn a_viewport_light_turns_with_the_north_orientation() {
-        let light = EvaluatedLight {
-            anchor: Evaluated::Constant(LightAnchorType::Viewport),
-            position: Evaluated::Constant(Position::new([1.5, 90.0, 90.0])),
-            ..EvaluatedLight::default()
-        };
-        let mut state = TransformState::default();
-        state.set_size(mln_style::size::Size::new(512, 512));
-        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), 1.0);
-        state.set_north_orientation(NorthOrientation::Downwards);
-        let sun = Vec3::from_slice(&sun_position(&light, state.view(), 1.0));
-        assert_abs_diff_eq!(Vec3::new(-1.0, 0.0, 0.0), sun, epsilon = 1e-5);
-    }
 
     #[rstest]
     #[case::horizon_at_top_edge(Scissor { x: 0, y: 0, width: 512, height: 512 }, (0.0, 1.0), 256.0, None)]
@@ -494,7 +469,7 @@ mod tests {
         let state = globe_state(0.0, pitch, roll, padding, north);
         let view = state.view();
         let camera = view.globe_camera_position();
-        let scissor = atmosphere_scissor(view, camera, size, whole);
+        let scissor = atmosphere_scissor(view, camera, size, whole, ATMOSPHERE_HEIGHT);
         assert!(
             scissor.width < size.width || scissor.height < size.height,
             "zoom 0 globe scissor should tighten viewport: {scissor:?}"
@@ -532,7 +507,10 @@ mod tests {
         // High zoom (camera very close to/inside atmosphere sphere): falls back to frame_scissor.
         let close = globe_state(10.0, 45.0, 0.0, EdgeInsets::default(), NorthOrientation::Upwards);
         let frame = Scissor { x: 10, y: 20, width: 400, height: 300 };
-        assert_eq!(atmosphere_scissor(close.view(), close.view().globe_camera_position(), size, frame), frame);
+        assert_eq!(
+            atmosphere_scissor(close.view(), close.view().globe_camera_position(), size, frame, ATMOSPHERE_HEIGHT),
+            frame
+        );
     }
 
     #[rstest]
@@ -595,6 +573,61 @@ mod tests {
             if let Some(atmo_scissor) = sky_pass.atmosphere.scissor {
                 assert!(atmo_scissor.width < size.width || atmo_scissor.height < size.height);
             }
+        });
+    }
+
+    #[test]
+    fn rim_blend_and_halo_activate_atmosphere_independently_and_widen_scissor() {
+        use crate::render::clip_masks::ClipMasks;
+        use crate::render::frame::Frame;
+        use crate::render::layer_composite::LayerComposite;
+        use crate::render::paint_parameters::PaintTarget;
+
+        let mut state = TransformState::default();
+        state.set_size(mln_style::size::Size::new(512, 512));
+        state.set_projection(ViewProjection::vertical_perspective());
+        state.set_lat_lng_zoom(&UnwrappedLatLng::new(0.0, 0.0).unwrap(), 0.0);
+
+        crate::tests::with_context(|gpu, context| {
+            let size = Size::new(512, 512);
+            let mut clip_masks = ClipMasks::default();
+            let mut layer_composite = LayerComposite::default();
+            let mut sky_pass = SkyPass::default();
+            let target = PaintTarget {
+                pixel_ratio: 1.0,
+                renderable_size: size,
+                scissor_rect: Scissor::whole(size),
+                composites_with_frame_depth: false,
+            };
+            let frame = Frame::new(state.view(), false, None);
+
+            // Interior blend 0 + rim blend 1 still draws the Rayleigh limb.
+            let rim_only = EvaluatedSky {
+                atmosphere_blend: Evaluated::Constant(0.0),
+                atmosphere_rim_blend: Evaluated::Constant(1.0),
+                atmosphere_halo_color: Evaluated::Constant(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+                atmosphere_halo_size: Evaluated::Constant(0.08),
+                ..EvaluatedSky::default()
+            };
+            let mut params = PaintParameters::new(context, &mut clip_masks, &mut layer_composite, &frame, target);
+            sky_pass.update(gpu, &mut params, Some(&rim_only));
+            let rim_scissor = sky_pass.atmosphere.scissor.expect("rim-only should draw atmosphere");
+
+            // Adding an 8% halo widens the scissor beyond the 1.57% Rayleigh shell.
+            let with_halo = EvaluatedSky {
+                atmosphere_blend: Evaluated::Constant(0.0),
+                atmosphere_rim_blend: Evaluated::Constant(0.0),
+                atmosphere_halo_color: Evaluated::Constant(Color::rgba(0.4, 0.7, 1.0, 0.5)),
+                atmosphere_halo_size: Evaluated::Constant(0.08),
+                ..EvaluatedSky::default()
+            };
+            let mut params = PaintParameters::new(context, &mut clip_masks, &mut layer_composite, &frame, target);
+            sky_pass.update(gpu, &mut params, Some(&with_halo));
+            let halo_scissor = sky_pass.atmosphere.scissor.expect("halo-only should draw atmosphere");
+            assert!(
+                halo_scissor.width > rim_scissor.width && halo_scissor.height > rim_scissor.height,
+                "halo scissor {halo_scissor:?} should be wider than Rayleigh scissor {rim_scissor:?}"
+            );
         });
     }
 }

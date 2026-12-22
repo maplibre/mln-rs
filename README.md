@@ -75,3 +75,16 @@ properties. Adding a layer or setting a property explicitly returns an error.
   Terrain uses the DEM slope and the globe uses the surface normal. When a
   non-normal blend requires terrain layers with different mixes to share a
   texture, each layer receives flat lighting before blending.
+- `org.maplibre.mlnrs:planet` as `light.anchor` fixes the directional light in
+  Earth's 3D planetary frame (referenced at 0°N, 0°E), independent of camera
+  position and bearing, so panning the globe spins continents through day and
+  night while Mercator zooms smoothly receive the matching local sun direction.
+- `org.maplibre.mlnrs:atmosphere-rim-blend`,
+  `org.maplibre.mlnrs:atmosphere-halo-color`, and
+  `org.maplibre.mlnrs:atmosphere-halo-size` in the root `sky` object decouple
+  the globe's limb and outer halo glow from interior atmospheric haze.
+  `atmosphere-rim-blend` overrides the physical Rayleigh scattering strength at
+  the horizon and outer shell (defaulting to `atmosphere-blend`).
+  `atmosphere-halo-color` (default transparent) and `atmosphere-halo-size`
+  (default `0.08` planet radii) add a soft atmospheric halo around the globe's
+  edge.

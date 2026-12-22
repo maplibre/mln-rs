@@ -20,7 +20,7 @@ use crate::member::{Members, Place, is_extension_member};
 use crate::projection::{Projection, convert_projection};
 use crate::property::transition::PropertyTransition;
 use crate::registry::StyleRegistry;
-use crate::sky::{Sky, convert_sky};
+use crate::sky::{Sky, convert_sky_with};
 use crate::source::{Source, convert_source};
 use crate::sprite::Sprite;
 use crate::terrain::{Terrain, convert_terrain};
@@ -264,7 +264,13 @@ impl Parser {
 
     fn parse_sky(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
-        let Some(converted) = convert_sky(&Convertible::from(value), self.registry.functions(), &mut error) else {
+        let Some(converted) = convert_sky_with(
+            &Convertible::from(value),
+            self.registry.functions(),
+            self.registry.experimental_style(),
+            true,
+            &mut error,
+        ) else {
             tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sky is invalid");
             return;
         };

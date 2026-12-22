@@ -114,13 +114,60 @@ fn scatter(direction: vec3<f32>, origin: vec3<f32>, sun: vec3<f32>) -> vec4<f32>
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let camera = atmosphere.camera_position.xyz * EARTH_RADIUS;
-    var color = scatter(in.view_direction, camera, atmosphere.sun_position.xyz);
-    color = vec4<f32>(1.0 - exp(-color.rgb), color.a);
-    color = pow(color, vec4<f32>(1.0 / 2.2));
-    // Keep the halo premultiplied over transparent pixels outside the globe.
-    let alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
-    return vec4<f32>(color.rgb, alpha) * atmosphere.sun_position.w;
+    let ray = normalize(in.view_direction);
+    let cam = atmosphere.camera_position.xyz;
+    let surface_blend = atmosphere.sun_position.w;
+    let rim_blend = atmosphere.rim_params.x;
+    let halo_size = atmosphere.rim_params.y;
+
+    let ground = ray_sphere_intersection(cam, ray, 1.0);
+    let hit_ground = ground.x <= ground.y && ground.x > 0.0;
+    var ndotv = 0.0;
+    if (hit_ground) {
+        let hit_pos = cam + ray * ground.x;
+        ndotv = clamp(dot(normalize(hit_pos), -ray), 0.0, 1.0);
+    }
+
+    var rayleigh = vec4<f32>(0.0);
+    if (surface_blend > 0.0 || rim_blend > 0.0) {
+        let one_minus = 1.0 - ndotv;
+        let limb = one_minus * one_minus * one_minus;
+        let blend = mix(surface_blend, rim_blend, limb);
+        if (blend > 0.0) {
+            let camera = cam * EARTH_RADIUS;
+            var color = scatter(ray, camera, atmosphere.sun_position.xyz);
+            color = vec4<f32>(1.0 - exp(-color.rgb), color.a);
+            color = pow(color, vec4<f32>(1.0 / 2.2));
+            // Keep the halo premultiplied over transparent pixels outside the globe.
+            let alpha = max(1.0 - color.a, max(color.r, max(color.g, color.b)));
+            rayleigh = vec4<f32>(color.rgb, alpha) * blend;
+        }
+    }
+
+    var halo = vec4<f32>(0.0);
+    if (halo_size > 0.0 && atmosphere.halo_color.a > 0.0) {
+        var falloff = 0.0;
+        if (hit_ground) {
+            let w = 1.0 - ndotv;
+            let w2 = w * w;
+            falloff = w2 * w2;
+        } else {
+            let t_closest = -dot(cam, ray);
+            if (t_closest > 0.0) {
+                let dist = length(cam + ray * t_closest) - 1.0;
+                if (dist < halo_size) {
+                    let w = clamp(1.0 - max(dist, 0.0) / halo_size, 0.0, 1.0);
+                    let w2 = w * w;
+                    falloff = w2 * w2;
+                }
+            }
+        }
+        halo = atmosphere.halo_color * falloff;
+    }
+
+    let rgb = rayleigh.rgb + halo.rgb - rayleigh.rgb * halo.rgb;
+    let alpha = max(rayleigh.a + halo.a - rayleigh.a * halo.a, max(rgb.r, max(rgb.g, rgb.b)));
+    return vec4<f32>(rgb, alpha);
 }
 ",
     ),

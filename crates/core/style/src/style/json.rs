@@ -17,7 +17,7 @@ use crate::member::is_extension_member;
 use crate::projection::{Projection, convert_projection};
 use crate::property::table::{Kind, Properties, StyleProperty, defined_properties};
 use crate::property::transition::PropertyTransition;
-use crate::sky::convert_sky;
+use crate::sky::convert_sky_with;
 use crate::style::Style;
 use crate::style::edit::Edit;
 use crate::terrain::convert_terrain;
@@ -222,18 +222,24 @@ impl Style {
                     )
                     .ok_or_else(|| conversion_error(&context, &error))?
                 };
-                self.apply(Edit::SetLight(light))?;
+                self.apply(Edit::SetLight(Box::new(light)))?;
             }
             "sky" => {
                 let sky = if value.is_null() {
                     None
                 } else {
                     Some(
-                        convert_sky(&convertible, &functions, &mut error)
-                            .ok_or_else(|| conversion_error(&context, &error))?,
+                        convert_sky_with(
+                            &convertible,
+                            &functions,
+                            self.registry().experimental_style(),
+                            false,
+                            &mut error,
+                        )
+                        .ok_or_else(|| conversion_error(&context, &error))?,
                     )
                 };
-                self.apply(Edit::SetSky(sky))?;
+                self.apply(Edit::SetSky(sky.map(Box::new)))?;
             }
             "terrain" => {
                 let terrain = if value.is_null() {

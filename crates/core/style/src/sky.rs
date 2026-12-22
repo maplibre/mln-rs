@@ -3,8 +3,9 @@ use std::sync::Arc;
 use crate::color::Color;
 use crate::conversion::{Convertible, Error};
 use crate::expression::Functions;
+use crate::interpolate::NO_NUMBER;
 use crate::layer::NoProperties;
-use crate::property::stage::{PropertySet, Stage, Transitionable};
+use crate::property::stage::{PossiblyEvaluated, PropertySet, Stage, Transitionable};
 use crate::property::table::{self, InPlace, Properties, SetPropertyError, StyleProperty};
 
 /// The sky's properties.
@@ -27,6 +28,27 @@ pub struct SkyProperties<S: Stage = Transitionable> {
     pub sky_horizon_blend: S::Of<f32>,
     #[property(default = 0.8_f32)]
     pub atmosphere_blend: S::Of<f32>,
+    /// Experimental: physical Rayleigh atmosphere visibility along the planet's
+    /// limb and outer shell (`NO_NUMBER` inherits `atmosphere_blend`).
+    #[property(name = "org.maplibre.mlnrs:atmosphere-rim-blend", default = NO_NUMBER)]
+    pub atmosphere_rim_blend: S::Of<f32>,
+    /// Experimental: soft atmospheric halo glow color around the globe's limb.
+    #[property(name = "org.maplibre.mlnrs:atmosphere-halo-color", default = Color::rgba(0.0, 0.0, 0.0, 0.0))]
+    pub atmosphere_halo_color: S::Of<Color>,
+    /// Experimental: extent of the soft outer halo in planet radii.
+    #[property(name = "org.maplibre.mlnrs:atmosphere-halo-size", default = 0.08_f32)]
+    pub atmosphere_halo_size: S::Of<f32>,
+}
+
+impl SkyProperties<PossiblyEvaluated> {
+    /// Resolves the physical Rayleigh rim visibility in `[0, 1]`, falling back
+    /// to `atmosphere_blend` when `atmosphere_rim_blend` is unset.
+    #[must_use]
+    pub fn resolved_atmosphere_rim_blend(&self) -> f32 {
+        let raw = *self.atmosphere_rim_blend.uniform();
+        let value = if raw <= NO_NUMBER { *self.atmosphere_blend.uniform() } else { raw };
+        value.clamp(0.0, 1.0)
+    }
 }
 
 /// The style's sky.
@@ -70,8 +92,33 @@ impl Sky {
     }
 }
 
+/// Experimental `sky` property names gated behind `enable_experimental_style()`.
+const EXPERIMENTAL_SKY_PROPERTIES: [&str; 3] = [
+    "org.maplibre.mlnrs:atmosphere-rim-blend",
+    "org.maplibre.mlnrs:atmosphere-halo-color",
+    "org.maplibre.mlnrs:atmosphere-halo-size",
+];
+
+fn is_experimental_sky_property(name: &str) -> bool {
+    let base = name.strip_suffix("-transition").unwrap_or(name);
+    EXPERIMENTAL_SKY_PROPERTIES.contains(&base)
+}
+
 /// Converts the style's `sky`, whose expressions parse against `functions`.
 pub fn convert_sky(value: &Convertible<'_>, functions: &Arc<Functions>, error: &mut Error) -> Option<Sky> {
+    convert_sky_with(value, functions, true, false, error)
+}
+
+/// Converts the style's `sky`, enforcing `experimental_style`. When
+/// `skip_experimental` is true (style document load), disabled experimental
+/// properties warn and are skipped rather than failing the whole sky object.
+pub(crate) fn convert_sky_with(
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+    experimental_style: bool,
+    skip_experimental: bool,
+    error: &mut Error,
+) -> Option<Sky> {
     if !value.is_object() {
         error.message = "sky must be an object".to_owned();
         return None;
@@ -82,6 +129,15 @@ pub fn convert_sky(value: &Convertible<'_>, functions: &Arc<Functions>, error: &
         let Some(member) = value.object_member(&name) else {
             continue;
         };
+        if !experimental_style && is_experimental_sky_property(&name) {
+            let message = format!("sky: enable experimental style features to use '{name}'");
+            if skip_experimental {
+                tracing::warn!(target: crate::log_target::PARSE_STYLE, error = %message, "Style sky property is invalid");
+                continue;
+            }
+            error.message = message;
+            return None;
+        }
         if let Some(conversion_error) = sky.set_property(&name, &member, functions) {
             *error = conversion_error;
             return None;

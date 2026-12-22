@@ -93,34 +93,53 @@ pub struct ShadowTileReceiver {
     pub globe: [f32; 4],
 }
 
-/// The style's light vector in the map frame (`x` east, `y` south, `z` up),
-/// rotated with the viewport when `light.anchor == Viewport`.
+/// The style's light vector in the map's local tangent frame at `view`'s center
+/// (`x` east, `y` south, `z` up), rotated with the viewport when
+/// `light.anchor == Viewport` and projected from Earth's fixed 3D frame when
+/// `light.anchor == Planet`.
 ///
 /// Note that MapLibre's `Position::cartesian()` stores `x` and `y` pointing
 /// *away* from the light (in the shadow direction) and `z` pointing *up*
 /// toward the light, matching `fill-extrusion`'s inward normals.
 #[must_use]
 pub fn light_position(light: &EvaluatedLight, view: &View) -> [f32; 3] {
-    let light_pos = glam::Vec3::from_array(light.position.uniform().cartesian());
-    if *light.anchor.uniform() == LightAnchorType::Viewport {
-        (glam::Mat3::from_rotation_z(view.bearing_rad() as f32) * light_pos).to_array()
-    } else {
-        light_pos.to_array()
+    let raw = light.position.uniform().cartesian();
+    match *light.anchor.uniform() {
+        LightAnchorType::Map => raw,
+        LightAnchorType::Viewport => {
+            let angle = view.bearing_rad() + view.roll() - view.north_orientation_angle();
+            (glam::Mat3::from_rotation_z(angle as f32) * glam::Vec3::from_array(raw)).to_array()
+        }
+        LightAnchorType::Planet => {
+            let sun = DVec3::new(-f64::from(raw[0]), f64::from(raw[1]), f64::from(raw[2]));
+            let (east, south, up) = globe_tangent_frame(view);
+            [(-sun.dot(east)) as f32, (-sun.dot(south)) as f32, sun.dot(up) as f32]
+        }
     }
 }
 
-/// [`light_position`] rotated into the globe's unit-sphere frame so the light
-/// falls on the map center from the same local direction as on Mercator.
+/// The vector toward the sun in the globe's unit-sphere frame, preserving
+/// the style's radial distance.
 #[must_use]
 pub fn globe_light_position(light: &EvaluatedLight, view: &View) -> [f32; 3] {
-    let [x, y, z] = light_position(light, view).map(f64::from);
+    if *light.anchor.uniform() == LightAnchorType::Planet {
+        let [x, y, z] = light.position.uniform().cartesian();
+        [-x, y, z]
+    } else {
+        globe_sun_vector(light_position(light, view), view)
+    }
+}
+
+pub(crate) fn globe_sun_vector(map_light: [f32; 3], view: &View) -> [f32; 3] {
+    let [x, y, z] = map_light.map(f64::from);
     let (east, south, up) = globe_tangent_frame(view);
-    (east * x + south * y + up * z).as_vec3().to_array()
+    // Only the horizontal components of the map light point away from the sun.
+    (up * z - east * x - south * y).as_vec3().to_array()
 }
 
 /// Orthonormal `(east, south, up)` tangent frame on the unit sphere at `view`'s
 /// center. `up` is also the unit-sphere position of the map center.
-pub(crate) fn globe_tangent_frame(view: &View) -> (DVec3, DVec3, DVec3) {
+fn globe_tangent_frame(view: &View) -> (DVec3, DVec3, DVec3) {
     let center = view.center(WrapMode::Unwrapped);
     let (sin_lng, cos_lng) = center.longitude().to_radians().sin_cos();
     let (sin_lat, cos_lat) = center.latitude().to_radians().sin_cos();
