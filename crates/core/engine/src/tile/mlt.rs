@@ -664,29 +664,21 @@ impl Layer {
                 let mut geometry = GeometryCollection::from(
                     rings.iter().map(|r| line(r.clone(), true)).collect::<Result<Vec<_>, _>>()?,
                 );
-                if let Some(triangles) = self.triangles(index, &rings) {
-                    let len = triangles.len();
-                    geometry.set_triangles(triangles, 0..len);
+                if let Some(triangles) = self.corners(index).and_then(|corners| rebase_triangles(corners, &rings)) {
+                    geometry.set_triangles(triangles);
                 }
                 geometry
             }
         })
     }
 
-    /// The triangles in polygon feature `index`'s run of the index buffer, rebased onto its decoded vertices.
-    /// `rings` are the feature's rings as ranges of the layer's vertices.
-    /// Returns `None` if the run is missing or empty, or if [`rebase_triangles`] rejects it.
-    fn triangles(&self, index: usize, rings: &[Range<usize>]) -> Option<Arc<[u32]>> {
-        let values = &self.geometry;
-        let (indices, offsets) = (values.index_buffer()?, values.triangle_offsets()?);
-        let &[start, end] = offsets.get(index..index + 2)? else {
-            return None;
-        };
-        let corners = indices.as_chunks::<3>().0.get(start as usize..end as usize)?;
-        if corners.is_empty() {
-            return None;
-        }
-        rebase_triangles(corners.as_flattened(), rings)
+    /// Feature `index`'s run of the index buffer, three corners per triangle, each a vertex of the layer.
+    /// `None` for a feature without triangles.
+    fn corners(&self, index: usize) -> Option<&[u32]> {
+        let (indices, offsets) = (self.geometry.index_buffer()?, self.geometry.triangle_offsets()?);
+        let run = *offsets.get(index)? as usize..*offsets.get(index + 1)? as usize;
+        let corners = indices.as_chunks::<3>().0.get(run)?.as_flattened();
+        (!corners.is_empty()).then_some(corners)
     }
 
     /// Groups by geometry type and by each key's value code
@@ -796,37 +788,28 @@ impl MltFeature<'_> {
 }
 
 /// Maps `corners` from indices of the layer's vertices to indices of the polygon's decoded vertices.
-/// `rings` are the polygon's rings as ranges of the layer's vertices.
+/// `rings` are the polygon's rings as ranges of the layer's vertices, back to back as [`Layer::parts`] gives them.
 /// Decoding adds a closing vertex to each ring that isn't empty, which moves the rings after it up by one.
-/// Returns `None` if a corner falls outside the polygon or the rings don't run back to back.
+/// Returns `None` if a corner isn't a vertex of the rings.
 fn rebase_triangles(corners: &[u32], rings: &[Range<usize>]) -> Option<Arc<[u32]>> {
     let first = rings.first()?.start;
-    // A malformed tile's offsets can make any ranges, so check that they run back to back.
-    let end =
-        rings.iter().try_fold(first, |at, ring| (ring.start == at && ring.start <= ring.end).then_some(ring.end))?;
-    // Only a closing vertex before the last ring moves any corner.
-    let moved = rings.split_last().is_some_and(|(_, before)| before.iter().any(|ring| !ring.is_empty()));
-    if !moved {
-        return collect_corners(corners, |corner| {
-            (corner as usize).checked_sub(first).filter(|&i| i < end - first).map(|i| i as u32)
-        });
+    let count = rings.last()?.end.checked_sub(first)?;
+    // One lookup per corner costs far less than a binary search over the rings.
+    // One ring moves no corner, so it needs no table.
+    let mut shifts = Vec::new();
+    if rings.len() > 1 {
+        shifts.reserve_exact(count);
+        let mut closed = 0;
+        for ring in rings {
+            shifts.extend(std::iter::repeat_n(closed, ring.len()));
+            closed += u32::from(!ring.is_empty());
+        }
     }
-    // A lookup per corner costs far less than a binary search over the rings.
-    let mut shifts = Vec::with_capacity(end - first);
-    let mut closed = 0;
-    for ring in rings {
-        shifts.extend(std::iter::repeat_n(closed, ring.len()));
-        closed += u32::from(!ring.is_empty());
-    }
-    collect_corners(corners, |corner| {
+    let rebase = |corner: u32| {
         let i = (corner as usize).checked_sub(first)?;
-        (i as u32).checked_add(*shifts.get(i)?)
-    })
-}
-
-/// Maps each of `corners` with `rebase`.
-/// Returns `None` if `rebase` rejects any corner.
-fn collect_corners(corners: &[u32], mut rebase: impl FnMut(u32) -> Option<u32>) -> Option<Arc<[u32]>> {
+        let shift = if shifts.is_empty() { (i < count).then_some(0)? } else { *shifts.get(i)? };
+        (i as u32).checked_add(shift)
+    };
     let mut rejected = false;
     // A slice's mapped iterator has an exact length, so the `Arc` is allocated once and written in place.
     let rebased: Arc<[u32]> = corners
@@ -956,17 +939,6 @@ mod tests {
         assert_eq!(rebase_triangles(&[10, 13, 14, 16, 17, 19], &rings).as_deref(), Some(&[0, 3, 5, 7, 9, 11][..]));
         // One ring: its closing vertex moves nothing.
         assert_eq!(rebase_triangles(&[2, 3, 5], &[2..6]).as_deref(), Some(&[0, 1, 3][..]));
-    }
-
-    /// Rings with a gap, an overlap or an end before their start rebase nothing.
-    /// Only a malformed tile's offsets make such rings.
-    #[test]
-    fn malformed_rings_rebase_nothing() {
-        assert_eq!(rebase_triangles(&[0, 1, 2], &[0..4, 5..8]), None);
-        assert_eq!(rebase_triangles(&[0, 1, 2], &[0..4, 3..8]), None);
-        let backwards = Range { start: 4, end: 2 };
-        assert_eq!(rebase_triangles(&[0, 1, 2], &[0..4, backwards.clone(), 2..6]), None);
-        assert_eq!(rebase_triangles(&[0, 1, 2], &[backwards]), None);
     }
 
     /// A varint holds a `u32` in at most five bytes, the fifth with its top

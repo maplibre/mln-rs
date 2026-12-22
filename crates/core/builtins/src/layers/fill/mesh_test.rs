@@ -160,7 +160,7 @@ fn the_globe_subdivides_pretessellated_polygons() {
         (buffers.fill_vertices.len(), buffers.fill_indexes.len(), buffers.basic_line_indexes.len())
     };
     let mut pretessellated = square(1000, 1000, 7000, 7000);
-    pretessellated.set_triangles(Arc::from(&TRIANGLES[..]), 0..TRIANGLES.len());
+    pretessellated.set_triangles(Arc::from(TRIANGLES));
     assert_eq!(counts(&square(1000, 1000, 7000, 7000), 8), counts(&pretessellated, 8));
     let (vertices, indices, _outline) = counts(&pretessellated, 1);
     assert_eq!(5, vertices);
@@ -354,7 +354,7 @@ fn malformed_triangles_fall_back_to_earcut() {
     let wrapped: &[u32] = &[0, 1, u32::MAX];
     for triangles in [past_the_vertices, incomplete, wrapped] {
         let mut malformed = polygon.clone();
-        malformed.set_triangles(Arc::from(triangles), 0..triangles.len());
+        malformed.set_triangles(Arc::from(triangles));
         let buffers = generate(&malformed, &canonical, 1);
         assert_eq!(drawn(&earcut), drawn(&buffers), "{triangles:?}");
         assert_eq!(earcut.fill_indexes, buffers.fill_indexes, "{triangles:?}");
@@ -368,7 +368,7 @@ fn pretessellated_geometries_beyond_a_segment_keep_their_triangles() {
     // Rings of 20,001 vertices on a line, which have no area to outline.
     let ring = |y: i16| (0..=20_000).map(|x| p(x, y)).collect::<GeometryCoordinates>();
     let mut geometry = GeometryCollection::from(vec![ring(0), ring(1), ring(2), ring(3)]);
-    geometry.set_triangles(Arc::from(&[0u32, 1, 20_001, 0, 20_001, 80_003][..]), 0..6);
+    geometry.set_triangles(Arc::from([0, 1, 20_001, 0, 20_001, 80_003]));
     let buffers = generate(&geometry, &CanonicalTileID::new(14, 0, 0), 1);
     assert_eq!(drawn(&buffers), (vec![[0, 0, 1, 0, 0, 1], [0, 0, 0, 1, 20_000, 3]], vec![]));
 }
@@ -383,7 +383,7 @@ fn pretessellated_outlines_skip_rings_without_an_area() {
     let hole = vec![p(1000, 1000), p(1000, 2000), p(2000, 2000), p(2000, 1000), p(1000, 1000)];
     let geometry = GeometryCollection::from(vec![outer, flat, hole]);
     let mut pretessellated = geometry.clone();
-    pretessellated.set_triangles(Arc::from(&[0u32, 1, 2][..]), 0..3);
+    pretessellated.set_triangles(Arc::from([0, 1, 2]));
     let canonical = CanonicalTileID::new(14, 0, 0);
     let earcut = generate(&geometry, &canonical, 1);
     let (_, earcut_lines) = drawn(&earcut);

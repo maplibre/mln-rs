@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::ops::{Deref, DerefMut, Range};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use crate::error::Error;
@@ -21,8 +21,9 @@ pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
-    /// An MLT polygon feature's pre-tessellated triangles: an index buffer and this feature's range in it.
-    triangles: Option<(Arc<[u32]>, Range<usize>)>,
+    /// The pre-tessellated triangles of an MLT polygon feature.
+    /// Clones share them, such as an overzoomed tile's copies of its ancestor's geometry.
+    triangles: Option<Arc<[u32]>>,
 }
 
 impl GeometryCollection {
@@ -37,19 +38,12 @@ impl GeometryCollection {
     /// checks that the indices are in range.
     #[must_use]
     pub fn triangles(&self) -> &[u32] {
-        match &self.triangles {
-            Some((owner, range)) => owner.get(range.clone()).unwrap_or(&[]),
-            None => &[],
-        }
+        self.triangles.as_deref().unwrap_or(&[])
     }
 
-    /// Sets the triangles to `owner[range]`, ignoring out-of-bounds ranges.
-    pub fn set_triangles(&mut self, owner: Arc<[u32]>, range: Range<usize>) {
-        if range.start <= range.end && range.end <= owner.len() {
-            self.triangles = Some((owner, range));
-        } else {
-            self.triangles = None;
-        }
+    /// Sets the [triangles](Self::triangles).
+    pub fn set_triangles(&mut self, triangles: Arc<[u32]>) {
+        self.triangles = Some(triangles);
     }
 }
 
@@ -150,15 +144,12 @@ mod tests {
         assert!(Feature.geometries().unwrap().is_empty());
     }
 
-    /// Triangles are a slice of their owner, which clones keep and equality
-    /// ignores.
+    /// Clones keep the triangles, and equality ignores them.
     #[test]
-    fn triangles_are_the_owner_s_range() {
+    fn clones_keep_the_triangles_that_equality_ignores() {
         let mut c = GeometryCollection::from(vec![vec![Point::new(0, 0), Point::new(1, 0), Point::new(0, 1)]]);
         assert_eq!(c.triangles(), <&[u32]>::default());
-        let owner: Arc<[u32]> = Arc::from(vec![9, 9, 0, 1, 2, 9]);
-        c.set_triangles(owner, 2..5);
-        assert_eq!(c.triangles(), &[0, 1, 2]);
+        c.set_triangles(Arc::from([0, 1, 2]));
         assert_eq!(c.clone().triangles(), &[0, 1, 2]);
         assert_eq!(c, GeometryCollection::from(c.to_vec()));
     }
