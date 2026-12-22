@@ -50,6 +50,11 @@ impl Plane {
     fn fraction(&self, point: DVec2) -> f64 {
         self.at + self.gradient.dot(point)
     }
+
+    /// The lines where the profile bends, from the eaves toward the apex.
+    fn rings(self, profile: &radial::Profile) -> impl Iterator<Item = (DVec2, f64)> {
+        profile.windows(3).map(move |steps| (self.gradient, steps[1].0 - self.at))
+    }
 }
 
 /// The two planes that fall by `slope` per unit either way along `axis`
@@ -145,7 +150,6 @@ fn shape_planes(shape: FillExtrusionRoofShapeType, half_u: f64, half_v: f64) -> 
 
 /// A face of a roof of planes: the part of the frame where one plane is the
 /// lowest, which is convex.
-#[derive(Clone)]
 struct Face {
     plane: Plane,
     /// The lines the face ends at, each where another plane is as low: the
@@ -203,26 +207,8 @@ impl Planes {
                 .collect();
             (region.len() >= 3).then_some(Face { plane, edges })
         });
-        let mut pieces = SmallVec::new();
-        for face in faces {
-            let Some(steps) = &profile else {
-                pieces.push(face);
-                continue;
-            };
-            // Cut both the surface and wall tops at the same profile rings.
-            let plane = face.plane;
-            for pair in steps.windows(2) {
-                let mut band = face.clone();
-                if pair[0].0 > 0.0 {
-                    band.edges.push((-plane.gradient, plane.at - pair[0].0));
-                }
-                if pair[1].0 < 1.0 {
-                    band.edges.push((plane.gradient, pair[1].0 - plane.at));
-                }
-                pieces.push(band);
-            }
-        }
-        Planes { planes, faces: pieces, profile }
+        let faces = faces.collect();
+        Planes { planes, faces, profile }
     }
 
     /// How far up the roof it is at `point`.
@@ -232,8 +218,7 @@ impl Planes {
     }
 
     /// Adds to `stops` the points between `a` and `b` where the roof over
-    /// the edge from one to the other bends: where it passes from a face to
-    /// the next.
+    /// the edge from one to the other bends at a face boundary or profile ring.
     fn bends(&self, a: DVec2, b: DVec2, stops: &mut Vec<DVec2>) {
         for face in &self.faces {
             // The part of the edge in the face, and the lines it ends at.
@@ -259,6 +244,18 @@ impl Planes {
                 stops.extend(
                     [enters, leaves].into_iter().flatten().map(|(normal, offset)| crossing(a, b, normal, offset)),
                 );
+                if let Some(profile) = &self.profile {
+                    for (normal, offset) in face.plane.rings(profile) {
+                        let (at_a, at_b) = (normal.dot(a) - offset, normal.dot(b) - offset);
+                        if at_a == at_b {
+                            continue;
+                        }
+                        let t = at_a / (at_a - at_b);
+                        if from < t && t < to {
+                            stops.push(crossing(a, b, normal, offset));
+                        }
+                    }
+                }
             }
         }
     }
@@ -311,9 +308,12 @@ pub(super) fn build(
             for &(normal, offset) in &face.edges {
                 piece = clip(&piece, normal, offset);
             }
-            surface.polygon(piece.iter().map(|&p| {
-                let depth = face.plane.fraction(p);
-                if let Some(steps) = &roof.profile {
+            if piece.is_empty() {
+                continue;
+            }
+            if let Some(steps) = &roof.profile {
+                let vertex = |&p: &DVec2| {
+                    let depth = face.plane.fraction(p);
                     let (height, slope) = radial::sample(steps, depth);
                     // Interpolate the gradients of the two corner spokes
                     // across this side of the shrinking rectangle.
@@ -325,8 +325,25 @@ pub(super) fn build(
                     } else {
                         face.plane.gradient
                     };
-                    return (p, height, gradient * slope);
+                    (p, height, gradient * slope)
+                };
+                // Clip to the side once, then split only at rings this piece crosses.
+                for (normal, offset) in face.plane.rings(steps) {
+                    if piece.iter().all(|&p| normal.dot(p) >= offset) {
+                        continue;
+                    }
+                    if piece.iter().all(|&p| normal.dot(p) <= offset) {
+                        break;
+                    }
+                    let band = clip(&piece, normal, offset);
+                    surface.polygon(band.iter().map(vertex));
+                    piece = clip(&piece, -normal, -offset);
                 }
+                surface.polygon(piece.iter().map(vertex));
+                continue;
+            }
+            surface.polygon(piece.iter().map(|&p| {
+                let depth = face.plane.fraction(p);
                 // Light the vault with the ellipse's tangent on both sides
                 // of each join. At the vertical eaves use the first chord.
                 let gradient = if shape == FillExtrusionRoofShapeType::Round {

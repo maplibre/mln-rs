@@ -132,15 +132,18 @@ pub(super) fn build(
             (face, face)
         };
         surface.start_face();
-        for pair in steps.windows(2) {
-            let corner = |from: DVec2, g: DVec2, (inset, fraction, slope): (f64, f64, f64)| {
+        let mut previous = None;
+        for &(inset, fraction, slope) in &steps {
+            let mut corner = |from: DVec2, g: DVec2| {
                 let g = if fraction == 1.0 { face } else { g };
-                (from.lerp(top, inset), fraction, g * slope)
+                surface.vertex(from.lerp(top, inset), fraction, g * slope)
             };
-            let (low_a, low_b) = (corner(a, ga, pair[0]), corner(b, gb, pair[0]));
-            let (high_a, high_b) = (corner(a, ga, pair[1]), corner(b, gb, pair[1]));
-            surface.triangle([low_a, low_b, high_b]);
-            surface.triangle([low_a, high_b, high_a]);
+            let (high_a, high_b) = (corner(a, ga), corner(b, gb));
+            if let Some((low_a, low_b)) = previous {
+                surface.triangle([low_a, low_b, high_b]);
+                surface.triangle([low_a, high_b, high_a]);
+            }
+            previous = Some((high_a, high_b));
         }
     }
     surface.roof.level_outline(footprint.polygon);

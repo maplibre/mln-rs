@@ -508,27 +508,15 @@ impl Surface<'_> {
         if ka == kb || kb == kc || kc == ka {
             return;
         }
-        let at = |i: u32| {
-            let p = self.roof.vertices[i as usize].at;
-            DVec2::new(f64::from(p.x), f64::from(p.y))
-        };
-        let turn = (at(b) - at(a)).perp_dot(at(c) - at(a));
-        if turn <= 0.0 {
-            self.roof.triangles.push([a, b, c]);
-        }
-        if turn >= 0.0 {
-            self.roof.triangles.push([a, c, b]);
-        }
+        self.triangle([a, b, c]);
     }
 
-    /// Adds the triangle of `corners` to the face: each a point from the
-    /// origin, how far up the roof it is, and how the surface rises there.
+    /// Adds a triangle of vertices deduplicated within the face.
     /// A triangle too steep to have an area on whole tile units stands
     /// upright, and faces both ways: it still closes the surface between
     /// the heights of its corners. One with two corners at one place and
     /// height adds nothing.
-    fn triangle(&mut self, corners: [(DVec2, f64, DVec2); 3]) {
-        let [a, b, c] = corners.map(|(point, fraction, gradient)| self.vertex(point, fraction, gradient));
+    fn triangle(&mut self, [a, b, c]: [u32; 3]) {
         if a == b || b == c || c == a {
             return;
         }
@@ -546,9 +534,14 @@ impl Surface<'_> {
     }
 
     /// Adds a convex polygon with a height and gradient at each corner.
-    fn polygon(&mut self, mut corners: impl Iterator<Item = (DVec2, f64, DVec2)>) {
-        let (Some(first), Some(mut previous)) = (corners.next(), corners.next()) else { return };
-        for next in corners {
+    fn polygon(&mut self, mut corners: impl ExactSizeIterator<Item = (DVec2, f64, DVec2)>) {
+        if corners.len() < 3 {
+            return;
+        }
+        let (Some(first), Some(second)) = (corners.next(), corners.next()) else { return };
+        let [first, mut previous] = [first, second].map(|(p, height, gradient)| self.vertex(p, height, gradient));
+        for (p, height, gradient) in corners {
+            let next = self.vertex(p, height, gradient);
             self.triangle([first, previous, next]);
             previous = next;
         }
