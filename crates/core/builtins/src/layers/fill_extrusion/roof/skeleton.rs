@@ -1,7 +1,6 @@
-//! The roofs over a polygon's straight skeleton, where each edge's slope
-//! rises until it meets the others': hipped and mansard, which slope down to
-//! the eaves on every side, and gabled and gambrel, whose ridges run out to
-//! gables.
+//! Roofs over a polygon's straight skeleton. Hipped, mansard and quadruple
+//! saltbox roofs slope down to the eaves on every side. Gabled and gambrel
+//! roofs have ridges that run out to gables.
 //!
 //! The skeleton is of the polygon's corners. A vertex along a wall has no
 //! slopes of its own: it is a point of the eaves, or of the gable it is
@@ -12,7 +11,7 @@ use mln_style::geometry::Point;
 use mln_style::types::FillExtrusionRoofShapeType;
 use smallvec::SmallVec;
 
-use super::planes::{GAMBREL_BREAK, GAMBREL_INSET, MANSARD_BREAK, MANSARD_INSET};
+use super::planes::{GAMBREL_BREAK, GAMBREL_INSET, MANSARD_BREAK, MANSARD_INSET, SALTBOX_INSET};
 use super::straight_skeleton::{SkeletonOut, WavefrontSolver};
 use super::{Footprint, Surface, Work, snap};
 use crate::layers::tessellator::Tessellator;
@@ -46,12 +45,17 @@ fn profile(shape: FillExtrusionRoofShapeType) -> &'static [Slope] {
         Slope { from: 0.0, fraction: 0.0, slope: MANSARD_BREAK / MANSARD_INSET },
         Slope { from: MANSARD_INSET, fraction: MANSARD_BREAK, slope: (1.0 - MANSARD_BREAK) / (1.0 - MANSARD_INSET) },
     ];
+    const QUADRUPLE_SALTBOX: &[Slope] = &[
+        Slope { from: 0.0, fraction: 0.0, slope: 1.0 / SALTBOX_INSET },
+        Slope { from: SALTBOX_INSET, fraction: 1.0, slope: 0.0 },
+    ];
     const GAMBREL: &[Slope] = &[
         Slope { from: 0.0, fraction: 0.0, slope: GAMBREL_BREAK / GAMBREL_INSET },
         Slope { from: GAMBREL_INSET, fraction: GAMBREL_BREAK, slope: (1.0 - GAMBREL_BREAK) / (1.0 - GAMBREL_INSET) },
     ];
     match shape {
         FillExtrusionRoofShapeType::Mansard => MANSARD,
+        FillExtrusionRoofShapeType::QuadrupleSaltbox => QUADRUPLE_SALTBOX,
         FillExtrusionRoofShapeType::Gambrel => GAMBREL,
         _ => STRAIGHT,
     }
@@ -509,17 +513,19 @@ impl Scratch {
                     surface.start_face();
                     for triangle in &work.triangles {
                         let triangle = triangle.map(|i| corners[i as usize]);
-                        let mut piece = band(&triangle, slope.from, to);
-                        for (_, depth) in &mut piece {
-                            *depth = slope.fraction + (*depth - slope.from) * slope.slope;
-                        }
-                        surface.polygon(&piece, gradient);
+                        let piece = band(&triangle, slope.from, to);
+                        surface.polygon(
+                            piece
+                                .iter()
+                                .map(|&(p, depth)| (p, slope.fraction + (depth - slope.from) * slope.slope, gradient)),
+                        );
                     }
                 }
             }
         }
         self.raise_walls(footprint, slopes, run, surface);
-        surface.roof.run = run;
+        surface.roof.run =
+            if shape == FillExtrusionRoofShapeType::QuadrupleSaltbox { run * SALTBOX_INSET } else { run };
         true
     }
 

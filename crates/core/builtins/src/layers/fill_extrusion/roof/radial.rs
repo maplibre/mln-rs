@@ -1,5 +1,4 @@
-//! The roofs that rise to a point over the polygon: a pyramid's flat sides
-//! and a dome's curved ones, each from an edge of the polygon to the top.
+//! Roofs that rise radially from each edge of the polygon to a common apex.
 
 use std::f64::consts::FRAC_PI_2;
 
@@ -40,7 +39,59 @@ fn margin(edges: &[(DVec2, DVec2, DVec2)], point: DVec2) -> f64 {
     edges.iter().map(|&(a, _, inward)| (point - a).dot(inward)).fold(f64::INFINITY, f64::min)
 }
 
-/// Builds the roof of `shape`, a pyramid or a dome, over `footprint` into
+/// Inset from the eaves, height and slope, with the apex one unit in and up.
+pub(super) type Profile = SmallVec<[(f64, f64, f64); DOME_STEPS + 1]>;
+
+pub(super) fn profile(shape: FillExtrusionRoofShapeType) -> Profile {
+    use FillExtrusionRoofShapeType::{Cone, Dome, Onion};
+    // How far in toward the top, how far up, and how steep the side is at
+    // each step, in fractions of the roof's height per distance in from
+    // the eaves, with the edge 1 away from the top. A dome's side is a
+    // quarter circle, upright at the eaves, where the slope is that of
+    // half a step up.
+    match shape {
+        Dome => (0..=DOME_STEPS)
+            .map(|step| {
+                let angle = FRAC_PI_2 * step as f64 / DOME_STEPS as f64;
+                let slope_at = FRAC_PI_2 * (step as f64).max(0.5) / DOME_STEPS as f64;
+                let slope = if step == DOME_STEPS { 0.0 } else { slope_at.cos() / slope_at.sin() };
+                (1.0 - angle.cos(), angle.sin(), slope)
+            })
+            .collect(),
+        // A steep flank rounds into a shoulder, then sweeps up to the
+        // tip. Each ring is inside the previous one, even at the widest part.
+        Onion => SmallVec::from_slice(&[
+            (0.0, 0.0, 6.0),
+            (0.02, 0.16, 3.4),
+            (0.08, 0.29, 1.5),
+            (0.20, 0.40, 0.66),
+            (0.40, 0.49, 0.34),
+            (0.64, 0.57, 0.40),
+            (0.82, 0.66, 0.75),
+            (0.94, 0.80, 1.9),
+            (1.0, 1.0, 5.0),
+        ]),
+        // Halve the radius at each step so interpolating the light
+        // across a triangle follows the spokes even near the tip.
+        Cone => [0.0, 0.5, 0.75, 0.875, 0.9375, 1.0].into_iter().map(|t| (t, t, 1.0)).collect(),
+        _ => SmallVec::from_slice(&[(0.0, 0.0, 1.0), (1.0, 1.0, 1.0)]),
+    }
+}
+
+/// The height and slope where a footprint clips the profile between rings.
+pub(super) fn sample(steps: &Profile, inset: f64) -> (f64, f64) {
+    for pair in steps.windows(2) {
+        let (start, low, a) = pair[0];
+        let (end, high, b) = pair[1];
+        if inset <= end {
+            let t = ((inset - start) / (end - start)).clamp(0.0, 1.0);
+            return (low + t * (high - low), a + t * (b - a));
+        }
+    }
+    (1.0, 0.0)
+}
+
+/// Builds the roof of `shape` over `footprint` into
 /// `surface`: a side from each edge to the top, over the middle of its
 /// frame. `false` for a polygon with holes, and for one whose edges don't
 /// all face that point.
@@ -50,6 +101,7 @@ pub(super) fn build(
     surface: &mut Surface<'_>,
     work: &mut Work,
 ) -> bool {
+    use FillExtrusionRoofShapeType::{Cone, Onion};
     if footprint.ring_ends.len() != 1 {
         return false;
     }
@@ -64,37 +116,34 @@ pub(super) fn build(
         return false;
     }
 
-    // How far in toward the top, how far up, and how steep the side is at
-    // each step, in fractions of the roof's height per distance in from
-    // the eaves, with the edge 1 away from the top. A dome's side is a
-    // quarter circle, upright at the eaves, where the slope is that of
-    // half a step up.
-    let steps: SmallVec<[(f64, f64, f64); DOME_STEPS + 1]> = if shape == FillExtrusionRoofShapeType::Dome {
-        (0..=DOME_STEPS)
-            .map(|step| {
-                let angle = FRAC_PI_2 * step as f64 / DOME_STEPS as f64;
-                let slope_at = FRAC_PI_2 * (step as f64).max(0.5) / DOME_STEPS as f64;
-                let slope = if step == DOME_STEPS { 0.0 } else { slope_at.cos() / slope_at.sin() };
-                (1.0 - angle.cos(), angle.sin(), slope)
-            })
-            .collect()
-    } else {
-        SmallVec::from_slice(&[(0.0, 0.0, 1.0), (1.0, 1.0, 1.0)])
+    let steps = profile(shape);
+    let gradient = |i: usize| {
+        let (a, _, inward) = edges[i];
+        inward / (top - a).dot(inward)
     };
-
-    for &(a, b, inward) in &edges {
-        // How far the top is from the edge's line, which the side rises
-        // over.
-        let distance = (top - a).dot(inward);
+    for (i, &(a, b, _)) in edges.iter().enumerate() {
+        // Smooth the light across each shared spoke, except at the tip
+        // where each sector keeps its own slope.
+        let face = gradient(i);
+        let (ga, gb) = if matches!(shape, Cone | Onion) {
+            let n = edges.len();
+            ((gradient((i + n - 1) % n) + face) * 0.5, (face + gradient((i + 1) % n)) * 0.5)
+        } else {
+            (face, face)
+        };
         surface.start_face();
-        for pair in steps.windows(2) {
-            let corner = |from: DVec2, (inset, fraction, slope): (f64, f64, f64)| {
-                (from.lerp(top, inset), fraction, inward * (slope / distance))
+        let mut previous = None;
+        for &(inset, fraction, slope) in &steps {
+            let mut corner = |from: DVec2, g: DVec2| {
+                let g = if fraction == 1.0 { face } else { g };
+                surface.vertex(from.lerp(top, inset), fraction, g * slope)
             };
-            let (low_a, low_b) = (corner(a, pair[0]), corner(b, pair[0]));
-            let (high_a, high_b) = (corner(a, pair[1]), corner(b, pair[1]));
-            surface.triangle([low_a, low_b, high_b]);
-            surface.triangle([low_a, high_b, high_a]);
+            let (high_a, high_b) = (corner(a, ga), corner(b, gb));
+            if let Some((low_a, low_b)) = previous {
+                surface.triangle([low_a, low_b, high_b]);
+                surface.triangle([low_a, high_b, high_a]);
+            }
+            previous = Some((high_a, high_b));
         }
     }
     surface.roof.level_outline(footprint.polygon);

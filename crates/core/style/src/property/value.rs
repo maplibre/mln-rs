@@ -5,7 +5,7 @@ use crate::collections::VecSet;
 use crate::conversion::to_value::{ValueFactory, make_style_property};
 use crate::conversion::{Converter, Convertible, Error, convert};
 use crate::expression::{Dependency, Functions, Type, ValueConverter, global_state_refs_intersect};
-use crate::property::convert::{Parsed, parse_property_for_info};
+use crate::property::convert::parse_property_for_info;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::expression::{PropertyExpression, PropertyExpressionBase};
@@ -194,6 +194,21 @@ fn expr_retain_prior_global_state(expr: &mut PropertyExpressionBase, change: &Gl
     }
 }
 
+impl<T: Converter + ValueConverter> PropertyValue<T> {
+    pub(crate) fn parse(
+        value: &Convertible<'_>,
+        info: &PropertyInfo,
+        functions: &Arc<Functions>,
+        experimental_style: bool,
+    ) -> Result<Self, Error> {
+        let convert_default =
+            |value: &Convertible<'_>, error: &mut Error| convert::<T>(value, error).map(|d| d.to_expression_value());
+        let parsed = parse_property_for_info(value, T::expression_type, convert_default, info, functions)?;
+        let mut error = Error::default();
+        parsed.into_property(value, experimental_style, &mut error).ok_or(error)
+    }
+}
+
 impl<T> StyleValue for PropertyValue<T>
 where
     T: Converter + ValueConverter + ValueFactory + Clone + Debug + Default + PartialEq + 'static,
@@ -201,20 +216,7 @@ where
     type Type = T;
 
     fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
-        let convert_default =
-            |value: &Convertible<'_>, error: &mut Error| convert::<T>(value, error).map(|d| d.to_expression_value());
-        match parse_property_for_info(value, T::expression_type, convert_default, info, functions)? {
-            Parsed::Undefined => Ok(PropertyValue::Undefined),
-            Parsed::Constant => {
-                let mut error = Error::default();
-                convert::<T>(value, &mut error).map(PropertyValue::Constant).ok_or(error)
-            }
-            Parsed::Expression(base, default_value) => {
-                let expression = PropertyExpression::from_parts(base, default_value);
-                let constant = expression.expression().literal_value().and_then(T::from_expression_value);
-                Ok(constant.map_or(PropertyValue::Expression(expression), PropertyValue::Constant))
-            }
-        }
+        Self::parse(value, info, functions, false)
     }
 
     fn style_property(&self) -> StyleProperty {

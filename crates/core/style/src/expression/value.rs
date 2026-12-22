@@ -409,6 +409,12 @@ pub trait ValueConverter: Sized {
     fn to_expression_value(&self) -> Value;
     fn from_expression_value(value: &Value) -> Option<Self>;
 
+    /// The replacement for an experimental value in a standard style.
+    #[must_use]
+    fn experimental_fallback(&self) -> Option<Self> {
+        None
+    }
+
     /// Whether values of this type can interpolate between stops, used as the
     /// default for properties declared with `derive(PropertySet)`.
     const INTERPOLATED: bool = false;

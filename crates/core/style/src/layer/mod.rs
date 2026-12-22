@@ -215,6 +215,13 @@ impl Layer {
         value: &Convertible<'_>,
         scope: Option<PropertyScope>,
     ) -> Option<Result<(), Error>> {
+        if self.parser.experimental_style
+            && name == "fill-extrusion-roof-shape"
+            && let Some(result) =
+                type_::set_experimental_roof_shape(&mut self.style, name, scope, value, &self.parser.functions)
+        {
+            return Some(result);
+        }
         if !self.parser.experimental_style {
             let layer_kind = self.layer_type.name();
             let base = name.strip_suffix("-transition").unwrap_or(name);

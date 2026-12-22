@@ -733,6 +733,30 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
     }
 }
 
+/// The same layout property accepts additional values in opted-in styles.
+pub(super) fn set_experimental_roof_shape(
+    style: &mut Arc<dyn ErasedLayerStyle>,
+    name: &str,
+    scope: Option<PropertyScope>,
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+) -> Option<Result<(), crate::conversion::Error>> {
+    use crate::layers::FillExtrusion;
+
+    let mut slot = ErasedSlot::<FillExtrusion>(style, PhantomData);
+    let current = slot.get()?;
+    let table = LayerStyle::<FillExtrusion>::TABLE;
+    let info = table.info(table.find(name, scope)?);
+    let shape = match PropertyValue::parse(value, info, functions, true) {
+        Ok(shape) => shape,
+        Err(error) => return Some(Err(error)),
+    };
+    if shape != current.layout.fill_extrusion_roof_shape {
+        slot.make_mut()?.layout.fill_extrusion_roof_shape = shape;
+    }
+    Some(Ok(()))
+}
+
 /// An erased style that is a `LayerStyle<T>`, as the slot that property
 /// changes copy and change it in.
 struct ErasedSlot<'a, T>(&'a mut Arc<dyn ErasedLayerStyle>, PhantomData<fn() -> T>);

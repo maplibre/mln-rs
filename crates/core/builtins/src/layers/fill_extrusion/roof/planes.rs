@@ -8,7 +8,7 @@ use mln_style::geometry::Point;
 use mln_style::types::FillExtrusionRoofShapeType;
 use smallvec::SmallVec;
 
-use super::{Direction, Footprint, Frame, Piece, Surface, Work, clip, crossing, local, snap};
+use super::{Direction, Footprint, Frame, Piece, Surface, Work, clip, crossing, local, radial, snap};
 use crate::layers::tessellator::Tessellator;
 
 /// How far up a half-hipped roof its gable ends rise before they hip.
@@ -29,6 +29,9 @@ pub(super) const MANSARD_BREAK: f64 = 0.75;
 /// short slope.
 const SALTBOX_RIDGE: f64 = 1.0 / 3.0;
 
+/// The sloped part of a flat-topped saltbox, as a fraction of the half-span.
+pub(super) const SALTBOX_INSET: f64 = 0.5;
+
 /// The planes a round roof's vault is made of.
 const ROUND_PLANES: usize = 12;
 
@@ -47,6 +50,11 @@ impl Plane {
     fn fraction(&self, point: DVec2) -> f64 {
         self.at + self.gradient.dot(point)
     }
+
+    /// The lines where the profile bends, from the eaves toward the apex.
+    fn rings(self, profile: &radial::Profile) -> impl Iterator<Item = (DVec2, f64)> {
+        profile.windows(3).map(move |steps| (self.gradient, steps[1].0 - self.at))
+    }
 }
 
 /// The two planes that fall by `slope` per unit either way along `axis`
@@ -61,7 +69,8 @@ fn falling(axis: DVec2, extent: f64, slope: f64, rise: f64) -> [Plane; 2] {
 /// ridge and y the way the main slope faces.
 fn shape_planes(shape: FillExtrusionRoofShapeType, half_u: f64, half_v: f64) -> SmallVec<[Plane; ROUND_PLANES]> {
     use FillExtrusionRoofShapeType::{
-        Dome, Flat, Gabled, Gambrel, HalfHipped, Hipped, Mansard, Pyramidal, Round, Saltbox, Skillion,
+        Cone, Dome, DoubleSaltbox, Flat, Gabled, Gambrel, HalfHipped, Hipped, Mansard, Onion, Pyramidal,
+        QuadrupleSaltbox, Round, Saltbox, SideHalfHipped, SideHipped, Skillion,
     };
     let (along, across) = (DVec2::X, DVec2::Y);
     let span = half_u.min(half_v);
@@ -76,10 +85,9 @@ fn shape_planes(shape: FillExtrusionRoofShapeType, half_u: f64, half_v: f64) -> 
             planes.extend(falling(across, half_v, 1.0 / span, 0.0));
             planes.extend(falling(along, half_u, 1.0 / span, 0.0));
         }
-        // To a point over the center: what a pyramid is over a rectangle,
-        // and the nearest of these shapes to a dome over a polygon that one
-        // can't be drawn out over.
-        Pyramidal | Dome => {
+        // On a radial roof these planes measure inset from the frame.
+        // The profile gives the actual height at that inset.
+        Pyramidal | Dome | Cone | Onion => {
             planes.extend(falling(across, half_v, 1.0 / half_v, 0.0));
             planes.extend(falling(along, half_u, 1.0 / half_u, 0.0));
         }
@@ -93,6 +101,13 @@ fn shape_planes(shape: FillExtrusionRoofShapeType, half_u: f64, half_v: f64) -> 
             planes.extend(
                 sides.into_iter().chain(hips).map(|plane| Plane { at: plane.at / top, gradient: plane.gradient / top }),
             );
+        }
+        SideHipped | SideHalfHipped => {
+            planes.extend(falling(across, half_v, 1.0 / half_v, 0.0));
+            let rise = if shape == SideHalfHipped { HALF_HIP } else { 0.0 };
+            // Keep the ridge at least halfway across a short frame.
+            let slope = (1.0 / half_v).max((1.0 - rise) / half_u);
+            planes.push(Plane { at: rise + slope * half_u, gradient: -along * slope });
         }
         Gambrel => {
             let inset = GAMBREL_INSET * half_v;
@@ -112,6 +127,15 @@ fn shape_planes(shape: FillExtrusionRoofShapeType, half_u: f64, half_v: f64) -> 
             let ridge = -SALTBOX_RIDGE * half_v;
             planes.push(Plane { at: half_v / (half_v - ridge), gradient: across * (-1.0 / (half_v - ridge)) });
             planes.push(Plane { at: half_v / (half_v + ridge), gradient: across * (1.0 / (half_v + ridge)) });
+        }
+        DoubleSaltbox | QuadrupleSaltbox => {
+            let run = if shape == DoubleSaltbox { half_v } else { span };
+            let slope = 1.0 / (SALTBOX_INSET * run);
+            planes.extend(falling(across, half_v, slope, 0.0));
+            if shape == QuadrupleSaltbox {
+                planes.extend(falling(along, half_u, slope, 0.0));
+            }
+            planes.push(Plane { at: 1.0, gradient: DVec2::ZERO });
         }
         // The chords of half an ellipse over the width.
         Round => planes.extend((0..ROUND_PLANES).map(|i| {
@@ -137,11 +161,14 @@ struct Face {
 struct Planes {
     planes: SmallVec<[Plane; ROUND_PLANES]>,
     faces: SmallVec<[Face; ROUND_PLANES]>,
+    profile: Option<radial::Profile>,
 }
 
 impl Planes {
     /// The roof of `shape` over `frame`.
     fn new(shape: FillExtrusionRoofShapeType, frame: &Frame) -> Planes {
+        use FillExtrusionRoofShapeType::{Cone, Dome, Onion};
+        let profile = matches!(shape, Cone | Dome | Onion).then(|| radial::profile(shape));
         // From the frame's axes to the polygon's.
         let mut planes = shape_planes(shape, frame.half_u, frame.half_v);
         for plane in &mut planes {
@@ -151,48 +178,47 @@ impl Planes {
         // A little more than the frame, so that the polygon's vertices on
         // its sides are inside.
         let around = frame.corners(1.0);
-        let faces = (0..planes.len())
-            .filter_map(|k| {
-                let plane = planes[k];
-                // Where each other plane is as low as this one.
-                let lines = (0..planes.len())
-                    .filter(|&j| j != k)
-                    .map(|j| (j, plane.gradient - planes[j].gradient, planes[j].at - plane.at));
-                let mut region = Piece::from_slice(&around);
-                for (j, normal, offset) in lines.clone() {
-                    if normal == DVec2::ZERO {
-                        // A plane as low all over, which the first of the
-                        // two is the face of, or lower.
-                        if offset < 0.0 || (offset == 0.0 && j < k) {
-                            return None;
-                        }
-                        continue;
+        let faces = (0..planes.len()).filter_map(|k| {
+            let plane = planes[k];
+            // Where each other plane is as low as this one.
+            let lines = (0..planes.len())
+                .filter(|&j| j != k)
+                .map(|j| (j, plane.gradient - planes[j].gradient, planes[j].at - plane.at));
+            let mut region = Piece::from_slice(&around);
+            for (j, normal, offset) in lines.clone() {
+                if normal == DVec2::ZERO {
+                    // A plane as low all over, which the first of the
+                    // two is the face of, or lower.
+                    if offset < 0.0 || (offset == 0.0 && j < k) {
+                        return None;
                     }
-                    region = clip(&region, normal, offset);
+                    continue;
                 }
-                // The lines the face has a side on: the others pass it by.
-                let edges = lines
-                    .filter(|&(_, normal, offset)| {
-                        let on = |p: DVec2| (normal.dot(p) - offset).abs() <= ON_LINE;
-                        normal != DVec2::ZERO
-                            && (0..region.len()).any(|i| on(region[i]) && on(region[(i + 1) % region.len()]))
-                    })
-                    .map(|(_, normal, offset)| (normal, offset))
-                    .collect();
-                (region.len() >= 3).then_some(Face { plane, edges })
-            })
-            .collect();
-        Planes { planes, faces }
+                region = clip(&region, normal, offset);
+            }
+            // The lines the face has a side on: the others pass it by.
+            let edges = lines
+                .filter(|&(_, normal, offset)| {
+                    let on = |p: DVec2| (normal.dot(p) - offset).abs() <= ON_LINE;
+                    normal != DVec2::ZERO
+                        && (0..region.len()).any(|i| on(region[i]) && on(region[(i + 1) % region.len()]))
+                })
+                .map(|(_, normal, offset)| (normal, offset))
+                .collect();
+            (region.len() >= 3).then_some(Face { plane, edges })
+        });
+        let faces = faces.collect();
+        Planes { planes, faces, profile }
     }
 
     /// How far up the roof it is at `point`.
     fn fraction(&self, point: DVec2) -> f64 {
-        self.planes.iter().map(|plane| plane.fraction(point)).fold(f64::INFINITY, f64::min).clamp(0.0, 1.0)
+        let depth = self.planes.iter().map(|plane| plane.fraction(point)).fold(f64::INFINITY, f64::min).clamp(0.0, 1.0);
+        self.profile.as_ref().map_or(depth, |profile| radial::sample(profile, depth).0)
     }
 
     /// Adds to `stops` the points between `a` and `b` where the roof over
-    /// the edge from one to the other bends: where it passes from a face to
-    /// the next.
+    /// the edge from one to the other bends at a face boundary or profile ring.
     fn bends(&self, a: DVec2, b: DVec2, stops: &mut Vec<DVec2>) {
         for face in &self.faces {
             // The part of the edge in the face, and the lines it ends at.
@@ -218,18 +244,34 @@ impl Planes {
                 stops.extend(
                     [enters, leaves].into_iter().flatten().map(|(normal, offset)| crossing(a, b, normal, offset)),
                 );
+                if let Some(profile) = &self.profile {
+                    for (normal, offset) in face.plane.rings(profile) {
+                        let (at_a, at_b) = (normal.dot(a) - offset, normal.dot(b) - offset);
+                        if at_a == at_b {
+                            continue;
+                        }
+                        let t = at_a / (at_a - at_b);
+                        if from < t && t < to {
+                            stops.push(crossing(a, b, normal, offset));
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/// The distance that a roof of `shape` over `frame` rises over: the frame's
-/// width, or the shorter of its sides where the roof slopes along both.
+/// The horizontal distance over which the roof rises to its top.
 fn run(shape: FillExtrusionRoofShapeType, frame: &Frame) -> f64 {
-    use FillExtrusionRoofShapeType::{Gabled, Gambrel, HalfHipped, Round, Saltbox, Skillion};
+    use FillExtrusionRoofShapeType::{
+        DoubleSaltbox, Gabled, Gambrel, HalfHipped, QuadrupleSaltbox, Round, Saltbox, SideHalfHipped, SideHipped,
+        Skillion,
+    };
     match shape {
         Skillion => 2.0 * frame.half_v,
-        Gabled | HalfHipped | Gambrel | Saltbox | Round => frame.half_v,
+        Gabled | HalfHipped | SideHipped | SideHalfHipped | Gambrel | Saltbox | Round => frame.half_v,
+        DoubleSaltbox => SALTBOX_INSET * frame.half_v,
+        QuadrupleSaltbox => SALTBOX_INSET * frame.half_span(),
         _ => frame.half_span(),
     }
 }
@@ -266,8 +308,53 @@ pub(super) fn build(
             for &(normal, offset) in &face.edges {
                 piece = clip(&piece, normal, offset);
             }
-            let corners: SmallVec<[(DVec2, f64); 8]> = piece.iter().map(|&p| (p, face.plane.fraction(p))).collect();
-            surface.polygon(&corners, face.plane.gradient);
+            if piece.is_empty() {
+                continue;
+            }
+            if let Some(steps) = &roof.profile {
+                let vertex = |&p: &DVec2| {
+                    let depth = face.plane.fraction(p);
+                    let (height, slope) = radial::sample(steps, depth);
+                    // Interpolate the gradients of the two corner spokes
+                    // across this side of the shrinking rectangle.
+                    let d = frame.center - p;
+                    let u = frame.u / frame.half_u;
+                    let v = frame.v / frame.half_v;
+                    let gradient = if depth < 1.0 - ON_LINE {
+                        (u * d.dot(u) + v * d.dot(v)) / (2.0 * (1.0 - depth))
+                    } else {
+                        face.plane.gradient
+                    };
+                    (p, height, gradient * slope)
+                };
+                // Clip to the side once, then split only at rings this piece crosses.
+                for (normal, offset) in face.plane.rings(steps) {
+                    if piece.iter().all(|&p| normal.dot(p) >= offset) {
+                        continue;
+                    }
+                    if piece.iter().all(|&p| normal.dot(p) <= offset) {
+                        break;
+                    }
+                    let band = clip(&piece, normal, offset);
+                    surface.polygon(band.iter().map(vertex));
+                    piece = clip(&piece, -normal, -offset);
+                }
+                surface.polygon(piece.iter().map(vertex));
+                continue;
+            }
+            surface.polygon(piece.iter().map(|&p| {
+                let depth = face.plane.fraction(p);
+                // Light the vault with the ellipse's tangent on both sides
+                // of each join. At the vertical eaves use the first chord.
+                let gradient = if shape == FillExtrusionRoofShapeType::Round {
+                    let y = (p - frame.center).dot(frame.v) / frame.half_v;
+                    let z = (1.0 - y * y).max(0.0).sqrt().max((PI / (2 * ROUND_PLANES) as f64).tan());
+                    frame.v * (-y / (frame.half_v * z))
+                } else {
+                    face.plane.gradient
+                };
+                (p, depth, gradient)
+            }));
         }
     }
 

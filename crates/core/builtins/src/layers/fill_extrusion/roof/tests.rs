@@ -3,15 +3,32 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec2;
 use mln_style::geometry::Point;
 use mln_style::types::FillExtrusionRoofShapeType::{
-    self, Dome, Gabled, Gambrel, HalfHipped, Hipped, Mansard, Pyramidal, Round, Saltbox, Skillion,
+    self, Cone, Dome, DoubleSaltbox, Gabled, Gambrel, HalfHipped, Hipped, Mansard, Onion, Pyramidal, QuadrupleSaltbox,
+    Round, Saltbox, SideHalfHipped, SideHipped, Skillion,
 };
 use rstest::rstest;
 
 use super::{Direction, Roof, build};
 use crate::layers::tessellator::Tessellator;
 
-const PITCHED: [FillExtrusionRoofShapeType; 10] =
-    [Skillion, Gabled, Hipped, HalfHipped, Pyramidal, Mansard, Gambrel, Saltbox, Round, Dome];
+const PITCHED: [FillExtrusionRoofShapeType; 16] = [
+    Skillion,
+    Gabled,
+    Hipped,
+    HalfHipped,
+    Pyramidal,
+    Mansard,
+    Gambrel,
+    Saltbox,
+    Round,
+    Dome,
+    SideHipped,
+    SideHalfHipped,
+    DoubleSaltbox,
+    QuadrupleSaltbox,
+    Cone,
+    Onion,
+];
 
 fn ring(points: &[(i16, i16)]) -> Vec<Point<i16>> {
     let mut ring: Vec<Point<i16>> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
@@ -83,7 +100,24 @@ fn assert_closed(roof: &Roof, label: &str) {
 
 #[rstest]
 fn a_roof_closes_the_top_of_its_walls(
-    #[values(Skillion, Gabled, Hipped, HalfHipped, Pyramidal, Mansard, Gambrel, Saltbox, Round, Dome)]
+    #[values(
+        Skillion,
+        Gabled,
+        Hipped,
+        HalfHipped,
+        Pyramidal,
+        Mansard,
+        Gambrel,
+        Saltbox,
+        Round,
+        Dome,
+        SideHipped,
+        SideHalfHipped,
+        DoubleSaltbox,
+        QuadrupleSaltbox,
+        Cone,
+        Onion
+    )]
     shape: FillExtrusionRoofShapeType,
     #[values(
         "rectangle",
@@ -130,7 +164,8 @@ fn a_roof_closes_the_top_of_its_walls(
         _ => vec![ring(&[(60, 0), (140, 0), (200, 60), (200, 140), (140, 200), (60, 200), (0, 140), (0, 60)])],
     };
     let label = format!("{shape:?} over {polygon}");
-    let roof = roof(&rings, shape, None).unwrap_or_else(|| panic!("{label}: no roof"));
+    let facing = matches!(shape, SideHipped | SideHalfHipped).then_some(DVec2::X);
+    let roof = roof(&rings, shape, facing).unwrap_or_else(|| panic!("{label}: no roof"));
     assert_closed(&roof, &label);
     // It covers the polygon and no more.
     let ring_area = |ring: &Vec<Point<i16>>| {
@@ -276,13 +311,28 @@ fn along_follows_wings_while_across_uses_the_bounding_frame(
     assert_ne!(rise(&across_walls, 300, 140), Some(1.0));
 }
 
+#[rstest]
+#[case::hip(SideHipped, Hipped)]
+#[case::half_hip(SideHalfHipped, HalfHipped)]
+fn a_hip_without_a_bearing_has_two_hipped_ends(
+    #[case] side: FillExtrusionRoofShapeType,
+    #[case] both: FillExtrusionRoofShapeType,
+) {
+    let polygon = [rectangle(0, 0, 240, 100)];
+    for direction in [Direction::Along, Direction::Across] {
+        let layout = |shape| build(&polygon, shape, direction, &mut Tessellator::default()).cloned();
+        assert_eq!(layout(side), layout(both));
+    }
+}
+
 #[test]
-fn non_directional_shapes_ignore_across_orientation() {
+fn non_directional_shapes_ignore_orientation_and_bearing() {
     for polygon in [vec![rectangle(100, 100, 200, 120)], vec![l_shape()]] {
-        for shape in [Hipped, Mansard, Pyramidal, Dome] {
+        for shape in [Hipped, Mansard, Pyramidal, Dome, QuadrupleSaltbox, Cone, Onion] {
             let along = build(&polygon, shape, Direction::Along, &mut Tessellator::default()).cloned();
             let across = build(&polygon, shape, Direction::Across, &mut Tessellator::default()).cloned();
             assert_eq!(across, along, "{shape:?}");
+            assert_eq!(roof(&polygon, shape, Some(DVec2::new(0.6, -0.8))), along, "{shape:?}");
         }
     }
 }

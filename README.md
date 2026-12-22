@@ -54,6 +54,11 @@ properties. Adding a layer or setting a property explicitly returns an error.
   property defaults to `["default"]`, so layers can include `"default"`
   alongside named groups to collide with unmodified layers too. An empty list
   disables collisions.
+- `fill-extrusion-roof-shape` also accepts `side_hipped`, `side_half_hipped`,
+  `double_saltbox`, `quadruple_saltbox`, `cone` and `onion`. These values work
+  directly with `["get", "roof_shape"]`. The default registry treats them as
+  unknown shapes. For a one-ended hip, `fill-extrusion-roof-direction` points
+  toward the hip. Without a direction, both ends are hipped or half-hipped.
 - `org.maplibre.mlnrs:fill-extrusion-roof-orientation` in a fill-extrusion
   layer's layout accepts `"along"` (default) or `"across"`, including from a
   feature expression, to orient directional roof shapes relative to the
