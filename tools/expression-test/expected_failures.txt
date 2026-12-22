@@ -106,13 +106,16 @@ image/invalid-image-name/number
 # An error's key in a nested semiliteral differs from GL JS's.
 semiliteral/invalid-child
 
+# mln-rs checks an enum's values where the property reads its expression's string, which these tests don't reach.
+legacy/identity/enum#3
+legacy/identity/enum-default#3
+
 # Legacy functions' edge cases that MapLibre Native fails too (mapbox/mapbox-gl-native#12747).
 legacy/categorical/array
 legacy/categorical/boolean
 legacy/categorical/color
 legacy/categorical/number
 legacy/categorical/string
-legacy/identity/enum-default
 legacy/identity/padding
 legacy/interval/tokens-zoom
 
