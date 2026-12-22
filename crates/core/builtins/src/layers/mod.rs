@@ -40,7 +40,6 @@ mod quads;
 #[cfg(feature = "layer-raster")]
 pub mod raster;
 mod segments;
-mod shown;
 mod subdivision;
 #[cfg(feature = "layer-symbol")]
 pub mod symbol;

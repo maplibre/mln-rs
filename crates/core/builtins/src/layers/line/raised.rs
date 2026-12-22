@@ -15,11 +15,10 @@ use mln_style::feature::{GeometryCollection, Heights};
 use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::types::{HeightMode, TranslateAnchorType};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::layers::line::bucket::LineBucket;
-use crate::layers::line::mesh::{Place, climb_offset, distance};
-use crate::layers::shown::{Shown, distance_to_face};
+use crate::layers::line::mesh::{Place, distance};
 use crate::layers::tile_units_per_ground_meter;
 
 /// What the CPU keeps of a raised line's vertex, to give it its height above
@@ -208,11 +207,11 @@ pub(crate) struct RaisedLine {
 }
 
 /// Where `region`'s query meets the lines of `geometry`, which are `heights`
-/// up, are rings if `closed`, and draw as `line` says: at the distance from
-/// the camera of the nearest of their ribbons that it meets in the view, of the
-/// part in the region's tile, which draws no other. As a query of lines on the
-/// ground does, it finds the lines half their width past their ends and
-/// corners.
+/// up, are rings if `closed`, and draw as `line` says: where it meets the
+/// ribbon of a segment in the view, without its joins and caps, of the part in
+/// the region's tile, which draws no other. The hit is as far from the camera as
+/// the point along the lines that shows nearest the query's middle, so that a
+/// line and its casing are as far as each other, whatever their widths.
 pub(crate) fn hit(
     region: &QueryRegion<'_>,
     geometry: &GeometryCollection,
@@ -237,94 +236,73 @@ pub(crate) fn hit(
     let view_size = DVec2::new(f64::from(size.width), f64::from(size.height));
     let query: SmallVec<[Vec2; 5]> =
         region.screen.iter().map(|p| Vec2::new(p.x as f32, (view_size.y - p.y) as f32)).collect();
-    let project = |at: DVec2, elevation: f64| region.projector.project_as_drawn(&Point::new(at.x, at.y), elevation);
+    let middle = query.iter().sum::<Vec2>() / query.len().max(1) as f32;
+    // Where the view shows a point, how far from the camera, and whether the
+    // planet hides it.
+    let show = |at: DVec2, elevation: f64| {
+        let shown = region.projector.project_as_drawn(&Point::new(at.x, at.y), elevation);
+        let at = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * view_size;
+        (at.as_vec2(), shown.signed_distance_from_camera, shown.occluded)
+    };
     // What is nearer the camera than this is as good as behind it.
     let near = 0.01 * view.camera_to_center_distance();
 
-    let mut nearest = f64::INFINITY;
+    let mut hit = false;
+    // How far that point shows from the query's middle, and is from the camera.
+    let mut nearest = (f32::INFINITY, 0.0);
     let mut first = 0;
     for points in geometry.iter() {
         let meters = heights.meters.get(first..first + points.len()).unwrap_or_default();
         first += points.len();
-        let runs = runs(points, meters, closed, units_per_meter, pieces);
-        for (i, run) in runs.iter().enumerate() {
+        for run in runs(points, meters, closed, units_per_meter, pieces) {
             for segment in run.places.windows(2) {
                 let Some(places) = in_tile(segment[0], segment[1]) else { continue };
                 let [from, to] = places.map(|place| DVec2::new(f64::from(place.at.x), f64::from(place.at.y)));
                 let units = f64::from(region.pixels_to_tile_units)
                     * region.projector.map_aligned_scale_at(&Point::new(from.x, from.y));
-                let along = (to - from).normalize_or_zero();
-                let (across, offset) = if run.climbs {
-                    ((from - camera).perp().try_normalize().unwrap_or(DVec2::X), climb_offset(&runs, i))
-                } else {
-                    (along.perp(), along.perp())
-                };
                 let half_width = f64::from(line.width) / 2.0 * units;
-                // To the line's right, y down.
-                let moved = translate + offset * f64::from(line.offset) * units;
-                let past_end = if run.climbs { DVec2::ZERO } else { along * half_width };
-                let elevation = |place: Place| {
+                let along = (to - from).normalize_or_zero();
+                let (side, offset) = if run.climbs {
+                    ((from - camera).perp().try_normalize().unwrap_or(DVec2::X), DVec2::ZERO)
+                } else {
+                    // To the line's right, y down.
+                    (along.perp(), along.perp() * f64::from(line.offset) * units)
+                };
+                let side = side * half_width;
+                let mut ends = [(from, places[0]), (to, places[1])].map(|(at, place)| {
                     let ground = if heights.mode == HeightMode::Ground { region.ground_height(place.at) } else { 0.0 };
-                    ground + f64::from(place.height) * exaggeration
-                };
-                let elevations = places.map(elevation);
-                // The point of the ribbon `t` of the way along, `side` of half
-                // its width across, moved by `past`, if the view shows it.
-                let show = |t: f64, side: f64, past: DVec2| {
-                    let at = from.lerp(to, t) + moved + across * half_width * side + past;
-                    let shown = project(at, elevations[0] + (elevations[1] - elevations[0]) * t);
-                    let at = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * view_size;
-                    let distance = shown.signed_distance_from_camera;
-                    (!shown.occluded && distance > near).then(|| Shown { at: at.as_vec2(), distance })
-                };
-                // The planet or the camera may hide some of the segment, whose
-                // shown parts are then found by halves.
-                let mut parts: SmallVec<[(f64, f64, u32); 16]> = smallvec![(0.0, 1.0, 0)];
-                while let Some((start, end, halvings)) = parts.pop() {
-                    let sides = [(start, 1.0), (end, 1.0), (end, -1.0), (start, -1.0)];
-                    let corners = sides.map(|(t, side)| show(t, side, DVec2::ZERO));
-                    let [Some(a), Some(b), Some(c), Some(d)] = corners else {
-                        // Not where one side shows all along, which halving
-                        // doesn't help.
-                        let [a, b, c, d] = corners.map(|corner| corner.is_some());
-                        if halvings < if a != b || c != d { MAX_HALVINGS } else { MIN_HALVINGS } {
-                            let middle = f64::midpoint(start, end);
-                            parts.push((start, middle, halvings + 1));
-                            parts.push((middle, end, halvings + 1));
-                        }
-                        continue;
-                    };
-                    let ribbon = [a, b, c, d];
-                    // A box meets a line as near as its middle is, however
-                    // wide it is, for a line to be before its casing.
-                    let [at_start, at_end] = [(a, d), (b, c)].map(|(a, b)| a.distance.midpoint(b.distance));
-                    if polygons_intersect(&query, &ribbon.map(|corner| corner.at)) {
-                        let distance = if query.len() == 1 { distance_to_face(&query, &ribbon) } else { f64::INFINITY };
-                        nearest = nearest.min(if distance.is_finite() { distance } else { at_start.min(at_end) });
-                    }
-                    // Past the segment's ends, on the level that they are at.
-                    let ends = [(0.0, start, -past_end, a, d, at_start), (1.0, end, past_end, b, c, at_end)];
-                    for (t, at, past, left, right, distance) in ends {
-                        if t == at
-                            && past != DVec2::ZERO
-                            && let (Some(past_left), Some(past_right)) = (show(t, 1.0, past), show(t, -1.0, past))
-                            && polygons_intersect(&query, &[left.at, past_left.at, past_right.at, right.at])
-                        {
-                            nearest = nearest.min(distance);
-                        }
-                    }
+                    (at + translate + offset, ground + f64::from(place.height) * exaggeration)
+                });
+                // The part before the camera, whose distance grows evenly
+                // along the segment.
+                let distances = ends.map(|(at, elevation)| show(at, elevation).1);
+                if distances[0].max(distances[1]) <= near {
+                    continue;
+                }
+                if let Some(behind) = distances.iter().position(|&distance| distance < near) {
+                    let ((at, elevation), other) = (ends[behind], ends[1 - behind]);
+                    let t = (near - distances[behind]) / (distances[1 - behind] - distances[behind]);
+                    ends[behind] = (at.lerp(other.0, t), elevation + (other.1 - elevation) * t);
+                }
+                let [(a, near_a, hidden_a), (b, near_b, hidden_b)] = ends.map(|(at, elevation)| show(at, elevation));
+                if hidden_a || hidden_b {
+                    continue;
+                }
+                let [(from, low), (to, high)] = ends;
+                let ribbon = [(from + side, low), (to + side, high), (to - side, high), (from - side, low)];
+                hit |= polygons_intersect(&query, &ribbon.map(|(at, elevation)| show(at, elevation).0));
+                let t = ((middle - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let from_middle = middle.distance(a.lerp(b, t));
+                if from_middle < nearest.0 {
+                    // The reciprocal of the distance grows evenly in the view.
+                    let t = f64::from(t);
+                    nearest = (from_middle, 1.0 / ((1.0 - t) / near_a + t / near_b));
                 }
             }
         }
     }
-    if nearest.is_finite() { Hit::At(nearest) } else { Hit::Miss }
+    if hit { Hit::At(nearest.1) } else { Hit::Miss }
 }
-
-/// How many times [`hit`] halves a segment that the view hides some of: at
-/// least the first many, to find a part between hidden ends, and at most the
-/// second, to near where a part ends.
-const MIN_HALVINGS: u32 = 3;
-const MAX_HALVINGS: u32 = 12;
 
 /// The part of the segment from `from` to `to` that is in its tile, if any.
 fn in_tile(from: Place, to: Place) -> Option<[Place; 2]> {

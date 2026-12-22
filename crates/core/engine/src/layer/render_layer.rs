@@ -294,43 +294,6 @@ impl<'a> LayerUpdateParameters<'a> {
     }
 }
 
-/// How a layer draws the heights of its source's positions, of a type that
-/// draws them ([`StyleLayerType::DRAWS_HEIGHTS`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Raised {
-    /// What the heights are above; never [`HeightMode::None`].
-    pub mode: HeightMode,
-    /// How many raised layers the frame draws under this one, whose lines it
-    /// is to cover where they cross at the same height.
-    pub order: u32,
-    /// How many of those are each a casing of the next: they draw features
-    /// that the next draws too, which is to cover them everywhere. At least as
-    /// many as of any raised layer under this one.
-    pub casings: u32,
-}
-
-impl Raised {
-    /// How much nearer the camera than it is, as a share of its distance, the
-    /// layer tests its depth, for its lines to cover those of the raised
-    /// layers under it: about half a pixel, so that a line at height 0 shows
-    /// on the planet, whose triangles bend otherwise than its. Over `terrain`
-    /// it is a few pixels: a ribbon is as high across as along its middle, and
-    /// the ground may be steep.
-    #[must_use]
-    pub fn nearer(&self, terrain: bool) -> f64 {
-        /// A few steps of a 24-bit depth buffer.
-        const LAYER: f64 = 5e-5;
-        /// Where a sloping line turns, its casing's wider join is level
-        /// farther along it, and so a little nearer than the line.
-        const CASING: f64 = 1.25e-3;
-        // The most layers that count, so that lines don't show through what
-        // is well in front of them.
-        let (layers, casings) = (self.order.min(50), self.casings.min(8));
-        let ground = if terrain { 3e-3 } else { 5e-4 };
-        ground + LAYER * f64::from(layers) + CASING * f64::from(casings)
-    }
-}
-
 /// What every render layer has, whatever its type.
 pub struct RenderLayerBase {
     pub(crate) evaluated_properties: Arc<dyn ErasedEvaluatedLayer>,
@@ -350,11 +313,12 @@ pub struct RenderLayerBase {
     /// instead of the map, if any.
     pub(crate) route: Option<usize>,
 
-    /// How the layer draws the heights of its source's positions, where it
-    /// does. It then draws as 3D geometry that stands on terrain, whatever
+    /// What the heights of the source's positions are above, where the layer
+    /// draws them ([`StyleLayerType::DRAWS_HEIGHTS`]); never
+    /// [`HeightMode::None`]. It then draws as 3D geometry that stands on terrain, whatever
     /// its type says of layers on the ground ([`Layer::TERRAIN`],
     /// [`Layer::VOLUME`], [`Layer::ROUTES`]).
-    pub raised: Option<Raised>,
+    pub raised: Option<HeightMode>,
 
     /// Where the tiles the layer's update found are among the frame's
     /// ([`LayerUpdateParameters::found`]).
@@ -1495,9 +1459,9 @@ pub trait RenderLayer {
     /// ([`Layer::ROUTES`]).
     fn routes(&self) -> bool;
 
-    /// Makes `raised` how the layer draws the heights of its source's
-    /// positions, if its type does.
-    fn set_raised(&mut self, _raised: Option<Raised>) {}
+    /// Makes `raised` what the heights of the source's positions are above
+    /// ([`RenderLayerBase::raised`]).
+    fn set_raised(&mut self, _raised: Option<HeightMode>) {}
 
     /// Makes `route` the shared target that the frame's draws of the layer
     /// draw into instead of the map, or with `None` the map.
@@ -1828,16 +1792,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         L::ROUTES && self.base.raised.is_none()
     }
 
-    fn set_raised(&mut self, raised: Option<Raised>) {
-        let raised = raised.filter(|_| L::Style::DRAWS_HEIGHTS);
-        let mode = |raised: Option<Raised>| raised.map(|raised| raised.mode);
-        if mode(self.base.raised) != mode(raised) {
+    fn set_raised(&mut self, raised: Option<HeightMode>) {
+        if self.base.raised != raised {
             self.retire_draws();
             self.shaders_added = None;
-        } else if self.base.raised != raised {
-            self.draws_dirty = true;
+            self.base.raised = raised;
         }
-        self.base.raised = raised;
     }
 
     fn set_route(&mut self, route: Option<usize>) {
@@ -2001,11 +1961,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
     ) -> Hit {
-        let hit = self.layer.hit(&self.values, region, feature, geometry, feature_state);
-        match (hit, self.base.raised) {
-            (Hit::At(distance), Some(raised)) => Hit::At(distance * (1.0 - raised.nearer(region.ground.is_some()))),
-            _ => hit,
-        }
+        self.layer.hit(&self.values, region, feature, geometry, feature_state)
     }
 
     fn hit_frame(

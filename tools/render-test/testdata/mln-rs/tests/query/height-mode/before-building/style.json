@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A query finds a raised line before the building behind it, though the building's layer is above.",
+      "description": "A query finds a raised line before the building behind it.",
       "width": 256,
       "height": 256,
       "queryGeometry": [
@@ -99,21 +99,21 @@
       }
     },
     {
-      "id": "line",
-      "type": "line",
-      "source": "line",
-      "paint": {
-        "line-color": "blue",
-        "line-width": 10
-      }
-    },
-    {
       "id": "buildings",
       "type": "fill-extrusion",
       "source": "buildings",
       "paint": {
         "fill-extrusion-color": "#ccc",
         "fill-extrusion-height": 300
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
       }
     }
   ]

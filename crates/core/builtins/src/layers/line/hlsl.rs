@@ -1,29 +1,20 @@
 use mln_gfx::shaders::source::HlslSource;
 
-/// Which fragments of a raised line are its draw's.
-const RAISED_FRAGMENT: &str = r"
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+const FINISH_RAISED_LINE: &str = r"
 #ifdef LINE_HEIGHT
-// Whether the fragment is of the draw of a raised line that writes depth: the
-// line inside its antialiased edges, and at least the middle half of it,
-// however thin or blurred it is. The other draw has the edges, through which
-// what is drawn later behind the line shows. `shown` is how much of a dash or a
-// pattern is there.
-bool raised_line_writes_depth(float dist, float2 width2, float alpha, float shown, float drawn) {
-    float from_edge = width2.y > 0.0 ? min(width2.x - dist, dist - width2.y) : width2.x - dist;
-    float half_width = width2.y > 0.0 ? (width2.x - width2.y) / 2.0 : width2.x;
-    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
-}
-
-// Whether another draw of the raised line, or another tile, has the fragment.
-// A stencil mask of the tile lies on the ground and can't clip what is above
-// it, so this clips by the line's place in the tile's plane. The tile ends a
-// hundredth of a pixel early on both sides, so that of the tiles on either side
-// of a seam through pixels' centers one draws them, whatever the rounding.
-bool raised_line_discards(float3 raised, bool writes_depth) {
-    float2 at = raised.xy + fwidth(raised.xy) * 0.01;
-    return any(at < 0.0) || any(at >= 8192.0) || writes_depth != (raised.z < 0.5);
-}
+    // A stencil mask of the tile lies on the ground and can't clip what is above
+    // it, so this clips by the line's place in the tile's plane. The tile ends a
+    // hundredth of a pixel early on both sides, so that of the tiles on either side
+    // of a seam through pixels' centers one draws them, whatever the rounding.
+    float2 tile_at = input.tile_at + fwidth(input.tile_at) * 0.01;
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
+        discard;
+    }
+    drawn *= props.raised_opacity;
 #endif
+    return drawn;
+}
 ";
 
 const PROJECT_LINE: &str = r"
@@ -93,7 +84,7 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    output.raised = float3(extrudedPos, drawableVector[ubo_index].raised_part);
+    output.tile_at = extrudedPos;
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -128,7 +119,7 @@ struct Varyings {
     float3 globe_normal : TEXCOORD7;
 #endif
 #ifdef LINE_HEIGHT
-    float3 raised : TEXCOORD8;
+    float2 tile_at : TEXCOORD8;
 #endif
 };
 ",
@@ -176,7 +167,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
-        RAISED_FRAGMENT,
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -220,15 +210,8 @@ float4 main(Varyings input) : SV_Target {
     float ndotl = paintParams.light_ambient.w;
 #endif
     float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
-#ifdef LINE_HEIGHT
-    drawn *= props.raised_opacity;
-    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, alpha, 1.0, drawn.a))) {
-        discard;
-    }
-#endif
-    return drawn;
-}
 ",
+        FINISH_RAISED_LINE,
     ],
 };
 
@@ -260,7 +243,7 @@ struct Varyings {
     float3 globe_normal : TEXCOORD10;
 #endif
 #ifdef LINE_HEIGHT
-    float3 raised : TEXCOORD11;
+    float2 tile_at : TEXCOORD11;
 #endif
 };
 ",
@@ -317,7 +300,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
-        RAISED_FRAGMENT,
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -413,15 +395,8 @@ float4 main(Varyings input) : SV_Target {
     float ndotl = paintParams.light_ambient.w;
 #endif
     float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
-#ifdef LINE_HEIGHT
-    drawn *= props.raised_opacity;
-    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, alpha, color.a, drawn.a))) {
-        discard;
-    }
-#endif
-    return drawn;
-}
 ",
+        FINISH_RAISED_LINE,
     ],
 };
 
@@ -456,7 +431,7 @@ struct Varyings {
     nointerpolation float dash_width : TEXCOORD10;
 #endif
 #ifdef LINE_HEIGHT
-    float3 raised : TEXCOORD12;
+    float2 tile_at : TEXCOORD12;
 #endif
 };
 ",
@@ -533,7 +508,6 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
-        RAISED_FRAGMENT,
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -591,9 +565,8 @@ float4 main(Varyings input) : SV_Target {
 #else
     float sdfgamma = tilePropsVector[ubo_index].sdfgamma / input.dash_width;
 #endif
-    float edge_alpha = clamp(min(dist - (input.width2.y - blur2), input.width2.x - dist) / blur2, 0.0, 1.0);
-    float sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
-    float alpha = edge_alpha * sdf_alpha;
+    float alpha = clamp(min(dist - (input.width2.y - blur2), input.width2.x - dist) / blur2, 0.0, 1.0) *
+                  smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
 #ifdef PROJECTION_GLOBE
     float ndotl = mln_globe_ndotl(input.globe_normal);
@@ -601,14 +574,7 @@ float4 main(Varyings input) : SV_Target {
     float ndotl = paintParams.light_ambient.w;
 #endif
     float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
-#ifdef LINE_HEIGHT
-    drawn *= props.raised_opacity;
-    if (raised_line_discards(input.raised, raised_line_writes_depth(dist, input.width2, edge_alpha, sdf_alpha, drawn.a))) {
-        discard;
-    }
-#endif
-    return drawn;
-}
 ",
+        FINISH_RAISED_LINE,
     ],
 };

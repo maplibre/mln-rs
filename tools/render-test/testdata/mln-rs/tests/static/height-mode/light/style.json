@@ -140,15 +140,6 @@
       }
     },
     {
-      "id": "line",
-      "type": "line",
-      "source": "line",
-      "paint": {
-        "line-color": "blue",
-        "line-width": 6
-      }
-    },
-    {
       "id": "road",
       "type": "line",
       "source": "road",
@@ -164,6 +155,15 @@
       "paint": {
         "fill-extrusion-color": "#ccc",
         "fill-extrusion-height": 300
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 6
       }
     }
   ]

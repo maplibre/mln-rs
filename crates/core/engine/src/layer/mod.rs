@@ -150,7 +150,7 @@ pub use crate::layer::layer_type::EvaluatedLayer;
 pub use crate::layer::layout::{BuildCx, Layout, LayoutCx, layers_by_id};
 pub use crate::layer::render_layer::{
     DynamicPlacementParams, EvaluateCx, Evaluation, FrameQuery, GroundDepth, Layer, LayerValues, OnTerrain, PrepareCx,
-    Raised, RenderLayerBase, ShadersCx, TileCx, UpdateCx,
+    RenderLayerBase, ShadersCx, TileCx, UpdateCx,
 };
 pub use crate::layer::tile_input::{
     DemTiles, Features, ImageId, LayerBucket, NoTiles, RasterTile, RasterTileContent, RasterTiles, TileData, TileInput,

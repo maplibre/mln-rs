@@ -63,7 +63,7 @@ macro_rules! project_line {
 #endif
 
 #ifdef LINE_HEIGHT
-    out.v_raised = vec3<f32>(extrudedPos, drawable.raised_part);
+    out.v_tile_at = extrudedPos;
 #endif
 
     // Calculate gamma scale
@@ -74,31 +74,22 @@ macro_rules! project_line {
     };
 }
 
-/// Which fragments of a raised line are its draw's.
-macro_rules! raised_fragment {
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+macro_rules! finish_raised_line {
     () => {
         r"
 #ifdef LINE_HEIGHT
-// Whether the fragment is of the draw of a raised line that writes depth: the
-// line inside its antialiased edges, and at least the middle half of it,
-// however thin or blurred it is. The other draw has the edges, through which
-// what is drawn later behind the line shows. `shown` is how much of a dash or a
-// pattern is there.
-fn raised_line_writes_depth(dist: f32, width2: vec2<f32>, alpha: f32, shown: f32, drawn: f32) -> bool {
-    let from_edge = select(width2.x - dist, min(width2.x - dist, dist - width2.y), width2.y > 0.0);
-    let half_width = select(width2.x, (width2.x - width2.y) / 2.0, width2.y > 0.0);
-    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
-}
-
-// Whether another draw of the raised line, or another tile, has the fragment.
-// A stencil mask of the tile lies on the ground and can't clip what is above
-// it, so this clips by the line's place in the tile's plane. The tile ends a
-// hundredth of a pixel early on both sides, so that of the tiles on either side
-// of a seam through pixels' centers one draws them, whatever the rounding.
-fn raised_line_discards(raised: vec3<f32>, writes_depth: bool) -> bool {
-    let at = raised.xy + fwidth(raised.xy) * 0.01;
-    return any(at < vec2<f32>(0.0)) || any(at >= vec2<f32>(8192.0)) || writes_depth != (raised.z < 0.5);
-}
+    // A stencil mask of the tile lies on the ground and can't clip what is above
+    // it, so this clips by the line's place in the tile's plane. The tile ends a
+    // hundredth of a pixel early on both sides, so that of the tiles on either side
+    // of a seam through pixels' centers one draws them, whatever the rounding.
+    let tile_at = in.v_tile_at + fwidth(in.v_tile_at) * 0.01;
+    if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0))) {
+        discard;
+    }
+    return drawn * props.raised_opacity;
+#else
+    return drawn;
 #endif
 "
     };
@@ -155,7 +146,7 @@ struct VertexOutput {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    @location(11) v_raised: vec3<f32>,
+    @location(11) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -223,7 +214,6 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
-        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -255,7 +245,7 @@ struct FragmentInput {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    @location(11) v_raised: vec3<f32>,
+    @location(11) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -354,16 +344,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let ndotl = paintParams.light_ambient.w;
 #endif
     let drawn = mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
-#ifdef LINE_HEIGHT
-    let raised = drawn * props.raised_opacity;
-    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, pattern_color.a, raised.a))) {
-        discard;
-    }
-    return raised;
-#else
-    return drawn;
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     )),
     prelude: None,
@@ -408,7 +391,7 @@ struct VertexOutput {
     @location(10) @interpolate(flat) v_dash_width: f32,
 #endif
 #ifdef LINE_HEIGHT
-    @location(12) v_raised: vec3<f32>,
+    @location(12) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -512,7 +495,6 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
-        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -549,7 +531,7 @@ struct FragmentInput {
     @location(10) @interpolate(flat) v_dash_width: f32,
 #endif
 #ifdef LINE_HEIGHT
-    @location(12) v_raised: vec3<f32>,
+    @location(12) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -622,16 +604,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let ndotl = paintParams.light_ambient.w;
 #endif
     let drawn = mln_fog(mln_light(color * (alpha * opacity * sdf_alpha), ndotl, props.lighting_mix), in.position.w);
-#ifdef LINE_HEIGHT
-    let raised = drawn * props.raised_opacity;
-    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, sdf_alpha, raised.a))) {
-        discard;
-    }
-    return raised;
-#else
-    return drawn;
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     )),
     prelude: None,
@@ -668,7 +643,7 @@ struct VertexOutput {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    @location(8) v_raised: vec3<f32>,
+    @location(8) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -735,7 +710,6 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
-        raised_fragment!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -764,7 +738,7 @@ struct FragmentInput {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    @location(8) v_raised: vec3<f32>,
+    @location(8) v_tile_at: vec2<f32>,
 #endif
 };
 
@@ -814,16 +788,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let ndotl = paintParams.light_ambient.w;
 #endif
     let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
-#ifdef LINE_HEIGHT
-    let raised = drawn * props.raised_opacity;
-    if (raised_line_discards(in.v_raised, raised_line_writes_depth(dist, in.v_width2, alpha, 1.0, raised.a))) {
-        discard;
-    }
-    return raised;
-#else
-    return drawn;
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     )),
     prelude: None,

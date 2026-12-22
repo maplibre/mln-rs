@@ -34,8 +34,7 @@ pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
 pub(crate) const LINE_GRADIENT: Define = LINE.define(LINE_GRADIENT_DEFINE);
 
 /// The define of the line programs' variants that draw lines at their
-/// height, in two parts ([`RaisedPart`](super::layer::RaisedPart)), and clip
-/// them to their tile.
+/// height, and clip them to their tile.
 pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
 
 /// The tile's color ramp texture, read under [`LINE_GRADIENT`].

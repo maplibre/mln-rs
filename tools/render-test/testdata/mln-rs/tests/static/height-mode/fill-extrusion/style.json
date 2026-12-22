@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Buildings that draw after raised lines hide those behind them, and are hidden by those before them, however thin, translucent or blurred.",
+      "description": "Buildings hide a raised line behind them, and not one before them.",
       "width": 256,
       "height": 256
     }
@@ -84,63 +84,6 @@
         ]
       }
     },
-    "line0": {
-      "type": "geojson",
-      "data": {
-        "type": "LineString",
-        "coordinates": [
-          [
-            -0.015,
-            -0.004,
-            150
-          ],
-          [
-            0.015,
-            -0.004,
-            150
-          ]
-        ]
-      },
-      "heightMode": "absolute"
-    },
-    "line1": {
-      "type": "geojson",
-      "data": {
-        "type": "LineString",
-        "coordinates": [
-          [
-            -0.015,
-            -0.004,
-            200
-          ],
-          [
-            0.015,
-            -0.004,
-            200
-          ]
-        ]
-      },
-      "heightMode": "absolute"
-    },
-    "line2": {
-      "type": "geojson",
-      "data": {
-        "type": "LineString",
-        "coordinates": [
-          [
-            -0.015,
-            -0.004,
-            250
-          ],
-          [
-            0.015,
-            -0.004,
-            250
-          ]
-        ]
-      },
-      "heightMode": "absolute"
-    },
     "line3": {
       "type": "geojson",
       "data": {
@@ -189,32 +132,12 @@
       }
     },
     {
-      "id": "thin",
-      "type": "line",
-      "source": "line0",
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
       "paint": {
-        "line-color": "blue",
-        "line-width": 1
-      }
-    },
-    {
-      "id": "translucent",
-      "type": "line",
-      "source": "line1",
-      "paint": {
-        "line-color": "blue",
-        "line-width": 5,
-        "line-opacity": 0.4
-      }
-    },
-    {
-      "id": "blurred",
-      "type": "line",
-      "source": "line2",
-      "paint": {
-        "line-color": "blue",
-        "line-width": 8,
-        "line-blur": 6
+        "fill-extrusion-color": "#ccc",
+        "fill-extrusion-height": 300
       }
     },
     {
@@ -233,15 +156,6 @@
       "paint": {
         "line-color": "red",
         "line-width": 5
-      }
-    },
-    {
-      "id": "buildings",
-      "type": "fill-extrusion",
-      "source": "buildings",
-      "paint": {
-        "fill-extrusion-color": "#ccc",
-        "fill-extrusion-height": 300
       }
     }
   ]

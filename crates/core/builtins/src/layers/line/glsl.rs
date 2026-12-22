@@ -82,31 +82,20 @@ macro_rules! line_constants {
     };
 }
 
-/// Discards the fragments of a raised line that aren't its draw's.
-macro_rules! raised_fragment {
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+macro_rules! finish_raised_line {
     () => {
         r"
 #ifdef LINE_HEIGHT
-// Whether the fragment is of the draw of a raised line that writes depth: the
-// line inside its antialiased edges, and at least the middle half of it,
-// however thin or blurred it is. The other draw has the edges, through which
-// what is drawn later behind the line shows. `shown` is how much of a dash or a
-// pattern is there.
-bool raised_line_writes_depth(highp float dist, highp vec2 width2, float alpha, float shown, highp float drawn) {
-    highp float from_edge = width2.y > 0.0 ? min(width2.x - dist, dist - width2.y) : width2.x - dist;
-    highp float half_width = width2.y > 0.0 ? (width2.x - width2.y) / 2.0 : width2.x;
-    return (alpha >= 0.99 || from_edge >= half_width / 2.0) && shown >= 0.5 && drawn >= 0.0625;
-}
-
-// Whether another draw of the raised line, or another tile, has the fragment.
-// A stencil mask of the tile lies on the ground and can't clip what is above
-// it, so this clips by the line's place in the tile's plane. The tile ends a
-// hundredth of a pixel early on both sides, so that of the tiles on either side
-// of a seam through pixels' centers one draws them, whatever the rounding.
-bool raised_line_discards(highp vec3 raised, bool writes_depth) {
-    highp vec2 at = raised.xy + fwidth(raised.xy) * 0.01;
-    return any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, vec2(8192.0))) || writes_depth != (raised.z < 0.5);
-}
+    // A stencil mask of the tile lies on the ground and can't clip what is above
+    // it, so this clips by the line's place in the tile's plane. The tile ends a
+    // hundredth of a pixel early on both sides, so that of the tiles on either side
+    // of a seam through pixels' centers one draws them, whatever the rounding.
+    highp vec2 tile_at = v_tile_at + fwidth(v_tile_at) * 0.01;
+    if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0)))) {
+        discard;
+    }
+    fragColor *= props.raised_opacity;
 #endif
 "
     };
@@ -168,7 +157,7 @@ macro_rules! project_line {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    v_raised = vec3(extrudedPos, MLN_ELEM(drawableVector).raised_part);
+    v_tile_at = extrudedPos;
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -212,7 +201,7 @@ MLN_LOC(7) out highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(8) out highp vec3 v_raised;
+MLN_LOC(8) out highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -294,12 +283,9 @@ MLN_LOC(7) in highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(8) in highp vec3 v_raised;
+MLN_LOC(8) in highp vec2 v_tile_at;
 #endif
 
-",
-        raised_fragment!(),
-        r"
 void main() {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(v_tile_x)) {
@@ -347,13 +333,9 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-#ifdef LINE_HEIGHT
-    fragColor *= props.raised_opacity;
-    if (raised_line_discards(v_raised, raised_line_writes_depth(dist, v_width2, alpha, 1.0, fragColor.a))) {
-        discard;
-    }
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     ),
 };
@@ -395,7 +377,7 @@ MLN_LOC(10) out highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(11) out highp vec3 v_raised;
+MLN_LOC(11) out highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -488,12 +470,9 @@ MLN_LOC(10) in highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(11) in highp vec3 v_raised;
+MLN_LOC(11) in highp vec2 v_tile_at;
 #endif
 
-",
-        raised_fragment!(),
-        r"
 void main() {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(v_tile_x)) {
@@ -593,13 +572,9 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-#ifdef LINE_HEIGHT
-    fragColor *= props.raised_opacity;
-    if (raised_line_discards(v_raised, raised_line_writes_depth(dist, v_width2, alpha, color.a, fragColor.a))) {
-        discard;
-    }
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     ),
 };
@@ -643,7 +618,7 @@ MLN_LOC(11) out highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(12) out highp vec3 v_raised;
+MLN_LOC(12) out highp vec2 v_tile_at;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -767,16 +742,13 @@ MLN_LOC(11) in highp vec3 v_globe_normal;
 #endif
 
 #ifdef LINE_HEIGHT
-MLN_LOC(12) in highp vec3 v_raised;
+MLN_LOC(12) in highp vec2 v_tile_at;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
 MLN_LOC(10) flat in highp float v_dash_width;
 #endif
 
-",
-        raised_fragment!(),
-        r"
 void main() {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(v_tile_x)) {
@@ -840,9 +812,8 @@ void main() {
 #else
     sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
 #endif
-    float edge_alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0);
-    float sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
-    float alpha = edge_alpha * sdf_alpha;
+    float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
+                  smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
 #ifdef PROJECTION_GLOBE
     highp float ndotl = mln_globe_ndotl(v_globe_normal);
@@ -850,13 +821,9 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-#ifdef LINE_HEIGHT
-    fragColor *= props.raised_opacity;
-    if (raised_line_discards(v_raised, raised_line_writes_depth(dist, v_width2, edge_alpha, sdf_alpha, fragColor.a))) {
-        discard;
-    }
-#endif
-}
+",
+        finish_raised_line!(),
+        r"}
 ",
     ),
 };

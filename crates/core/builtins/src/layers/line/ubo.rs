@@ -21,13 +21,11 @@ uniform_block! {
         /// The rows of the tile's color ramp, under a gradient.
         pub ramp_height: f32,
 
-        /// Which part of a raised line the draw draws
-        /// ([`RaisedPart`](super::layer::RaisedPart)).
-        pub raised_part: f32,
-        pub pad1: f32,
         /// The point under the camera, in tile units, which a raised line's
         /// climbs face.
         pub camera_at: [f32; 2],
+        pub pad1: f32,
+        pub pad2: f32,
     }
 }
 
@@ -48,9 +46,8 @@ uniform_block! {
         pub pattern_from_t: f32,
         pub pattern_to_t: f32,
         pub floorwidth_t: f32,
-
+        pub pad1: f32,
         /// As in [`LineDrawableUBO`].
-        pub raised_part: f32,
         pub camera_at: [f32; 2],
     }
 }
@@ -94,9 +91,9 @@ uniform_block! {
         pub ramp_height: f32,
 
         /// As in [`LineDrawableUBO`].
-        pub raised_part: f32,
-        pub pad1: f32,
         pub camera_at: [f32; 2],
+        pub pad1: f32,
+        pub pad2: f32,
     }
 }
 

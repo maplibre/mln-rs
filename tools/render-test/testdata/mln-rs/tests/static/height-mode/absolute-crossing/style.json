@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A raised line hides a lower one behind it that draws later, which shows through its antialiased edges.",
+      "description": "A raised line draws over one that draws before it, though that one is nearer the camera.",
       "width": 256,
       "height": 256
     }

@@ -8,7 +8,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, Raised, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
@@ -64,28 +64,13 @@ enum LineType {
     GradientSdf,
 }
 
-/// The two draws of each tile's raised lines. All tiles' solid parts draw
-/// before any edges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RaisedPart {
-    /// The lines inside their antialiased edges, which writes depth.
-    Solid = 0,
-    /// The edges, which only test it: what draws behind the lines later shows
-    /// through them.
-    Edges = 1,
-}
-
-impl RaisedPart {
-    const ALL: [RaisedPart; 2] = [RaisedPart::Solid, RaisedPart::Edges];
-
-    fn depth(self) -> Depth {
-        let mask = match self {
-            RaisedPart::Solid => DepthMaskType::ReadWrite,
-            RaisedPart::Edges => DepthMaskType::ReadOnly,
-        };
-        Depth::Volume { mask }
-    }
-}
+/// How much nearer the camera than it is, as a share of its distance, a raised
+/// line tests its depth: about half a pixel, so that a line at height 0 shows
+/// on the planet, whose triangles bend otherwise than its. Over terrain it is a
+/// few pixels: a ribbon is as high across as along its middle, and the ground
+/// may be steep.
+const NEARER: f64 = 5e-4;
+const NEARER_OVER_TERRAIN: f64 = 3e-3;
 
 /// How the draws of a layer of `paint` composite onto `frame`, and what
 /// opacity they have themselves. A raised layer composites with the frame's
@@ -129,7 +114,6 @@ pub(crate) struct LineTile {
 }
 
 /// The blocks of a draw, of the program of its line type.
-#[derive(Clone, Copy)]
 enum LineBlocks {
     Simple(LineDrawableUBO),
     Pattern(LinePatternDrawableUBO, LinePatternTilePropsUBO),
@@ -137,19 +121,6 @@ enum LineBlocks {
 }
 
 impl LineBlocks {
-    /// The blocks of the draw of `part` of raised lines, whose climbs face the
-    /// camera above `camera_at`.
-    fn raised(mut self, part: RaisedPart, camera_at: [f32; 2]) -> Self {
-        let (raised_part, at) = match &mut self {
-            LineBlocks::Simple(drawable) => (&mut drawable.raised_part, &mut drawable.camera_at),
-            LineBlocks::Pattern(drawable, _) => (&mut drawable.raised_part, &mut drawable.camera_at),
-            LineBlocks::Sdf(drawable, _) => (&mut drawable.raised_part, &mut drawable.camera_at),
-        };
-        *raised_part = f32::from(part as u8);
-        *at = camera_at;
-        self
-    }
-
     /// Pushes `draw` of `mesh` of the tile `tile`, with the blocks and
     /// `projection`, into `group`.
     fn push(self, group: &mut Group, mesh: &Mesh, tile: OverscaledTileID, projection: &ProjectionUBO, draw: Draw) {
@@ -423,8 +394,7 @@ impl Layer for RenderLineLayer {
         self.build_tile(cx, render_data, binders, &render_data.layer.paint, passes)
     }
 
-    /// Pushes the frame's draws of the layer, those of each of its tiles: of
-    /// raised lines, one for each of their parts.
+    /// Pushes the frame's draws of the layer, those of each of its tiles.
     fn prepare(
         &mut self,
         cx: &mut PrepareCx<'_, '_, Self>,
@@ -467,35 +437,33 @@ impl Layer for RenderLineLayer {
             });
             if let (Some(raised), Some(heights)) = (raised, &mut cached.heights) {
                 let (ground, tile_id) = (cx.frame.ground.as_deref(), tile_id.to_unwrapped());
-                if let Some(heights) = heights.update(res, bucket, raised.mode, ground, tile_id) {
+                if let Some(heights) = heights.update(res, bucket, raised, ground, tile_id) {
                     cached.mesh.bind_vertices(res, &heights);
                 }
             }
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
             if let Some((blocks, projection)) =
-                self.uniforms(&cx.values.evaluated, &tile, cached, raised, cx.frame, res)
+                self.uniforms(&cx.values.evaluated, &tile, cached, raised.is_some(), cx.frame, res)
             {
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
                     opaque: cached.passes.contains(Pass::Opaque),
-                    clip: !tile_clip,
-                    ..Draw::DEFAULT
+                    // Stencil masks lie on the ground and can't clip what is
+                    // above it.
+                    clip: !tile_clip && raised.is_none(),
+                    // Raised lines hide behind what is before them, but, like
+                    // others, draw over whatever drew earlier.
+                    depth: if raised.is_some() {
+                        Depth::Volume { mask: DepthMaskType::ReadOnly }
+                    } else {
+                        Draw::DEFAULT.depth
+                    },
                 };
                 if let Some(atlases) = &cached.atlases {
                     atlases.bind(&cached.mesh, res, cx.frame);
                 }
-                if raised.is_none() {
-                    blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
-                    continue;
-                }
-                let camera_at = raised::camera_at(cx.frame.view, &tile_id.to_unwrapped()).as_vec2().to_array();
-                for part in RaisedPart::ALL {
-                    // A mesh's seq stays far below 2^56.
-                    let order = ((part as i64) << 56) + draw.order;
-                    let draw = Draw { order, depth: part.depth(), clip: false, ..draw };
-                    blocks.raised(part, camera_at).push(out.main(), &cached.mesh, tile_id, &projection, draw);
-                }
+                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
             }
         }
 
@@ -711,9 +679,9 @@ impl RenderLineLayer {
         if raised.is_some() && bucket.raised.len() != bucket.vertices.len() {
             return None;
         }
-        let flat = raised.zip(heights.as_mut()).and_then(|(raised, heights)| {
-            heights.update(res, bucket, raised.mode, None, UnwrappedTileID::new(0, 0, 0))
-        });
+        let flat = raised
+            .zip(heights.as_mut())
+            .and_then(|(raised, heights)| heights.update(res, bucket, raised, None, UnwrappedTileID::new(0, 0, 0)));
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
         let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
             .into_iter()
@@ -794,7 +762,7 @@ impl RenderLineLayer {
         layer: &EvaluatedLayer<Line>,
         tile: &LineUniformTile<'_>,
         cached: &LineTile,
-        raised: Option<Raised>,
+        raised: bool,
         frame: &LayerFrame<'_>,
         res: &mut Resources<'_>,
     ) -> Option<(LineBlocks, ProjectionUBO)> {
@@ -812,15 +780,16 @@ impl RenderLineLayer {
             anchor: *evaluated.line_translate_anchor.uniform(),
             ..TileTransform::NONE
         };
-        let projection = if let Some(raised) = raised {
+        let projection = if raised {
             // As extrusions project, whose depth raised lines test: over
             // terrain, with the matrix that the ground's depth is of.
             let matrix = if frame.terrain { TileMatrix::Main } else { TileMatrix::NearClipped };
-            let nearer = raised.nearer(frame.terrain);
+            let nearer = if frame.terrain { NEARER_OVER_TERRAIN } else { NEARER };
             tile_projection_ubo_nearer(&tile_id, frame, TileTransform { matrix, ..transform }, nearer)
         } else {
             tile_projection_ubo(&tile_id, frame, transform)
         };
+        let camera_at = if raised { raised::camera_at(frame.view, &tile_id).as_vec2().to_array() } else { [0.0; 2] };
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
@@ -834,9 +803,9 @@ impl RenderLineLayer {
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
                 ramp_height,
-                raised_part: 0.0,
+                camera_at,
                 pad1: 0.0,
-                camera_at: [0.0; 2],
+                pad2: 0.0,
             }),
             LineType::Pattern => {
                 let texture_size =
@@ -851,8 +820,8 @@ impl RenderLineLayer {
                     pattern_from_t: binders.line_pattern.interpolation_factor(zoom).0,
                     pattern_to_t: binders.line_pattern.interpolation_factor(zoom).1,
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
-                    raised_part: 0.0,
-                    camera_at: [0.0; 2],
+                    camera_at,
+                    pad1: 0.0,
                 };
                 let pattern = evaluated.line_pattern.faded();
                 let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| cast_tlbr(position.tlbr()));
@@ -922,9 +891,9 @@ impl RenderLineLayer {
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
                     atlas_height: sdf.atlas_height,
                     ramp_height,
-                    raised_part: 0.0,
+                    camera_at,
                     pad1: 0.0,
-                    camera_at: [0.0; 2],
+                    pad2: 0.0,
                 };
                 let tile_props = LineSDFTilePropsUBO { sdfgamma: sdf.sdfgamma, mix: crossfade.t, pad1: 0.0, pad2: 0.0 };
                 LineBlocks::Sdf(drawable, tile_props)

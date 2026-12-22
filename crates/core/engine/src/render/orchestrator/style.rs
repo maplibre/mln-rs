@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::feature_transform::SourceTransforms;
 use crate::layer::layer_drawing::ChangedBuckets;
-use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, Raised, RenderLayer};
+use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
 use crate::map::MapMode;
 use crate::render::events::Repaint;
 use crate::render::frame::Frame;
@@ -158,31 +158,12 @@ impl RenderOrchestrator {
         min
     }
 
-    /// Tells each layer of the frame whose source's positions have heights
-    /// how to draw them.
+    /// Tells each layer of the frame what the heights of its source's
+    /// positions are above, if it draws them.
     pub(super) fn raise_layers(&mut self, frame: &Frame) {
-        for (at, &index) in frame.layers.iter().enumerate() {
-            let layer = &*self.layers[index as usize];
-            let raised = self.source_heights(layer).map(|heights| {
-                let style = layer.base().style.base();
-                let (mut order, mut casings) = (0, 0);
-                for &under in &frame.layers[..at] {
-                    let under = self.layers[under as usize].base();
-                    if let Some(raised) = under.raised {
-                        let under = under.style.base();
-                        // Layers with different filters mostly draw different
-                        // features, and one without draws all.
-                        let shares_features = under.source == style.source
-                            && (under.filter == style.filter
-                                || under.filter.expression.is_none()
-                                || style.filter.expression.is_none());
-                        order += 1;
-                        casings = casings.max(raised.casings + u32::from(shares_features));
-                    }
-                }
-                Raised { mode: heights.mode, order, casings }
-            });
-            self.layers[index as usize].set_raised(raised);
+        for &index in &frame.layers {
+            let heights = self.source_heights(&*self.layers[index as usize]);
+            self.layers[index as usize].set_raised(heights.map(|heights| heights.mode));
         }
     }
 
