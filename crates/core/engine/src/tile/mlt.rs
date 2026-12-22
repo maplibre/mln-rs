@@ -429,16 +429,6 @@ impl Column {
     }
 }
 
-/// The triangles of a layer's tessellated polygons.
-struct Triangles {
-    /// Three indices per triangle, each into its feature's decoded vertices
-    /// (see [`GeometryCollection::triangles`]).
-    indices: Arc<[u32]>,
-    /// Each feature's range of `indices`; `None` for a feature without
-    /// triangles.
-    of_feature: Vec<Option<Range<usize>>>,
-}
-
 /// The lines or rings of a feature, as the vertices they take.
 enum Parts {
     /// A point, or the points of a multi-point, as one line.
@@ -457,8 +447,6 @@ struct Layer {
     /// first.
     columns: Vec<(String, Column)>,
     column_index: HashMap<String, usize>,
-    /// Pre-tessellated polygon triangles, rebased lazily on first geometry read.
-    triangles: OnceLock<Option<Triangles>>,
 }
 
 impl Layer {
@@ -472,7 +460,6 @@ impl Layer {
                 .map(|id| PresentVec::from_present(id.dense_values(), id.feature_count(), id.iter_optional())),
             columns: Vec::new(),
             column_index: HashMap::default(),
-            triangles: OnceLock::new(),
         };
         let mut names = parsed.iterate_prop_names().map(|name| name.to_string());
         let mut next_name = || names.next().ok_or_else(|| "property column count mismatch".to_owned());
@@ -643,9 +630,8 @@ impl Layer {
         })
     }
 
-    /// The geometry of feature `index`, scaled to [`EXTENT`]. Decoding
-    /// closes polygon rings, which the tile stores without their closing
-    /// vertex.
+    /// The geometry of feature `index`, scaled to [`EXTENT`], with a tessellated polygon's triangles.
+    /// Decoding closes polygon rings, which the tile stores without their closing vertex.
     fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
         let vertices = self.geometry.vertices().unwrap_or(&[]);
         let scale = f64::from(EXTENT) / f64::from(self.extent);
@@ -667,7 +653,7 @@ impl Layer {
             }
             Ok(coords)
         };
-        let mut geometry = match self.parts(index)? {
+        Ok(match self.parts(index)? {
             Parts::Points(points) => {
                 GeometryCollection::from(vec![points.into_iter().map(vertex).collect::<Result<Vec<_>, _>>()?])
             }
@@ -675,47 +661,24 @@ impl Layer {
                 GeometryCollection::from(lines.into_iter().map(|l| line(l, false)).collect::<Result<Vec<_>, _>>()?)
             }
             Parts::Rings(rings) => {
-                GeometryCollection::from(rings.into_iter().map(|r| line(r, true)).collect::<Result<Vec<_>, _>>()?)
+                let mut geometry = GeometryCollection::from(
+                    rings.iter().map(|r| line(r.clone(), true)).collect::<Result<Vec<_>, _>>()?,
+                );
+                if let Some(triangles) = self.corners(index).and_then(|corners| rebase_triangles(corners, &rings)) {
+                    geometry.set_triangles(triangles);
+                }
+                geometry
             }
-        };
-        if self.geometry.index_buffer().is_some()
-            && let Some(triangles) = self.triangles.get_or_init(|| self.triangles())
-            && let Some(Some(range)) = triangles.of_feature.get(index)
-        {
-            geometry.set_triangles(Arc::clone(&triangles.indices), range.clone());
-        }
-        Ok(geometry)
+        })
     }
 
-    /// The triangles of the tessellated polygons.
-    /// The triangle offsets give every feature a run of the index buffer, an empty one for a point or a line.
-    /// A polygon gets no triangles if its run is missing or names a vertex outside the polygon.
-    fn triangles(&self) -> Option<Triangles> {
-        let values = &self.geometry;
-        let (indices, offsets) = (values.index_buffer()?, values.triangle_offsets()?);
-        let mut rebased = Vec::with_capacity(indices.len());
-        let mut of_feature = vec![None; self.len()];
-        let (mut ring_lens, mut ring_shifts) = (Vec::new(), Vec::new());
-        for (index, &t) in values.vector_types().iter().enumerate() {
-            if !matches!(t, GeometryType::Polygon | GeometryType::MultiPolygon) {
-                continue;
-            }
-            let Some(run) = offsets.get(index..index + 2) else { break };
-            let Some(corners) = indices.get(run[0] as usize * 3..run[1] as usize * 3) else { break };
-            if corners.is_empty() {
-                continue;
-            }
-            let (Ok(Parts::Rings(rings)), Ok(vertices)) = (self.parts(index), values.vertex_range(index)) else {
-                continue;
-            };
-            ring_lens.clear();
-            ring_lens.extend(rings.iter().map(|r| (r.len() as u32, (r.len() + usize::from(!r.is_empty())) as u32)));
-            let first = rebased.len();
-            if rebase_triangles(corners, vertices.start as u32, &ring_lens, &mut ring_shifts, &mut rebased) {
-                of_feature[index] = Some(first..rebased.len());
-            }
-        }
-        Some(Triangles { indices: Arc::from(rebased), of_feature })
+    /// Feature `index`'s run of the index buffer, three corners per triangle, each a vertex of the layer.
+    /// `None` for a feature without triangles.
+    fn corners(&self, index: usize) -> Option<&[u32]> {
+        let (indices, offsets) = (self.geometry.index_buffer()?, self.geometry.triangle_offsets()?);
+        let run = *offsets.get(index)? as usize..*offsets.get(index + 1)? as usize;
+        let corners = indices.as_chunks::<3>().0.get(run)?.as_flattened();
+        (!corners.is_empty()).then_some(corners)
     }
 
     /// Groups by geometry type and by each key's value code
@@ -824,48 +787,41 @@ impl MltFeature<'_> {
     }
 }
 
-/// Appends `corners`, the triangles of a feature as indices of the layer's
-/// vertices, to `out` as indices of the feature's decoded vertices; returns
-/// `false`, appending nothing, when a corner is not one of the feature's
-/// vertices.
-///
-/// `first_vertex` is the feature's first vertex in the layer, and `rings`
-/// the stored and decoded vertex counts of its rings. A ring decodes one
-/// vertex longer than it is stored when decoding closes it, which moves the
-/// vertices of the rings after it up by one. `ring_shifts` is scratch space.
-fn rebase_triangles(
-    corners: &[u32],
-    first_vertex: u32,
-    rings: &[(u32, u32)],
-    ring_shifts: &mut Vec<(u32, u32)>,
-    out: &mut Vec<u32>,
-) -> bool {
-    // The first stored vertex of each ring, and how far decoding moves it.
-    ring_shifts.clear();
-    let (mut stored, mut decoded) = (0u32, 0u32);
-    for &(stored_len, decoded_len) in rings {
-        ring_shifts.push((stored, decoded - stored));
-        // A malformed tile's offsets can make any counts.
-        match (stored.checked_add(stored_len), decoded.checked_add(decoded_len)) {
-            (Some(next_stored), Some(next_decoded)) if decoded_len >= stored_len => {
-                (stored, decoded) = (next_stored, next_decoded);
-            }
-            _ => return false,
+/// Maps `corners` from indices of the layer's vertices to indices of the polygon's decoded vertices.
+/// `rings` are the polygon's rings as ranges of the layer's vertices, back to back as [`Layer::parts`] gives them.
+/// Decoding adds a closing vertex to each ring that isn't empty, which moves the rings after it up by one.
+/// Returns `None` if a corner isn't a vertex of the rings.
+fn rebase_triangles(corners: &[u32], rings: &[Range<usize>]) -> Option<Arc<[u32]>> {
+    let first = rings.first()?.start;
+    let count = rings.last()?.end.checked_sub(first)?;
+    // One lookup per corner costs far less than a binary search over the rings.
+    // One ring moves no corner, so it needs no table.
+    let mut shifts = Vec::new();
+    if rings.len() > 1 {
+        shifts.reserve_exact(count);
+        let mut closed = 0;
+        for ring in rings {
+            shifts.extend(std::iter::repeat_n(closed, ring.len()));
+            closed += u32::from(!ring.is_empty());
         }
     }
-    // Only a closing vertex before the last ring moves any corner.
-    let moved = ring_shifts.last().is_some_and(|&(_, shift)| shift > 0);
-    let first = out.len();
-    for &corner in corners {
-        let i = corner.wrapping_sub(first_vertex);
-        if i >= stored {
-            out.truncate(first);
-            return false;
-        }
-        let shift = if moved { ring_shifts[ring_shifts.partition_point(|&(start, _)| start <= i) - 1].1 } else { 0 };
-        out.push(i + shift);
-    }
-    true
+    let rebase = |corner: u32| {
+        let i = (corner as usize).checked_sub(first)?;
+        let shift = if shifts.is_empty() { (i < count).then_some(0)? } else { *shifts.get(i)? };
+        (i as u32).checked_add(shift)
+    };
+    let mut rejected = false;
+    // A slice's mapped iterator has an exact length, so the `Arc` is allocated once and written in place.
+    let rebased: Arc<[u32]> = corners
+        .iter()
+        .map(|&corner| {
+            rebase(corner).unwrap_or_else(|| {
+                rejected = true;
+                0
+            })
+        })
+        .collect();
+    (!rejected).then_some(rebased)
 }
 
 #[cfg(test)]
@@ -974,36 +930,15 @@ mod tests {
         assert_eq!(polygon.geometry().unwrap().triangles(), [1, 2, 0]);
     }
 
-    fn rebase(corners: &[u32], first_vertex: u32, rings: &[(u32, u32)]) -> Option<Vec<u32>> {
-        let mut out = vec![7];
-        let ok = rebase_triangles(corners, first_vertex, rings, &mut Vec::new(), &mut out);
-        assert_eq!(out[0], 7, "kept what was there");
-        ok.then(|| out[1..].to_vec())
-    }
-
     #[test]
+    #[expect(clippy::single_range_in_vec_init, reason = "a polygon of one ring")]
     fn rebases_corners_past_closing_vertices() {
-        // A ring of 4 stored vertices closed by decoding, an empty ring, a
-        // ring stored closed, and a ring closed by decoding.
-        let rings = [(4, 5), (0, 0), (3, 3), (3, 4)];
-        assert_eq!(rebase(&[10, 13, 14, 16, 17, 19], 10, &rings), Some(vec![0, 3, 5, 7, 8, 10]));
+        // Rings of 4, 0, 3 and 3 vertices, starting at vertex 10.
+        // Decoding adds a closing vertex to each ring that isn't empty.
+        let rings = [10..14, 14..14, 14..17, 17..20];
+        assert_eq!(rebase_triangles(&[10, 13, 14, 16, 17, 19], &rings).as_deref(), Some(&[0, 3, 5, 7, 9, 11][..]));
         // One ring: its closing vertex moves nothing.
-        assert_eq!(rebase(&[2, 3, 5], 2, &[(4, 5)]), Some(vec![0, 1, 3]));
-    }
-
-    /// A malformed tile's ring counts, overflowing or decoding shorter than
-    /// stored, and corners outside the feature's vertices rebase nothing.
-    #[test]
-    fn malformed_rings_and_corners_rebase_nothing() {
-        for (corners, first_vertex, rings) in [
-            (&[0, 1, 2][..], 0, &[(u32::MAX, 0), (1, 2)][..]),
-            (&[0, 1, 2], 0, &[(u32::MAX, u32::MAX), (1, 2)]),
-            (&[0, 1, 2], 0, &[(4, 3)]),
-            (&[1, 2, 3], 2, &[(4, 5)]),
-            (&[2, 3, 6], 2, &[(4, 5)]),
-        ] {
-            assert_eq!(rebase(corners, first_vertex, rings), None, "{corners:?} from {first_vertex} in {rings:?}");
-        }
+        assert_eq!(rebase_triangles(&[2, 3, 5], &[2..6]).as_deref(), Some(&[0, 1, 3][..]));
     }
 
     /// A varint holds a `u32` in at most five bytes, the fifth with its top
@@ -1023,13 +958,16 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::single_range_in_vec_init, reason = "a polygon of one ring")]
     fn rejects_corners_outside_the_feature() {
-        let rings = [(4, 5), (3, 4)];
         // Past the feature's last vertex.
-        assert_eq!(rebase(&[0, 1, 7], 0, &rings), None);
+        assert_eq!(rebase_triangles(&[2, 3, 6], &[2..6]), None);
+        assert_eq!(rebase_triangles(&[0, 1, 7], &[0..4, 4..7]), None);
         // Before its first.
-        assert_eq!(rebase(&[5, 6, 4], 5, &rings), None);
-        assert_eq!(rebase(&[0, 1, 2], 0, &[]), None);
+        assert_eq!(rebase_triangles(&[1, 2, 3], &[2..6]), None);
+        assert_eq!(rebase_triangles(&[5, 6, 4], &[5..9, 9..12]), None);
+        // Without rings.
+        assert_eq!(rebase_triangles(&[0, 1, 2], &[]), None);
     }
 
     #[test]
