@@ -273,8 +273,10 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("horizon-fog-blend").interpolated(),
             PropertyInfo::paint("sky-horizon-blend").interpolated(),
             PropertyInfo::paint("atmosphere-blend").interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:atmosphere-rim-blend").interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:atmosphere-halo-color").interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:atmosphere-rim-blend")
+                .interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:atmosphere-halo-color")
+                .interpolated(),
             PropertyInfo::paint("org.maplibre.mlnrs:atmosphere-halo-size").interpolated(),
         ],
     ),
