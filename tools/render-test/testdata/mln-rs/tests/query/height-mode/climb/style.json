@@ -1,0 +1,76 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query of a box doesn't find a line aligned to the map where it goes straight up, which doesn't draw.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          108,
+          87
+        ],
+        [
+          148,
+          107
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 14,
+  "pitch": 60,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  300
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 20
+      }
+    }
+  ]
+}

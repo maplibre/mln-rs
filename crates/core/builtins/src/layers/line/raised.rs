@@ -253,6 +253,10 @@ pub(crate) fn hit(
         let meters = heights.meters.get(first..first + points.len()).unwrap_or_default();
         first += points.len();
         for segment in places(points, meters, closed, pieces).windows(2) {
+            // Aligned to the map, a line doesn't draw where it goes straight up.
+            if !faces_viewport && segment[0].at == segment[1].at {
+                continue;
+            }
             let Some(places) = in_tile(segment[0], segment[1]) else { continue };
             let [from, to] = places.map(|place| DVec2::new(f64::from(place.at.x), f64::from(place.at.y)));
             let units = f64::from(region.pixels_to_tile_units)
