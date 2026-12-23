@@ -50,7 +50,18 @@ struct CityPreset {
     bearing: f64,
 }
 
+/// The first is the one that the showcase opens on.
 const CITIES: &[CityPreset] = &[
+    CityPreset {
+        id: "seattle",
+        name: "Seattle",
+        subtitle: "I-5 & I-90, deck over deck",
+        lat: 47.5950,
+        lon: -122.3205,
+        zoom: 16.0,
+        pitch: 62.0,
+        bearing: -22.0,
+    },
     CityPreset {
         id: "san-francisco",
         name: "San Francisco",
@@ -80,16 +91,6 @@ const CITIES: &[CityPreset] = &[
         zoom: 14.8,
         pitch: 66.0,
         bearing: 10.0,
-    },
-    CityPreset {
-        id: "seattle",
-        name: "Seattle",
-        subtitle: "I-5 & I-90, deck over deck",
-        lat: 47.5950,
-        lon: -122.3205,
-        zoom: 16.0,
-        pitch: 62.0,
-        bearing: -22.0,
     },
 ];
 
@@ -289,7 +290,7 @@ pub(crate) struct SunlightProbe {
 impl Default for SunlightProbe {
     fn default() -> Self {
         Self {
-            active_city: "san-francisco".to_owned(),
+            active_city: CITIES[0].id.to_owned(),
             time_hours: 16.75,
             animate: false,
             directional_intensity: None,
@@ -780,10 +781,13 @@ mod tests {
         let before = layers(&map);
         let mut lab = Lab::new();
         lab.select_probe(Some("sunlight"), &mut map);
+        lab.set_control("places", ControlValue::String("innsbruck".into()), &mut map);
+        assert!(map.source("lab-freeways").is_none());
+        assert_eq!(layers(&map), before);
         lab.set_control("places", ControlValue::String("seattle".into()), &mut map);
         assert!(map.source("lab-freeways").is_some());
         assert!(layers(&map).contains(&"lab-freeways-deck-3".to_owned()), "{:?}", layers(&map));
-        lab.set_control("places", ControlValue::String("innsbruck".into()), &mut map);
+        lab.select_probe(None, &mut map);
         assert!(map.source("lab-freeways").is_none());
         assert_eq!(layers(&map), before);
     }
