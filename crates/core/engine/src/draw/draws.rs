@@ -28,7 +28,7 @@ use mln_gfx::gpu::{CompileJob, DepthState, Gpu, StencilState, TargetFormats};
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
 use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use mln_gfx::shaders::program::{BufferKind, Program, Projection};
+use mln_gfx::shaders::program::{BufferKind, Program, Projection, Variants};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_style::collections::VecSet;
@@ -480,7 +480,12 @@ impl Pushes {
             match buffer.kind {
                 BufferKind::Uniform(block) => {
                     let Some((_, range)) = shared.iter().find(|(given, _)| same_block(given, block)) else {
-                        debug_assert!(false, "draws of {} without their uniform block {}", of.program.name, block.name);
+                        debug_assert!(
+                            buffer.variants != Variants::All,
+                            "draws of {} without their uniform block {}",
+                            of.program.name,
+                            block.name
+                        );
                         continue;
                     };
                     buffers.write_uniform(gpu, id, &shared_bytes[range.clone()], context.device());

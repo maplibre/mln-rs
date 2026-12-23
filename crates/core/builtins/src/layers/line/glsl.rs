@@ -1,6 +1,7 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the lines'
 //! programs.
 
+use mln_engine::draw::shadow::glsl::shadow_sample;
 use mln_gfx::shaders::block::{Block, UniformBlock};
 use mln_gfx::shaders::source::Precision::{self, Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
@@ -110,6 +111,9 @@ macro_rules! finish_raised_line {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
+#ifdef SHADOWS
+    fragColor.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(v_shadow_coord, shadow.params.w);
+#endif
 #ifdef LINE_HEIGHT
     fragColor *= props.raised_opacity;
 #endif
@@ -239,11 +243,26 @@ macro_rules! project_line {
 #ifdef PROJECTION_GLOBE
     gl_Position.z = min(gl_Position.z, gl_Position.w * 0.999999);
 #endif
+    // Preserve the projected footprint of casters above the shadow volume.
+    if (props.shadow_caster != 0u) {
+#ifdef MLN_GL
+        gl_Position.z = max(gl_Position.z, -gl_Position.w);
+#else
+        gl_Position.z = max(gl_Position.z, 0.0);
+#endif
+    }
+#endif
+#ifdef SHADOWS
+    highp vec4 seen = vec4(gl_Position.xyw, 1.0);
+    v_shadow_coord = vec3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);
     float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
+    if (props.shadow_caster != 0u) {
+        extrude_length_with_perspective = extrude_length_without_perspective;
+    }
     v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     v_width2 = vec2(outset, inset);
@@ -286,6 +305,9 @@ MLN_LOC(7) out highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(8) out highp vec2 v_tile_at;
+#endif
+#ifdef SHADOWS
+MLN_LOC(9) out highp vec3 v_shadow_coord;
 #endif
 
 void main() {
@@ -338,6 +360,7 @@ void main() {
 ",
             ),
             fragment: concat!(
+                shadow_sample!(),
                 r"
 
 MLN_LOC(0) in vec2 v_normal;
@@ -367,6 +390,9 @@ MLN_LOC(7) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(8) in highp vec2 v_tile_at;
+#endif
+#ifdef SHADOWS
+MLN_LOC(9) in highp vec3 v_shadow_coord;
 #endif
 
 void main() {
@@ -465,6 +491,9 @@ MLN_LOC(10) out highp vec3 v_globe_normal;
 #ifdef LINE_HEIGHT
 MLN_LOC(11) out highp vec2 v_tile_at;
 #endif
+#ifdef SHADOWS
+MLN_LOC(12) out highp vec3 v_shadow_coord;
+#endif
 
 void main() {
 #ifndef HAS_UNIFORM_u_blur
@@ -519,6 +548,7 @@ void main() {
 ",
             ),
             fragment: concat!(
+                shadow_sample!(),
                 r"#ifdef GL_ES
 precision highp float;
 #endif
@@ -554,6 +584,9 @@ MLN_LOC(10) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(11) in highp vec2 v_tile_at;
+#endif
+#ifdef SHADOWS
+MLN_LOC(12) in highp vec3 v_shadow_coord;
 #endif
 
 void main() {
@@ -706,6 +739,9 @@ MLN_LOC(11) out highp vec3 v_globe_normal;
 #ifdef LINE_HEIGHT
 MLN_LOC(12) out highp vec2 v_tile_at;
 #endif
+#ifdef SHADOWS
+MLN_LOC(13) out highp vec3 v_shadow_coord;
+#endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
 MLN_LOC(10) flat out highp float v_dash_width;
@@ -790,6 +826,7 @@ void main() {
 ",
             ),
             fragment: concat!(
+                shadow_sample!(),
                 r"
 
 MLN_LOC(0) in vec2 v_normal;
@@ -825,6 +862,9 @@ MLN_LOC(11) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(12) in highp vec2 v_tile_at;
+#endif
+#ifdef SHADOWS
+MLN_LOC(13) in highp vec3 v_shadow_coord;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)

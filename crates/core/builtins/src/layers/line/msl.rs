@@ -1,5 +1,6 @@
 //! The MSL of the lines' programs.
 
+use mln_engine::draw::shadow::msl::shadow_sample;
 use mln_gfx::shaders::source::MslSource;
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -41,6 +42,9 @@ macro_rules! finish_raised_line {
     const float ndotl = paintParams.light_ambient.w;
 #endif
     float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+#if defined(SHADOWS)
+    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
+#endif
 #if defined(LINE_HEIGHT)
     drawn *= props.raised_opacity;
 #endif
@@ -161,14 +165,23 @@ macro_rules! project_line {
 ",
             line_geometry!($kind, project),
             r"
+    float4 clip_position = position;
 #if defined(LINE_HEIGHT) && defined(PROJECTION_GLOBE)
-    const float4 clip_position = float4(position.xy, min(position.z, position.w * 0.999999), position.w);
-#else
-    const float4 clip_position = position;
+    clip_position.z = min(position.z, position.w * 0.999999);
+#endif
+    if (props.shadow_caster != 0u) {
+        clip_position.z = max(clip_position.z, 0.0);
+    }
+#if defined(SHADOWS)
+    const float4 seen = float4(position.xyw, 1.0);
+    const float3 shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
 #endif
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
-    const float extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
+    float extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
+    if (props.shadow_caster != 0u) {
+        extrude_length_with_perspective = extrude_length_without_perspective;
+    }
 ")
     };
 }
@@ -181,6 +194,7 @@ macro_rules! line_pattern_source {
             source: concat!(
                 line_constants!(),
                 line_geometry!($kind, helpers),
+                shadow_sample!(),
                 r"
 
 struct FragmentStage {
@@ -191,6 +205,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
+#if defined(SHADOWS)
+    float3 shadow_coord;
 #endif
     float2 width2;
     float linesofar;
@@ -255,6 +272,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
+#endif
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -387,6 +407,7 @@ macro_rules! line_sdf_source {
             source: concat!(
                 line_constants!(),
                 line_geometry!($kind, helpers),
+                shadow_sample!(),
                 r"
 
 struct FragmentStage {
@@ -397,6 +418,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
+#if defined(SHADOWS)
+    float3 shadow_coord;
 #endif
     float2 width2;
     float2 normal;
@@ -479,6 +503,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
+#endif
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -587,6 +614,7 @@ macro_rules! line_source {
             source: concat!(
                 line_constants!(),
                 line_geometry!($kind, helpers),
+                shadow_sample!(),
                 r"
 
 struct FragmentStage {
@@ -597,6 +625,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
+#if defined(SHADOWS)
+    float3 shadow_coord;
 #endif
     float2 width2;
     float2 normal;
@@ -652,6 +683,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
+#endif
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,

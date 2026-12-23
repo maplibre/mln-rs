@@ -3,6 +3,7 @@ use std::sync::Once;
 
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding, point_bounds};
 use mln_engine::draw::projection::{SCENE_DEPTH_SETBACK, TileMatrix, TileTransform, tile_projection_ubo_with_depth};
+use mln_engine::draw::shadow::FrameShadow;
 use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     Uniforms, VertexBinding, refresh_paint_attributes,
@@ -38,7 +39,7 @@ use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex, Position, 
 use crate::layers::line::programs;
 use crate::layers::line::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO, LineSDFDrawableUBO,
-    LineSDFTilePropsUBO,
+    LineSDFTilePropsUBO, LineShadowUBO,
 };
 use crate::layers::pattern_layout::{LineLayoutSpec, PatternLayout};
 use crate::layers::segments::SegmentBase;
@@ -119,6 +120,16 @@ enum LineType {
     GradientSdf,
 }
 
+impl LineType {
+    const fn shadow_slot(self) -> TextureSlot {
+        match self {
+            Self::Simple | Self::Gradient => programs::LINE.texture_slot("shadow_map"),
+            Self::Pattern => programs::LINE_PATTERN.texture_slot("shadow_map"),
+            Self::Sdf | Self::GradientSdf => programs::LINE_SDF.texture_slot("shadow_map"),
+        }
+    }
+}
+
 /// What the layer keeps of a tile: the draw of its bucket's lines, as it was
 /// built for the bucket.
 pub(crate) struct LineTile {
@@ -126,6 +137,8 @@ pub(crate) struct LineTile {
     mesh: Mesh,
     /// Shares the stroke buffers, with color writes disabled.
     depth: Option<Mesh>,
+    map_aligned: bool,
+    shadow_map: Option<u64>,
     /// Only ground-relative lines over terrain need a dynamic height buffer.
     ground: Option<Box<GroundHeights>>,
     /// Gives the mesh of a pattern the texture of the tile's icon atlas
@@ -146,13 +159,21 @@ impl LineTile {
     fn meshes(&self) -> impl Iterator<Item = &Mesh> {
         std::iter::once(&self.mesh).chain(&self.depth)
     }
+
+    fn receive(&mut self, res: &mut Resources<'_>, map: Option<&Texture>) {
+        if self.map_aligned && self.shadow_map != map.map(Texture::id) {
+            self.shadow_map = map.map(Texture::id);
+            self.mesh.set_shader_define(res, programs::SHADOWS, map.is_some());
+            self.mesh.set_texture(res, self.line_type.shadow_slot(), map);
+        }
+    }
 }
 
-fn writes_depth(cx: &TileCx<'_, '_, RenderLineLayer>) -> bool {
+fn needs_depth(cx: &TileCx<'_, '_, RenderLineLayer>, map_aligned: bool) -> bool {
     let paint = &cx.values.evaluated.paint;
-    cx.base.writes_late_depth
-        && *paint.line_layer_opacity.uniform() >= 1.0
-        && *paint.line_layer_blend.uniform() == LayerBlendType::Normal
+    *paint.line_layer_opacity.uniform() >= 1.0
+        && ((cx.base.writes_late_depth && *paint.line_layer_blend.uniform() == LayerBlendType::Normal)
+            || (map_aligned && cx.frame.shadow.is_some()))
 }
 
 /// The blocks of a draw, of the program of its line type.
@@ -408,7 +429,9 @@ impl Layer for RenderLineLayer {
         } else {
             Evaluation::NONE
         };
+        let alignment = cx.values.style.layout.line_pitch_alignment.as_constant();
         Evaluation {
+            casts_shadow: evaluation.draws && alignment != Some(&AlignmentType::Viewport),
             drapes_by_bearing,
             lighting_mix: crate::layers::draped_lighting_mix(*evaluated.line_lighting_mix.uniform()),
             ..evaluation
@@ -419,7 +442,7 @@ impl Layer for RenderLineLayer {
     /// gradient, its ramp is of the layer's color ramp.
     fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &LineTile) -> bool {
         tile.passes == render_passes(cx.values)
-            && tile.depth.is_some() == writes_depth(cx)
+            && tile.depth.is_some() == needs_depth(cx, tile.map_aligned)
             && tile.color_ramp_version.is_none_or(|version| version == self.color_ramp_version)
     }
 
@@ -482,7 +505,11 @@ impl Layer for RenderLineLayer {
         let raised = cx.base.raised;
         let opacity = *paint.line_layer_opacity.uniform();
         let blend = *paint.line_layer_blend.uniform();
-        let mut writes_depth = false;
+        let shadow = cx.frame.shadow.as_deref().filter(|_| raised);
+        let receiver = shadow.and_then(FrameShadow::view_receiver);
+        let map = shadow.filter(|_| receiver.is_some()).map(FrameShadow::map);
+        let mut casts = false;
+        let writes_depth = cx.base.writes_late_depth && opacity >= 1.0 && blend == LayerBlendType::Normal;
         // On targets that can't share depth with a composite, a normal
         // blend can still test depth by applying opacity per fragment.
         let direct = raised && !cx.frame.composites_with_frame_depth && blend == LayerBlendType::Normal;
@@ -522,6 +549,7 @@ impl Layer for RenderLineLayer {
                 }
             }
             cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
+            cached.receive(res, map);
             for mesh in cached.meshes() {
                 refresh_paint_attributes(mesh, res, changes, |res| {
                     binders.bind_paint(res, render_data.geometry(), evaluated).vertices
@@ -552,9 +580,16 @@ impl Layer for RenderLineLayer {
                     }
                 }
                 blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
-                if let Some(mesh) = &cached.depth {
-                    writes_depth = true;
-                    let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
+                let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
+                if cached.map_aligned
+                    && let (Some(shadow), Some(caster)) = (shadow, &cached.depth)
+                {
+                    let projection = shadow.caster_projection(&tile.tile_id, transform);
+                    let cast = Draw { order: caster.seq(), opaque: true, depth, ..draw };
+                    blocks.push(out.shadow(), caster, tile_id, &projection, cast, mask);
+                    casts = true;
+                }
+                if writes_depth && let Some(mesh) = &cached.depth {
                     let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
                     blocks.push(out.late_depth(), mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
                 }
@@ -562,6 +597,14 @@ impl Layer for RenderLineLayer {
         }
 
         let props = Self::props(&cx.values.evaluated, raised, if direct { opacity } else { 1.0 }, cx.frame);
+        if let (Some(shadow), Some([row0, row1, row2])) = (shadow, receiver) {
+            let [r, g, b] = shadow.ground_darkening(cx.frame.light, props.lighting_mix);
+            let block = LineShadowUBO { params: [r, g, b, shadow.receiver_bias()], row0, row1, row2 };
+            out.main().block(&block);
+        }
+        if casts {
+            out.shadow().block(&LineEvaluatedPropsUBO { depth_only: 1, shadow_caster: 1, ..props });
+        }
         out.main().block(&props);
         if writes_depth {
             out.late_depth().block(&LineEvaluatedPropsUBO { depth_only: 1, ..props });
@@ -720,7 +763,9 @@ impl RenderLineLayer {
         evaluated: &LinePaintProperties<PossiblyEvaluated>,
         passes: Passes,
     ) -> Option<LineTile> {
-        let needs_depth = writes_depth(cx);
+        // A camera-facing ribbon has no fixed footprint under the light.
+        let map_aligned = cx.base.raised && tile_bucket.bucket.heights.is_some() && !tile_bucket.bucket.mesh.viewport();
+        let needs_depth = needs_depth(cx, map_aligned);
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let paint = binders.bind_paint(res, geometry, evaluated);
@@ -836,6 +881,8 @@ impl RenderLineLayer {
         Some(LineTile {
             mesh,
             depth,
+            map_aligned,
+            shadow_map: None,
             ground,
             atlases,
             line_type,
@@ -1046,7 +1093,7 @@ impl RenderLineLayer {
             },
             raised_opacity,
             depth_only: 0,
-            pad1: 0.0,
+            shadow_caster: 0,
             pad2: 0.0,
             pad3: 0.0,
         }

@@ -473,13 +473,19 @@ impl RenderOrchestrator {
             && *paint_parameters.light.intensity.uniform() > 0.0
             && layers().any(RenderLayer::casts_shadow);
         let content_elevation_m = if shadow_wanted {
-            let mut min_rel = f64::from(self.min_content_elevation(frame));
+            // An orbit should not spread the shadow map's 16 bits over
+            // hundreds of kilometers at street zoom. Fit raised receivers
+            // within one camera distance. Higher casters still project
+            // their footprints, clamped to the light's near plane.
+            let view = paint_parameters.view();
+            let limit = view.camera_to_center_distance() * view.meters_per_pixel();
+            let min_rel = f64::from(self.min_content_elevation(frame, -limit as f32));
             let mut max_rel = 0.0_f64;
             for &index in &frame.layers {
                 let layer = &*self.layers[index as usize];
-                let (layer_min, layer_max) = layer.base().elevation_bounds;
-                min_rel = min_rel.min(f64::from(layer_min));
-                max_rel = max_rel.max(f64::from(layer_max)).max(f64::from(layer.base().evaluation.max_elevation));
+                let height = f64::from(layer.base().elevation_bounds.1);
+                let top = if layer.base().raised { height.min(limit) } else { height };
+                max_rel = max_rel.max(top).max(f64::from(layer.base().evaluation.max_elevation));
                 if let Some(source_id) = layer_source_id(layer)
                     && let Some(tiles) = self.source_tiles(source_id)
                 {

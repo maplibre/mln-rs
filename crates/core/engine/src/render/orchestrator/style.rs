@@ -128,7 +128,7 @@ impl RenderOrchestrator {
     /// Lowest content elevation in meters (0 or negative) across `frame`'s
     /// visible layers and their active tiles' buckets, used to extend the far
     /// plane below ground.
-    pub(super) fn min_content_elevation(&self, frame: &Frame) -> f32 {
+    pub(super) fn min_content_elevation(&self, frame: &Frame, raised_floor: f32) -> f32 {
         let mut min = 0.0_f32;
         for &index in &frame.layers {
             let layer = &*self.layers[index as usize];
@@ -136,9 +136,8 @@ impl RenderOrchestrator {
             if evaluation.min_elevation < min {
                 min = evaluation.min_elevation;
             }
-            if layer.base().elevation_bounds.0 < min {
-                min = layer.base().elevation_bounds.0;
-            }
+            let floor = layer.base().elevation_bounds.0;
+            min = min.min(if layer.base().raised { floor.max(raised_floor) } else { floor });
             if evaluation.min_elevation_from_buckets
                 && let Some(source) = layer_source_id(layer).and_then(|id| self.source_tiles(id))
             {
@@ -177,7 +176,7 @@ impl RenderOrchestrator {
             }
         }
 
-        let min_elevation = self.min_content_elevation(frame);
+        let min_elevation = self.min_content_elevation(frame, f32::NEG_INFINITY);
         if min_elevation < 0.0 {
             let tile_projections = std::mem::take(&mut frame.transform.tile_projections);
             let view = frame.transform.view.with_min_content_elevation(f64::from(min_elevation));

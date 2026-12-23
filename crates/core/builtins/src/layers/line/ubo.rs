@@ -115,9 +115,20 @@ uniform_block! {
         pub lighting_mix: f32,
         pub raised_opacity: f32,
         pub depth_only: u32,
-        pub pad1: f32,
+        pub shadow_caster: u32,
         pub pad2: f32,
         pub pad3: f32,
+    }
+}
+
+uniform_block! {
+    /// Shadow darkening and bias, and rows mapping clip X, Y, W and 1
+    /// to the shadow map's UV and depth.
+    pub struct LineShadowUBO {
+        pub params: [f32; 4],
+        pub row0: [f32; 4],
+        pub row1: [f32; 4],
+        pub row2: [f32; 4],
     }
 }
 

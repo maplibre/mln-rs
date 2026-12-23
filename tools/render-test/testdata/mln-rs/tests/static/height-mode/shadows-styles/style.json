@@ -1,0 +1,174 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The shadows of a dashed line, a line with a gap, one with a pattern and one along a gradient have their shapes.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0.0,
+    0.0
+  ],
+  "zoom": 17.8,
+  "pitch": 45,
+  "bearing": -20,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      250,
+      50
+    ],
+    "intensity": 0.6,
+    "shadow-intensity": 1.0
+  },
+  "sprite": "local://sprites/emerald",
+  "sources": {
+    "l0": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00080848,
+            -0.00050306,
+            10
+          ],
+          [
+            0.00080848,
+            -0.00014373,
+            10
+          ]
+        ]
+      },
+      "lineMetrics": false
+    },
+    "l1": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00080848,
+            -0.00034136,
+            10
+          ],
+          [
+            0.00080848,
+            1.797e-05,
+            10
+          ]
+        ]
+      },
+      "lineMetrics": false
+    },
+    "l2": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00080848,
+            -0.00017966,
+            10
+          ],
+          [
+            0.00080848,
+            0.00017966,
+            10
+          ]
+        ]
+      },
+      "lineMetrics": false
+    },
+    "l3": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00080848,
+            -1.797e-05,
+            10
+          ],
+          [
+            0.00080848,
+            0.00034136,
+            10
+          ]
+        ]
+      },
+      "lineMetrics": true
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e6e9ec"
+      }
+    },
+    {
+      "id": "dashed",
+      "type": "line",
+      "source": "l0",
+      "paint": {
+        "line-color": "royalblue",
+        "line-width": 6,
+        "line-dasharray": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "id": "gap",
+      "type": "line",
+      "source": "l1",
+      "paint": {
+        "line-color": "crimson",
+        "line-width": 2,
+        "line-gap-width": 5
+      }
+    },
+    {
+      "id": "pattern",
+      "type": "line",
+      "source": "l2",
+      "paint": {
+        "line-color": "black",
+        "line-width": 8,
+        "line-pattern": "generic_icon"
+      }
+    },
+    {
+      "id": "gradient",
+      "type": "line",
+      "source": "l3",
+      "paint": {
+        "line-color": "black",
+        "line-width": 6,
+        "line-gradient": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "line-progress"
+          ],
+          0,
+          "blue",
+          1,
+          "red"
+        ]
+      }
+    }
+  ]
+}

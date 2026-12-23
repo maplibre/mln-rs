@@ -15,7 +15,7 @@ use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::projection::TileTransform;
 use crate::draw::store::{Texture, TextureKey};
-use crate::render::light::EvaluatedLight;
+use crate::render::light::{EvaluatedLight, GroundLight};
 use crate::render::paint_parameters::OpenPass;
 use crate::render::terrain::TerrainElevation;
 use crate::tile::UnwrappedTileID;
@@ -61,6 +61,30 @@ impl FrameShadow {
     #[must_use]
     pub fn caster_projection(&self, tile_id: &UnwrappedTileID, transform: TileTransform) -> ProjectionUBO {
         self.fit.caster_projection(tile_id, &self.view, transform)
+    }
+
+    /// How much a shadow darkens flat ground with the lighting mix `mix`, by
+    /// channel, for a layer above the ground to match it.
+    #[must_use]
+    pub fn ground_darkening(&self, light: &EvaluatedLight, mix: f32) -> [f32; 3] {
+        let params = self.params();
+        GroundLight::of(light, &self.view).shadow_darkening_rgb(params.intensity, params.ground_darkening, mix)
+    }
+
+    /// The rows of the matrix that takes `(x, y, w, 1)` of a clip position to
+    /// `(u, v, depth)` in the shadow map. One matrix serves the whole frame, on a
+    /// flat map and a globe. `None` without perspective, where `w` is constant and
+    /// doesn't locate a point.
+    #[must_use]
+    pub fn view_receiver(&self) -> Option<[[f32; 4]; 3]> {
+        self.fit.view_receiver
+    }
+
+    /// The depth bias that keeps a flat surface from shadowing itself.
+    #[must_use]
+    pub fn receiver_bias(&self) -> f32 {
+        let params = self.params();
+        params.depth_bias + params.normal_bias_m * self.frame_receiver().flat_z[2].abs()
     }
 
     /// Per-frame affine shadow receiver transform shared by all tiles.
