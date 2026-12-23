@@ -974,13 +974,14 @@ mod tests {
 
         #[test]
         fn tile_layout_discovers_heights_only_for_the_source_layer_that_has_them() {
+            use mln_style::layer::SourceKind;
+            use mln_style::range::Range;
+            use serde_json::json;
+
             use crate::exec::pool::TaskGroup;
             use crate::map::MapMode;
             use crate::tests::{OneTile, layer, pool, pool_store, render_layer, style};
             use crate::tile::{DataTileID, TileData};
-            use mln_style::layer::SourceKind;
-            use mln_style::range::Range;
-            use serde_json::json;
 
             let axis =
                 mlt_core::ZAxis { mode: mlt_core::HeightMode::Absolute, step: mlt_core::ZStep::new(-1).unwrap() };
