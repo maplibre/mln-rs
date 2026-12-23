@@ -189,7 +189,7 @@ impl Position {
         DVec2::from_array(self.xy.map(f64::from))
     }
 
-    fn distance(self, to: Self, units_per_meter: f64) -> f64 {
+    pub(crate) fn distance(self, to: Self, units_per_meter: f64) -> f64 {
         let rise = (f64::from(to.z) - f64::from(self.z)) * units_per_meter;
         (self.map().distance_squared(to.map()) + rise * rise).sqrt()
     }
@@ -245,6 +245,7 @@ pub(crate) struct Elevation<'a> {
     pub(crate) units_per_meter: f64,
     pub(crate) granularity: u32,
     pub(crate) vertices: &'a mut Vec<Position>,
+    pub(crate) neighbors: Option<&'a mut Vec<[Position; 2]>>,
 }
 
 /// The buffers that meshing a line reuses.
@@ -272,12 +273,12 @@ pub(crate) fn add_line(
     scratch.triangles.clear();
     let points = &mut scratch.points;
     points.clear();
-    let (units_per_meter, raised) = if let Some(elevation) = elevation {
+    let (units_per_meter, raised, neighbors) = if let Some(elevation) = elevation {
         raised_positions(points, line, elevation.meters, elevation.granularity, options.closed);
-        (elevation.units_per_meter, Some(elevation.vertices))
+        (elevation.units_per_meter, Some(elevation.vertices), elevation.neighbors)
     } else {
         points.extend(line.iter().map(|&p| Position::new(p, 0.0)));
-        (0.0, None)
+        (0.0, None, None)
     };
     points.dedup();
     if options.closed && points.first() != points.last() {
@@ -291,9 +292,10 @@ pub(crate) fn add_line(
         .clip
         .map(|clip| Clip { clip, length: points.windows(2).map(|s| s[0].distance(s[1], units_per_meter)).sum() });
     let first = vertices.len();
-    let mut buffers = Buffers { vertices, progress: clip.is_some().then_some(progress), raised };
+    let mut buffers = Buffers { vertices, progress: clip.is_some().then_some(progress), raised, neighbors };
     Strip {
         buffers: &mut buffers,
+        beside: Default::default(),
         first,
         triangles: &mut scratch.triangles,
         last: [None; 2],
@@ -314,6 +316,7 @@ struct Buffers<'a> {
     vertices: &'a mut Vec<LineLayoutVertex>,
     progress: Option<&'a mut Vec<LineProgressVertex>>,
     raised: Option<&'a mut Vec<Position>>,
+    neighbors: Option<&'a mut Vec<[Position; 2]>>,
 }
 
 impl VertexBuffer for Buffers<'_> {
@@ -328,6 +331,9 @@ impl VertexBuffer for Buffers<'_> {
         }
         if let Some(raised) = &mut self.raised {
             raised.push_copy(source);
+        }
+        if let Some(neighbors) = &mut self.neighbors {
+            neighbors.push_copy(source);
         }
     }
 }
@@ -454,6 +460,7 @@ impl Corner {
 /// A triangle strip being added to a line's vertices.
 struct Strip<'a, 'b> {
     buffers: &'a mut Buffers<'b>,
+    beside: [Position; 2],
     units_per_meter: f64,
     /// The line's first vertex, which the triangles count from.
     first: usize,
@@ -466,9 +473,58 @@ struct Strip<'a, 'b> {
 }
 
 impl Strip<'_, '_> {
+    /// A facing ribbon forms its joins after projection. Store the cap
+    /// length in the extrusion and the fraction of the turn and miter
+    /// limit in the offset, with the same sign as the vertex side.
+    fn add_facing_line(&mut self, points: &[Position], options: &LineOptions) {
+        // The shader fans these pairs across a round join.
+        const ROUND_JOIN: u32 = 6;
+        let n = points.len();
+        let closed = options.closed;
+        let (pairs, miter_limit) = match options.join {
+            LineJoinType::Miter => (2, f64::from(options.miter_limit)),
+            LineJoinType::Round => (ROUND_JOIN, f64::from(options.round_limit)),
+            LineJoinType::Bevel => (2, 1.05),
+        };
+        for (i, &at) in points.iter().enumerate() {
+            let before = i.checked_sub(1).or(closed.then(|| n - 2)).map(|i| points[i]);
+            let after = points.get(i + 1).or(closed.then(|| &points[1])).copied();
+            if i > 0 {
+                self.advance(points[i - 1], at, DVec2::ZERO);
+            }
+            self.beside = [before.unwrap_or(at), after.unwrap_or(at)];
+            let mut add = |along: f64, turn: f64, round: VertexRound| {
+                self.add_pair(at, DVec2::new(along, 0.0), DVec2::new(turn, miter_limit), 0.0, 0.0, round);
+            };
+            if before.is_some() && after.is_some() {
+                for pair in 0..pairs {
+                    add(0.0, f64::from(pair) / f64::from(pairs - 1), VertexRound::Sharp);
+                }
+                continue;
+            }
+            // The cap extends backward at the start and forward at the end.
+            let along = if before.is_some() { 1.0 } else { -1.0 };
+            let cap = match options.cap {
+                LineCapType::Butt => None,
+                LineCapType::Square => Some(VertexRound::Sharp),
+                LineCapType::Round => Some(VertexRound::Round),
+            };
+            let mut ends = [Some((0.0, VertexRound::Sharp)), cap.map(|round| (along, round))];
+            if before.is_none() {
+                ends.reverse();
+            }
+            for (along, round) in ends.into_iter().flatten() {
+                add(along, 0.0, round);
+            }
+        }
+    }
+
     /// Adds the vertices of `points`, which have no repeated point and
     /// repeat the first at the end of a ring.
     fn add_line(&mut self, points: &[Position], options: &LineOptions) {
+        if self.buffers.neighbors.is_some() {
+            return self.add_facing_line(points, options);
+        }
         let n = points.len();
         let closed = options.closed;
         let sharp_corner_offset = match options.overscaling.max(1) {
@@ -552,6 +608,7 @@ impl Strip<'_, '_> {
                 break;
             }
             self.distance += from.distance(reset, self.units_per_meter);
+            self.beside = [from, to];
             self.add_pair(reset, normal, normal, 0.0, 0.0, VertexRound::Sharp);
             from = reset;
             length = from.distance(to, self.units_per_meter);
@@ -693,6 +750,9 @@ impl Strip<'_, '_> {
         if let Some(raised) = &mut self.buffers.raised {
             raised.push(at);
         }
+        if let Some(neighbors) = &mut self.buffers.neighbors {
+            neighbors.push(self.beside);
+        }
         self.buffers.vertices.push(LineLayoutVertex::new(
             at.point(),
             extrude,
@@ -736,8 +796,13 @@ mod tests {
         let mut progress = Vec::new();
         let mut triangles = Indexed { indexes: &mut Vec::new(), segments: &mut Vec::new() };
         let options = LineOptions { clip: Some(LineClip { start: 0.1, end: 0.9, row: 2 }), ..LineOptions::default() };
-        let elevation =
-            Elevation { meters: &[-1.0, 2.0, 2.0], units_per_meter: 2.0, granularity: 1, vertices: &mut positions };
+        let elevation = Elevation {
+            meters: &[-1.0, 2.0, 2.0],
+            units_per_meter: 2.0,
+            granularity: 1,
+            vertices: &mut positions,
+            neighbors: None,
+        };
         let length = add_line(
             &mut Vec::new(),
             &mut progress,
@@ -757,8 +822,13 @@ mod tests {
         for top in [80_000.0, f32::MAX] {
             let mut positions = Vec::new();
             let mut triangles = Indexed { indexes: &mut Vec::new(), segments: &mut Vec::new() };
-            let elevation =
-                Elevation { meters: &[0.0, top], units_per_meter: 1.0, granularity: 1, vertices: &mut positions };
+            let elevation = Elevation {
+                meters: &[0.0, top],
+                units_per_meter: 1.0,
+                granularity: 1,
+                vertices: &mut positions,
+                neighbors: None,
+            };
             add_line(
                 &mut Vec::new(),
                 &mut Vec::new(),
@@ -817,7 +887,13 @@ mod tests {
         let options = LineOptions { clip: Some(LineClip { start: 0.25, end: 0.5, row: 5 }), ..LineOptions::default() };
         let mut positions = Vec::new();
         let meters: Vec<_> = line.iter().map(|p| f32::from(p.x) + f32::from(p.y)).collect();
-        let elevation = Elevation { meters: &meters, units_per_meter: 1.0, granularity: 1, vertices: &mut positions };
+        let elevation = Elevation {
+            meters: &meters,
+            units_per_meter: 1.0,
+            granularity: 1,
+            vertices: &mut positions,
+            neighbors: None,
+        };
         add_line(
             &mut vertices,
             &mut progress,

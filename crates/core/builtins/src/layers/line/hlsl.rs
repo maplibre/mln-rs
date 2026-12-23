@@ -37,7 +37,38 @@ const PROJECT_LINE: &str = r"
 // 'special' normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
 
-void project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
+#ifdef LINE_VIEWPORT
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : float2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    float2 per_pixel = lengths * focal * at.w / max(float2(length(arrives), length(leaves)), float2(shortest, shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    float2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+        float angle = atan2(sin_angle, cos_angle) * turn;
+        way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    float2 right = float2(-way.y, way.x);
+    float along = lerp(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return float3(right, along);
+}
+#endif
+
+float project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
@@ -58,6 +89,35 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
+#ifdef LINE_VIEWPORT
+#ifdef LINE_HEIGHT
+    float height_m = input.a_height;
+#else
+    float height_m = 0.0;
+#endif
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    float4 center = projectTileFor3D(pos, height_m);
+    float4 before = projectTileFor3D(input.a_before.xy, input.a_before.z);
+    float4 after = projectTileFor3D(input.a_after.xy, input.a_after.z);
+    float2 join = -normal.y * float2(input.a_offset_normal) * LINE_NORMAL_SCALE;
+    float2 lengths = float2(input.a_before.w, input.a_after.w);
+    float3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    float2 right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    float farther = (-normal.y * outset - offset) * sideways.z;
+    float2 dist = -normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    float2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
+    output.position = center + float4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    float2 extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    output.tile_x = antimeridianClipX(pos);
+    output.globe_normal = globeSurfaceNormal(pos, float2(0.0, 0.0));
+#endif
+#else
+    float farther = 0.0;
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -89,6 +149,7 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.position = applyLayerDepth(mul(MLN_PROJECTION.matrix, float4(pos + offset2 / ratio, 0.0, 1.0)) + projected_extrude);
 #endif
 #endif
+#endif
 #ifdef LINE_HEIGHT
     output.tile_at = (extrudedPos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
 #ifdef PROJECTION_GLOBE
@@ -102,6 +163,7 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
+    return farther;
 }
 ";
 
@@ -296,8 +358,8 @@ Varyings main(VertexInput input) {
 
     float4 data = float4(input.a_data);
 
-    project_line(input, output, gapwidth, offset, width);
-    output.linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+    float farther = project_line(input, output, gapwidth, offset, width);
+    output.linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE + farther;
     return output;
 }
 ",
@@ -482,7 +544,7 @@ Varyings main(VertexInput input) {
     float4 data = float4(input.a_data);
     float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
 
-    project_line(input, output, gapwidth, offset, width);
+    linesofar += project_line(input, output, gapwidth, offset, width);
 
 #ifdef HAS_UNIFORM_u_dasharray
     float2 patternscale_a = drawableVector[ubo_index].patternscale_a;

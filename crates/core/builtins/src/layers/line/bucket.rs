@@ -21,7 +21,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::{HeightMode, LineCapType};
+use mln_style::types::{AlignmentType, HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
@@ -157,6 +157,7 @@ pub(crate) struct LineHeights {
     pub(crate) mode: HeightMode,
     pub(crate) units_per_meter: f64,
     pub(crate) vertices: GeometryVec<Position>,
+    pub(crate) neighbors: GeometryVec<[Position; 2]>,
     range: Range<f32>,
 }
 
@@ -269,6 +270,7 @@ impl LineBucket {
                     mode: heights.mode,
                     units_per_meter: tile_units_per_ground_meter(world, canonical),
                     vertices: GeometryVec::default(),
+                    neighbors: GeometryVec::default(),
                     range: Range::default(),
                 })
             });
@@ -302,7 +304,15 @@ impl LineBucket {
                 let granularity =
                     super::mesh::pieces(raised.mode, granularity, self.subdivision_granularity.terrain > 1);
                 let positions = raised.vertices.get_mut();
-                Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
+                let neighbors = (*self.layout.line_pitch_alignment.uniform() == AlignmentType::Viewport)
+                    .then(|| raised.neighbors.get_mut());
+                Elevation {
+                    meters,
+                    units_per_meter: raised.units_per_meter,
+                    granularity,
+                    vertices: positions,
+                    neighbors,
+                }
             });
             let length =
                 add_line(vertices, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
@@ -390,7 +400,8 @@ impl Bucket for LineBucket {
             && up.caps().is_some()
             && (heights.mode != HeightMode::Ground || self.subdivision_granularity.terrain <= 1)
         {
-            up.derive(&heights.vertices, |vertices| vertices.iter().map(|p| p.z).collect());
+            up.derive(&heights.vertices, |vertices| heights.samples(vertices, |_| 0.0));
+            heights.neighbors.discard();
             heights.vertices.discard();
         }
         up.vec(&mut self.vertices);

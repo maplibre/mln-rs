@@ -10,6 +10,37 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / (127 / 2))
+
+#if defined(LINE_VIEWPORT)
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+inline float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : float2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    float2 per_pixel = lengths * focal * at.w / max(float2(length(arrives), length(leaves)), float2(shortest, shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    float2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+        float angle = atan2(sin_angle, cos_angle) * turn;
+        way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    float2 right = float2(-way.y, way.x);
+    float along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return float3(right, along);
+}
+#endif
 "#
     };
 }
@@ -64,6 +95,32 @@ macro_rules! project_line {
     const float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     const float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
+#if defined(LINE_VIEWPORT)
+#if defined(LINE_HEIGHT)
+    float height_m = vertx.height;
+#else
+    float height_m = 0.0;
+#endif
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    const float4 center = projectTileFor3D(pos, height_m, projectionVector[uboIndex]);
+    const float4 before = projectTileFor3D(vertx.before.xy, vertx.before.z, projectionVector[uboIndex]);
+    const float4 after = projectTileFor3D(vertx.after.xy, vertx.after.z, projectionVector[uboIndex]);
+    const float2 units_to_pixels = float2(paintParams.units_to_pixels);
+    const float2 join = -v_normal.y * float2(vertx.offset_normal) * LINE_NORMAL_SCALE;
+    const float2 lengths = float2(vertx.before.w, vertx.after.w);
+    const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    const float2 right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    const float farther = (-v_normal.y * outset - offset) * sideways.z;
+    const float2 dist = -v_normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    const float2 to_clip = paintParams.camera_to_center_distance / units_to_pixels;
+    const float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
+    const float4 position = center + float4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    const float2 extrudedPos = pos;
+#else
+    const float farther = 0.0;
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
     const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
@@ -93,6 +150,7 @@ macro_rules! project_line {
 #endif
 #endif
 
+#endif
 #if defined(LINE_HEIGHT) && defined(PROJECTION_GLOBE)
     const float4 clip_position = float4(position.xy, min(position.z, position.w * 0.999999), position.w);
 #else
@@ -190,7 +248,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .linesofar    = linesofar,
+        .linesofar    = linesofar + farther,
 
 #if !defined(HAS_UNIFORM_u_blur)
         .blur         = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
@@ -408,8 +466,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = v_normal,
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .tex_a        = float2(linesofar * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
-        .tex_b        = float2(linesofar * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
+        .tex_a        = float2((linesofar + farther) * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
+        .tex_b        = float2((linesofar + farther) * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
 
 #if defined(LINE_GRADIENT)
         // Along the row of the tile's color ramp that covers the clipped line.

@@ -1,0 +1,113 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Lines that face the viewport are as wide where they go straight up as elsewhere, and join there.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.004
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "flight": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0,
+            0
+          ],
+          [
+            -0.006,
+            0,
+            0
+          ],
+          [
+            -0.006,
+            0,
+            600
+          ],
+          [
+            0.006,
+            0,
+            600
+          ],
+          [
+            0.0062,
+            0,
+            0
+          ],
+          [
+            0.02,
+            0,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "mast": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            400
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "flight",
+      "type": "line",
+      "source": "flight",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 6
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "mast",
+      "type": "line",
+      "source": "mast",
+      "paint": {
+        "line-color": "red",
+        "line-width": 6,
+        "line-dasharray": [
+          2,
+          1
+        ]
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}

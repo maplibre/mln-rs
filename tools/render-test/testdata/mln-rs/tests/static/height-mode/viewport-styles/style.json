@@ -1,0 +1,297 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Dashed, dash by feature, gradient, dashed gradient, patterned and offset lines all face the viewport.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.004
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sprite": "local://sprites/emerald",
+  "sources": {
+    "a": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            -0.008,
+            0
+          ],
+          [
+            0,
+            -0.002,
+            400
+          ],
+          [
+            0.02,
+            -0.008,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "b": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "dash": [
+                3,
+                1
+              ]
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.02,
+                  -0.004,
+                  0
+                ],
+                [
+                  0,
+                  0.002,
+                  400
+                ],
+                [
+                  0.02,
+                  -0.004,
+                  0
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "c": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0,
+            0
+          ],
+          [
+            0,
+            0.006,
+            400
+          ],
+          [
+            0.02,
+            0,
+            0
+          ]
+        ]
+      },
+      "lineMetrics": true,
+      "heightMode": "absolute"
+    },
+    "d": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0.004,
+            0
+          ],
+          [
+            0,
+            0.01,
+            400
+          ],
+          [
+            0.02,
+            0.004,
+            0
+          ]
+        ]
+      },
+      "lineMetrics": true,
+      "heightMode": "absolute"
+    },
+    "e": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0.008,
+            0
+          ],
+          [
+            0,
+            0.014,
+            400
+          ],
+          [
+            0.02,
+            0.008,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "f": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0.012,
+            0
+          ],
+          [
+            0,
+            0.018000000000000002,
+            400
+          ],
+          [
+            0.02,
+            0.012,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "dash",
+      "type": "line",
+      "source": "a",
+      "paint": {
+        "line-color": "red",
+        "line-width": 6,
+        "line-dasharray": [
+          2,
+          1
+        ]
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "dash-by-feature",
+      "type": "line",
+      "source": "b",
+      "paint": {
+        "line-color": "green",
+        "line-width": 6,
+        "line-dasharray": [
+          "get",
+          "dash"
+        ]
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "gradient",
+      "type": "line",
+      "source": "c",
+      "paint": {
+        "line-width": 6,
+        "line-gradient": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "line-progress"
+          ],
+          0,
+          "blue",
+          1,
+          "red"
+        ]
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "dashed-gradient",
+      "type": "line",
+      "source": "d",
+      "paint": {
+        "line-width": 6,
+        "line-dasharray": [
+          2,
+          1
+        ],
+        "line-gradient": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "line-progress"
+          ],
+          0,
+          "blue",
+          1,
+          "red"
+        ]
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "pattern",
+      "type": "line",
+      "source": "e",
+      "paint": {
+        "line-width": 10,
+        "line-pattern": "generic_icon"
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    },
+    {
+      "id": "offset",
+      "type": "line",
+      "source": "f",
+      "paint": {
+        "line-color": "black",
+        "line-width": 3,
+        "line-offset": 6
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}

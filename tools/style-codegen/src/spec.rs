@@ -140,6 +140,25 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
         "property-type": "data-driven"
     });
 
+    spec["layout_line"]["org.maplibre.mlnrs:line-pitch-alignment"] = json!({
+        "type": "enum",
+        "values": {
+            "map": {
+                "doc": "The width of the line follows the map plane."
+            },
+            "viewport": {
+                "doc": "The width of the line follows the screen normal to its projected path."
+            }
+        },
+        "default": "map",
+        "doc": "Orientation of lines with source heights. Other lines stay aligned to the map.",
+        "expression": {
+            "interpolated": false,
+            "parameters": ["zoom"]
+        },
+        "property-type": "data-constant"
+    });
+
     spec["light"]["org.maplibre.mlnrs:ground-lighting-mix"] = json!({
         "type": "number",
         "property-type": "data-constant",

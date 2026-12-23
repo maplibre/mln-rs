@@ -20,12 +20,13 @@ const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 /// The define of the line programs' variants that draw lines at their
 /// height.
 const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
+const LINE_VIEWPORT_DEFINE: &str = "LINE_VIEWPORT";
 
 /// The defines of the line programs that support `line-gradient`.
-const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE];
+const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
 
 /// The defines of the line pattern program.
-const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE];
+const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
 
 /// The define of the line programs' variants that clip to their tile.
 pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
@@ -71,6 +72,11 @@ const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Vari
 /// A raised vertex’s height in meters.
 const LINE_HEIGHTS: Attribute = Attribute::new("height", Float).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
 
+/// A viewport join uses the directions of both projected segments.
+pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
+const LINE_BEFORE: Attribute = Attribute::new("before", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+const LINE_AFTER: Attribute = Attribute::new("after", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
 const LINE_BLUR: Attribute = Attribute::new("blur", Float2);
@@ -110,6 +116,8 @@ pub static LINE: Program = Program {
         LINE_OFFSET,
         LINE_WIDTH,
         LINE_HEIGHTS,
+        LINE_BEFORE,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[LINE_COLOR_RAMP],
@@ -149,6 +157,8 @@ pub static LINE_PATTERN: Program = Program {
         LINE_PATTERN_FROM,
         LINE_PATTERN_TO,
         LINE_HEIGHTS,
+        LINE_BEFORE,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -191,6 +201,8 @@ pub static LINE_SDF: Program = Program {
         LINE_FLOOR_WIDTH,
         LINE_DASHARRAY,
         LINE_HEIGHTS,
+        LINE_BEFORE,
+        LINE_AFTER,
     ],
     instance_attributes: &[],
     textures: &[IMAGE, LINE_COLOR_RAMP],

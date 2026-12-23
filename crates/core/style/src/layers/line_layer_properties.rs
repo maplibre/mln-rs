@@ -4,7 +4,9 @@
 use crate::color::Color;
 use crate::expression::Image;
 use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
-use crate::types::{LayerBlendType, LineCapType, LineJoinType, TranslateAnchorType};
+use crate::types::{
+    AlignmentType, LayerBlendType, LineCapType, LineJoinType, TranslateAnchorType,
+};
 /// The layout properties of a line layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
@@ -19,6 +21,11 @@ pub struct LineLayoutProperties<S: Stage = Unevaluated> {
     pub line_round_limit: S::Of<f32>,
     #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub line_sort_key: S::Of<f32>,
+    #[property(
+        name = "org.maplibre.mlnrs:line-pitch-alignment",
+        default = AlignmentType::Map
+    )]
+    pub line_pitch_alignment: S::Of<AlignmentType>,
 }
 /// The paint properties of a line layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]

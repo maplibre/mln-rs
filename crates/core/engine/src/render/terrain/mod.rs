@@ -57,7 +57,7 @@ pub(crate) use cover::{ElevationRanges, TerrainCover};
 pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile};
 pub(crate) use drapes::Drapes;
 pub use elevation::{TerrainElevation, TileGround, TileGroundSampler};
-pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_center};
+pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_bounds, point_center};
 use mln_gfx::gpu::Gpu;
 use mln_gfx::shaders::block::Block;
 use mln_gfx::shaders::program::Program;

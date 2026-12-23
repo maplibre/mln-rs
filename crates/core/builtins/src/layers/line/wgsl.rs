@@ -7,6 +7,37 @@ macro_rules! line_constants {
     () => {
         r"
 const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
+
+#ifdef LINE_VIEWPORT
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, miter_limit: f32, lengths: vec2<f32>, focal: f32) -> vec3<f32> {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    var arrives = (at.xy * before.w - before.xy * at.w) * units;
+    var leaves = (after.xy * at.w - at.xy * after.w) * units;
+    let shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = select(vec2<f32>(1.0, 0.0), arrives, length(arrives) > shortest);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    let per_pixel = lengths * focal * at.w / max(vec2<f32>(length(arrives), length(leaves)), vec2<f32>(shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    let cos_angle = dot(arrives, leaves);
+    let cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    var way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    let sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * select(miter_limit, 2.0, sin_angle * side > 0.0) < 1.0) {
+        let angle = atan2(sin_angle, cos_angle) * turn;
+        way = vec2<f32>(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    let right = vec2<f32>(-way.y, way.x);
+    let along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return vec3<f32>(right, along);
+}
+#endif
 "
     };
 }
@@ -15,6 +46,36 @@ macro_rules! project_line {
     () => {
         r"
     let ratio = max(drawable.ratio, 1e-6);
+#ifdef LINE_VIEWPORT
+#ifdef LINE_HEIGHT
+    let height_m = in.height;
+#else
+    let height_m = 0.0;
+#endif
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    let projection = projectionVector[globalIndex.value];
+    let center = projectTileFor3D(pos, height_m, projection);
+    let before = projectTileFor3D(in.before.xy, in.before.z, projection);
+    let after = projectTileFor3D(in.after.xy, in.after.z, projection);
+    let join = -v_normal.y * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE;
+    let lengths = vec2<f32>(in.before.w, in.after.w);
+    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    let right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    let farther = (-v_normal.y * outset - offset) * sideways.z;
+    let dist = -v_normal.y * outset * (right + vec2<f32>(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
+    let position = center + vec4<f32>(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    let extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    out.v_tile_x = antimeridianClipX(pos, projection);
+    out.v_globe_normal = globeSurfaceNormal(pos, vec2<f32>(0.0, 0.0), projection);
+#endif
+#else
+    let farther = 0.0;
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
@@ -52,6 +113,7 @@ macro_rules! project_line {
 #endif
 #endif
 
+#endif
 #ifdef LINE_HEIGHT
     out.v_tile_at = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw;
 #ifdef PROJECTION_GLOBE
@@ -219,7 +281,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;
-    out.v_linesofar = v_linesofar;
+    out.v_linesofar = v_linesofar + farther;
 
     return out;
 }
@@ -481,11 +543,11 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_dash_width = in.dasharray.z;
 #endif
     let tex_a = vec2<f32>(
-        v_linesofar * patternscale_a.x / floorwidth,
+        (v_linesofar + farther) * patternscale_a.x / floorwidth,
         v_normal.y * patternscale_a.y + tex_y_a
     );
     let tex_b = vec2<f32>(
-        v_linesofar * patternscale_b.x / floorwidth,
+        (v_linesofar + farther) * patternscale_b.x / floorwidth,
         v_normal.y * patternscale_b.y + tex_y_b
     );
 

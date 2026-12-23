@@ -10,7 +10,7 @@ use mln_style::expression::EvaluationContext;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Heights};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
-use mln_style::types::HeightMode;
+use mln_style::types::{AlignmentType, HeightMode};
 use smallvec::SmallVec;
 
 use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Position, add_line};
@@ -90,20 +90,47 @@ struct Stroke<'a> {
 }
 
 impl Stroke<'_> {
-    fn project(&self, at: Position, vertex: LineLayoutVertex) -> Vertex {
+    fn height(&self, at: Position) -> f64 {
+        let [x, y] = at.xy;
+        let ground = if self.relative { self.region.ground_height(Point::new(x, y)) } else { 0.0 };
+        ground + f64::from(at.z)
+    }
+
+    fn project(&self, at: Position, vertex: LineLayoutVertex, neighbors: Option<[Position; 2]>) -> Vertex {
         let [x, y] = at.xy;
         let center = Point::new(f64::from(x), f64::from(y));
         let scale = self.region.projector.line_scale_at(&center) * f64::from(self.region.pixels_to_tile_units);
         let normal = DVec2::new(f64::from(vertex.a1[0] & 1), f64::from((vertex.a1[1] & 1) * 2 - 1));
         let extrude = DVec2::new(f64::from(vertex.a2[0]) - 128.0, f64::from(vertex.a2[1]) - 128.0);
         let offset = DVec2::from_array(vertex.a3.map(f64::from));
-        let point = DVec2::new(center.x, center.y)
-            + (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
-        let ground = if self.relative { self.region.ground_height(Point::new(x, y)) } else { 0.0 };
-        let height = ground + f64::from(at.z);
+        let mut point = DVec2::new(center.x, center.y);
+        if neighbors.is_none() {
+            point += (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
+        }
+        let height = self.height(at);
         let drawn = point + self.translate;
         let shown = self.region.projector.project_as_drawn(&Point::new(drawn.x, drawn.y), height);
-        let screen = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * self.size;
+        let mut screen = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * self.size;
+        if let Some(pair) = neighbors {
+            // As in line_right, form the tangents in pixels with Y down,
+            // before the perspective divide.
+            let flip = DVec2::new(1.0, -1.0);
+            let w = shown.signed_distance_from_camera;
+            let [back, forward] = pair.map(|p| {
+                if p == at {
+                    return DVec2::ZERO;
+                }
+                let xy = DVec2::from_array(p.xy.map(f64::from)) + self.translate;
+                let other = self.region.projector.project_as_drawn(&Point::new(xy.x, xy.y), self.height(p));
+                let pixels = (DVec2::new(other.point.x, other.point.y) + 1.0) * 0.5 * self.size;
+                (pixels - screen) * flip * (other.signed_distance_from_camera / w)
+            });
+            let side = -normal.y;
+            let right = facing_right(-back, forward, side, offset * (side / 63.0));
+            let cap = -right.perp() * (extrude.x / 63.0);
+            let delta = (right + cap) * (side * self.half_width) + right * self.offset;
+            screen += delta * flip * (self.region.view.camera_to_center_distance() / w);
+        }
         Vertex {
             position: point.extend(height),
             center: DVec2::new(center.x, center.y),
@@ -270,6 +297,27 @@ impl Bounds {
     }
 }
 
+fn facing_right(mut incoming: DVec2, mut outgoing: DVec2, side: f64, join: DVec2) -> DVec2 {
+    if outgoing.length() <= 1e-4 {
+        outgoing = if incoming.length() > 1e-4 { incoming } else { DVec2::X };
+    }
+    if incoming.length() <= 1e-4 {
+        incoming = outgoing;
+    }
+    let a = incoming.normalize();
+    let b = outgoing.normalize();
+    let cos = a.dot(b);
+    let sin = a.perp_dot(b);
+    let half = (0.5 + 0.5 * cos).max(0.0).sqrt();
+    let limit = if sin * side > 0.0 { 2.0 } else { join.y };
+    let way = if half * limit < 1.0 {
+        DVec2::from_angle(sin.atan2(cos) * join.x).rotate(a)
+    } else {
+        (a + b) / (2.0 * half * half).max(1e-6)
+    };
+    way.perp()
+}
+
 /// Clip an area query's triangle before the perspective divide.
 fn clip(polygon: &mut SmallVec<[Vertex; 8]>, side: impl Fn(Vertex) -> f64) {
     let Some(mut a) = polygon.last().copied() else { return };
@@ -343,6 +391,7 @@ pub(crate) fn hit(
         subdivision.terrain > 1,
     );
     let (mut positions, mut vertices, mut shown) = (Vec::new(), Vec::new(), Vec::new());
+    let mut neighbors = (*layout.line_pitch_alignment.uniform() == AlignmentType::Viewport).then(Vec::new);
     let mut scratch = LineScratch::default();
     let mut meters = heights.meters.as_slice();
     let mut nearest = f64::INFINITY;
@@ -351,9 +400,19 @@ pub(crate) fn hit(
         positions.clear();
         vertices.clear();
         shown.clear();
-        let elevation = Elevation { meters, units_per_meter, granularity, vertices: &mut positions };
+        if let Some(pairs) = &mut neighbors {
+            pairs.clear();
+        }
+        let elevation =
+            Elevation { meters, units_per_meter, granularity, vertices: &mut positions, neighbors: neighbors.as_mut() };
         add_line(&mut vertices, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
-        shown.extend(positions.iter().zip(&vertices).map(|(&at, &v)| stroke.project(at, v)));
+        shown.extend(
+            positions
+                .iter()
+                .zip(&vertices)
+                .enumerate()
+                .map(|(i, (&at, &v))| stroke.project(at, v, neighbors.as_ref().map(|pairs| pairs[i]))),
+        );
         for indices in &scratch.triangles {
             let triangle = indices.map(|i| shown[i as usize]);
             if let Some(distance) = stroke.distance(triangle, &query) {

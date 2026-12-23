@@ -1,11 +1,11 @@
 use std::rc::Rc;
 use std::sync::Once;
 
-use mln_engine::draw::ground::{GroundHeights, height_binding};
+use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding, point_bounds};
 use mln_engine::draw::projection::{SCENE_DEPTH_SETBACK, TileMatrix, TileTransform, tile_projection_ubo_with_depth};
 use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
-    Uniforms, VertexBinding, refresh_paint_attributes,
+    Uniforms, VertexBinding, VertexBuffer, refresh_paint_attributes,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -29,13 +29,13 @@ use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::property::stage::PossiblyEvaluated;
-use mln_style::types::{HeightMode, LayerBlendType, LineCapType, TranslateAnchorType};
+use mln_style::types::{AlignmentType, HeightMode, LayerBlendType, LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
-use crate::layers::line::bucket::{LineBinders, LineBucket};
+use crate::layers::line::bucket::{LineBinders, LineBucket, LineHeights};
 use crate::layers::line::dashes::{LineAtlas, LinePatternCap};
-use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex};
+use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex, Position};
 use crate::layers::line::programs;
 use crate::layers::line::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO, LineSDFDrawableUBO,
@@ -50,6 +50,69 @@ use crate::log_target;
 const IMAGE_SLOT: TextureSlot = programs::LINE_PATTERN.texture_slot("image");
 const LINE_RAMP_SLOT: TextureSlot = programs::LINE.texture_slot("color_ramp");
 const SDF_RAMP_SLOT: TextureSlot = programs::LINE_SDF.texture_slot("color_ramp");
+
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct FacingVertex {
+    height: f32,
+    // Tile XY, altitude in meters, and segment length in tile units.
+    before: [f32; 4],
+    after: [f32; 4],
+}
+
+mln_engine::vertex_attributes!(FacingVertex {
+    height => "height": Float,
+    before => "before": Float4,
+    after => "after": Float4,
+});
+
+impl LineHeights {
+    pub(super) fn samples(&self, vertices: &[Position], mut ground: impl FnMut([i16; 2]) -> f32) -> Vec<f32> {
+        let mut meters = |p: Position| ground(p.xy) + p.z;
+        if self.neighbors.is_empty() {
+            return vertices.iter().copied().map(meters).collect();
+        }
+        let mut samples = Vec::with_capacity(vertices.len() * 9);
+        for (&at, &pair) in vertices.iter().zip(self.neighbors.data().iter()) {
+            let height = meters(at);
+            let [before, after] = pair.map(|p| {
+                [f32::from(p.xy[0]), f32::from(p.xy[1]), meters(p), at.distance(p, self.units_per_meter) as f32]
+            });
+            samples.extend_from_slice(bytemuck::cast_slice(&[FacingVertex { height, before, after }]));
+        }
+        samples
+    }
+
+    fn bind(&self, buffer: &VertexBuffer) -> VertexBinding {
+        if self.neighbors.is_empty() {
+            height_binding(buffer, "height")
+        } else {
+            VertexBinding::of::<FacingVertex>(buffer)
+        }
+    }
+
+    fn on_ground(
+        &self,
+        cache: &mut GroundHeights,
+        res: &mut Resources<'_>,
+        ground: &FrameGround,
+        tile: UnwrappedTileID,
+    ) -> Option<VertexBinding> {
+        if cache.is_valid_for(ground, tile) {
+            return None;
+        }
+        if self.neighbors.is_empty() {
+            return cache
+                .write_with_offsets(res, ground, tile, self.vertices.data().iter().map(|p| (p.xy, p.z)))
+                .map(|buffer| self.bind(&buffer));
+        }
+        // Both neighbors are centerline vertices in the same strip.
+        let bounds = point_bounds(self.vertices.data().iter().map(|p| p.xy));
+        let mut sampler = ground.tile(tile).sampler(bounds);
+        let samples = self.samples(&self.vertices.data(), |point| sampler.height(point));
+        cache.write_for(res, ground, tile, bounds, &samples).map(|buffer| self.bind(&buffer))
+    }
+}
 
 /// What a line draws: its shader and the uniforms it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,7 +442,15 @@ impl Layer for RenderLineLayer {
         let (line_type, program) = line_program(has_dasharray, has_pattern, has_gradient);
         let key =
             line_key(&mut cx.res, program, line_type, LineBinders::uniforms(paint), cx.projection, cx.base.raised);
-        cx.add(key);
+        let alignment = cx.values.style.layout.line_pitch_alignment.as_constant();
+        match (cx.base.raised, alignment) {
+            (true, Some(AlignmentType::Viewport)) => cx.add(key.with_define(programs::LINE_VIEWPORT)),
+            (true, None) => {
+                cx.add(key.clone().with_define(programs::LINE_VIEWPORT));
+                cx.add(key);
+            }
+            _ => cx.add(key),
+        }
         if !cx.base.raised && !shader_tile_clip(cx.res.caps(), cx.projection) {
             cx.add_clip_masks();
         }
@@ -453,15 +524,8 @@ impl Layer for RenderLineLayer {
             let res = &mut cx.res;
             if let (Some(cache), Some(ground), Some(heights)) =
                 (&mut cached.ground, cx.frame.ground.as_deref(), &bucket.heights)
-                && !cache.is_valid_for(ground, tile_id.to_unwrapped())
-                && let Some(buffer) = cache.write_with_offsets(
-                    res,
-                    ground,
-                    tile_id.to_unwrapped(),
-                    heights.vertices.data().iter().map(|p| (p.xy, p.z)),
-                )
+                && let Some(binding) = heights.on_ground(cache, res, ground, tile_id.to_unwrapped())
             {
-                let binding = height_binding(&buffer, "height");
                 for mesh in cached.meshes() {
                     mesh.bind_vertices(res, &binding);
                 }
@@ -692,7 +756,10 @@ impl RenderLineLayer {
             LineType::Gradient => textures[LINE_RAMP_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?),
             LineType::Simple => {}
         }
-        let shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant, cx.base.raised);
+        let mut shader = line_key(res, program, line_type, paint.uniforms, cx.base.projection_variant, cx.base.raised);
+        if cx.base.raised && bucket.heights.as_ref().is_some_and(|h| !h.neighbors.is_empty()) {
+            shader = shader.with_define(programs::LINE_VIEWPORT);
+        }
         if let Some(atlases) = &atlases {
             // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);
@@ -710,12 +777,11 @@ impl RenderLineLayer {
         let height = if cx.base.raised && ground.is_none() {
             // Older tiles can remain visible while the source switches to
             // raised geometry. Draw their 2D positions at zero.
-            let buffer = match &bucket.heights {
-                Some(h) if h.vertices.is_moved() => derived_vertices(geometry, &h.vertices)?,
-                Some(h) => res.vertices(&h.vertices.data().iter().map(|p| p.z).collect::<Vec<_>>()),
-                None => res.vertices(&vec![0.0; bucket.vertices.len()]),
-            };
-            Some(height_binding(&buffer, "height"))
+            Some(match &bucket.heights {
+                Some(h) if h.vertices.is_moved() => h.bind(&derived_vertices(geometry, &h.vertices)?),
+                Some(h) => h.bind(&res.vertices(&h.samples(&h.vertices.data(), |_| 0.0))),
+                None => height_binding(&res.vertices(&vec![0.0; bucket.vertices.len()]), "height"),
+            })
         } else {
             None
         };

@@ -78,6 +78,37 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
+
+#ifdef LINE_VIEWPORT
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float miter_limit, vec2 lengths, float focal) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    vec2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    vec2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : vec2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    vec2 per_pixel = lengths * focal * at.w / max(vec2(length(arrives), length(leaves)), vec2(shortest, shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    vec2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+        float angle = atan(sin_angle, cos_angle) * turn;
+        way = vec2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    vec2 right = vec2(-way.y, way.x);
+    float along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return vec3(right, along);
+}
+#endif
 "#
     };
 }
@@ -132,6 +163,35 @@ macro_rules! project_line {
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
 
+#ifdef LINE_VIEWPORT
+#ifdef LINE_HEIGHT
+    float height_m = a_height;
+#else
+    float height_m = 0.0;
+#endif
+    // The line faces the viewport, as wide as at the map's center there. The
+    // extrusion is how far along the line a cap goes, and the offset where in its
+    // join the vertex is and how long a miter joins it.
+    vec4 center = projectTileFor3D(pos, height_m);
+    vec4 before = projectTileFor3D(a_before.xy, a_before.z);
+    vec4 after = projectTileFor3D(a_after.xy, a_after.z);
+    vec2 join = -normal.y * vec2(a_offset_normal) * LINE_NORMAL_SCALE;
+    vec2 lengths = vec2(a_before.w, a_after.w);
+    vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    vec2 right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    highp float farther = (-normal.y * outset - offset) * sideways.z;
+    vec2 dist = -normal.y * outset * (right + vec2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
+    vec2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    vec4 projected_extrude = vec4(dist * to_clip, 0.0, 0.0);
+    gl_Position = center + vec4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    vec2 extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    v_tile_x = antimeridianClipX(pos);
+    v_globe_normal = globeSurfaceNormal(pos, vec2(0.0, 0.0));
+#endif
+#else
+    highp float farther = 0.0;
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -161,6 +221,7 @@ macro_rules! project_line {
     gl_Position = MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, a_height, 1.0) + projected_extrude;
 #else
     gl_Position = applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+#endif
 #endif
 #endif
 #ifdef LINE_HEIGHT
@@ -435,7 +496,7 @@ void main() {
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
         project_line!(),
-        r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+        r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE + farther;
 }
 ",
     ),
@@ -700,8 +761,8 @@ void main() {
     tex_y_b = tex_y_a;
     v_dash_width = a_dasharray.z;
 #endif
-    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
+    v_tex_a = vec2((linesofar + farther) * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
+    v_tex_b = vec2((linesofar + farther) * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
     ),
