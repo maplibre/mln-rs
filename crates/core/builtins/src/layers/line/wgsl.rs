@@ -83,6 +83,14 @@ macro_rules! finish_raised_line {
     if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0))) {
         discard;
     }
+    // Depth is binary. Keep opaque paint inside the half-coverage
+    // contour, including dash edges. Transparent black preserves color.
+    if (props.depth_only != 0u) {
+        if (opacity < 1.0 || color.a < 1.0 || drawn.a < 0.5) {
+            discard;
+        }
+        return vec4<f32>(0.0);
+    }
     return drawn * props.raised_opacity;
 #else
     return drawn;
@@ -329,7 +337,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         color_b = textureSample(image, image_sampler, pos_b);
     }
 
-    let pattern_color = mix(color_a, color_b, tileProps.fade);
+    let color = mix(color_a, color_b, tileProps.fade);
 
 #ifndef PROJECTION_GLOBE",
         clip_line_to_tile!(),
@@ -339,7 +347,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    let drawn = mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+    let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
         r"}

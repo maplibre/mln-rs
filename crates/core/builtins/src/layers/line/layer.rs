@@ -85,6 +85,7 @@ pub(crate) struct LineTile {
 }
 
 /// The blocks of a draw, of the program of its line type.
+#[derive(Clone, Copy)]
 enum LineBlocks {
     Simple(LineDrawableUBO),
     Pattern(LinePatternDrawableUBO, LinePatternTilePropsUBO),
@@ -402,6 +403,7 @@ impl Layer for RenderLineLayer {
         let raised = cx.base.raised;
         let opacity = *paint.line_layer_opacity.uniform();
         let blend = *paint.line_layer_blend.uniform();
+        let writes_depth = cx.base.writes_late_depth && opacity >= 1.0 && blend == LayerBlendType::Normal;
         // On targets that can't share depth with a composite, a normal
         // blend can still test depth by applying opacity per fragment.
         let direct = raised && !cx.frame.composites_with_frame_depth && blend == LayerBlendType::Normal;
@@ -451,9 +453,16 @@ impl Layer for RenderLineLayer {
             });
             let mask = if raised { tile.mask() } else { &TileMask::Whole };
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
-            if let Some((blocks, projection)) =
-                self.uniforms(&cx.values.evaluated, &tile, cached, raised, cx.frame, res)
-            {
+            if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
+                let transform = TileTransform {
+                    translate: *paint.line_translate.uniform(),
+                    anchor: *paint.line_translate_anchor.uniform(),
+                    matrix: if raised && !cx.frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
+                };
+                // Keep zero-height lines above the globe and a stroke
+                // above the depth of a casing drawn before a volume.
+                let bias = if raised { -1.0 / f64::from(1 << 20) } else { 0.0 };
+                let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, raised, bias);
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
@@ -465,10 +474,19 @@ impl Layer for RenderLineLayer {
                     atlases.bind(&cached.mesh, res, cx.frame);
                 }
                 blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
+                if writes_depth {
+                    let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
+                    let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
+                    blocks.push(out.late_depth(), &cached.mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
+                }
             }
         }
 
-        out.main().block(&Self::props(&cx.values.evaluated, raised, if direct { opacity } else { 1.0 }, cx.frame));
+        let props = Self::props(&cx.values.evaluated, raised, if direct { opacity } else { 1.0 }, cx.frame);
+        out.main().block(&props);
+        if writes_depth {
+            out.late_depth().block(&LineEvaluatedPropsUBO { depth_only: 1, ..props });
+        }
     }
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
@@ -761,10 +779,9 @@ impl RenderLineLayer {
         layer: &EvaluatedLayer<Line>,
         tile: &LineUniformTile<'_>,
         cached: &LineTile,
-        raised: bool,
         frame: &LayerFrame<'_>,
         res: &mut Resources<'_>,
-    ) -> Option<(LineBlocks, ProjectionUBO)> {
+    ) -> Option<LineBlocks> {
         let LineUniformTile { tile_id, bucket: tile_bucket, binders } = *tile;
         let line_atlas = &self.dashes;
         let evaluated = &layer.paint;
@@ -774,18 +791,6 @@ impl RenderLineLayer {
         let int_zoom = state.integer_zoom();
         let pixel_scale = frame.pixel_scale() as f32;
 
-        let projection = tile_projection_ubo_with_depth(
-            &tile_id,
-            frame,
-            TileTransform {
-                translate: *evaluated.line_translate.uniform(),
-                anchor: *evaluated.line_translate_anchor.uniform(),
-                matrix: if raised && !frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
-            },
-            raised,
-            // Keep a zero-height line on the visible side of the globe.
-            if raised { -1.0 / f64::from(1 << 20) } else { 0.0 },
-        );
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
@@ -893,7 +898,7 @@ impl RenderLineLayer {
                 LineBlocks::Sdf(drawable, tile_props)
             }
         };
-        Some((blocks, projection))
+        Some(blocks)
     }
 
     /// The block of the layer's values that its draws share.
@@ -918,6 +923,10 @@ impl RenderLineLayer {
                 crate::layers::layer_lighting_mix(frame, *evaluated.line_lighting_mix.uniform())
             },
             raised_opacity,
+            depth_only: 0,
+            pad1: 0.0,
+            pad2: 0.0,
+            pad3: 0.0,
         }
     }
 }

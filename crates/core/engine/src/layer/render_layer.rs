@@ -315,6 +315,8 @@ pub struct RenderLayerBase {
 
     /// Whether this layer draws its source layer's vertex heights this frame.
     pub raised: bool,
+    /// Whether a volume later in the style needs this raised layer's depth.
+    pub writes_late_depth: bool,
 
     /// Where the tiles the layer's update found are among the frame's
     /// ([`LayerUpdateParameters::found`]).
@@ -355,6 +357,7 @@ impl RenderLayerBase {
             projection_variant: ProjectionVariant::Mercator,
             route: None,
             raised: false,
+            writes_late_depth: false,
             found: 0..0,
             elevation_bounds: (0.0, 0.0),
         }
@@ -1440,8 +1443,8 @@ pub trait RenderLayer {
     );
 
     /// Updates the bounds of vertex heights a layer draws, before the
-    /// frame sets the far plane.
-    fn set_height_range(&mut self, _range: Option<mln_style::range::Range<f32>>) {}
+    /// frame sets the far plane, and whether another volume follows it.
+    fn set_height_range(&mut self, _range: Option<mln_style::range::Range<f32>>, _under_volume: bool) {}
 
     /// How the layer meets terrain ([`Layer::TERRAIN`], standing when raised).
     fn terrain(&self) -> OnTerrain;
@@ -1784,7 +1787,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         }
     }
 
-    fn set_height_range(&mut self, range: Option<mln_style::range::Range<f32>>) {
+    fn set_height_range(&mut self, range: Option<mln_style::range::Range<f32>>, under_volume: bool) {
+        let writes_late_depth = range.is_some() && under_volume;
+        if self.base.writes_late_depth != writes_late_depth {
+            self.base.writes_late_depth = writes_late_depth;
+            self.draws_dirty = true;
+        }
         if self.base.raised != range.is_some() {
             self.retire_draws();
             self.shaders_added = None;

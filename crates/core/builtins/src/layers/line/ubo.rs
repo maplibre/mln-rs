@@ -114,6 +114,10 @@ uniform_block! {
         pub floorwidth: f32,
         pub lighting_mix: f32,
         pub raised_opacity: f32,
+        pub depth_only: u32,
+        pub pad1: f32,
+        pub pad2: f32,
+        pub pad3: f32,
     }
 }
 

@@ -1,12 +1,13 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
 use mln_gfx::gpu::{CompileJob, Gpu, Scissor, TargetFormats};
+use smallvec::SmallVec;
 
 use super::{RenderOrchestrator, SourceContents, layer_source, layer_source_id};
 use crate::draw::context::Context;
 use crate::draw::draws::{ClipLayerDepth, DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
-use crate::layer::render_layer::RenderLayer;
+use crate::layer::render_layer::{RenderLayer, SceneGeometry};
 use crate::map::MapMode;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::Repaint;
@@ -136,7 +137,7 @@ impl RenderOrchestrator {
             let Run::Shared(target) = self.shared.order()[run_index] else { continue };
             let (groups, target_cutoffs) = shared_target_plan(&self.shared, &self.layers, target);
             let target_depth_range_size = depth_range_size(groups as usize);
-            let writers: smallvec::SmallVec<[usize; 8]> = self.shared.writers(target).collect();
+            let writers: SmallVec<[usize; 8]> = self.shared.writers(target).collect();
             let mut target_layer = groups.wrapping_sub(1);
             for index in writers {
                 let layer = &mut self.layers[index];
@@ -199,23 +200,37 @@ impl RenderOrchestrator {
         order: DrawOrder,
     ) {
         match order {
-            DrawOrder::BottomUp if parameters.pass_state.pass == Pass::Translucent && !self.stacks.is_empty() => {
+            DrawOrder::BottomUp if parameters.pass_state.pass == Pass::Translucent => {
                 let mut starts = self.stacks.starts().enumerate().peekable();
+                let shadow = self.stacks.is_empty() && self.ground_shadow_pass.is_active();
+                let mut pending = SmallVec::<[&mut Group; 4]>::new();
                 for (index, layer) in self.layers.iter_mut().enumerate() {
                     if let Some((stack, _)) = starts.next_if(|&(_, start)| start as usize == index) {
                         self.terrain.render(stack, gpu, parameters);
                     }
-                    layer.render(gpu, parameters, order, false);
-                }
-            }
-            DrawOrder::BottomUp
-                if parameters.pass_state.pass == Pass::Translucent && self.ground_shadow_pass.is_active() =>
-            {
-                for (index, layer) in self.layers.iter_mut().enumerate() {
-                    if index == self.ground_shadow_pass.before_layer() {
+                    if shadow && index == self.ground_shadow_pass.before_layer() {
                         self.ground_shadow_pass.render(gpu, parameters);
                     }
+
+                    // A casing and the stroke over it must test the same
+                    // depth. Commit their depths together when a later
+                    // volume needs to know which fragments they hide.
+                    if !pending.is_empty()
+                        && layer.geometry() == SceneGeometry::Volume
+                        && layer.is_renderable()
+                        && !layer.is_routed()
+                    {
+                        for depth in pending.drain(..) {
+                            depth.render(gpu, parameters);
+                        }
+                    }
                     layer.render(gpu, parameters, order, false);
+                    if layer.base().writes_late_depth
+                        && layer.is_renderable()
+                        && let Some(depth) = &mut layer.main_group().late_depth
+                    {
+                        pending.push(depth);
+                    }
                 }
             }
             DrawOrder::BottomUp => {

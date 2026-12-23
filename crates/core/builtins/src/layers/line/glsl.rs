@@ -93,6 +93,15 @@ macro_rules! finish_raised_line {
     if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0)))) {
         discard;
     }
+    // Depth is binary. Keep opaque paint inside the half-coverage
+    // contour, including dash edges. Transparent black preserves color.
+    if (props.depth_only != 0u) {
+        if (opacity < 1.0 || color.a < 1.0 || fragColor.a < 0.5) {
+            discard;
+        }
+        fragColor = vec4(0.0);
+        return;
+    }
     fragColor *= props.raised_opacity;
 #endif
 "

@@ -552,6 +552,8 @@ pub struct Group {
     /// Applied to the layer's own color before blending when the ground
     /// below it needs a different shadow multiplier.
     pub(crate) ground_shadow: Option<Box<Group>>,
+    /// Writes depth after the raised layers have drawn their colors.
+    pub(crate) late_depth: Option<Box<Group>>,
     /// The tiles whose masks the stencil buffer holds when the draws draw:
     /// none where no draw clips.
     stencil_tiles: Vec<UnwrappedTileID>,
@@ -580,6 +582,7 @@ impl Default for Group {
             meshes_dirty: false,
             composite: None,
             ground_shadow: None,
+            late_depth: None,
             stencil_tiles: Vec::new(),
             stencil_runs: Vec::new(),
             pending: Vec::new(),
@@ -770,6 +773,9 @@ impl Group {
     pub(crate) fn clear(&mut self) {
         self.composite = None;
         self.ground_shadow = None;
+        if let Some(depth) = &mut self.late_depth {
+            depth.clear();
+        }
         self.draws.clear();
         self.projections.clear();
         self.projections_dirty = false;
@@ -797,6 +803,12 @@ impl Group {
         paint_params: Option<&GlobalPaintParamsUBO>,
         tiles: impl IntoIterator<Item = UnwrappedTileID>,
     ) {
+        if let Some(depth) = &mut self.late_depth {
+            depth.finish(gpu, context, paint_params, []);
+            if !depth.draws() {
+                self.late_depth = None;
+            }
+        }
         self.order.sort_unstable();
         if self.order.is_empty() {
             self.projections.clear();
@@ -869,8 +881,8 @@ impl Group {
     /// draws, in drawing order. Skips work when the group's draws and
     /// `clip_depth` haven't changed since the previous upload.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
-        if let Some(shadow) = &mut self.ground_shadow {
-            shadow.upload(gpu, context, None);
+        for group in [&mut self.ground_shadow, &mut self.late_depth].into_iter().flatten() {
+            group.upload(gpu, context, None);
         }
         if !self.projections.is_empty() && (self.projections_dirty || self.uploaded_clip_depth != clip_depth) {
             let mut changed = self.projections_dirty;
@@ -952,6 +964,9 @@ impl Group {
     ) -> TargetFormats {
         if self.draws.is_empty() {
             return targets;
+        }
+        if let Some(depth) = &self.late_depth {
+            depth.prepare_pipelines(gpu, context, layer_composite, targets, false, spawn);
         }
         let targets = if self.composited().is_some() && layer_composite.composites(self.id) {
             layer_composite.prepare_pipeline(gpu, context, self.id, targets, layer_depth_test, spawn);
@@ -1205,6 +1220,12 @@ impl Draws {
     /// and depth.
     pub fn main(&mut self) -> &mut Group {
         &mut self.main
+    }
+
+    /// Depth-only draws for a raised layer. They run just before the next
+    /// volume that tests their depth, with no clipping masks or composite.
+    pub fn late_depth(&mut self) -> &mut Group {
+        self.main.late_depth.get_or_insert_with(Box::default)
     }
 
     /// The group of the frame's shadow-caster draws into the shared depth-only

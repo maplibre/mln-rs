@@ -25,6 +25,14 @@ macro_rules! finish_raised_line {
     if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
         discard_fragment();
     }
+    // Depth is binary. Keep opaque paint inside the half-coverage
+    // contour, including dash edges. Transparent black preserves color.
+    if (props.depth_only != 0u) {
+        if (opacity < 1.0 || color.a < 1.0 || drawn.a < 0.5) {
+            discard_fragment();
+        }
+        return half4(0.0);
+    }
     drawn *= props.raised_opacity;
 #endif
     return half4(drawn);
