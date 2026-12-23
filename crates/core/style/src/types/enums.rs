@@ -391,16 +391,18 @@ style_enum! {
 }
 
 style_enum! {
-    /// `symbol-height-anchor`: what `symbol-height-offset` is measured from.
-    pub enum SymbolHeightAnchorType {
-        /// The ground under the symbol: the terrain's height there, or sea level
-        /// without terrain.
+    /// What a height in meters is measured from.
+    pub enum HeightMode {
+        /// The terrain beneath the position, or zero without terrain.
         #[default]
         Ground => "ground",
-        /// Sea level.
+        /// Zero, independently of the terrain.
         Absolute => "absolute",
     }
 }
+
+/// What `symbol-height-offset` is measured from.
+pub use HeightMode as SymbolHeightAnchorType;
 
 style_enum! {
     pub enum SymbolZOrderType {

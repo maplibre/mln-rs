@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
-    GeometryCollection, GeometryCoordinates, GeometryTileFeature, Identifier, PropertyMap, Value, ValueRef,
+    GeometryCollection, GeometryCoordinates, GeometryTileFeature, Heights, Identifier, PropertyMap, Value, ValueRef,
     classify_rings,
 };
 use mln_style::geometry::{FeatureType, Point};
@@ -94,35 +94,68 @@ impl Cut {
     /// that leaves and comes back, and each ring are geometries of their own,
     /// and a ring that leaves runs along the edge it left by. Empty if nothing
     /// is left.
-    #[must_use]
-    pub(crate) fn geometry(&self, kind: FeatureType, geometry: &GeometryCollection, extent: u32) -> GeometryCollection {
+    fn geometry(
+        &self,
+        kind: FeatureType,
+        geometry: &GeometryCollection,
+        extent: u32,
+    ) -> Result<GeometryCollection, TileError> {
         let scale = (1u64 << self.dz) as f64;
         let offset = [f64::from(self.x) * f64::from(EXTENT), f64::from(self.y) * f64::from(EXTENT)];
-        let rings: Vec<Vec<P>> = geometry
-            .iter()
-            .map(|ring| {
-                ring.iter().map(|p| [f64::from(p.x) * scale - offset[0], f64::from(p.y) * scale - offset[1]]).collect()
-            })
-            .collect();
+        let project = |p: &Point<i16>| [f64::from(p.x) * scale - offset[0], f64::from(p.y) * scale - offset[1]];
         let buffer = buffer(extent);
         let (start, end) = (-buffer as f64, (i64::from(EXTENT) + buffer) as f64);
-        let clipped = clip_on_axis(clip_on_axis(rings, kind, start, end, 0), kind, start, end, 1);
-        // Every coordinate is within the buffer, so an `i16`.
-        let round = |p: P| Point::new(p[0].round() as i16, p[1].round() as i16);
-        GeometryCollection::from(
-            clipped
-                .into_iter()
-                .map(|ring| ring.into_iter().map(round).collect::<GeometryCoordinates>())
-                .collect::<Vec<_>>(),
-        )
+        let round = |x: f64, y: f64| Point::new(x.round() as i16, y.round() as i16);
+        if let Some(heights) = geometry.heights() {
+            let mut z = heights.meters.iter();
+            let mut meters = Vec::new();
+            let rings = clip(
+                geometry,
+                kind,
+                start,
+                end,
+                |p| {
+                    let [x, y] = project(p);
+                    [x, y, f64::from(z.next().copied().unwrap_or_default())]
+                },
+                |[x, y, z]| {
+                    meters.push(z as f32);
+                    round(x, y)
+                },
+            );
+            let mut result = GeometryCollection::from(rings);
+            result
+                .set_heights(Arc::new(Heights { mode: heights.mode, meters }))
+                .map_err(|e| TileError::Geometry(e.message))?;
+            Ok(result)
+        } else {
+            Ok(GeometryCollection::from(clip(geometry, kind, start, end, project, |[x, y]| round(x, y))))
+        }
     }
 }
 
-/// A point, its `x` then `y`, for code that works on either axis.
-type P = [f64; 2];
+/// Clips in floating point before rounding the positions into tile coordinates.
+fn clip<const N: usize>(
+    geometry: &GeometryCollection,
+    kind: FeatureType,
+    start: f64,
+    end: f64,
+    mut project: impl FnMut(&Point<i16>) -> [f64; N],
+    mut round: impl FnMut([f64; N]) -> Point<i16>,
+) -> Vec<GeometryCoordinates> {
+    let rings = geometry.iter().map(|ring| ring.iter().map(&mut project).collect()).collect();
+    let clipped = clip_on_axis(clip_on_axis(rings, kind, start, end, 0), kind, start, end, 1);
+    clipped.into_iter().map(|ring| ring.into_iter().map(&mut round).collect()).collect()
+}
 
 /// Clips `rings` to `start..=end` on `axis` (0 for `x`).
-fn clip_on_axis(rings: Vec<Vec<P>>, kind: FeatureType, start: f64, end: f64, axis: usize) -> Vec<Vec<P>> {
+fn clip_on_axis<const N: usize>(
+    rings: Vec<Vec<[f64; N]>>,
+    kind: FeatureType,
+    start: f64,
+    end: f64,
+    axis: usize,
+) -> Vec<Vec<[f64; N]>> {
     match kind {
         FeatureType::Point => {
             rings.into_iter().flatten().filter(|p| (start..=end).contains(&p[axis])).map(|p| vec![p]).collect()
@@ -143,9 +176,15 @@ pub fn clip_ring(ring: &[[f64; 2]], [left, top, right, bottom]: [f64; 4]) -> Vec
 
 /// The parts of `line` within `start..=end` on `axis`; for a `polygon`'s
 /// ring, the one ring that runs along the bounds where it left them.
-pub(crate) fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: bool) -> Vec<Vec<P>> {
+pub(crate) fn clip_line<const N: usize>(
+    line: &[[f64; N]],
+    start: f64,
+    end: f64,
+    axis: usize,
+    polygon: bool,
+) -> Vec<Vec<[f64; N]>> {
     let Some(&last) = line.last() else { return Vec::new() };
-    let mut slice: Vec<P> = Vec::new();
+    let mut slice = Vec::new();
     let mut parts = Vec::new();
     for pair in line.windows(2) {
         let (p1, p2) = (pair[0], pair[1]);
@@ -190,13 +229,9 @@ pub(crate) fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: 
 }
 
 /// The point of `p1`–`p2` whose `axis` coordinate is `at`.
-fn intersection(p1: P, p2: P, at: f64, axis: usize) -> P {
-    let other = 1 - axis;
+fn intersection<const N: usize>(p1: [f64; N], p2: [f64; N], at: f64, axis: usize) -> [f64; N] {
     let t = (at - p1[axis]) / (p2[axis] - p1[axis]);
-    let mut p = [0.0; 2];
-    p[axis] = at;
-    p[other] = p1[other] + (p2[other] - p1[other]) * t;
-    p
+    std::array::from_fn(|i| if i == axis { at } else { p1[i] + (p2[i] - p1[i]) * t })
 }
 
 /// A box in a tile's units, its edges included.
@@ -413,7 +448,7 @@ impl CutLayer {
             let Some(bounds) = Bounds::of(&polygon).filter(|bounds| bounds.overlaps(&reach)) else { continue };
             match self.cut.whole(&polygon, &bounds) {
                 Some(whole) => rings.extend(whole),
-                None => rings.extend(self.cut.geometry(FeatureType::Polygon, &polygon, extent).iter().cloned()),
+                None => rings.extend(self.cut.geometry(FeatureType::Polygon, &polygon, extent).ok()?.iter().cloned()),
             }
         }
         Some(GeometryCollection::from(rings))
@@ -525,30 +560,30 @@ impl CutData {
         if let Some(layer) = self.layers.lock().get(name) {
             return Ok(layer.clone());
         }
-        let layer = self.ancestor.layer(name)?.map(|layer| Arc::new(self.cut_layer(&layer)));
+        let layer = self.ancestor.layer(name)?.map(|layer| self.cut_layer(&layer).map(Arc::new)).transpose()?;
         Ok(self.layers.lock().entry(name.to_owned()).or_insert(layer).clone())
     }
 
     /// The features of the ancestor's `layer` that reach the cut tile.
-    fn cut_layer(&self, layer: &Arc<AncestorLayer>) -> CutLayer {
+    fn cut_layer(&self, layer: &Arc<AncestorLayer>) -> Result<CutLayer, TileError> {
         let reach = self.cut.reach(buffer(layer.extent));
-        let features = layer
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(_, feature)| feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)))
-            .filter_map(|(ancestor_index, feature)| {
-                let geometry = self.cut.geometry(feature.kind, &feature.geometry, layer.extent);
-                (!geometry.is_empty()).then(|| CutFeature {
+        let mut features = Vec::new();
+        for (ancestor_index, feature) in layer.features.iter().enumerate() {
+            if !feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)) {
+                continue;
+            }
+            let geometry = self.cut.geometry(feature.kind, &feature.geometry, layer.extent)?;
+            if !geometry.is_empty() {
+                features.push(CutFeature {
                     kind: feature.kind,
                     id: feature.id.clone(),
                     properties: Arc::clone(&feature.properties),
                     geometry,
                     ancestor_index,
-                })
-            })
-            .collect();
-        CutLayer { name: layer.name.clone(), features, ancestor: Arc::clone(layer), cut: self.cut }
+                });
+            }
+        }
+        Ok(CutLayer { name: layer.name.clone(), features, ancestor: Arc::clone(layer), cut: self.cut })
     }
 
     pub(crate) fn has_layer(&self, name: &str) -> Result<bool, TileError> {
@@ -633,10 +668,22 @@ mod tests {
         let cut = Cut { dz: 1, x: 1, y: 1 };
         let line =
             GeometryCollection::from(vec![vec![Point::new(half + 10, half + 20), Point::new(half + 30, half + 20)]]);
-        let geometry = cut.geometry(FeatureType::LineString, &line, 4096);
+        let geometry = cut.geometry(FeatureType::LineString, &line, 4096).unwrap();
         assert_eq!(geometry[0], vec![Point::new(20, 40), Point::new(60, 40)]);
         let elsewhere = GeometryCollection::from(vec![vec![Point::new(10, 10), Point::new(30, 10)]]);
-        assert!(cut.geometry(FeatureType::LineString, &elsewhere, 4096).is_empty());
+        assert!(cut.geometry(FeatureType::LineString, &elsewhere, 4096).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cutting_a_line_interpolates_heights_at_the_buffer() {
+        use mln_style::types::HeightMode;
+
+        let mut line = GeometryCollection::from(vec![vec![Point::new(4000, 100), Point::new(4448, 100)]]);
+        line.set_heights(Arc::new(Heights { mode: HeightMode::Ground, meters: vec![-5.0, 15.0] })).unwrap();
+        let cut = Cut { dz: 1, x: 0, y: 0 };
+        let part = cut.geometry(FeatureType::LineString, &line, 4096).unwrap();
+        assert_eq!(part[0], [Point::new(8000, 200), Point::new(8448, 200)]);
+        assert_eq!(part.heights().unwrap(), &Heights { mode: HeightMode::Ground, meters: vec![-5.0, 5.0] });
     }
 
     #[test]

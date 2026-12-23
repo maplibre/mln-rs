@@ -16,7 +16,7 @@ use mln_style::expression::{
     Dependency, EvaluationContext, GlobalStateMap, collect_global_state_refs, collect_host_function_refs,
     host_function_refs_intersect,
 };
-use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, Identifier};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier};
 use mln_style::filter::Filter;
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
@@ -99,14 +99,7 @@ impl Wire for FeatureEdit {
             FeatureEdit::Geometry { feature_type, rings } => {
                 w.push(1);
                 w.push(feature_type_to_u8(*feature_type));
-                rings.len().write(w);
-                for ring in rings.iter() {
-                    ring.len().write(w);
-                    for p in ring {
-                        p.x.write(w);
-                        p.y.write(w);
-                    }
-                }
+                rings.write(w);
             }
         }
     }
@@ -116,19 +109,7 @@ impl Wire for FeatureEdit {
             0 => Some(FeatureEdit::Dropped),
             1 => {
                 let feature_type = feature_type_from_u8(r.byte()?)?;
-                let ring_count = r.length()?;
-                let mut rings = Vec::with_capacity(ring_count);
-                for _ in 0..ring_count {
-                    let pt_count = r.length()?;
-                    let mut ring: GeometryCoordinates = Vec::with_capacity(pt_count);
-                    for _ in 0..pt_count {
-                        let x = i16::read(r)?;
-                        let y = i16::read(r)?;
-                        ring.push(Point::new(x, y));
-                    }
-                    rings.push(ring);
-                }
-                Some(FeatureEdit::Geometry { feature_type, rings: GeometryCollection::from(rings) })
+                Some(FeatureEdit::Geometry { feature_type, rings: GeometryCollection::read(r)? })
             }
             _ => r.fail_tag(),
         }
@@ -1070,20 +1051,21 @@ mod tests {
 
     #[test]
     fn transformed_features_and_source_transforms_round_trip_over_wire() {
+        let mut rings = GeometryCollection::from(vec![vec![
+            Point::new(0, 0),
+            Point::new(100, 0),
+            Point::new(100, 100),
+            Point::new(0, 0),
+        ]]);
+        rings
+            .set_heights(Arc::new(mln_style::feature::Heights {
+                mode: mln_style::types::HeightMode::Ground,
+                meters: vec![1.0, 2.0, 3.0, 1.0],
+            }))
+            .unwrap();
         let edits = TransformedFeatures::from_edits(vec![
             (5, FeatureEdit::Dropped),
-            (
-                2,
-                FeatureEdit::Geometry {
-                    feature_type: FeatureType::Polygon,
-                    rings: GeometryCollection::from(vec![vec![
-                        Point::new(0, 0),
-                        Point::new(100, 0),
-                        Point::new(100, 100),
-                        Point::new(0, 0),
-                    ]]),
-                },
-            ),
+            (2, FeatureEdit::Geometry { feature_type: FeatureType::Polygon, rings }),
             (5, FeatureEdit::Dropped), // duplicate index deduplicates cleanly
         ]);
         let bytes = mln_wire::to_vec(&edits).unwrap();
