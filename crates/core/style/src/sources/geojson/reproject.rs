@@ -3,6 +3,7 @@
 
 use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 
+use super::SourceFeatures;
 use crate::crs::{CrsLatLng, MERCATOR, WorldMapping};
 use crate::feature::Feature;
 
@@ -29,51 +30,73 @@ const TURN: f64 = 360.0;
 /// a lng/lat, or that the projection has no finite place for, is left out,
 /// and a geometry left without positions with it.
 #[must_use]
-pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Features {
-    let range = OntoLatitudeRange::new(world.latitude_range());
-    for feature in &mut features {
-        feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &range));
-    }
-    if !project(&mut features, world) {
-        for feature in &mut features {
-            feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &Finite));
-        }
-    }
-    features
+pub fn features_to_world(features: Features, world: &WorldMapping) -> Features {
+    SourceFeatures { features, heights: None }.into_world(world).into_features()
 }
 
-/// Projects the positions, returning whether all of them have finite places.
-fn project(features: &mut Features, world: &WorldMapping) -> bool {
-    if *world == MERCATOR {
-        let mut finite = true;
-        for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
-            for_each_position(geometry, &mut |position| {
-                let mut place = [[0.0; 2]];
-                MERCATOR.world_from_lat_lngs(&[CrsLatLng::new(position.y, position.x)], &mut place);
-                let [[x, y]] = place;
-                finite &= x.is_finite() && y.is_finite();
-                *position = Coord { x, y };
-            });
+impl SourceFeatures {
+    /// Projects as in [`features_to_world`], interpolating heights along
+    /// parallels and dropping the heights of positions without a place.
+    #[must_use]
+    pub fn into_world(mut self, world: &WorldMapping) -> Self {
+        self.map(&mut OntoLatitudeRange::new(world.latitude_range()));
+        if *world == MERCATOR {
+            for geometry in self.features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
+                for_each_position(geometry, &mut |position| {
+                    let mut place = [[0.0; 2]];
+                    MERCATOR.world_from_lat_lngs(&[CrsLatLng::new(position.y, position.x)], &mut place);
+                    let [[x, y]] = place;
+                    *position = Coord { x, y };
+                });
+            }
+        } else {
+            let mut coords = Vec::new();
+            for geometry in self.features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
+                for_each_position(geometry, &mut |position| coords.push(CrsLatLng::new(position.y, position.x)));
+            }
+            let mut converted = vec![[0.0; 2]; coords.len()];
+            world.world_from_lat_lngs(&coords, &mut converted);
+            // Drop nonfinite places before constructing polygons. A NaN at
+            // both ends would make geo_types append another closing point.
+            self.map(&mut Places(converted.into_iter()));
         }
-        return finite;
+        self
     }
 
-    let mut coords = Vec::new();
-    for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
-        for_each_position(geometry, &mut |position| coords.push(CrsLatLng::new(position.y, position.x)));
-    }
-    let mut converted = vec![[0.0; 2]; coords.len()];
-    world.world_from_lat_lngs(&coords, &mut converted);
-    let finite = converted.iter().all(|[x, y]| x.is_finite() && y.is_finite());
-    let mut converted = converted.into_iter();
-    for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
-        for_each_position(geometry, &mut |position| {
-            if let Some([x, y]) = converted.next() {
-                *position = Coord { x, y };
+    fn map(&mut self, projection: &mut impl Positions) {
+        for (i, feature) in self.features.iter_mut().enumerate() {
+            let heights = self.heights.as_mut().and_then(|h| h.get_mut(i));
+            let mut z = Elevations::default();
+            if let Some(heights) = &heights {
+                z.input = heights.meters.iter();
+                z.output.reserve(heights.meters.len());
             }
-        });
+            feature.geometry = feature.geometry.take().and_then(|g| map_geometry(g, projection, &mut z));
+            let output = z.output;
+            if let Some(heights) = heights {
+                heights.meters = output;
+            }
+        }
     }
-    finite
+}
+
+/// Reads Z in the same order as XY and emits one height per retained or
+/// inserted position. Two-dimensional features leave both buffers empty.
+#[derive(Default)]
+struct Elevations<'a> {
+    input: std::slice::Iter<'a, f32>,
+    output: Vec<f32>,
+}
+
+impl Elevations<'_> {
+    fn retain(&mut self, keep: bool) -> bool {
+        if let Some(&z) = self.input.next()
+            && keep
+        {
+            self.output.push(z);
+        }
+        keep
+    }
 }
 
 /// Calls `visit` with each position of `geometry`, in order.
@@ -122,45 +145,55 @@ fn for_each_polygon_position(polygon: &mut Polygon, visit: &mut impl FnMut(&mut 
 /// How a geometry's positions map: points one by one, and lines and rings
 /// as a whole, which may gain or lose positions.
 trait Positions {
-    /// The position `position` maps to, if any.
-    fn point(&self, position: Coord) -> Option<Coord>;
+    fn point(&mut self, position: Coord) -> Option<Coord>;
 
-    /// The positions that the line or ring `positions` maps to.
-    fn line(&self, positions: Vec<Coord>) -> Vec<Coord>;
+    fn line(&mut self, positions: Vec<Coord>, z: &mut Elevations<'_>) -> Vec<Coord>;
 }
 
-/// `geometry` with its positions mapped by `positions`, or `None` for a
-/// point that maps to none. Lines and rectangles become line strings and
-/// polygons, which can gain positions.
-fn map_geometry(geometry: Geometry, positions: &impl Positions) -> Option<Geometry> {
+/// Lines and rectangles become line strings and polygons, which can gain
+/// positions.
+fn map_geometry(geometry: Geometry, positions: &mut impl Positions, z: &mut Elevations<'_>) -> Option<Geometry> {
+    let mut point = |point: Point| {
+        let mapped = positions.point(point.0);
+        z.retain(mapped.is_some());
+        mapped.map(Point)
+    };
     Some(match geometry {
-        Geometry::Point(point) => Geometry::Point(Point(positions.point(point.0)?)),
-        Geometry::MultiPoint(points) => Geometry::MultiPoint(MultiPoint(
-            points.0.into_iter().filter_map(|point| positions.point(point.0).map(Point)).collect(),
-        )),
-        Geometry::Line(line) => Geometry::LineString(LineString(positions.line(vec![line.start, line.end]))),
-        Geometry::LineString(line) => Geometry::LineString(LineString(positions.line(line.0))),
+        Geometry::Point(p) => Geometry::Point(point(p)?),
+        Geometry::MultiPoint(points) => {
+            Geometry::MultiPoint(MultiPoint(points.0.into_iter().filter_map(point).collect()))
+        }
+        Geometry::Line(line) => Geometry::LineString(LineString(positions.line(vec![line.start, line.end], z))),
+        Geometry::LineString(line) => Geometry::LineString(LineString(positions.line(line.0, z))),
         Geometry::MultiLineString(lines) => Geometry::MultiLineString(MultiLineString(
-            lines.0.into_iter().map(|line| LineString(positions.line(line.0))).collect(),
+            lines.0.into_iter().map(|line| LineString(positions.line(line.0, z))).collect(),
         )),
-        Geometry::Polygon(polygon) => Geometry::Polygon(map_polygon(polygon, positions)),
+        Geometry::Polygon(polygon) => Geometry::Polygon(map_polygon(polygon, positions, z)),
         Geometry::MultiPolygon(polygons) => Geometry::MultiPolygon(MultiPolygon(
-            polygons.0.into_iter().map(|polygon| map_polygon(polygon, positions)).collect(),
+            polygons.0.into_iter().map(|polygon| map_polygon(polygon, positions, z)).collect(),
         )),
-        Geometry::Rect(rect) => Geometry::Polygon(map_polygon(rect.to_polygon(), positions)),
-        Geometry::Triangle(triangle) => Geometry::Polygon(map_polygon(triangle.to_polygon(), positions)),
+        Geometry::Rect(rect) => Geometry::Polygon(map_polygon(rect.to_polygon(), positions, z)),
+        Geometry::Triangle(triangle) => Geometry::Polygon(map_polygon(triangle.to_polygon(), positions, z)),
         Geometry::GeometryCollection(geometries) => Geometry::GeometryCollection(
-            geometries.into_iter().filter_map(|geometry| map_geometry(geometry, positions)).collect(),
+            geometries.into_iter().filter_map(|geometry| map_geometry(geometry, positions, z)).collect(),
         ),
     })
 }
 
-fn map_polygon(polygon: Polygon, positions: &impl Positions) -> Polygon {
+fn map_polygon(polygon: Polygon, positions: &mut impl Positions, z: &mut Elevations<'_>) -> Polygon {
+    let mut map_ring = |ring: LineString| {
+        let start = z.output.len();
+        let mapped = LineString(positions.line(ring.0, z));
+        // Polygon::new will close a ring whose endpoint was removed.
+        if !mapped.is_closed()
+            && let Some(&first) = z.output.get(start)
+        {
+            z.output.push(first);
+        }
+        mapped
+    };
     let (exterior, interiors) = polygon.into_inner();
-    Polygon::new(
-        LineString(positions.line(exterior.0)),
-        interiors.into_iter().map(|ring| LineString(positions.line(ring.0))).collect(),
-    )
+    Polygon::new(map_ring(exterior), interiors.into_iter().map(map_ring).collect())
 }
 
 /// Whether `position` is a lng/lat: a finite longitude and a latitude within
@@ -189,24 +222,27 @@ impl OntoLatitudeRange {
 }
 
 impl Positions for OntoLatitudeRange {
-    fn point(&self, position: Coord) -> Option<Coord> {
+    fn point(&mut self, position: Coord) -> Option<Coord> {
         is_lng_lat(position).then_some(position)
     }
 
-    fn line(&self, mut positions: Vec<Coord>) -> Vec<Coord> {
+    fn line(&mut self, mut positions: Vec<Coord>, z: &mut Elevations<'_>) -> Vec<Coord> {
         if positions.iter().all(|position| position.y >= self.south && position.y <= self.north) {
-            positions.retain(|&position| is_lng_lat(position));
+            positions.retain(|&position| z.retain(is_lng_lat(position)));
             return positions;
         }
         let mut line = Vec::with_capacity(positions.len());
-        let mut add = |position: Coord| {
+        let mut add = |position: Coord, height: Option<f32>| {
             if is_lng_lat(position) {
                 line.push(position);
+                z.output.extend(height);
             }
         };
         let mut previous_longitude = 0.0;
         let mut previous_latitude = f64::NAN;
+        let mut previous_height = None;
         for position in positions {
+            let height = z.input.next().copied();
             if !position.x.is_finite() || position.y.is_nan() {
                 continue;
             }
@@ -216,10 +252,15 @@ impl Positions for OntoLatitudeRange {
                 let steps = (span.abs() / PARALLEL_STEP).ceil() as u32;
                 for step in 1..steps {
                     let longitude = previous_longitude + span * f64::from(step) / f64::from(steps);
-                    add(Coord { x: longitude, y: latitude });
+                    let interpolated = previous_height.zip(height).map(|(a, b)| {
+                        let sum = f64::from(a) * f64::from(steps - step) + f64::from(b) * f64::from(step);
+                        (sum / f64::from(steps)) as f32
+                    });
+                    add(Coord { x: longitude, y: latitude }, interpolated);
                 }
             }
-            add(Coord { x: position.x, y: latitude });
+            add(Coord { x: position.x, y: latitude }, height);
+            previous_height = height;
             previous_longitude = position.x;
             previous_latitude = latitude;
         }
@@ -239,16 +280,23 @@ fn parallel_span(span: f64) -> f64 {
     if rest == 0.0 { TURN.copysign(span) } else { rest }
 }
 
-/// Positions without a finite place left out.
-struct Finite;
+/// A registered projection's answers in traversal order.
+struct Places(std::vec::IntoIter<[f64; 2]>);
 
-impl Positions for Finite {
-    fn point(&self, position: Coord) -> Option<Coord> {
-        (position.x.is_finite() && position.y.is_finite()).then_some(position)
+impl Positions for Places {
+    fn point(&mut self, _: Coord) -> Option<Coord> {
+        let [x, y] = self.0.next()?;
+        (x.is_finite() && y.is_finite()).then_some(Coord { x, y })
     }
 
-    fn line(&self, mut positions: Vec<Coord>) -> Vec<Coord> {
-        positions.retain(|&position| self.point(position).is_some());
+    fn line(&mut self, mut positions: Vec<Coord>, z: &mut Elevations<'_>) -> Vec<Coord> {
+        positions.retain_mut(|position| {
+            let place = self.point(*position);
+            if let Some(place) = place {
+                *position = place;
+            }
+            z.retain(place.is_some())
+        });
         positions
     }
 }

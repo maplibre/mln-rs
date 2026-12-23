@@ -205,3 +205,32 @@ fn keeps_a_polygon_that_covers_a_small_grid_over_all_of_it() {
         assert!(ring_contains(&ring, coord(x, y)), "{x}, {y}");
     }
 }
+
+#[test]
+fn losing_a_ring_endpoint_recloses_the_heights_without_shifting_later_geometries() {
+    use mln_style::sources::geojson::{GeoJSONOptions, SourceFeatures};
+    use mln_style::types::HeightMode;
+
+    let half_world = mapping(crs(
+        "test:half",
+        |[lng, lat]| if lng > 0.0 { [f64::NAN, lat] } else { [lng, lat] },
+        |position| position,
+        [-90.0, 90.0],
+        180.0,
+    ));
+    let data = r#"{"type":"GeometryCollection","geometries":[
+        {"type":"MultiPolygon","coordinates":[[
+            [[1,0,9],[0,0,1],[-30,0,2],[0,30,3],[1,0,9]],
+            [[-5,5,4],[-5,10,5],[-10,5,6]]
+        ]]},
+        {"type":"GeometryCollection","geometries":[
+            {"type":"LineString","coordinates":[[-1,1,7],[1,1,9],[0,1,8]]}
+        ]}
+    ]}"#
+    .parse()
+    .unwrap();
+    let projected = SourceFeatures::new(data, &GeoJSONOptions::default(), Some(HeightMode::Absolute))
+        .unwrap()
+        .into_world(&half_world);
+    assert_eq!(projected.heights().unwrap()[0].meters, [1., 2., 3., 1., 4., 5., 6., 4., 7., 8.]);
+}

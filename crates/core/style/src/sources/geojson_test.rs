@@ -51,3 +51,42 @@ fn inline_data_that_isnt_geojson_fails_only_the_source() {
     );
     assert!(clustered_line.is_ok());
 }
+
+#[test]
+fn filtering_keeps_heights_with_their_feature_before_numbering() {
+    let filter = crate::filter::convert_filter(
+        &Convertible::from(&parse_json(r#"["==", ["id"], 5]"#)),
+        &Functions::with_builtins(),
+        &mut ConversionError::default(),
+    )
+    .unwrap();
+    let options = GeoJSONOptions { filter: Some(filter), generate_id: true, ..Default::default() };
+    let data: GeoJson = r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","id":4,"geometry":{"type":"Point","coordinates":[0,0,50]}},
+        {"type":"Feature","id":5,"geometry":{"type":"MultiLineString","coordinates":[
+            [[1,2,-3],[1,2],[2,3,4,5]], [[3,3,6],[4,3,1e50]]
+        ]}}
+    ]}"#
+    .parse()
+    .unwrap();
+    let flat = SourceFeatures::new(data.clone(), &options, None).unwrap();
+    let raised = SourceFeatures::new(data, &options, Some(HeightMode::Ground)).unwrap();
+    assert_eq!(flat.features(), raised.features());
+    assert_eq!(flat.heights(), None);
+    assert_eq!(raised.features()[0].id, Identifier::Uint(0));
+    assert_eq!(raised.heights().unwrap(), &[Heights { mode: HeightMode::Ground, meters: vec![-3., 0., 4., 6., 0.] }]);
+}
+
+#[test]
+fn heights_follow_the_parallel_across_the_longitude_wrap() {
+    let data = r#"{"type":"GeometryCollection","geometries":[
+        {"type":"Point","coordinates":[0,95,100]},
+        {"type":"LineString","coordinates":[[0,89,-10],[390,89,20]]}
+    ]}"#
+    .parse()
+    .unwrap();
+    let projected = SourceFeatures::new(data, &GeoJSONOptions::default(), Some(HeightMode::Absolute))
+        .unwrap()
+        .into_world(&crate::crs::MERCATOR);
+    assert_eq!(projected.heights().unwrap()[0].meters, [-10., 0., 10., 20.]);
+}

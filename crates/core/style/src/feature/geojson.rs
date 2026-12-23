@@ -13,54 +13,96 @@ use super::{Feature, Identifier, PropertyMap, Value};
 /// The features of `geojson`. A bare geometry is one feature without
 /// properties or id.
 pub fn features(geojson: GeoJson) -> Result<Vec<Feature<f64>>, Error> {
+    let mut features = Vec::with_capacity(feature_count(&geojson));
+    for_each_feature(geojson, false, |feature, _| features.push(feature))?;
+    Ok(features)
+}
+
+pub(crate) fn feature_count(geojson: &GeoJson) -> usize {
     match geojson {
-        GeoJson::Geometry(g) => Ok(vec![Feature::new(geometry(g)?)]),
-        GeoJson::Feature(f) => Ok(vec![Feature::try_from(f)?]),
-        GeoJson::FeatureCollection(c) => {
-            // Not `collect`, which would keep the larger buffer of the
-            // `geojson` crate's features.
-            let mut features = Vec::with_capacity(c.features.len());
-            for f in c.features {
-                features.push(Feature::try_from(f)?);
-            }
-            Ok(features)
-        }
+        GeoJson::FeatureCollection(c) => c.features.len(),
+        _ => 1,
+    }
+}
+
+/// Visits features in input order, optionally collecting the third coordinate
+/// during validation, before the conversion to two-dimensional `geo_types`.
+pub(crate) fn for_each_feature(
+    geojson: GeoJson,
+    with_heights: bool,
+    mut visit: impl FnMut(Feature, Vec<f32>),
+) -> Result<(), Error> {
+    let mut convert = |feature| {
+        let mut meters = Vec::new();
+        let feature = convert_feature(feature, with_heights.then_some(&mut meters))?;
+        visit(feature, meters);
+        Ok(())
+    };
+    match geojson {
+        GeoJson::Geometry(g) => convert(geojson::Feature { geometry: Some(g), ..Default::default() }),
+        GeoJson::Feature(f) => convert(f),
+        GeoJson::FeatureCollection(c) => c.features.into_iter().try_for_each(convert),
     }
 }
 
 /// `geometry` as `geo_types`. Fails on a position of fewer than two
 /// numbers, which the crate reads but its conversion can't take.
 pub fn geometry(geometry: geojson::Geometry) -> Result<Geometry<f64>, Error> {
-    check_positions(&geometry.value)?;
+    check_positions(&geometry.value, &mut None)?;
     Geometry::try_from(geometry)
 }
 
-fn check_positions(value: &GeometryValue) -> Result<(), Error> {
-    let check = |p: &Position| if p.len() < 2 { Err(Error::PositionTooShort(p.len())) } else { Ok(()) };
+fn check_positions(value: &GeometryValue, meters: &mut Option<&mut Vec<f32>>) -> Result<(), Error> {
+    let mut check = |p: &Position| {
+        if p.len() < 2 {
+            return Err(Error::PositionTooShort(p.len()));
+        }
+        if let Some(meters) = meters {
+            let z = p.as_slice().get(2).copied().unwrap_or_default() as f32;
+            meters.push(if z.is_finite() { z } else { 0.0 });
+        }
+        Ok(())
+    };
+    // Polygon::new closes rings in XY, including each interior ring.
+    let ring = |positions: &Vec<Position>| {
+        positions.iter().try_for_each(&mut check)?;
+        if let (Some(first), Some(last)) = (positions.first(), positions.last())
+            && first.as_slice().get(..2) != last.as_slice().get(..2)
+        {
+            check(first)?;
+        }
+        Ok(())
+    };
     match value {
         GeometryValue::Point { coordinates } => check(coordinates),
         GeometryValue::MultiPoint { coordinates } | GeometryValue::LineString { coordinates } => {
             coordinates.iter().try_for_each(check)
         }
-        GeometryValue::MultiLineString { coordinates } | GeometryValue::Polygon { coordinates } => {
-            coordinates.iter().flatten().try_for_each(check)
-        }
-        GeometryValue::MultiPolygon { coordinates } => coordinates.iter().flatten().flatten().try_for_each(check),
+        GeometryValue::MultiLineString { coordinates } => coordinates.iter().flatten().try_for_each(check),
+        GeometryValue::Polygon { coordinates } => coordinates.iter().try_for_each(ring),
+        GeometryValue::MultiPolygon { coordinates } => coordinates.iter().flatten().try_for_each(ring),
         GeometryValue::GeometryCollection { geometries } => {
-            geometries.iter().try_for_each(|g| check_positions(&g.value))
+            geometries.iter().try_for_each(|g| check_positions(&g.value, meters))
         }
     }
+}
+
+fn convert_feature(feature: geojson::Feature, mut meters: Option<&mut Vec<f32>>) -> Result<Feature, Error> {
+    if let Some(g) = &feature.geometry {
+        check_positions(&g.value, &mut meters)?;
+    }
+    Ok(Feature {
+        geometry: feature.geometry.map(Geometry::try_from).transpose()?,
+        properties: feature.properties.map(property_map).unwrap_or_default(),
+        id: feature.id.map_or(Identifier::Null, Identifier::from),
+    })
 }
 
 impl TryFrom<geojson::Feature> for Feature<f64> {
     type Error = Error;
 
     fn try_from(feature: geojson::Feature) -> Result<Self, Error> {
-        Ok(Feature {
-            geometry: feature.geometry.map(geometry).transpose()?,
-            properties: feature.properties.map(property_map).unwrap_or_default(),
-            id: feature.id.map_or(Identifier::Null, Identifier::from),
-        })
+        convert_feature(feature, None)
     }
 }
 
