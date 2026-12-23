@@ -63,20 +63,20 @@ fn the_map_ends_at_the_horizon() {
     assert!(past.iter().all(|(row, depth)| *row > 0.0 && *depth > 1.0));
 }
 
-/// Padding moves the focal point relative to the centered horizon. The far
-/// plane reaches that horizon within two limits: ground always reaches the
-/// focal point and never extends past 89.25 degrees from straight down.
-/// The same limits apply to sea-level terrain.
+/// The far plane ends the ground where the sky starts, with sea-level terrain
+/// too. Bottom padding moves both up the view with the map's center. Top
+/// padding leaves both in place, unless that is past 89.25 degrees from
+/// straight down.
 #[test]
 fn padding_moves_the_map_s_end_with_the_sky_s_horizon() {
-    for (top, bottom) in [(0.0, 40.0), (0.0, 80.0), (0.0, 160.0), (40.0, 0.0)] {
+    for (top, bottom) in [(0.0, 40.0), (0.0, 160.0), (0.0, 300.0), (40.0, 0.0)] {
         let mut state = pitched(85.0);
         state.set_padding(&EdgeInsets::new(top, 0.0, bottom, 0.0));
         let view = state.view();
         let center_row = 256.0 + (top - bottom) / 2.0;
         let farthest = view.camera_to_center_distance() * mln_style::math::deg2rad(89.25 - 85.0).tan();
-        let up = center_row - (256.0 - view.mercator_horizon());
-        let end_row = center_row - mln_style::math::clamp_f64(up, 0.0, farthest);
+        let end_row = (center_row.min(256.0) - view.mercator_horizon()).max(center_row - farthest);
+        assert_relative_eq!(256.0 - view.sky_horizon(), end_row, max_relative = 1e-12);
         for min_elevation in [None, Some(0.0)] {
             state.set_terrain_min_elevation(min_elevation);
             let ground = meridian(&state);

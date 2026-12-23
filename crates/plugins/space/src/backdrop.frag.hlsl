@@ -3,9 +3,6 @@ float4 main(Varyings input) : SV_Target {
     float4 base = props.color;
     if (props.axis.z != 0.0) {
         float t = 0.5 + dot(input.local_pos, props.axis.xy);
-        if (props.axis.z == 2.0) {
-            t = length(input.local_pos * props.axis.xy);
-        }
         base = lerp(base, props.end_color, clamp((t - props.axis.w) * props.params.x, 0.0, 1.0));
     }
     if (props.params.y == 0.0) {

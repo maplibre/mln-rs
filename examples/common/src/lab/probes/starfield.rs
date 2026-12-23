@@ -61,7 +61,6 @@ impl StarfieldProbe {
     fn start_color(&self) -> &'static str {
         match self.gradient.as_str() {
             "linear" => "#1a4a77",
-            "radial" => "#16345e",
             _ => self.space_color(),
         }
     }
@@ -239,17 +238,11 @@ impl Probe for StarfieldProbe {
                 "gradient",
                 "Gradient",
                 &self.gradient,
-                vec![
-                    SegmentOption::new("none", "Off"),
-                    SegmentOption::new("linear", "Linear"),
-                    SegmentOption::new("radial", "Radial"),
-                ],
+                vec![SegmentOption::new("none", "Off"), SegmentOption::new("linear", "Linear")],
             ),
         ]);
-        if self.gradient == "linear" {
-            controls.push(Control::slider("angle", "Gradient angle", self.angle, 0.0, 360.0, 5.0, "°"));
-        }
         if self.gradient != "none" {
+            controls.push(Control::slider("angle", "Gradient angle", self.angle, 0.0, 360.0, 5.0, "°"));
             controls.push(Control::slider("stop", "End stop", self.stop, 0.1, 1.0, 0.05, ""));
         }
         controls.extend([
@@ -441,7 +434,7 @@ mod tests {
         lab.set_control("frozen", ControlValue::Bool(true), &mut map);
         lab.set_control("backdrop", ControlValue::String("clear".into()), &mut map);
         lab.set_control("photo", ControlValue::Number(0.0), &mut map);
-        lab.set_control("gradient", ControlValue::String("radial".into()), &mut map);
+        lab.set_control("gradient", ControlValue::String("linear".into()), &mut map);
         lab.set_control("longitude", ControlValue::Number(73.0), &mut map);
         lab.set_control("roll", ControlValue::Number(-45.0), &mut map);
         lab.set_control("distribution", ControlValue::String("band".into()), &mut map);
@@ -453,7 +446,7 @@ mod tests {
         assert_eq!(read("space", "backdrop-center"), read("milky-way", "star-center"));
         assert_eq!(read("space", "backdrop-roll"), read("milky-way", "star-roll"));
         assert_eq!(read("space", "backdrop-image-opacity").parse::<f32>().unwrap(), 0.0);
-        assert_eq!(read("space", "backdrop-gradient"), r#""radial""#);
+        assert_eq!(read("space", "backdrop-gradient"), r#""linear""#);
         assert_eq!(read("milky-way", "star-distribution"), r#""band""#);
         assert_eq!(read("milky-way", "star-density-image"), r#""""#);
         assert_eq!(read("space", "backdrop-gradient-color"), r#""rgba(0,0,0,0)""#);

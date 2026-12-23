@@ -102,6 +102,8 @@ pub(super) fn clip_line<const AXIS: usize>(
                 }
                 piece.start = distance + segment * t;
             }
+        } else if piece.points.is_empty() {
+            piece.points.push(end(a));
         } else {
             piece.points.push(a);
         }
@@ -178,6 +180,8 @@ fn clip_polygon<const AXIS: usize>(polygon: &Polygon, k1: f64, k2: f64, whole_un
 /// closed.
 pub(super) fn clip_ring<const AXIS: usize>(ring: &Ring, k1: f64, k2: f64) -> Ring {
     let mut points = Vec::new();
+    // Whether the ring comes from outside and `a` is where it meets the edge.
+    let mut enters = false;
     if let [_, .., last] = ring.points[..] {
         for pair in ring.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -191,8 +195,9 @@ pub(super) fn clip_ring<const AXIS: usize>(ring: &Ring, k1: f64, k2: f64) -> Rin
                     points.push(intersect::<AXIS>(a, b, k2, progress::<AXIS>(a, b, k2)));
                 }
             } else {
-                points.push(a);
+                points.push(if enters { end(a) } else { a });
             }
+            enters = (ak < k1 && bk == k1) || (ak > k2 && bk == k2);
             if bk < k1 && ak >= k1 {
                 points.push(intersect::<AXIS>(a, b, k1, progress::<AXIS>(a, b, k1)));
             } else if bk > k2 && ak <= k2 {
@@ -214,6 +219,12 @@ pub(super) fn clip_ring<const AXIS: usize>(ring: &Ring, k1: f64, k2: f64) -> Rin
 /// The `whole_under` of [`clip`] that keeps no polygon whole beside its
 /// parts: for a cut at the world's edges, which every tile there shares.
 pub(super) const NONE_WHOLE: f64 = 0.0;
+
+/// `v` where cutting ends a line or makes a corner of a ring, which
+/// simplifying has to keep however little it mattered before.
+fn end(v: Vertex) -> Vertex {
+    Vertex { importance: 1.0, ..v }
+}
 
 /// How far along the segment from `a` to `b` it crosses `k` on `AXIS`.
 fn progress<const AXIS: usize>(a: Vertex, b: Vertex, k: f64) -> f64 {
