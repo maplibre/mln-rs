@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use geo_types::Coord;
 use mln_style::feature::{Identifier, PropertyMap};
+use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
 /// The x axis, for the functions generic over an axis.
@@ -17,16 +18,23 @@ pub(super) const Y: usize = 1;
 pub(super) struct Vertex {
     pub(super) x: f64,
     pub(super) y: f64,
-    /// The squared distance that simplifying the line through this point
-    /// would move it by: a tile keeps the points that matter more than its
-    /// squared tolerance. Ends of lines and points that cutting adds have 1,
-    /// more than any tolerance.
-    pub(super) importance: f64,
+    /// Height in meters, zero for two-dimensional sources.
+    pub(super) meters: f32,
+    /// The first zoom that keeps this vertex, or `u8::MAX` if none does.
+    pub(super) min_zoom: u8,
 }
 
 impl Vertex {
-    pub(super) fn new(x: f64, y: f64, importance: f64) -> Self {
-        Vertex { x, y, importance }
+    pub(super) fn new(x: f64, y: f64, meters: f32) -> Self {
+        Vertex { x, y, meters, min_zoom: u8::MAX }
+    }
+
+    pub(super) fn distance(self, other: Self, height_scale: f64) -> f64 {
+        let xy = (other.x - self.x).hypot(other.y - self.y);
+        if height_scale == 0.0 {
+            return xy;
+        }
+        xy.hypot((f64::from(other.meters) - f64::from(self.meters)) * height_scale)
     }
 
     /// The coordinate on `AXIS`.
@@ -39,7 +47,7 @@ impl Vertex {
     }
 
     pub(super) fn same_position(self, other: Vertex) -> bool {
-        self.x == other.x && self.y == other.y
+        self.x == other.x && self.y == other.y && self.meters == other.meters
     }
 }
 
@@ -47,6 +55,8 @@ impl Vertex {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Line {
     pub(super) points: Vec<Vertex>,
+    /// World units per meter, held constant across pieces of a line.
+    pub(super) height_scale: f64,
     /// The length of the whole line.
     pub(super) length: f64,
     /// How far along the whole line this piece starts and ends. Cutting
@@ -190,18 +200,24 @@ pub(super) struct Feature {
     pub(super) id: Identifier,
     pub(super) bbox: Bbox,
     pub(super) num_points: u32,
+    pub(super) height_mode: Option<HeightMode>,
 }
 
 impl Feature {
     /// The feature of `geometry`, or `None` if it has no points.
-    pub(super) fn new(geometry: Geometry, properties: Arc<PropertyMap>, id: Identifier) -> Option<Self> {
+    pub(super) fn new(
+        geometry: Geometry,
+        properties: Arc<PropertyMap>,
+        id: Identifier,
+        height_mode: Option<HeightMode>,
+    ) -> Option<Self> {
         let mut bbox = Bbox::EMPTY;
         let mut num_points = 0u32;
         for v in geometry.vertices() {
             bbox.extend(Bbox { min: v.coord(), max: v.coord() });
             num_points += 1;
         }
-        (num_points > 0).then_some(Feature { geometry, properties, id, bbox, num_points })
+        (num_points > 0).then_some(Feature { geometry, properties, id, bbox, num_points, height_mode })
     }
 
     /// Moves the feature by `dx` along the x axis, and with it its

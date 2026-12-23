@@ -49,13 +49,20 @@ fn the_points_that_matter_at_a_tolerance_are_the_simplified_line() {
         (0.85397, 0.47115), (0.86636, 0.48077),
     ];
 
-    simplify(&mut points, 0.001);
+    simplify(&mut points, &[0.005 * 0.005, 0.001 * 0.001], 0.0);
 
-    let result: Vec<&Vertex> = points.iter().filter(|p| p.importance > 0.005 * 0.005).collect();
+    let result: Vec<&Vertex> = points.iter().filter(|p| p.min_zoom == 0).collect();
 
     assert_eq!(result.len(), simplified.len());
     for (a, b) in result.iter().zip(&simplified) {
         assert_ulps_eq!(a.x, b.0);
         assert_ulps_eq!(a.y, b.1);
     }
+}
+
+#[test]
+fn a_point_just_beyond_the_tolerance_survives_at_that_zoom() {
+    let mut points = [Vertex::new(0., 0., 0.), Vertex::new(0.5, 0.25_f64.next_up(), 0.), Vertex::new(1., 0., 0.)];
+    simplify(&mut points, &[0.25, 0.0625, 0.015_625], 0.);
+    assert_eq!(points[1].min_zoom, 1);
 }

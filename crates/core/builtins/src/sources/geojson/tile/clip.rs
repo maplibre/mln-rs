@@ -57,6 +57,7 @@ pub(super) fn clip<const AXIS: usize>(
                             Geometry::Lines(smallvec![piece]),
                             Arc::clone(&feature.properties),
                             feature.id.clone(),
+                            feature.height_mode,
                         ));
                     }
                     continue;
@@ -67,7 +68,12 @@ pub(super) fn clip<const AXIS: usize>(
                 polygons.iter().filter_map(|polygon| clip_polygon::<AXIS>(polygon, k1, k2, whole_under)).collect(),
             ),
         };
-        clipped.extend(Feature::new(geometry, Arc::clone(&feature.properties), feature.id.clone()));
+        clipped.extend(Feature::new(
+            geometry,
+            Arc::clone(&feature.properties),
+            feature.id.clone(),
+            feature.height_mode,
+        ));
     }
     Cow::Owned(clipped)
 }
@@ -81,7 +87,7 @@ pub(super) fn clip_line<const AXIS: usize>(
     pieces: &mut Parts<Line>,
 ) {
     let [_, .., last] = line.points[..] else { return };
-    let new_piece = || Line { points: Vec::new(), length: line.length, start: line.start, end: line.end };
+    let new_piece = || Line { points: Vec::new(), ..*line };
     let mut piece = new_piece();
     // How far along the whole line `a` is.
     let mut distance = line.start;
@@ -89,7 +95,7 @@ pub(super) fn clip_line<const AXIS: usize>(
     for pair in line.points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (ak, bk) = (a.get::<AXIS>(), b.get::<AXIS>());
-        let segment = if line_metrics { (b.x - a.x).hypot(b.y - a.y) } else { 0.0 };
+        let segment = if line_metrics { a.distance(b, line.height_scale) } else { 0.0 };
 
         if ak < k1 || ak > k2 {
             // Outside: the segment may enter at the edge it comes from. When
@@ -223,7 +229,7 @@ pub(super) const NONE_WHOLE: f64 = 0.0;
 /// `v` where cutting ends a line or makes a corner of a ring, which
 /// simplifying has to keep however little it mattered before.
 fn end(v: Vertex) -> Vertex {
-    Vertex { importance: 1.0, ..v }
+    Vertex { min_zoom: 0, ..v }
 }
 
 /// How far along the segment from `a` to `b` it crosses `k` on `AXIS`.
@@ -233,7 +239,9 @@ fn progress<const AXIS: usize>(a: Vertex, b: Vertex, k: f64) -> f64 {
 
 /// The point `t` along the segment from `a` to `b`, which is `k` on `AXIS`.
 fn intersect<const AXIS: usize>(a: Vertex, b: Vertex, k: f64, t: f64) -> Vertex {
-    if AXIS == X { Vertex::new(k, (b.y - a.y) * t + a.y, 1.0) } else { Vertex::new((b.x - a.x) * t + a.x, k, 1.0) }
+    let meters = (f64::from(a.meters) * (1.0 - t) + f64::from(b.meters) * t) as f32;
+    let (x, y) = if AXIS == X { (k, (b.y - a.y) * t + a.y) } else { ((b.x - a.x) * t + a.x, k) };
+    end(Vertex::new(x, y, meters))
 }
 
 /// `features` with a copy of what lies within `buffer` (in the unit square)

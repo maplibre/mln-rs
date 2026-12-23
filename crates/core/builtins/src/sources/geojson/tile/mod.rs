@@ -28,7 +28,10 @@ use clip::{NONE_WHOLE, clip as clip_axis};
 use geometry::{Bbox, Feature, X, Y};
 use mln_engine::tile::FeatureParts;
 use mln_engine::tile::cut::WHOLE_POLYGON_TILES;
+use mln_style::crs::WorldMapping;
+use mln_style::feature::Heights;
 use mln_style::hash::HashMap;
+use mln_style::sources::geojson::SourceFeatures;
 use output::Tile;
 use parking_lot::{Mutex, RwLock};
 
@@ -162,11 +165,29 @@ impl TileIndex {
     /// and below the square, and in a world that doesn't wrap, beside it.
     #[must_use]
     pub fn new(features: &[mln_style::feature::Feature<f64>], options: Options) -> Self {
+        Self::build(features, None, options)
+    }
+
+    /// Indexes a source in the map's world square, retaining its heights.
+    pub(super) fn from_source(features: &SourceFeatures, world: &WorldMapping, options: Options) -> Self {
+        Self::build(features.features(), features.heights().map(|h| (h, world)), options)
+    }
+
+    fn build(
+        features: &[mln_style::feature::Feature<f64>],
+        heights: Option<(&[Heights], &WorldMapping)>,
+        options: Options,
+    ) -> Self {
         let options = Options { max_zoom: options.max_zoom.min(MAX_ZOOM), ..options };
         let tile = &options.tile;
-        let tolerance = tile.tolerance / f64::from(tile.extent) / 2f64.powi(i32::from(options.max_zoom));
+        let mut tolerances = [0.0; MAX_ZOOM as usize + 1];
+        let tolerances = &mut tolerances[..=usize::from(options.max_zoom)];
+        for (z, squared) in tolerances.iter_mut().enumerate() {
+            let tolerance = tile.tolerance / (f64::from(tile.extent) * 2f64.powi(z as i32));
+            *squared = tolerance * tolerance;
+        }
         let buffer = f64::from(tile.buffer) / f64::from(tile.extent);
-        let features = convert::convert(features, tolerance, tile.line_metrics);
+        let features = convert::convert(features, heights, tolerances, tile.line_metrics);
         let features = if options.wrap {
             clip::wrap(features, buffer, tile.line_metrics)
         } else {
@@ -261,7 +282,11 @@ impl TileIndex {
         } else {
             Box::default()
         };
-        let parts = FeatureParts { features: Arc::new(tile.features), whole_polygons: tile.whole_polygons };
+        let parts = FeatureParts {
+            features: Arc::new(tile.features),
+            whole_polygons: tile.whole_polygons,
+            heights: tile.heights,
+        };
         let node = Arc::new(Node { features: Arc::new(parts), bbox, source: Mutex::new(source) });
         // A request that finds the tile before the tiles below it are cut
         // waits for them.
@@ -316,7 +341,7 @@ pub fn cut_tile(
     let z2 = 2f64.powi(i32::from(z));
     let tolerance = options.tolerance / f64::from(options.extent) / z2;
     let buffer = f64::from(options.buffer) / f64::from(options.extent);
-    let mut features = convert::convert(features, tolerance, options.line_metrics);
+    let mut features = convert::convert(features, None, &[tolerance * tolerance], options.line_metrics);
     if wrap {
         features = clip::wrap(features, buffer, options.line_metrics);
     }
