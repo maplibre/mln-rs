@@ -1,9 +1,13 @@
-//! The night sky over a globe, with two independently seeded populations.
+//! The night sky over a globe, with two independently seeded populations of
+//! stars, and satellites in between.
 
-use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
+use std::time::Duration;
+
+use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_style::geo::LatLng;
 use serde_json::json;
 
+use super::orbits::Orbits;
 use crate::lab::{Control, ControlValue, HostState, LabEffect, Probe, ProbeCx, ProbeMeta, SegmentOption};
 
 const PANORAMA: &str = "milky-way";
@@ -26,6 +30,7 @@ pub(crate) struct StarfieldProbe {
     band: f64,
     width: f64,
     pole: f64,
+    orbits: Orbits,
 }
 
 impl Default for StarfieldProbe {
@@ -47,6 +52,7 @@ impl Default for StarfieldProbe {
             band: 20000.0,
             width: 4.0,
             pole: 100.0,
+            orbits: Orbits::default(),
         }
     }
 }
@@ -82,6 +88,25 @@ impl StarfieldProbe {
 
     fn time(&self) -> f64 {
         if self.frozen { 0.0 } else { -1.0 }
+    }
+
+    /// Shows the whole globe, and the satellites around it.
+    fn look_at_globe(&self, cx: &mut ProbeCx<'_>, mode: CameraUpdateMode) {
+        let size = cx.map.snapshot().view.extent.size;
+        let globe = (f64::from(size.width.min(size.height).max(1)) / 240.0).log2().max(0.0);
+        cx.camera(CameraUpdate {
+            mode,
+            camera: CameraOptions {
+                center: LatLng::new(20.0, -20.0).ok(),
+                zoom: Some(globe - self.orbits.reach().log2()),
+                pitch: Some(0.0),
+                bearing: Some(0.0),
+                roll: Some(0.0),
+                ..Default::default()
+            },
+            animation: AnimationOptions::new(Duration::from_millis(800)),
+            ..Default::default()
+        });
     }
 
     pub(crate) fn build_style_json(&self) -> String {
@@ -171,14 +196,15 @@ impl Probe for StarfieldProbe {
             id: "starfield",
             title: "Night sky",
             icon: "orbit",
-            description: "Spin the globe under the Milky Way or sample the photo to place stars.",
+            description: "Follow satellites around a globe under the Milky Way.",
             needs_tap: false,
             owns_style: true,
         }
     }
 
     fn controls(&self, _: &HostState) -> Vec<Control> {
-        let mut controls = vec![
+        let mut controls = self.orbits.controls();
+        controls.extend([
             Control::stat("credit", "Adapted from ESO/S. Brunier · CC BY 4.0"),
             Control::slider("photo", "Panorama opacity", self.photo, 0.0, 1.0, 0.05, ""),
             Control::segmented(
@@ -188,7 +214,7 @@ impl Probe for StarfieldProbe {
                 vec![SegmentOption::new("sampled", "From photo"), SegmentOption::new("band", "Band")],
             ),
             Control::slider("band", "Milky Way density", self.band, 0.0, 32000.0, 500.0, ""),
-        ];
+        ]);
         if !self.sampled {
             controls.extend([
                 Control::slider("width", "Band width", self.width, 1.0, 30.0, 0.5, "°"),
@@ -237,6 +263,7 @@ impl Probe for StarfieldProbe {
 
     #[cfg(target_family = "wasm")]
     fn on_style_loaded(&mut self, cx: &mut ProbeCx<'_>) {
+        self.orbits.attach(cx);
         cx.emit(LabEffect::LoadStyleImage { id: PANORAMA, file: "milky-way.webp" });
         cx.emit(LabEffect::LoadStyleImage { id: MASK, file: "density.png" });
     }
@@ -246,6 +273,7 @@ impl Probe for StarfieldProbe {
         use mln_engine::image::decode_image;
         use mln_style::image::StyleImage;
 
+        self.orbits.attach(cx);
         for (id, bytes) in [
             (PANORAMA, include_bytes!("../../../assets/starfield/milky-way.webp").as_slice()),
             (MASK, include_bytes!("../../../assets/starfield/density.png").as_slice()),
@@ -265,25 +293,18 @@ impl Probe for StarfieldProbe {
     }
 
     fn activate(&mut self, cx: &mut ProbeCx<'_>) {
-        let size = cx.map.snapshot().view.extent.size;
-        let zoom = (f64::from(size.width.min(size.height).max(1)) / 240.0).log2().max(0.0);
         cx.emit(LabEffect::SetProjection(None));
         cx.emit(LabEffect::LoadStyleJson { json: self.build_style_json(), dark: true });
-        cx.camera(CameraUpdate {
-            mode: CameraUpdateMode::Jump,
-            camera: CameraOptions {
-                center: LatLng::new(20.0, -20.0).ok(),
-                zoom: Some(zoom),
-                pitch: Some(0.0),
-                bearing: Some(0.0),
-                roll: Some(0.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        self.look_at_globe(cx, CameraUpdateMode::Jump);
     }
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
+        if self.orbits.on_control(id, &value, cx) {
+            if id == "orbits" {
+                self.look_at_globe(cx, CameraUpdateMode::Ease);
+            }
+            return;
+        }
         let (layer, property, value) = match (id, value) {
             ("backdrop" | "gradient", ControlValue::String(v)) => {
                 if id == "backdrop" {
@@ -379,6 +400,15 @@ impl Probe for StarfieldProbe {
             _ => return,
         };
         cx.set_layer_property(layer, property, &value.to_string());
+    }
+
+    fn needs_tick(&self) -> bool {
+        self.orbits.needs_tick()
+    }
+
+    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
+        self.orbits.tick(dt_ms, cx);
+        false
     }
 }
 

@@ -1,5 +1,6 @@
 import {
   Building2,
+  CableCar,
   Clock,
   CloudRain,
   CloudSun,
@@ -11,7 +12,7 @@ import {
   LocateFixed,
   Navigation,
   Orbit,
-  Route,
+  Plane,
   Ruler,
   Search,
   Sparkles,
@@ -22,6 +23,7 @@ import {
 
 const ICONS: Record<string, LucideIcon> = {
   "building-2": Building2,
+  "cable-car": CableCar,
   clock: Clock,
   "cloud-rain": CloudRain,
   "cloud-sun": CloudSun,
@@ -33,7 +35,7 @@ const ICONS: Record<string, LucideIcon> = {
   "locate-fixed": LocateFixed,
   navigation: Navigation,
   orbit: Orbit,
-  route: Route,
+  plane: Plane,
   ruler: Ruler,
   search: Search,
   sparkles: Sparkles,

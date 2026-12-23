@@ -8,6 +8,7 @@ mod camera;
 mod lod;
 mod overlays;
 mod probes;
+mod raised_line;
 mod schema;
 
 use mln_engine::Map;
