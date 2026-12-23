@@ -564,6 +564,18 @@ impl Layer for RenderLineLayer {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
         let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
+        let offset = evaluated.line_offset.evaluate(&EvaluationContext::with_zoom_feature_state(
+            zoom,
+            Some(feature),
+            Some(feature_state),
+        ));
+        let width = Self::line_width(evaluated, feature, zoom, feature_state);
+        if let Some(heights) = geometry.heights() {
+            return super::query::hit(values, region, feature, geometry, heights, width, offset);
+        }
+        let offset = offset * pixels_to_tile_units;
+        let half_width = width / 2.0 * pixels_to_tile_units;
+
         // Translate query geometry
         let translated_query_geometry = mln_engine::query::translate_query_geometry(
             query_geometry,
@@ -573,16 +585,6 @@ impl Layer for RenderLineLayer {
             pixels_to_tile_units,
         );
         let query = translated_query_geometry.as_ref().unwrap_or(query_geometry);
-
-        // Evaluate function
-        let offset = evaluated.line_offset.evaluate(&EvaluationContext::with_zoom_feature_state(
-            zoom,
-            Some(feature),
-            Some(feature_state),
-        )) * pixels_to_tile_units;
-        // Test intersection
-        let half_width = (f64::from(Self::line_width(evaluated, feature, zoom, feature_state)) / 2.0
-            * f64::from(pixels_to_tile_units)) as f32;
 
         // Apply offset to geometry
         if offset != 0.0 && !geometry.is_empty() {

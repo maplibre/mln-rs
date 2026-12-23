@@ -1,6 +1,5 @@
 use std::sync::Once;
 
-use mln_engine::draw::ground::FrameGround;
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
     PaintPropertyBinderBase, PopulateContext,
@@ -300,12 +299,8 @@ impl LineBucket {
             }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
             let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| {
-                // A change of terrain granularity triggers a new layout.
-                let granularity = if raised.mode == HeightMode::Ground && self.subdivision_granularity.terrain > 1 {
-                    granularity.max(FrameGround::MESH_SIZE)
-                } else {
-                    granularity
-                };
+                let granularity =
+                    super::mesh::pieces(raised.mode, granularity, self.subdivision_granularity.terrain > 1);
                 let positions = raised.vertices.get_mut();
                 Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
             });
@@ -343,14 +338,26 @@ impl LineBucket {
         let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
             .with_canonical_tile_id(Some(canonical))
             .with_world(Some(world));
-        LineOptions {
+        let clip = clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 });
+        LineOptions { clip, ..LineOptions::for_feature(&self.layout, &context, closed, self.overscaling) }
+    }
+}
+
+impl LineOptions {
+    pub(crate) fn for_feature(
+        layout: &LineLayoutProperties<PossiblyEvaluated>,
+        context: &EvaluationContext<'_>,
+        closed: bool,
+        overscaling: u32,
+    ) -> Self {
+        Self {
             closed,
-            join: self.layout.line_join.evaluate(&context),
-            cap: self.layout.line_cap.evaluate(&context),
-            miter_limit: self.layout.line_miter_limit.evaluate(&context),
-            round_limit: self.layout.line_round_limit.evaluate(&context),
-            overscaling: self.overscaling,
-            clip: clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 }),
+            join: layout.line_join.evaluate(context),
+            cap: layout.line_cap.evaluate(context),
+            miter_limit: layout.line_miter_limit.evaluate(context),
+            round_limit: layout.line_round_limit.evaluate(context),
+            overscaling,
+            clip: None,
         }
     }
 }

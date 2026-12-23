@@ -101,6 +101,16 @@ pub struct QueryRegion<'a> {
 /// What the hit tests of layers whose features stand at points share
 /// ([`Layer::hit`](crate::layer::Layer::hit)), as circles do.
 impl QueryRegion<'_> {
+    /// Distance to the near plane used by volume draws.
+    #[must_use]
+    pub fn near_distance(&self) -> f64 {
+        if self.ground.is_some() || self.view.is_globe() {
+            self.view.near_z()
+        } else {
+            f64::from(self.view.size().height) / 50.0
+        }
+    }
+
     /// The height of the ground under `point` of the tile, in meters; 0
     /// without ground.
     #[must_use]

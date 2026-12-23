@@ -3,9 +3,10 @@
 //! one mesh at any line width, gap width and offset.
 
 use glam::DVec2;
+use mln_engine::draw::ground::FrameGround;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
-use mln_style::types::{LineCapType, LineJoinType};
+use mln_style::types::{HeightMode, LineCapType, LineJoinType};
 
 use crate::layers::segments::{Indexed, VertexBuffer, doubled};
 use crate::layers::subdivision::grid_crossings;
@@ -202,6 +203,11 @@ impl Position {
     fn normal(self, to: Self) -> Option<DVec2> {
         (to.map() - self.map()).try_normalize().map(DVec2::perp)
     }
+}
+
+/// Terrain toggles trigger a new layout. Only ground offsets need the terrain grid.
+pub(crate) fn pieces(mode: HeightMode, granularity: u32, terrain: bool) -> u32 {
+    if terrain && mode == HeightMode::Ground { granularity.max(FrameGround::MESH_SIZE) } else { granularity }
 }
 
 /// Subdivides at the same grid as a flat line. A segment with no

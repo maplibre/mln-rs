@@ -1,0 +1,70 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query finds a raised line where it shows.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        100,
+        23
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.03,
+                  0,
+                  1000
+                ],
+                [
+                  0.03,
+                  0,
+                  1000
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
+      }
+    }
+  ]
+}
