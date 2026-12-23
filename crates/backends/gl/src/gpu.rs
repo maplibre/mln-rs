@@ -2244,6 +2244,10 @@ impl Gpu for GlGpu {
             bindings.bind(self.context.parts_with_bytes(), elements, spaced, program, draw.global_index, rebind)?;
         }
         let bases = draw.offsets();
+        // The Android 8.0 emulator's GLES driver draws nothing when a draw that
+        // isn't instanced reads per-instance attributes, so one instance of
+        // them is an instanced draw too.
+        let instanced = draw.instance_count > 1 || geometry.layouts.iter().any(|l| l.step == VertexStep::Instance);
         let mode = enums::draw_mode(pipeline.state.primitive);
         if open.state.geometry != Some((draw.geometry, bases)) {
             self.bind_vertex_array(draw.geometry, bases)?;
@@ -2262,8 +2266,8 @@ impl Gpu for GlGpu {
         unsafe {
             match draw.instance_count {
                 0 => {}
-                1 => gl.draw_elements(mode, count, glow::UNSIGNED_SHORT, offset),
-                n => gl.draw_elements_instanced(mode, count, glow::UNSIGNED_SHORT, offset, n as i32),
+                n if instanced => gl.draw_elements_instanced(mode, count, glow::UNSIGNED_SHORT, offset, n as i32),
+                _ => gl.draw_elements(mode, count, glow::UNSIGNED_SHORT, offset),
             }
         }
         Ok(())
