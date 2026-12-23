@@ -230,8 +230,10 @@ pub(crate) fn add_line(
 /// [`add_line`] for a line with heights, in a tile where a meter is
 /// `units_per_meter` long.
 ///
-/// A line aligned to the map is a flat ribbon, which has no width where the line
-/// goes straight up: the mesh stops there and continues above.
+/// A line aligned to the map is a flat ribbon. Where it goes straight up, which
+/// has no direction on the map, it stays as wide as the segment before it, or
+/// after it at the line's start, like the risers of a staircase. A line that only
+/// goes straight up adds nothing.
 ///
 /// With `faces_viewport`, the shader extrudes the line, whose screen direction
 /// only it knows. The mesh gives it other values instead: how far a cap reaches
@@ -255,25 +257,7 @@ pub(crate) fn add_raised_line(
     if faces_viewport {
         strip.add_facing_line(places, options);
     } else {
-        let level = |places: &[Place]| places.windows(2).all(|segment| segment[0].at != segment[1].at);
-        let options = LineOptions { closed: options.closed && places.len() >= 4 && level(places), ..*options };
-        let mut rest = places;
-        while let Some(&start) = rest.first() {
-            let count = 1 + rest.windows(2).take_while(|segment| segment[0].at != segment[1].at).count();
-            let (part, above) = rest.split_at(count);
-            strip.last = [None; 2];
-            strip.height = start.height;
-            if part.len() >= 2 {
-                strip.add_line(part, &options);
-            }
-            if let (Some(&from), Some(&to)) = (part.last(), above.first()) {
-                strip.distance += strip.length(from, to);
-                if clip.is_none() {
-                    strip.distance %= MAX_LINE_DISTANCE;
-                }
-            }
-            rest = above;
-        }
+        strip.add_line(places, &LineOptions { closed: options.closed && places.len() >= 4, ..*options });
     }
     let Strip { mut buffers, triangles: mesh, .. } = strip;
     triangles.add(&mut buffers, first, mesh.iter().copied());
@@ -485,19 +469,18 @@ impl<'a> Strip<'a> {
     fn add_line(&mut self, points: &[Place], options: &LineOptions) {
         let n = points.len();
         let closed = options.closed;
+        // A ring's first point follows the one before its last, which is
+        // the first again. An open line goes straight on past its ends.
+        let Some(mut prev_normal) = normal_before(points, closed) else { return };
+        let mut prev = closed.then(|| points[n - 2]);
         let sharp_corner_offset = match options.overscaling.max(1) {
             overscaling @ ..=16 => SHARP_CORNER_OFFSET * f64::from(EXTENT) / (TILE_SIZE_D * f64::from(overscaling)),
             _ => 0.0,
         };
 
-        // A ring's first point follows the one before its last, which is
-        // the first again. An open line goes straight on past its ends.
-        let mut prev = closed.then(|| points[n - 2]);
-        let mut prev_normal =
-            if closed { normal(points[n - 2].at, points[0].at) } else { normal(points[0].at, points[1].at) };
         for (i, &at) in points.iter().enumerate() {
             let next = points.get(i + 1).copied().or_else(|| closed.then(|| points[1]));
-            let next_normal = next.map_or(prev_normal, |next| normal(at.at, next.at));
+            let next_normal = next.and_then(|next| normal(at, next)).unwrap_or(prev_normal);
             let turn = Turn::new(prev_normal, next_normal);
             let join = prev.is_some() && next.is_some();
             let corner = Corner::new(options, join, &turn);
@@ -799,9 +782,17 @@ pub(crate) fn line_length(line: &[Point<i16>]) -> f64 {
     line.windows(2).map(|segment| distance(segment[0], segment[1])).sum()
 }
 
-/// The unit normal of the segment from `a` to `b`.
-fn normal(a: Point<i16>, b: Point<i16>) -> DVec2 {
-    (vec(b) - vec(a)).normalize().perp()
+/// The unit normal of the segment from `a` to `b`, unless it goes straight up.
+pub(crate) fn normal(a: Place, b: Place) -> Option<DVec2> {
+    (vec(b.at) - vec(a.at)).try_normalize().map(DVec2::perp)
+}
+
+/// The normal that the line of `points` has before its first point: that of its
+/// last segment if it is `closed`, and of its first otherwise, skipping those that
+/// go straight up.
+pub(crate) fn normal_before(points: &[Place], closed: bool) -> Option<DVec2> {
+    let mut normals = points.windows(2).filter_map(|segment| normal(segment[0], segment[1]));
+    if closed { normals.next_back() } else { normals.next() }
 }
 
 #[cfg(test)]
@@ -911,6 +902,26 @@ mod tests {
             add_raised_line(buffers, &mut triangles, scratch, &places, 50.0, true, &options);
             assert!((6..1000).contains(&vertices.len()), "{height}: {}", vertices.len());
         }
+    }
+
+    /// A flat ribbon is as wide where it goes straight up as beside there, and one
+    /// that only goes straight up has no direction to be wide in.
+    #[test]
+    fn a_riser_is_as_wide_as_the_steps_beside_it() {
+        let widths = |line: &[(i16, i16, f32)]| -> Vec<[u8; 2]> {
+            let places: Vec<_> = line.iter().map(|&(x, y, height)| Place { at: Point::new(x, y), height }).collect();
+            let (mut vertices, mut progress, mut raised) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut indexes, mut segments) = (Vec::new(), Vec::new());
+            let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
+            let buffers = LineVertices { vertices: &mut vertices, progress: &mut progress, raised: &mut raised };
+            let (scratch, options) = (&mut LineScratch::default(), LineOptions::default());
+            add_raised_line(buffers, &mut triangles, scratch, &places, 1.0, false, &options);
+            vertices.iter().map(|v| [v.a2[0], v.a2[1]]).collect()
+        };
+        let pair = [[128, 191], [128, 65]];
+        let steps = [(0, 0, 0.0), (0, 0, 9.0), (50, 0, 9.0), (50, 0, 20.0), (90, 0, 20.0), (90, 0, 0.0)];
+        assert_eq!(widths(&steps), pair.repeat(6));
+        assert_eq!(widths(&steps[..2]), [[0; 2]; 0]);
     }
 
     #[test]

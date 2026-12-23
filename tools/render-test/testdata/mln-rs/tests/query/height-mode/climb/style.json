@@ -2,17 +2,17 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A query of a box doesn't find a line aligned to the map where it goes straight up, which doesn't draw.",
+      "description": "A query finds a line aligned to the map where it goes straight up, across the width it has beside there.",
       "width": 256,
       "height": 256,
       "queryGeometry": [
         [
-          108,
-          87
+          133,
+          95
         ],
         [
-          148,
-          107
+          136,
+          100
         ]
       ]
     }
@@ -39,12 +39,22 @@
               "coordinates": [
                 [
                   0,
+                  -0.002,
+                  0
+                ],
+                [
+                  0,
                   0,
                   0
                 ],
                 [
                   0,
                   0,
+                  300
+                ],
+                [
+                  0,
+                  0.002,
                   300
                 ]
               ]

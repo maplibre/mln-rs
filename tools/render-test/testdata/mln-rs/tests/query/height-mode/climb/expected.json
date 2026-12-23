@@ -1,1 +1,31 @@
-[]
+[
+  {
+    "type": "Feature",
+    "geometry": {
+      "type": "LineString",
+      "coordinates": [
+        [
+          0.0,
+          -0.002000927924703141
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.002000927924703141
+        ]
+      ]
+    },
+    "properties": {
+      "name": "raised"
+    },
+    "source": "line",
+    "state": {}
+  }
+]

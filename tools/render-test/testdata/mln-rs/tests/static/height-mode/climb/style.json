@@ -2,53 +2,162 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A line aligned to the map, which the view sees from the side, stops where it goes straight up and starts again above.",
+      "description": "Lines aligned to the map are as wide where they go straight up as beside there: up stairs, from the ground at a line's start, at a corner, and before turning back.",
       "width": 256,
       "height": 256
     }
   },
   "center": [
     0,
-    0.004
+    0.006
   ],
-  "zoom": 13,
-  "pitch": 60,
+  "zoom": 12.2,
+  "pitch": 55,
   "sources": {
     "flight": {
       "type": "geojson",
       "data": {
-        "type": "LineString",
-        "coordinates": [
-          [
-            -0.02,
-            0,
-            0
-          ],
-          [
-            -0.006,
-            0,
-            0
-          ],
-          [
-            -0.006,
-            0,
-            600
-          ],
-          [
-            0.006,
-            0,
-            600
-          ],
-          [
-            0.0062,
-            0,
-            0
-          ],
-          [
-            0.02,
-            0,
-            0
-          ]
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "royalblue"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.012,
+                  0.004,
+                  0
+                ],
+                [
+                  -0.006,
+                  0.004,
+                  0
+                ],
+                [
+                  -0.006,
+                  0.004,
+                  200
+                ],
+                [
+                  0.0,
+                  0.004,
+                  200
+                ],
+                [
+                  0.0,
+                  0.004,
+                  400
+                ],
+                [
+                  0.006,
+                  0.004,
+                  400
+                ],
+                [
+                  0.006000000000000002,
+                  0.004,
+                  600
+                ],
+                [
+                  0.012000000000000002,
+                  0.004,
+                  600
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "seagreen"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.012,
+                  0.013,
+                  0
+                ],
+                [
+                  -0.012,
+                  0.013,
+                  600
+                ],
+                [
+                  0.0,
+                  0.013,
+                  600
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "crimson"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.012,
+                  -0.004,
+                  0
+                ],
+                [
+                  -0.004,
+                  -0.004,
+                  0
+                ],
+                [
+                  -0.004,
+                  -0.004,
+                  500
+                ],
+                [
+                  -0.004,
+                  0.0015,
+                  500
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "darkorange"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.004,
+                  -0.009,
+                  0
+                ],
+                [
+                  0.006,
+                  -0.009,
+                  0
+                ],
+                [
+                  0.006,
+                  -0.009,
+                  600
+                ],
+                [
+                  -0.002,
+                  -0.009,
+                  600
+                ]
+              ]
+            }
+          }
         ]
       },
       "heightMode": "absolute"
@@ -67,9 +176,14 @@
       "type": "line",
       "source": "flight",
       "paint": {
-        "line-color": "blue",
-        "line-width": 6
+        "line-color": [
+          "get",
+          "color"
+        ],
+        "line-width": 10,
+        "line-opacity": 0.8
       }
     }
-  ]
+  ],
+  "bearing": 55
 }

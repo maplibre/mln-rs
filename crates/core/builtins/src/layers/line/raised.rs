@@ -16,7 +16,7 @@ use mln_style::types::{AlignmentType, HeightMode, TranslateAnchorType};
 use smallvec::SmallVec;
 
 use crate::layers::line::bucket::LineBucket;
-use crate::layers::line::mesh::{Place, distance};
+use crate::layers::line::mesh::{Place, distance, normal, normal_before};
 
 /// The heights that the CPU keeps for a vertex of a raised line, to place it
 /// over each frame's terrain.
@@ -244,17 +244,21 @@ pub(crate) fn hit(
     for points in geometry.iter() {
         let meters = heights.meters.get(first..first + points.len()).unwrap_or_default();
         first += points.len();
-        for segment in places(points, meters, closed, pieces).windows(2) {
-            // Lines aligned to the map don't draw where they go straight up.
-            if !faces_viewport && segment[0].at == segment[1].at {
-                continue;
-            }
+        let points = places(points, meters, closed, pieces);
+        // To the line's right, y down. A line aligned to the map that only goes
+        // straight up has none, and doesn't draw.
+        let mut right = match normal_before(&points, closed) {
+            Some(right) => right,
+            None if faces_viewport => DVec2::ZERO,
+            None => continue,
+        };
+        for segment in points.windows(2) {
+            right = normal(segment[0], segment[1]).unwrap_or(right);
             let Some(places) = in_tile(segment[0], segment[1]) else { continue };
             let [from, to] = places.map(|place| DVec2::new(f64::from(place.at.x), f64::from(place.at.y)));
             let units = f64::from(region.pixels_to_tile_units)
                 * region.projector.map_aligned_scale_at(&Point::new(from.x, from.y));
-            // To the line's right, y down.
-            let across = if faces_viewport { DVec2::ZERO } else { (to - from).normalize_or_zero().perp() * units };
+            let across = if faces_viewport { DVec2::ZERO } else { right * units };
             let offset = translate + across * f64::from(line.offset);
             let mut ends = [(from, places[0]), (to, places[1])].map(|(at, place)| {
                 let ground = if heights.mode == HeightMode::Ground { region.ground_height(place.at) } else { 0.0 };
