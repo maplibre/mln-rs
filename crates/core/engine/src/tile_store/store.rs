@@ -11,8 +11,10 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use mln_style::collections::VecMap;
 use mln_style::error::Error;
 use mln_style::hash::{HashMap, HashSet};
+use mln_style::range::Range;
 use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
@@ -210,6 +212,9 @@ pub(crate) struct SourceInfo {
     /// What the tiles covered as the origin last said, or `None` while it
     /// has nothing to make tiles from.
     pub(crate) cover: Option<Cover>,
+    /// Source layers with vertex heights. The origin can supply a range
+    /// before any tile loads. Otherwise layouts widen it as tiles arrive.
+    pub(crate) height_ranges: VecMap<String, Range<f32>>,
     /// How a raster-dem source's pixels encode elevations, as its origin
     /// last set it.
     pub(crate) dem_encoding: RasterEncoding,
@@ -237,6 +242,7 @@ impl SourceInfo {
             kind: origin.kind(),
             origin: Some(origin),
             cover: None,
+            height_ranges: VecMap::new(),
             dem_encoding: RasterEncoding::Mapbox,
             data_version: 0,
             counter: 0,

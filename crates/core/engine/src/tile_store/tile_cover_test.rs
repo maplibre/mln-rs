@@ -325,6 +325,26 @@ fn a_pitched_view_keeps_the_tiles_whose_content_rises_into_it() {
     }
 }
 
+/// Below-ground content can enter the top of the view from beyond
+/// the far edge of the ground visible on screen.
+#[test]
+fn a_pitched_view_keeps_tiles_whose_content_dips_into_it() {
+    for projection in [ViewProjection::mercator(), ViewProjection::vertical_perspective()] {
+        let mut transform = transform(1024, 768);
+        transform.set_projection(projection);
+        transform.jump_to(&CameraOptions { pitch: Some(45.0), ..at(48.8545, 2.3468, 18.8) });
+        let top = transform.view().tile_at_pixel(&ScreenCoordinate::new(512.0, 0.0), 18).p;
+        let above = cn(18, top.x as u32, top.y as u32 - 1);
+        let covers = |view: &View| {
+            let params = TileCoverParameters::new(view);
+            tile_cover(&params, 18, Range::new(0, 18), None).iter().any(|tile| tile.canonical == above)
+        };
+        let view = transform.view();
+        assert!(!covers(view));
+        assert!(covers(&view.with_min_content_elevation(-100.0)), "globe {}", view.is_globe());
+    }
+}
+
 /// At the default zoom tolerance, a view pitched as far as 60 degrees, no
 /// wider than 16:9, shows every tile at one zoom, the nominal one: on a map
 /// and a globe, on flat ground and over terrain. Turning terrain or the

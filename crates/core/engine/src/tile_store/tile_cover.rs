@@ -139,7 +139,10 @@ impl PlanarSpace {
         let min_content = view.params().min_content_elevation.min(0.0);
         let culling_elevation =
             elevation_for_tile_culling(pitch_degrees, fov_degrees, view.center_altitude(), state.max_content_elevation);
-        let allowance = (f64::min(min_content, culling_elevation), f64::max(0.0, culling_elevation));
+        let allowance = (
+            (view.center_altitude().min(0.0) + min_content).min(culling_elevation),
+            state.max_content_elevation.max(culling_elevation),
+        );
 
         // A tile that touches the view's edge is in it when its content
         // overflows. The frustum's planes land only to within a tiny fraction of
@@ -200,7 +203,9 @@ impl CoverSpace for PlanarSpace {
 
     fn tile_volume(&self, node: &Node, _tile: CanonicalTileID, range: Option<(f64, f64)>) -> Aabb {
         let (min_elevation, max_elevation) = range.map_or(self.allowance, |(lowest, highest)| {
-            (lowest + self.min_content, highest + self.max_content_elevation)
+            // The tallest content may stand above sea level even where
+            // the ground is lower. Anything below the ground is hidden.
+            (lowest + self.min_content, highest.max(0.0) + self.max_content_elevation)
         });
         let side = self.num_tiles / 2.0f64.powi(i32::from(node.zoom));
         let corner = DVec3::new(
@@ -640,6 +645,7 @@ mod globe {
         center_world: f64,
         first_copy_center_x: f64,
         min_cos_incidence: f64,
+        min_content: f64,
         max_content_elevation: f64,
         allowance: (f64, f64),
     }
@@ -707,7 +713,11 @@ mod globe {
             let min_cos_incidence = mln_style::math::deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos();
             let culling_elevation =
                 elevation_for_tile_culling(pitch_degrees, fov_degrees, center_altitude, state.max_content_elevation);
-            let allowance = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
+            let min_content = view.params().min_content_elevation;
+            let allowance = (
+                (center_altitude.min(0.0) + min_content).min(culling_elevation),
+                state.max_content_elevation.max(culling_elevation),
+            );
 
             Some((
                 GlobeSpace {
@@ -725,6 +735,7 @@ mod globe {
                     center_world,
                     first_copy_center_x,
                     min_cos_incidence,
+                    min_content,
                     max_content_elevation: state.max_content_elevation,
                     allowance,
                 },
@@ -747,7 +758,7 @@ mod globe {
             // plane is the sea-level sphere's, which ground wholly below sea
             // level under a camera near the surface can lie behind.
             let elevations = range.map_or(self.allowance, |(lowest, highest)| {
-                (lowest, (highest + self.max_content_elevation).max(self.allowance.1))
+                (lowest + self.min_content, (highest + self.max_content_elevation).max(self.allowance.1))
             });
             let volume = tile_bounding_volume(&tile, elevations);
             let raised_limits = range.map(|(_, highest)| {
@@ -756,7 +767,7 @@ mod globe {
                     self.horizon,
                     self.normal_length,
                     self.camera,
-                    highest + self.max_content_elevation,
+                    highest.max(0.0) + self.max_content_elevation,
                 )
             });
             GlobeVolume { volume, raised_limits }

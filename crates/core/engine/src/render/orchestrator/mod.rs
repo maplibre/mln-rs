@@ -432,6 +432,16 @@ impl RenderOrchestrator {
         let tile_store = &mut self.tile_store;
         let mut paint_resources_settled = true;
         for (layer, will_render) in self.layers.iter_mut().zip(will_render) {
+            let evaluated = &*layer.base().evaluated_properties;
+            if will_render && evaluated.entry().draws_heights() {
+                let range = self
+                    .render_sources
+                    .get(&evaluated.style().base().source)
+                    .and_then(RenderSource::tiles)
+                    .and_then(|key| tile_store.source(key))
+                    .and_then(|tiles| tiles.height_range(evaluated));
+                layer.set_height_range(range);
+            }
             if layer.is_renderable() != will_render {
                 layer.set_renderable(will_render);
             }

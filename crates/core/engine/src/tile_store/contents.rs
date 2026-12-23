@@ -15,6 +15,7 @@ use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
 use mln_style::layer::ErasedLayerStyle;
+use mln_style::range::Range;
 
 use crate::draw::context::Context;
 use crate::draw::dynamic_texture_atlas::{AtlasLease, BinUse, DynamicTextureAtlas};
@@ -89,6 +90,19 @@ impl LayoutBuckets {
         }
         if used {
             self.buckets.push(bucket);
+        }
+    }
+
+    /// Widens the known vertex heights of each source layer from its
+    /// layout, without opening other layers of the tile.
+    pub(crate) fn observe_heights(&self, ranges: &mut VecMap<String, Range<f32>>) {
+        for laid in &self.laid {
+            if let Some(range) = self.buckets[laid.bucket].height_range() {
+                let name = &laid.layer.style().base().source_layer;
+                let bounds = ranges.get_or_insert_with(name.as_str(), Range::default);
+                bounds.min = bounds.min.min(range.min);
+                bounds.max = bounds.max.max(range.max);
+            }
         }
     }
 

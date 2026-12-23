@@ -740,6 +740,7 @@ impl<'a> TileMut<'a> {
                 if let Some(feature_index) = Arc::get_mut(&mut result.feature_index) {
                     feature_index.set_data(data);
                 }
+                result.layer_render_data.observe_heights(&mut self.source.height_ranges);
                 self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, answer, deps)))));
             }
             JobResult::NeedsDeps(needs)

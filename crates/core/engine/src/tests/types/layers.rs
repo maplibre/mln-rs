@@ -163,6 +163,7 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
     type Binders: PaintBinders<Paint = <Self::PaintProperties as PaintSet>::PossiblyEvaluated>;
     const TERRAIN: OnTerrain = OnTerrain::Flat;
     const VOLUME: bool = false;
+    const DRAWS_HEIGHTS: bool = false;
 
     /// The pattern that `layer` draws with, an image its layout waits for.
     fn pattern(_layer: &EvaluatedLayer<Self>) -> Option<String> {
@@ -287,6 +288,7 @@ impl TestGeometry for Fill {
 
 impl TestGeometry for Line {
     type Binders = TestLineBinders;
+    const DRAWS_HEIGHTS: bool = true;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     /// A line translated in the viewport turns with the map.
@@ -365,9 +367,14 @@ pub(crate) struct TestBucket<B: PaintBinders> {
     pub(crate) vertices: GeometryVec<TestVertex>,
     triangles: GeometryVec<u16>,
     binders: LayerBinders<B>,
+    heights: Option<Range<f32>>,
 }
 
 impl<B: PaintBinders> Bucket for TestBucket<B> {
+    fn height_range(&self) -> Option<Range<f32>> {
+        self.heights
+    }
+
     fn upload(&mut self, up: &mut Upload<'_>) {
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);
@@ -412,11 +419,20 @@ impl<S: TestGeometry> Layout<S> for TestLayout<S> {
 
     fn build(self, cx: &mut BuildCx<'_, S>) -> Result<Option<Self::Bucket>, Error> {
         let source_layer = cx.source_layer()?;
-        let mut bucket =
-            TestBucket { vertices: GeometryVec::default(), triangles: GeometryVec::default(), binders: cx.binders() };
+        let mut bucket = TestBucket {
+            vertices: GeometryVec::default(),
+            triangles: GeometryVec::default(),
+            binders: cx.binders(),
+            heights: None,
+        };
         for &i in &self.features {
             let feature = source_layer.feature(i)?;
             let geometry = feature.geometry()?;
+            if S::DRAWS_HEIGHTS
+                && let Some(heights) = geometry.heights()
+            {
+                heights.extend_range(bucket.heights.get_or_insert_default());
+            }
             for p in geometry.iter().flatten() {
                 // Each corner is the point doubled, with the corner's right
                 // and top sides in the low bits.
@@ -442,6 +458,7 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
     type Tile = Mesh;
     const TERRAIN: OnTerrain = S::TERRAIN;
     const VOLUME: bool = S::VOLUME;
+    const DRAWS_HEIGHTS: bool = S::DRAWS_HEIGHTS;
     const PLACES: bool = S::PLACES;
 
     fn new(_values: &LayerValues<S>) -> Self {

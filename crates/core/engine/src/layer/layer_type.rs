@@ -190,6 +190,11 @@ pub trait ErasedLayerType: Send + Sync + 'static {
     /// See [`Layer::PLACES`].
     fn places(&self) -> bool;
 
+    /// Whether the type draws its source geometry at its vertex heights.
+    fn draws_heights(&self) -> bool {
+        false
+    }
+
     /// [`Layer::tile_fade`] of `layer`; zero for a layer of another type.
     fn tile_fade(&self, layer: &Arc<dyn ErasedEvaluatedLayer>) -> Duration;
 
@@ -242,6 +247,10 @@ impl<L: Layer> ErasedLayerType for LayerEntry<L> {
 
     fn places(&self) -> bool {
         L::PLACES
+    }
+
+    fn draws_heights(&self) -> bool {
+        L::DRAWS_HEIGHTS
     }
 
     fn tile_fade(&self, layer: &Arc<dyn ErasedEvaluatedLayer>) -> Duration {

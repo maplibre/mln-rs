@@ -374,6 +374,18 @@ impl<'a, O: TileOrigin + ?Sized> OriginUpdate<'a, O> {
         self.parts.tiles.reduce_memory_use(self.parts.ctx);
     }
 
+    /// Replaces the bounds of the source layer's vertex heights in meters.
+    /// Use the empty name for a source without named layers. Pass `None`
+    /// when new data has no Z. Clearing all tiles forgets the bounds.
+    pub fn set_height_range(&mut self, layer: &str, range: Option<Range<f32>>) {
+        let ranges = &mut self.parts.tiles.info.height_ranges;
+        if let Some(range) = range {
+            *ranges.get_or_insert_with(layer, Range::default) = range;
+        } else {
+            ranges.remove(layer);
+        }
+    }
+
     /// Sets how a raster-dem source's pixels encode elevations.
     pub fn set_encoding(&mut self, encoding: RasterEncoding) {
         self.parts.tiles.info.dem_encoding = encoding;

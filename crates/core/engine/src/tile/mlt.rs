@@ -973,6 +973,41 @@ mod tests {
         }
 
         #[test]
+        fn tile_layout_discovers_heights_only_for_the_source_layer_that_has_them() {
+            use crate::exec::pool::TaskGroup;
+            use crate::map::MapMode;
+            use crate::tests::{OneTile, layer, pool, pool_store, render_layer, style};
+            use crate::tile::{DataTileID, TileData};
+            use mln_style::layer::SourceKind;
+            use mln_style::range::Range;
+            use serde_json::json;
+
+            let axis =
+                mlt_core::ZAxis { mode: mlt_core::HeightMode::Absolute, step: mlt_core::ZStep::new(-1).unwrap() };
+            let bytes = [lines("high", Some(axis)), lines("flat", None)].concat();
+            let high = layer(json!({"id":"path", "type":"line", "source-layer":"high"}));
+            let flat = layer(json!({"id":"street", "type":"line", "source-layer":"flat"}));
+            let dots = layer(json!({"id":"dots", "type":"circle", "source-layer":"high"}));
+            let mut path = render_layer(&high.shared_style());
+            let store = pool_store(&TaskGroup::new(&pool()));
+            let id = DataTileID::from_zxy(0, 0, 0);
+            let mut tiles = OneTile::new(store, SourceKind::Geometry, id, MapMode::Continuous);
+            tiles.set_style(&style(&[Arc::clone(&high), Arc::clone(&flat), Arc::clone(&dots)]));
+            tiles.set_data(Some(TileData::Mlt(MltTile::new(Arc::new(bytes)))));
+            tiles.settle(&[id]);
+            let (source, ctx) = tiles.store.source_mut(tiles.key).unwrap();
+            assert_eq!(source.height_range(&*high), Some(Range::new(-2.5, 10.0)));
+            assert_eq!(source.height_range(&*flat), None);
+            assert_eq!(source.height_range(&*dots), None);
+            path.set_height_range(source.height_range(&*high));
+            assert!(path.volume() && path.terrain().stands() && !path.routes());
+
+            source.clear_all(ctx);
+            path.set_height_range(source.height_range(&*high));
+            assert!(!path.volume() && path.terrain().drapes() && path.routes());
+        }
+
+        #[test]
         fn polygon_closure_repeats_the_height_and_keeps_the_triangle_indices() {
             use mlt_core::geo_types::Polygon;
             let mut layer = mlt_core::TileLayer::builder("outline", EXTENT as u32).unwrap();

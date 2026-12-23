@@ -9,6 +9,7 @@
 use std::any::Any;
 
 use mln_gfx::gpu::Caps;
+use mln_style::range::Range;
 use mln_wire::{Wire, Writer};
 
 use crate::draw::context::Context;
@@ -36,6 +37,12 @@ pub trait Bucket: Clone + Send + Wire + 'static {
     /// the render thread, and rewrites the binders' values where feature
     /// state changes.
     fn upload(&mut self, up: &mut Upload<'_>);
+
+    /// The range of vertex heights in meters, including zero, if the
+    /// geometry has Z. Zero heights still describe raised geometry.
+    fn height_range(&self) -> Option<Range<f32>> {
+        None
+    }
 
     /// How far above the ground, in meters, the bucket's highest content
     /// is raised, for a layer whose content's elevation is an expression.
@@ -202,6 +209,9 @@ pub trait ErasedBucket: Any + Send {
     /// bucket has any.
     fn set_feature_state(&mut self, states: &FeatureStates, layer: &TileLayer<'_>, layer_id: &str) -> bool;
 
+    /// [`Bucket::height_range`].
+    fn height_range(&self) -> Option<Range<f32>>;
+
     /// [`Bucket::max_elevation`].
     fn max_elevation(&self) -> f32;
 
@@ -236,6 +246,10 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         let mut upload = Upload { kind: Kind::FeatureState { states, layer, layer_id, rewrote: false } };
         self.bucket.upload(&mut upload);
         matches!(upload.kind, Kind::FeatureState { rewrote: true, .. })
+    }
+
+    fn height_range(&self) -> Option<Range<f32>> {
+        self.bucket.height_range()
     }
 
     fn max_elevation(&self) -> f32 {
