@@ -12,11 +12,12 @@
 #![expect(unsafe_code, reason = "Media Foundation and D3D11 through the windows crate are the FFI here")]
 
 use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, LazyLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
 use mln_engine::storage::FileSource;
 use mln_engine::video::{
     ByteSource, FrameSink, GpuFrame, OpenRequest, PlaneLayout, VideoFrame, VideoPixels, VideoPlayer, VideoPlayers,
@@ -38,17 +39,50 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIResource1};
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFByteStream, IMFDXGIDeviceManager, IMFMediaEngine,
-    IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify, MF_MEDIA_ENGINE_CALLBACK,
-    MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_ERROR, MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY,
-    MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_EVENT_SEEKED, MF_MEDIA_ENGINE_READY_HAVE_METADATA,
-    MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFARGB, MFCreateAttributes, MFCreateDXGIDeviceManager,
-    MFSTARTUP_LITE, MFShutdown, MFStartup,
+    CLSID_MFMediaEngineClassFactory, IMFAsyncCallback, IMFAsyncResult, IMFAttributes, IMFByteStream,
+    IMFDXGIDeviceManager, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify,
+    MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_ERROR,
+    MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY, MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_EVENT_SEEKED,
+    MF_MEDIA_ENGINE_READY_HAVE_METADATA, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFARGB, MFSTARTUP_LITE,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
-use windows::core::{BOOL, BSTR, Interface as _};
+use windows::core::{BOOL, BSTR, HRESULT, IUnknown, Interface as _, Ref};
+
+/// Windows N without the Media Feature Pack lacks `mfplat.dll`. Load it on
+/// the first player's thread and keep it alive for every async callback.
+static MFPLAT: LazyLock<Result<MfPlat, libloading::Error>> = LazyLock::new(|| {
+    // SAFETY: only load the system DLL. The signatures below match mfapi.h,
+    // with Ref for borrowed COM pointers and Option for interface outputs.
+    unsafe {
+        let library = Library::load_with_flags("mfplat.dll", LOAD_LIBRARY_SEARCH_SYSTEM32)?;
+        Ok(MfPlat {
+            startup: *library.get(b"MFStartup")?,
+            shutdown: *library.get(b"MFShutdown")?,
+            create_manager: *library.get(b"MFCreateDXGIDeviceManager")?,
+            create_attributes: *library.get(b"MFCreateAttributes")?,
+            create_async_result: *library.get(b"MFCreateAsyncResult")?,
+            invoke_callback: *library.get(b"MFInvokeCallback")?,
+            _library: library,
+        })
+    }
+});
+
+struct MfPlat {
+    _library: Library,
+    startup: unsafe extern "system" fn(u32, u32) -> HRESULT,
+    shutdown: unsafe extern "system" fn() -> HRESULT,
+    create_manager: unsafe extern "system" fn(*mut u32, *mut Option<IMFDXGIDeviceManager>) -> HRESULT,
+    create_attributes: unsafe extern "system" fn(*mut Option<IMFAttributes>, u32) -> HRESULT,
+    create_async_result: unsafe extern "system" fn(
+        Ref<'_, IUnknown>,
+        Ref<'_, IMFAsyncCallback>,
+        Ref<'_, IUnknown>,
+        *mut Option<IMFAsyncResult>,
+    ) -> HRESULT,
+    invoke_callback: unsafe extern "system" fn(Ref<'_, IMFAsyncResult>) -> HRESULT,
+}
 
 /// How often a player's thread asks the engine whether a new frame is due,
 /// and takes commands: more often than any video's frame rate.
@@ -257,6 +291,13 @@ fn run(
     wake: &Sender<Command>,
     control: &Control,
 ) {
+    let mf = match MFPLAT.as_ref() {
+        Ok(mf) => mf,
+        Err(error) => {
+            frames.fail(format!("Media Foundation is unavailable (mfplat.dll): {error}"));
+            return;
+        }
+    };
     // SAFETY: the thread joins the multithreaded apartment, which it leaves
     // at its end, after everything of COM it made has dropped.
     if let Err(error) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
@@ -264,15 +305,15 @@ fn run(
         return;
     }
     // SAFETY: a plain call, which the thread balances with MFShutdown.
-    match unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) } {
+    match unsafe { (mf.startup)(MF_VERSION, MFSTARTUP_LITE) }.ok() {
         Ok(()) => {
-            let result = play_urls(urls, file_source, frames, commands, wake, control);
+            let result = play_urls(mf, urls, file_source, frames, commands, wake, control);
             control.close();
             if let Err(message) = result {
                 frames.fail(message);
             }
             // SAFETY: as for MFStartup.
-            let _ = unsafe { MFShutdown() };
+            let _ = unsafe { (mf.shutdown)() };
         }
         Err(error) => frames.fail(format!("Media Foundation didn't start: {error}")),
     }
@@ -329,6 +370,7 @@ enum GpuFrameError {
 /// Each URL has its own engine and callback. Late events from a previous
 /// engine keep that URL's index even after the replacement has started.
 fn play_urls(
+    mf: &MfPlat,
     urls: &[String],
     file_source: &Arc<dyn FileSource>,
     frames: &FrameSink,
@@ -347,7 +389,7 @@ fn play_urls(
     let (manager, factory) = unsafe {
         let _ = context.cast::<ID3D11Multithread>().map_err(failed("ID3D11Multithread"))?.SetMultithreadProtected(true);
         device.CreateQuery(&raw const desc, Some(&raw mut query)).map_err(failed("a D3D11 query"))?;
-        MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager).map_err(failed("MFCreateDXGIDeviceManager"))?;
+        (mf.create_manager)(&raw mut token, &raw mut manager).ok().map_err(failed("MFCreateDXGIDeviceManager"))?;
         let manager = manager.ok_or("Media Foundation made no DXGI device manager")?;
         manager.ResetDevice(&device, token).map_err(failed("IMFDXGIDeviceManager::ResetDevice"))?;
         let factory: IMFMediaEngineClassFactory =
@@ -366,7 +408,7 @@ fn play_urls(
         let mut attributes: Option<IMFAttributes> = None;
         // SAFETY: the callback and DXGI manager are live COM objects.
         let engine = unsafe {
-            MFCreateAttributes(&raw mut attributes, 3).map_err(failed("MFCreateAttributes"))?;
+            (mf.create_attributes)(&raw mut attributes, 3).ok().map_err(failed("MFCreateAttributes"))?;
             let attributes = attributes.ok_or("Media Foundation made no attributes")?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager).map_err(failed("the DXGI manager"))?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify).map_err(failed("the engine's callback"))?;
@@ -509,7 +551,7 @@ impl Player<'_> {
     fn event(&mut self, (event, code, status): EngineEvent) -> Result<(), String> {
         match event as i32 {
             event if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 => {
-                let status = windows::core::HRESULT(status as i32);
+                let status = HRESULT(status as i32);
                 let reason = match code {
                     1 => "it was aborted",
                     2 => "its bytes didn't load",
@@ -794,12 +836,11 @@ mod com {
     use windows::Win32::Media::MediaFoundation::{
         IMFAsyncCallback, IMFAsyncResult, IMFByteStream, IMFByteStream_Impl, IMFMediaEngineNotify,
         IMFMediaEngineNotify_Impl, MFBYTESTREAM_IS_READABLE, MFBYTESTREAM_IS_SEEKABLE,
-        MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, MFBYTESTREAM_SEEK_ORIGIN, MFCreateAsyncResult, MFInvokeCallback,
-        msoBegin, msoCurrent,
+        MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, MFBYTESTREAM_SEEK_ORIGIN, msoBegin, msoCurrent,
     };
     use windows::core::{BOOL, Error, IUnknown, Interface as _, Ref, Result, implement};
 
-    use super::{Command, catch_com};
+    use super::{Command, MFPLAT, MfPlat, catch_com};
 
     /// Sends the engine's events to the player's command channel.
     #[implement(IMFMediaEngineNotify)]
@@ -925,7 +966,7 @@ mod com {
             Ok(Reservation { offset, revision: cursor.revision, read: self.bytes.begin_read() })
         }
 
-        fn enqueue(&self, job: Job) -> Result<()> {
+        fn enqueue(&self, mf: &'static MfPlat, job: Job) -> Result<()> {
             let mut state = self.state.lock();
             let sender = match &state.worker {
                 ReadWorker::Closed => return Err(Error::new(E_ABORT, "the video's stream is closed")),
@@ -948,7 +989,7 @@ mod com {
                             if closed.load(Ordering::Acquire) {
                                 // SAFETY: a plain call of the live result.
                                 let _ = unsafe { job.result.SetStatus(E_ABORT) };
-                                let _ = unsafe { MFInvokeCallback(&job.result) };
+                                let _ = unsafe { (mf.invoke_callback)((&job.result).into()) };
                                 continue;
                             }
                             // SAFETY: the caller keeps the buffer until EndRead or Close completes,
@@ -966,7 +1007,7 @@ mod com {
                                 }
                             }
                             // SAFETY: as above.
-                            let _ = unsafe { MFInvokeCallback(&job.result) };
+                            let _ = unsafe { (mf.invoke_callback)((&job.result).into()) };
                         }
                     });
                     let thread = match spawned {
@@ -1082,10 +1123,13 @@ mod com {
                 if self.closed.load(Ordering::Acquire) {
                     return Err(Error::new(E_ABORT, "the video's stream is closed"));
                 }
-                // SAFETY: a plain call; the result holds the callback and state.
-                let result = unsafe { MFCreateAsyncResult(None, callback.as_ref(), state.as_ref()) }?;
+                let mf = MFPLAT.as_ref().map_err(|_| E_FAIL)?;
+                let mut result = None;
+                // SAFETY: the result holds the callback and state.
+                unsafe { (mf.create_async_result)(Ref::default(), callback, state, &raw mut result) }.ok()?;
+                let result = result.ok_or(E_FAIL)?;
                 let reservation = self.reserve(len)?;
-                self.enqueue(Job { buffer, len: len as usize, reservation, result })
+                self.enqueue(mf, Job { buffer, len: len as usize, reservation, result })
             })
         }
 
@@ -1226,9 +1270,7 @@ mod tests {
     #[test]
     fn seek_cancels_pending_reads_and_only_close_rejects_new_reads() {
         use windows::Win32::Foundation::E_ABORT;
-        use windows::Win32::Media::MediaFoundation::{
-            IMFAsyncCallback, MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, msoBegin,
-        };
+        use windows::Win32::Media::MediaFoundation::{MFBYTESTREAM_SEEK_FLAG_CANCEL_PENDING_IO, msoBegin};
 
         struct Stalled(Sender<Responder>);
         impl FileSource for Stalled {
@@ -1241,9 +1283,10 @@ mod tests {
             }
         }
 
+        let mf = MFPLAT.as_ref().expect("mfplat.dll");
         // SAFETY: balanced with CoUninitialize / MFShutdown below.
         let com_inited = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }.expect("Media Foundation");
+        unsafe { (mf.startup)(MF_VERSION, MFSTARTUP_LITE) }.ok().expect("Media Foundation");
         let (started_tx, started_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let source: Arc<dyn FileSource> = Arc::new(Stalled(started_tx));
@@ -1276,7 +1319,7 @@ mod tests {
         assert!(unsafe { stream.BeginRead(&mut buffer, &callback, None) }.is_err());
 
         drop(stream);
-        unsafe { MFShutdown() }.expect("MFShutdown");
+        unsafe { (mf.shutdown)() }.ok().expect("MFShutdown");
         if com_inited {
             unsafe { CoUninitialize() };
         }
