@@ -13,6 +13,7 @@ fn height_mode_defaults_to_ignoring_z() {
     assert_eq!(convert("{}").unwrap().height_mode, None);
     assert_eq!(convert(r#"{"heightMode":"none"}"#).unwrap().height_mode, None);
     assert_eq!(convert(r#"{"heightMode":"absolute"}"#).unwrap().height_mode, Some(HeightMode::Absolute));
+    assert_eq!(convert(r#"{"heightMode":"ground"}"#).unwrap().height_mode, Some(HeightMode::Ground));
     assert!(convert(r#"{"heightMode":"sea"}"#).is_err());
     assert!(convert(r#"{"heightMode":true}"#).is_err());
 }

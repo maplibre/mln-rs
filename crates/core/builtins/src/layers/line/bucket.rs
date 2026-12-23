@@ -1,5 +1,6 @@
 use std::sync::Once;
 
+use mln_engine::draw::ground::FrameGround;
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
     PaintPropertyBinderBase, PopulateContext,
@@ -298,11 +299,15 @@ impl LineBucket {
                 progress.resize(vertices.len(), LineProgressVertex::default());
             }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| Elevation {
-                meters,
-                units_per_meter: raised.units_per_meter,
-                granularity,
-                vertices: raised.vertices.get_mut(),
+            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| {
+                // A change of terrain granularity triggers a new layout.
+                let granularity = if raised.mode == HeightMode::Ground && self.subdivision_granularity.terrain > 1 {
+                    granularity.max(FrameGround::MESH_SIZE)
+                } else {
+                    granularity
+                };
+                let positions = raised.vertices.get_mut();
+                Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
             });
             let length = add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
@@ -375,6 +380,7 @@ impl Bucket for LineBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         if let Some(heights) = &mut self.heights
             && up.caps().is_some()
+            && (heights.mode != HeightMode::Ground || self.subdivision_granularity.terrain <= 1)
         {
             up.derive(&heights.vertices, |vertices| vertices.iter().map(|p| p.z).collect());
             heights.vertices.discard();

@@ -1,10 +1,11 @@
 use std::rc::Rc;
 use std::sync::Once;
 
+use mln_engine::draw::ground::{GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileMatrix, TileTransform, tile_projection_ubo_with_depth};
 use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
-    Uniforms, VertexAttribute, VertexBinding, refresh_paint_attributes,
+    Uniforms, VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -18,7 +19,7 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
-use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
+use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
@@ -28,7 +29,7 @@ use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::property::stage::PossiblyEvaluated;
-use mln_style::types::{LayerBlendType, LineCapType, TranslateAnchorType};
+use mln_style::types::{HeightMode, LayerBlendType, LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
@@ -67,6 +68,8 @@ enum LineType {
 pub(crate) struct LineTile {
     /// The lines' mesh.
     mesh: Mesh,
+    /// Only ground-relative lines over terrain need a dynamic height buffer.
+    ground: Option<Box<GroundHeights>>,
     /// Gives the mesh of a pattern the texture of the tile's icon atlas
     /// before each frame draws it.
     atlases: Option<AtlasBinding>,
@@ -430,6 +433,17 @@ impl Layer for RenderLineLayer {
                 continue;
             };
             let res = &mut cx.res;
+            if let (Some(cache), Some(ground), Some(heights)) =
+                (&mut cached.ground, cx.frame.ground.as_deref(), &bucket.heights)
+                && let Some(buffer) = cache.stand_with_offsets(
+                    res,
+                    ground,
+                    tile_id.to_unwrapped(),
+                    heights.vertices.data().iter().map(|p| (p.xy, p.z)),
+                )
+            {
+                cached.mesh.bind_vertices(res, &height_binding(&buffer, "height"));
+            }
             cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 binders.bind_paint(res, render_data.geometry(), evaluated).vertices
@@ -642,16 +656,20 @@ impl RenderLineLayer {
         // A gradient has a ramp only where the bucket has clipped lines,
         // whose progress it moved.
         let progress = if gradient { Some(bucket_vertices(geometry, &bucket.progress)?) } else { None };
-        let height = if cx.base.raised {
-            const HEIGHT: &[VertexAttribute] =
-                &[VertexAttribute { name: "height", format: AttributeDataType::Float, offset: 0 }];
+        // A change of terrain projection retires the tile. Without terrain
+        // both modes can bind the source heights for the life of the mesh.
+        let ground = (cx.frame.ground.is_some()
+            && bucket.heights.as_ref().is_some_and(|h| h.mode == HeightMode::Ground && !h.vertices.is_moved()))
+        .then(Box::<GroundHeights>::default);
+        let height = if cx.base.raised && ground.is_none() {
             // Older tiles can remain visible while the source switches to
             // raised geometry. Draw their 2D positions at zero.
             let buffer = match &bucket.heights {
-                Some(heights) => derived_vertices(geometry, &heights.vertices)?,
+                Some(h) if h.vertices.is_moved() => derived_vertices(geometry, &h.vertices)?,
+                Some(h) => res.vertices(&h.vertices.data().iter().map(|p| p.z).collect::<Vec<_>>()),
                 None => res.vertices(&vec![0.0; bucket.vertices.len()]),
             };
-            Some(VertexBinding::new(&buffer, size_of::<f32>() as u32, HEIGHT))
+            Some(height_binding(&buffer, "height"))
         } else {
             None
         };
@@ -678,7 +696,15 @@ impl RenderLineLayer {
             textures,
         });
         let color_ramp_version = gradient.then_some(self.color_ramp_version);
-        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp_version })
+        Some(LineTile {
+            mesh,
+            ground,
+            atlases,
+            line_type,
+            passes,
+            dash_cap: dash_pattern_cap(bucket),
+            color_ramp_version,
+        })
     }
 
     /// The texture of the color ramp of `values` for the clipped lines of

@@ -41,6 +41,8 @@ pub struct GeoJSONOptions {
     pub line_metrics: bool,
     /// How line layers interpret Z coordinates in meters. With `None`
     /// (the default), all positions draw in 2D. A missing Z counts as zero.
+    /// Absolute Z is an altitude. Ground Z is added to the exaggerated
+    /// terrain elevation. Terrain exaggeration never scales Z itself.
     pub height_mode: Option<HeightMode>,
 
     // Clustering options

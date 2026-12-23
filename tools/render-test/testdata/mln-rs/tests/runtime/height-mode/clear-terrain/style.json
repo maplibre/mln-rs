@@ -1,0 +1,107 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Turning terrain off restores the source height of the orange line. It meets the blue line at 1,000 m.",
+      "width": 256,
+      "height": 192,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setTerrain",
+          null
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 11.5,
+  "pitch": 55,
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 2
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "absolute": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.022,
+            0,
+            1000
+          ],
+          [
+            0,
+            0,
+            1000
+          ]
+        ]
+      }
+    },
+    "ground": {
+      "type": "geojson",
+      "heightMode": "ground",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            0,
+            1000
+          ],
+          [
+            0.022,
+            0,
+            1000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "white",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "absolute",
+      "source": "absolute",
+      "type": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
+      }
+    },
+    {
+      "id": "ground",
+      "source": "ground",
+      "type": "line",
+      "paint": {
+        "line-color": "orange",
+        "line-width": 10
+      }
+    }
+  ]
+}

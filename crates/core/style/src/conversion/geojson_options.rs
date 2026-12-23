@@ -103,8 +103,9 @@ pub fn convert_geojson_options(
         options.height_mode = match height_mode.to_string().as_deref() {
             Some("none") => None,
             Some("absolute") => Some(HeightMode::Absolute),
+            Some("ground") => Some(HeightMode::Ground),
             _ => {
-                error.message = "GeoJSON source heightMode must be none or absolute".to_owned();
+                error.message = "GeoJSON source heightMode must be none, absolute or ground".to_owned();
                 return None;
             }
         };
