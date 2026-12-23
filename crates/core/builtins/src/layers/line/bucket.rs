@@ -12,7 +12,7 @@ use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image};
 use mln_style::feature::{GeometryCollection, GeometryTileFeature};
-use mln_style::geometry::{FeatureType, Point};
+use mln_style::geometry::FeatureType;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -21,13 +21,16 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::LineCapType;
+use mln_style::types::{HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
-use crate::layers::line::mesh::{LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, add_line, line_length};
+use crate::layers::line::mesh::{
+    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Position, add_line,
+};
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
 use crate::layers::tessellator::Tessellator;
+use crate::layers::tile_units_per_ground_meter;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
@@ -147,11 +150,21 @@ impl PaintPropertyBinderBase for DashArrayBinder {
     }
 }
 
+/// A source layer supplies one height mode per tile. Keep its positions
+/// on the CPU for ground sampling, in the same order as the layout vertices.
+#[derive(Clone, mln_wire::Wire)]
+pub(crate) struct LineHeights {
+    pub(crate) mode: HeightMode,
+    pub(crate) units_per_meter: f64,
+    pub(crate) vertices: GeometryVec<Position>,
+    range: Range<f32>,
+}
+
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(crate) vertices: GeometryVec<LineLayoutVertex>,
-    height_range: Option<Range<f32>>,
+    pub(crate) heights: Option<Box<LineHeights>>,
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
     pub(crate) progress: GeometryVec<LineProgressVertex>,
@@ -187,7 +200,7 @@ impl LineBucket {
         LineBucket {
             layout,
             vertices: GeometryVec::default(),
-            height_range: None,
+            heights: None,
             progress: GeometryVec::default(),
             clips: Vec::new(),
             max_clip_length: 0.0,
@@ -250,32 +263,48 @@ impl LineBucket {
         world: &WorldMapping,
         tessellator: &mut Tessellator,
     ) {
-        if let Some(heights) = lines.heights() {
-            heights.extend_range(self.height_range.get_or_insert_default());
-        }
+        let mut meters = lines.heights().map(|heights| {
+            let raised = self.heights.get_or_insert_with(|| {
+                Box::new(LineHeights {
+                    mode: heights.mode,
+                    units_per_meter: tile_units_per_ground_meter(world, canonical),
+                    vertices: GeometryVec::default(),
+                    range: Range::default(),
+                })
+            });
+            heights.extend_range(&mut raised.range);
+            heights.meters.as_slice()
+        });
         let closed = feature.feature_type() == FeatureType::Polygon;
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);
         let mut options = None;
         for line in lines.iter() {
+            let heights = meters.as_mut().and_then(|rest| rest.split_off(..line.len()));
             if line.len() < if closed { 3 } else { 2 } {
                 warn_invalid_geometry();
                 continue;
             }
             let options = options.get_or_insert_with(|| self.line_options(feature, closed, canonical, world));
             let subdivided;
-            let line = if granularity >= 2 {
+            let line = if heights.is_none() && granularity >= 2 {
                 subdivided = subdivide_vertex_line(line, granularity, false);
                 &subdivided
             } else {
                 line
             };
-            let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip, line)), ..*options };
+            let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip)), ..*options };
             let (vertices, progress) = (self.vertices.get_mut(), self.progress.get_mut());
             if options.clip.is_some() {
                 progress.resize(vertices.len(), LineProgressVertex::default());
             }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-            add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options);
+            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| {
+                let positions = raised.vertices.get_mut();
+                positions.resize(vertices.len(), Position::default());
+                Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
+            });
+            let length = add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options, elevation);
+            self.max_clip_length = self.max_clip_length.max(length);
             if !progress.is_empty() {
                 progress.resize(vertices.len(), LineProgressVertex::default());
             }
@@ -285,8 +314,7 @@ impl LineBucket {
     /// `clip`, of the clipped line `line`, with the row of the color ramp
     /// that covers it: the last row if the line before covered the same
     /// part, and a new one otherwise.
-    fn add_clip(&mut self, clip: LineClip, line: &[Point<i16>]) -> LineClip {
-        self.max_clip_length = self.max_clip_length.max(line_length(line));
+    fn add_clip(&mut self, clip: LineClip) -> LineClip {
         if self.clips.last() != Some(&(clip.start, clip.end)) {
             self.clips.push((clip.start, clip.end));
         }
@@ -340,7 +368,7 @@ fn evaluated_or_max(evaluated_constant: Option<f32>, default_value: f32, statist
 
 impl Bucket for LineBucket {
     fn height_range(&self) -> Option<Range<f32>> {
-        self.height_range
+        self.heights.as_ref().map(|h| h.range)
     }
 
     fn upload(&mut self, up: &mut Upload<'_>) {
