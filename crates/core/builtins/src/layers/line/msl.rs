@@ -56,6 +56,10 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
 macro_rules! finish_raised_line {
     () => {
         r"
+#if defined(SHADOWS)
+    // Darken as the ground does, so a bridge matches its road.
+    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
+#endif
 #if defined(LINE_HEIGHT)
     // Clip to the tile here: its stencil mask lies on the ground. The hundredth of
     // a pixel makes exactly one tile draw a pixel on the seam between two. The
@@ -64,10 +68,6 @@ macro_rules! finish_raised_line {
     if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard_fragment();
     }
-#if defined(SHADOWS)
-    // Darken as the ground does, so a bridge matches its road.
-    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
-#endif
     drawn *= props.raised_opacity;
 #endif
     return half4(drawn);
@@ -161,12 +161,12 @@ macro_rules! project_line {
         clip_z = max(clip_z, 0.0);
     }
     const float4 clip_position = float4(position.xy, clip_z, position.w);
+#else
+    const float4 clip_position = position;
+#endif
 #if defined(SHADOWS)
     const float4 seen = float4(position.xyw, 1.0);
     const float3 shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
-#endif
-#else
-    const float4 clip_position = position;
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -195,9 +195,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
 #if defined(SHADOWS)
     float3 shadow_coord;
-#endif
 #endif
     float2 width2;
     float linesofar;
@@ -264,9 +264,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#endif
 #if defined(SHADOWS)
         .shadow_coord = shadow_coord,
-#endif
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -409,9 +409,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
 #if defined(SHADOWS)
     float3 shadow_coord;
-#endif
 #endif
     float2 width2;
     float2 normal;
@@ -496,9 +496,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#endif
 #if defined(SHADOWS)
         .shadow_coord = shadow_coord,
-#endif
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -617,9 +617,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#endif
 #if defined(SHADOWS)
     float3 shadow_coord;
-#endif
 #endif
     float2 width2;
     float2 normal;
@@ -675,9 +675,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#endif
 #if defined(SHADOWS)
         .shadow_coord = shadow_coord,
-#endif
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,

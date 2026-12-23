@@ -135,12 +135,12 @@ macro_rules! project_line {
         clip_z = max(clip_z, 0.0);
     }
     let clip_position = vec4<f32>(position.xy, clip_z, position.w);
+#else
+    let clip_position = position;
+#endif
 #ifdef SHADOWS
     let seen = vec4<f32>(position.xyw, 1.0);
     out.v_shadow_coord = vec3<f32>(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
-#endif
-#else
-    let clip_position = position;
 #endif
 
     // Calculate gamma scale
@@ -159,6 +159,13 @@ macro_rules! project_line {
 macro_rules! finish_raised_line {
     () => {
         r"
+#ifdef SHADOWS
+    // Darken as the ground does, so a bridge matches its road.
+    let darkening = shadow.params.rgb * shadow_occluded(in.v_shadow_coord, shadow.params.w);
+    let shaded = vec4<f32>(drawn.rgb * (1.0 - darkening), drawn.a);
+#else
+    let shaded = drawn;
+#endif
 #ifdef LINE_HEIGHT
     // Clip to the tile here: its stencil mask lies on the ground. The hundredth of
     // a pixel makes exactly one tile draw a pixel on the seam between two. The
@@ -167,15 +174,9 @@ macro_rules! finish_raised_line {
     if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0)) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard;
     }
-#ifdef SHADOWS
-    // Darken as the ground does, so a bridge matches its road.
-    let darkening = shadow.params.rgb * shadow_occluded(in.v_shadow_coord, shadow.params.w);
-    return vec4<f32>(drawn.rgb * (1.0 - darkening), drawn.a) * props.raised_opacity;
+    return shaded * props.raised_opacity;
 #else
-    return drawn * props.raised_opacity;
-#endif
-#else
-    return drawn;
+    return shaded;
 #endif
 "
     };
@@ -233,9 +234,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(11) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(12) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 
@@ -336,9 +337,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(11) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(12) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 
@@ -486,9 +487,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(12) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(13) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 
@@ -630,9 +631,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(12) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(13) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 
@@ -746,9 +747,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(8) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(9) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 
@@ -845,9 +846,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(8) v_tile_at: vec2<f32>,
+#endif
 #ifdef SHADOWS
     @location(9) v_shadow_coord: vec3<f32>,
-#endif
 #endif
 };
 

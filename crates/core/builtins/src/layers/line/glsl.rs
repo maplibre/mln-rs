@@ -124,6 +124,10 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
 macro_rules! finish_raised_line {
     () => {
         r"
+#ifdef SHADOWS
+    // Darken as the ground does, so a bridge matches its road.
+    fragColor.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(v_shadow_coord, shadow.params.w);
+#endif
 #ifdef LINE_HEIGHT
     // Clip to the tile here: its stencil mask lies on the ground. The hundredth of
     // a pixel makes exactly one tile draw a pixel on the seam between two. The
@@ -132,10 +136,6 @@ macro_rules! finish_raised_line {
     if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0))) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || fragColor.a == 0.0))) {
         discard;
     }
-#ifdef SHADOWS
-    // Darken as the ground does, so a bridge matches its road.
-    fragColor.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(v_shadow_coord, shadow.params.w);
-#endif
     fragColor *= props.raised_opacity;
 #endif
 "
@@ -237,10 +237,10 @@ macro_rules! project_line {
         gl_Position.z = max(gl_Position.z, 0.0);
 #endif
     }
+#endif
 #ifdef SHADOWS
     highp vec4 seen = vec4(gl_Position.xyw, 1.0);
     v_shadow_coord = vec3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
-#endif
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -289,9 +289,9 @@ MLN_LOC(7) out highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(8) out highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(9) out highp vec3 v_shadow_coord;
-#endif
 #endif
 
 void main() {
@@ -375,9 +375,9 @@ MLN_LOC(7) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(8) in highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(9) in highp vec3 v_shadow_coord;
-#endif
 #endif
 
 void main() {
@@ -473,9 +473,9 @@ MLN_LOC(10) out highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(11) out highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(12) out highp vec3 v_shadow_coord;
-#endif
 #endif
 
 void main() {
@@ -570,9 +570,9 @@ MLN_LOC(10) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(11) in highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(12) in highp vec3 v_shadow_coord;
-#endif
 #endif
 
 void main() {
@@ -722,9 +722,9 @@ MLN_LOC(11) out highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(12) out highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(13) out highp vec3 v_shadow_coord;
-#endif
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -850,9 +850,9 @@ MLN_LOC(11) in highp vec3 v_globe_normal;
 
 #ifdef LINE_HEIGHT
 MLN_LOC(12) in highp vec2 v_tile_at;
+#endif
 #ifdef SHADOWS
 MLN_LOC(13) in highp vec3 v_shadow_coord;
-#endif
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)

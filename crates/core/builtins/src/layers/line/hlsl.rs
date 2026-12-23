@@ -3,6 +3,10 @@ use mln_gfx::shaders::source::HlslSource;
 
 /// Clips a raised line to its tile, and applies the layer's opacity to it.
 const FINISH_RAISED_LINE: &str = r"
+#ifdef SHADOWS
+    // Darken as the ground does, so a bridge matches its road.
+    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(input.shadow_coord, shadow.params.w);
+#endif
 #ifdef LINE_HEIGHT
     // Clip to the tile here: its stencil mask lies on the ground. The hundredth of
     // a pixel makes exactly one tile draw a pixel on the seam between two. The
@@ -11,10 +15,6 @@ const FINISH_RAISED_LINE: &str = r"
     if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard;
     }
-#ifdef SHADOWS
-    // Darken as the ground does, so a bridge matches its road.
-    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(input.shadow_coord, shadow.params.w);
-#endif
     drawn *= props.raised_opacity;
 #endif
     return drawn;
@@ -161,10 +161,10 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     if (props.raised_opacity < 0.0) {
         output.position.z = max(output.position.z, 0.0);
     }
+#endif
 #ifdef SHADOWS
     float4 seen = float4(output.position.xyw, 1.0);
     output.shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
-#endif
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -205,9 +205,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD8;
+#endif
 #ifdef SHADOWS
     float3 shadow_coord : TEXCOORD9;
-#endif
 #endif
 };
 ",
@@ -336,9 +336,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD11;
+#endif
 #ifdef SHADOWS
     float3 shadow_coord : TEXCOORD12;
-#endif
 #endif
 };
 ",
@@ -531,9 +531,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD12;
+#endif
 #ifdef SHADOWS
     float3 shadow_coord : TEXCOORD13;
-#endif
 #endif
 };
 ",

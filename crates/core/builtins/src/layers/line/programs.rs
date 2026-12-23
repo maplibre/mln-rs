@@ -44,7 +44,7 @@ pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
 /// The define of the variants that draw them facing the viewport.
 pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
 
-/// The define of the variants that take shadows, used with [`LINE_HEIGHT`].
+/// The define of the variants that take shadows.
 pub(crate) const SHADOWS: Define = LINE.define(SHADOWS_DEFINE);
 
 /// The tile's color ramp texture, read under [`LINE_GRADIENT`].
