@@ -9,6 +9,15 @@ fn convert(json: &str) -> Result<GeoJSONOptions, String> {
 }
 
 #[test]
+fn height_mode_defaults_to_ignoring_z() {
+    assert_eq!(convert("{}").unwrap().height_mode, None);
+    assert_eq!(convert(r#"{"heightMode":"none"}"#).unwrap().height_mode, None);
+    assert_eq!(convert(r#"{"heightMode":"absolute"}"#).unwrap().height_mode, Some(HeightMode::Absolute));
+    assert!(convert(r#"{"heightMode":"sea"}"#).is_err());
+    assert!(convert(r#"{"heightMode":true}"#).is_err());
+}
+
+#[test]
 fn options_read_the_members_they_have() {
     let converted = convert(
         r#"{"maxzoom": 1, "buffer": 2, "tolerance": 3, "cluster": true, "clusterRadius": 4, "clusterMaxZoom": 5,

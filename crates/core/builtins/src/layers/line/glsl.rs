@@ -82,6 +82,23 @@ macro_rules! line_constants {
     };
 }
 
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+macro_rules! finish_raised_line {
+    () => {
+        r"
+#ifdef LINE_HEIGHT
+    // Stencil masks lie on the ground. Test the ribbon in tile space
+    // instead, shifting both edges by 0.01 pixel to break ties at seams.
+    highp vec2 tile_at = v_tile_at + fwidth(v_tile_at) * 0.01;
+    if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0)))) {
+        discard;
+    }
+    fragColor *= props.raised_opacity;
+#endif
+"
+    };
+}
+
 macro_rules! project_line {
     () => {
         r"
@@ -109,15 +126,31 @@ macro_rules! project_line {
     mediump float ratio = MLN_ELEM(drawableVector).ratio;
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
     vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
+#ifdef LINE_HEIGHT
+    vec4 projected_no_extrude = projectTileFor3D(pos + offset2 / ratio * adjustedThickness, a_height);
+    gl_Position = projectTileFor3D(extrudedPos, a_height);
+#else
+    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
     gl_Position = projectTile(extrudedPos);
+#endif
     v_tile_x = antimeridianClipX(extrudedPos);
     v_globe_normal = globeSurfaceNormal(extrudedPos, vec2(0.0, 0.0));
     vec4 projected_extrude = gl_Position - projected_no_extrude;
 #else
     vec4 projected_extrude = MLN_PROJECTION.matrix * vec4(dist / ratio, 0.0, 0.0);
+#ifdef LINE_HEIGHT
+    vec2 extrudedPos = pos + (offset2 + dist) / ratio;
+    gl_Position = MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, a_height, 1.0) + projected_extrude;
+#else
     gl_Position = applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+#endif
+#endif
+#ifdef LINE_HEIGHT
+    v_tile_at = extrudedPos;
+#ifdef PROJECTION_GLOBE
+    gl_Position.z = min(gl_Position.z, gl_Position.w * 0.999999);
+#endif
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -158,6 +191,10 @@ MLN_LOC(5) out lowp float v_opacity;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(6) out highp float v_tile_x;
 MLN_LOC(7) out highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(8) out highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -210,7 +247,8 @@ void main() {
         r"}
 ",
     ),
-    fragment: r"
+    fragment: concat!(
+        r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -235,6 +273,10 @@ MLN_LOC(5) in lowp float v_opacity;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(6) in highp float v_tile_x;
 MLN_LOC(7) in highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(8) in highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -284,8 +326,11 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-}
 ",
+        finish_raised_line!(),
+        r"}
+",
+    ),
 };
 
 pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
@@ -322,6 +367,10 @@ MLN_LOC(8) out float v_floorwidth;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) out highp float v_tile_x;
 MLN_LOC(10) out highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(11) out highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -379,7 +428,8 @@ void main() {
 }
 ",
     ),
-    fragment: r"#ifdef GL_ES
+    fragment: concat!(
+        r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -410,6 +460,10 @@ MLN_LOC(8) in float v_floorwidth;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) in highp float v_tile_x;
 MLN_LOC(10) in highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(11) in highp vec2 v_tile_at;
 #endif
 
 void main() {
@@ -511,8 +565,11 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-}
 ",
+        finish_raised_line!(),
+        r"}
+",
+    ),
 };
 
 pub(crate) const LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
@@ -551,6 +608,10 @@ MLN_LOC(8) out lowp float v_floorwidth;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) out highp float v_tile_x;
 MLN_LOC(11) out highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(12) out highp vec2 v_tile_at;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -639,7 +700,8 @@ void main() {
 }
 ",
     ),
-    fragment: r"
+    fragment: concat!(
+        r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -670,6 +732,10 @@ MLN_LOC(8) in lowp float v_floorwidth;
 #ifdef PROJECTION_GLOBE
 MLN_LOC(9) in highp float v_tile_x;
 MLN_LOC(11) in highp vec3 v_globe_normal;
+#endif
+
+#ifdef LINE_HEIGHT
+MLN_LOC(12) in highp vec2 v_tile_at;
 #endif
 
 #if !defined(HAS_UNIFORM_u_dasharray)
@@ -748,8 +814,11 @@ void main() {
     highp float ndotl = paintParams.light_ambient.w;
 #endif
     fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
-}
 ",
+        finish_raised_line!(),
+        r"}
+",
+    ),
 };
 
 pub(crate) const LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);

@@ -1,0 +1,120 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Only the polygon outline rises. The fill and the red line without Z stay on the ground.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.004
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "p": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -0.007,
+              -0.003,
+              0
+            ],
+            [
+              0.007,
+              -0.003,
+              0
+            ],
+            [
+              0.007,
+              0.01,
+              300
+            ],
+            [
+              -0.007,
+              0.01,
+              300
+            ],
+            [
+              -0.007,
+              -0.003,
+              0
+            ]
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "q": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -0.02,
+              -0.01
+            ],
+            [
+              0.02,
+              -0.01
+            ],
+            [
+              0.02,
+              -0.007
+            ],
+            [
+              -0.02,
+              -0.007
+            ],
+            [
+              -0.02,
+              -0.01
+            ]
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "p",
+      "paint": {
+        "fill-color": "#cdf"
+      }
+    },
+    {
+      "id": "outline",
+      "type": "line",
+      "source": "p",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 5
+      }
+    },
+    {
+      "id": "flat",
+      "type": "line",
+      "source": "q",
+      "paint": {
+        "line-color": "red",
+        "line-width": 3
+      }
+    }
+  ]
+}

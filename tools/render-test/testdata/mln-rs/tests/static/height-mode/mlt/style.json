@@ -1,0 +1,44 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The v1 road and v2 bridge share the same path. Only the bridge climbs to 5,000,000 meters at its midpoint, encoded in decimeters.",
+      "width": 256,
+      "height": 128
+    }
+  },
+  "zoom": 0,
+  "pitch": 55,
+  "sources": {
+    "mixed": {
+      "type": "vector",
+      "encoding": "mlt",
+      "tiles": [
+        "local://tiles/0-0-0.heights.mlt"
+      ],
+      "maxzoom": 0
+    }
+  },
+  "layers": [
+    {
+      "id": "road",
+      "type": "line",
+      "source": "mixed",
+      "source-layer": "road",
+      "paint": {
+        "line-color": "gray",
+        "line-width": 10
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "mixed",
+      "source-layer": "bridge",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 8
+      }
+    }
+  ]
+}

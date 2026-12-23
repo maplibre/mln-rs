@@ -107,7 +107,7 @@ uniform_block! {
         pub width: f32,
         pub floorwidth: f32,
         pub lighting_mix: f32,
-        pub pad1: f32,
+        pub raised_opacity: f32,
     }
 }
 

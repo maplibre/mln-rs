@@ -1,0 +1,58 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A raised line translated farther than a tile's buffer has no gap at the tile's edge.",
+      "width": 256,
+      "height": 64
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 13,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.05,
+            0,
+            300
+          ],
+          [
+            0.05,
+            0,
+            300
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10,
+        "line-translate": [
+          200,
+          0
+        ]
+      }
+    }
+  ]
+}

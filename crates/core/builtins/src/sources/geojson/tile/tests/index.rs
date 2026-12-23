@@ -281,9 +281,12 @@ fn raised_index(data: &str, tile: TileOptions) -> TileIndex {
     use mln_style::sources::geojson::{GeoJSONOptions, SourceFeatures};
     use mln_style::types::HeightMode;
 
-    let features = SourceFeatures::new(data.parse().unwrap(), &GeoJSONOptions::default(), Some(HeightMode::Absolute))
-        .unwrap()
-        .into_world(&MERCATOR);
+    let features = SourceFeatures::new(
+        data.parse().unwrap(),
+        &GeoJSONOptions { height_mode: Some(HeightMode::Absolute), ..Default::default() },
+    )
+    .unwrap()
+    .into_world(&MERCATOR);
     TileIndex::from_source(&features, &MERCATOR, Options { tile, ..Options::default() })
 }
 

@@ -5,6 +5,7 @@ use crate::expression::Functions;
 use crate::expression::parse::create_expression;
 use crate::filter::convert_filter;
 use crate::sources::geojson::{ClusterProperties, GeoJSONOptions};
+use crate::types::HeightMode;
 
 // A number outside an option's integer range saturates (`as`).
 
@@ -96,6 +97,17 @@ pub fn convert_geojson_options(
             error.message = "GeoJSON source lineMetrics value must be a boolean".to_owned();
             return None;
         }
+    }
+
+    if let Some(height_mode) = value.object_member("heightMode") {
+        options.height_mode = match height_mode.to_string().as_deref() {
+            Some("none") => None,
+            Some("absolute") => Some(HeightMode::Absolute),
+            _ => {
+                error.message = "GeoJSON source heightMode must be none or absolute".to_owned();
+                return None;
+            }
+        };
     }
 
     if let Some(generate_id_value) = value.object_member("generateId") {

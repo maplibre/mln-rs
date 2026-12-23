@@ -103,7 +103,7 @@ mod tests {
                 }),
                 json!({
                     "type": "geojson", "data": "https://example.test/points.geojson", "minzoom": 0, "maxzoom": 12,
-                    "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "cluster": true, "clusterRadius": 50,
+                    "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "heightMode": "none", "cluster": true, "clusterRadius": 50,
                     "clusterMaxZoom": 17, "clusterMinPoints": 2,
                     "clusterProperties": {
                         "total": [
@@ -116,9 +116,9 @@ mod tests {
                 }),
             ),
             (
-                json!({"type": "geojson", "data": {"type": "Point", "coordinates": [1.0, 2.0]}, "synchronousUpdate": true}),
+                json!({"type": "geojson", "data": {"type": "Point", "coordinates": [1.0, 2.0]}, "heightMode": "absolute", "synchronousUpdate": true}),
                 json!({
-                    "type": "geojson", "minzoom": 0, "maxzoom": 18, "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "cluster": false,
+                    "type": "geojson", "minzoom": 0, "maxzoom": 18, "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "heightMode": "absolute", "cluster": false,
                     "clusterRadius": 50, "clusterMaxZoom": 17, "clusterMinPoints": 2, "generateId": false,
                     "synchronousUpdate": true
                 }),

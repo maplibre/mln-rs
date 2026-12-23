@@ -39,6 +39,9 @@ pub struct GeoJSONOptions {
     pub buffer: u16,
     pub tolerance: f64,
     pub line_metrics: bool,
+    /// How line layers interpret Z coordinates in meters. With `None`
+    /// (the default), all positions draw in 2D. A missing Z counts as zero.
+    pub height_mode: Option<HeightMode>,
 
     // Clustering options
     pub cluster: bool,
@@ -78,6 +81,7 @@ impl Default for GeoJSONOptions {
             buffer: 128,
             tolerance: 0.375,
             line_metrics: false,
+            height_mode: None,
             cluster: false,
             cluster_radius: 50,
             cluster_max_zoom: 17,
@@ -101,6 +105,7 @@ impl std::fmt::Debug for GeoJSONOptions {
             .field("buffer", &self.buffer)
             .field("tolerance", &self.tolerance)
             .field("line_metrics", &self.line_metrics)
+            .field("height_mode", &self.height_mode)
             .field("cluster", &self.cluster)
             .field("cluster_radius", &self.cluster_radius)
             .field("cluster_max_zoom", &self.cluster_max_zoom)
@@ -133,7 +138,8 @@ pub struct SourceFeatures {
 impl SourceFeatures {
     /// Filters in lng/lat, before generating or promoting ids. Missing or
     /// unrepresentable heights count as zero meters.
-    pub fn new(data: GeoJson, options: &GeoJSONOptions, mode: Option<HeightMode>) -> Result<Self, geojson::Error> {
+    pub fn new(data: GeoJson, options: &GeoJSONOptions) -> Result<Self, geojson::Error> {
+        let mode = options.height_mode;
         let count = convert::feature_count(&data);
         let mut features = Vec::with_capacity(count);
         let mut heights = mode.map(|_| Vec::with_capacity(count));
@@ -243,6 +249,7 @@ impl StyleSourceType for GeoJsonSourceType {
         put("buffer", options.buffer.into());
         put("tolerance", options.tolerance.into());
         put("lineMetrics", options.line_metrics.into());
+        put("heightMode", options.height_mode.map_or("none", HeightMode::as_str).into());
         put("cluster", options.cluster.into());
         put("clusterRadius", options.cluster_radius.into());
         put("clusterMaxZoom", options.cluster_max_zoom.into());

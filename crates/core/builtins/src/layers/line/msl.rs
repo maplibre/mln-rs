@@ -14,6 +14,25 @@ macro_rules! line_constants {
     };
 }
 
+/// Clips a raised line to its tile, and applies the layer's opacity to it.
+macro_rules! finish_raised_line {
+    () => {
+        r"
+#if defined(LINE_HEIGHT)
+    // Stencil masks lie on the ground. Test the ribbon in tile space
+    // instead, shifting both edges by 0.01 pixel to break ties at seams.
+    const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
+        discard_fragment();
+    }
+    drawn *= props.raised_opacity;
+#endif
+    return half4(drawn);
+}
+"
+    };
+}
+
 macro_rules! project_line {
     () => {
         r"
@@ -38,16 +57,31 @@ macro_rules! project_line {
 
 #if defined(PROJECTION_GLOBE)
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector[uboIndex]);
-    const float4 projected_no_extrude = projectTile(pos + offset2 / drawable.ratio * adjustedThickness, projectionVector[uboIndex]);
     const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio * adjustedThickness;
+#if defined(LINE_HEIGHT)
+    const float4 projected_no_extrude = projectTileFor3D(pos + offset2 / drawable.ratio * adjustedThickness, vertx.height, projectionVector[uboIndex]);
+    const float4 position = projectTileFor3D(extrudedPos, vertx.height, projectionVector[uboIndex]);
+#else
+    const float4 projected_no_extrude = projectTile(pos + offset2 / drawable.ratio * adjustedThickness, projectionVector[uboIndex]);
     const float4 position = projectTile(extrudedPos, projectionVector[uboIndex]);
+#endif
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     device const ProjectionUBO& projection = projectionVector[uboIndex];
     const float4 projected_extrude = projection.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
+#if defined(LINE_HEIGHT)
+    const float2 extrudedPos = pos + (offset2 + dist) / drawable.ratio;
+    const float4 position = projection.matrix * float4(pos + offset2 / drawable.ratio, vertx.height, 1.0) + projected_extrude;
+#else
     const float4 position = applyLayerDepth(projection.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projection);
 #endif
+#endif
 
+#if defined(LINE_HEIGHT) && defined(PROJECTION_GLOBE)
+    const float4 clip_position = float4(position.xy, min(position.z, position.w * 0.999999), position.w);
+#else
+    const float4 clip_position = position;
+#endif
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
     const float extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
@@ -67,6 +101,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float2 tile_at;
 #endif
     float2 width2;
     float linesofar;
@@ -126,10 +163,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         project_line!(),
         r"
     return {
-        .position     = position,
+        .position     = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
+#endif
+#if defined(LINE_HEIGHT)
+        .tile_at      = extrudedPos,
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -248,9 +288,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
-}
+    float4 drawn = mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
+        finish_raised_line!(),
     ),
     fast_math: true,
 };
@@ -267,6 +307,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float2 tile_at;
 #endif
     float2 width2;
     float2 normal;
@@ -344,10 +387,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 
     return {
-        .position     = position,
+        .position     = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
+#endif
+#if defined(LINE_HEIGHT)
+        .tile_at      = extrudedPos,
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -442,9 +488,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
-}
+    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
+        finish_raised_line!(),
     ),
     fast_math: true,
 };
@@ -461,6 +507,9 @@ struct FragmentStage {
 #if defined(PROJECTION_GLOBE)
     float tile_x;
     float3 globe_normal;
+#endif
+#if defined(LINE_HEIGHT)
+    float2 tile_at;
 #endif
     float2 width2;
     float2 normal;
@@ -509,10 +558,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         project_line!(),
         r"
     return {
-        .position    = position,
+        .position    = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x      = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
+#endif
+#if defined(LINE_HEIGHT)
+        .tile_at      = extrudedPos,
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,
@@ -573,9 +625,9 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
-}
+    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
+        finish_raised_line!(),
     ),
     fast_math: true,
 };
