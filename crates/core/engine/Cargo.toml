@@ -121,7 +121,7 @@ mln_wire = { workspace = true, features = [
   "js",
   "parking_lot",
 ] }
-mlt-core = { workspace = true, optional = true }
+mlt-core = { workspace = true, optional = true, features = ["unstable-v2"] }
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true

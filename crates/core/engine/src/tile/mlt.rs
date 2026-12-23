@@ -13,11 +13,12 @@ use std::sync::{Arc, OnceLock};
 
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
-    GeometryCollection, GeometryCoordinate, GeometryCoordinates, Identifier, PropertyMap, Value, ValueRef,
+    GeometryCollection, GeometryCoordinate, GeometryCoordinates, Heights, Identifier, PropertyMap, Value, ValueRef,
 };
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
+use mln_style::types::HeightMode;
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
 use crate::log_target;
@@ -37,7 +38,7 @@ struct LayerSlot {
 struct MltData {
     bytes: Arc<Vec<u8>>,
     promote_id: Option<Arc<PromoteId>>,
-    /// The tile's Tag01 layers, indexed from headers on first read without
+    /// The tile's vector layers, indexed from headers on first read without
     /// decompressing any layer streams.
     slots: OnceLock<Vec<LayerSlot>>,
 }
@@ -129,7 +130,7 @@ fn read_varint_u32(bytes: &[u8]) -> Option<(u32, usize)> {
     None
 }
 
-/// Scans layer framing headers and records each Tag01 layer's name and byte
+/// Scans layer framing headers and records each v1 or v2 layer's name and byte
 /// range without parsing column headers or decompressing any streams.
 fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
     let mut slots = Vec::new();
@@ -149,7 +150,7 @@ fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
         if tag >= 0x80 {
             return Err("invalid MLT layer tag".to_owned());
         }
-        if tag == 1 {
+        if matches!(tag, 1 | 2) {
             let body = &data[body_start..end];
             let (name_len, name_varint_len) =
                 read_varint_u32(body).ok_or_else(|| "truncated or overlong MLT layer name length".to_owned())?;
@@ -174,13 +175,16 @@ thread_local! {
     static MLT_DECODER: Cell<mlt_core::Decoder> = Cell::new(mlt_core::Decoder::default());
 }
 
-/// Decodes a single framed Tag01 layer slice.
+/// Decodes a single framed layer. Geometry, ids and ordinary properties
+/// are shared across versions. Skip v2 nested and measure columns.
 fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
     let error = |e: mlt_core::MltError| e.to_string();
     let mut parser = mlt_core::Parser::default();
     let mut layers = parser.parse_layers(bytes).map_err(error)?;
-    let Some(mlt_core::Layer::Tag01(layer)) = layers.pop() else {
-        return Err("missing MLT layer".to_owned());
+    let layer = match layers.pop() {
+        Some(mlt_core::Layer::Tag01(layer)) => layer,
+        Some(mlt_core::Layer::Tag02(layer)) => layer.into_layer(),
+        _ => return Err("missing MLT layer".to_owned()),
     };
     MLT_DECODER.with(|cell| {
         let mut decoder = cell.take();
@@ -544,6 +548,7 @@ impl Layer {
             GeometryType::Point | GeometryType::MultiPoint => FeatureType::Point,
             GeometryType::LineString | GeometryType::MultiLineString => FeatureType::LineString,
             GeometryType::Polygon | GeometryType::MultiPolygon => FeatureType::Polygon,
+            GeometryType::Mesh => FeatureType::Unknown,
         }
     }
 
@@ -616,6 +621,7 @@ impl Layer {
                 }
                 Parts::Rings(result)
             }
+            GeometryType::Mesh => return Err(no_topology()),
             GeometryType::MultiPolygon => {
                 let polygons = span(geoms.ok_or_else(no_topology)?, index, "geometry offset")?;
                 let mut result = Vec::new();
@@ -635,25 +641,29 @@ impl Layer {
     fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
         let vertices = self.geometry.vertices().unwrap_or(&[]);
         let scale = f64::from(EXTENT) / f64::from(self.extent);
-        let vertex = |i: usize| -> Result<GeometryCoordinate, TileError> {
+        let stride = self.geometry.stride();
+        let axis = self.geometry.z_axis();
+        let mut meters = Vec::new();
+        let mut vertex = |i: usize| -> Result<GeometryCoordinate, TileError> {
             let v = i
-                .checked_mul(2)
-                .and_then(|start| vertices.get(start..)?.get(..2))
+                .checked_mul(stride)
+                .and_then(|start| vertices.get(start..)?.get(..stride))
                 .ok_or_else(|| TileError::Geometry("MLT vertex out of range".to_owned()))?;
+            if let Some(axis) = axis {
+                meters.push(axis.step.elevation(v[2]) as f32);
+            }
             let convert = |c: i32| (f64::from(c) * scale).round() as i16;
             Ok(GeometryCoordinate::new(convert(v[0]), convert(v[1])))
         };
-        let line = |range: Range<usize>, close: bool| -> Result<GeometryCoordinates, TileError> {
+        let mut line = |range: Range<usize>, close: bool| -> Result<GeometryCoordinates, TileError> {
             let mut coords = Vec::with_capacity(range.len() + usize::from(close));
-            for i in range {
+            let first = (close && !range.is_empty()).then_some(range.start);
+            for i in range.chain(first) {
                 coords.push(vertex(i)?);
-            }
-            if close && let Some(&first) = coords.first() {
-                coords.push(first);
             }
             Ok(coords)
         };
-        Ok(match self.parts(index)? {
+        let mut geometry = match self.parts(index)? {
             Parts::Points(points) => {
                 GeometryCollection::from(vec![points.into_iter().map(vertex).collect::<Result<Vec<_>, _>>()?])
             }
@@ -669,7 +679,15 @@ impl Layer {
                 }
                 geometry
             }
-        })
+        };
+        if let Some(axis) = axis {
+            let mode = match axis.mode {
+                mlt_core::HeightMode::Absolute => HeightMode::Absolute,
+                mlt_core::HeightMode::Ground => HeightMode::Ground,
+            };
+            geometry.set_heights(Arc::new(Heights { mode, meters })).map_err(|e| TileError::Geometry(e.to_string()))?;
+        }
+        Ok(geometry)
     }
 
     /// Feature `index`'s run of the index buffer, three corners per triangle, each a vertex of the layer.
@@ -861,6 +879,93 @@ mod tests {
             feature.finish().unwrap();
         }
         layer.encode(EncoderConfig::from_profile(Profile::Web(Network::Offline))).unwrap()
+    }
+
+    fn v2() -> EncoderConfig {
+        EncoderConfig::from_profile(Profile::Web(Network::Offline))
+            .with_wire_version(mlt_core::encoder::WireVersion::V02)
+    }
+
+    fn lines(name: &str, axis: Option<mlt_core::ZAxis>) -> Vec<u8> {
+        use mlt_core::geo_types::{LineString, MultiLineString};
+
+        let mut layer = mlt_core::TileLayer::builder(name, 2 * EXTENT as u32).unwrap();
+        if let Some(axis) = axis {
+            layer.set_z_axis(axis).unwrap();
+        }
+        let kind = layer.add_property("kind", PropKind::I32).unwrap();
+        let lines =
+            MultiLineString(vec![LineString::from(vec![(2, 4), (6, 8)]), LineString::from(vec![(10, 12), (14, 16)])]);
+        let mut feature = layer.feature(lines.into());
+        feature.id(Some(15));
+        feature.property(kind, mlt_core::PropValue::I32(Some(7))).unwrap();
+        if axis.is_some() {
+            feature.z(vec![-25, 0, 13, 100]).unwrap();
+        }
+        feature.finish().unwrap();
+        layer.finish().encode(v2()).unwrap()
+    }
+
+    #[test]
+    fn each_layer_reads_its_own_vertical_scale_and_reference() {
+        use mlt_core::{ZAxis, ZStep};
+
+        let ground = ZAxis { mode: mlt_core::HeightMode::Ground, step: ZStep::new(-1).unwrap() };
+        let absolute = ZAxis { mode: mlt_core::HeightMode::Absolute, step: ZStep::new(1).unwrap() };
+        let bytes =
+            [tile(), lines("relative", Some(ground)), lines("flat", None), lines("sea", Some(absolute))].concat();
+        let tile = MltTile::new(Arc::new(bytes));
+        assert_eq!(tile.layer_names(), ["l", "relative", "flat", "sea"]);
+        assert!(tile.layer("l").unwrap().feature(2).unwrap().geometry().unwrap().heights().is_none());
+
+        let geometry = |name| {
+            let line = tile.layer(name).unwrap().feature(0).unwrap();
+            assert_eq!(line.id(), Identifier::Uint(15));
+            assert_eq!(line.value_ref("kind"), Some(ValueRef::Int(7)));
+            let geometry = line.geometry().unwrap();
+            assert_eq!(*geometry, [vec![Point::new(1, 2), Point::new(3, 4)], vec![Point::new(5, 6), Point::new(7, 8)]]);
+            geometry
+        };
+        assert_eq!(geometry("flat").heights(), None);
+        assert_eq!(
+            geometry("relative").heights(),
+            Some(&Heights { mode: HeightMode::Ground, meters: vec![-2.5, 0., 1.3, 10.] })
+        );
+        assert_eq!(
+            geometry("sea").heights(),
+            Some(&Heights { mode: HeightMode::Absolute, meters: vec![-250., 0., 130., 1000.] })
+        );
+    }
+
+    #[test]
+    fn polygon_closure_repeats_the_height_and_keeps_the_triangle_indices() {
+        use mlt_core::geo_types::Polygon;
+        let mut layer = mlt_core::TileLayer::builder("outline", EXTENT as u32).unwrap();
+        layer.set_z_axis(mlt_core::ZStep::new(0).unwrap()).unwrap();
+        let ring = vec![(0, 0), (100, 0), (100, 100), (0, 0)];
+        let mut feature = layer.feature(Polygon::new(ring.into(), vec![]).into());
+        feature.z(vec![1, 2, 3]).unwrap();
+        feature.finish().unwrap();
+        let bytes = layer.finish().encode(v2().with_tessellation(Tessellation::Always)).unwrap();
+        let tile = MltTile::new(Arc::new(bytes));
+        let outline = tile.layer("outline").unwrap().feature(0).unwrap().geometry().unwrap();
+        assert_eq!(outline.heights().unwrap().meters, [1., 2., 3., 1.]);
+        assert_eq!(outline.triangles(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_truncated_v2_stream_does_not_hide_other_layers() {
+        let mut broken = lines("broken", Some(mlt_core::ZStep::new(-2).unwrap().into()));
+        // Keep the outer framing intact so the next layer is reachable.
+        let (_, prefix) = read_varint_u32(&broken).unwrap();
+        assert_eq!(prefix, 1);
+        broken.pop();
+        broken[0] -= 1;
+        broken.extend(tile());
+        let tile = MltTile::new(Arc::new(broken));
+        assert!(tile.has_layer("broken"));
+        assert!(tile.layer("broken").is_none());
+        assert_eq!(tile.layer("l").unwrap().len(), 3);
     }
 
     #[test]
