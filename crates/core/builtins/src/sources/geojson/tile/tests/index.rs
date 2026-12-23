@@ -34,6 +34,27 @@ fn a_line_through_a_vertex_on_a_tile_border_is_cut_there_with_its_metrics() {
     assert_abs_diff_eq!(1.0, end, epsilon = 1e-5);
 }
 
+/// A vertex in the middle of a straight side, which a tile's border passes
+/// through, ends the tile's part of it.
+#[test]
+fn a_straight_side_through_a_vertex_on_a_tile_border_is_cut_there() {
+    let features = read(
+        r#"{"type": "GeometryCollection", "geometries": [
+            {"type": "LineString", "coordinates": [[-90, 66.51326], [0, 66.51326], [90, 66.51326]]},
+            {"type": "Polygon", "coordinates": [[[-90, 0], [0, 0], [90, 0], [90, 66.51326], [-90, 66.51326], [-90, 0]]]}
+        ]}"#,
+    );
+    let tile = TileOptions { buffer: 0, ..TileOptions::default() };
+    let index = TileIndex::new(&features, Options { tile, ..Options::default() });
+    let tile = index.tile(1, 1, 0).unwrap();
+    let [line, polygon] = &tile[..] else { panic!("{tile:?}") };
+    assert_eq!(line.geometry, Some(Geometry::LineString(LineString::from(vec![(0i16, 2048), (2048, 2048)]))));
+    let Some(Geometry::Polygon(polygon)) = &polygon.geometry else { panic!("{polygon:?}") };
+    for corner in [(0, 4096), (2048, 4096), (2048, 2048), (0, 2048)] {
+        assert!(polygon.exterior().0.contains(&corner.into()), "{corner:?} {polygon:?}");
+    }
+}
+
 /// Twice the signed area of a ring, positive for clockwise with y down.
 fn shoelace(ring: &[Coord<i16>]) -> i64 {
     let mut sum = 0;
