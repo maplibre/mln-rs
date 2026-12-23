@@ -137,6 +137,7 @@ objc2-io-surface = { workspace = true, optional = true }
 # The Media Foundation player: its media engine, the D3D11 device it decodes
 # on, and the byte stream it reads through a ByteSource.
 [target.'cfg(windows)'.dependencies]
+libloading = { workspace = true, optional = true }
 windows = { workspace = true, optional = true, features = [
   "Win32_Media_MediaFoundation",
   "Win32_System_Com",

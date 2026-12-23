@@ -87,6 +87,9 @@ pub(crate) fn callback<R>(fallback: R, work: impl FnOnce() -> R) -> R {
 /// elsewhere unless overridden with
 /// [`MapOptions::video_players`](mln_engine::MapOptions::video_players).
 ///
+/// On Windows N, video playback requires the Media Feature Pack. Without
+/// it, video sources report an error and other sources still work.
+///
 /// `AVFoundation` steps its players on the main thread: in a process whose
 /// main thread doesn't run its run loop, such as a command-line tool, each
 /// video fails after a few seconds.
