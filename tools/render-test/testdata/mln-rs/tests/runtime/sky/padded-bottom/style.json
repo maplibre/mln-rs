@@ -1,0 +1,44 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The sky moves up the view with the map's center, so bottom padding at high pitch leaves the ground past the center in view.",
+      "width": 256,
+      "height": 384,
+      "maxPitch": 85,
+      "operations": [
+        ["setPadding", { "top": 0, "bottom": 190, "left": 0, "right": 0 }],
+        ["wait"]
+      ]
+    }
+  },
+  "zoom": 10,
+  "pitch": 80,
+  "sky": { "sky-color": "#5069b4", "sky-horizon-blend": 0.2 },
+  "sources": {
+    "roads": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [[-0.1, -0.2], [-0.1, 1]],
+          [[0, -0.2], [0, 1]],
+          [[0.1, -0.2], [0.1, 1]],
+          [[-1, -0.05], [1, -0.05]],
+          [[-1, 0.1], [1, 0.1]],
+          [[-1, 0.2], [1, 0.2]],
+          [[-1, 0.4], [1, 0.4]]
+        ]
+      }
+    },
+    "center": {
+      "type": "geojson",
+      "data": { "type": "Point", "coordinates": [0, 0] }
+    }
+  },
+  "layers": [
+    { "id": "water", "type": "background", "paint": { "background-color": "#11506c" } },
+    { "id": "roads", "type": "line", "source": "roads", "paint": { "line-color": "#d8c690", "line-width": 2 } },
+    { "id": "center", "type": "circle", "source": "center", "paint": { "circle-color": "#e03131", "circle-radius": 5 } }
+  ]
+}

@@ -825,12 +825,20 @@ impl View {
         (distance * ((PI / 2.0 - pitch).tan() * 0.85)).min(self.horizon_limit(distance))
     }
 
+    /// How far up the map from the focal point a flat map ends and the sky
+    /// starts, in pixels. A focal point up the map from the viewport center
+    /// takes the horizon with it, so the sky never covers ground that a
+    /// centered view shows. One down the map leaves the horizon in place, so
+    /// the ground fills the room above it as far as it can reach.
+    fn focal_to_horizon(&self) -> f64 {
+        let limit = self.horizon_limit(self.camera_to_center_distance());
+        (self.mercator_horizon() + self.focal_to_center_up().max(0.0)).min(limit)
+    }
+
     /// How far up the map from the viewport center the sky starts, in pixels.
-    /// The horizon stays fixed until the focal point moves far enough that
-    /// the ground can no longer reach it.
     #[must_use]
     pub(crate) fn sky_horizon(&self) -> f64 {
-        self.mercator_horizon().min(self.horizon_limit(self.camera_to_center_distance()) - self.focal_to_center_up())
+        self.focal_to_horizon() - self.focal_to_center_up()
     }
 
     #[must_use]
@@ -1168,15 +1176,8 @@ impl View {
     /// The angle from the focal point up the map to the ground's horizon.
     /// The ground must reach the focal point even when the sky starts below it.
     fn fov_center_to_horizon(&self) -> f64 {
-        let camera_to_center = self.camera_to_center_distance();
-        let horizon = self.mercator_horizon();
-        let min_horizon_angle = PI / 2.0 - max_mercator_horizon_angle();
-        if (horizon / camera_to_center).atan() <= min_horizon_angle {
-            return min_horizon_angle;
-        }
-        let reach =
-            mln_style::math::clamp_f64(horizon + self.focal_to_center_up(), 0.0, self.horizon_limit(camera_to_center));
-        (reach / camera_to_center).atan()
+        let horizon = (self.focal_to_horizon() / self.camera_to_center_distance()).atan();
+        horizon.max(PI / 2.0 - max_mercator_horizon_angle())
     }
 
     /// How far up the map from the focal point, in pixels, the view draws a

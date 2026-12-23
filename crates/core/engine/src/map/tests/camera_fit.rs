@@ -1023,11 +1023,10 @@ fn a_steep_fit_centers_the_area_s_picture_under_the_horizon(#[case] roll: f64) {
     assert_abs_diff_eq!(farthest, view.sea_level_reach(), epsilon = 1e-6);
 }
 
-/// A steep fit whose focal point lies above the horizon leaves no room
-/// under the horizon for a spread-out area, so it returns a valid camera at
-/// the map's lowest zoom.
+/// A steep fit whose focal point is near the top of the view still has room
+/// under the horizon, which moves up with the focal point.
 #[test]
-fn a_steep_fit_with_the_focal_point_above_the_horizon_gets_the_lowest_zoom() {
+fn a_steep_fit_with_a_high_focal_point_draws_every_point() {
     let run_loop = Queue::<()>::new();
     let mut map = steep_map_in(&run_loop, MERCATOR);
     let points = [ll(0.0, 0.0), ll(1.0, 0.0)];
@@ -1038,10 +1037,13 @@ fn a_steep_fit_with_the_focal_point_above_the_horizon_gets_the_lowest_zoom() {
             &CameraFitOptions { pitch: Some(85.0), focus: Some(Focus::new(0.5, 0.05)), ..Default::default() },
         )
         .unwrap();
-    assert_eq!(camera.zoom, Some(map.transform_state().min_zoom()));
+    assert!(camera.zoom.unwrap() > map.transform_state().min_zoom(), "{camera:?}");
     map.jump_to(&camera);
-    assert_eq!(map.transform_state().view().sea_level_reach(), 0.0);
-    assert!(camera.center.unwrap().latitude().is_finite());
+    for point in points {
+        let (pixel, drawn) = drawn(&map, &point);
+        assert!(drawn, "{point:?} not drawn by {camera:?}");
+        assert!([pixel.x, pixel.y].iter().all(|p| (-1e-6..=512.000_001).contains(p)), "{point:?} at {pixel:?}");
+    }
 }
 
 /// A fit around a center on the frame's edge fits a route that starts at
