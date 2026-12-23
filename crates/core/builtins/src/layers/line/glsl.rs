@@ -222,6 +222,9 @@ macro_rules! project_line {
 #endif
 #ifdef LINE_HEIGHT
     v_tile_at = extrudedPos;
+    // High above the far side of a globe, the line is past the far plane, which is
+    // not much farther than the horizon. It draws there too, behind all else.
+    gl_Position.z = min(gl_Position.z, gl_Position.w * 0.999999);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude

@@ -148,6 +148,14 @@ macro_rules! project_line {
 #endif
 #endif
 
+#if defined(LINE_HEIGHT)
+    // High above the far side of a globe, the line is past the far plane, which is
+    // not much farther than the horizon. It draws there too, behind all else.
+    const float4 clip_position = float4(position.xy, min(position.z, position.w * 0.999999), position.w);
+#else
+    const float4 clip_position = position;
+#endif
+
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
     const float extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
@@ -229,7 +237,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         project_line!(),
         r"
     return {
-        .position     = position,
+        .position     = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
@@ -454,7 +462,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 
     return {
-        .position     = position,
+        .position     = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x       = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
@@ -626,7 +634,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         project_line!(),
         r"
     return {
-        .position    = position,
+        .position    = clip_position,
 #if defined(PROJECTION_GLOBE)
         .tile_x      = antimeridianClipX(extrudedPos, projectionVector[uboIndex]),
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),

@@ -124,6 +124,11 @@ macro_rules! project_line {
 
 #ifdef LINE_HEIGHT
     out.v_tile_at = extrudedPos;
+    // High above the far side of a globe, the line is past the far plane, which is
+    // not much farther than the horizon. It draws there too, behind all else.
+    let clip_position = vec4<f32>(position.xy, min(position.z, position.w * 0.999999), position.w);
+#else
+    let clip_position = position;
 #endif
 
     // Calculate gamma scale
@@ -265,7 +270,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
         project_line!(),
         r"
-    out.position = position;
+    out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;
@@ -546,7 +551,7 @@ fn main(in: VertexInput) -> VertexOutput {
         v_normal.y * patternscale_b.y + tex_y_b
     );
 
-    out.position = position;
+    out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;
@@ -764,7 +769,7 @@ fn main(in: VertexInput) -> VertexOutput {
     // Scale the extrusion vector down to a normal and then up by the line width",
         project_line!(),
         r"
-    out.position = position;
+    out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;

@@ -150,6 +150,9 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
 #endif
 #ifdef LINE_HEIGHT
     output.tile_at = extrudedPos;
+    // High above the far side of a globe, the line is past the far plane, which is
+    // not much farther than the horizon. It draws there too, behind all else.
+    output.position.z = min(output.position.z, output.position.w * 0.999999);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
