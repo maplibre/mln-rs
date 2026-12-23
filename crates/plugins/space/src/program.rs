@@ -73,7 +73,7 @@ pub(crate) struct Backdrop {
     pub end_color: [f32; 4],
     /// Screen-space axis, gradient kind and first stop.
     pub axis: [f32; 4],
-    /// Inverse stop interval, panorama opacity and radial center in clip space.
+    /// Inverse stop interval and panorama opacity.
     pub params: [f32; 4],
 }
 

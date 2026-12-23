@@ -2,10 +2,7 @@
 fn main(@location(0) point: vec2<f32>, @location(1) ray: vec3<f32>) -> @location(0) vec4<f32> {
     var base = props.color;
     if (props.axis.z != 0.0) {
-        var t = 0.5 + dot(point, props.axis.xy);
-        if (props.axis.z == 2.0) {
-            t = length((point - props.params.zw) * props.axis.xy);
-        }
+        let t = 0.5 + dot(point, props.axis.xy);
         base = mix(base, props.end_color, clamp((t - props.axis.w) * props.params.x, 0.0, 1.0));
     }
     if (props.params.y == 0.0) {

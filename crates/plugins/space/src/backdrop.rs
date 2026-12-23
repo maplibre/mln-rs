@@ -22,11 +22,10 @@ enum Slot {
 }
 
 const LINEAR: u32 = 1;
-const RADIAL: u32 = 2;
 
 const PAINT: &[Property<'static>] = &[
     Property::paint("backdrop-color", Value::Color(Color::TRANSPARENT)),
-    Property::paint("backdrop-gradient", Value::Enum { variants: &["none", "linear", "radial"], default_index: 0 }),
+    Property::paint("backdrop-gradient", Value::Enum { variants: &["none", "linear"], default_index: 0 }),
     Property::paint("backdrop-gradient-color", Value::Color(Color::TRANSPARENT)),
     Property::paint("backdrop-gradient-angle", Value::RotationDegrees(0.0)),
     Property::paint("backdrop-gradient-stops", Value::Vec2(Vec2::new(0.0, 1.0))),
@@ -136,21 +135,14 @@ impl Backdrop {
         let (w, h) = (info.width.max(1) as f32, info.height.max(1) as f32);
         let kind = layer.paint_enum(Slot::Gradient as u32)?;
         // Map clip coordinates to a fraction of the viewport's extent along
-        // the gradient direction, or of half its diagonal. The latter doesn't
-        // depend on the center, so padding moves a halo without resizing it.
-        let axis = match kind {
-            LINEAR => {
-                let (sin, cos) = layer.paint_rotation_degrees(Slot::Angle as u32)?.to_radians().sin_cos();
-                let span = 2.0 * (w * sin.abs() + h * cos.abs());
-                [w * sin / span, -h * cos / span]
-            }
-            RADIAL => {
-                let diagonal = w.hypot(h);
-                [w / diagonal, h / diagonal]
-            }
-            _ => [0.0; 2],
+        // the gradient direction.
+        let axis = if kind == LINEAR {
+            let (sin, cos) = layer.paint_rotation_degrees(Slot::Angle as u32)?.to_radians().sin_cos();
+            let span = 2.0 * (w * sin.abs() + h * cos.abs());
+            [w * sin / span, -h * cos / span]
+        } else {
+            [0.0; 2]
         };
-        let center = if kind == RADIAL { sphere::focal_point(cx.frame())? } else { Vec2::new(0.0, 0.0) };
         let stops = layer.paint_vec2(Slot::Stops as u32)?;
         let start = stops.x.clamp(0.0, 1.0);
         let end = stops.y.clamp(0.0, 1.0);
@@ -159,7 +151,7 @@ impl Backdrop {
             color: layer.paint_color(Slot::Color as u32)?.to_premultiplied(),
             end_color: layer.paint_color(Slot::GradientColor as u32)?.to_premultiplied(),
             axis: [axis[0], axis[1], kind as f32, start],
-            params: [(end - start).max(1e-6).recip(), opacity, center.x, center.y],
+            params: [(end - start).max(1e-6).recip(), opacity, 0.0, 0.0],
         };
         let program = &self.shared.program;
         let mesh = self.quad.mesh(cx, program, None)?;

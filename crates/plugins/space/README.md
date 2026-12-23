@@ -142,16 +142,17 @@ mode changes take effect immediately.
 ### Backdrop
 
 The image draws over a solid color or a two-color gradient. Transparent pixels
-and missing images reveal the base. The gradient stays in place on the screen as
-the map pans, zooms and turns. A radial gradient is centered where the map's
-center draws, so it follows the viewport's padding and the camera's focus. Its
-fractions are of half the viewport's diagonal. Colors interpolate with
-premultiplied alpha.
+and missing images reveal the base. The gradient stays fixed to the viewport as
+the camera moves. Colors interpolate with premultiplied alpha.
+
+For a glow around the globe, use the root `sky` object's experimental
+`org.maplibre.mlnrs:atmosphere-halo-color` and
+`org.maplibre.mlnrs:atmosphere-halo-size`, which follow the planet.
 
 | Property                  | Default     | Meaning                                                                                          |
 | ------------------------- | ----------- | ------------------------------------------------------------------------------------------------ |
 | `backdrop-color`          | transparent | Solid fill or first gradient color.                                                              |
-| `backdrop-gradient`       | `none`      | `linear` across the viewport or `radial` around the map's center.                                |
+| `backdrop-gradient`       | `none`      | `linear` runs across the viewport.                                                               |
 | `backdrop-gradient-color` | transparent | Second gradient color.                                                                           |
 | `backdrop-gradient-angle` | 0           | Linear direction in degrees. 0 runs down and 90 runs to the right.                               |
 | `backdrop-gradient-stops` | [0, 1]      | Start and end fractions, clamped to 0–1. An end at or before the start gives a sharp edge there. |
