@@ -498,7 +498,8 @@ pub struct Evaluation {
     /// 0 m (`Bucket::min_elevation`).
     pub min_elevation_from_buckets: bool,
     /// Whether the layer casts directional shadows into the frame's shadow map
-    /// when `light.shadow-intensity > 0`.
+    /// when `light.shadow-intensity > 0`. One that draws its source's heights
+    /// casts them only while the source has some.
     pub casts_shadow: bool,
     /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit
     /// `light.org.maplibre.mlnrs:ground-lighting-mix` for draped ground layers.
@@ -1451,7 +1452,8 @@ pub trait RenderLayer {
 
     /// Whether the layer casts directional shadows into the frame's shadow map.
     fn casts_shadow(&self) -> bool {
-        self.base().evaluation.casts_shadow
+        let base = self.base();
+        base.evaluation.casts_shadow && (base.raised.is_some() || !base.style.draws_heights())
     }
 
     /// Explicit layer lighting mix in `[0, 1]`, or `None` to inherit

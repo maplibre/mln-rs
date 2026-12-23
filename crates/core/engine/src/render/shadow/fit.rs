@@ -1,7 +1,7 @@
 //! Pure `f64` ground-aligned oblique shadow frustum fitting and tile-matrix
 //! builders for flat Mercator, terrain, and globe projections.
 
-use glam::{DMat4, DVec2, DVec3, DVec4};
+use glam::{DMat3, DMat4, DVec2, DVec3, DVec4};
 use mln_gfx::gpu::{ClipDepthRange, FramebufferOrigin};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
@@ -171,6 +171,9 @@ pub(crate) struct ShadowFit {
     pub(crate) globe_caster_matrix: DMat4,
     /// Globe unit-sphere position `P` to shadow `(u, v, depth)` (`IDENTITY` when `!view.is_globe()`).
     pub(crate) globe_receiver_matrix: DMat4,
+    /// The rows from the view's clip positions to shadow `(u, v, depth)`
+    /// ([`FrameShadow::view_receiver`](super::FrameShadow::view_receiver)).
+    pub(crate) view_receiver: Option<[[f32; 4]; 3]>,
     /// World-pixel `(min, max)` footprint on the flat `z = 0` plane covered by
     /// the shadow map, used to size the flat ground-shadow quad.
     pub(crate) flat_ground_bounds: (DVec2, DVec2),
@@ -449,6 +452,11 @@ impl ShadowFit {
             flat_receiver_matrix,
             globe_caster_matrix,
             globe_receiver_matrix,
+            view_receiver: if is_globe {
+                view_receiver(&view.globe_view_projection_matrix(), &globe_receiver_matrix)
+            } else {
+                view_receiver(proj_matrix, &flat_receiver_matrix)
+            },
             flat_ground_bounds,
             #[cfg(test)]
             flat_center: snapped_center,
@@ -539,6 +547,24 @@ fn ndc_to_shadow_uvz(origin: FramebufferOrigin) -> DMat4 {
         DVec4::new(0.0, 0.0, 1.0, 0.0),
         DVec4::new(0.5, 0.5, 0.0, 1.0),
     )
+}
+
+/// The rows that take the `x`, `y` and `w` of what `projection` gives a point,
+/// and 1, to what `receiver` gives it. A perspective's `w` is how far the point
+/// is, so the three tell where it is, whatever its depth range.
+fn view_receiver(projection: &DMat4, receiver: &DMat4) -> Option<[[f32; 4]; 3]> {
+    let rows = [projection.row(0), projection.row(1), projection.row(3)];
+    let seen = DMat3::from_cols(rows[0].truncate(), rows[1].truncate(), rows[2].truncate()).transpose();
+    let from_seen = seen.inverse();
+    if !from_seen.is_finite() || rows[2].truncate().length_squared() == 0.0 {
+        return None;
+    }
+    let origin = DVec3::new(rows[0].w, rows[1].w, rows[2].w);
+    Some([0, 1, 2].map(|row| {
+        let receiver = receiver.row(row);
+        let along = from_seen.transpose() * receiver.truncate();
+        along.extend(receiver.w - along.dot(origin)).as_vec4().to_array()
+    }))
 }
 
 /// Map center in world pixels (`[0, world_size]`).
@@ -692,6 +718,37 @@ mod tests {
             ..CameraOptions::default()
         });
         transform.view().clone()
+    }
+
+    /// A point's place in the shadow map is the same from where the view shows
+    /// it as from where it is.
+    #[test]
+    fn a_view_receiver_finds_what_the_view_shows() {
+        for (projection, zoom) in [(ViewProjection::mercator(), 16.0), (ViewProjection::vertical_perspective(), 14.0)] {
+            let view = make_view(37.7749, -122.4194, zoom, 55.0, 30.0, projection);
+            let proj = view.projection_matrix_with(view.horizon_near_z(), false);
+            let light = eval_light([1.5, 210.0, 40.0], 0.5, 1.0, LightAnchorType::Map);
+            let caps = (ClipDepthRange::ZeroToOne, FramebufferOrigin::TopLeft);
+            let fit = ShadowFit::compute(&view, &light, &proj, None, (0.0, 100.0), 2048, caps.0, caps.1).unwrap();
+            let rows = fit.view_receiver.unwrap().map(glam::Vec4::from_array);
+            for (east, south, up) in [(0.0, 0.0, 0.0), (40.0, -90.0, 20.0), (-120.0, 60.0, 250.0)] {
+                let (clip, expected) = if view.is_globe() {
+                    let (e, s, u) = globe_tangent_frame(&view);
+                    let scale = 1.0 / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS;
+                    let point = u + (e * east + s * south + u * up) * scale;
+                    (
+                        view.globe_view_projection_matrix() * point.extend(1.0),
+                        fit.globe_receiver_matrix * point.extend(1.0),
+                    )
+                } else {
+                    let point = (mercator_center_px(&view) + DVec2::new(east, south)).extend(up);
+                    (proj * point.extend(1.0), fit.flat_receiver_matrix * point.extend(1.0))
+                };
+                let seen = DVec4::new(clip.x, clip.y, clip.w, 1.0).as_vec4();
+                let found = glam::Vec3::from_array(rows.map(|row| row.dot(seen)));
+                assert!(found.distance(expected.truncate().as_vec3()) < 1e-3, "{found} {expected}");
+            }
+        }
     }
 
     #[test]

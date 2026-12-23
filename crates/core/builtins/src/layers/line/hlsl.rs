@@ -1,3 +1,4 @@
+use mln_engine::draw::shadow::hlsl::SHADOW_SAMPLE;
 use mln_gfx::shaders::source::HlslSource;
 
 /// Clips a raised line to its tile, and applies the layer's opacity to it.
@@ -7,12 +8,16 @@ const FINISH_RAISED_LINE: &str = r"
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
-    // The draw that writes depth late has no opacity, and is where the line covers
-    // half a pixel.
+    // The draws that write depth alone, late and in the shadow map, have no opacity,
+    // and are where the line covers half a pixel.
     float2 tile_at = input.tile_at + fwidth(input.tile_at) * 0.01;
-    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard;
     }
+#ifdef SHADOWS
+    // As the ground takes a shadow, so that a bridge matches its road.
+    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(input.shadow_coord, shadow.params.w);
+#endif
     drawn *= props.raised_opacity;
 #endif
     return drawn;
@@ -153,11 +158,24 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     // High above the far side of a globe, the line is past the far plane, which is
     // not much farther than the horizon. It draws there too, behind all else.
     output.position.z = min(output.position.z, output.position.w * 0.999999);
+    // In the shadow map, what is above all that a shadow can fall on is at the
+    // near plane, where it casts as from its height.
+    if (props.raised_opacity < 0.0) {
+        output.position.z = max(output.position.z, 0.0);
+    }
+#ifdef SHADOWS
+    float4 seen = float4(output.position.xyw, 1.0);
+    output.shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+#endif
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);
     float extrude_length_with_perspective = length(projected_extrude.xy / output.position.w * paintParams.units_to_pixels);
+    // The shadow map's pixels aren't the screen's: a line's edges don't fade there.
+    if (props.raised_opacity < 0.0) {
+        extrude_length_with_perspective = extrude_length_without_perspective;
+    }
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
@@ -189,6 +207,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD8;
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD9;
+#endif
 #endif
 };
 ",
@@ -236,6 +257,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
+        "#ifdef SHADOWS\n",
+        SHADOW_SAMPLE,
+        "#endif\n",
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -314,6 +338,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD11;
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD12;
+#endif
 #endif
 };
 ",
@@ -370,6 +397,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
+        "#ifdef SHADOWS\n",
+        SHADOW_SAMPLE,
+        "#endif\n",
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -503,6 +533,9 @@ struct Varyings {
 #endif
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD12;
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD13;
+#endif
 #endif
 };
 ",
@@ -579,6 +612,9 @@ Varyings main(VertexInput input) {
 ",
     ],
     fragment: &[
+        "#ifdef SHADOWS\n",
+        SHADOW_SAMPLE,
+        "#endif\n",
         r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE

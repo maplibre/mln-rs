@@ -109,8 +109,22 @@ uniform_block! {
         pub lighting_mix: f32,
         /// What a raised line's color is multiplied by, where
         /// `line-layer-opacity` can't composite the layer; 0 in the draws
-        /// that write its depth late.
+        /// that write its depth late, and -1 in those into the shadow map.
         pub raised_opacity: f32,
+    }
+}
+
+uniform_block! {
+    /// How a layer's raised lines take the frame's shadows.
+    pub struct LineShadowUBO {
+        /// How much darker a shadow makes them, by channel, and how much
+        /// nearer the light than they are they look for one.
+        pub params: [f32; 4],
+        /// Where in the shadow map a point is
+        /// ([`FrameShadow::view_receiver`](mln_engine::draw::shadow::FrameShadow::view_receiver)).
+        pub row0: [f32; 4],
+        pub row1: [f32; 4],
+        pub row2: [f32; 4],
     }
 }
 

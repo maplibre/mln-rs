@@ -15,7 +15,7 @@ use crate::camera::View;
 use crate::draw::context::Context;
 use crate::draw::projection::TileTransform;
 use crate::draw::store::{Texture, TextureKey};
-use crate::render::light::EvaluatedLight;
+use crate::render::light::{EvaluatedLight, GroundLight};
 use crate::render::paint_parameters::OpenPass;
 use crate::render::terrain::TerrainElevation;
 use crate::tile::UnwrappedTileID;
@@ -61,6 +61,33 @@ impl FrameShadow {
     #[must_use]
     pub fn caster_projection(&self, tile_id: &UnwrappedTileID, transform: TileTransform) -> ProjectionUBO {
         self.fit.caster_projection(tile_id, &self.view, transform)
+    }
+
+    /// How much darker a shadow makes what `light` lights as flat ground, with
+    /// the lighting mix `mix`, by channel: for a layer above the ground that
+    /// matches the layers on it.
+    #[must_use]
+    pub fn ground_darkening(&self, light: &EvaluatedLight, mix: f32) -> [f32; 3] {
+        let params = self.params();
+        GroundLight::of(light, &self.view).shadow_darkening_rgb(params.intensity, params.ground_darkening, mix)
+    }
+
+    /// Rows that give a point's place in the shadow map, `(u, v, depth)`, from
+    /// where the view shows it: each by its dot product with the `x`, `y` and `w`
+    /// of its clip position, and 1. They are of the frame, not of a tile, and of
+    /// any projection. `None` where the view has no perspective, whose `w` tells
+    /// how far a point is.
+    #[must_use]
+    pub fn view_receiver(&self) -> Option<[[f32; 4]; 3]> {
+        self.fit.view_receiver
+    }
+
+    /// How much nearer the light than it is, in the shadow map's depth, a flat
+    /// surface that casts a shadow looks for others.
+    #[must_use]
+    pub fn receiver_bias(&self) -> f32 {
+        let params = self.params();
+        params.depth_bias + params.normal_bias_m * self.frame_receiver().flat_z[2].abs()
     }
 
     /// Per-frame affine shadow receiver transform shared by all tiles.

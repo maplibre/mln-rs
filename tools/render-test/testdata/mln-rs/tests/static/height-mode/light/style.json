@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "The ground's lighting darkens a road and a raised line above it alike, and buildings' shadows only the road. The line casts no shadow.",
+      "description": "The ground's lighting darkens a road and a raised line above it alike. A building's shadow falls on both, on the line farther along, and the line's on the ground and up a wall.",
       "width": 256,
       "height": 256
     }

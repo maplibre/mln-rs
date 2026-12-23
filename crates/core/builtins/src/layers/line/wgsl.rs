@@ -1,5 +1,6 @@
 //! The WGSL of the lines' programs.
 
+use mln_engine::draw::shadow::wgsl::shadow_sample;
 use mln_gfx::shaders::source::WgslSource;
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -126,14 +127,28 @@ macro_rules! project_line {
     out.v_tile_at = extrudedPos;
     // High above the far side of a globe, the line is past the far plane, which is
     // not much farther than the horizon. It draws there too, behind all else.
-    let clip_position = vec4<f32>(position.xy, min(position.z, position.w * 0.999999), position.w);
+    var clip_z = min(position.z, position.w * 0.999999);
+    // In the shadow map, what is above all that a shadow can fall on is at the
+    // near plane, where it casts as from its height.
+    if (props.raised_opacity < 0.0) {
+        clip_z = max(clip_z, 0.0);
+    }
+    let clip_position = vec4<f32>(position.xy, clip_z, position.w);
+#ifdef SHADOWS
+    let seen = vec4<f32>(position.xyw, 1.0);
+    out.v_shadow_coord = vec3<f32>(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+#endif
 #else
     let clip_position = position;
 #endif
 
     // Calculate gamma scale
     let extrude_length_without_perspective = length(dist);
-    let extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
+    var extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
+    // The shadow map's pixels aren't the screen's: a line's edges don't fade there.
+    if (props.raised_opacity < 0.0) {
+        extrude_length_with_perspective = extrude_length_without_perspective;
+    }
     let gamma_scale = extrude_length_without_perspective / max(extrude_length_with_perspective, 1e-6);
 "
     };
@@ -148,13 +163,19 @@ macro_rules! finish_raised_line {
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
-    // The draw that writes depth late has no opacity, and is where the line covers
-    // half a pixel.
+    // The draws that write depth alone, late and in the shadow map, have no opacity,
+    // and are where the line covers half a pixel.
     let tile_at = in.v_tile_at + fwidth(in.v_tile_at) * 0.01;
-    if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0)) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
+    if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0)) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard;
     }
+#ifdef SHADOWS
+    // As the ground takes a shadow, so that a bridge matches its road.
+    let darkening = shadow.params.rgb * shadow_occluded(in.v_shadow_coord, shadow.params.w);
+    return vec4<f32>(drawn.rgb * (1.0 - darkening), drawn.a) * props.raised_opacity;
+#else
     return drawn * props.raised_opacity;
+#endif
 #else
     return drawn;
 #endif
@@ -214,6 +235,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(11) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(12) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 
@@ -281,6 +305,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        shadow_sample!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -313,6 +338,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(11) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(12) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 
@@ -460,6 +488,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(12) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(13) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 
@@ -563,6 +594,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        shadow_sample!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -600,6 +632,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(12) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(13) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 
@@ -713,6 +748,9 @@ struct VertexOutput {
 #endif
 #ifdef LINE_HEIGHT
     @location(8) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(9) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 
@@ -779,6 +817,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
     )),
     fragment: Some(concat!(
+        shadow_sample!(),
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -808,6 +847,9 @@ struct FragmentInput {
 #endif
 #ifdef LINE_HEIGHT
     @location(8) v_tile_at: vec2<f32>,
+#ifdef SHADOWS
+    @location(9) v_shadow_coord: vec3<f32>,
+#endif
 #endif
 };
 

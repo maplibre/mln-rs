@@ -85,9 +85,13 @@ impl GroundShadowPass {
     ) {
         let shadow = parameters.shadow.as_deref().filter(|s| !parameters.terrain && s.params().ground_darkening > 1e-5);
         let receivers = shadow.and_then(|shadow| {
-            let volume = layers.iter().position(|layer| {
-                !layer.is_routed() && layer.is_renderable() && (layer.volume() || layer.casts_shadow())
-            })?;
+            let draws = |layer: &dyn RenderLayer| !layer.is_routed() && layer.is_renderable();
+            let stands = |layer: &dyn RenderLayer| draws(layer) && (layer.volume() || layer.casts_shadow());
+            layers.iter().any(|layer| stands(&**layer)).then_some(())?;
+            // Raised lines are among the layers of the ground, in the layers'
+            // order, and don't end them.
+            let volume = layers.iter().position(|layer| stands(&**layer) && layer.base().raised.is_none());
+            let volume = volume.unwrap_or(layers.len());
             Some((shadow, volume))
         });
         let Some((shadow, volume)) = receivers else {
@@ -118,18 +122,24 @@ impl GroundShadowPass {
         // One multiply covers the bottom layers while their shadow colors
         // agree. Once they differ, shadow each new source before blending:
         // multiplying the accumulated color would also darken the backdrop.
+        // It would darken raised lines too, which take their own shadows.
         let mut shared = background_mix.map(darkening);
+        let mut above_raised = false;
         let mut groups = SmallVec::<[&mut Group; 4]>::new();
         self.before_layer = volume;
         for (index, layer) in layers.iter_mut().enumerate() {
+            let raised = layer.base().raised.is_some();
             let receiver = index < volume && layer.is_renderable() && !layer.is_routed();
             let mix =
                 light.resolved_ground_lighting_mix(layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER));
             let group = layer.main_group();
-            if receiver && group.draws() {
+            if receiver && raised && group.draws() {
+                self.before_layer = self.before_layer.min(index);
+                above_raised = true;
+            } else if receiver && group.draws() {
                 let rgb = darkening(mix);
                 let base = shared.get_or_insert(rgb);
-                if !groups.is_empty() || base.iter().zip(rgb).any(|(a, b)| (a - b).abs() > 1e-6) {
+                if above_raised || !groups.is_empty() || base.iter().zip(rgb).any(|(a, b)| (a - b).abs() > 1e-6) {
                     self.before_layer = self.before_layer.min(index);
                     let shadow = group.ground_shadow.get_or_insert_with(Box::default);
                     shadow.block(&props(rgb));

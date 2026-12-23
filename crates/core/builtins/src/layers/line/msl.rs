@@ -1,5 +1,6 @@
 //! The MSL of the lines' programs.
 
+use mln_engine::draw::shadow::msl::shadow_sample;
 use mln_gfx::shaders::source::MslSource;
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -59,12 +60,16 @@ macro_rules! finish_raised_line {
     // it, so this clips by the line's place in the tile's plane. The tile ends a
     // hundredth of a pixel early on both sides, so that of the tiles on either side
     // of a seam through pixels' centers one draws them, whatever the rounding.
-    // The draw that writes depth late has no opacity, and is where the line covers
-    // half a pixel.
+    // The draws that write depth alone, late and in the shadow map, have no opacity,
+    // and are where the line covers half a pixel.
     const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
-    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity == 0.0 && coverage < 0.5)) {
+    if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard_fragment();
     }
+#if defined(SHADOWS)
+    // As the ground takes a shadow, so that a bridge matches its road.
+    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
+#endif
     drawn *= props.raised_opacity;
 #endif
     return half4(drawn);
@@ -151,14 +156,27 @@ macro_rules! project_line {
 #if defined(LINE_HEIGHT)
     // High above the far side of a globe, the line is past the far plane, which is
     // not much farther than the horizon. It draws there too, behind all else.
-    const float4 clip_position = float4(position.xy, min(position.z, position.w * 0.999999), position.w);
+    float clip_z = min(position.z, position.w * 0.999999);
+    // In the shadow map, what is above all that a shadow can fall on is at the
+    // near plane, where it casts as from its height.
+    if (props.raised_opacity < 0.0) {
+        clip_z = max(clip_z, 0.0);
+    }
+    const float4 clip_position = float4(position.xy, clip_z, position.w);
+#if defined(SHADOWS)
+    const float4 seen = float4(position.xyw, 1.0);
+    const float3 shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+#endif
 #else
     const float4 clip_position = position;
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
-    const float extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
+    // The shadow map's pixels aren't the screen's: a line's edges don't fade there.
+    const float extrude_length_with_perspective = props.raised_opacity < 0.0
+        ? extrude_length_without_perspective
+        : length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
 "
     };
 }
@@ -168,6 +186,7 @@ pub(crate) const LINE_PATTERN: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         line_constants!(),
+        shadow_sample!(),
         r"
 
 struct FragmentStage {
@@ -178,6 +197,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#if defined(SHADOWS)
+    float3 shadow_coord;
+#endif
 #endif
     float2 width2;
     float linesofar;
@@ -244,6 +266,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
+#endif
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -375,6 +400,7 @@ pub(crate) const LINE_SDF: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         line_constants!(),
+        shadow_sample!(),
         r"
 
 struct FragmentStage {
@@ -385,6 +411,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#if defined(SHADOWS)
+    float3 shadow_coord;
+#endif
 #endif
     float2 width2;
     float2 normal;
@@ -469,6 +498,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
+#endif
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -576,6 +608,7 @@ pub(crate) const LINE: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         line_constants!(),
+        shadow_sample!(),
         r"
 
 struct FragmentStage {
@@ -586,6 +619,9 @@ struct FragmentStage {
 #endif
 #if defined(LINE_HEIGHT)
     float2 tile_at;
+#if defined(SHADOWS)
+    float3 shadow_coord;
+#endif
 #endif
     float2 width2;
     float2 normal;
@@ -641,6 +677,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 #if defined(LINE_HEIGHT)
         .tile_at      = extrudedPos,
+#if defined(SHADOWS)
+        .shadow_coord = shadow_coord,
+#endif
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,
