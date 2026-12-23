@@ -1,8 +1,6 @@
-//! Showcase: "Cable metros" (a source's `heightMode` over terrain).
-//!
-//! Hangs the cables of cities' gondola networks from their towers, with cabins
-//! that ride them. A cable runs straight from tower to tower, whatever the
-//! ground does between them, so its heights are above the sea.
+//! Showcase: "Cable metros" (a GeoJSON source's `heightMode` over terrain):
+//! the gondola lines of three cities, hung from their towers, with cabins to
+//! ride along with.
 
 use std::time::Duration;
 
@@ -11,7 +9,6 @@ use mln_style::geo::LatLng;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::lab::raised_line::{LineTuning, RaisedLineStyle, Restyle};
 use crate::lab::{Control, ControlValue, HostState, LabEffect, PlaceItem, Probe, ProbeCx, ProbeMeta, SegmentOption};
 
 const BASE_STYLE: &str = "liberty-3d";
@@ -19,6 +16,7 @@ const BASE_STYLE: &str = "liberty-3d";
 const CITIES: &str = include_str!("../../../assets/cable-metros/cities.json");
 
 const CABLE_SOURCE: &str = "lab-cable";
+const CASING_LAYER: &str = "lab-cable-casing";
 const CABLE_LAYER: &str = "lab-cable-layer";
 const TOWER_SOURCE: &str = "lab-cable-towers";
 const TOWER_LAYER: &str = "lab-cable-towers-layer";
@@ -27,6 +25,8 @@ const CABIN_OUTLINE_LAYER: &str = "lab-cable-cabins-outline";
 const CABIN_LAYER: &str = "lab-cable-cabins-layer";
 const STATION_SOURCE: &str = "lab-cable-stations";
 const STATION_LAYER: &str = "lab-cable-stations-layer";
+
+const PITCH_ALIGNMENT: &str = "org.maplibre.mlnrs:line-pitch-alignment";
 
 const METERS_PER_DEGREE: f64 = 111_320.0;
 
@@ -72,10 +72,9 @@ struct Station {
 type Place = [f64; 3];
 
 impl CableLine {
-    /// The places that draw the cable, whose heights are above the sea, or
-    /// above the ground, where only those of the towers are known.
-    fn cable(&self, above_sea: bool) -> Vec<Place> {
-        let top = |tower: &Tower| tower.3 + if above_sea { tower.2 } else { 0.0 };
+    /// The places that draw the cable, which hangs through between the towers.
+    fn cable(&self) -> Vec<Place> {
+        let top = |tower: &Tower| tower.2 + tower.3;
         let mut cable = Vec::new();
         for pair in self.towers.windows(2) {
             let (from, to) = (&pair[0], &pair[1]);
@@ -153,7 +152,10 @@ pub(crate) struct CableMetrosProbe {
     riding: bool,
     /// How far each cabin has gone from where it started, in meters.
     traveled: f64,
-    tuning: LineTuning,
+    /// `solid`, `cased` or `dashed`.
+    look: String,
+    /// The cables' `line-pitch-alignment`.
+    alignment: String,
 }
 
 impl Default for CableMetrosProbe {
@@ -166,17 +168,8 @@ impl Default for CableMetrosProbe {
             running: true,
             riding: false,
             traveled: 0.0,
-            tuning: LineTuning::new(RaisedLineStyle {
-                height_mode: "absolute",
-                pitch_alignment: "viewport",
-                look: "cased",
-                join: "round",
-                cap: "round",
-                width: 3.0,
-                offset: 0.0,
-                opacity: 1.0,
-            })
-            .with_casing("#334155", 2.0),
+            look: "cased".to_owned(),
+            alignment: "viewport".to_owned(),
         };
         probe.lay_tracks();
         probe
@@ -192,13 +185,8 @@ impl CableMetrosProbe {
         self.city().map_or(&[], |city| &city.lines)
     }
 
-    fn above_sea(&self) -> bool {
-        self.tuning.style().height_mode == "absolute"
-    }
-
     fn lay_tracks(&mut self) {
-        let above_sea = self.above_sea();
-        self.tracks = self.lines().iter().map(|line| Track::new(line.cable(above_sea))).collect();
+        self.tracks = self.lines().iter().map(|line| Track::new(line.cable())).collect();
     }
 
     fn cables(&self) -> Value {
@@ -218,10 +206,7 @@ impl CableMetrosProbe {
             .lines()
             .iter()
             .flat_map(|line| &line.towers)
-            .map(|&Tower(lon, lat, ground, height)| {
-                let ground = if self.above_sea() { ground } else { 0.0 };
-                [[lon, lat, ground - 4.0], [lon, lat, ground + height]]
-            })
+            .map(|&Tower(lon, lat, ground, height)| [[lon, lat, ground - 4.0], [lon, lat, ground + height]])
             .collect();
         json!({ "type": "MultiLineString", "coordinates": posts })
     }
@@ -256,45 +241,44 @@ impl CableMetrosProbe {
         collection(features)
     }
 
-    pub(crate) fn sources_json(&self) -> [(&'static str, String); 4] {
-        [
-            (STATION_SOURCE, json!({ "type": "geojson", "data": self.stations() }).to_string()),
-            (TOWER_SOURCE, self.tuning.moving_source_json(&self.towers())),
-            (CABLE_SOURCE, self.tuning.source_json(&self.cables())),
-            (CABIN_SOURCE, self.tuning.moving_source_json(&self.cabins())),
-        ]
-    }
-
-    pub(crate) fn layers_json(&self) -> Vec<String> {
+    fn layers(&self) -> Vec<Value> {
         let by_zoom = |far: f64, near: f64| json!(["interpolate", ["linear"], ["zoom"], 12, far, 17, near]);
-        // The posts and cabins always face the viewport, to stay in sight.
-        let marks = |id: &str, source: &str, cap: &str, color: Value, width: Value| {
+        let line = |id: &str, source: &str, alignment: &str, cap: &str, paint: Value| {
             json!({
-                "id": id, "type": "line", "source": source,
-                "layout": { "line-cap": cap, "org.maplibre.mlnrs:line-pitch-alignment": "viewport" },
-                "paint": { "line-color": color, "line-width": width },
+                "id": id, "type": "line", "source": source, "paint": paint,
+                "layout": { "line-join": "round", "line-cap": cap, PITCH_ALIGNMENT: alignment },
             })
         };
-        let mut layers = Vec::new();
-        if self.tuning.style().height_mode != "none" {
-            layers.push(marks(TOWER_LAYER, TOWER_SOURCE, "butt", json!("#64748b"), by_zoom(1.0, 5.0)));
+        let color = json!(["get", "color"]);
+        let posts = json!({ "line-color": "#64748b", "line-width": by_zoom(1.0, 5.0) });
+        let casing = json!({ "line-color": "#334155", "line-width": by_zoom(4.0, 7.0) });
+        let mut cable = json!({ "line-color": color, "line-width": by_zoom(2.5, 4.5) });
+        if self.look == "dashed" {
+            cable["line-dasharray"] = json!([3, 1.5]);
         }
-        layers.extend(self.tuning.layers(CABLE_LAYER, CABLE_SOURCE, &[("line-color", json!(["get", "color"]))]));
-        layers.push(marks(CABIN_OUTLINE_LAYER, CABIN_SOURCE, "round", json!("#0f172a"), by_zoom(5.0, 19.0)));
-        layers.push(marks(CABIN_LAYER, CABIN_SOURCE, "round", json!(["get", "color"]), by_zoom(3.0, 15.0)));
-        layers.push(json!({
-            "id": STATION_LAYER,
-            "type": "symbol",
-            "source": STATION_SOURCE,
-            "layout": { "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 13 },
-            "paint": { "text-color": "#0f172a", "text-halo-color": "#ffffff", "text-halo-width": 2 },
-        }));
-        layers.iter().map(Value::to_string).collect()
+        let outline = json!({ "line-color": "#0f172a", "line-width": by_zoom(5.0, 19.0) });
+        let cabin = json!({ "line-color": color, "line-width": by_zoom(3.0, 15.0) });
+        let mut layers = vec![line(TOWER_LAYER, TOWER_SOURCE, "viewport", "butt", posts)];
+        if self.look == "cased" {
+            layers.push(line(CASING_LAYER, CABLE_SOURCE, &self.alignment, "butt", casing));
+        }
+        layers.extend([
+            line(CABLE_LAYER, CABLE_SOURCE, &self.alignment, "butt", cable),
+            line(CABIN_OUTLINE_LAYER, CABIN_SOURCE, "viewport", "round", outline),
+            line(CABIN_LAYER, CABIN_SOURCE, "viewport", "round", cabin),
+            json!({
+                "id": STATION_LAYER,
+                "type": "symbol",
+                "source": STATION_SOURCE,
+                "layout": { "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 13 },
+                "paint": { "text-color": "#0f172a", "text-halo-color": "#ffffff", "text-halo-width": 2 },
+            }),
+        ]);
+        layers
     }
 
     fn clear(cx: &mut ProbeCx<'_>) {
-        LineTuning::remove(cx, CABLE_LAYER);
-        for layer in [STATION_LAYER, CABIN_LAYER, CABIN_OUTLINE_LAYER, TOWER_LAYER] {
+        for layer in [STATION_LAYER, CABIN_LAYER, CABIN_OUTLINE_LAYER, CABLE_LAYER, CASING_LAYER, TOWER_LAYER] {
             cx.remove_layer(layer);
         }
         for source in [CABIN_SOURCE, CABLE_SOURCE, TOWER_SOURCE, STATION_SOURCE] {
@@ -305,11 +289,13 @@ impl CableMetrosProbe {
     fn attach(&mut self, cx: &mut ProbeCx<'_>) {
         Self::clear(cx);
         self.lay_tracks();
-        for (id, source) in self.sources_json() {
-            cx.add_source_json(id, &source);
+        for (id, data) in [(TOWER_SOURCE, self.towers()), (CABLE_SOURCE, self.cables()), (CABIN_SOURCE, self.cabins())]
+        {
+            cx.add_raised_source(id, &data);
         }
-        for layer in self.layers_json() {
-            cx.add_layer_json(&layer, None);
+        cx.add_source_json(STATION_SOURCE, &json!({ "type": "geojson", "data": self.stations() }).to_string());
+        for layer in self.layers() {
+            cx.add_layer_json(&layer.to_string(), None);
         }
     }
 
@@ -394,7 +380,9 @@ impl Probe for CableMetrosProbe {
             let caption = format!("{:.1} km · climbs {:.0} m", line.length() / 1000.0, line.climb());
             PlaceItem::new(index.to_string(), &line.name, caption)
         }));
-        let mut controls = vec![
+        let options =
+            |options: &[(&str, &str)]| options.iter().map(|(id, name)| SegmentOption::new(*id, *name)).collect();
+        vec![
             Control::segmented(
                 "city",
                 "City",
@@ -402,17 +390,27 @@ impl Probe for CableMetrosProbe {
                 self.cities.iter().map(|city| SegmentOption::new(&city.id, &city.name)).collect(),
             ),
             Control::switch("ride", "Ride along", self.riding),
+            Control::play("running", "Run the cabins", "Stop the cabins", self.running),
+            Control::segmented_compact(
+                "look",
+                "Cables",
+                &self.look,
+                options(&[("solid", "Solid"), ("cased", "Cased"), ("dashed", "Dashed")]),
+            ),
+            Control::segmented(
+                "alignment",
+                "Aligned to",
+                &self.alignment,
+                options(&[("map", "Map"), ("viewport", "Viewport")]),
+            ),
             Control::places(
                 "line",
                 "Lines",
                 lines,
                 Some(self.line.map_or_else(|| "all".to_owned(), |line| line.to_string())),
             ),
-            Control::play("running", "Run the cabins", "Stop the cabins", self.running),
-        ];
-        controls.extend(self.tuning.controls());
-        controls.push(Control::stat("credit", "Lines © OpenStreetMap contributors · tower heights are guesses"));
-        controls
+            Control::stat("credit", "Lines © OpenStreetMap contributors · tower heights are estimates"),
+        ]
     }
 
     fn activate(&mut self, cx: &mut ProbeCx<'_>) {
@@ -426,11 +424,6 @@ impl Probe for CableMetrosProbe {
     }
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
-        match self.tuning.on_control(id, &value) {
-            Restyle::Rebuild => return self.attach(cx),
-            Restyle::Properties => return self.tuning.apply(cx, CABLE_LAYER),
-            Restyle::None => {}
-        }
         match (id, value) {
             ("city", ControlValue::String(id)) => {
                 if let Some(city) = self.cities.iter().position(|city| city.id == id) {
@@ -461,6 +454,14 @@ impl Probe for CableMetrosProbe {
                 }
             }
             ("running", ControlValue::Bool(running)) => self.running = running,
+            ("look", ControlValue::String(look)) => {
+                self.look = look;
+                self.attach(cx);
+            }
+            ("alignment", ControlValue::String(alignment)) => {
+                self.alignment = alignment;
+                self.attach(cx);
+            }
             _ => {}
         }
     }
@@ -471,7 +472,7 @@ impl Probe for CableMetrosProbe {
 
     fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
         self.traveled += dt_ms.max(0.0) / 1000.0 * METERS_PER_SECOND;
-        self.tuning.move_source(cx, CABIN_SOURCE, self.cabins());
+        cx.set_raised_data(CABIN_SOURCE, self.cabins());
         if self.riding {
             self.ride(cx, CameraUpdateMode::Jump);
         }

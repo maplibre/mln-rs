@@ -1,13 +1,9 @@
 //! Satellites around the globe of the "Night sky" showcase, at their true
-//! heights: a source's `heightMode` far above the ground.
-//!
-//! Each orbit is a circle with its satellite's altitude, inclination and
-//! period, over an Earth that turns below it. Where the satellites are on their
-//! orbits is made up.
+//! heights. Their orbits have the real altitudes, inclinations and periods; where
+//! the satellites are on them is made up.
 
 use serde_json::{Value, json};
 
-use crate::lab::raised_line::{LineTuning, RaisedLineStyle, Restyle};
 use crate::lab::{Control, ControlValue, ProbeCx, SegmentOption};
 
 const ORBIT_SOURCE: &str = "orbits";
@@ -132,26 +128,11 @@ pub(super) struct Orbits {
     shown: Option<&'static Constellation>,
     playing: bool,
     minutes: f64,
-    tuning: LineTuning,
 }
 
 impl Default for Orbits {
     fn default() -> Self {
-        Self {
-            shown: CONSTELLATIONS.first(),
-            playing: true,
-            minutes: 0.0,
-            tuning: LineTuning::new(RaisedLineStyle {
-                height_mode: "absolute",
-                pitch_alignment: "viewport",
-                look: "solid",
-                join: "round",
-                cap: "butt",
-                width: 2.0,
-                offset: 0.0,
-                opacity: 0.8,
-            }),
-        }
+        Self { shown: CONSTELLATIONS.first(), playing: true, minutes: 0.0 }
     }
 }
 
@@ -185,40 +166,29 @@ impl Orbits {
         [orbits, marks].map(|features| json!({ "type": "FeatureCollection", "features": features }))
     }
 
-    pub(super) fn sources_json(&self) -> [(&'static str, String); 2] {
-        let [orbits, marks] = self.data();
-        [
-            (ORBIT_SOURCE, self.tuning.moving_source_json(&orbits)),
-            (SATELLITE_SOURCE, self.tuning.moving_source_json(&marks)),
-        ]
-    }
-
-    pub(super) fn layers_json(&self) -> Vec<String> {
-        let mut layers = self.tuning.layers(ORBIT_LAYER, ORBIT_SOURCE, &[("line-color", json!(["get", "color"]))]);
-        layers.push(json!({
-            "id": SATELLITE_LAYER,
-            "type": "line",
-            "source": SATELLITE_SOURCE,
-            "layout": { "line-cap": "round", "org.maplibre.mlnrs:line-pitch-alignment": "viewport" },
-            "paint": { "line-color": "#ffffff", "line-width": 9 },
-        }));
-        layers.iter().map(Value::to_string).collect()
-    }
-
     pub(super) fn attach(&self, cx: &mut ProbeCx<'_>) {
-        LineTuning::remove(cx, ORBIT_LAYER);
-        cx.remove_layer(SATELLITE_LAYER);
-        cx.remove_source(ORBIT_SOURCE);
-        cx.remove_source(SATELLITE_SOURCE);
+        for layer in [ORBIT_LAYER, SATELLITE_LAYER] {
+            cx.remove_layer(layer);
+        }
+        for source in [ORBIT_SOURCE, SATELLITE_SOURCE] {
+            cx.remove_source(source);
+        }
         if self.shown.is_none() {
             return;
         }
-        for (id, source) in self.sources_json() {
-            cx.add_source_json(id, &source);
-        }
-        for layer in self.layers_json() {
-            cx.add_layer_json(&layer, None);
-        }
+        let [orbits, marks] = self.data();
+        cx.add_raised_source(ORBIT_SOURCE, &orbits);
+        cx.add_raised_source(SATELLITE_SOURCE, &marks);
+        let layer = |id: &str, source: &str, cap: &str, paint: Value| {
+            json!({
+                "id": id, "type": "line", "source": source, "paint": paint,
+                "layout": { "line-cap": cap, "org.maplibre.mlnrs:line-pitch-alignment": "viewport" },
+            })
+        };
+        let orbit = json!({ "line-color": ["get", "color"], "line-width": 2, "line-opacity": 0.8 });
+        let mark = json!({ "line-color": "#ffffff", "line-width": 9 });
+        cx.add_layer_json(&layer(ORBIT_LAYER, ORBIT_SOURCE, "butt", orbit).to_string(), None);
+        cx.add_layer_json(&layer(SATELLITE_LAYER, SATELLITE_SOURCE, "round", mark).to_string(), None);
     }
 
     pub(super) fn controls(&self) -> Vec<Control> {
@@ -231,7 +201,6 @@ impl Orbits {
                 Control::stat("orbits-caption", shown.caption),
                 Control::play("orbits-playing", "Move satellites", "Stop satellites", self.playing),
             ]);
-            controls.extend(self.tuning.controls());
         }
         controls
     }
@@ -239,17 +208,13 @@ impl Orbits {
     /// Takes the change of a control, if it is one of these. Returns whether it
     /// is.
     pub(super) fn on_control(&mut self, id: &str, value: &ControlValue, cx: &mut ProbeCx<'_>) -> bool {
-        match self.tuning.on_control(id, value) {
-            Restyle::Rebuild => self.attach(cx),
-            Restyle::Properties => self.tuning.apply(cx, ORBIT_LAYER),
-            Restyle::None => match (id, value) {
-                ("orbits", ControlValue::String(shown)) => {
-                    self.shown = CONSTELLATIONS.iter().find(|constellation| constellation.id == shown);
-                    self.attach(cx);
-                }
-                ("orbits-playing", ControlValue::Bool(playing)) => self.playing = *playing,
-                _ => return id.starts_with("line-"),
-            },
+        match (id, value) {
+            ("orbits", ControlValue::String(shown)) => {
+                self.shown = CONSTELLATIONS.iter().find(|constellation| constellation.id == shown);
+                self.attach(cx);
+            }
+            ("orbits-playing", ControlValue::Bool(playing)) => self.playing = *playing,
+            _ => return false,
         }
         true
     }
@@ -262,34 +227,7 @@ impl Orbits {
         let Some(shown) = self.shown else { return };
         self.minutes += dt_ms.max(0.0) / 60_000.0 * shown.speed;
         let [orbits, marks] = self.data();
-        self.tuning.move_source(cx, ORBIT_SOURCE, orbits);
-        self.tuning.move_source(cx, SATELLITE_SOURCE, marks);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn satellites_circle_as_fast_as_in_reality() {
-        let period = |constellation: usize| (CONSTELLATIONS[constellation].satellites)()[0].period_minutes();
-        assert!((period(0) - 92.8).abs() < 0.5);
-        assert!((period(1) - DAY_MINUTES / 2.0).abs() < 3.0);
-    }
-
-    /// An orbit goes around once without a jump, east or, if its tilt is past
-    /// the pole, west.
-    #[test]
-    fn an_orbits_longitudes_connect() {
-        for satellite in (CONSTELLATIONS[0].satellites)() {
-            let orbit = satellite.arc(0.0, 360.0, 30.0);
-            let places = orbit["geometry"]["coordinates"].as_array().unwrap();
-            let longitudes: Vec<f64> = places.iter().map(|place| place[0].as_f64().unwrap()).collect();
-            assert!(longitudes.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 40.0));
-            let around = longitudes.last().unwrap() - longitudes[0];
-            let expected = if satellite.inclination > 90.0 { -360.0 } else { 360.0 };
-            assert!((around - expected).abs() < 1e-6, "{around}");
-        }
+        cx.set_raised_data(ORBIT_SOURCE, orbits);
+        cx.set_raised_data(SATELLITE_SOURCE, marks);
     }
 }

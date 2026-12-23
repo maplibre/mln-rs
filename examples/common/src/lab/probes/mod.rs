@@ -3,7 +3,9 @@
 mod aerial_video;
 mod cable_metros;
 mod city_flights;
+mod drone_flight;
 mod forecast;
+mod freeways;
 mod global_atmosphere;
 mod heat_spread;
 mod image_effects;
@@ -14,7 +16,6 @@ mod orbits;
 mod roof_gallery;
 mod starfield;
 mod street_names;
-mod stunt_flight;
 mod sunlight;
 mod true_width;
 mod weather;
@@ -29,7 +30,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
         Box::new(sunlight::SunlightProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(cable_metros::CableMetrosProbe::default()),
-        Box::new(stunt_flight::StuntFlightProbe::default()),
+        Box::new(drone_flight::DroneFlightProbe::default()),
         Box::new(global_atmosphere::GlobalAtmosphereProbe::default()),
         Box::new(aerial_video::AerialVideoProbe::default()),
         Box::new(forecast::ForecastProbe::default()),
@@ -150,64 +151,6 @@ mod tests {
             aerial.outline_layer_json(),
         );
         Style::from_json(style_reg, &aerial_doc).unwrap_or_else(|e| panic!("aerial spec parses: {e}\n{aerial_doc}"));
-    }
-
-    /// The lines above the ground start with the showcase's own look, take each
-    /// property, and go back to that look; leaving takes them off the map.
-    #[test]
-    fn raised_line_styles_are_tunable_from_a_recommended_look() {
-        use mln_engine::{Context, ContextOptions, MapOptions};
-
-        use crate::lab::{ControlValue, Lab, LabEffect};
-
-        const EMPTY: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
-        for (showcase, line) in [
-            ("cable-metros", "lab-cable-layer"),
-            ("stunt-flight", "lab-flight-path-layer"),
-            ("starfield", "orbits-line"),
-        ] {
-            let context = Context::with_registry(&ContextOptions::default(), registry()).unwrap();
-            let mut map = context.create_map(MapOptions::default()).unwrap();
-            let mut lab = Lab::new();
-            map.set_style_json(EMPTY).unwrap();
-            for effect in lab.select_probe(Some(showcase), &mut map) {
-                if let LabEffect::LoadStyleJson { json, .. } = effect {
-                    map.set_style_json(&json).unwrap();
-                }
-            }
-            lab.on_style_loaded(&mut map);
-
-            let look = |map: &mln_engine::Map| {
-                let property = |name| map.style().layer_property_json(line, name).unwrap();
-                ["org.maplibre.mlnrs:line-pitch-alignment", "line-join", "line-cap", "line-width", "line-dasharray"]
-                    .map(property)
-            };
-            let recommended = look(&map);
-            assert_eq!(recommended[0].as_deref(), Some(r#""viewport""#), "{showcase}");
-            for (control, choice) in [
-                ("line-style", "custom"),
-                ("line-pitch-alignment", "map"),
-                ("line-join", "bevel"),
-                ("line-cap", "square"),
-                ("line-look", "dashed"),
-                ("line-height-mode", "none"),
-                ("line-height-mode", "ground"),
-            ] {
-                let _ = lab.set_control(control, ControlValue::String(choice.to_owned()), &mut map);
-            }
-            let _ = lab.set_control("line-width", ControlValue::Number(9.0), &mut map);
-            let tuned = look(&map);
-            assert!(recommended.iter().zip(&tuned).all(|(before, after)| before != after), "{showcase}: {tuned:?}");
-            let _ = lab.tick(16.0, &mut map);
-            let _ = lab.set_control("line-style", ControlValue::String("recommended".to_owned()), &mut map);
-            assert_eq!(look(&map), recommended, "{showcase}");
-
-            // The night sky's style goes as a whole.
-            let _ = lab.select_probe(None, &mut map);
-            if showcase != "starfield" {
-                assert_eq!(map.style().layers().count(), 0, "{showcase}");
-            }
-        }
     }
 
     #[test]

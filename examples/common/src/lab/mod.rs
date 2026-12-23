@@ -8,9 +8,11 @@ mod camera;
 mod lod;
 mod overlays;
 mod probes;
-mod raised_line;
 mod schema;
 
+use std::sync::Arc;
+
+use mln_builtins::sources::geojson;
 use mln_engine::Map;
 use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
@@ -19,6 +21,8 @@ use mln_engine::map::{CameraChange, CameraSettings};
 use mln_style::error::Error;
 use mln_style::geo::LatLngBounds;
 use mln_style::image::StyleImage;
+use mln_style::sources::geojson::GeoJSONOptions;
+use mln_style::types::HeightMode;
 
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
@@ -88,6 +92,26 @@ impl ProbeCx<'_> {
 
     pub(crate) fn add_source_json(&mut self, id: &str, json: &str) {
         log_err(self.map.add_style_source_json(id, json));
+    }
+
+    /// Adds a GeoJSON source of `data`, whose Z coordinates are meters above the
+    /// sea, for [`set_raised_data`](Self::set_raised_data) to move.
+    pub(crate) fn add_raised_source(&mut self, id: &str, data: &serde_json::Value) {
+        let source = serde_json::json!({
+            "type": "geojson", "data": data, "heightMode": "absolute", "lineMetrics": true, "synchronousUpdate": true,
+        });
+        self.add_source_json(id, &source.to_string());
+    }
+
+    /// Replaces the data of a source of
+    /// [`add_raised_source`](Self::add_raised_source).
+    pub(crate) fn set_raised_data(&mut self, id: &str, data: serde_json::Value) {
+        let options =
+            GeoJSONOptions { height_mode: HeightMode::Absolute, line_metrics: true, ..GeoJSONOptions::default() };
+        let data = serde_json::from_value(data)
+            .map_err(|err| Error::invalid_argument(err.to_string()))
+            .and_then(|data| geojson::create_geojson_data(data, &Arc::new(options)));
+        self.edit_style(|style| style.apply(geojson::set_data(id, Some(data?))));
     }
 
     pub(crate) fn remove_source(&mut self, id: &str) {

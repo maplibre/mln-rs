@@ -8,6 +8,7 @@ use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUp
 use mln_style::geo::LatLng;
 use serde_json::json;
 
+use super::freeways::Freeways;
 use crate::lab::{Control, ControlValue, HostState, LabEffect, PlaceItem, Probe, ProbeCx, ProbeMeta, SegmentOption};
 use crate::style::TERRAIN_HILLSHADE;
 
@@ -83,12 +84,12 @@ const CITIES: &[CityPreset] = &[
     CityPreset {
         id: "seattle",
         name: "Seattle",
-        subtitle: "Downtown & First Hill",
-        lat: 47.6075,
-        lon: -122.3335,
-        zoom: 15.2,
+        subtitle: "I-5 & I-90, deck over deck",
+        lat: 47.5950,
+        lon: -122.3205,
+        zoom: 16.0,
         pitch: 62.0,
-        bearing: 35.0,
+        bearing: -22.0,
     },
 ];
 
@@ -281,6 +282,8 @@ pub(crate) struct SunlightProbe {
     shade_labels: bool,
     last_ui_minute_bucket: i32,
     saved: Option<SavedStyle>,
+    /// Seattle's, while it is the city.
+    freeways: Option<Freeways>,
 }
 
 impl Default for SunlightProbe {
@@ -298,6 +301,7 @@ impl Default for SunlightProbe {
             shade_labels: false,
             last_ui_minute_bucket: (16.75 * 12.0) as i32,
             saved: None,
+            freeways: None,
         }
     }
 }
@@ -476,6 +480,15 @@ impl SunlightProbe {
         });
     }
 
+    fn show_freeways(&mut self, cx: &mut ProbeCx<'_>) {
+        let shown = self.active_city == "seattle" && self.saved.is_some();
+        if shown && self.freeways.is_none() {
+            self.freeways = Some(Freeways::attach(cx, BUILDING_3D_LAYER));
+        } else if !shown && let Some(freeways) = self.freeways.take() {
+            freeways.detach(cx);
+        }
+    }
+
     fn fly_to_city(city: &CityPreset, cx: &mut ProbeCx<'_>) {
         if let Ok(center) = LatLng::new(city.lat, city.lon) {
             cx.camera(CameraUpdate {
@@ -553,12 +566,15 @@ impl Probe for SunlightProbe {
     fn activate(&mut self, cx: &mut ProbeCx<'_>) {
         cx.emit(LabEffect::LoadCatalogStyle(BASE_STYLE));
         self.capture_and_apply_all(cx);
+        self.show_freeways(cx);
         let city = CITIES.iter().find(|c| c.id == self.active_city).unwrap_or(&CITIES[0]);
         Self::fly_to_city(city, cx);
     }
 
     fn on_style_loaded(&mut self, cx: &mut ProbeCx<'_>) {
+        self.freeways = None;
         self.capture_and_apply_all(cx);
+        self.show_freeways(cx);
     }
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
@@ -569,6 +585,7 @@ impl Probe for SunlightProbe {
                     if !self.viewport_light {
                         self.apply_light(cx);
                     }
+                    self.show_freeways(cx);
                     Self::fly_to_city(city, cx);
                 }
             }
@@ -652,6 +669,9 @@ impl Probe for SunlightProbe {
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
         self.animate = false;
+        if let Some(freeways) = self.freeways.take() {
+            freeways.detach(cx);
+        }
         self.restore_style(cx);
     }
 }
@@ -750,6 +770,22 @@ mod tests {
         assert!((noon["intensity"].as_f64().unwrap() - sample.sun_intensity).abs() < 1e-5);
         assert!((noon["ambient-intensity"].as_f64().unwrap() - sample.ambient_intensity).abs() < 1e-5);
         assert_eq!(noon[GROUND_LIGHTING_MIX], 0.5);
+    }
+
+    #[test]
+    fn seattles_freeways_come_and_go_with_the_city() {
+        let mut map = test_map_with_liberty_like_layers();
+        let layers =
+            |map: &mln_engine::Map| map.style().layers().map(|layer| layer.id().to_owned()).collect::<Vec<_>>();
+        let before = layers(&map);
+        let mut lab = Lab::new();
+        lab.select_probe(Some("sunlight"), &mut map);
+        lab.set_control("places", ControlValue::String("seattle".into()), &mut map);
+        assert!(map.source("lab-freeways").is_some());
+        assert!(layers(&map).contains(&"lab-freeways-deck-3".to_owned()), "{:?}", layers(&map));
+        lab.set_control("places", ControlValue::String("innsbruck".into()), &mut map);
+        assert!(map.source("lab-freeways").is_none());
+        assert_eq!(layers(&map), before);
     }
 
     #[test]
