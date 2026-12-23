@@ -159,11 +159,10 @@ pub(crate) struct LineBucket {
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
     pub(crate) progress: GeometryVec<LineProgressVertex>,
-    /// What each of `vertices` keeps of its line's heights, for lines whose
-    /// source has them; empty for others. It stays with the bucket, since the
-    /// heights that draw depend on the frame's ground.
+    /// The heights of `vertices`, if the source has them. They stay on the CPU,
+    /// since the heights that draw depend on the frame's terrain.
     pub(crate) raised: GeometryVec<RaisedVertex>,
-    /// How many tile units long a meter of those heights is.
+    /// The tile units in a meter of height.
     pub(crate) units_per_meter: f32,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
@@ -306,8 +305,8 @@ impl LineBucket {
         *self.layout.line_pitch_alignment.uniform()
     }
 
-    /// How a bucket of layers of `layout`, of a tile of zoom `zoom`, aligns
-    /// their raised lines.
+    /// [`pitch_alignment`](Self::pitch_alignment) of a bucket of `layout` at tile
+    /// zoom `zoom`.
     pub(crate) fn pitch_alignment_at(layout: &LineLayoutProperties, zoom: u8) -> AlignmentType {
         let default = LineLayoutProperties::default_line_pitch_alignment();
         match &layout.line_pitch_alignment {
@@ -319,8 +318,8 @@ impl LineBucket {
         }
     }
 
-    /// Adds the raised line that passes `places`, in a tile where a meter is
-    /// `units_per_meter` long.
+    /// Adds a line with heights, in a tile where a meter is `units_per_meter`
+    /// long.
     fn add_raised(
         &mut self,
         places: &[Place],

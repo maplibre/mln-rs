@@ -18,12 +18,11 @@ use crate::shaders::IMAGE;
 /// The define of the line programs' variants that color along a gradient.
 const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 
-/// The define of the line programs' variants that draw lines at their
-/// height.
+/// The define of the variants that draw lines at their heights.
 const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
 
-/// The define of the line programs' variants that draw lines at their height
-/// facing the viewport, with [`LINE_HEIGHT_DEFINE`].
+/// The define of the variants that draw them facing the viewport, used with
+/// [`LINE_HEIGHT_DEFINE`].
 const LINE_VIEWPORT_DEFINE: &str = "LINE_VIEWPORT";
 
 /// The defines of the line programs that support `line-gradient`.
@@ -39,14 +38,13 @@ pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
 /// The define of the line programs' variants that color along a gradient.
 pub(crate) const LINE_GRADIENT: Define = LINE.define(LINE_GRADIENT_DEFINE);
 
-/// The define of the line programs' variants that draw lines at their
-/// height, and clip them to their tile.
+/// The define of the variants that draw lines at their heights.
 pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
 
-/// The define of those that face the viewport, too.
+/// The define of the variants that draw them facing the viewport.
 pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
 
-/// The define of the variants of lines at their height that take shadows.
+/// The define of the variants that take shadows, used with [`LINE_HEIGHT`].
 pub(crate) const SHADOWS: Define = LINE.define(SHADOWS_DEFINE);
 
 /// The tile's color ramp texture, read under [`LINE_GRADIENT`].
@@ -68,7 +66,7 @@ const fn line_tile_props<T: UniformBlock>() -> ProgramBuffer {
 
 const LINE_PROPS: ProgramBuffer = ProgramBuffer::uniform::<LineEvaluatedPropsUBO>("props", 0, Stages::Both);
 
-/// How lines take shadows, in the variants that do.
+/// The block of the variants that take shadows.
 const LINE_SHADOW: ProgramBuffer =
     ProgramBuffer::uniform::<LineShadowUBO>("shadow", 1, Stages::Both).only_in(Variants::Defined(SHADOWS_DEFINE));
 
@@ -84,13 +82,12 @@ const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
 /// color ramp that covers the clipped line.
 const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Variants::Defined(LINE_GRADIENT_DEFINE));
 
-/// The height a raised vertex draws at, in meters, and the point that its
-/// segment comes from, as [`LINE_AFTER`]: one attribute, as the dashed lines
-/// have no more to spare.
+/// A raised vertex's height in meters, and the `(x, y, height)` before it. They
+/// share an attribute because the dashed lines are at the limit.
 const LINE_RAISED: Attribute = Attribute::new("raised", Float4).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
 
-/// The point that the segment of a vertex that faces the viewport goes to, in
-/// tile units, its height in meters, and how many tile units a meter is.
+/// The `(x, y, height)` after a vertex that faces the viewport, and the tile
+/// units in a meter.
 const LINE_AFTER: Attribute = Attribute::new("after", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);

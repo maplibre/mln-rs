@@ -549,9 +549,9 @@ fn ndc_to_shadow_uvz(origin: FramebufferOrigin) -> DMat4 {
     )
 }
 
-/// The rows that take the `x`, `y` and `w` of what `projection` gives a point,
-/// and 1, to what `receiver` gives it. A perspective's `w` is how far the point
-/// is, so the three tell where it is, whatever its depth range.
+/// The rows of `receiver * projection⁻¹` as a function of `(x, y, w, 1)`. In a
+/// perspective those three locate a point, whatever the depth range or bias in
+/// `z`.
 fn view_receiver(projection: &DMat4, receiver: &DMat4) -> Option<[[f32; 4]; 3]> {
     let rows = [projection.row(0), projection.row(1), projection.row(3)];
     let seen = DMat3::from_cols(rows[0].truncate(), rows[1].truncate(), rows[2].truncate()).transpose();
@@ -720,8 +720,7 @@ mod tests {
         transform.view().clone()
     }
 
-    /// A point's place in the shadow map is the same from where the view shows
-    /// it as from where it is.
+    /// A clip position gives the same place in the shadow map as the point itself.
     #[test]
     fn a_view_receiver_finds_what_the_view_shows() {
         for (projection, zoom) in [(ViewProjection::mercator(), 16.0), (ViewProjection::vertical_perspective(), 14.0)] {

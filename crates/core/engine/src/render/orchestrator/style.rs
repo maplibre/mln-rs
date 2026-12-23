@@ -158,9 +158,8 @@ impl RenderOrchestrator {
         min
     }
 
-    /// Tells each layer of the frame what the heights of its source's
-    /// positions are above, if it draws them, and whether a 3D layer above it
-    /// is to hide behind what it draws there.
+    /// Updates which layers of the frame are raised, and which of those have a
+    /// 3D layer above them.
     pub(super) fn raise_layers(&mut self, frame: &Frame) {
         let mut under_volume = false;
         for &index in frame.layers.iter().rev() {

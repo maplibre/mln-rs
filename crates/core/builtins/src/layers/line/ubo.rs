@@ -115,12 +115,11 @@ uniform_block! {
 }
 
 uniform_block! {
-    /// How a layer's raised lines take the frame's shadows.
+    /// What a layer's raised lines need to take shadows.
     pub struct LineShadowUBO {
-        /// How much darker a shadow makes them, by channel, and how much
-        /// nearer the light than they are they look for one.
+        /// The darkening by channel, and the depth bias.
         pub params: [f32; 4],
-        /// Where in the shadow map a point is
+        /// The rows from clip positions to the shadow map
         /// ([`FrameShadow::view_receiver`](mln_engine::draw::shadow::FrameShadow::view_receiver)).
         pub row0: [f32; 4],
         pub row1: [f32; 4],

@@ -61,13 +61,11 @@
 //!
 //! # Heights
 //!
-//! Positions may have heights, as a GeoJSON source's with a `heightMode` do. A
-//! type whose layers draw them says so
-//! ([`DRAWS_HEIGHTS`](mln_style::layer::StyleLayerType::DRAWS_HEIGHTS)). Such a
-//! layer over such a source is raised ([`RenderLayerBase::raised`]): whatever
-//! its type says of layers on the ground, the engine then has it draw 3D
-//! geometry that stands on terrain. Its bucket finds the heights with a
-//! feature's geometry
+//! A source's positions can have heights, as a GeoJSON source's with a
+//! `heightMode` do. A layer of a type that draws them
+//! ([`DRAWS_HEIGHTS`](mln_style::layer::StyleLayerType::DRAWS_HEIGHTS)) is then
+//! raised ([`RenderLayerBase::raised`]): the engine treats it as 3D geometry that
+//! stands on terrain. Its bucket reads the heights from each feature's geometry
 //! ([`GeometryCollection::heights`](mln_style::feature::GeometryCollection::heights)).
 //!
 //! # Shared targets

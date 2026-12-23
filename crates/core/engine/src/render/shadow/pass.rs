@@ -63,27 +63,24 @@ impl FrameShadow {
         self.fit.caster_projection(tile_id, &self.view, transform)
     }
 
-    /// How much darker a shadow makes what `light` lights as flat ground, with
-    /// the lighting mix `mix`, by channel: for a layer above the ground that
-    /// matches the layers on it.
+    /// How much a shadow darkens flat ground with the lighting mix `mix`, by
+    /// channel, for a layer above the ground to match it.
     #[must_use]
     pub fn ground_darkening(&self, light: &EvaluatedLight, mix: f32) -> [f32; 3] {
         let params = self.params();
         GroundLight::of(light, &self.view).shadow_darkening_rgb(params.intensity, params.ground_darkening, mix)
     }
 
-    /// Rows that give a point's place in the shadow map, `(u, v, depth)`, from
-    /// where the view shows it: each by its dot product with the `x`, `y` and `w`
-    /// of its clip position, and 1. They are of the frame, not of a tile, and of
-    /// any projection. `None` where the view has no perspective, whose `w` tells
-    /// how far a point is.
+    /// The rows of the matrix that takes `(x, y, w, 1)` of a clip position to
+    /// `(u, v, depth)` in the shadow map. One matrix serves the whole frame, on a
+    /// flat map and a globe. `None` without perspective, where `w` is constant and
+    /// doesn't locate a point.
     #[must_use]
     pub fn view_receiver(&self) -> Option<[[f32; 4]; 3]> {
         self.fit.view_receiver
     }
 
-    /// How much nearer the light than it is, in the shadow map's depth, a flat
-    /// surface that casts a shadow looks for others.
+    /// The depth bias that keeps a flat surface from shadowing itself.
     #[must_use]
     pub fn receiver_bias(&self) -> f32 {
         let params = self.params();

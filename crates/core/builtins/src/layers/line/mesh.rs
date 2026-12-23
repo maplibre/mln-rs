@@ -98,9 +98,8 @@ const LINE_DISTANCE_SCALE: f64 = 0.5;
 /// 14 bits.
 const MAX_LINE_DISTANCE: f64 = (1 << 14) as f64 / LINE_DISTANCE_SCALE;
 
-/// The longest segment, in tile units, that gets vertices where the distance
-/// starts over: far more than one across a tile's coordinates, though heights
-/// can make one longer.
+/// The longest segment, in tile units, that is split where the distance wraps.
+/// Only absurd heights make a longer one.
 const MAX_RESET_LENGTH: f64 = 64.0 * MAX_LINE_DISTANCE;
 
 /// A corner whose half angle has a cosine under this, cos(37.5°), tilts a
@@ -171,8 +170,7 @@ pub(crate) struct LineClip {
     pub(crate) row: u32,
 }
 
-/// A point that a line passes, and its height in meters: 0 for a line
-/// without heights.
+/// A point of a line and its height in meters, 0 without heights.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     pub(crate) at: Point<i16>,
@@ -229,14 +227,16 @@ pub(crate) fn add_line(
     triangles.add(&mut buffers, first, mesh.iter().copied());
 }
 
-/// Adds the mesh of the raised line that passes `places`, in a tile where a
-/// meter is `units_per_meter` long, as [`add_line`] does, with what each of its
-/// vertices keeps of the line's heights. In the map's plane, the line stops
-/// where it goes straight up and starts again above. With `faces_viewport`, the
-/// vertices are for the shader to extrude across the line's way in the view:
-/// they hold how far along it a cap goes in place of the extrusion, and in place
-/// of the offset, where the vertex is between the segments of a join, from 0 to
-/// 1, and how long a miter joins them.
+/// [`add_line`] for a line with heights, in a tile where a meter is
+/// `units_per_meter` long.
+///
+/// A line aligned to the map is a flat ribbon, which has no width where the line
+/// goes straight up: the mesh stops there and continues above.
+///
+/// With `faces_viewport`, the shader extrudes the line, whose screen direction
+/// only it knows. The mesh gives it other values instead: how far a cap reaches
+/// along the line in the extrusion, and in the offset normal the vertex's place
+/// in a join, from 0 to 1, and the miter limit.
 pub(crate) fn add_raised_line(
     LineVertices { vertices, progress, raised }: LineVertices<'_>,
     triangles: &mut Indexed<'_>,
@@ -284,7 +284,7 @@ pub(crate) fn raised_length(places: &[Place], units_per_meter: f64) -> f64 {
     places.windows(2).map(|segment| raised_distance(segment[0], segment[1], units_per_meter)).sum()
 }
 
-/// The vertices of a bucket's lines, and those of its buffers beside them.
+/// The vertex buffers of a bucket.
 pub(crate) struct LineVertices<'a> {
     pub(crate) vertices: &'a mut Vec<LineLayoutVertex>,
     pub(crate) progress: &'a mut Vec<LineProgressVertex>,
@@ -448,13 +448,12 @@ struct Strip<'a> {
     distance: f64,
     /// How high the vertices being added are, in meters.
     height: f32,
-    /// For a line that faces the viewport, the places that the segments
-    /// beside the vertices being added come from and go to.
+    /// The places before and after the vertices being added, for a line that
+    /// faces the viewport.
     beside: [Place; 2],
     /// Whether the line faces the viewport.
     faces_viewport: bool,
-    /// How long a meter of height is, for distances along a raised line; 0
-    /// for another.
+    /// The length of a meter of height in tile units, 0 without heights.
     units_per_meter: f64,
     clip: Option<Clip>,
 }
@@ -545,11 +544,10 @@ impl<'a> Strip<'a> {
         }
     }
 
-    /// Adds the vertices of `places` for a line that faces the viewport
+    /// Adds the vertices of a line that faces the viewport
     /// ([`add_raised_line`]).
     fn add_facing_line(&mut self, places: &[Place], options: &LineOptions) {
-        /// How many pairs of vertices fan out over a round join, two for
-        /// another.
+        /// The pairs of vertices that fan out over a round join.
         const ROUND_JOIN: u32 = 6;
         let n = places.len();
         if n < 2 {
@@ -600,17 +598,16 @@ impl<'a> Strip<'a> {
         raised_distance(from, to, self.units_per_meter)
     }
 
-    /// Adds the segment from `from` to `to` to the distance along the line,
-    /// and sets the height to that of `to`. A segment that would carry the
-    /// distance past what the buffer holds gets pairs of vertices along it
-    /// where the distance starts over, extruded along `normal`. One that rises
-    /// for longer than [`MAX_RESET_LENGTH`] doesn't: its dashes stretch.
+    /// Advances the distance and height from `from` to `to`. Where the distance
+    /// would overflow the buffer's range, adds a pair of vertices extruded along
+    /// `normal` and starts it over. Dashes stretch on segments longer than
+    /// [`MAX_RESET_LENGTH`].
     fn advance(&mut self, mut from: Place, to: Place, normal: DVec2) {
         let mut length = self.length(from, to);
         while self.clip.is_none() && self.distance + length >= MAX_LINE_DISTANCE {
             // Just past half the range, where `add_pair` starts it over.
             let reset = from.toward(to, (MAX_LINE_DISTANCE / 2.0 - self.distance + 1.0).max(1.0) / length);
-            // Heights so large that the next is the same would never end.
+            // `reset == from` when the heights are too large to add to.
             if length > MAX_RESET_LENGTH || reset == from {
                 length %= MAX_LINE_DISTANCE - self.distance;
                 break;

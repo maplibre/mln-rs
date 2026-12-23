@@ -281,9 +281,8 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
         None
     }
 
-    /// Whether the type's layers draw the heights of their source's positions
-    /// (a GeoJSON source's `heightMode`): over a source that has them, they
-    /// draw as 3D geometry above the ground rather than on it.
+    /// Whether the type's layers draw the heights of a source with a
+    /// `heightMode`, as 3D geometry.
     const DRAWS_HEIGHTS: bool = false;
 
     /// The property that names the collision groups the layer is in, if the

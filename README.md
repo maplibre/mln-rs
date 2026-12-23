@@ -68,11 +68,11 @@ properties. Adding a layer or setting a property explicitly returns an error.
   rectangle otherwise); `"across"` aligns the ridge with the shorter axis.
   Unknown values fall back to `"along"` (or a legacy function's default), and an
   explicit numeric `fill-extrusion-roof-direction` takes precedence.
-- `org.maplibre.mlnrs:line-pitch-alignment` in a line layer's layout aligns
-  lines above the ground, of a GeoJSON source with a `heightMode`: to `"map"`
-  (default), flat, or to `"viewport"`, facing it. Use `"viewport"` for lines
-  that climb steeply: flat ones are thin from the side there, and don't draw
-  where they go straight up. Other lines are always aligned to the map.
+- `org.maplibre.mlnrs:line-pitch-alignment` in a line layer's layout sets which
+  way lines above the ground face, those of a GeoJSON source with a
+  `heightMode`. `"map"` (default) draws a flat ribbon and `"viewport"` one that
+  faces the camera. Use `"viewport"` for steep climbs, where a flat ribbon gets
+  thin or disappears.
 - `org.maplibre.mlnrs:targets` at the style root declares shared render targets.
   A layer's `org.maplibre.mlnrs:destination-target` names the target it draws
   into. Plugins can read these targets, as in the

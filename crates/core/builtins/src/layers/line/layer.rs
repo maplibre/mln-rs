@@ -79,20 +79,16 @@ impl LineType {
     }
 }
 
-/// How much nearer the camera than it is, as a share of its distance, a raised
-/// line tests its depth: about half a pixel, so that a line at height 0 shows
-/// on the planet, whose triangles bend otherwise than its. Over terrain it is a
-/// few pixels: a ribbon is as high across as along its middle, and the ground
-/// may be steep.
+/// Depth bias of raised lines, as a fraction of their distance from the camera.
+/// Half a pixel keeps a line at height 0 from sinking into the globe's
+/// triangles. Terrain needs a few pixels, since a flat ribbon cuts into a slope.
 const NEARER: f64 = 5e-4;
 const NEARER_OVER_TERRAIN: f64 = 3e-3;
 
-/// How the draws of a layer of `paint` composite onto `frame`, and what
-/// opacity they have themselves. A raised layer composites with the frame's
-/// depth. A frame that can't composite with its depth, as a window's on
-/// OpenGL can't, applies the layer's opacity to each of its lines instead;
-/// with a blend that must composite, its lines then show through what is in
-/// front of them.
+/// How the layer composites onto `frame`, and the opacity its draws apply
+/// themselves. Raised layers composite with the frame's depth. Where the frame
+/// can't, as in an OpenGL window, they apply `line-layer-opacity` per line, and
+/// blend modes ignore depth.
 fn composite(
     paint: &LinePaintProperties<PossiblyEvaluated>,
     raised: bool,
@@ -111,12 +107,11 @@ fn composite(
 pub(crate) struct LineTile {
     /// The lines' mesh.
     mesh: Mesh,
-    /// That of the shadows that the lines cast and take, for raised lines
-    /// aligned to the map. The width of lines that face the viewport is of the
-    /// camera's view, not the light's, and they do neither. It is a mesh of its
-    /// own, as it draws into the map that the other samples.
+    /// The mesh that casts shadows, for raised lines aligned to the map. It is
+    /// separate because `mesh` samples the shadow map that this one draws into.
+    /// Lines that face the viewport neither cast nor take shadows.
     caster: Option<Mesh>,
-    /// The shadow map that the lines' mesh samples, if it does.
+    /// The id of the shadow map that `mesh` samples, if any.
     shadow_map: Option<u64>,
     /// Gives the mesh of a pattern the texture of the tile's icon atlas
     /// before each frame draws it.
@@ -136,12 +131,12 @@ pub(crate) struct LineTile {
 }
 
 impl LineTile {
-    /// The lines' meshes, which all read the same.
+    /// Both meshes, which read the same vertices and textures.
     fn meshes(&self) -> impl Iterator<Item = &Mesh> {
         std::iter::once(&self.mesh).chain(&self.caster)
     }
 
-    /// Makes the lines take the shadows of `shadow`, or none.
+    /// Makes the lines take shadows from `shadow`, or stop taking them.
     fn receive(&mut self, res: &mut Resources<'_>, shadow: Option<&FrameShadow>) {
         let takes = |shadow: &&FrameShadow| self.caster.is_some() && shadow.view_receiver().is_some();
         let map = shadow.filter(takes).map(FrameShadow::map);
@@ -505,8 +500,8 @@ impl Layer for RenderLineLayer {
                     // Stencil masks lie on the ground and can't clip what is
                     // above it.
                     clip: !tile_clip && raised.is_none(),
-                    // Raised lines hide behind what is before them, but, like
-                    // others, draw over whatever drew earlier.
+                    // Raised lines test depth against 3D layers, but keep layer
+                    // order among themselves.
                     depth: if raised.is_some() {
                         Depth::Volume { mask: DepthMaskType::ReadOnly }
                     } else {
@@ -667,7 +662,7 @@ fn line_program(has_dasharray: bool, has_pattern: bool, has_gradient: bool) -> (
     }
 }
 
-/// How `line-translate` of `paint` moves the lines.
+/// The transform of `line-translate`.
 fn transform(paint: &LinePaintProperties<PossiblyEvaluated>) -> TileTransform {
     TileTransform {
         translate: *paint.line_translate.uniform(),
@@ -676,8 +671,7 @@ fn transform(paint: &LinePaintProperties<PossiblyEvaluated>) -> TileTransform {
     }
 }
 
-/// How raised lines of `lighting_mix` take the shadows of `shadow`, as the
-/// ground does. `None` where the view has no place for them in its map.
+/// The block with which raised lines take shadows, darkened as the ground is.
 fn shadow_props(shadow: &FrameShadow, frame: &LayerFrame<'_>, lighting_mix: f32) -> Option<LineShadowUBO> {
     let [row0, row1, row2] = shadow.view_receiver()?;
     let [r, g, b] = shadow.ground_darkening(frame.light, lighting_mix);
@@ -695,8 +689,8 @@ fn line_key(
     projection: ProjectionVariant,
     raised: Option<AlignmentType>,
 ) -> ShaderKey {
-    // Raised lines stand on terrain by their heights alone, which have the
-    // ground's in them.
+    // Raised lines never use the terrain variant: their heights include the
+    // ground's.
     let projection = ProjectionVariant::new(projection.is_globe(), false);
     let mut key = res.shader_key(program, uniforms, projection);
     if matches!(line_type, LineType::Gradient | LineType::GradientSdf) {
@@ -892,8 +886,7 @@ impl RenderLineLayer {
 
         let transform = transform(evaluated);
         let projection = if raised {
-            // As extrusions project, whose depth raised lines test: over
-            // terrain, with the matrix that the ground's depth is of.
+            // The projection of extrusions, whose depth raised lines test.
             let matrix = if frame.terrain { TileMatrix::Main } else { TileMatrix::NearClipped };
             let nearer = if frame.terrain { NEARER_OVER_TERRAIN } else { NEARER };
             tile_projection_ubo_nearer(&tile_id, frame, TileTransform { matrix, ..transform }, nearer)

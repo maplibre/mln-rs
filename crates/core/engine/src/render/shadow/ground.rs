@@ -88,8 +88,7 @@ impl GroundShadowPass {
             let draws = |layer: &dyn RenderLayer| !layer.is_routed() && layer.is_renderable();
             let stands = |layer: &dyn RenderLayer| draws(layer) && (layer.volume() || layer.casts_shadow());
             layers.iter().any(|layer| stands(&**layer)).then_some(())?;
-            // Raised lines are among the layers of the ground, in the layers'
-            // order, and don't end them.
+            // Ground layers can continue above a raised one.
             let volume = layers.iter().position(|layer| stands(&**layer) && layer.base().raised.is_none());
             let volume = volume.unwrap_or(layers.len());
             Some((shadow, volume))

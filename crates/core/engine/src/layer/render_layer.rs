@@ -313,15 +313,14 @@ pub struct RenderLayerBase {
     /// instead of the map, if any.
     pub(crate) route: Option<usize>,
 
-    /// What the heights of the source's positions are above, where the layer
-    /// draws them ([`StyleLayerType::DRAWS_HEIGHTS`]); never
-    /// [`HeightMode::None`]. It then draws as 3D geometry that stands on terrain, whatever
-    /// its type says of layers on the ground ([`Layer::TERRAIN`],
-    /// [`Layer::VOLUME`], [`Layer::ROUTES`]).
+    /// The source's height mode, never [`HeightMode::None`], where the layer
+    /// draws its heights ([`StyleLayerType::DRAWS_HEIGHTS`]). The layer is then 3D
+    /// geometry that stands on terrain, whatever its type's [`Layer::TERRAIN`],
+    /// [`Layer::VOLUME`] and [`Layer::ROUTES`] say.
     pub raised: Option<HeightMode>,
 
-    /// Whether a 3D layer above the raised layer is to hide behind what it
-    /// draws, whose depth it then writes ([`Draws::late_depth`]).
+    /// Whether a 3D layer is above the raised layer, which then has to write its
+    /// depth ([`Draws::late_depth`]).
     pub occludes: bool,
 
     /// Where the tiles the layer's update found are among the frame's
@@ -1434,8 +1433,8 @@ pub trait RenderLayer {
         stores: FrameStores<'_>,
     );
 
-    /// How the layer meets terrain ([`Layer::TERRAIN`]), as standing on it
-    /// while the layer is raised ([`RenderLayerBase::raised`]).
+    /// How the layer meets terrain: [`Layer::TERRAIN`], or standing on it while
+    /// raised.
     fn terrain(&self) -> OnTerrain;
 
     /// Whether the layer stands on terrain and, with its values of the
@@ -1466,9 +1465,7 @@ pub trait RenderLayer {
     /// ([`Layer::ROUTES`]).
     fn routes(&self) -> bool;
 
-    /// Makes `raised` what the heights of the source's positions are above
-    /// ([`RenderLayerBase::raised`]), and `occludes` whether 3D layers above
-    /// are to hide behind the layer ([`RenderLayerBase::occludes`]).
+    /// Sets [`RenderLayerBase::raised`] and [`RenderLayerBase::occludes`].
     fn set_raised(&mut self, _raised: Option<HeightMode>, _occludes: bool) {}
 
     /// Makes `route` the shared target that the frame's draws of the layer

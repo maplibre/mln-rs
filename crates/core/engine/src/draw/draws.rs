@@ -1191,8 +1191,8 @@ pub struct Draws {
     /// Boxed lazily because most layers and all terrain drapes never cast
     /// shadows, keeping `Draws` compact in per-drape layer arrays.
     shadow: Option<Box<Group>>,
-    /// Draws that write the depth of what the main group draws, after the
-    /// raised layers above it. Boxed, as few layers have any.
+    /// Draws that write the depth of the main group's, later than it draws.
+    /// Boxed, as few layers have any.
     late_depth: Option<Box<Group>>,
     /// The groups of the draws into the layer's targets, each with its
     /// target: the frame's, in the order the layer first pushed into them,
@@ -1223,12 +1223,11 @@ impl Draws {
         self.shadow.get_or_insert_with(Box::default)
     }
 
-    /// The group of the frame's draws that write the depth of what a raised
-    /// layer draws, where it
-    /// [occludes](crate::layer::RenderLayerBase::occludes): they draw below
-    /// the next 3D layer that isn't raised, after the raised layers between,
-    /// whose lines then never test depth against each other's. They must not
-    /// show, clip or composite.
+    /// The group of draws that write a raised layer's depth, where it
+    /// [occludes](crate::layer::RenderLayerBase::occludes) 3D layers above it.
+    /// They run just before the next 3D layer, after all raised layers below it,
+    /// so that raised lines keep layer order among themselves: a line never hides
+    /// behind its own casing. They must not show, clip or composite.
     pub fn late_depth(&mut self) -> &mut Group {
         self.late_depth.get_or_insert_with(Box::default)
     }

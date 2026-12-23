@@ -95,10 +95,8 @@ pub fn tile_projection_ubo_with_depth(
     tile_projection(tile_id, frame, transform).ubo_with_depth(setback, remap)
 }
 
-/// The tile's projection with the same depth as the frame's 3D layers, but
-/// with each point's depth that of one `nearer` of its distance nearer the
-/// camera: what lies on the ground then draws over it, and hides behind what
-/// stands in front of both. The bias is as many pixels at any distance.
+/// The tile's projection for 3D layers, biased toward the camera by the fraction
+/// `nearer` of each point's distance, which is as many pixels at any distance.
 #[must_use]
 pub fn tile_projection_ubo_nearer(
     tile_id: &UnwrappedTileID,
@@ -112,8 +110,8 @@ pub fn tile_projection_ubo_nearer(
     data.ubo_with_depth(0.0, needs_depth_remap(frame.view, frame.clip_depth))
 }
 
-/// Makes the depth of each point that `matrix`, a perspective, projects that
-/// of one `nearer` of its distance nearer the camera.
+/// Biases the depth of the perspective `matrix` toward the camera by the
+/// fraction `nearer` of each point's distance.
 fn bring_depth_nearer(matrix: &mut DMat4, nearer: f64) {
     // A perspective's clip z is `a * w + b` everywhere, so its depth is
     // `a + b / w`, and that of a point nearer by a factor grows b by it.

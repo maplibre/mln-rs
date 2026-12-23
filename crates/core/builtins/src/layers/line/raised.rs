@@ -1,6 +1,5 @@
-//! Lines at the heights of their positions (a source's `heightMode`): what
-//! their vertices keep of their heights, the heights those draw at in a frame,
-//! and where a query meets them.
+//! Lines above the ground, from a source with a `heightMode`: their vertices,
+//! their heights over the frame's terrain, and queries.
 
 use glam::{DVec2, Vec2};
 use mln_engine::draw::ground::{FrameGround, GroundHeights};
@@ -19,15 +18,15 @@ use smallvec::SmallVec;
 use crate::layers::line::bucket::LineBucket;
 use crate::layers::line::mesh::{Place, distance};
 
-/// What the CPU keeps of a raised line's vertex, to give it its height above
-/// the ground that a frame draws.
+/// The heights that the CPU keeps for a vertex of a raised line, to place it
+/// over each frame's terrain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct RaisedVertex {
     /// The point of the line that the vertex is at.
     pub(crate) at: RaisedPoint,
-    /// Those that the line's segments there come from and go to, for a line
-    /// aligned to the viewport, or `at` where it has none.
+    /// The points before and after it, for a line that faces the viewport;
+    /// otherwise, and at the line's ends, `at`.
     pub(crate) before: RaisedPoint,
     pub(crate) after: RaisedPoint,
 }
@@ -48,32 +47,29 @@ impl From<Place> for RaisedPoint {
     }
 }
 
-/// What a raised line's vertices read: the height in meters that the vertex
-/// draws at, the points beside it, in tile units with the heights that they
-/// draw at, and how many tile units a meter of those is along the line.
+/// The vertex attributes of raised lines: the vertex's height in meters, the
+/// `(x, y, height)` before and after it, and the tile units in a meter of height.
 type DrawnVertex = [f32; 8];
 const RAISED: VertexAttribute = VertexAttribute { name: "raised", format: AttributeDataType::Float4, offset: 0 };
 const AFTER: VertexAttribute = VertexAttribute { name: "after", format: AttributeDataType::Float4, offset: 16 };
 
-/// How many pieces across a tile a line above the ground is cut into, to
-/// follow it: as many as the terrain's grid has cells there.
+/// The pieces per tile that `ground` lines are cut into to follow the terrain,
+/// as many as its grid has cells.
 const PIECES_OVER_GROUND: u32 = 128;
 
-/// How many pieces across a tile a line of `mode` is cut into, where the
-/// projection bends lines cut into fewer than `granularity`.
+/// The pieces per tile that a line is cut into, where the projection needs
+/// `granularity`.
 pub(crate) fn pieces(mode: HeightMode, granularity: u32) -> u32 {
     if mode == HeightMode::Ground { PIECES_OVER_GROUND.max(granularity) } else { granularity }
 }
 
-/// The shortest piece, in tile units, that a cut leaves of a segment. A
-/// shorter one's direction is off by its rounding to tile units.
+/// The shortest piece, in tile units, that a cut leaves. Rounding would turn a
+/// shorter one.
 const MIN_PIECE: f64 = 16.0;
 
-/// The places that `line` passes, whose points are `heights` meters up, without
-/// repeated ones; for a `closed` one, back to its first. With at least two
-/// `pieces`, its segments are cut into pieces no longer than one of that many
-/// across a tile, and where they cross the tile's edges, as the tiles beside it
-/// cut them there.
+/// The points of `line` with their `heights`, without repeats, and closed if
+/// `closed`. With two `pieces` or more, segments are cut to at most that many
+/// per tile, and at the tile's edges, where its neighbors cut them too.
 pub(crate) fn places(line: &[Point<i16>], heights: &[f32], closed: bool, pieces: u32) -> Vec<Place> {
     let heights = heights.iter().copied().chain(std::iter::repeat(0.0));
     let mut points = line.iter().zip(heights).map(|(&at, height)| Place { at, height });
@@ -94,9 +90,8 @@ pub(crate) fn places(line: &[Point<i16>], heights: &[f32], closed: bool, pieces:
     places
 }
 
-/// Adds to `places` where the segment from `from` to `to` crosses the tile's
-/// edges, and the points that cut it evenly between those into pieces no
-/// longer than `max_length`.
+/// Adds to `places` the points that cut a segment at the tile's edges, and
+/// evenly between them into pieces of at most `max_length`.
 fn cut(from: Place, to: Place, max_length: f64, places: &mut Vec<Place>) {
     let length = distance(from.at, to.at);
     let extent = f64::from(EXTENT);
@@ -119,7 +114,7 @@ fn cut(from: Place, to: Place, max_length: f64, places: &mut Vec<Place>) {
     };
     let mut last = 0.0;
     for stop in crossings {
-        // Not where the segment runs along the edge, which never crosses it.
+        // Also false for the infinities of a segment along the edge.
         if stop - last >= min_piece && 1.0 - stop >= min_piece {
             cut_to(stop, places);
             places.push(from.toward(to, stop));
@@ -129,23 +124,19 @@ fn cut(from: Place, to: Place, max_length: f64, places: &mut Vec<Place>) {
     cut_to(1.0, places);
 }
 
-/// The heights that a tile's raised lines draw at, which their mesh reads as
-/// an attribute, and what they were made for.
+/// The heights that a tile's raised lines draw at, kept while they hold.
 #[derive(Default)]
 pub(crate) struct DrawnHeights {
-    /// How many times higher than in the source the heights are, of those
-    /// that don't stand on the ground.
+    /// The terrain exaggeration of heights that don't depend on the ground.
     exaggeration: Option<f32>,
-    /// Those that do, with the ground they are above.
+    /// The heights that do.
     grounded: GroundHeights,
 }
 
 impl DrawnHeights {
-    /// The heights that the lines of `bucket`, in `tile`, draw at for a source
-    /// of `mode`: those of the source, as many times higher over `ground` as
-    /// its terrain is, so that a line keeps its place among the peaks; and in
-    /// [`HeightMode::Ground`], from the ground up. Returns them where the mesh
-    /// has to read others than before.
+    /// The heights that `bucket` draws at over `ground`, if they changed. The
+    /// terrain's exaggeration applies to them too, so that a line keeps its place
+    /// among the peaks.
     pub(crate) fn update(
         &mut self,
         res: &mut Resources<'_>,
@@ -155,7 +146,7 @@ impl DrawnHeights {
         tile: UnwrappedTileID,
     ) -> Option<VertexBinding> {
         let exaggeration = ground.map_or(1.0, FrameGround::exaggeration);
-        // The lengths of lines count the source's heights.
+        // Distances along a line use the source's heights, not exaggerated ones.
         let units_per_meter = if exaggeration > 0.0 { bucket.units_per_meter / exaggeration } else { 0.0 };
         let buffer = if let Some(ground) = ground.filter(|_| mode == HeightMode::Ground) {
             if self.grounded.is_valid_for(ground, tile) {
@@ -182,8 +173,8 @@ impl DrawnHeights {
     }
 }
 
-/// What `vertices` read, each a [`DrawnVertex`], with the heights that
-/// `height` gives their points, a meter of which is `units_per_meter` long.
+/// The [`DrawnVertex`] of each of `vertices`, with `height` giving the points'
+/// heights.
 fn drawn(vertices: &[RaisedVertex], units_per_meter: f32, mut height: impl FnMut(&RaisedPoint) -> f32) -> Vec<f32> {
     let mut drawn = Vec::with_capacity(vertices.len() * size_of::<DrawnVertex>() / size_of::<f32>());
     for RaisedVertex { at, before, after } in vertices {
@@ -208,12 +199,10 @@ pub(crate) struct RaisedLine {
     pub(crate) pitch_alignment: AlignmentType,
 }
 
-/// Where `region`'s query meets the lines of `geometry`, which are `heights`
-/// up, are rings if `closed`, and draw as `line` says: where it meets the
-/// ribbon of a segment in the view, without its joins and caps, of the part in
-/// the region's tile, which draws no other. The hit is as far from the camera as
-/// the point along the lines that shows nearest the query's middle, so that a
-/// line and its casing are as far as each other, whatever their widths.
+/// Whether a query hits the raised lines of `geometry` on screen, ignoring joins
+/// and caps, and how far from the camera. The distance is that of the point on the
+/// lines nearest the query's middle, so a line ties with its casing, and the
+/// layers' order decides between them.
 pub(crate) fn hit(
     region: &QueryRegion<'_>,
     geometry: &GeometryCollection,
@@ -238,26 +227,25 @@ pub(crate) fn hit(
     let query: SmallVec<[Vec2; 5]> =
         region.screen.iter().map(|p| Vec2::new(p.x as f32, (view_size.y - p.y) as f32)).collect();
     let middle = query.iter().sum::<Vec2>() / query.len().max(1) as f32;
-    // Where the view shows a point, how far from the camera, and whether the
-    // planet hides it.
+    // A point's place on the screen, its distance, and whether the planet hides it.
     let show = |at: DVec2, elevation: f64| {
         let shown = region.projector.project_as_drawn(&Point::new(at.x, at.y), elevation);
         let at = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * view_size;
         (at.as_vec2(), shown.signed_distance_from_camera, shown.occluded)
     };
-    // What is nearer the camera than this is as good as behind it.
+    // Clip segments to at least this far before the camera.
     let center_distance = view.camera_to_center_distance();
     let near = 0.01 * center_distance;
 
     let mut hit = false;
-    // How far that point shows from the query's middle, and is from the camera.
+    // The nearest point's distance from the query's middle, and from the camera.
     let mut nearest = (f32::INFINITY, 0.0);
     let mut first = 0;
     for points in geometry.iter() {
         let meters = heights.meters.get(first..first + points.len()).unwrap_or_default();
         first += points.len();
         for segment in places(points, meters, closed, pieces).windows(2) {
-            // Aligned to the map, a line doesn't draw where it goes straight up.
+            // Lines aligned to the map don't draw where they go straight up.
             if !faces_viewport && segment[0].at == segment[1].at {
                 continue;
             }
@@ -272,8 +260,7 @@ pub(crate) fn hit(
                 let ground = if heights.mode == HeightMode::Ground { region.ground_height(place.at) } else { 0.0 };
                 (at + offset, ground + f64::from(place.height) * exaggeration)
             });
-            // The part before the camera, whose distance grows evenly along
-            // the segment.
+            // Cut off the part behind the camera.
             let distances = ends.map(|(at, elevation)| show(at, elevation).1);
             if distances[0].max(distances[1]) <= near {
                 continue;
@@ -289,8 +276,7 @@ pub(crate) fn hit(
                 continue;
             }
             let ribbon = if faces_viewport {
-                // To the line's right, y up, as far as a pixel of the map's
-                // center is wide at each end.
+                // To the line's right, y up, scaled by each end's distance.
                 let right = -(b - a).try_normalize().unwrap_or(Vec2::X).perp();
                 let [at_a, at_b] = [near_a, near_b].map(|near| right * (center_distance / near) as f32);
                 (a, b) = (a + at_a * line.offset, b + at_b * line.offset);
@@ -306,7 +292,7 @@ pub(crate) fn hit(
             let t = ((middle - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
             let from_middle = middle.distance(a.lerp(b, t));
             if from_middle < nearest.0 {
-                // The reciprocal of the distance grows evenly in the view.
+                // Perspective-correct interpolation.
                 let t = f64::from(t);
                 nearest = (from_middle, 1.0 / ((1.0 - t) / near_a + t / near_b));
             }

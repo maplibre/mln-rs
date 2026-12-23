@@ -13,15 +13,16 @@ macro_rules! line_constants {
 #define LINE_NORMAL_SCALE (1.0 / (127 / 2))
 
 #if defined(LINE_VIEWPORT)
-// Which way is to the right of a line on the screen, in pixels, y down, at a
-// vertex of it at `at`, whose segments come from `before` and go to `after`. A
-// miter no longer than `miter_limit` joins them; past it, the vertex is `turn`
-// of the way from the one to the other. On the inside of the turn, which `side`,
-// 1 to the right and -1 to the left, is on or not, a longer one still does.
-// Then how much farther along the line a pixel that way is, for segments of
-// `lengths`, in tile units at a distance from the camera of `focal`.
+// The screen direction to the right of a line at one of its vertices, in pixels
+// with y down, scaled for a mitered join. A miter longer than `miter_limit` fans
+// out instead: `turn` goes from 0, the segment before, to 1, the one after. The
+// inside of a turn stays mitered up to twice the width; `side` is 1 for vertices
+// on the right of the line and -1 on the left.
+//
+// The last component is how many tile units along the line one pixel in that
+// direction covers, for keeping dashes straight.
 inline float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
-    // Which way a point moves, however far it goes, even from behind the camera.
+    // Cross-multiplied rather than divided by w, so it holds behind the camera too.
     float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
     float shortest = 1e-4 * at.w * at.w;
@@ -56,18 +57,15 @@ macro_rules! finish_raised_line {
     () => {
         r"
 #if defined(LINE_HEIGHT)
-    // A stencil mask of the tile lies on the ground and can't clip what is above
-    // it, so this clips by the line's place in the tile's plane. The tile ends a
-    // hundredth of a pixel early on both sides, so that of the tiles on either side
-    // of a seam through pixels' centers one draws them, whatever the rounding.
-    // The draws that write depth alone, late and in the shadow map, have no opacity,
-    // and are where the line covers half a pixel.
+    // Clip to the tile here: its stencil mask lies on the ground. The hundredth of
+    // a pixel makes exactly one tile draw a pixel on the seam between two. The
+    // depth-only draws, with no opacity, keep what covers half a pixel or more.
     const float2 tile_at = in.tile_at + fwidth(in.tile_at) * 0.01;
     if (any(tile_at < 0.0) || any(tile_at >= 8192.0) || (props.raised_opacity <= 0.0 && (coverage < 0.5 || drawn.a == 0.0))) {
         discard_fragment();
     }
 #if defined(SHADOWS)
-    // As the ground takes a shadow, so that a bridge matches its road.
+    // Darken as the ground does, so a bridge matches its road.
     drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
 #endif
     drawn *= props.raised_opacity;
@@ -99,9 +97,9 @@ macro_rules! project_line {
     const float4 raised = float4(0.0);
 #endif
 #if defined(LINE_VIEWPORT)
-    // The line faces the viewport, as wide as at the map's center there. The
-    // extrusion is how far along the line a cap goes, and the offset where in its
-    // join the vertex is and how long a miter joins it.
+    // The line faces the viewport, so it is extruded in clip space. The mesh packs
+    // other values here: how far a cap reaches along the line in the extrusion,
+    // and the `turn` and `miter_limit` of `line_right` in the offset normal.
     const float4 center = projectTileFor3D(pos, raised.x, projectionVector[uboIndex]);
     const float4 before = projectTileFor3D(raised.yz, raised.w, projectionVector[uboIndex]);
     const float4 after = projectTileFor3D(vertx.after.xy, vertx.after.z, projectionVector[uboIndex]);
@@ -113,7 +111,7 @@ macro_rules! project_line {
     );
     const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
     const float2 right = sideways.xy;
-    // Along the line, the vertex is as far as where it draws, not where its corner is.
+    // Measure dashes at the drawn vertex rather than at the corner it belongs to.
     const float farther = (-v_normal.y * outset - offset) * sideways.z;
     const float2 dist = -v_normal.y * outset * (right + float2(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
     const float2 to_clip = paintParams.camera_to_center_distance / units_to_pixels;
@@ -154,11 +152,11 @@ macro_rules! project_line {
 #endif
 
 #if defined(LINE_HEIGHT)
-    // High above the far side of a globe, the line is past the far plane, which is
-    // not much farther than the horizon. It draws there too, behind all else.
+    // The far plane is just past the globe's horizon. Keep lines high above the far
+    // side, such as orbits, from being clipped by it.
     float clip_z = min(position.z, position.w * 0.999999);
-    // In the shadow map, what is above all that a shadow can fall on is at the
-    // near plane, where it casts as from its height.
+    // In the shadow map, flatten what is above its volume onto the near plane, so
+    // that high lines still cast.
     if (props.raised_opacity < 0.0) {
         clip_z = max(clip_z, 0.0);
     }
@@ -173,7 +171,7 @@ macro_rules! project_line {
 
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
-    // The shadow map's pixels aren't the screen's: a line's edges don't fade there.
+    // No antialiasing in the shadow map.
     const float extrude_length_with_perspective = props.raised_opacity < 0.0
         ? extrude_length_without_perspective
         : length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
