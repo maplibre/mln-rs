@@ -177,4 +177,12 @@ impl Projection {
             }
         }
     }
+
+    #[must_use]
+    pub(crate) fn line_scale_at(self, view: &View, point: &Point<f64>, tile: &UnwrappedTileID) -> f64 {
+        match self {
+            Projection::Mercator => 1.0,
+            Projection::VerticalPerspective => VerticalPerspectiveProjection::line_scale_at(view, point, tile),
+        }
+    }
 }

@@ -115,11 +115,7 @@ impl QueryRegion<'_> {
     /// Distance to the near plane used by volume draws.
     #[must_use]
     pub fn near_distance(&self) -> f64 {
-        if self.ground.is_some() || self.view.is_globe() {
-            self.view.near_z()
-        } else {
-            f64::from(self.view.size().height) / 50.0
-        }
+        if self.view.is_globe() { self.view.near_z() } else { self.view.volume_clip_distances(self.ground.is_some()).0 }
     }
 
     /// The height of the ground under `point` of the tile, in meters; 0
@@ -215,12 +211,12 @@ impl QueryRegion<'_> {
 /// How many times its padding a query reaches past its geometry in `tile`
 /// for the features aligned with the map: on the globe, which draws them
 /// the same size everywhere, they span more of the tile's units away from
-/// the equator, the most at the tile's edge nearest a pole
-/// ([`Projection::map_aligned_scale_at`](crate::camera::Projection::map_aligned_scale_at));
-/// 1 on Mercator.
+/// the equator, the most at the tile's edge nearest a pole. Where
+/// that scale exceeds 1, lines grow at least as much as symbols during
+/// the transition because the center's pixel scale is at least 1.
 pub(crate) fn map_aligned_padding_scale(view: &View, tile: &UnwrappedTileID) -> f64 {
     [0.0, f64::from(constants::EXTENT)]
-        .map(|y| view.projection().map_aligned_scale_at(view, &Point::new(0.0, y), tile))
+        .map(|y| view.projection().line_scale_at(view, &Point::new(0.0, y), tile))
         .into_iter()
         .fold(1.0, f64::max)
 }

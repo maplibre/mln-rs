@@ -26,9 +26,64 @@ struct Vertex {
     distance: f64,
 }
 
+impl Vertex {
+    /// Intersect a sight line in homogeneous coordinates. This also handles
+    /// a triangle that straddles the eye plane, where dividing by W first
+    /// would put the triangle on the other side of the screen.
+    fn at(triangle: [Vertex; 3], p: DVec2) -> Option<Self> {
+        let [a, b, c] = triangle.map(|v| (v.screen - p) * v.distance);
+        let weights = DVec3::new(b.perp_dot(c), c.perp_dot(a), a.perp_dot(b));
+        let weights = weights / weights.element_sum();
+        if !weights.is_finite() || weights.min_element() < -1e-8 {
+            return None;
+        }
+        let [a, b, c] = triangle;
+        let [u, v, w] = weights.to_array();
+        let normal = a.normal * u + b.normal * v + c.normal * w;
+        let at = a.position * u + b.position * v + c.position * w;
+        let distance = a.distance * u + b.distance * v + c.distance * w;
+        let center = a.center * u + b.center * v + c.center * w;
+        Some(Self { position: at, center, normal, screen: p, distance })
+    }
+
+    fn lerp(self, b: Self, t: f64) -> Self {
+        let distance = self.distance + (b.distance - self.distance) * t;
+        Self {
+            position: self.position.lerp(b.position, t),
+            center: self.center.lerp(b.center, t),
+            normal: self.normal.lerp(b.normal, t),
+            screen: (self.screen * self.distance).lerp(b.screen * b.distance, t) / distance,
+            distance,
+        }
+    }
+
+    /// In the shader's interpolated normal coordinates a round cap is a
+    /// unit disk. Clip the segment there, before the perspective divide.
+    fn inside_cap(self, end: Self) -> Option<[Self; 2]> {
+        if self.normal.length_squared() <= 1.0 && end.normal.length_squared() <= 1.0 {
+            return Some([self, end]);
+        }
+        let delta = end.normal - self.normal;
+        let length2 = delta.length_squared();
+        if length2 == 0.0 {
+            return None;
+        }
+        let t = -self.normal.dot(delta) / length2;
+        let closest = self.normal + delta * t;
+        let chord2 = 1.0 - closest.length_squared();
+        if chord2 < 0.0 {
+            return None;
+        }
+        let half = (chord2 / length2).sqrt();
+        let (a, b) = ((t - half).max(0.0), (t + half).min(1.0));
+        (a <= b).then(|| [self.lerp(end, a), self.lerp(end, b)])
+    }
+}
+
 struct Stroke<'a> {
     region: &'a QueryRegion<'a>,
     translate: DVec2,
+    near: f64,
     half_width: f64,
     offset: f64,
     relative: bool,
@@ -39,7 +94,7 @@ impl Stroke<'_> {
     fn project(&self, at: Position, vertex: LineLayoutVertex) -> Vertex {
         let [x, y] = at.xy;
         let center = Point::new(f64::from(x), f64::from(y));
-        let scale = self.region.projector.map_aligned_scale_at(&center) * f64::from(self.region.pixels_to_tile_units);
+        let scale = self.region.projector.line_scale_at(&center) * f64::from(self.region.pixels_to_tile_units);
         let normal = DVec2::new(f64::from(vertex.a1[0] & 1), f64::from((vertex.a1[1] & 1) * 2 - 1));
         let extrude = DVec2::new(f64::from(vertex.a2[0]) - 128.0, f64::from(vertex.a2[1]) - 128.0);
         let offset = DVec2::from_array(vertex.a3.map(f64::from));
@@ -59,25 +114,11 @@ impl Stroke<'_> {
         }
     }
 
-    /// Intersect a sight line in homogeneous coordinates. This also handles
-    /// a triangle that straddles the eye plane, where dividing by W first
-    /// would put the triangle on the other side of the screen.
-    fn point(&self, triangle: [Vertex; 3], p: DVec2) -> Option<f64> {
-        let [a, b, c] = triangle.map(|v| (v.screen - p) * v.distance);
-        let weights = DVec3::new(b.perp_dot(c), c.perp_dot(a), a.perp_dot(b));
-        let weights = weights / weights.element_sum();
-        if !weights.is_finite() || weights.min_element() < -1e-8 {
-            return None;
-        }
-        let [a, b, c] = triangle;
-        let [u, v, w] = weights.to_array();
-        let normal = a.normal * u + b.normal * v + c.normal * w;
+    fn point(&self, v: Vertex) -> Option<f64> {
+        let Vertex { position: at, normal, distance, center, .. } = v;
         if normal.length_squared() > 1.0 + 1e-8 {
             return None;
         }
-        let at = a.position * u + b.position * v + c.position * w;
-        let distance = a.distance * u + b.distance * v + c.distance * w;
-        let center = a.center * u + b.center * v + c.center * w;
         let inside = Bounds::TILE.contains(center) && self.parts().any(|part| part.contains(at.truncate()));
         (inside && self.visible(at, distance)).then_some(distance)
     }
@@ -107,18 +148,18 @@ impl Stroke<'_> {
 
     fn visible(&self, at: DVec3, distance: f64) -> bool {
         let point = at.truncate() + self.translate;
-        distance >= self.region.near_distance()
+        distance >= self.near
             && !self.region.projector.is_past_mercator_horizon(distance)
             && self.region.shows(Point::new(point.x, point.y), at.z)
     }
 
     fn distance(&self, triangle: [Vertex; 3], query: &[Vec2]) -> Option<f64> {
         if let [p] = query {
-            return self.point(triangle, p.as_dvec2());
+            return self.point(Vertex::at(triangle, p.as_dvec2())?);
         }
         let mut polygon = SmallVec::<[Vertex; 8]>::from_slice(&triangle);
         Bounds::TILE.clip(&mut polygon, |v| v.center);
-        clip(&mut polygon, |v| v.distance - self.region.near_distance());
+        clip(&mut polygon, |v| v.distance - self.near);
         if polygon.len() < 3 {
             return None;
         }
@@ -148,19 +189,19 @@ impl Stroke<'_> {
     fn overlap(&self, triangle: [Vertex; 3], drawn: &[Vertex], query: &[Vec2]) -> bool {
         let mut sum = DVec2::ZERO;
         let mut count = 0;
-        let mut hit = |p: DVec2| {
-            sum += p;
+        let mut hit = |v: Vertex| {
+            sum += v.screen;
             count += 1;
-            self.point(triangle, p).is_some()
+            self.point(v).is_some()
         };
         for v in drawn {
-            if ring_contains(query, v.screen.as_vec2()) && hit(v.screen) {
+            if ring_contains(query, v.screen.as_vec2()) && hit(*v) {
                 return true;
             }
         }
         for (a, b) in query.iter().zip(query.iter().cycle().skip(1)) {
-            if let Some([start, end]) = clip_segment(drawn, a.as_dvec2(), b.as_dvec2())
-                && (hit(start) || hit(end) || hit(start.midpoint(end)))
+            if let Some([start, end]) = clip_segment(triangle, drawn, a.as_dvec2(), b.as_dvec2())
+                && (hit(start) || hit(end) || hit(start.lerp(end, 0.5)))
             {
                 return true;
             }
@@ -171,12 +212,12 @@ impl Stroke<'_> {
             return false;
         }
         let middle = sum / f64::from(count);
-        ring_contains(query, middle.as_vec2()) && self.point(triangle, middle).is_some()
+        ring_contains(query, middle.as_vec2()) && Vertex::at(triangle, middle).and_then(|v| self.point(v)).is_some()
     }
 }
 
 /// The interval of a segment inside a convex projected stroke polygon.
-fn clip_segment(polygon: &[Vertex], a: DVec2, b: DVec2) -> Option<[DVec2; 2]> {
+fn clip_segment(triangle: [Vertex; 3], polygon: &[Vertex], a: DVec2, b: DVec2) -> Option<[Vertex; 2]> {
     let edges = polygon.iter().zip(polygon.iter().cycle().skip(1));
     let area: f64 = edges.clone().map(|(p, q)| p.screen.perp_dot(q.screen)).sum();
     let (mut start, mut end) = (0.0_f64, 1.0_f64);
@@ -193,7 +234,12 @@ fn clip_segment(polygon: &[Vertex], a: DVec2, b: DVec2) -> Option<[DVec2; 2]> {
             end = end.min(from / (from - to));
         }
     }
-    (start <= end).then(|| [a.lerp(b, start), a.lerp(b, end)])
+    if start > end {
+        return None;
+    }
+    let from = Vertex::at(triangle, a.lerp(b, start))?;
+    let to = Vertex::at(triangle, a.lerp(b, end))?;
+    from.inside_cap(to)
 }
 
 struct Bounds {
@@ -236,15 +282,7 @@ fn clip(polygon: &mut SmallVec<[Vertex; 8]>, side: impl Fn(Vertex) -> f64) {
         let (from, to) = (side(a), side(b));
         if (from >= 0.0) != (to >= 0.0) {
             let t = from / (from - to);
-            let distance = a.distance + (b.distance - a.distance) * t;
-            let screen = (a.screen * a.distance).lerp(b.screen * b.distance, t) / distance;
-            result.push(Vertex {
-                position: a.position.lerp(b.position, t),
-                center: a.center.lerp(b.center, t),
-                normal: a.normal.lerp(b.normal, t),
-                screen,
-                distance,
-            });
+            result.push(a.lerp(b, t));
         }
         if to >= 0.0 {
             result.push(b);
@@ -277,6 +315,7 @@ pub(crate) fn hit(
     let stroke = Stroke {
         region,
         translate: Vec2::from_array(translation).as_dvec2(),
+        near: region.near_distance(),
         half_width: f64::from(width) / 2.0,
         offset: f64::from(offset),
         relative: heights.mode == HeightMode::Ground,

@@ -1,0 +1,78 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The right edge of the box crosses the tip of the round cap near (78, 128). All four corners miss.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          73,
+          117.5
+        ],
+        [
+          79,
+          203
+        ]
+      ]
+    }
+  },
+  "center": [
+    0.01,
+    0.01
+  ],
+  "zoom": 13,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0.01,
+                  0.01,
+                  1
+                ],
+                [
+                  0.018,
+                  0.01,
+                  1
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 100
+      },
+      "layout": {
+        "line-cap": "round"
+      }
+    }
+  ]
+}

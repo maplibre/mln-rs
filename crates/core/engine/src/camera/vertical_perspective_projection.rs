@@ -1384,6 +1384,15 @@ impl VerticalPerspectiveProjection {
         )
     }
 
+    /// Line shaders blend the local thickness and the center pixel
+    /// scale separately. Symbols blend the ratio instead.
+    pub(crate) fn line_scale_at(view: &View, point: &Point<f64>, tile: &UnwrappedTileID) -> f64 {
+        let thickness = 1.0 / Self::tile_coordinates_to_angles(point, tile).w;
+        let t = view.projection_transition();
+        let blended = if t < 0.999 { interpolate(&1.0, &thickness, t) } else { thickness };
+        blended / Self::pixel_scale(view)
+    }
+
     /// [`Projection::map_aligned_scale_at`](crate::camera::Projection::map_aligned_scale_at) on the globe.
     pub(crate) fn map_aligned_scale_at(view: &View, tile_anchor: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
         let scale = 1.0 / (1u64 << tile_id.canonical.z) as f64;
