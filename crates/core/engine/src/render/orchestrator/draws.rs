@@ -544,7 +544,7 @@ impl RenderOrchestrator {
             // The surface that shows what a layer draws onto the ground
             // draws under it, where no stack started before.
             surface = surface || (frame.terrain && !render_layer.is_routed() && render_layer.draws_on_ground());
-            needs_depth = needs_depth || (render_layer.volume() && !surface);
+            needs_depth = needs_depth || (render_layer.geometry().uses_scene_depth() && !surface);
         }
         if routes {
             self.shared.finish_frame();
@@ -733,7 +733,7 @@ fn pass_cutoffs_of<'a>(layers: impl IntoIterator<Item = (&'a dyn RenderLayer, bo
             groups += 1;
             step_opaque_cutoff(&mut opaque_pass, active && group.bypasses_depth());
         });
-        let volume = active && layer.volume();
+        let volume = active && layer.geometry().uses_scene_depth();
         match &mut depth_test {
             Some(above) => *above += groups,
             None if groups > 0 && volume => depth_test = Some(0),

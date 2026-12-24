@@ -39,7 +39,7 @@ impl QueryMode {
 
     fn for_layer(layer: &dyn RenderLayer, has_terrain: bool) -> Self {
         let terrain = layer.terrain();
-        let volume = layer.volume();
+        let volume = layer.geometry().uses_scene_depth();
         if !has_terrain || terrain == OnTerrain::Flat {
             if volume { Self::FlatVolume } else { Self::Flat }
         } else if volume {

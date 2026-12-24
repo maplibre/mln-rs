@@ -1338,6 +1338,23 @@ fn has_tiles<L: Layer>() -> bool {
     <L::Input as Find<L::Style>>::KIND != SourceKind::None
 }
 
+/// How the layer participates in the scene's depth ordering this frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SceneGeometry {
+    /// Uses style order, including layers draped on terrain.
+    Planar,
+    /// Draws at source heights, preserving style order between raised layers.
+    Raised,
+    /// Occludes and is occluded by other geometry in scene depth.
+    Volume,
+}
+
+impl SceneGeometry {
+    pub(crate) fn uses_scene_depth(self) -> bool {
+        self != Self::Planar
+    }
+}
+
 /// What the engine does with a render layer, whatever its type: its base,
 /// its values, which this transitions without knowing their type, its tile
 /// values and its draws, which it writes, uploads and draws. It runs
@@ -1437,8 +1454,8 @@ pub trait RenderLayer {
         false
     }
 
-    /// Whether the layer draws 3D geometry ([`Layer::VOLUME`]).
-    fn volume(&self) -> bool;
+    /// The geometry drawn with this frame's source data.
+    fn geometry(&self) -> SceneGeometry;
 
     /// Whether the layer casts directional shadows into the frame's shadow map.
     fn casts_shadow(&self) -> bool {
@@ -1784,8 +1801,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.terrain().stands() && self.base.evaluation.draws_on_ground
     }
 
-    fn volume(&self) -> bool {
-        L::VOLUME || self.base.raised
+    fn geometry(&self) -> SceneGeometry {
+        if L::VOLUME {
+            SceneGeometry::Volume
+        } else if self.base.raised {
+            SceneGeometry::Raised
+        } else {
+            SceneGeometry::Planar
+        }
     }
 
     fn routes(&self) -> bool {
