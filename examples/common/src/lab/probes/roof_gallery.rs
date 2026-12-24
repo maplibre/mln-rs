@@ -459,7 +459,7 @@ impl RoofGalleryProbe {
         if self.use_default_pitch {
             json!(["get", "default_height"])
         } else {
-            json!(["case", ["==", ["get", "shape"], "flat"], BASE_WALL_HEIGHT, BASE_WALL_HEIGHT + self.roof_height])
+            json!(BASE_WALL_HEIGHT + self.roof_height)
         }
     }
 
@@ -977,6 +977,7 @@ mod tests {
         assert_eq!(prop(&map, "fill-extrusion-roof-height"), None);
         let _ = lab.set_control("roof_height", ControlValue::Number(6.5), &mut map);
         assert_eq!(prop(&map, "fill-extrusion-roof-height"), Some(serde_json::json!(6.5)));
+        assert_eq!(prop(&map, "fill-extrusion-height"), Some(serde_json::json!(13.5)));
         let _ = lab.set_control("default_pitch", ControlValue::Bool(true), &mut map);
         assert_eq!(prop(&map, "fill-extrusion-roof-height"), None);
     }
