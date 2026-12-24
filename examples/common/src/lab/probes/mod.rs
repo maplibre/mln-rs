@@ -2,6 +2,7 @@
 
 mod aerial_video;
 mod city_flights;
+mod drone_flight;
 mod forecast;
 mod global_atmosphere;
 mod heat_spread;
@@ -26,6 +27,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
         Box::new(sunlight::SunlightProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(global_atmosphere::GlobalAtmosphereProbe::default()),
+        Box::new(drone_flight::DroneFlight::default()),
         Box::new(aerial_video::AerialVideoProbe::default()),
         Box::new(forecast::ForecastProbe::default()),
         Box::new(weather::WeatherProbe::default()),
@@ -53,7 +55,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 15);
+        assert_eq!(snapshot.showcases.len(), 16);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();

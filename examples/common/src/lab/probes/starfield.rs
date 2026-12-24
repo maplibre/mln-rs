@@ -10,6 +10,7 @@ const PANORAMA: &str = "milky-way";
 const MASK: &str = "milky-way-density";
 
 pub(crate) struct StarfieldProbe {
+    orbits: bool,
     gradient: String,
     angle: f64,
     stop: f64,
@@ -31,6 +32,7 @@ pub(crate) struct StarfieldProbe {
 impl Default for StarfieldProbe {
     fn default() -> Self {
         Self {
+            orbits: true,
             backdrop: "midnight".into(),
             gradient: "none".into(),
             angle: 15.0,
@@ -49,6 +51,25 @@ impl Default for StarfieldProbe {
             pole: 100.0,
         }
     }
+}
+
+/// Sample a circle inclined to the equator, starting at the antimeridian
+/// so consecutive points stay in the same copy of the world.
+fn orbit(tilt: f64, height: f64, color: &str) -> serde_json::Value {
+    let (sin_tilt, cos_tilt) = tilt.to_radians().sin_cos();
+    let positions: Vec<_> = (-180..=180)
+        .step_by(3)
+        .map(|angle| {
+            let (sin, cos) = f64::from(angle).to_radians().sin_cos();
+            let longitude = (sin * cos_tilt).atan2(cos).to_degrees();
+            let latitude = (sin * sin_tilt).asin().to_degrees();
+            [longitude, latitude, height]
+        })
+        .collect();
+    json!({
+        "type": "Feature", "properties": { "color": color },
+        "geometry": { "type": "LineString", "coordinates": positions }
+    })
 }
 
 impl StarfieldProbe {
@@ -97,7 +118,16 @@ impl StarfieldProbe {
                 "sky-color": "#121839",
                 "horizon-color": "#98cafa"
             },
-            "sources": { "earth": { "type": "vector", "url": "https://tiles.openfreemap.org/planet" } },
+            "sources": {
+                "earth": { "type": "vector", "url": "https://tiles.openfreemap.org/planet" },
+                "orbits": {
+                    "type": "geojson", "heightMode": "absolute",
+                    "data": { "type": "FeatureCollection", "features": [
+                        orbit(52.0, 1_200_000.0, "#ffc05b"),
+                        orbit(-32.0, 2_400_000.0, "#69f5ea")
+                    ] }
+                }
+            },
             "layers": [
                 {
                     "id": "stars",
@@ -157,6 +187,14 @@ impl StarfieldProbe {
                     "id": "borders", "type": "line", "source": "earth", "source-layer": "boundary",
                     "filter": ["==", "admin_level", 2],
                     "paint": { "line-color": "#92e1df", "line-opacity": 0.5, "line-width": 0.7 }
+                },
+                {
+                    "id": "orbits", "type": "line", "source": "orbits",
+                    "layout": {
+                        "visibility": if self.orbits { "visible" } else { "none" },
+                        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+                    },
+                    "paint": { "line-color": ["get", "color"], "line-width": 2.5 }
                 }
             ]
         })
@@ -170,7 +208,7 @@ impl Probe for StarfieldProbe {
             id: "starfield",
             title: "Night sky",
             icon: "orbit",
-            description: "Spin the globe under the Milky Way or sample the photo to place stars.",
+            description: "Spin the globe beneath orbit paths and the Milky Way.",
             needs_tap: false,
             owns_style: true,
         }
@@ -178,6 +216,7 @@ impl Probe for StarfieldProbe {
 
     fn controls(&self, _: &HostState) -> Vec<Control> {
         let mut controls = vec![
+            Control::switch("orbits", "Orbits at 1,200 and 2,400 km", self.orbits),
             Control::stat("credit", "Adapted from ESO/S. Brunier · CC BY 4.0"),
             Control::slider("photo", "Panorama opacity", self.photo, 0.0, 1.0, 0.05, ""),
             Control::segmented(
@@ -278,6 +317,10 @@ impl Probe for StarfieldProbe {
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
         let (layer, property, value) = match (id, value) {
+            ("orbits", ControlValue::Bool(show)) => {
+                self.orbits = show;
+                ("orbits", "visibility", json!(if show { "visible" } else { "none" }))
+            }
             ("backdrop" | "gradient", ControlValue::String(v)) => {
                 if id == "backdrop" {
                     self.backdrop = v;
@@ -400,6 +443,7 @@ mod tests {
             Some(json!(MASK).to_string())
         );
         let initial = map.style().layer_property_json("stars", "star-density").unwrap();
+        lab.set_control("orbits", ControlValue::Bool(false), &mut map);
         lab.set_control("band", ControlValue::Number(0.0), &mut map);
         lab.set_control("frozen", ControlValue::Bool(true), &mut map);
         lab.set_control("backdrop", ControlValue::String("clear".into()), &mut map);
@@ -410,6 +454,7 @@ mod tests {
         lab.set_control("distribution", ControlValue::String("band".into()), &mut map);
         let read = |id, name| map.style().layer_property_json(id, name).unwrap().unwrap();
         assert_eq!(map.style().layer_property_json("stars", "star-density").unwrap(), initial);
+        assert_eq!(read("orbits", "visibility"), r#""none""#);
         assert_eq!(read("milky-way", "star-density").parse::<f32>().unwrap(), 0.0);
         assert_eq!(read("stars", "star-time").parse::<f32>().unwrap(), 0.0);
         assert_eq!(serde_json::from_str::<[f64; 2]>(&read("space", "backdrop-center")).unwrap(), [73.0, -13.0]);
