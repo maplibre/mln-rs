@@ -194,14 +194,17 @@ impl Texture2D {
     }
 
     /// Writes `image` to the whole texture as `upload_data` does, unless it
-    /// has no pixels.
+    /// has no pixels. Fails for pixels that don't fill the image.
     fn upload_pixels(
         &mut self,
         gpu: &mut dyn Gpu,
         device: &mut Device,
         image: &PremultipliedImage,
     ) -> Result<(), GpuError> {
-        if image.valid() { self.upload_data(gpu, device, &image.data, texture_size(image.size)) } else { Ok(()) }
+        if image.size.is_empty() || image.data.is_empty() {
+            return Ok(());
+        }
+        self.upload_data(gpu, device, &image.data, texture_size(image.size))
     }
 
     /// Writes `bitmap` to the whole texture, first making it of its size,

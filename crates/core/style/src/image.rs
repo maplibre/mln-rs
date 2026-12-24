@@ -127,8 +127,8 @@ impl StyleImage {
 
     /// Creates an image. Fails with
     /// [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) for an empty image,
-    /// a pixel ratio that isn't positive, or stretches or a content area
-    /// outside the image.
+    /// pixels that don't fill its size, a pixel ratio that isn't positive, or
+    /// stretches or a content area outside the image.
     #[expect(clippy::too_many_arguments, reason = "each argument is a field of the image")]
     pub fn new(
         id: String,
@@ -158,12 +158,12 @@ impl StyleImage {
 
     /// The image, when its fields describe one that can be drawn.
     fn validated(self) -> Result<Self, Error> {
-        let size = match &self.source {
-            StyleImageSource::Pixels(image) if image.valid() => image.size,
-            StyleImageSource::Dynamic(size) if !size.is_empty() => *size,
-            _ => return Err(Error::invalid_argument("dimensions may not be zero")),
-        };
-        if !self.pixel_ratio.is_finite() || self.pixel_ratio <= 0.0 {
+        let size = self.size();
+        if size.is_empty() {
+            return Err(Error::invalid_argument("dimensions may not be zero"));
+        } else if self.pixels().is_some_and(|image| !image.valid()) {
+            return Err(Error::invalid_argument("the pixels do not fill the image's dimensions"));
+        } else if !self.pixel_ratio.is_finite() || self.pixel_ratio <= 0.0 {
             return Err(Error::invalid_argument("pixelRatio may not be <= 0"));
         } else if !validate_stretch(&self.stretch_x, size.width as f32) {
             return Err(Error::invalid_argument("stretchX is out of bounds or overlapping"));
@@ -226,6 +226,16 @@ mod tests {
             ),
         ] {
             assert_eq!(Some(error.to_owned()), result.err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn pixels_that_do_not_fill_the_image_are_refused() {
+        for bytes in [0, 4, 15] {
+            let pixels = PremultipliedImage::from_vec(Size::new(2, 2), vec![0; bytes]);
+            let error = StyleImage::new("test".to_owned(), pixels, 1.0, false, vec![], vec![], None, None, None)
+                .expect_err("too few bytes");
+            assert_eq!(error.message, "the pixels do not fill the image's dimensions", "{bytes} bytes");
         }
     }
 
