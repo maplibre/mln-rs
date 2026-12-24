@@ -116,15 +116,14 @@ impl<M: AlphaMode> Image<M> {
     }
 
     pub fn from_slice(size: Size, src: &[u8]) -> Result<Self, ImageError> {
-        // Checked: the bytes of a size past `usize` would wrap.
-        let bytes = M::CHANNELS.checked_mul(size.width as usize).and_then(|n| n.checked_mul(size.height as usize));
-        if bytes != Some(src.len()) {
+        if Self::checked_bytes(size) != Some(src.len()) {
             return Err(ImageError::WrongLength);
         }
         Ok(Image { size, data: src.to_vec(), _mode: PhantomData })
     }
 
-    /// Takes the buffer as is, without checking its length against `size`.
+    /// Takes the buffer as is, without checking its length against `size`:
+    /// [`valid`](Self::valid) does.
     #[must_use]
     pub fn from_vec(size: Size, data: Vec<u8>) -> Self {
         Image { size, data, _mode: PhantomData }
@@ -137,9 +136,25 @@ impl<M: AlphaMode> Image<M> {
         (self.size, self.data)
     }
 
+    /// Whether the image has pixels, and `data` holds all that `size` needs.
     #[must_use]
     pub fn valid(&self) -> bool {
-        !self.size.is_empty() && !self.data.is_empty()
+        self.check().is_ok()
+    }
+
+    fn check(&self) -> Result<(), ImageError> {
+        if self.size.is_empty() || self.data.is_empty() {
+            return Err(ImageError::NoPixels);
+        }
+        match Self::checked_bytes(self.size) {
+            Some(bytes) if bytes <= self.data.len() => Ok(()),
+            _ => Err(ImageError::WrongLength),
+        }
+    }
+
+    /// The bytes an image of `size` needs, or `None` past `usize`.
+    fn checked_bytes(size: Size) -> Option<usize> {
+        M::CHANNELS.checked_mul(size.width as usize)?.checked_mul(size.height as usize)
     }
 
     #[must_use]
@@ -180,9 +195,7 @@ impl<M: AlphaMode> Image<M> {
             return Ok(());
         }
 
-        if !dst_img.valid() {
-            return Err(ImageError::NoPixels);
-        }
+        dst_img.check()?;
 
         if size.width > dst_img.size.width
             || size.height > dst_img.size.height
@@ -215,13 +228,8 @@ impl<M: AlphaMode> Image<M> {
             return Ok(());
         }
 
-        if !src_img.valid() {
-            return Err(ImageError::NoPixels);
-        }
-
-        if !dst_img.valid() {
-            return Err(ImageError::NoPixels);
-        }
+        src_img.check()?;
+        dst_img.check()?;
 
         if size.width > src_img.size.width
             || size.height > src_img.size.height
@@ -400,6 +408,25 @@ mod tests {
         let mut empty = PremultipliedImage::default();
         assert_eq!(PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(1, 1)), Err(ImageError::NoPixels));
         assert_eq!(PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(0, 1)), Ok(()));
+    }
+
+    #[test]
+    fn an_image_with_too_few_bytes_is_invalid_and_never_read_past_its_end() {
+        let area = Size::new(2, 2);
+        let mut full = PremultipliedImage::new(area);
+        // The bytes of the second size are past `usize`.
+        for size in [area, Size::new(1 << 31, 1 << 31)] {
+            let mut short = PremultipliedImage::from_vec(size, vec![7; 4]);
+            assert!(!short.valid());
+            let origin = Point::new(0, 0);
+            assert_eq!(PremultipliedImage::copy(&short, &mut full, origin, origin, area), Err(ImageError::WrongLength));
+            assert_eq!(PremultipliedImage::copy(&full, &mut short, origin, origin, area), Err(ImageError::WrongLength));
+            assert_eq!(PremultipliedImage::clear(&mut short, origin, area), Err(ImageError::WrongLength));
+            short.fill(1);
+            assert_eq!(short.data, [7; 4]);
+            short.resize(Size::new(1, 1));
+            assert_eq!(short.data, [0; 4]);
+        }
     }
 
     #[test]
