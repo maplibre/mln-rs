@@ -533,6 +533,7 @@ impl GeometryContents {
         let tile_size = mln_style::constants::TILE_SIZE_D * f64::from(id.overscale_factor());
         let scale = 2f64.powf(query.view.zoom() - f64::from(id.overscaled_z));
         let region = QueryRegion {
+            contents: self,
             geometry: query_geometry,
             screen: query.screen,
             ground: query

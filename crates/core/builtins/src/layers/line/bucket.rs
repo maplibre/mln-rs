@@ -180,7 +180,7 @@ pub(crate) struct LineBucket {
     zoom: f32,
     /// How many times the tile is magnified past its data's zoom.
     pub(crate) overscaling: u32,
-    subdivision_granularity: SubdivisionGranularitySetting,
+    pub(super) subdivision_granularity: SubdivisionGranularitySetting,
 }
 
 impl LineBucket {
@@ -304,7 +304,8 @@ impl LineBucket {
                 let positions = raised.vertices.get_mut();
                 Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
             });
-            let length = add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options, elevation);
+            let length =
+                add_line(vertices, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
             if !progress.is_empty() {
                 progress.resize(vertices.len(), LineProgressVertex::default());

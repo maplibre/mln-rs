@@ -70,6 +70,7 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    pub(crate) contents: &'a crate::tile_store::contents::GeometryContents,
     /// The query's geometry. For a layer that draws 3D geometry
     /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)), it reaches along
     /// the lines of sight to where the view starts drawing, so that it holds
@@ -101,6 +102,14 @@ pub struct QueryRegion<'a> {
 /// What the hit tests of layers whose features stand at points share
 /// ([`Layer::hit`](crate::layer::Layer::hit)), as circles do.
 impl QueryRegion<'_> {
+    /// The layout that produced the candidate geometry, including its tile's
+    /// evaluated layout properties and subdivision settings.
+    #[must_use]
+    pub fn data<L: crate::layer::Layer>(&self, layer_id: &str) -> Option<crate::layer::TileData<'_, L>> {
+        use crate::layer::tile_input::input::Find;
+        <L::Input as Find<L::Style>>::laid(self.contents, layer_id)
+    }
+
     /// Distance to the near plane used by volume draws.
     #[must_use]
     pub fn near_distance(&self) -> f64 {

@@ -5,19 +5,15 @@ use glam::{DVec2, DVec3, Vec2};
 use mln_engine::draw::RenderTile;
 use mln_engine::geo::intersection_tests::polygons_intersect;
 use mln_engine::layer::{Hit, LayerValues, QueryRegion};
-use mln_style::PropertyEvaluationParameters;
 use mln_style::constants::EXTENT;
 use mln_style::expression::EvaluationContext;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Heights};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
-use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
 use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Position, add_line};
-use crate::layers::segments::Indexed;
-use crate::layers::tile_units_per_ground_meter;
 
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -190,42 +186,41 @@ pub(crate) fn hit(
     };
     let query: SmallVec<[Vec2; 5]> =
         region.screen.iter().map(|p| Vec2::new(p.x as f32, (stroke.size.y - p.y) as f32)).collect();
-    let mut parameters = PropertyEvaluationParameters::new(zoom);
-    parameters.canonical = Some(tile.canonical);
-    parameters.global_state = region.global_state.cloned().map(std::sync::Arc::new);
-    let layout = values.style.layout.evaluate(&parameters);
+    let Some(data) = region.data::<super::layer::RenderLineLayer>(&values.style.id) else { return Hit::Miss };
+    let bucket = data.bucket;
+    let Some(raised) = &bucket.heights else { return Hit::Miss };
+    let layout = &bucket.layout;
     let context = EvaluationContext::with_zoom_feature(zoom, Some(feature))
         .with_canonical_tile_id(Some(&tile.canonical))
         .with_world(Some(view.world()))
         .with_global_state(region.global_state);
     let options = LineOptions::for_feature(
-        &layout,
+        layout,
         &context,
         feature.feature_type() == FeatureType::Polygon,
         region.tile_id.overscale_factor(),
     );
-    let units_per_meter = tile_units_per_ground_meter(view.world(), &tile.canonical);
-    let granularity = if view.is_globe() {
-        SubdivisionGranularitySetting::globe().line.granularity_for_zoom_level(tile.canonical.z)
-    } else {
-        1
-    };
-    let granularity = super::mesh::pieces(heights.mode, granularity, region.ground.is_some());
-    let (mut positions, mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut strip = Indexed { indexes: &mut indexes, segments: &mut segments };
+    let units_per_meter = raised.units_per_meter;
+    let subdivision = &bucket.subdivision_granularity;
+    let granularity = super::mesh::pieces(
+        heights.mode,
+        subdivision.line.granularity_for_zoom_level(tile.canonical.z),
+        subdivision.terrain > 1,
+    );
+    let (mut positions, mut vertices, mut shown) = (Vec::new(), Vec::new(), Vec::new());
     let mut scratch = LineScratch::default();
     let mut meters = heights.meters.as_slice();
+    let mut nearest = f64::INFINITY;
     for line in geometry.iter() {
         let Some(meters) = meters.split_off(..line.len()) else { return Hit::Miss };
+        positions.clear();
+        vertices.clear();
+        shown.clear();
         let elevation = Elevation { meters, units_per_meter, granularity, vertices: &mut positions };
-        add_line(&mut vertices, &mut Vec::new(), &mut strip, &mut scratch, line, &options, Some(elevation));
-    }
-    let shown: Vec<_> = positions.into_iter().zip(vertices).map(|(at, v)| stroke.project(at, v)).collect();
-    let mut nearest = f64::INFINITY;
-    for segment in segments {
-        let range = segment.index_offset..segment.index_offset + segment.index_length;
-        for indices in indexes[range].as_chunks::<3>().0 {
-            let triangle = indices.map(|i| shown[segment.vertex_offset + usize::from(i)]);
+        add_line(&mut vertices, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
+        shown.extend(positions.iter().zip(&vertices).map(|(&at, &v)| stroke.project(at, v)));
+        for indices in &scratch.triangles {
+            let triangle = indices.map(|i| shown[i as usize]);
             if let Some(distance) = stroke.distance(triangle, &query) {
                 nearest = nearest.min(distance);
             }
