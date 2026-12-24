@@ -1,0 +1,55 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The southwest tile has no buildings. Cut the parent at the child boundary before translation. Only the remaining parts cast shadows.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "zoom": 1,
+  "pitch": 50,
+  "sources": {
+    "mixed": {
+      "type": "vector",
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.buildings.mvt"
+      ],
+      "maxzoom": 1,
+      "sparse": true
+    }
+  },
+  "layers": [
+    {
+      "type": "background",
+      "id": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "mixed",
+      "source-layer": "building",
+      "paint": {
+        "fill-extrusion-color": "blue",
+        "fill-extrusion-height": 500000,
+        "fill-extrusion-translate": [
+          20,
+          0
+        ]
+      }
+    }
+  ],
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      70,
+      65
+    ],
+    "intensity": 0.6,
+    "shadow-intensity": 1
+  }
+}

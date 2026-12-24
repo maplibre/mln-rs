@@ -44,6 +44,8 @@ mod subdivision;
 #[cfg(feature = "layer-symbol")]
 pub mod symbol;
 mod tessellator;
+#[cfg(any(feature = "layer-fill-extrusion", feature = "layer-line"))]
+mod tile_coverage;
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;

@@ -137,6 +137,7 @@ sources = [
   "crates/core/builtins/src/shaders.rs",
   "crates/core/builtins/src/conformance/*.rs",
   "crates/core/builtins/src/layers/**/glsl.rs",
+  "crates/core/builtins/src/layers/tile_coverage.rs",
   "crates/core/builtins/src/layers/**/programs.rs",
   "crates/core/builtins/src/layers/**/ubo.rs",
   "crates/backends/glsl/src/**/*.rs",

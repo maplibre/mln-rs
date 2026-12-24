@@ -14,6 +14,7 @@ use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
 use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Output, Position, ViewportVertex, add_line};
+use crate::layers::tile_coverage::{Bounds, clip};
 
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -156,9 +157,7 @@ impl Stroke<'_> {
         let tile = self.region.tile_id.canonical;
         let wraps = self.region.view.world().wraps();
         self.region.mask.parts().iter().map(move |part| {
-            let side = f64::from(EXTENT) / (1u64 << part.z) as f64;
-            let mut min = DVec2::new(f64::from(part.x), f64::from(part.y)) * side;
-            let mut max = min + DVec2::splat(side);
+            let Bounds { mut min, mut max } = Bounds::part(part);
             for (axis, index) in [tile.x, tile.y].into_iter().enumerate() {
                 let wrap = axis == 0 && wraps;
                 if min[axis] == 0.0 && (wrap || index > 0) {
@@ -184,15 +183,15 @@ impl Stroke<'_> {
             return self.point(Vertex::at(triangle, p.as_dvec2())?);
         }
         let mut polygon = SmallVec::<[Vertex; 8]>::from_slice(&triangle);
-        Bounds::TILE.clip(&mut polygon, |v| v.center);
-        clip(&mut polygon, |v| v.distance - self.region.near_distance);
+        Bounds::TILE.clip(&mut polygon, |v| v.center, Vertex::lerp);
+        clip(&mut polygon, |v| v.distance - self.region.near_distance, Vertex::lerp);
         if polygon.len() < 3 {
             return None;
         }
 
         let hit = self.parts().any(|part| {
             let mut drawn = polygon.clone();
-            part.clip(&mut drawn, |v| v.position.truncate());
+            part.clip(&mut drawn, |v| v.position.truncate(), Vertex::lerp);
             drawn.len() >= 3 && self.overlap(triangle, &drawn, query)
         });
         if !hit {
@@ -268,35 +267,6 @@ fn clip_segment(triangle: [Vertex; 3], polygon: &[Vertex], a: DVec2, b: DVec2) -
     from.inside_cap(to)
 }
 
-struct Bounds {
-    min: DVec2,
-    max: DVec2,
-}
-
-impl Bounds {
-    const TILE: Self = Self { min: DVec2::ZERO, max: DVec2::splat(EXTENT as f64) };
-
-    fn contains(&self, p: DVec2) -> bool {
-        let p = p + DVec2::splat(1e-8);
-        p.cmpge(self.min).all() && p.cmplt(self.max).all()
-    }
-
-    fn clip(&self, polygon: &mut SmallVec<[Vertex; 8]>, at: impl Fn(Vertex) -> DVec2) {
-        for axis in 0..2 {
-            if self.min[axis].is_finite() {
-                clip(polygon, |v| at(v)[axis] - self.min[axis]);
-            }
-            if self.max[axis].is_finite() {
-                if polygon.iter().all(|&v| at(v)[axis] >= self.max[axis]) {
-                    polygon.clear();
-                    return;
-                }
-                clip(polygon, |v| self.max[axis] - at(v)[axis]);
-            }
-        }
-    }
-}
-
 fn normal(pos: [i16; 2]) -> DVec2 {
     DVec2::new(f64::from(pos[0] & 1), f64::from((pos[1] & 1) * 2 - 1))
 }
@@ -320,27 +290,6 @@ fn facing_right(mut incoming: DVec2, mut outgoing: DVec2, side: f64, turn: f64, 
         (a + b) / (2.0 * half * half).max(1e-6)
     };
     way.perp()
-}
-
-/// Clip an area query's triangle before the perspective divide.
-fn clip(polygon: &mut SmallVec<[Vertex; 8]>, side: impl Fn(Vertex) -> f64) {
-    let Some(mut a) = polygon.last().copied() else { return };
-    if polygon.iter().all(|&v| side(v) >= 0.0) {
-        return;
-    }
-    let mut result = SmallVec::new();
-    for &b in &*polygon {
-        let (from, to) = (side(a), side(b));
-        if (from >= 0.0) != (to >= 0.0) {
-            let t = from / (from - to);
-            result.push(a.lerp(b, t));
-        }
-        if to >= 0.0 {
-            result.push(b);
-        }
-        a = b;
-    }
-    *polygon = result;
 }
 
 pub(crate) fn hit(

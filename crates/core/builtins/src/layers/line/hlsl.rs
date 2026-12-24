@@ -2,14 +2,11 @@ use mln_engine::draw::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
 use mln_gfx::shaders::source::HlslSource;
 
 /// Depth needs paint and coverage only. Shade surviving color fragments.
-const FINISH_RAISED_LINE: &str = r"
-#ifdef LINE_HEIGHT
-    // Stencil masks lie on the ground. Test the ribbon in tile space
-    // instead, shifting both edges by 0.01 pixel to break ties at seams.
-    float2 tile_at = input.tile_at + fwidth(input.tile_at) * 0.01;
-    if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
-        discard;
-    }
+const FINISH_RAISED_LINE: &str = concat!(
+    r"
+#ifdef LINE_HEIGHT",
+    crate::layers::tile_coverage::clip_hlsl!(),
+    r"
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
     if (props.line_pass != 0u) {
@@ -38,7 +35,8 @@ const FINISH_RAISED_LINE: &str = r"
 #endif
     return drawn;
 }
-";
+"
+);
 
 macro_rules! line_geometry {
     (Map, helpers) => { "" };

@@ -1,10 +1,10 @@
 //! Where a query's lines of sight meet the extrusions: against the roofs and
 //! walls projected into the view.
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use mln_engine::camera::TileCoordinate;
 use mln_engine::geo::intersection_tests::{polygons_intersect, ring_contains, rings_cross};
-use mln_engine::layer::{Hit, QueryRegion};
+use mln_engine::layer::{Hit, QueryRegion, TileMask};
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings, classify_rings_if};
 use mln_style::geometry::Point;
 use mln_style::types::FillExtrusionRoofShapeType;
@@ -13,13 +13,23 @@ use smallvec::SmallVec;
 use crate::layers::fill_extrusion::bucket::{RoofStyle, polygon_centroid};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
 use crate::layers::tessellator::Tessellator;
+use crate::layers::tile_coverage::Bounds;
 
 /// A point of an extrusion as the view shows it: in pixels from the view's
 /// bottom left, and how far from the camera.
 #[derive(Clone, Copy)]
 struct Shown {
+    tile: DVec2,
     at: Vec2,
     distance: f64,
+}
+
+impl Shown {
+    fn lerp(self, b: Self, t: f64) -> Self {
+        let distance = self.distance + (b.distance - self.distance) * t;
+        let at = (self.at.as_dvec2() * self.distance).lerp(b.at.as_dvec2() * b.distance, t) / distance;
+        Self { tile: self.tile.lerp(b.tile, t), at: at.as_vec2(), distance }
+    }
 }
 
 /// How a feature's extrusions stand.
@@ -70,6 +80,9 @@ fn point_bounds(region: &QueryRegion<'_>, extrusion: &Extrusion<'_>) -> Option<(
 /// it, its base 10 m lower where it is at the ground. Like the layer, it has
 /// no walls along the lines the tile was clipped at.
 pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extrusion: &Extrusion<'_>) -> Hit {
+    if region.mask.is_empty() {
+        return Hit::Miss;
+    }
     // A single feature may group buildings across the entire tile. Only
     // project the roofs and walls of footprints the ray can reach.
     let polygons = if let Some((min, max)) = point_bounds(region, extrusion) {
@@ -101,9 +114,8 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             (projected.point.x as f32 + 1.0) * size.width as f32 * 0.5,
             (projected.point.y as f32 + 1.0) * size.height as f32 * 0.5,
         );
-        Shown { at, distance: projected.signed_distance_from_camera }
+        Shown { tile: DVec2::new(f64::from(p.x), f64::from(p.y)), at, distance: projected.signed_distance_from_camera }
     };
-    let positions = |ring: &[Shown]| ring.iter().map(|p| p.at).collect::<Vec<_>>();
 
     let mut nearest = f64::INFINITY;
     for polygon in polygons {
@@ -129,9 +141,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                     let vertex = roof.vertices[i as usize];
                     top(&vertex.at, vertex.fraction)
                 });
-                if polygons_intersect(&query, &face.map(|p| p.at)) {
-                    nearest = nearest.min(distance(&query, &face));
-                }
+                nearest = nearest.min(face_distance(&query, region.mask, &face));
             }
             for (ring, rises) in roof.rings() {
                 for (edge, rise) in ring.windows(2).zip(rises.windows(2)) {
@@ -140,9 +150,7 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                         continue;
                     }
                     let face = [top(&a, rise[0]), top(&b, rise[1]), show(&b, ground + base), show(&a, ground + base)];
-                    if polygons_intersect(&query, &face.map(|p| p.at)) {
-                        nearest = nearest.min(distance(&query, &face));
-                    }
+                    nearest = nearest.min(face_distance(&query, region.mask, &face));
                 }
             }
             Some(nearest)
@@ -159,11 +167,23 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
             })
             .collect();
 
-        let roof: SmallVec<[Vec<Vec2>; 1]> = rings.iter().map(|(_, top)| positions(top)).collect();
-        if meets_roof(&query, &roof)
-            && let Some((_, outer)) = rings.first()
-        {
-            nearest = nearest.min(distance(&query, outer));
+        if region.mask.is_whole() {
+            let roof: SmallVec<[Vec<Vec2>; 1]> =
+                rings.iter().map(|(_, top)| top.iter().map(|p| p.at).collect()).collect();
+            if meets_roof(&query, &roof)
+                && let Some((_, outer)) = rings.first()
+            {
+                nearest = nearest.min(distance(&query, outer));
+            }
+        } else {
+            // Clip the roof's triangles, not the footprint. A cut across
+            // a courtyard can split the roof and never creates a wall.
+            let top: Vec<_> = rings.iter().flat_map(|(_, top)| top).collect();
+            Tessellator::with_shared(|tessellator| {
+                for triangle in tessellator.triangulate(&polygon) {
+                    nearest = nearest.min(face_distance(&query, region.mask, &triangle.map(|i| *top[i as usize])));
+                }
+            });
         }
         for (ring, (bottom, top)) in polygon.iter().zip(&rings) {
             for i in 0..top.len() {
@@ -172,13 +192,33 @@ pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extru
                     continue;
                 }
                 let face = [top[i], top[j], bottom[j], bottom[i]];
-                if polygons_intersect(&query, &face.map(|p| p.at)) {
-                    nearest = nearest.min(distance(&query, &face));
-                }
+                nearest = nearest.min(face_distance(&query, region.mask, &face));
             }
         }
     }
     if nearest.is_finite() { Hit::At(nearest) } else { Hit::Miss }
+}
+
+/// Intersect a roof triangle or wall only where the tile still draws it.
+fn face_distance(query: &[Vec2], mask: &TileMask, face: &[Shown]) -> f64 {
+    let intersect = |face: &[Shown]| {
+        let positions: SmallVec<[Vec2; 8]> = face.iter().map(|p| p.at).collect();
+        if positions.len() >= 3 && polygons_intersect(query, &positions) {
+            distance(query, face)
+        } else {
+            f64::INFINITY
+        }
+    };
+    if mask.is_whole() {
+        return intersect(face);
+    }
+    let mut nearest = f64::INFINITY;
+    for part in mask {
+        let mut clipped = SmallVec::<[Shown; 8]>::from_slice(face);
+        Bounds::part(part).clip(&mut clipped, |p| p.tile, Shown::lerp);
+        nearest = nearest.min(intersect(&clipped));
+    }
+    nearest
 }
 
 /// Whether `query` meets the roof of `rings`, an outer ring and its holes,

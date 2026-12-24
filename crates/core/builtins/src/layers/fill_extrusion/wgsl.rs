@@ -53,6 +53,9 @@ const FILL_EXTRUSION_PATTERN_FRAGMENT: &str = concat!(
     r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
     @location(0) lighting: vec4<f32>,
     @location(1) pos_a: vec2<f32>,
     @location(2) pos_b: vec2<f32>,
@@ -78,6 +81,10 @@ struct FragmentInput {
     r"
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef PARTIAL_TILE",
+    crate::layers::tile_coverage::clip_wgsl!(),
+    r"
+#endif
     let tileProps = tilePropsVector[globalIndex.value];
 
 #ifdef HAS_UNIFORM_u_pattern_from
@@ -141,6 +148,9 @@ const FILL_EXTRUSION_FRAGMENT: &str = concat!(
     r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
     @location(0) color: vec4<f32>,
 #ifdef ELEVATION_COLOR
     @location(1) elevation: f32,
@@ -201,6 +211,10 @@ fn elevation_color(elevation: f32, run: vec3<f32>) -> vec4<f32> {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef PARTIAL_TILE",
+    crate::layers::tile_coverage::clip_wgsl!(),
+    r"
+#endif
 #ifdef SHADOWS
     var shadow_weight = 0.0;
     if (in.shadow_coord.w > 0.0) {
@@ -334,6 +348,9 @@ macro_rules! plain_declarations {
             r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
     @location(0) color: vec4<f32>,
 #ifdef ELEVATION_COLOR
     @location(1) elevation: f32,
@@ -415,6 +432,9 @@ macro_rules! pattern_declarations {
             r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
     @location(0) lighting: vec4<f32>,
     @location(1) pos_a: vec2<f32>,
     @location(2) pos_b: vec2<f32>,
@@ -705,6 +725,9 @@ macro_rules! wall {
     let t = f32(in.pos.y);
     let z = select(baseZ, heightZ, t > 0.0);
 
+#ifdef PARTIAL_TILE
+    out.v_tile_at = (at - drawable.tile_part.xy) * drawable.tile_part.zw;
+#endif
     out.position = projectTileFor3D(at, z, projectionVector[globalIndex.value]);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -734,6 +757,9 @@ fn main(in: VertexInput) -> VertexOutput {
         roof_surface!(),
         stand!("in.ground_height"),
         r#"
+#ifdef PARTIAL_TILE
+    out.v_tile_at = (roofPos - drawable.tile_part.xy) * drawable.tile_part.zw;
+#endif
     out.position = projectTileFor3D(roofPos, heightZ, projectionVector[globalIndex.value]);
 
     // The walls' color, which a roof without one of its own has.
@@ -957,6 +983,9 @@ fn main(in: VertexInput) -> VertexOutput {
         roof_surface!(),
         stand!("in.ground_height"),
         r#"
+#ifdef PARTIAL_TILE
+    out.v_tile_at = (roofPos - drawable.tile_part.xy) * drawable.tile_part.zw;
+#endif
     out.position = projectTileFor3D(roofPos, heightZ, projectionVector[globalIndex.value]);
 
     let projection = projectionVector[globalIndex.value];
@@ -1034,6 +1063,9 @@ pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: WgslSource = WgslSource {
         r#"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
 #ifndef OCCLUSION_RESOLVE
     @location(0) from_wall: vec2<f32>,
     @location(1) @interpolate(flat) wall: vec2<f32>,
@@ -1077,6 +1109,9 @@ fn main(in: VertexInput) -> VertexOutput {
     let side = 2.0 * f32(in.pos.y) - 1.0;
     let reach = drawable.ground_occlusion_radius.y;
     let at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + vec2<f32>(-along.y, along.x) * side) * reach;
+#ifdef PARTIAL_TILE
+    out.v_tile_at = (at - drawable.tile_part.xy) * drawable.tile_part.zw;
+#endif
     out.position = projectTileFor3D(at, 0.0, projectionVector[globalIndex.value]);
 
 #ifndef OCCLUSION_RESOLVE
@@ -1089,10 +1124,13 @@ fn main(in: VertexInput) -> VertexOutput {
 }
 "#
     )),
-    fragment: Some(
+    fragment: Some(concat!(
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
+#ifdef PARTIAL_TILE
+    @location(8) v_tile_at: vec2<f32>,
+#endif
 #ifndef OCCLUSION_RESOLVE
     @location(0) from_wall: vec2<f32>,
     @location(1) @interpolate(flat) wall: vec2<f32>,
@@ -1101,6 +1139,10 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef PARTIAL_TILE",
+        crate::layers::tile_coverage::clip_wgsl!(),
+        r"
+#endif
 #ifdef OCCLUSION_RESOLVE
     let occluded = textureSample(ground_occlusion, ground_occlusion_sampler, in.position.xy / paintParams.world_size).r;
     return vec4<f32>(0.0, 0.0, 0.0, occluded);
@@ -1112,6 +1154,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #endif
 }
 ",
-    ),
+    )),
     prelude: None,
 };
