@@ -504,6 +504,8 @@ pub enum DynamicLayerError {
     DuplicateAttributeName(String),
     #[error("invalid resource property '{property}': {reason}")]
     InvalidResource { property: String, reason: &'static str },
+    #[error("invalid layout property '{property}': {reason}")]
+    InvalidLayoutProperty { property: String, reason: &'static str },
     #[error("invalid map property '{property}': {reason}")]
     InvalidMapProperty { property: String, reason: &'static str },
 }
@@ -560,6 +562,20 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
             }
             if let DynamicDefault::Enum { variants, default } = inner.as_ref() {
                 validate_enum(prop_name, variants, *default)?;
+            }
+        }
+        if prop.scope == PropertyScope::Layout {
+            if prop.transitions {
+                return Err(DynamicLayerError::InvalidLayoutProperty {
+                    property: prop_name.to_owned(),
+                    reason: "layout properties do not support transitions",
+                });
+            }
+            if prop.paint_lays_out {
+                return Err(DynamicLayerError::InvalidLayoutProperty {
+                    property: prop_name.to_owned(),
+                    reason: "layout properties cannot set paint_lays_out",
+                });
             }
         }
         if prop.resource.is_some() {

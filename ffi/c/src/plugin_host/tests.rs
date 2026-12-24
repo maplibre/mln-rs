@@ -1715,6 +1715,58 @@ fn failed_plugin_entry_rolls_back_staged_registrations_and_allows_retry() {
     );
 }
 
+/// Registers a layer with a float layout property for each `transitions` in
+/// the JSON descriptor: unset, `false` and `true`.
+unsafe extern "C" fn layout_transitions_entry(
+    host: *const mln_plugin_host,
+    user_data: *mut c_void,
+    _config: mln_buffer_view,
+    _out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    // SAFETY: valid host and test context.
+    let raw_host = unsafe { &*host.cast::<PluginHost>() };
+    let results = unsafe { &mut *user_data.cast::<Vec<Result<(), (mln_status, String)>>>() };
+    let cbs = RegistrationCallbacks {
+        size: size_of::<RegistrationCallbacks>() as u32,
+        flags: 0,
+        invoke: Some(rollback_noop_invoke),
+        user_data: core::ptr::null_mut(),
+        release_user_data: None,
+    };
+    for (name, transitions) in [("test.unset", None), ("test.false", Some(false)), ("test.true", Some(true))] {
+        let desc = LayerDescJson {
+            name: name.into(),
+            properties: vec![PropertyDescJson {
+                name: "size".into(),
+                scope: PropertyScopeJson::Layout,
+                data_driven: false,
+                paint_lays_out: false,
+                attribute_name: String::new(),
+                default: PropertyDefaultJson::Float { value: 1.0 },
+                transitions,
+            }],
+            ..LayerDescJson::default()
+        };
+        let req = serde_json::to_vec(&desc).expect("json");
+        let result = host_call(raw_host, HostOp::RegisterLayer, 0, &req, register_callbacks_payload(&cbs));
+        results.push(result.map(|_| ()));
+    }
+    MLN_STATUS_OK
+}
+
+#[test]
+fn layout_property_that_asks_for_transitions_is_rejected() {
+    let mut results: Vec<Result<(), (mln_status, String)>> = Vec::new();
+    let builder = new_builder();
+    let module = entry_module(Some(layout_transitions_entry), (&raw mut results).cast(), &[]);
+    // SAFETY: live builder and local module.
+    assert_eq!(unsafe { mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    crate::base::tests::dispose(builder);
+
+    let message = "property 'size': layout properties do not support transitions".to_owned();
+    assert_eq!(results, [Ok(()), Ok(()), Err((STATUS_INVALID_ARGUMENT, message))]);
+}
+
 unsafe extern "C" fn failing_reply_writer(
     _context: *mut c_void,
     _reply: BufferView,

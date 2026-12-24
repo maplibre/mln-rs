@@ -768,7 +768,7 @@ fn validate_layer_type(desc: &LayerDescJson) -> Result<ValidatedLayerDesc, Error
                 paint_lays_out: p.paint_lays_out,
                 attribute_name: &p.attribute_name,
                 default,
-                transitions: scope == SdkPropertyScope::Paint && p.effective_transitions(),
+                transitions: p.effective_transitions(),
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
