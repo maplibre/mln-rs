@@ -11,6 +11,8 @@ uniform_block! {
     pub struct LineDrawableUBO {
         /// Origin and XY scale mapping the visible part to a full tile.
         pub tile_part: [f32; 4],
+        pub shadow_flat: [f32; 4],
+        pub shadow_globe: [f32; 4],
         pub ratio: f32,
 
         // Interpolations
@@ -33,6 +35,8 @@ uniform_block! {
     pub struct LinePatternDrawableUBO {
         /// Origin and XY scale mapping the visible part to a full tile.
         pub tile_part: [f32; 4],
+        pub shadow_flat: [f32; 4],
+        pub shadow_globe: [f32; 4],
         pub ratio: f32,
 
         // Interpolations
@@ -70,6 +74,8 @@ uniform_block! {
     pub struct LineSDFDrawableUBO {
         /// Origin and XY scale mapping the visible part to a full tile.
         pub tile_part: [f32; 4],
+        pub shadow_flat: [f32; 4],
+        pub shadow_globe: [f32; 4],
         pub patternscale_a: [f32; 2],
         pub patternscale_b: [f32; 2],
         pub tex_y_a: f32,
@@ -122,10 +128,10 @@ uniform_block! {
 }
 
 uniform_block! {
-    /// Shadow darkening and bias, and rows mapping clip X, Y, W and 1
-    /// to the shadow map's UV and depth.
+    /// Shadow darkening and bias, and the frame's receiver transform.
     pub struct LineShadowUBO {
         pub params: [f32; 4],
+        pub flat_z: [f32; 4],
         pub row0: [f32; 4],
         pub row1: [f32; 4],
         pub row2: [f32; 4],
@@ -133,14 +139,14 @@ uniform_block! {
 }
 
 /// Any line per-drawable uniform block, as large as the largest,
-/// `LineSDFDrawableUBO`'s 80 bytes: the element of the buffer that the draws
+/// `LineSDFDrawableUBO`'s 112 bytes: the element of the buffer that the draws
 /// of a layer's programs write.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C, align(16))]
 pub struct LineDrawableUnionUBO {
-    bytes: [u8; 80],
+    bytes: [u8; 112],
 }
-const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 5 * 16);
+const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 7 * 16);
 
 /// Any line per-tile uniform block, as large as the largest,
 /// `LinePatternTilePropsUBO`'s 64 bytes: the element of the buffer that the

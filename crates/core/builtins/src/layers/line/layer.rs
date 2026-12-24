@@ -531,8 +531,7 @@ impl Layer for RenderLineLayer {
         let opacity = *paint.line_layer_opacity.uniform();
         let blend = *paint.line_layer_blend.uniform();
         let shadow = cx.frame.shadow.as_deref().filter(|_| raised);
-        let receiver = shadow.and_then(FrameShadow::view_receiver);
-        let map = shadow.filter(|_| receiver.is_some()).map(FrameShadow::map);
+        let map = shadow.map(FrameShadow::map);
         let mut casts = false;
         let depth_passes = DepthPasses::new(paint, cx.base.writes_late_depth, cx.frame);
         // On targets that can't share depth with a composite, a normal
@@ -573,7 +572,9 @@ impl Layer for RenderLineLayer {
                     mesh.bind_vertices(res, &binding);
                 }
             }
-            cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
+            if !raised {
+                cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
+            }
             cached.receive(res, map);
             for mesh in cached.meshes() {
                 refresh_paint_attributes(mesh, res, changes, |res| {
@@ -582,12 +583,14 @@ impl Layer for RenderLineLayer {
             }
             let mask = if raised { tile.mask() } else { &TileMask::Whole };
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
-            if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
-                let transform = TileTransform {
-                    translate: *paint.line_translate.uniform(),
-                    anchor: *paint.line_translate_anchor.uniform(),
-                    matrix: if raised && !cx.frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
-                };
+            let transform = TileTransform {
+                translate: *paint.line_translate.uniform(),
+                anchor: *paint.line_translate_anchor.uniform(),
+                matrix: if raised && !cx.frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
+            };
+            let receiver =
+                shadow.filter(|_| cached.map_aligned).map_or_default(|s| s.tile_receiver(&tile.tile_id, transform));
+            if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res, receiver) {
                 // Keep zero-height lines above the globe and a stroke
                 // above the depth of a casing drawn before a volume.
                 let bias = if raised { -SCENE_DEPTH_SETBACK } else { 0.0 };
@@ -624,9 +627,12 @@ impl Layer for RenderLineLayer {
         }
 
         let props = Self::props(&cx.values.evaluated, raised, if direct { opacity } else { 1.0 }, cx.frame);
-        if let (Some(shadow), Some([row0, row1, row2])) = (shadow, receiver) {
+        if let Some(shadow) = shadow {
+            let receiver = shadow.frame_receiver();
+            let [row0, row1, row2] = receiver.globe_rows;
             let [r, g, b] = shadow.ground_darkening(cx.frame.light, props.lighting_mix);
-            let block = LineShadowUBO { params: [r, g, b, shadow.receiver_bias()], row0, row1, row2 };
+            let block =
+                LineShadowUBO { params: [r, g, b, shadow.receiver_bias()], flat_z: receiver.flat_z, row0, row1, row2 };
             out.main().block(&block);
         }
         if casts {
@@ -974,6 +980,7 @@ impl RenderLineLayer {
         cached: &LineTile,
         frame: &LayerFrame<'_>,
         res: &mut Resources<'_>,
+        receiver: mln_engine::draw::shadow::ShadowTileReceiver,
     ) -> Option<LineBlocks> {
         let LineUniformTile { tile_id, bucket: tile_bucket, binders } = *tile;
         let line_atlas = &self.dashes;
@@ -990,6 +997,8 @@ impl RenderLineLayer {
         let blocks = match cached.line_type {
             LineType::Simple | LineType::Gradient => LineBlocks::Simple(LineDrawableUBO {
                 tile_part: [0.0; 4],
+                shadow_flat: receiver.flat,
+                shadow_globe: receiver.globe,
                 ratio,
                 color_t: binders.line_color.interpolation_factor(zoom),
                 blur_t: binders.line_blur.interpolation_factor(zoom),
@@ -1004,6 +1013,8 @@ impl RenderLineLayer {
                     cached.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
                 let drawable = LinePatternDrawableUBO {
                     tile_part: [0.0; 4],
+                    shadow_flat: receiver.flat,
+                    shadow_globe: receiver.globe,
                     ratio,
                     blur_t: binders.line_blur.interpolation_factor(zoom),
                     opacity_t: binders.line_opacity.interpolation_factor(zoom),
@@ -1075,6 +1086,8 @@ impl RenderLineLayer {
 
                 let drawable = LineSDFDrawableUBO {
                     tile_part: [0.0; 4],
+                    shadow_flat: receiver.flat,
+                    shadow_globe: receiver.globe,
                     patternscale_a: sdf.patternscale_a,
                     patternscale_b: sdf.patternscale_b,
                     tex_y_a: sdf.tex_y_a,

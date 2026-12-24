@@ -1,4 +1,4 @@
-use mln_engine::draw::shadow::hlsl::SHADOW_SAMPLE;
+use mln_engine::draw::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
 use mln_gfx::shaders::source::HlslSource;
 
 /// Depth needs paint and coverage only. Shade surviving color fragments.
@@ -175,8 +175,14 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     }
 #endif
 #ifdef SHADOWS
-    float4 seen = float4(output.position.xyw, 1.0);
-    output.shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+    output.shadow_coord = shadow_coord_3d(
+#ifdef LINE_HEIGHT
+        extrudedPos, input.a_height,
+#else
+        pos, 0.0,
+#endif
+        drawableVector[ubo_index].shadow_flat, shadow.flat_z, drawableVector[ubo_index].shadow_globe.xyz,
+        shadow.row0.xyz, shadow.row1.xyz, shadow.row2.xyz);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -227,6 +233,9 @@ struct Varyings {
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {
@@ -358,6 +367,9 @@ struct Varyings {
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {
@@ -548,6 +560,9 @@ struct Varyings {
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {

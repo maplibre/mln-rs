@@ -141,6 +141,9 @@ pub static LINE: Program = Program {
 
 pub static LINE_VIEWPORT: Program = Program {
     name: "LineViewportShader",
+    defines: &[LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE],
+    textures: &[LINE_COLOR_RAMP],
+    buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,
@@ -213,6 +216,9 @@ pub static LINE_PATTERN: Program = Program {
 
 pub static LINE_PATTERN_VIEWPORT: Program = Program {
     name: "LinePatternViewportShader",
+    defines: &[LINE_HEIGHT_DEFINE],
+    textures: &[IMAGE],
+    buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,
@@ -288,6 +294,9 @@ pub static LINE_SDF: Program = Program {
 
 pub static LINE_SDF_VIEWPORT: Program = Program {
     name: "LineSDFViewportShader",
+    defines: &[LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE],
+    textures: &[IMAGE, LINE_COLOR_RAMP],
+    buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,

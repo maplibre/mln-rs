@@ -14,7 +14,7 @@ const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
 }
 
 macro_rules! line_geometry {
-    (Map, helpers) => { "" };
+    (Map, helpers) => { mln_engine::draw::shadow::wgsl::shadow_project!() };
     (Viewport, helpers) => {
         r"
 // Project the incoming and outgoing tangents before choosing a join.
@@ -138,8 +138,14 @@ macro_rules! project_line {
     }
 #endif
 #ifdef SHADOWS
-    let seen = vec4<f32>(position.xyw, 1.0);
-    out.v_shadow_coord = vec3<f32>(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+    out.v_shadow_coord = shadow_coord_3d(
+#ifdef LINE_HEIGHT
+        extrudedPos, in.height,
+#else
+        pos, 0.0,
+#endif
+        drawable.shadow_flat, shadow.flat_z, drawable.shadow_globe.xyz,
+        shadow.row0.xyz, shadow.row1.xyz, shadow.row2.xyz, projection);
 #endif
     // Calculate gamma scale
     let extrude_length_without_perspective = length(dist);

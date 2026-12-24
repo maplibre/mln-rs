@@ -55,7 +55,7 @@ macro_rules! finish_raised_line {
 }
 
 macro_rules! line_geometry {
-    (Map, helpers) => { "" };
+    (Map, helpers) => { mln_engine::draw::shadow::msl::shadow_project!() };
     (Viewport, helpers) => {
         r"
 // Project the incoming and outgoing tangents before choosing a join.
@@ -173,8 +173,14 @@ macro_rules! project_line {
         clip_position.z = max(clip_position.z, 0.0);
     }
 #if defined(SHADOWS)
-    const float4 seen = float4(position.xyw, 1.0);
-    const float3 shadow_coord = float3(dot(shadow.row0, seen), dot(shadow.row1, seen), dot(shadow.row2, seen));
+    const float3 shadow_coord = shadow_coord_3d(
+#if defined(LINE_HEIGHT)
+        extrudedPos, vertx.height,
+#else
+        pos, 0.0,
+#endif
+        drawable.shadow_flat, shadow.flat_z, drawable.shadow_globe.xyz,
+        shadow.row0.xyz, shadow.row1.xyz, shadow.row2.xyz, projectionVector[uboIndex]);
 #endif
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);
