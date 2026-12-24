@@ -5,7 +5,8 @@
 //! and match the C struct layouts identically across 32-bit (including
 //! `wasm32-unknown-unknown`) and 64-bit targets.
 
-use crate::AbiError;
+use crate::wire::WireLayerBlend;
+use crate::{AbiError, decode_wire};
 
 // Primitive & slice POD helpers
 
@@ -511,8 +512,7 @@ pub struct EvaluationResultPod {
     pub needs_repaint: bool,
     pub repaint_after_ns: Option<u64>,
     pub reads_collision_shapes: bool,
-    pub reads_backdrop: bool,
-    pub blends: bool,
+    pub blend: WireLayerBlend,
     pub casts_shadow: bool,
     pub placement: Option<PlacementParamsPod>,
 }
@@ -538,13 +538,12 @@ impl EvaluationResultPod {
         buf[35] = u8::from(self.needs_repaint);
         buf[36] = u8::from(self.repaint_after_ns.is_some());
         buf[37] = u8::from(self.reads_collision_shapes);
-        buf[38] = u8::from(self.reads_backdrop);
-        buf[39] = u8::from(self.blends);
+        buf[38] = self.blend as u8;
         if let Some(placement) = self.placement {
-            buf[40] = 1;
+            buf[39] = 1;
             buf[48..80].copy_from_slice(&placement.to_bytes());
         }
-        buf[41] = u8::from(self.casts_shadow);
+        buf[40] = u8::from(self.casts_shadow);
         buf
     }
 
@@ -561,8 +560,9 @@ impl EvaluationResultPod {
         } else {
             None
         };
+        let blend = decode_wire(&bytes[38..39]).map_err(|_| AbiError::InvalidValue("unknown layer blend"))?;
         let repaint_after_ns = if bytes[36] != 0 { Some(read_u64(bytes, 8)) } else { None };
-        let placement = if bytes[40] != 0 { Some(PlacementParamsPod::from_bytes(&bytes[48..80])?) } else { None };
+        let placement = if bytes[39] != 0 { Some(PlacementParamsPod::from_bytes(&bytes[48..80])?) } else { None };
         Ok(Self {
             passes: read_u32(bytes, 4),
             solid_color,
@@ -571,9 +571,8 @@ impl EvaluationResultPod {
             needs_repaint: bytes[35] != 0,
             repaint_after_ns,
             reads_collision_shapes: bytes[37] != 0,
-            reads_backdrop: bytes[38] != 0,
-            blends: bytes[39] != 0,
-            casts_shadow: bytes[41] != 0,
+            blend,
+            casts_shadow: bytes[40] != 0,
             placement,
         })
     }

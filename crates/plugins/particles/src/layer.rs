@@ -184,14 +184,10 @@ impl LayerInstance for ParticleOverlayInstance {
         let animated = overlay_has_motion(evaluated)
             && (!particle_time.is_finite() || particle_time < 0.0)
             && cx.time_point_ns().is_some();
-        let layer_blend = layer_blend_from_index(evaluated.paint_enum(SLOT_LAYER_BLEND).unwrap_or(0));
-        let blends = layer_blend != LayerBlend::Normal;
-        let reads_backdrop = !matches!(layer_blend, LayerBlend::Normal | LayerBlend::Screen | LayerBlend::PlusLighter);
         Evaluation {
             passes: RenderPasses::TRANSLUCENT,
             needs_repaint: animated,
-            reads_backdrop,
-            blends,
+            blend: layer_blend_from_index(evaluated.paint_enum(SLOT_LAYER_BLEND).unwrap_or(0)),
             ..Evaluation::default()
         }
     }

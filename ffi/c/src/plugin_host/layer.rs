@@ -43,7 +43,7 @@ use crate::generated::types::MLN_STATUS_UNSUPPORTED;
 use crate::log_target;
 use crate::plugin_host::context::{HostEvaluateCx, HostPrepareCx, HostTileCx, HostUpdateCx};
 use crate::plugin_host::query::HostFrameQueryCx;
-use crate::plugin_host::resources::HostDraws;
+use crate::plugin_host::resources::{HostDraws, to_layer_blend};
 use crate::plugin_host::{
     BorrowedEntry, CallScope, GuestTarget, HandleOwner, HostReply, abi_error, from_projection_variant_pod,
     instant_to_ns, next_handle, parse_registration_target, passes_from_flags, to_translate_anchor_pod, validate_color,
@@ -322,8 +322,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
             draws_on_ground: false,
             repaint: Repaint::from_plugin(out.needs_repaint, repaint_at),
             reads_collision_shapes: out.reads_collision_shapes,
-            reads_backdrop: out.reads_backdrop,
-            blends: out.blends,
+            blend: to_layer_blend(out.blend),
             casts_shadow: out.casts_shadow,
             placement,
             ..Evaluation::NONE

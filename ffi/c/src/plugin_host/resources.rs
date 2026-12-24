@@ -200,7 +200,7 @@ fn to_sampler(s: WireSamplerState) -> SamplerState {
     }
 }
 
-fn to_layer_blend(blend: WireLayerBlend) -> LayerBlendType {
+pub(crate) fn to_layer_blend(blend: WireLayerBlend) -> LayerBlendType {
     match blend {
         WireLayerBlend::Normal => LayerBlendType::Normal,
         WireLayerBlend::Multiply => LayerBlendType::Multiply,
