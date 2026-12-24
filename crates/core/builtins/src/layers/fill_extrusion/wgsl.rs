@@ -53,7 +53,7 @@ const FILL_EXTRUSION_PATTERN_FRAGMENT: &str = concat!(
     r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
     @location(0) lighting: vec4<f32>,
@@ -81,7 +81,7 @@ struct FragmentInput {
     r"
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-#ifdef TILE_CLIP",
+#ifdef PARTIAL_TILE",
     crate::layers::tile_coverage::clip_wgsl!(),
     r"
 #endif
@@ -148,7 +148,7 @@ const FILL_EXTRUSION_FRAGMENT: &str = concat!(
     r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
     @location(0) color: vec4<f32>,
@@ -211,7 +211,7 @@ fn elevation_color(elevation: f32, run: vec3<f32>) -> vec4<f32> {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-#ifdef TILE_CLIP",
+#ifdef PARTIAL_TILE",
     crate::layers::tile_coverage::clip_wgsl!(),
     r"
 #endif
@@ -348,7 +348,7 @@ macro_rules! plain_declarations {
             r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
     @location(0) color: vec4<f32>,
@@ -432,7 +432,7 @@ macro_rules! pattern_declarations {
             r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
     @location(0) lighting: vec4<f32>,
@@ -725,7 +725,7 @@ macro_rules! wall {
     let t = f32(in.pos.y);
     let z = select(baseZ, heightZ, t > 0.0);
 
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     out.v_tile_at = (at - drawable.tile_part.xy) * drawable.tile_part.zw;
 #endif
     out.position = projectTileFor3D(at, z, projectionVector[globalIndex.value]);
@@ -757,7 +757,7 @@ fn main(in: VertexInput) -> VertexOutput {
         roof_surface!(),
         stand!("in.ground_height"),
         r#"
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     out.v_tile_at = (roofPos - drawable.tile_part.xy) * drawable.tile_part.zw;
 #endif
     out.position = projectTileFor3D(roofPos, heightZ, projectionVector[globalIndex.value]);
@@ -983,7 +983,7 @@ fn main(in: VertexInput) -> VertexOutput {
         roof_surface!(),
         stand!("in.ground_height"),
         r#"
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     out.v_tile_at = (roofPos - drawable.tile_part.xy) * drawable.tile_part.zw;
 #endif
     out.position = projectTileFor3D(roofPos, heightZ, projectionVector[globalIndex.value]);
@@ -1063,7 +1063,7 @@ pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: WgslSource = WgslSource {
         r#"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
 #ifndef OCCLUSION_RESOLVE
@@ -1109,7 +1109,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let side = 2.0 * f32(in.pos.y) - 1.0;
     let reach = drawable.ground_occlusion_radius.y;
     let at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + vec2<f32>(-along.y, along.x) * side) * reach;
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     out.v_tile_at = (at - drawable.tile_part.xy) * drawable.tile_part.zw;
 #endif
     out.position = projectTileFor3D(at, 0.0, projectionVector[globalIndex.value]);
@@ -1128,7 +1128,7 @@ fn main(in: VertexInput) -> VertexOutput {
         r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
-#ifdef TILE_CLIP
+#ifdef PARTIAL_TILE
     @location(8) v_tile_at: vec2<f32>,
 #endif
 #ifndef OCCLUSION_RESOLVE
@@ -1139,7 +1139,7 @@ struct FragmentInput {
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-#ifdef TILE_CLIP",
+#ifdef PARTIAL_TILE",
         crate::layers::tile_coverage::clip_wgsl!(),
         r"
 #endif

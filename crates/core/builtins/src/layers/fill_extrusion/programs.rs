@@ -29,11 +29,11 @@ pub(crate) const WALL_OCCLUSION_DEFINE: &str = "WALL_OCCLUSION";
 
 /// Only partial fallbacks need a fragment discard. Whole tiles can use
 /// early depth rejection even when other tiles of the layer are clipped.
-const TILE_CLIP_DEFINE: &str = "TILE_CLIP";
-pub(crate) const TILE_CLIP: Define = FILL_EXTRUSION.define(TILE_CLIP_DEFINE);
+const PARTIAL_TILE_DEFINE: &str = "PARTIAL_TILE";
+pub(crate) const PARTIAL_TILE: Define = FILL_EXTRUSION.define(PARTIAL_TILE_DEFINE);
 
 /// The defines that the roofs' and walls' text tests.
-const FILL_EXTRUSION_DEFINES: &[&str] = &[TILE_CLIP_DEFINE, WALL_OCCLUSION_DEFINE];
+const FILL_EXTRUSION_DEFINES: &[&str] = &[PARTIAL_TILE_DEFINE, WALL_OCCLUSION_DEFINE];
 
 /// The define of the variant of [`FILL_EXTRUSION_GROUND_OCCLUSION`] that
 /// darkens the frame by what the other drew into the layer's target.
@@ -59,15 +59,15 @@ pub(crate) const GROUND_OCCLUSION: ProgramTexture =
 
 /// The defines of the programs that color their roofs or walls.
 const FILL_EXTRUSION_COLOR_DEFINES: &[&str] =
-    &[TILE_CLIP_DEFINE, ELEVATION_COLOR_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+    &[PARTIAL_TILE_DEFINE, ELEVATION_COLOR_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
 
 /// The defines of the pulled walls, which draw only under flat roofs.
 const FILL_EXTRUSION_PULLED_DEFINES: &[&str] =
-    &[TILE_CLIP_DEFINE, ELEVATION_COLOR_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+    &[PARTIAL_TILE_DEFINE, ELEVATION_COLOR_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
 
 /// The defines of the pattern programs, which don't color by elevation.
 const FILL_EXTRUSION_PATTERN_DEFINES: &[&str] =
-    &[TILE_CLIP_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+    &[PARTIAL_TILE_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
 
 /// The define of the variants that color by elevation.
 pub(crate) const ELEVATION_COLOR: Define = FILL_EXTRUSION.define(ELEVATION_COLOR_DEFINE);
@@ -425,7 +425,7 @@ pub static FILL_EXTRUSION_GROUND_OCCLUSION: Program = Program {
     ],
     textures: &[GROUND_OCCLUSION],
     properties: &[Property::new("base"), Property::new("height"), Property::new("opacity")],
-    defines: &[TILE_CLIP_DEFINE, OCCLUSION_RESOLVE_DEFINE],
+    defines: &[PARTIAL_TILE_DEFINE, OCCLUSION_RESOLVE_DEFINE],
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .msl(&msl::FILL_EXTRUSION_GROUND_OCCLUSION)
@@ -433,5 +433,5 @@ pub static FILL_EXTRUSION_GROUND_OCCLUSION: Program = Program {
         .glsl(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionGroundOcclusionShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION_ES)
-        .defines(&[TILE_CLIP_DEFINE]),
+        .defines(&[PARTIAL_TILE_DEFINE]),
 };

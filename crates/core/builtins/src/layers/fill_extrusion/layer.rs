@@ -954,7 +954,7 @@ impl Layer for RenderFillExtrusionLayer {
             let clip = !tile.mask().is_whole();
             // A drape holds the ground, not what stands on it.
             for draw in cached.draws.iter().filter(|_| !in_drape) {
-                draw.mesh.set_shader_define(res, programs::TILE_CLIP, clip);
+                draw.mesh.set_shader_define(res, programs::PARTIAL_TILE, clip);
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
                 if cached.opaque {
                     draw.mesh.set_color_mode(res, extrusion_color_mode(opaque));
@@ -987,7 +987,7 @@ impl Layer for RenderFillExtrusionLayer {
             if !in_drape && let Some(shadow) = shadow {
                 let caster_proj = shadow.caster_projection(&tile_id.to_unwrapped(), uniforms.transform);
                 for caster in &cached.shadow_casters {
-                    caster.mesh.set_shader_define(res, programs::TILE_CLIP, clip);
+                    caster.mesh.set_shader_define(res, programs::PARTIAL_TILE, clip);
                     if let Some(atlases) = &caster.atlases {
                         atlases.bind(&caster.mesh, res, cx.frame);
                     }
@@ -1029,8 +1029,8 @@ impl Layer for RenderFillExtrusionLayer {
                 cached.ground = geometry.draws(res, target, render_data, binders, &layer.paint);
             }
             let Some(ground) = &cached.ground else { continue };
-            ground.occluded.set_shader_define(res, programs::TILE_CLIP, clip);
-            ground.resolve.set_shader_define(res, programs::TILE_CLIP, clip);
+            ground.occluded.set_shader_define(res, programs::PARTIAL_TILE, clip);
+            ground.resolve.set_shader_define(res, programs::PARTIAL_TILE, clip);
             let into_target = Draw { depth: Depth::Off, ..Draw::DEFAULT };
             // The quads lie in the ground's plane, as the roof of an
             // extrusion without a height does: nearer by the setback, they
