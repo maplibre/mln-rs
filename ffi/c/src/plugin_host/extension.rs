@@ -31,6 +31,7 @@ use mln_style::types::VisibilityType;
 
 use crate::error::Error;
 use crate::plugin_host::context::{borrow_evaluate_cx, borrow_evaluated_layer};
+use crate::plugin_host::dispatch::ExclusiveHandle;
 use crate::plugin_host::{
     BorrowedEntry, CallScope, GLOBAL_HANDLES, GuestTarget, HandleOwner, HostReply, abi_error, from_color,
     from_overscaled_tile_id, lookup_borrowed, next_handle, parse_registration_target, plugin_error,
@@ -45,15 +46,20 @@ pub(crate) struct HostExprCompileCx<'a> {
     dependencies: Dependency,
 }
 
-fn borrow_compile_cx<'a>(handle: u64) -> Result<&'a mut HostExprCompileCx<'a>, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_compile_cx<'a>(handle: &'a mut ExclusiveHandle) -> Result<&'a mut HostExprCompileCx<'a>, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `MemberParse` call.
         Some(BorrowedEntry::ExprCompileCx(ptr)) => Ok(unsafe { &mut *ptr.cast::<HostExprCompileCx<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid expr_compile_cx handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid expr_compile_cx handle {}", handle.id()))),
     }
 }
 
-pub(crate) fn expr_compile(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn expr_compile(
+    owner: HandleOwner,
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let cx = borrow_compile_cx(handle)?;
     let ExprCompileReq { kind } = decode_wire(req).map_err(abi_error)?;
     let json_str =
@@ -356,31 +362,35 @@ pub(crate) fn register_feature_transform(owner: HandleOwner, req: &[u8], payload
     }))
 }
 
-fn borrow_transform_planner<'a>(handle: u64) -> Result<&'a mut TransformPlanner, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_transform_planner(handle: &mut ExclusiveHandle) -> Result<&mut TransformPlanner, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `FeatureTransformPlan` call.
         Some(BorrowedEntry::TransformPlanner(ptr)) => Ok(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid transform_plan handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid transform_plan handle {}", handle.id()))),
     }
 }
 
-fn borrow_transform_cx<'a>(handle: u64) -> Result<&'a mut TransformContext<'a>, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_transform_cx<'a>(handle: &'a mut ExclusiveHandle) -> Result<&'a mut TransformContext<'a>, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `FeatureTransformRun` call.
         Some(BorrowedEntry::TransformContext(ptr)) => Ok(unsafe { &mut *ptr.cast::<TransformContext<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid transform_cx handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid transform_cx handle {}", handle.id()))),
     }
 }
 
-fn borrow_transform_edits<'a>(handle: u64) -> Result<&'a mut TransformEdits, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_transform_edits(handle: &mut ExclusiveHandle) -> Result<&mut TransformEdits, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `FeatureTransformRun` call.
         Some(BorrowedEntry::TransformEdits(ptr)) => Ok(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid transform_builder handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid transform_builder handle {}", handle.id()))),
     }
 }
 
-pub(crate) fn transform_plan_attach(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_plan_attach(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let plan = borrow_transform_planner(handle)?;
     let TransformPlanAttachReq { target_layer, aux, empty_aux } = decode_wire(req).map_err(abi_error)?;
     let aux_ref = match &aux {
@@ -407,7 +417,7 @@ fn from_wire_feature_type(ft: WireFeatureType) -> FeatureType {
     }
 }
 
-pub(crate) fn transform_cx_info(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn transform_cx_info(handle: &mut ExclusiveHandle) -> Result<HostReply, Error> {
     let cx = borrow_transform_cx(handle)?;
     let reply = TransformCxInfoReply {
         tile_id: from_overscaled_tile_id(cx.tile_id()),
@@ -418,7 +428,7 @@ pub(crate) fn transform_cx_info(handle: u64) -> Result<HostReply, Error> {
     HostReply::wire_with_payload(&reply, cx.config().to_vec())
 }
 
-pub(crate) fn transform_cx_load_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_cx_load_feature(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_transform_cx(handle)?;
     let U32Req { value } = decode_wire(req).map_err(abi_error)?;
     let meta = cx.load_feature(value as usize).map_err(|err| Error::invalid_argument(err.to_string()))?;
@@ -432,7 +442,7 @@ pub(crate) fn transform_cx_load_feature(handle: u64, req: &[u8]) -> Result<HostR
     HostReply::wire(&reply)
 }
 
-pub(crate) fn transform_cx_feature_ring(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_cx_feature_ring(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_transform_cx(handle)?;
     let U32Req { value } = decode_wire(req).map_err(abi_error)?;
     let Some(ring) = cx.feature_ring(value as usize) else {
@@ -442,7 +452,7 @@ pub(crate) fn transform_cx_feature_ring(handle: u64, req: &[u8]) -> Result<HostR
     Ok(HostReply::payload(pod::encode_i16_pairs(&pairs)))
 }
 
-pub(crate) fn transform_cx_load_aux_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_cx_load_aux_feature(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_transform_cx(handle)?;
     let U32Req { value } = decode_wire(req).map_err(abi_error)?;
     let meta = cx.load_aux_feature(value as usize).map_err(|err| Error::invalid_argument(err.to_string()))?;
@@ -456,7 +466,7 @@ pub(crate) fn transform_cx_load_aux_feature(handle: u64, req: &[u8]) -> Result<H
     HostReply::wire(&reply)
 }
 
-pub(crate) fn transform_cx_aux_feature_ring(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_cx_aux_feature_ring(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_transform_cx(handle)?;
     let U32Req { value } = decode_wire(req).map_err(abi_error)?;
     let Some(ring) = cx.aux_feature_ring(value as usize) else {
@@ -466,14 +476,18 @@ pub(crate) fn transform_cx_aux_feature_ring(handle: u64, req: &[u8]) -> Result<H
     Ok(HostReply::payload(pod::encode_i16_pairs(&pairs)))
 }
 
-pub(crate) fn transform_builder_drop_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_builder_drop_feature(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let out = borrow_transform_edits(handle)?;
     let U32Req { value } = decode_wire(req).map_err(abi_error)?;
     out.drop_feature(value as usize).map_err(|err| Error::invalid_argument(err.to_string()))?;
     Ok(HostReply::empty())
 }
 
-pub(crate) fn transform_builder_replace_geometry(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn transform_builder_replace_geometry(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let out = borrow_transform_edits(handle)?;
     let TransformBuilderReplaceGeometryReq { feature_index, feature_type, ring_lengths } =
         decode_wire(req).map_err(abi_error)?;
