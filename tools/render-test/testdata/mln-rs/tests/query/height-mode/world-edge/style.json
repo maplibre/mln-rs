@@ -1,0 +1,70 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The northern edge of the world cuts off the top of a wide raised line.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        100,
+        36
+      ]
+    }
+  },
+  "center": [
+    0,
+    85.05
+  ],
+  "zoom": 10,
+  "pitch": 40,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.08,
+                  85.05,
+                  100
+                ],
+                [
+                  0.08,
+                  85.05,
+                  100
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 48
+      }
+    }
+  ]
+}

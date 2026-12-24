@@ -239,20 +239,29 @@ impl RenderOrchestrator {
                 continue;
             }
             let volume = mode.volume();
+            let ground = mode.ground(elevation);
+            let near_distance = if volume && !self.view.is_globe() {
+                self.view.volume_clip_distances(ground.is_some()).0
+            } else {
+                self.view.near_z()
+            };
             for (&source_id, layers) in &group.of_source {
                 let Some(source) = self.source_tiles(source_id) else {
                     continue;
                 };
                 let query = RenderedFeatureQuery {
-                    screen: &traced,
-                    ground: mode.ground(elevation),
+                    // A volume tests the projected mesh against the original
+                    // screen polygon. The ground trace only bounds its candidates.
+                    screen: if volume { geometry } else { &traced },
+                    ground,
+                    near_distance,
                     view: &self.view,
                     layers,
                     options,
                     global_state: self.global_state.as_deref(),
                     proj_matrix: &proj_matrix,
                 };
-                results_by_layer.extend(source.query_rendered_features(&query, volume)?);
+                results_by_layer.extend(source.query_rendered_features(&query, &traced, volume)?);
             }
         }
 

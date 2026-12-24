@@ -1,0 +1,73 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The raised line starts at x=101. The point misses the butt cap.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        94,
+        23
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.002,
+                  0,
+                  1000
+                ],
+                [
+                  0.03,
+                  0,
+                  1000
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 20
+      },
+      "layout": {
+        "line-cap": "butt"
+      }
+    }
+  ]
+}

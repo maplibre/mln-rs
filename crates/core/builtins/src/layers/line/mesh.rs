@@ -3,9 +3,10 @@
 //! one mesh at any line width, gap width and offset.
 
 use glam::DVec2;
+use mln_engine::draw::ground::FrameGround;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
-use mln_style::types::{LineCapType, LineJoinType};
+use mln_style::types::{HeightMode, LineCapType, LineJoinType};
 
 use crate::layers::segments::{Indexed, VertexBuffer, doubled};
 use crate::layers::subdivision::grid_crossings;
@@ -204,6 +205,11 @@ impl Position {
     }
 }
 
+/// Terrain toggles trigger a new layout. Only ground offsets need the terrain grid.
+pub(crate) fn pieces(mode: HeightMode, granularity: u32, terrain: bool) -> u32 {
+    if terrain && mode == HeightMode::Ground { granularity.max(FrameGround::MESH_SIZE) } else { granularity }
+}
+
 /// Subdivides at the same grid as a flat line. A segment with no
 /// horizontal length can still carry a change in height.
 pub(crate) fn raised_positions(
@@ -245,10 +251,11 @@ pub(crate) struct Elevation<'a> {
 #[derive(Default)]
 pub(crate) struct LineScratch {
     points: Vec<Position>,
-    triangles: Vec<[u32; 3]>,
+    pub(super) triangles: Vec<[u32; 3]>,
 }
 
-/// Adds the mesh of `line` to `vertices`, and its triangles to `triangles`.
+/// Adds the mesh of `line` to `vertices`, and packs its triangles for drawing
+/// when requested. Queries use the strip indices in `scratch` directly.
 /// A clipped line also adds a [`LineProgressVertex`] for each vertex to
 /// `progress`. A line of fewer than two distinct points, or a ring of fewer
 /// than three, adds nothing.
@@ -256,12 +263,13 @@ pub(crate) struct LineScratch {
 pub(crate) fn add_line(
     vertices: &mut Vec<LineLayoutVertex>,
     progress: &mut Vec<LineProgressVertex>,
-    triangles: &mut Indexed<'_>,
+    triangles: Option<&mut Indexed<'_>>,
     scratch: &mut LineScratch,
     line: &[Point<i16>],
     options: &LineOptions,
     elevation: Option<Elevation<'_>>,
 ) -> f64 {
+    scratch.triangles.clear();
     let points = &mut scratch.points;
     points.clear();
     let (units_per_meter, raised) = if let Some(elevation) = elevation {
@@ -283,7 +291,6 @@ pub(crate) fn add_line(
         .clip
         .map(|clip| Clip { clip, length: points.windows(2).map(|s| s[0].distance(s[1], units_per_meter)).sum() });
     let first = vertices.len();
-    scratch.triangles.clear();
     let mut buffers = Buffers { vertices, progress: clip.is_some().then_some(progress), raised };
     Strip {
         buffers: &mut buffers,
@@ -295,7 +302,9 @@ pub(crate) fn add_line(
         clip,
     }
     .add_line(points, options);
-    triangles.add(&mut buffers, first, scratch.triangles.iter().copied());
+    if let Some(triangles) = triangles {
+        triangles.add(&mut buffers, first, scratch.triangles.iter().copied());
+    }
     clip.map_or(0.0, |clip| clip.length)
 }
 
@@ -732,7 +741,7 @@ mod tests {
         let length = add_line(
             &mut Vec::new(),
             &mut progress,
-            &mut triangles,
+            Some(&mut triangles),
             &mut LineScratch::default(),
             &line,
             &options,
@@ -753,7 +762,7 @@ mod tests {
             add_line(
                 &mut Vec::new(),
                 &mut Vec::new(),
-                &mut triangles,
+                Some(&mut triangles),
                 &mut LineScratch::default(),
                 &line,
                 &LineOptions::default(),
@@ -774,7 +783,15 @@ mod tests {
         let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
         let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
         let options = LineOptions::default();
-        add_line(&mut vertices, &mut Vec::new(), &mut triangles, &mut LineScratch::default(), line, &options, None);
+        add_line(
+            &mut vertices,
+            &mut Vec::new(),
+            Some(&mut triangles),
+            &mut LineScratch::default(),
+            line,
+            &options,
+            None,
+        );
         // The right vertices' offsets are the opposite of the left ones'.
         let sign = if side == VertexSide::Left { 1.0 } else { -1.0 };
         vertices
@@ -804,7 +821,7 @@ mod tests {
         add_line(
             &mut vertices,
             &mut progress,
-            &mut triangles,
+            Some(&mut triangles),
             &mut LineScratch::default(),
             &line,
             &options,
@@ -849,7 +866,7 @@ mod tests {
             add_line(
                 &mut vertices,
                 &mut Vec::new(),
-                &mut triangles,
+                Some(&mut triangles),
                 &mut LineScratch::default(),
                 &line,
                 &options,

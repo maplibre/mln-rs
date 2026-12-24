@@ -28,11 +28,7 @@ pub(crate) fn compute(
 ) -> FrameTransform {
     let state = &transform.view;
     let world_size = world_size(state.scale());
-    let (proj_matrix, near) = if terrain {
-        (transform.proj_matrix, state.near_z())
-    } else {
-        (transform.near_clipped_proj_matrix, transform.near_clipped_near_z)
-    };
+    let proj_matrix = if terrain { transform.proj_matrix } else { transform.near_clipped_proj_matrix };
     let mut world_to_clip = proj_matrix * DMat4::from_scale(DVec3::new(world_size, world_size, 1.0));
     let far_depth = f64::from(depth_range_size);
     // Clip z over w from 0 to 1 is the 3D layers' depth over `far_depth`:
@@ -45,13 +41,12 @@ pub(crate) fn compute(
             ClipDepthRange::NegativeOneToOne => 2.0 * far_depth * z - w,
         },
     );
-    let far = state.far_z();
+    let (near_distance, far_distance) = state.volume_clip_distances(terrain);
     FrameTransform {
         matrix: world_to_clip,
         clip_depth_range,
-        // Where OpenGL's clip z, from -w at `near` to w at `far`, is 0.
-        near_distance: 2.0 * near * far / (far + near),
-        far_distance: far,
+        near_distance,
+        far_distance,
         far_depth,
         globe: state.is_globe(),
     }

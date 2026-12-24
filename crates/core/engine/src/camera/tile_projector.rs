@@ -57,6 +57,13 @@ impl<'a> TileProjector<'a> {
         self.view.projection().map_aligned_scale_at(self.view, tile_anchor, &self.tile_id)
     }
 
+    /// Line width and offset in tile units per pixel, relative to the
+    /// tile's Mercator scale.
+    #[must_use]
+    pub fn line_scale_at(&self, point: &Point<f64>) -> f64 {
+        self.view.projection().line_scale_at(self.view, point, &self.tile_id)
+    }
+
     /// Whether a point at `signed_distance_from_camera` lies past Mercator's
     /// far clip plane when the horizon is visible.
     #[must_use]

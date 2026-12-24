@@ -11,6 +11,7 @@ mod hlsl;
 #[rustfmt::skip]
 mod msl;
 pub mod programs;
+mod query;
 pub mod ubo;
 mod wgsl;
 

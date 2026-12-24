@@ -1,0 +1,69 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The line passes in front of the camera but is too close to draw. The center pixel is empty.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        128,
+        128
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 17,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.001,
+                  0,
+                  225
+                ],
+                [
+                  0.001,
+                  0,
+                  225
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A query finds a raised line before the building behind it.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        100,
+        181
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 14,
+  "pitch": 60,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "building"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.004,
+                    -0.004
+                  ],
+                  [
+                    0.004,
+                    -0.004
+                  ],
+                  [
+                    0.004,
+                    0.004
+                  ],
+                  [
+                    -0.004,
+                    0.004
+                  ],
+                  [
+                    -0.004,
+                    -0.004
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.015,
+                  -0.006,
+                  200
+                ],
+                [
+                  0.015,
+                  -0.006,
+                  200
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#ccc",
+        "fill-extrusion-height": 300
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
+      }
+    }
+  ]
+}

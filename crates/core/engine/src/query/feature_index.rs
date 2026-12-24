@@ -70,6 +70,11 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    /// Distance to the near plane in camera pixels, including the depth remap for Mercator volumes.
+    pub near_distance: f64,
+    /// The parts of this tile that finer tiles have not replaced.
+    pub mask: &'a crate::layer::TileMask,
+    pub(crate) contents: &'a crate::tile_store::contents::GeometryContents,
     /// The query's geometry. For a layer that draws 3D geometry
     /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)), it reaches along
     /// the lines of sight to where the view starts drawing, so that it holds
@@ -101,6 +106,14 @@ pub struct QueryRegion<'a> {
 /// What the hit tests of layers whose features stand at points share
 /// ([`Layer::hit`](crate::layer::Layer::hit)), as circles do.
 impl QueryRegion<'_> {
+    /// The layout that produced the candidate geometry, including its tile's
+    /// evaluated layout properties and subdivision settings.
+    #[must_use]
+    pub fn data<L: crate::layer::Layer>(&self, layer_id: &str) -> Option<crate::layer::TileData<'_, L>> {
+        use crate::layer::tile_input::input::Find;
+        <L::Input as Find<L::Style>>::laid(self.contents, layer_id)
+    }
+
     /// The height of the ground under `point` of the tile, in meters; 0
     /// without ground.
     #[must_use]
@@ -194,12 +207,12 @@ impl QueryRegion<'_> {
 /// How many times its padding a query reaches past its geometry in `tile`
 /// for the features aligned with the map: on the globe, which draws them
 /// the same size everywhere, they span more of the tile's units away from
-/// the equator, the most at the tile's edge nearest a pole
-/// ([`Projection::map_aligned_scale_at`](crate::camera::Projection::map_aligned_scale_at));
-/// 1 on Mercator.
+/// the equator, the most at the tile's edge nearest a pole. Where
+/// that scale exceeds 1, lines grow at least as much as symbols during
+/// the transition because the center's pixel scale is at least 1.
 pub(crate) fn map_aligned_padding_scale(view: &View, tile: &UnwrappedTileID) -> f64 {
     [0.0, f64::from(constants::EXTENT)]
-        .map(|y| view.projection().map_aligned_scale_at(view, &Point::new(0.0, y), tile))
+        .map(|y| view.projection().line_scale_at(view, &Point::new(0.0, y), tile))
         .into_iter()
         .fold(1.0, f64::max)
 }

@@ -74,8 +74,6 @@ pub(crate) struct TransformParameters {
     pub(crate) proj_matrix: DMat4,
     pub(crate) aligned_proj_matrix: DMat4,
     pub(crate) near_clipped_proj_matrix: DMat4,
-    /// The near plane of `near_clipped_proj_matrix`, in pixels.
-    pub(crate) near_clipped_near_z: f64,
     pub(crate) view: View,
     /// The pixel scale that the draws size what they size in pixels at
     /// ([`Projection::pixel_scale`]): `view`'s, or in a drape over the globe
@@ -98,18 +96,12 @@ impl TransformParameters {
         // grid, taking into account odd viewport sizes.
         let aligned_proj_matrix = state.projection_matrix_with(near_z, true);
 
-        // A second projection matrix for the layers that test depth as
-        // space (fill-extrusion), with the near plane farther out for depth
-        // precision: a fiftieth of the view's height. Any farther, and a steep
-        // view clips the roofs nearest it.
-        let near_clipped_near_z = f64::from(state.size().height) / 50.0;
-        let near_clipped_proj_matrix = state.projection_matrix_with(near_clipped_near_z, false);
+        let near_clipped_proj_matrix = state.projection_matrix_with(state.volume_near_z(), false);
 
         TransformParameters {
             proj_matrix,
             aligned_proj_matrix,
             near_clipped_proj_matrix,
-            near_clipped_near_z,
             pixel_scale: state.projection().pixel_scale(&state),
             view: state,
             tile_projections: TileProjections::default(),
@@ -138,7 +130,6 @@ impl TransformParameters {
             proj_matrix,
             aligned_proj_matrix: proj_matrix,
             near_clipped_proj_matrix: proj_matrix,
-            near_clipped_near_z: 0.0,
             view: view.clone(),
             pixel_scale,
             tile_projections: TileProjections::default(),

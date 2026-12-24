@@ -6,12 +6,13 @@ use mln_style::{constants, sort};
 use super::SourceTiles;
 use crate::camera::VerticalPerspectiveProjection;
 use crate::query::feature_index::map_aligned_padding_scale;
-use crate::tile::{DataTileID, UnwrappedTileID};
+use crate::tile::UnwrappedTileID;
 use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
 
 impl SourceTiles {
     /// The features the source's rendered tiles draw in `query.screen`, screen
-    /// points from the top left, traced past the globe's limb
+    /// points from the top left. The candidate footprint follows `geometry`,
+    /// traced over terrain and past the globe's limb
     /// ([`query_screen_geometry`](crate::query::feature_index::query_screen_geometry)).
     /// With `query.ground`, the ground a frame drew of the terrain, a point finds
     /// features where its line of sight first meets the ground; else, and
@@ -24,11 +25,12 @@ impl SourceTiles {
     pub(crate) fn query_rendered_features(
         &self,
         query: &RenderedFeatureQuery<'_>,
+        geometry: &[crate::geo::ScreenCoordinate],
         volume: bool,
     ) -> Result<crate::query::feature_index::QueryResults, mln_style::error::Error> {
         use crate::camera::tile_coordinate::TileCoordinate;
 
-        let &RenderedFeatureQuery { screen: geometry, ground, view, layers, .. } = query;
+        let &RenderedFeatureQuery { ground, view, layers, .. } = query;
         let feature_state = &self.info.feature_state;
 
         let mut result = crate::query::feature_index::QueryResults::default();
@@ -157,8 +159,7 @@ impl SourceTiles {
 
         // Sorted by (z, y, x, wrap), so that a tile's world copies follow
         // one another.
-        let mut sorted_tiles: Vec<(&UnwrappedTileID, &DataTileID)> =
-            self.rendered.iter().map(|(id, entry)| (id, &entry.key)).collect();
+        let mut sorted_tiles: Vec<_> = self.rendered.iter().collect();
         sorted_tiles.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.canonical.x, id.wrap));
 
         let max_pitch_scale_factor = view.max_pitch_scale_factor() as f32;
@@ -171,8 +172,8 @@ impl SourceTiles {
         let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
         let mut canonical_tile_start = 0;
 
-        for (id, key) in sorted_tiles {
-            let Some(tile) = self.tile(key) else {
+        for (id, entry) in sorted_tiles {
+            let Some(tile) = self.tile(&entry.key) else {
                 continue;
             };
             let Some(contents) = tile.contents().and_then(Contents::geometry) else {
@@ -226,7 +227,7 @@ impl SourceTiles {
                 let mut found = crate::query::feature_index::QueryResults::default();
                 let copy_id = copy.overscale_to(tile.id.overscaled_z);
                 contents.query_rendered_features(
-                    &copy_id,
+                    (&copy_id, &entry.mask),
                     &mut found,
                     &tile_space_query_geometry,
                     whole_tiles,

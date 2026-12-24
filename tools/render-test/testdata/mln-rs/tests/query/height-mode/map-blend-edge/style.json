@@ -1,0 +1,76 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Halfway between globe and Mercator, the point is just above the map-aligned stroke at 45 degrees north.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        128,
+        189
+      ]
+    }
+  },
+  "center": [
+    0,
+    60
+  ],
+  "zoom": 1.5,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -10,
+                  45,
+                  10
+                ],
+                [
+                  10,
+                  45,
+                  10
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 100
+      }
+    }
+  ],
+  "projection": {
+    "type": [
+      "vertical-perspective",
+      "mercator",
+      0.5
+    ]
+  }
+}
