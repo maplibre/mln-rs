@@ -1,0 +1,155 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Lines that face the viewport cast no shadow and take none.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0.0,
+    0.0
+  ],
+  "zoom": 17.5,
+  "pitch": 45,
+  "bearing": -20,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      250,
+      50
+    ],
+    "intensity": 0.6,
+    "shadow-intensity": 1.0
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 40
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00049407,
+                    -1.797e-05
+                  ],
+                  [
+                    -0.00031441,
+                    -1.797e-05
+                  ],
+                  [
+                    -0.00031441,
+                    0.00019763
+                  ],
+                  [
+                    -0.00049407,
+                    0.00019763
+                  ],
+                  [
+                    -0.00049407,
+                    -1.797e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 8
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.00026949,
+                    -0.00034136
+                  ],
+                  [
+                    0.00044916,
+                    -0.00034136
+                  ],
+                  [
+                    0.00044916,
+                    -0.0001617
+                  ],
+                  [
+                    0.00026949,
+                    -0.0001617
+                  ],
+                  [
+                    0.00026949,
+                    -0.00034136
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "line": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.0002156,
+            -0.00071865,
+            10
+          ],
+          [
+            -0.00012576,
+            0.00071865,
+            10
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e6e9ec"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#f4f1ea",
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ]
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "royalblue",
+        "line-width": 10
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}

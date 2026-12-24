@@ -10,6 +10,7 @@ use mln_style::expression::{Dependency, GlobalStateMap, host_function_refs_inter
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::image::StyleImage;
 use mln_style::layer::{ErasedLayerStyle, SourceKind};
+use mln_style::range::Range;
 use mln_style::time::Instant;
 use mln_style::{
     GlobalStateChange, HostTransitionSettings, Layer, LayerList, PropertyEvaluationParameters, PropertyTransition,
@@ -20,7 +21,7 @@ use smallvec::SmallVec;
 use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::feature_transform::SourceTransforms;
 use crate::layer::layer_drawing::ChangedBuckets;
-use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
+use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer, SceneGeometry};
 use crate::map::MapMode;
 use crate::render::events::Repaint;
 use crate::render::frame::Frame;
@@ -121,24 +122,20 @@ fn diff_host_expression_epochs(
 }
 
 impl RenderOrchestrator {
-    /// Brings the feature state of the enabled sources' tiles to the
-    /// sources', recording the buckets it changes in `changed_buckets`, and
-    /// computes their tiles' matrices for the frame. A source that a layer
-    /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
-    /// Lowest content elevation in meters (0 or negative) across `frame`'s
-    /// visible layers and their active tiles' buckets, used to extend the far
-    /// plane below ground.
-    pub(super) fn min_content_elevation(&self, frame: &Frame) -> f32 {
-        let mut min = 0.0_f32;
+    /// Ground-relative bounds in meters. Source vertex heights may be far
+    /// outside the scene that needs detailed shadows.
+    pub(super) fn content_elevation(&self, frame: &Frame) -> (Range<f32>, Range<f32>) {
+        let mut content = Range::new(0.0_f32, 0.0_f32);
+        let mut raised = content;
         for &index in &frame.layers {
             let layer = &*self.layers[index as usize];
             let evaluation = layer.base().evaluation;
-            if evaluation.min_elevation < min {
-                min = evaluation.min_elevation;
-            }
-            if layer.base().elevation_bounds.0 < min {
-                min = layer.base().elevation_bounds.0;
-            }
+            content.min = content.min.min(evaluation.min_elevation);
+            content.max = content.max.max(evaluation.max_elevation);
+            let (min, max) = layer.base().elevation_bounds;
+            let bounds = if layer.geometry() == SceneGeometry::Raised { &mut raised } else { &mut content };
+            bounds.min = bounds.min.min(min);
+            bounds.max = bounds.max.max(max);
             if evaluation.min_elevation_from_buckets
                 && let Some(source) = layer_source_id(layer).and_then(|id| self.source_tiles(id))
             {
@@ -146,17 +143,18 @@ impl RenderOrchestrator {
                 let layer_id = style.base().id.as_str();
                 for contents in source.cover().filter_map(|tile| tile.contents()) {
                     if let Some(bucket) = contents.bucket(style) {
-                        let elevation = bucket.min_elevation(layer_id);
-                        if elevation < min {
-                            min = elevation;
-                        }
+                        content.min = content.min.min(bucket.min_elevation(layer_id));
                     }
                 }
             }
         }
-        min
+        (content, raised)
     }
 
+    /// Brings the feature state of the enabled sources' tiles to the
+    /// sources', recording the buckets it changes in `changed_buckets`, and
+    /// computes their tiles' matrices for the frame. A source that a layer
+    /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
     pub(super) fn update_render_tiles(&mut self, frame: &mut Frame, changed_buckets: &mut ChangedBuckets) {
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
         for &index in &frame.layers {
@@ -177,7 +175,8 @@ impl RenderOrchestrator {
             }
         }
 
-        let min_elevation = self.min_content_elevation(frame);
+        let (content, raised) = self.content_elevation(frame);
+        let min_elevation = content.min.min(raised.min);
         if min_elevation < 0.0 {
             let tile_projections = std::mem::take(&mut frame.transform.tile_projections);
             let view = frame.transform.view.with_min_content_elevation(f64::from(min_elevation));

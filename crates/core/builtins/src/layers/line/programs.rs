@@ -1,5 +1,6 @@
 //! The lines' programs.
 
+use mln_engine::draw::shadow::{SHADOW_MAP, SHADOWS_DEFINE};
 use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float3, Float4, Short2, Short4, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
@@ -9,7 +10,7 @@ use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{
     LineDrawableUBO, LineDrawableUnionUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO,
-    LineSDFDrawableUBO, LineSDFTilePropsUBO, LineTilePropsUnionUBO,
+    LineSDFDrawableUBO, LineSDFTilePropsUBO, LineShadowUBO, LineTilePropsUnionUBO,
 };
 use super::{glsl, hlsl, msl, wgsl};
 use crate::shaders::IMAGE;
@@ -22,10 +23,10 @@ const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
 
 /// The defines of the line programs that support `line-gradient`.
-const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE];
+const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE, SHADOWS_DEFINE];
 
 /// The defines of the line pattern program.
-const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE];
+const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE, SHADOWS_DEFINE];
 
 /// The define of the line programs' variants that clip to their tile.
 pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
@@ -53,6 +54,10 @@ const fn line_tile_props<T: UniformBlock>() -> ProgramBuffer {
 }
 
 const LINE_PROPS: ProgramBuffer = ProgramBuffer::uniform::<LineEvaluatedPropsUBO>("props", 0, Stages::Both);
+
+pub(crate) const SHADOWS: Define = LINE.define(SHADOWS_DEFINE);
+const LINE_SHADOW: ProgramBuffer =
+    ProgramBuffer::uniform::<LineShadowUBO>("shadow", 1, Stages::Both).only_in(Variants::Defined(SHADOWS_DEFINE));
 
 const LINE_POS_NORMAL: Attribute = Attribute::new("pos_normal", Short2);
 
@@ -97,7 +102,7 @@ const LINE_DASHARRAY: Attribute = Attribute::new("dasharray", Float4);
 
 pub static LINE: Program = Program {
     name: "LineShader",
-    buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS],
+    buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS, LINE_SHADOW],
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
@@ -115,7 +120,7 @@ pub static LINE: Program = Program {
         LINE_HEIGHTS,
     ],
     instance_attributes: &[],
-    textures: &[LINE_COLOR_RAMP],
+    textures: &[LINE_COLOR_RAMP, SHADOW_MAP],
     properties: &[
         Property::new("color"),
         Property::new("blur"),
@@ -134,8 +139,12 @@ pub static LINE: Program = Program {
         .glsl_es(&glsl::LINE_ES),
 };
 
+// Viewport sources share the TILE_CLIP and SHADOWS conditionals with map lines. Only
+// map programs bind the shadow resources that enable a shadow variant.
 pub static LINE_VIEWPORT: Program = Program {
     name: "LineViewportShader",
+    textures: &[LINE_COLOR_RAMP],
+    buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,
@@ -163,7 +172,12 @@ pub static LINE_VIEWPORT: Program = Program {
 
 pub static LINE_PATTERN: Program = Program {
     name: "LinePatternShader",
-    buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
+    buffers: &[
+        line_drawable::<LinePatternDrawableUBO>(),
+        line_tile_props::<LinePatternTilePropsUBO>(),
+        LINE_PROPS,
+        LINE_SHADOW,
+    ],
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
@@ -181,7 +195,7 @@ pub static LINE_PATTERN: Program = Program {
         LINE_HEIGHTS,
     ],
     instance_attributes: &[],
-    textures: &[IMAGE],
+    textures: &[IMAGE, SHADOW_MAP],
     properties: &[
         Property::new("blur"),
         Property::new("opacity"),
@@ -203,6 +217,8 @@ pub static LINE_PATTERN: Program = Program {
 
 pub static LINE_PATTERN_VIEWPORT: Program = Program {
     name: "LinePatternViewportShader",
+    textures: &[IMAGE],
+    buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,
@@ -230,7 +246,12 @@ pub static LINE_PATTERN_VIEWPORT: Program = Program {
 
 pub static LINE_SDF: Program = Program {
     name: "LineSDFShader",
-    buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
+    buffers: &[
+        line_drawable::<LineSDFDrawableUBO>(),
+        line_tile_props::<LineSDFTilePropsUBO>(),
+        LINE_PROPS,
+        LINE_SHADOW,
+    ],
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
@@ -250,7 +271,7 @@ pub static LINE_SDF: Program = Program {
         LINE_HEIGHTS,
     ],
     instance_attributes: &[],
-    textures: &[IMAGE, LINE_COLOR_RAMP],
+    textures: &[IMAGE, LINE_COLOR_RAMP, SHADOW_MAP],
     properties: &[
         Property::new("color"),
         Property::new("blur"),
@@ -273,6 +294,8 @@ pub static LINE_SDF: Program = Program {
 
 pub static LINE_SDF_VIEWPORT: Program = Program {
     name: "LineSDFViewportShader",
+    textures: &[IMAGE, LINE_COLOR_RAMP],
+    buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
     attributes: &[
         LINE_POS_NORMAL,
         LINE_JOIN,

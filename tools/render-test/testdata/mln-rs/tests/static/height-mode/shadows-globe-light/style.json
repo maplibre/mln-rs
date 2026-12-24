@@ -1,0 +1,100 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The white track receives only ambient light on the night side. The shadow of the upper track removes only direct light.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    5
+  ],
+  "zoom": 2.2,
+  "pitch": 0,
+  "bearing": 0,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      270,
+      70
+    ],
+    "intensity": 1.0,
+    "shadow-intensity": 1.0,
+    "ambient-intensity": 0.45,
+    "ambient-color": "white"
+  },
+  "projection": {
+    "type": "vertical-perspective"
+  },
+  "sources": {
+    "bridge": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -24,
+            5,
+            9000
+          ],
+          [
+            24,
+            5,
+            9000
+          ]
+        ]
+      }
+    },
+    "over": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            11,
+            -6,
+            65000
+          ],
+          [
+            11,
+            17,
+            65000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e6e9ec"
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "bridge",
+      "paint": {
+        "line-color": "white",
+        "line-width": 42,
+        "org.maplibre.mlnrs:line-lighting-mix": 1
+      }
+    },
+    {
+      "id": "over",
+      "type": "line",
+      "source": "over",
+      "paint": {
+        "line-width": 16,
+        "line-color": "orange"
+      }
+    }
+  ]
+}

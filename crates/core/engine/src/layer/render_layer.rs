@@ -1809,6 +1809,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.terrain().stands() && self.base.evaluation.draws_on_ground
     }
 
+    fn casts_shadow(&self) -> bool {
+        self.base.evaluation.casts_shadow && (!L::DRAWS_HEIGHTS || self.base.raised)
+    }
+
     fn geometry(&self) -> SceneGeometry {
         if L::VOLUME {
             SceneGeometry::Volume

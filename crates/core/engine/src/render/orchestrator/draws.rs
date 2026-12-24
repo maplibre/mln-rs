@@ -15,6 +15,7 @@ use crate::render::frame::Frame;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::Pass;
+use crate::render::shadow::fit::ShadowFit;
 use crate::render::shared_targets::Run;
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
@@ -473,20 +474,11 @@ impl RenderOrchestrator {
             && *paint_parameters.light.intensity.uniform() > 0.0
             && layers().any(RenderLayer::casts_shadow);
         let content_elevation_m = if shadow_wanted {
-            let mut min_rel = f64::from(self.min_content_elevation(frame));
-            let mut max_rel = 0.0_f64;
-            for &index in &frame.layers {
-                let layer = &*self.layers[index as usize];
-                let (layer_min, layer_max) = layer.base().elevation_bounds;
-                min_rel = min_rel.min(f64::from(layer_min));
-                max_rel = max_rel.max(f64::from(layer_max)).max(f64::from(layer.base().evaluation.max_elevation));
-                if let Some(source_id) = layer_source_id(layer)
-                    && let Some(tiles) = self.source_tiles(source_id)
-                {
-                    max_rel = max_rel.max(f64::from(tiles.max_content_elevation()));
-                }
+            let (mut content, raised) = self.content_elevation(frame);
+            for source in layers().filter_map(layer_source_id).filter_map(|id| self.source_tiles(id)) {
+                content.max = content.max.max(source.max_content_elevation());
             }
-            (min_rel, max_rel)
+            ShadowFit::receiver_bounds(paint_parameters.view(), content, raised)
         } else {
             (0.0, 0.0)
         };

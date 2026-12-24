@@ -26,7 +26,7 @@ use crate::draw::projection::{SCENE_DEPTH_SETBACK, TileTransform, adjust_clip_de
 use crate::draw::range::DrawRange;
 use crate::draw::store::{Texture, TextureKey};
 use crate::draw::vertex_attribute::Uniforms;
-use crate::layer::render_layer::RenderLayer;
+use crate::layer::render_layer::{RenderLayer, SceneGeometry};
 use crate::render::globe::depth_pass::{
     evict_meshes, globe_ground_cover, globe_ground_geometry, globe_ground_projection,
 };
@@ -85,11 +85,23 @@ impl GroundShadowPass {
     ) {
         let shadow = parameters.shadow.as_deref().filter(|s| !parameters.terrain && s.params().ground_darkening > 1e-5);
         let receivers = shadow.and_then(|shadow| {
+            let draws = |layer: &dyn RenderLayer| !layer.is_routed() && layer.is_renderable();
+            // A raised receiver ends shared darkening but ground layers
+            // above it can still receive shadows until the first volume.
             let volume = layers.iter().position(|layer| {
-                !layer.is_routed()
-                    && layer.is_renderable()
-                    && (layer.geometry().uses_scene_depth() || layer.casts_shadow())
-            })?;
+                draws(&**layer)
+                    && match layer.geometry() {
+                        SceneGeometry::Volume => true,
+                        SceneGeometry::Planar => layer.casts_shadow(),
+                        SceneGeometry::Raised => false,
+                    }
+            });
+            if volume.is_none()
+                && !layers.iter().any(|layer| draws(&**layer) && layer.geometry() == SceneGeometry::Raised)
+            {
+                return None;
+            }
+            let volume = volume.unwrap_or(layers.len());
             Some((shadow, volume))
         });
         let Some((shadow, volume)) = receivers else {
@@ -120,18 +132,22 @@ impl GroundShadowPass {
         // One multiply covers the bottom layers while their shadow colors
         // agree. Once they differ, shadow each new source before blending:
         // multiplying the accumulated color would also darken the backdrop.
+        // It would darken raised lines too, which take their own shadows.
         let mut shared = background_mix.map(darkening);
         let mut groups = SmallVec::<[&mut Group; 4]>::new();
         self.before_layer = volume;
         for (index, layer) in layers.iter_mut().enumerate() {
+            let raised = layer.geometry() == SceneGeometry::Raised;
             let receiver = index < volume && layer.is_renderable() && !layer.is_routed();
             let mix =
                 light.resolved_ground_lighting_mix(layer.lighting_mix().unwrap_or(mln_style::interpolate::NO_NUMBER));
             let group = layer.main_group();
-            if receiver && group.draws() {
+            if receiver && raised && group.draws() {
+                self.before_layer = self.before_layer.min(index);
+            } else if receiver && group.draws() {
                 let rgb = darkening(mix);
                 let base = shared.get_or_insert(rgb);
-                if !groups.is_empty() || base.iter().zip(rgb).any(|(a, b)| (a - b).abs() > 1e-6) {
+                if index >= self.before_layer || base.iter().zip(rgb).any(|(a, b)| (a - b).abs() > 1e-6) {
                     self.before_layer = self.before_layer.min(index);
                     let shadow = group.ground_shadow.get_or_insert_with(Box::default);
                     shadow.block(&props(rgb));

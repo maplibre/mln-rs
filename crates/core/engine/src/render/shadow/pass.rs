@@ -63,6 +63,12 @@ impl FrameShadow {
         self.fit.caster_projection(tile_id, &self.view, transform)
     }
 
+    /// The depth bias that keeps a flat surface from shadowing itself.
+    #[must_use]
+    pub fn receiver_bias(&self) -> f32 {
+        self.fit.receiver_bias
+    }
+
     /// Per-frame affine shadow receiver transform shared by all tiles.
     #[must_use]
     pub fn frame_receiver(&self) -> ShadowFrameReceiver {

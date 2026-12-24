@@ -1,3 +1,4 @@
+use mln_engine::draw::shadow::hlsl::{SHADOW_PROJECT, SHADOW_SAMPLE};
 use mln_gfx::shaders::source::HlslSource;
 
 /// Depth needs paint and coverage only. Shade surviving color fragments.
@@ -11,7 +12,7 @@ const FINISH_RAISED_LINE: &str = r"
     }
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
-    if (props.depth_only != 0u) {
+    if (props.line_pass != 0u) {
         if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
             discard;
         }
@@ -23,7 +24,15 @@ const FINISH_RAISED_LINE: &str = r"
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+    float4 surface = color * (alpha * opacity);
+    float4 lighting = mln_light(surface, ndotl, props.lighting_mix);
+#ifdef SHADOWS
+    float occlusion = shadow_occluded(input.shadow_coord, shadow.depth_bias);
+    float3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
+    float3 shadowed = lerp(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
+    lighting.rgb = lerp(lighting.rgb, shadowed, occlusion);
+#endif
+    float4 drawn = mln_fog(lighting, input.position);
 #ifdef LINE_HEIGHT
     drawn *= props.raised_opacity;
 #endif
@@ -165,11 +174,28 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
 #ifdef PROJECTION_GLOBE
     output.position.z = min(output.position.z, output.position.w * 0.999999);
 #endif
+    // Preserve the projected footprint of casters above the shadow volume.
+    if (props.line_pass == 2u) {
+        output.position.z = max(output.position.z, 0.0);
+    }
+#endif
+#ifdef SHADOWS
+    output.shadow_coord = shadow_coord_3d(
+#ifdef LINE_HEIGHT
+        extrudedPos, input.a_height,
+#else
+        pos, 0.0,
+#endif
+        drawableVector[ubo_index].shadow_flat, shadow.flat_z, drawableVector[ubo_index].shadow_globe.xyz,
+        shadow.row0.xyz, shadow.row1.xyz, shadow.row2.xyz);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);
     float extrude_length_with_perspective = length(projected_extrude.xy / output.position.w * paintParams.units_to_pixels);
+    if (props.line_pass == 2u) {
+        extrude_length_with_perspective = extrude_length_without_perspective;
+    }
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
@@ -206,9 +232,15 @@ struct Varyings {
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD8;
 #endif
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD9;
+#endif
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {
@@ -252,6 +284,9 @@ Varyings main(VertexInput input) {
 ",
             ],
             fragment: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_SAMPLE,
+                "#endif\n",
                 r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -331,9 +366,15 @@ struct Varyings {
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD11;
 #endif
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD12;
+#endif
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {
@@ -381,6 +422,9 @@ Varyings main(VertexInput input) {
 ",
             ],
             fragment: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_SAMPLE,
+                "#endif\n",
                 r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
@@ -515,9 +559,15 @@ struct Varyings {
 #ifdef LINE_HEIGHT
     float2 tile_at : TEXCOORD12;
 #endif
+#ifdef SHADOWS
+    float3 shadow_coord : TEXCOORD13;
+#endif
 };
 ",
             vertex: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_PROJECT,
+                "#endif\n",
                 project_line!($kind),
                 r"
 Varyings main(VertexInput input) {
@@ -585,6 +635,9 @@ Varyings main(VertexInput input) {
 ",
             ],
             fragment: &[
+                "#ifdef SHADOWS\n",
+                SHADOW_SAMPLE,
+                "#endif\n",
                 r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE

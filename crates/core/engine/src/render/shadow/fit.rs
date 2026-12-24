@@ -7,6 +7,7 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
 use mln_style::geo::WrapMode;
 use mln_style::geometry::Point;
+use mln_style::range::Range;
 use mln_style::types::LightAnchorType;
 
 use crate::camera::{Elevation, VerticalPerspectiveProjection, View};
@@ -163,6 +164,8 @@ struct FrustumRay {
 pub(crate) struct ShadowFit {
     pub(crate) params: ShadowParams,
     pub(crate) frame_receiver: ShadowFrameReceiver,
+    /// Depth bias including the normal offset for a horizontal receiver.
+    pub(crate) receiver_bias: f32,
     /// Mercator world `(world_px_x, world_px_y, elev_m)` to light NDC.
     pub(crate) flat_caster_matrix: DMat4,
     /// Mercator world `(world_px_x, world_px_y, elev_m)` to shadow `(u, v, depth)`.
@@ -182,6 +185,18 @@ pub(crate) struct ShadowFit {
 }
 
 impl ShadowFit {
+    /// Preserve the shadow map's precision near the ground even with orbits
+    /// hundreds of kilometers up. Receivers at source heights contribute up
+    /// to one camera distance. Higher casters still project their footprints
+    /// from the light's near plane.
+    pub(crate) fn receiver_bounds(view: &View, content: Range<f32>, raised: Range<f32>) -> (f64, f64) {
+        let limit = view.camera_to_center_distance() * view.meters_per_pixel();
+        (
+            f64::from(content.min).min(f64::from(raised.min).max(-limit)),
+            f64::from(content.max).max(f64::from(raised.max).min(limit)),
+        )
+    }
+
     /// Fits the ground-aligned oblique shadow frustum for `view` and `light`.
     ///
     /// `content_elevation_m` is the `(min_rel, max_rel)` content height range
@@ -422,11 +437,19 @@ impl ShadowFit {
         let texel_meters = texel_px * meters_per_pixel;
         // Normal offset proportional to 1.5 shadow texels keeps self-shadowing
         // acne off walls and roofs without detaching shadows from ground bases.
-        let normal_bias_m = (1.5 * texel_meters).min(0.15 * effective_slab_m);
+        let normal_bias = |slab: f64| (1.5 * texel_meters).min(0.15 * slab);
+        let normal_bias_m = normal_bias(effective_slab_m);
         // Depth bias covers 16-bit depth quantization plus residual grazing slope.
         let quant = 2.0 / 65535.0;
         let depth_bias = (quant + 0.15 * texel_meters / effective_slab_m).min(0.01);
         let slope_bias = (2.0 * quant + 0.45 * texel_meters / effective_slab_m).min(0.025);
+
+        // Curvature widens the globe slab. Convert the normal offset to
+        // depth in each slab before blending, just as shadow_coord_3d does.
+        let t = view.projection_transition();
+        let flat = normal_bias(slab_m) / slab_m;
+        let globe = normal_bias_m / effective_slab_m;
+        let receiver_bias = depth_bias + if t > 0.999 { globe } else { flat * (1.0 - t) + globe * t };
 
         let params = ShadowParams {
             intensity: intensity as f32,
@@ -445,6 +468,7 @@ impl ShadowFit {
         Some(ShadowFit {
             params,
             frame_receiver,
+            receiver_bias: receiver_bias as f32,
             flat_caster_matrix,
             flat_receiver_matrix,
             globe_caster_matrix,
