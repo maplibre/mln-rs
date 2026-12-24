@@ -533,7 +533,7 @@ impl Layer for RenderHillshadeLayer {
     }
 
     /// Keeps a tile's value made for the world the map draws in.
-    fn keeps(&self, _values: &LayerValues<Hillshade>, tile: &HillshadeTile) -> bool {
+    fn keeps(&self, _cx: &TileCx<'_, '_, Self>, tile: &HillshadeTile) -> bool {
         tile.world == self.world
     }
 

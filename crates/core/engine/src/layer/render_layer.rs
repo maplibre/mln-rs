@@ -912,9 +912,9 @@ pub trait Layer: Sized + 'static {
     fn update(&mut self, _cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>]) {}
 
     /// Whether `tile`, a tile's value the layer made, still draws the tile
-    /// with the layer's `values` of the frame. The engine retires a value
+    /// in the current frame. The engine retires a value
     /// the layer doesn't keep before the layer makes the frame's draws.
-    fn keeps(&self, _values: &LayerValues<Self::Style>, _tile: &Self::Tile) -> bool {
+    fn keeps(&self, _cx: &TileCx<'_, '_, Self>, _tile: &Self::Tile) -> bool {
         true
     }
 
@@ -1154,9 +1154,10 @@ impl<L: Layer> Hosted<L> {
         let Hosted { base, values, tiles: map, layer, .. } = self;
         let mut changed = false;
         let mut fading = false;
+        let mut cx = TileCx { base, values, res: Resources::new(gpu, context), frame };
         if !has_tiles::<L>() {
             for (_, mut entry) in map.entries() {
-                if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+                if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
                     entry.retire();
                     changed = true;
                 }
@@ -1175,7 +1176,7 @@ impl<L: Layer> Hosted<L> {
             if entry.has_changes() {
                 changed = true;
             }
-            if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+            if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
                 entry.retire();
                 changed = true;
             }
@@ -1186,8 +1187,7 @@ impl<L: Layer> Hosted<L> {
                 // A new value copies its bucket as it is.
                 entry.take_changes();
                 let previous = entry.take_previous();
-                let res = Resources::new(&mut *gpu, &mut *context);
-                *entry.value = layer.tile(&mut TileCx { base, values, res, frame }, tile, data, previous);
+                *entry.value = layer.tile(&mut cx, tile, data, previous);
                 entry.mark_tile_built();
                 if entry.value.is_some() {
                     changed = true;

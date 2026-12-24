@@ -68,6 +68,8 @@ enum LineType {
 pub(crate) struct LineTile {
     /// The lines' mesh.
     mesh: Mesh,
+    /// Shares the stroke buffers, with color writes disabled.
+    depth: Option<Mesh>,
     /// Only ground-relative lines over terrain need a dynamic height buffer.
     ground: Option<Box<GroundHeights>>,
     /// Gives the mesh of a pattern the texture of the tile's icon atlas
@@ -82,6 +84,19 @@ pub(crate) struct LineTile {
     /// The version of the layer's color ramp that the tile's ramp, which
     /// the mesh of a gradient binds, was made of.
     color_ramp_version: Option<u64>,
+}
+
+impl LineTile {
+    fn meshes(&self) -> impl Iterator<Item = &Mesh> {
+        std::iter::once(&self.mesh).chain(&self.depth)
+    }
+}
+
+fn writes_depth(cx: &TileCx<'_, '_, RenderLineLayer>) -> bool {
+    let paint = &cx.values.evaluated.paint;
+    cx.base.writes_late_depth
+        && *paint.line_layer_opacity.uniform() >= 1.0
+        && *paint.line_layer_blend.uniform() == LayerBlendType::Normal
 }
 
 /// The blocks of a draw, of the program of its line type.
@@ -346,8 +361,9 @@ impl Layer for RenderLineLayer {
 
     /// A tile's draw stays while it draws in the layer's passes and, of a
     /// gradient, its ramp is of the layer's color ramp.
-    fn keeps(&self, values: &LayerValues<Line>, tile: &LineTile) -> bool {
-        tile.passes == render_passes(values)
+    fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &LineTile) -> bool {
+        tile.passes == render_passes(cx.values)
+            && tile.depth.is_some() == writes_depth(cx)
             && tile.color_ramp_version.is_none_or(|version| version == self.color_ramp_version)
     }
 
@@ -403,7 +419,7 @@ impl Layer for RenderLineLayer {
         let raised = cx.base.raised;
         let opacity = *paint.line_layer_opacity.uniform();
         let blend = *paint.line_layer_blend.uniform();
-        let writes_depth = cx.base.writes_late_depth && opacity >= 1.0 && blend == LayerBlendType::Normal;
+        let mut writes_depth = false;
         // On targets that can't share depth with a composite, a normal
         // blend can still test depth by applying opacity per fragment.
         let direct = raised && !cx.frame.composites_with_frame_depth && blend == LayerBlendType::Normal;
@@ -445,12 +461,17 @@ impl Layer for RenderLineLayer {
                     heights.vertices.data().iter().map(|p| (p.xy, p.z)),
                 )
             {
-                cached.mesh.bind_vertices(res, &height_binding(&buffer, "height"));
+                let binding = height_binding(&buffer, "height");
+                for mesh in cached.meshes() {
+                    mesh.bind_vertices(res, &binding);
+                }
             }
             cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
-            refresh_paint_attributes(&cached.mesh, res, changes, |res| {
-                binders.bind_paint(res, render_data.geometry(), evaluated).vertices
-            });
+            for mesh in cached.meshes() {
+                refresh_paint_attributes(mesh, res, changes, |res| {
+                    binders.bind_paint(res, render_data.geometry(), evaluated).vertices
+                });
+            }
             let mask = if raised { tile.mask() } else { &TileMask::Whole };
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
             if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
@@ -471,13 +492,16 @@ impl Layer for RenderLineLayer {
                     depth: if raised { Depth::Volume { mask: DepthMaskType::ReadOnly } } else { Draw::DEFAULT.depth },
                 };
                 if let Some(atlases) = &cached.atlases {
-                    atlases.bind(&cached.mesh, res, cx.frame);
+                    for mesh in cached.meshes() {
+                        atlases.bind(mesh, res, cx.frame);
+                    }
                 }
                 blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
-                if writes_depth {
+                if let Some(mesh) = &cached.depth {
+                    writes_depth = true;
                     let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
                     let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
-                    blocks.push(out.late_depth(), &cached.mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
+                    blocks.push(out.late_depth(), mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
                 }
             }
         }
@@ -632,6 +656,7 @@ impl RenderLineLayer {
         evaluated: &LinePaintProperties<PossiblyEvaluated>,
         passes: Passes,
     ) -> Option<LineTile> {
+        let needs_depth = writes_depth(cx);
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let paint = binders.bind_paint(res, geometry, evaluated);
@@ -702,7 +727,7 @@ impl RenderLineLayer {
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
         let color_mode =
             if passes == Passes::only(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
-        let mesh = res.mesh(MeshDesc {
+        let desc = MeshDesc {
             shader,
             color_mode,
             cull_face_mode: CullFaceMode::disabled(),
@@ -713,10 +738,13 @@ impl RenderLineLayer {
             indexes,
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures,
-        });
+        };
+        let depth = needs_depth.then(|| res.mesh(MeshDesc { color_mode: ColorMode::disabled(), ..desc.clone() }));
+        let mesh = res.mesh(desc);
         let color_ramp_version = gradient.then_some(self.color_ramp_version);
         Some(LineTile {
             mesh,
+            depth,
             ground,
             atlases,
             line_type,
@@ -860,7 +888,10 @@ impl RenderLineLayer {
                 } else {
                     let dasharray = evaluated.line_dasharray.faded();
                     let dash_pattern = line_atlas.get(dasharray.from, dasharray.to, cached.dash_cap)?;
-                    cached.mesh.set_texture(res, IMAGE_SLOT, Some(dash_pattern.texture()?));
+                    let texture = dash_pattern.texture()?;
+                    for mesh in cached.meshes() {
+                        mesh.set_texture(res, IMAGE_SLOT, Some(texture));
+                    }
 
                     let pos_a = dash_pattern.from();
                     let pos_b = dash_pattern.to();

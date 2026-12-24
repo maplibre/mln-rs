@@ -82,7 +82,7 @@ macro_rules! line_constants {
     };
 }
 
-/// Clips a raised line to its tile, and applies the layer's opacity to it.
+/// Depth needs paint and coverage only. Shade surviving color fragments.
 macro_rules! finish_raised_line {
     () => {
         r"
@@ -94,14 +94,22 @@ macro_rules! finish_raised_line {
         discard;
     }
     // Depth is binary. Keep opaque paint inside the half-coverage
-    // contour, including dash edges. Transparent black preserves color.
+    // contour, including dash edges.
     if (props.depth_only != 0u) {
-        if (opacity < 1.0 || color.a < 1.0 || fragColor.a < 0.5) {
+        if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
             discard;
         }
         fragColor = vec4(0.0);
         return;
     }
+#endif
+#ifdef PROJECTION_GLOBE
+    highp float ndotl = mln_globe_ndotl(v_globe_normal);
+#else
+    highp float ndotl = paintParams.light_ambient.w;
+#endif
+    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
+#ifdef LINE_HEIGHT
     fragColor *= props.raised_opacity;
 #endif
 "
@@ -329,12 +337,6 @@ void main() {
     float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
-#ifdef PROJECTION_GLOBE
-    highp float ndotl = mln_globe_ndotl(v_globe_normal);
-#else
-    highp float ndotl = paintParams.light_ambient.w;
-#endif
-    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),
         r"}
@@ -568,12 +570,6 @@ void main() {
 
     vec4 color = mix(color_a, color_b, fade);
 
-#ifdef PROJECTION_GLOBE
-    highp float ndotl = mln_globe_ndotl(v_globe_normal);
-#else
-    highp float ndotl = paintParams.light_ambient.w;
-#endif
-    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),
         r"}
@@ -817,12 +813,6 @@ void main() {
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-#ifdef PROJECTION_GLOBE
-    highp float ndotl = mln_globe_ndotl(v_globe_normal);
-#else
-    highp float ndotl = paintParams.light_ambient.w;
-#endif
-    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
 ",
         finish_raised_line!(),
         r"}

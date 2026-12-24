@@ -758,8 +758,8 @@ impl Layer for RenderFillExtrusionLayer {
 
     /// A tile's draws are built for what the layer's ambient occlusion
     /// darkens.
-    fn keeps(&self, values: &LayerValues<FillExtrusion>, tile: &ExtrusionTile) -> bool {
-        tile.occludes == Occludes::of(&values.evaluated, tile.stands)
+    fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &ExtrusionTile) -> bool {
+        tile.occludes == Occludes::of(&cx.values.evaluated, tile.stands)
     }
 
     /// The layer may draw in the opaque pass where it is opaque

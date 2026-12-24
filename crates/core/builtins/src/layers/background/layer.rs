@@ -8,7 +8,7 @@ use mln_engine::draw::{
     SubLayer, Textures, Uniforms, VertexBuffer,
 };
 use mln_engine::layer::{
-    EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, ShadersCx, UpdateCx,
+    EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, ShadersCx, TileCx, UpdateCx,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
@@ -192,9 +192,9 @@ impl Layer for RenderBackgroundLayer {
     }
 
     /// Keeps a tile's draw built for the passes and pattern the layer draws
-    /// with `values`.
-    fn keeps(&self, values: &LayerValues<Background>, tile: &BackgroundTile) -> bool {
-        tile.built_for == Self::built_for(values)
+    /// in this frame.
+    fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &BackgroundTile) -> bool {
+        tile.built_for == Self::built_for(cx.values)
     }
 
     /// The shader of the color, or of the pattern.
