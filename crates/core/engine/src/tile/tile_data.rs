@@ -7,6 +7,7 @@ use mln_style::feature::{
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
 use mln_style::sources::tileset::PromoteId;
+use mln_style::types::HeightMode;
 use mln_wire::{Reader, Wire, Writer, payload};
 
 use crate::layer::feature_transform::{FeatureEdit, TransformedFeatures};
@@ -30,7 +31,7 @@ pub struct FeatureParts {
     /// across, whole ([`GeometryTileFeature::whole_polygons`]): in the order
     /// of their features, and of the features' polygons.
     pub whole_polygons: Vec<WholePolygon>,
-    /// Heights in feature order, or empty for two-dimensional tiles.
+    /// Heights in feature order, all in one mode, or empty for a 2D tile.
     pub heights: Vec<Arc<Heights>>,
 }
 
@@ -236,6 +237,21 @@ impl TileLayer<'_> {
         }
     }
 
+    /// Replacements inherit the source layer's reference even when the
+    /// transform replaces every feature or returns only XY coordinates.
+    pub(crate) fn height_mode(&self) -> Option<HeightMode> {
+        match self {
+            Self::Mvt(..) => None,
+            #[cfg(feature = "mlt-v2")]
+            Self::Mlt(layer, _) => layer.height_mode(),
+            #[cfg(not(feature = "mlt-v2"))]
+            Self::Mlt(..) => None,
+            Self::Features(_, _, heights) => heights.first().map(|h| h.mode),
+            Self::Cut(layer) => layer.features().first()?.geometry().heights().map(|h| h.mode),
+            Self::Transformed(inner, _) => inner.height_mode(),
+        }
+    }
+
     /// The layer's name; empty for features.
     #[must_use]
     pub(crate) fn name(&self) -> &str {
@@ -299,7 +315,14 @@ impl TileLayer<'_> {
             TileLayer::Mlt(layer, id) => layer.feature(index).map(|feature| Feature::Mlt(feature, *id)),
             TileLayer::Features(features, whole, heights) => match features.get(index) {
                 Some(feature) => {
-                    let heights = heights.get(index);
+                    let heights = if let Some(first) = heights.first() {
+                        let Some(h) = heights.get(index).filter(|h| h.mode == first.mode) else {
+                            return Err(TileError::Geometry("inconsistent feature heights in tile layer".to_owned()));
+                        };
+                        Some(h)
+                    } else {
+                        None
+                    };
                     let start = whole.partition_point(|whole| (whole.feature as usize) < index);
                     let whole = whole.get(start..).unwrap_or_default();
                     let end = whole.partition_point(|whole| whole.feature as usize == index);
@@ -613,7 +636,7 @@ mod tests {
         let whole = WholePolygon { feature: 2, part: 1, polygon: triangle(9000) };
         let heights = [vec![3.], vec![], vec![1., 2., 3., 1., 4., 5., 6., 4.]]
             .into_iter()
-            .map(|meters| Arc::new(Heights { mode: mln_style::types::HeightMode::Ground, meters }))
+            .map(|meters| Arc::new(Heights { mode: HeightMode::Ground, meters }))
             .collect();
         FeatureParts { features: Arc::new(features), whole_polygons: vec![whole], heights }
     }

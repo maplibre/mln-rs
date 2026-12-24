@@ -470,43 +470,48 @@ pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ri
     };
 
     for (&p0, &p1) in segments {
-        let (v0, v1) = (vec(p0), vec(p1));
-        let dir = v1 - v0;
-        if dir == DVec2::ZERO {
-            continue;
-        }
-        // The distance to the next boundary on an axis, as a fraction of
-        // the segment: infinite on an axis the segment doesn't move along.
-        let next_boundary = |at: f64, dir: f64| {
-            if dir > 0.0 {
-                ((at / cell_size).floor() + 1.0) * cell_size
-            } else {
-                ((at / cell_size).ceil() - 1.0) * cell_size
-            }
-        };
-        let mut at = v0;
-        loop {
-            let boundary = DVec2::new(next_boundary(at.x, dir.x), next_boundary(at.y, dir.y));
-            let to_boundary = (at - boundary).abs();
-            let to_end = (at - v1).abs();
-            let fraction =
-                |to_boundary: f64, dir: f64| if dir == 0.0 { f64::INFINITY } else { to_boundary / dir.abs() };
-            let (fraction_x, fraction_y) = (fraction(to_boundary.x, dir.x), fraction(to_boundary.y, dir.y));
-
-            if (to_end.x <= to_boundary.x || dir.x == 0.0) && (to_end.y <= to_boundary.y || dir.y == 0.0) {
-                break;
-            }
-            if (fraction_x < fraction_y && dir.x != 0.0) || dir.y == 0.0 {
-                at = DVec2::new(boundary.x, at.y + dir.y * fraction_x);
-                push(DVec2::new(at.x, at.y.round()));
-            } else {
-                at = DVec2::new(at.x + dir.x * fraction_y, boundary.y);
-                push(DVec2::new(at.x.round(), at.y));
-            }
-        }
-        push(v1);
+        grid_crossings(p0, p1, cell_size, |_, p| push(p));
+        push(vec(p1));
     }
     result
+}
+
+/// Visits the interior grid crossings in order, with the fraction of
+/// the segment before rounding each crossing to tile coordinates.
+pub(crate) fn grid_crossings(p0: Point<i16>, p1: Point<i16>, cell_size: f64, mut push: impl FnMut(f64, DVec2)) {
+    let (v0, v1) = (vec(p0), vec(p1));
+    let dir = v1 - v0;
+    if dir == DVec2::ZERO {
+        return;
+    }
+    // The distance to the next boundary on an axis, as a fraction of
+    // the segment: infinite on an axis the segment doesn't move along.
+    let next_boundary = |at: f64, dir: f64| {
+        if dir > 0.0 {
+            ((at / cell_size).floor() + 1.0) * cell_size
+        } else {
+            ((at / cell_size).ceil() - 1.0) * cell_size
+        }
+    };
+    let mut at = v0;
+    loop {
+        let boundary = DVec2::new(next_boundary(at.x, dir.x), next_boundary(at.y, dir.y));
+        let to_boundary = (at - boundary).abs();
+        let to_end = (at - v1).abs();
+        let fraction = |to_boundary: f64, dir: f64| if dir == 0.0 { f64::INFINITY } else { to_boundary / dir.abs() };
+        let (fraction_x, fraction_y) = (fraction(to_boundary.x, dir.x), fraction(to_boundary.y, dir.y));
+
+        if (to_end.x <= to_boundary.x || dir.x == 0.0) && (to_end.y <= to_boundary.y || dir.y == 0.0) {
+            break;
+        }
+        if (fraction_x < fraction_y && dir.x != 0.0) || dir.y == 0.0 {
+            at = DVec2::new(boundary.x, at.y + dir.y * fraction_x);
+            push((at.x - v0.x) / dir.x, DVec2::new(at.x, at.y.round()));
+        } else {
+            at = DVec2::new(at.x + dir.x * fraction_y, boundary.y);
+            push((at.y - v0.y) / dir.y, DVec2::new(at.x.round(), at.y));
+        }
+    }
 }
 
 /// Reorders every triangle to counter-clockwise winding in tile space.
