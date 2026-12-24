@@ -70,6 +70,8 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    /// Distance to the near plane in camera pixels, including the depth remap for Mercator volumes.
+    pub near_distance: f64,
     /// The parts of this tile that finer tiles have not replaced.
     pub mask: &'a crate::layer::TileMask,
     pub(crate) contents: &'a crate::tile_store::contents::GeometryContents,
@@ -110,12 +112,6 @@ impl QueryRegion<'_> {
     pub fn data<L: crate::layer::Layer>(&self, layer_id: &str) -> Option<crate::layer::TileData<'_, L>> {
         use crate::layer::tile_input::input::Find;
         <L::Input as Find<L::Style>>::laid(self.contents, layer_id)
-    }
-
-    /// Distance to the near plane used by volume draws.
-    #[must_use]
-    pub fn near_distance(&self) -> f64 {
-        if self.view.is_globe() { self.view.near_z() } else { self.view.volume_clip_distances(self.ground.is_some()).0 }
     }
 
     /// The height of the ground under `point` of the tile, in meters; 0

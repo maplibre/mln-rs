@@ -443,6 +443,7 @@ pub struct GeometryContents {
 
 /// Shared camera, layer, ground, and option context for a rendered-feature query.
 pub(crate) struct RenderedFeatureQuery<'a> {
+    pub(crate) near_distance: f64,
     pub(crate) screen: &'a [crate::geo::ScreenCoordinate],
     pub(crate) ground: Option<crate::query::feature_index::QueryGround<'a>>,
     pub(crate) view: &'a crate::camera::View,
@@ -533,6 +534,7 @@ impl GeometryContents {
         let tile_size = mln_style::constants::TILE_SIZE_D * f64::from(id.overscale_factor());
         let scale = 2f64.powf(query.view.zoom() - f64::from(id.overscaled_z));
         let region = QueryRegion {
+            near_distance: query.near_distance,
             mask,
             contents: self,
             geometry: query_geometry,

@@ -83,7 +83,6 @@ impl Vertex {
 struct Stroke<'a> {
     region: &'a QueryRegion<'a>,
     translate: DVec2,
-    near: f64,
     half_width: f64,
     offset: f64,
     relative: bool,
@@ -148,7 +147,7 @@ impl Stroke<'_> {
 
     fn visible(&self, at: DVec3, distance: f64) -> bool {
         let point = at.truncate() + self.translate;
-        distance >= self.near
+        distance >= self.region.near_distance
             && !self.region.projector.is_past_mercator_horizon(distance)
             && self.region.shows(Point::new(point.x, point.y), at.z)
     }
@@ -159,7 +158,7 @@ impl Stroke<'_> {
         }
         let mut polygon = SmallVec::<[Vertex; 8]>::from_slice(&triangle);
         Bounds::TILE.clip(&mut polygon, |v| v.center);
-        clip(&mut polygon, |v| v.distance - self.near);
+        clip(&mut polygon, |v| v.distance - self.region.near_distance);
         if polygon.len() < 3 {
             return None;
         }
@@ -315,7 +314,6 @@ pub(crate) fn hit(
     let stroke = Stroke {
         region,
         translate: Vec2::from_array(translation).as_dvec2(),
-        near: region.near_distance(),
         half_width: f64::from(width) / 2.0,
         offset: f64::from(offset),
         relative: heights.mode == HeightMode::Ground,

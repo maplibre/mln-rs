@@ -239,6 +239,12 @@ impl RenderOrchestrator {
                 continue;
             }
             let volume = mode.volume();
+            let ground = mode.ground(elevation);
+            let near_distance = if volume && !self.view.is_globe() {
+                self.view.volume_clip_distances(ground.is_some()).0
+            } else {
+                self.view.near_z()
+            };
             for (&source_id, layers) in &group.of_source {
                 let Some(source) = self.source_tiles(source_id) else {
                     continue;
@@ -247,7 +253,8 @@ impl RenderOrchestrator {
                     // A volume tests the projected mesh against the original
                     // screen polygon. The ground trace only bounds its candidates.
                     screen: if volume { geometry } else { &traced },
-                    ground: mode.ground(elevation),
+                    ground,
+                    near_distance,
                     view: &self.view,
                     layers,
                     options,
