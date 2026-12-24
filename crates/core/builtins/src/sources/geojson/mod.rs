@@ -35,7 +35,9 @@ use mln_style::feature::{Feature, PropertyMap, Value};
 use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
-use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, SourceFeatures};
+use mln_style::sources::geojson::{
+    ClusterProperties, GeoJSONOptions, GeoJsonInput, GeoJsonSourceOptions, SourceFeatures,
+};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
 use parking_lot::Mutex;
@@ -60,10 +62,10 @@ impl SourceType for GeoJsonSource {
     /// The GeoJSON at the source's URL, or the GeoJSON the style gives,
     /// which the source indexes as it describes it.
     fn load(source: &SourceData<GeoJsonSourceType>) -> Load<Arc<dyn GeoJSONData>> {
-        match (&source.options.url, &source.options.inline) {
-            (Some(url), _) => Load::Fetch(Fetch::Source(url.clone())),
-            (None, Some(_)) => Load::Describe,
-            (None, None) => Load::Done,
+        match &source.options.input {
+            Some(GeoJsonInput::Url(url)) => Load::Fetch(Fetch::Source(url.clone())),
+            Some(GeoJsonInput::Inline(_)) => Load::Describe,
+            None => Load::Done,
         }
     }
 
@@ -76,10 +78,10 @@ impl SourceType for GeoJsonSource {
         data: Option<Data>,
         respond: Respond<Described<Arc<dyn GeoJSONData>>>,
     ) {
-        respond(match (data, &options.inline) {
+        respond(match (data, &options.input) {
             (Some(data), _) => Ok(build_geojson(&data, options, world)),
-            (None, Some(inline)) => Ok(build_inline(inline, options, world)),
-            (None, None) => Err(Error::failed("unexpectedly empty GeoJSON")),
+            (None, Some(GeoJsonInput::Inline(inline))) => Ok(build_inline(inline, options, world)),
+            (None, _) => Err(Error::failed("unexpectedly empty GeoJSON")),
         });
     }
 
@@ -88,9 +90,9 @@ impl SourceType for GeoJsonSource {
     }
 
     fn offline(source: &SourceData<GeoJsonSourceType>) -> OfflineResources {
-        match &source.options.url {
-            Some(url) => OfflineResources::Source { url: url.clone() },
-            None => OfflineResources::None,
+        match &source.options.input {
+            Some(GeoJsonInput::Url(url)) => OfflineResources::Source { url: url.clone() },
+            Some(GeoJsonInput::Inline(_)) | None => OfflineResources::None,
         }
     }
 
@@ -705,8 +707,7 @@ pub fn geojson_data(source: &Source) -> Option<&Arc<dyn GeoJSONData>> {
 /// square it was tiled in alone ([`create_geojson_data_in`]).
 pub fn set_data(id: impl Into<String>, geojson: Option<Arc<dyn GeoJSONData>>) -> Edit {
     Edit::update_source::<GeoJsonSourceType>(id, "a GeoJSON source", |data| {
-        data.options.url = None;
-        data.options.inline = None;
+        data.options.input = None;
         data.description = geojson.map(|geojson| -> mln_style::source::ErasedDescription { Arc::new(geojson) });
         data.load += 1;
         true
