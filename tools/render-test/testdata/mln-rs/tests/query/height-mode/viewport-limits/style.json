@@ -1,0 +1,77 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "The tip beyond two half-widths is pickable when the miter limit is four.",
+      "queryGeometry": [
+        175,
+        42
+      ]
+    }
+  },
+  "center": [
+    0.01,
+    0.01
+  ],
+  "zoom": 14,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "limit": 4
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              0.011,
+              0.01,
+              0
+            ],
+            [
+              0.012,
+              0.013,
+              0
+            ],
+            [
+              0.013,
+              0.01,
+              0
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "miter",
+      "source": "line",
+      "type": "line",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport",
+        "line-join": "miter",
+        "line-miter-limit": [
+          "get",
+          "limit"
+        ]
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 20
+      }
+    }
+  ]
+}

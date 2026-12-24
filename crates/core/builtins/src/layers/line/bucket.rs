@@ -25,7 +25,7 @@ use mln_style::types::{AlignmentType, HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
-    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Position, add_line,
+    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Neighbors, Position, add_line,
 };
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
@@ -151,13 +151,13 @@ impl PaintPropertyBinderBase for DashArrayBinder {
 }
 
 /// A source layer supplies one height mode per tile. Keep its positions
-/// on the CPU for ground sampling, in the same order as the layout vertices.
+/// on the CPU only for ground sampling. Viewport vertices share a corner.
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct LineHeights {
     pub(crate) mode: HeightMode,
     pub(crate) units_per_meter: f64,
     pub(crate) vertices: GeometryVec<Position>,
-    pub(crate) neighbors: GeometryVec<[Position; 2]>,
+    pub(crate) neighbors: GeometryVec<Neighbors>,
     range: Range<f32>,
 }
 
@@ -400,7 +400,11 @@ impl Bucket for LineBucket {
             && up.caps().is_some()
             && (heights.mode != HeightMode::Ground || self.subdivision_granularity.terrain <= 1)
         {
-            up.derive(&heights.vertices, |vertices| heights.samples(vertices, |_| 0.0));
+            if heights.neighbors.is_empty() {
+                up.derive(&heights.vertices, |vertices| vertices.iter().map(|p| p.z).collect());
+            } else {
+                up.derive(&heights.vertices, |vertices| heights.samples(vertices, |_| 0.0));
+            }
             heights.neighbors.discard();
             heights.vertices.discard();
         }

@@ -53,32 +53,38 @@ const SDF_RAMP_SLOT: TextureSlot = programs::LINE_SDF.texture_slot("color_ramp")
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
-struct FacingVertex {
+pub(super) struct FacingVertex {
     height: f32,
-    // Tile XY, altitude in meters, and segment length in tile units.
-    before: [f32; 4],
-    after: [f32; 4],
+    xy: [i16; 4],
+    // Neighboring altitudes in meters, then segment lengths in tile units.
+    segments: [f32; 4],
 }
 
 mln_engine::vertex_attributes!(FacingVertex {
     height => "height": Float,
-    before => "before": Float4,
-    after => "after": Float4,
+    xy => "neighbors": Short4,
+    segments => "segments": Float4,
 });
 
 impl LineHeights {
-    pub(super) fn samples(&self, vertices: &[Position], mut ground: impl FnMut([i16; 2]) -> f32) -> Vec<f32> {
-        let mut meters = |p: Position| ground(p.xy) + p.z;
-        if self.neighbors.is_empty() {
-            return vertices.iter().copied().map(meters).collect();
-        }
-        let mut samples = Vec::with_capacity(vertices.len() * 9);
-        for (&at, &pair) in vertices.iter().zip(self.neighbors.data().iter()) {
-            let height = meters(at);
-            let [before, after] = pair.map(|p| {
-                [f32::from(p.xy[0]), f32::from(p.xy[1]), meters(p), at.distance(p, self.units_per_meter) as f32]
-            });
-            samples.extend_from_slice(bytemuck::cast_slice(&[FacingVertex { height, before, after }]));
+    pub(super) fn samples(&self, vertices: &[Position], mut ground: impl FnMut([i16; 2]) -> f32) -> Vec<FacingVertex> {
+        let neighbors = self.neighbors.data();
+        let mut samples = Vec::with_capacity(neighbors.last().map_or(0, |n| n.end as usize));
+        // The last two samples become the incoming segment of the next
+        // corner. Key by XY so vertical runs also share ground heights.
+        let mut recent = [None; 2];
+        let mut meters = |p: Position| {
+            let z =
+                recent.iter().flatten().find_map(|&(xy, z)| (xy == p.xy).then_some(z)).unwrap_or_else(|| ground(p.xy));
+            recent = [recent[1], Some((p.xy, z))];
+            p.z + z
+        };
+        for (&at, n) in vertices.iter().zip(neighbors.iter()) {
+            let [a, b] = n.pair;
+            let [za, height, zb] = [a, at, b].map(&mut meters);
+            let [from, to] = n.pair.map(|p| at.distance(p, self.units_per_meter) as f32);
+            let xy = [a.xy[0], a.xy[1], b.xy[0], b.xy[1]];
+            samples.resize(n.end as usize, FacingVertex { height, xy, segments: [za, zb, from, to] });
         }
         samples
     }
@@ -110,7 +116,7 @@ impl LineHeights {
         let bounds = point_bounds(self.vertices.data().iter().map(|p| p.xy));
         let mut sampler = ground.tile(tile).sampler(bounds);
         let samples = self.samples(&self.vertices.data(), |point| sampler.height(point));
-        cache.write_for(res, ground, tile, bounds, &samples).map(|buffer| self.bind(&buffer))
+        cache.write_for(res, ground, tile, bounds, bytemuck::cast_slice(&samples)).map(|buffer| self.bind(&buffer))
     }
 }
 
@@ -779,6 +785,9 @@ impl RenderLineLayer {
             // raised geometry. Draw their 2D positions at zero.
             Some(match &bucket.heights {
                 Some(h) if h.vertices.is_moved() => h.bind(&derived_vertices(geometry, &h.vertices)?),
+                Some(h) if h.neighbors.is_empty() => {
+                    h.bind(&res.vertices(&h.vertices.data().iter().map(|p| p.z).collect::<Vec<_>>()))
+                }
                 Some(h) => h.bind(&res.vertices(&h.samples(&h.vertices.data(), |_| 0.0))),
                 None => height_binding(&res.vertices(&vec![0.0; bucket.vertices.len()]), "height"),
             })

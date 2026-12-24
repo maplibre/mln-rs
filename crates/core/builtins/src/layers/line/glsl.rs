@@ -82,7 +82,7 @@ macro_rules! line_constants {
 #ifdef LINE_VIEWPORT
 // Project the incoming and outgoing tangents before choosing a join.
 // Homogeneous differences preserve direction across the camera plane.
-vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float miter_limit, vec2 lengths, float focal) {
+vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float min_cos, vec2 lengths, float focal) {
     // Which way a point moves, however far it goes, even from behind the camera.
     vec2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     vec2 leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -100,7 +100,7 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
     float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
     vec2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
     float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
-    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+    if (cos_half_angle < (sin_angle * side > 0.0 ? 0.5 : min_cos)) {
         float angle = atan(sin_angle, cos_angle) * turn;
         way = vec2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
@@ -173,11 +173,12 @@ macro_rules! project_line {
     // extrusion is how far along the line a cap goes, and the offset where in its
     // join the vertex is and how long a miter joins it.
     vec4 center = projectTileFor3D(pos, height_m);
-    vec4 before = projectTileFor3D(a_before.xy, a_before.z);
-    vec4 after = projectTileFor3D(a_after.xy, a_after.z);
-    vec2 join = -normal.y * vec2(a_offset_normal) * LINE_NORMAL_SCALE;
-    vec2 lengths = vec2(a_before.w, a_after.w);
-    vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    vec4 before = projectTileFor3D(vec2(a_neighbors.xy), a_segments.x);
+    vec4 after = projectTileFor3D(vec2(a_neighbors.zw), a_segments.y);
+    highp float turn = -normal.y * a_extrude.y * LINE_NORMAL_SCALE;
+    highp float threshold = dot(vec2(a_offset_normal) + vec2(128.0, 128.0), vec2(1.0, 256.0)) / 65534.0;
+    vec2 lengths = a_segments.zw;
+    vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     vec2 right = sideways.xy;
     // Correct the distance at a miter so dashes end across the stroke.
     highp float farther = (-normal.y * outset - offset) * sideways.z;

@@ -1,6 +1,6 @@
 //! The lines' programs.
 
-use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float4, Short2, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float4, Short2, Short4, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -74,8 +74,8 @@ const LINE_HEIGHTS: Attribute = Attribute::new("height", Float).only_in(Variants
 
 /// A viewport join uses the directions of both projected segments.
 pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
-const LINE_BEFORE: Attribute = Attribute::new("before", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
-const LINE_AFTER: Attribute = Attribute::new("after", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+const LINE_NEIGHBORS: Attribute = Attribute::new("neighbors", Short4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+const LINE_SEGMENTS: Attribute = Attribute::new("segments", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
@@ -116,8 +116,8 @@ pub static LINE: Program = Program {
         LINE_OFFSET,
         LINE_WIDTH,
         LINE_HEIGHTS,
-        LINE_BEFORE,
-        LINE_AFTER,
+        LINE_NEIGHBORS,
+        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[LINE_COLOR_RAMP],
@@ -157,8 +157,8 @@ pub static LINE_PATTERN: Program = Program {
         LINE_PATTERN_FROM,
         LINE_PATTERN_TO,
         LINE_HEIGHTS,
-        LINE_BEFORE,
-        LINE_AFTER,
+        LINE_NEIGHBORS,
+        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -201,8 +201,8 @@ pub static LINE_SDF: Program = Program {
         LINE_FLOOR_WIDTH,
         LINE_DASHARRAY,
         LINE_HEIGHTS,
-        LINE_BEFORE,
-        LINE_AFTER,
+        LINE_NEIGHBORS,
+        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE, LINE_COLOR_RAMP],

@@ -11,7 +11,7 @@ const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
 #ifdef LINE_VIEWPORT
 // Project the incoming and outgoing tangents before choosing a join.
 // Homogeneous differences preserve direction across the camera plane.
-fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, miter_limit: f32, lengths: vec2<f32>, focal: f32) -> vec3<f32> {
+fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, min_cos: f32, lengths: vec2<f32>, focal: f32) -> vec3<f32> {
     // Which way a point moves, however far it goes, even from behind the camera.
     var arrives = (at.xy * before.w - before.xy * at.w) * units;
     var leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -29,7 +29,7 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     let cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
     var way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
     let sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
-    if (cos_half_angle * select(miter_limit, 2.0, sin_angle * side > 0.0) < 1.0) {
+    if (cos_half_angle < select(min_cos, 0.5, sin_angle * side > 0.0)) {
         let angle = atan2(sin_angle, cos_angle) * turn;
         way = vec2<f32>(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
@@ -57,11 +57,12 @@ macro_rules! project_line {
     // join the vertex is and how long a miter joins it.
     let projection = projectionVector[globalIndex.value];
     let center = projectTileFor3D(pos, height_m, projection);
-    let before = projectTileFor3D(in.before.xy, in.before.z, projection);
-    let after = projectTileFor3D(in.after.xy, in.after.z, projection);
-    let join = -v_normal.y * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE;
-    let lengths = vec2<f32>(in.before.w, in.after.w);
-    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    let before = projectTileFor3D(vec2<f32>(in.neighbors.xy), in.segments.x, projection);
+    let after = projectTileFor3D(vec2<f32>(in.neighbors.zw), in.segments.y, projection);
+    let turn = -v_normal.y * a_extrude.y * LINE_NORMAL_SCALE;
+    let threshold = dot(vec2<f32>(in.offset_normal) + vec2<f32>(128.0, 128.0), vec2<f32>(1.0, 256.0)) / 65534.0;
+    let lengths = in.segments.zw;
+    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     let right = sideways.xy;
     // Correct the distance at a miter so dashes end across the stroke.
     let farther = (-v_normal.y * outset - offset) * sideways.z;

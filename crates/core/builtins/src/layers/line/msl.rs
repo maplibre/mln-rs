@@ -14,7 +14,7 @@ macro_rules! line_constants {
 #if defined(LINE_VIEWPORT)
 // Project the incoming and outgoing tangents before choosing a join.
 // Homogeneous differences preserve direction across the camera plane.
-inline float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float miter_limit, float2 lengths, float focal) {
+inline float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float min_cos, float2 lengths, float focal) {
     // Which way a point moves, however far it goes, even from behind the camera.
     float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
     float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
@@ -32,7 +32,7 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
     float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
     float2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
     float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
-    if (cos_half_angle * (sin_angle * side > 0.0 ? 2.0 : miter_limit) < 1.0) {
+    if (cos_half_angle < (sin_angle * side > 0.0 ? 0.5 : min_cos)) {
         float angle = atan2(sin_angle, cos_angle) * turn;
         way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
     }
@@ -105,12 +105,13 @@ macro_rules! project_line {
     // extrusion is how far along the line a cap goes, and the offset where in its
     // join the vertex is and how long a miter joins it.
     const float4 center = projectTileFor3D(pos, height_m, projectionVector[uboIndex]);
-    const float4 before = projectTileFor3D(vertx.before.xy, vertx.before.z, projectionVector[uboIndex]);
-    const float4 after = projectTileFor3D(vertx.after.xy, vertx.after.z, projectionVector[uboIndex]);
+    const float4 before = projectTileFor3D(float2(vertx.neighbors.xy), vertx.segments.x, projectionVector[uboIndex]);
+    const float4 after = projectTileFor3D(float2(vertx.neighbors.zw), vertx.segments.y, projectionVector[uboIndex]);
     const float2 units_to_pixels = float2(paintParams.units_to_pixels);
-    const float2 join = -v_normal.y * float2(vertx.offset_normal) * LINE_NORMAL_SCALE;
-    const float2 lengths = float2(vertx.before.w, vertx.after.w);
-    const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, join.x, join.y, lengths, paintParams.camera_to_center_distance);
+    const float turn = -v_normal.y * a_extrude.y * LINE_NORMAL_SCALE;
+    const float threshold = dot(float2(vertx.offset_normal) + float2(128.0, 128.0), float2(1.0, 256.0)) / 65534.0;
+    const float2 lengths = vertx.segments.zw;
+    const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     const float2 right = sideways.xy;
     // Correct the distance at a miter so dashes end across the stroke.
     const float farther = (-v_normal.y * outset - offset) * sideways.z;
