@@ -103,7 +103,7 @@ mod tests {
                 }),
                 json!({
                     "type": "geojson", "data": "https://example.test/points.geojson", "minzoom": 0, "maxzoom": 12,
-                    "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "heightMode": "none", "cluster": true, "clusterRadius": 50,
+                    "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "cluster": true, "clusterRadius": 50,
                     "clusterMaxZoom": 17, "clusterMinPoints": 2,
                     "clusterProperties": {
                         "total": [

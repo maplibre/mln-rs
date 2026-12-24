@@ -249,7 +249,9 @@ impl StyleSourceType for GeoJsonSourceType {
         put("buffer", options.buffer.into());
         put("tolerance", options.tolerance.into());
         put("lineMetrics", options.line_metrics.into());
-        put("heightMode", options.height_mode.map_or("none", HeightMode::as_str).into());
+        if let Some(mode) = options.height_mode {
+            put("heightMode", mode.as_str().into());
+        }
         put("cluster", options.cluster.into());
         put("clusterRadius", options.cluster_radius.into());
         put("clusterMaxZoom", options.cluster_max_zoom.into());

@@ -16,6 +16,7 @@ use mln_style::sources::geojson::{
 };
 use mln_style::sources::image::ImageSourceOptions;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType};
+use mln_style::types::HeightMode;
 use mln_style::{Edit, Source, SourceInstance};
 
 use crate::sources::geojson::{ClusterQueries, Features, GeoJSONData, Page, create_geojson_data_in, set_data};
@@ -53,6 +54,9 @@ pub struct GeoJsonSourceOptions {
     pub buffer: u16,
     /// Whether line features carry their length, for `line-progress`.
     pub line_metrics: bool,
+    /// How line layers interpret Z coordinates in meters. The default
+    /// ignores Z. In a height mode a missing Z counts as zero.
+    pub height_mode: Option<HeightMode>,
     /// Whether points gather into clusters.
     pub cluster: bool,
     /// How far apart points cluster, in pixels, at most 4095.
@@ -86,6 +90,7 @@ impl GeoJsonSourceOptions {
             tolerance: options.tolerance,
             buffer: options.buffer,
             line_metrics: options.line_metrics,
+            height_mode: options.height_mode,
             cluster: options.cluster,
             cluster_radius: options.cluster_radius,
             cluster_max_zoom: options.cluster_max_zoom,
@@ -136,6 +141,7 @@ impl GeoJsonSourceOptions {
             tolerance: self.tolerance,
             buffer: self.buffer,
             line_metrics: self.line_metrics,
+            height_mode: self.height_mode,
             cluster: self.cluster,
             cluster_radius: self.cluster_radius,
             cluster_max_zoom: self.cluster_max_zoom,
@@ -793,6 +799,17 @@ mod tests {
         let bad_geojson = parse_geojson(r#"{"type":"Unknown"}"#).expect_err("invalid GeoJSON fails");
         assert_eq!(bad_geojson.kind, ErrorKind::InvalidArgument);
         assert!(bad_geojson.to_string().contains("invalid"));
+    }
+
+    #[test]
+    fn geojson_source_options_preserve_the_height_reference() {
+        let registry = crate::registry();
+        for height_mode in [None, Some(HeightMode::Absolute)] {
+            let options = GeoJsonSourceOptions { height_mode, ..Default::default() };
+            let core = options.to_core(registry.functions()).unwrap();
+            assert_eq!(core.height_mode, height_mode);
+            assert_eq!(GeoJsonSourceOptions::from_core(&core), options);
+        }
     }
 
     #[test]

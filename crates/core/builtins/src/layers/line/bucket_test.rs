@@ -79,6 +79,25 @@ fn a_line_bucket_skips_lines_too_short_to_draw() {
 }
 
 #[test]
+fn static_heights_move_to_the_tiles_shared_geometry() {
+    use mln_engine::layer::derived_vertices;
+    use mln_style::feature::Heights;
+    use mln_style::types::HeightMode;
+
+    let mut bucket = line_bucket(&[]);
+    let mut line = collection(&[&[(10, 20), (30, 40)]]);
+    line.set_heights(Arc::new(Heights { mode: HeightMode::Absolute, meters: vec![10.0, 20.0] })).unwrap();
+    add_feature(&mut bucket, &TestFeature::new(FeatureType::LineString, &line));
+    with_resources(|res| {
+        let mut geometry = BucketGeometry::default();
+        bucket.upload(&mut Upload::geometry(&mut geometry, res));
+        let positions = &bucket.heights.as_ref().unwrap().vertices;
+        assert!(positions.is_moved());
+        assert!(derived_vertices(&geometry, positions).is_some());
+    });
+}
+
+#[test]
 fn line_draws_build_from_the_counts_of_freed_indexes() {
     let mut bucket = line_bucket(&[(FeatureType::LineString, &[(0, 0), (100, 100), (200, 0)])]);
     let index_count = bucket.triangles.len();

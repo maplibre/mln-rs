@@ -8,7 +8,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, derived_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
@@ -622,11 +622,11 @@ impl RenderLineLayer {
                 &[VertexAttribute { name: "height", format: AttributeDataType::Float, offset: 0 }];
             // Older tiles can remain visible while the source switches to
             // raised geometry. Draw their 2D positions at zero.
-            let meters: Vec<f32> = match &bucket.heights {
-                Some(heights) => heights.vertices.data().iter().map(|p| p.z).collect(),
-                None => vec![0.0; bucket.vertices.len()],
+            let buffer = match &bucket.heights {
+                Some(heights) => derived_vertices(geometry, &heights.vertices)?,
+                None => res.vertices(&vec![0.0; bucket.vertices.len()]),
             };
-            Some(VertexBinding::new(&res.vertices(&meters), size_of::<f32>() as u32, HEIGHT))
+            Some(VertexBinding::new(&buffer, size_of::<f32>() as u32, HEIGHT))
         } else {
             None
         };
