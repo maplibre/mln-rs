@@ -3,7 +3,6 @@
 
 use glam::{DVec2, DVec3, Vec2};
 use mln_engine::draw::RenderTile;
-use mln_engine::geo::intersection_tests::polygons_intersect;
 use mln_engine::layer::{Hit, LayerValues, QueryRegion};
 use mln_style::constants::EXTENT;
 use mln_style::expression::EvaluationContext;
@@ -33,6 +32,32 @@ struct Stroke<'a> {
     offset: f64,
     relative: bool,
     size: DVec2,
+}
+
+enum Query {
+    Point(DVec2),
+    Area(SmallVec<[[DVec2; 3]; 2]>),
+}
+
+impl Query {
+    fn new(region: &QueryRegion<'_>, height: f64) -> Self {
+        if let [p] = region.screen {
+            return Self::Point(DVec2::new(p.x, height - p.y));
+        }
+        // The intersection of two triangles is convex even for a query
+        // polygon with several disjoint crossings of the stroke.
+        Self::Area(crate::layers::tessellator::Tessellator::with_shared(|t| {
+            t.triangulate(&[region.screen])
+                .iter()
+                .map(|indices| {
+                    indices.map(|i| {
+                        let p = region.screen[i as usize];
+                        DVec2::new(p.x, height - p.y)
+                    })
+                })
+                .collect()
+        }))
+    }
 }
 
 impl Stroke<'_> {
@@ -77,13 +102,32 @@ impl Stroke<'_> {
         }
         let at = a.position * u + b.position * v + c.position * w;
         let distance = a.distance * u + b.distance * v + c.distance * w;
-        // A feature crossing a tile boundary is indexed by its
-        // centerline. Query the tile owning the center, including where
-        // half the ribbon spills across an edge.
         let center = a.center * u + b.center * v + c.center * w;
-        let extent = f64::from(EXTENT);
-        (center.min_element() >= -1e-8 && center.max_element() < extent - 1e-8 && self.visible(at, distance))
-            .then_some(distance)
+        let inside = Bounds::TILE.contains(center) && self.parts().any(|part| part.contains(at.truncate()));
+        (inside && self.visible(at, distance)).then_some(distance)
+    }
+
+    // The tile that owns the centerline answers for both halves of the
+    // stroke at a shared edge. Only a world boundary or a finer tile can
+    // cut off the extruded part of that stroke.
+    fn parts(&self) -> impl Iterator<Item = Bounds> {
+        let tile = self.region.tile_id.canonical;
+        let wraps = self.region.view.world().wraps();
+        self.region.mask.parts().iter().map(move |part| {
+            let side = f64::from(EXTENT) / (1u64 << part.z) as f64;
+            let mut min = DVec2::new(f64::from(part.x), f64::from(part.y)) * side;
+            let mut max = min + DVec2::splat(side);
+            for (axis, index) in [tile.x, tile.y].into_iter().enumerate() {
+                let wrap = axis == 0 && wraps;
+                if min[axis] == 0.0 && (wrap || index > 0) {
+                    min[axis] = f64::NEG_INFINITY;
+                }
+                if max[axis] == f64::from(EXTENT) && (wrap || index + 1 < 1 << tile.z) {
+                    max[axis] = f64::INFINITY;
+                }
+            }
+            Bounds { min, max }
+        })
     }
 
     fn visible(&self, at: DVec3, distance: f64) -> bool {
@@ -93,37 +137,83 @@ impl Stroke<'_> {
             && self.region.shows(Point::new(point.x, point.y), at.z)
     }
 
-    fn distance(&self, triangle: [Vertex; 3], query: &[Vec2]) -> Option<f64> {
-        if let [point] = query {
-            return self.point(triangle, point.as_dvec2());
-        }
+    fn distance(&self, triangle: [Vertex; 3], query: &Query) -> Option<f64> {
+        let faces = match query {
+            Query::Point(p) => return self.point(triangle, *p),
+            Query::Area(faces) => faces,
+        };
         let mut polygon = SmallVec::<[Vertex; 8]>::from_slice(&triangle);
-        let extent = f64::from(EXTENT);
-        for axis in 0..2 {
-            clip(&mut polygon, |v| v.center[axis]);
-            if polygon.iter().all(|v| v.center[axis] >= extent) {
-                return None;
-            }
-            clip(&mut polygon, |v| extent - v.center[axis]);
-        }
+        Bounds::TILE.clip(&mut polygon, |v| v.center);
         clip(&mut polygon, |v| v.distance - self.region.near_distance());
-        let screen: SmallVec<[Vec2; 8]> = polygon.iter().map(|v| v.screen.as_vec2()).collect();
-        if screen.len() < 3 || !polygons_intersect(query, &screen) {
+        if polygon.len() < 3 {
             return None;
         }
-        // Order by the centerline so the width of a casing cannot put
-        // it ahead of its stroke in a box query.
+
+        let hit = self.parts().any(|part| {
+            let mut drawn = polygon.clone();
+            part.clip(&mut drawn, |v| v.position.truncate());
+            drawn.len() >= 3 && faces.iter().any(|&face| self.overlap(&drawn, face))
+        });
+        if !hit {
+            return None;
+        }
+        // Order the intersecting triangles by their centerline. Clipping
+        // the centerline to the stroke's overlap would favor wider casings.
         polygon
             .iter()
-            .filter(|v| self.visible(v.position, v.distance))
             .map(|v| {
-                let center = v.center + self.translate;
-                self.region
-                    .projector
-                    .project_as_drawn(&Point::new(center.x, center.y), v.position.z)
-                    .signed_distance_from_camera
+                let p = v.center + self.translate;
+                self.region.projector.project_as_drawn(&Point::new(p.x, p.y), v.position.z).signed_distance_from_camera
             })
             .min_by(f64::total_cmp)
+    }
+
+    fn overlap(&self, drawn: &[Vertex], [a, b, c]: [DVec2; 3]) -> bool {
+        let mut overlap = SmallVec::from_slice(drawn);
+        let sign = (b - a).perp_dot(c - a).signum();
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            clip(&mut overlap, |v| sign * (to - from).perp_dot(v.screen - from) * v.distance);
+            if overlap.len() < 3 {
+                return false;
+            }
+        }
+        // Terrain may hide the corners but leave the middle visible.
+        overlap.iter().any(|v| self.visible(v.position, v.distance)) || {
+            let n = overlap.len() as f64;
+            self.visible(
+                overlap.iter().map(|v| v.position).sum::<DVec3>() / n,
+                overlap.iter().map(|v| v.distance).sum::<f64>() / n,
+            )
+        }
+    }
+}
+
+struct Bounds {
+    min: DVec2,
+    max: DVec2,
+}
+
+impl Bounds {
+    const TILE: Self = Self { min: DVec2::ZERO, max: DVec2::splat(EXTENT as f64) };
+
+    fn contains(&self, p: DVec2) -> bool {
+        let p = p + DVec2::splat(1e-8);
+        p.cmpge(self.min).all() && p.cmplt(self.max).all()
+    }
+
+    fn clip(&self, polygon: &mut SmallVec<[Vertex; 8]>, at: impl Fn(Vertex) -> DVec2) {
+        for axis in 0..2 {
+            if self.min[axis].is_finite() {
+                clip(polygon, |v| at(v)[axis] - self.min[axis]);
+            }
+            if self.max[axis].is_finite() {
+                if polygon.iter().all(|&v| at(v)[axis] >= self.max[axis]) {
+                    polygon.clear();
+                    return;
+                }
+                clip(polygon, |v| self.max[axis] - at(v)[axis]);
+            }
+        }
     }
 }
 
@@ -184,8 +274,7 @@ pub(crate) fn hit(
         relative: heights.mode == HeightMode::Ground,
         size: DVec2::new(f64::from(size.width), f64::from(size.height)),
     };
-    let query: SmallVec<[Vec2; 5]> =
-        region.screen.iter().map(|p| Vec2::new(p.x as f32, (stroke.size.y - p.y) as f32)).collect();
+    let query = Query::new(region, stroke.size.y);
     let Some(data) = region.data::<super::layer::RenderLineLayer>(&values.style.id) else { return Hit::Miss };
     let bucket = data.bucket;
     let Some(raised) = &bucket.heights else { return Hit::Miss };

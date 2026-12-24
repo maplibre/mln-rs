@@ -2,7 +2,12 @@
 
 use std::cell::Cell;
 
-#[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+#[cfg(any(
+    feature = "layer-fill",
+    feature = "layer-fill-extrusion",
+    feature = "layer-heatmap",
+    feature = "layer-line"
+))]
 use mln_style::geometry::Point;
 
 #[cfg(feature = "layer-fill-extrusion")]
@@ -14,11 +19,26 @@ use crate::layers::line::mesh::LineScratch;
 /// the roofs', keeping their buffers from one feature to the next.
 #[derive(Default)]
 pub(crate) struct Tessellator {
-    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    #[cfg(any(
+        feature = "layer-fill",
+        feature = "layer-fill-extrusion",
+        feature = "layer-heatmap",
+        feature = "layer-line"
+    ))]
     earcut: earcut::Earcut<f64>,
-    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    #[cfg(any(
+        feature = "layer-fill",
+        feature = "layer-fill-extrusion",
+        feature = "layer-heatmap",
+        feature = "layer-line"
+    ))]
     holes: Vec<u32>,
-    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    #[cfg(any(
+        feature = "layer-fill",
+        feature = "layer-fill-extrusion",
+        feature = "layer-heatmap",
+        feature = "layer-line"
+    ))]
     indices: Vec<u32>,
     #[cfg(feature = "layer-line")]
     pub(crate) line: LineScratch,
@@ -52,7 +72,12 @@ impl Tessellator {
     /// The indices point into the polygon's rings concatenated in order. A
     /// ring may repeat its first point at the end. A polygon whose outer
     /// ring is empty has no triangles.
-    #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+    #[cfg(any(
+        feature = "layer-fill",
+        feature = "layer-fill-extrusion",
+        feature = "layer-heatmap",
+        feature = "layer-line"
+    ))]
     pub(crate) fn triangulate<T: Copy + Into<f64>, R: AsRef<[Point<T>]>>(&mut self, polygon: &[R]) -> &[[u32; 3]] {
         // earcut indexes out of bounds on an empty outer ring with holes.
         if polygon.first().is_none_or(|ring| ring.as_ref().is_empty()) {
@@ -71,7 +96,12 @@ impl Tessellator {
 }
 
 #[cfg(test)]
-#[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-heatmap"))]
+#[cfg(any(
+    feature = "layer-fill",
+    feature = "layer-fill-extrusion",
+    feature = "layer-heatmap",
+    feature = "layer-line"
+))]
 mod tests {
     use super::*;
 

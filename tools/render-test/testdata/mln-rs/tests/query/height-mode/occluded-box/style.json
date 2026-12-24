@@ -1,0 +1,93 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The box covers only the part of the absolute line hidden by the terrain.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          66,
+          65
+        ],
+        [
+          70,
+          185
+        ]
+      ]
+    }
+  },
+  "center": [
+    11.52,
+    47.36
+  ],
+  "zoom": 11,
+  "pitch": 60,
+  "terrain": {
+    "source": "terrain",
+    "exaggeration": 1.5
+  },
+  "sources": {
+    "repeat": {
+      "type": "raster",
+      "tiles": [
+        "local://tiles/white-with-x.png"
+      ],
+      "tileSize": 256
+    },
+    "terrain": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/terrain-shading/{z}-{x}-{y}.terrain.png"
+      ],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "name": "raised"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  11.42,
+                  47.36,
+                  2500
+                ],
+                [
+                  11.62,
+                  47.36,
+                  2500
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "repeat",
+      "type": "raster",
+      "source": "repeat"
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 14
+      }
+    }
+  ]
+}

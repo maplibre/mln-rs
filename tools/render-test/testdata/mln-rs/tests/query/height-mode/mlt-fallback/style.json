@@ -1,0 +1,52 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The southwest child owns the area under the west half of the parent bridge, even though it has no bridge of its own.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          32,
+          160
+        ],
+        [
+          96,
+          193
+        ]
+      ]
+    }
+  },
+  "zoom": 1,
+  "pitch": 0,
+  "sources": {
+    "mixed": {
+      "type": "vector",
+      "encoding": "mlt",
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.heights.mlt"
+      ],
+      "maxzoom": 1,
+      "sparse": true
+    }
+  },
+  "layers": [
+    {
+      "type": "background",
+      "id": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "mixed",
+      "source-layer": "bridge",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 8
+      }
+    }
+  ]
+}

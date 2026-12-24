@@ -70,6 +70,8 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    /// The parts of this tile that finer tiles have not replaced.
+    pub mask: &'a crate::layer::TileMask,
     pub(crate) contents: &'a crate::tile_store::contents::GeometryContents,
     /// The query's geometry. For a layer that draws 3D geometry
     /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)), it reaches along

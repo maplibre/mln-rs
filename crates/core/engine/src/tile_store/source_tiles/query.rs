@@ -6,7 +6,7 @@ use mln_style::{constants, sort};
 use super::SourceTiles;
 use crate::camera::VerticalPerspectiveProjection;
 use crate::query::feature_index::map_aligned_padding_scale;
-use crate::tile::{DataTileID, UnwrappedTileID};
+use crate::tile::UnwrappedTileID;
 use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
 
 impl SourceTiles {
@@ -157,8 +157,7 @@ impl SourceTiles {
 
         // Sorted by (z, y, x, wrap), so that a tile's world copies follow
         // one another.
-        let mut sorted_tiles: Vec<(&UnwrappedTileID, &DataTileID)> =
-            self.rendered.iter().map(|(id, entry)| (id, &entry.key)).collect();
+        let mut sorted_tiles: Vec<_> = self.rendered.iter().collect();
         sorted_tiles.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.canonical.x, id.wrap));
 
         let max_pitch_scale_factor = view.max_pitch_scale_factor() as f32;
@@ -171,8 +170,8 @@ impl SourceTiles {
         let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
         let mut canonical_tile_start = 0;
 
-        for (id, key) in sorted_tiles {
-            let Some(tile) = self.tile(key) else {
+        for (id, entry) in sorted_tiles {
+            let Some(tile) = self.tile(&entry.key) else {
                 continue;
             };
             let Some(contents) = tile.contents().and_then(Contents::geometry) else {
@@ -226,7 +225,7 @@ impl SourceTiles {
                 let mut found = crate::query::feature_index::QueryResults::default();
                 let copy_id = copy.overscale_to(tile.id.overscaled_z);
                 contents.query_rendered_features(
-                    &copy_id,
+                    (&copy_id, &entry.mask),
                     &mut found,
                     &tile_space_query_geometry,
                     whole_tiles,

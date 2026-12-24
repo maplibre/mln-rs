@@ -506,7 +506,7 @@ impl GeometryContents {
     /// With `whole_tile`, every feature of the tile is a candidate.
     pub(crate) fn query_rendered_features(
         &self,
-        id: &OverscaledTileID,
+        (id, mask): (&OverscaledTileID, &crate::layer::TileMask),
         result: &mut QueryResults,
         query_geometry: &mln_style::feature::GeometryCoordinates,
         whole_tile: bool,
@@ -533,6 +533,7 @@ impl GeometryContents {
         let tile_size = mln_style::constants::TILE_SIZE_D * f64::from(id.overscale_factor());
         let scale = 2f64.powf(query.view.zoom() - f64::from(id.overscaled_z));
         let region = QueryRegion {
+            mask,
             contents: self,
             geometry: query_geometry,
             screen: query.screen,
