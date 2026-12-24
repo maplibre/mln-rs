@@ -38,6 +38,7 @@ use mln_style::types::LayerBlendType;
 
 use crate::error::Error;
 use crate::plugin_host::context::{borrow_frame, projection_ubo_from_wire};
+use crate::plugin_host::dispatch::ExclusiveHandle;
 use crate::plugin_host::program::{
     resolve as resolve_program, resolve_attribute_name, resolve_uniform_block, wire_to_attribute_format,
 };
@@ -108,11 +109,11 @@ pub(crate) fn borrow_resources<'a>(handle: u64) -> Result<&'a HostResources, Err
     }
 }
 
-fn borrow_draws<'a>(handle: u64) -> Result<&'a mut Draws, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_draws(handle: &mut ExclusiveHandle) -> Result<&mut Draws, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `prepare` callback.
-        Some(BorrowedEntry::Draws(ptr)) => Ok(unsafe { (*ptr.cast::<HostDraws<'a>>()).inner }),
-        _ => Err(Error::invalid_argument(format!("invalid draws handle {handle}"))),
+        Some(BorrowedEntry::Draws(ptr)) => Ok(unsafe { (*ptr.cast::<HostDraws<'_>>()).inner }),
+        _ => Err(Error::invalid_argument(format!("invalid draws handle {}", handle.id()))),
     }
 }
 
@@ -697,7 +698,12 @@ fn select_group<'a>(draws: &'a mut Draws, target: &ResolvedGroup) -> &'a mut mln
     }
 }
 
-pub(crate) fn draws_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_push(
+    owner: HandleOwner,
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     decode_draws_push_borrowed(req, payload, |target_handle, mesh_handle, tile, options, slices| {
         let draw = to_draw_options(options)?;
@@ -722,7 +728,12 @@ pub(crate) fn draws_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_set_block(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_set_block(
+    owner: HandleOwner,
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     let (target_handle, program_handle, buffer_name) = decode_draws_set_block_req_borrowed(req).map_err(abi_error)?;
     let program = resolve_program(owner, program_handle)?;
@@ -732,7 +743,11 @@ pub(crate) fn draws_set_block(owner: HandleOwner, handle: u64, req: &[u8], paylo
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_set_composite(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_set_composite(
+    owner: HandleOwner,
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     let DrawsSetCompositeReq { target_handle, composite } = decode_wire(req).map_err(abi_error)?;
     let target = resolve_draw_group(owner, target_handle)?;
@@ -749,7 +764,7 @@ pub(crate) fn draws_set_composite(owner: HandleOwner, handle: u64, req: &[u8]) -
     Ok(HostReply::empty())
 }
 
-pub(crate) fn draws_lend(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn draws_lend(owner: HandleOwner, handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     #[cfg(target_family = "wasm")]
     if matches!(owner, HandleOwner::Wasm(_)) {
         return Err(Error::new(
