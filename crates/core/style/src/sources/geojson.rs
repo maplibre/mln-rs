@@ -189,12 +189,12 @@ pub struct GeoJsonSourceType;
 /// GeoJSON, which fails the source as it loads rather than the style.
 pub type InlineGeoJson = Arc<Result<GeoJson, String>>;
 
-/// Where a GeoJSON source loads its data from.
+/// Where a GeoJSON source gets its data.
 #[derive(Clone, Debug)]
 pub enum GeoJsonInput {
-    /// The URL of the source's GeoJSON.
+    /// A URL to load the GeoJSON from.
     Url(String),
-    /// The GeoJSON the style gives.
+    /// GeoJSON written directly in the style.
     Inline(InlineGeoJson),
 }
 
@@ -202,8 +202,7 @@ pub enum GeoJsonInput {
 #[derive(Clone, Debug)]
 pub struct GeoJsonSourceOptions {
     pub options: Arc<GeoJSONOptions>,
-    /// What the source loads its data from, or `None` for a source that is
-    /// empty or whose data was set on it.
+    /// `None` if the source is empty, or if the app set its data directly.
     pub input: Option<GeoJsonInput>,
     /// `options.synchronous_update` until the source's override replaces it.
     pub synchronous_update: bool,
