@@ -168,21 +168,22 @@ impl GroundHeights {
         tile: UnwrappedTileID,
         centers: impl Iterator<Item = [i16; 2]> + Clone,
     ) -> Option<VertexBuffer> {
-        self.stand_with_offsets(res, ground, tile, centers.map(|point| (point, 0.0)))
+        if self.is_valid_for(ground, tile) {
+            return None;
+        }
+        self.write_with_offsets(res, ground, tile, centers.map(|point| (point, 0.0)))
     }
 
-    /// Like [`Self::stand`], with a fixed height in meters above each
-    /// sampled point. The sampler includes terrain exaggeration.
-    pub fn stand_with_offsets(
+    /// Resamples the ground and writes each point's height with its fixed
+    /// offset in meters. Check [`Self::is_valid_for`] before reading points
+    /// from a worker. Only the ground includes terrain exaggeration.
+    pub fn write_with_offsets(
         &mut self,
         res: &mut Resources<'_>,
         ground: &FrameGround,
         tile: UnwrappedTileID,
         points: impl Iterator<Item = ([i16; 2], f32)> + Clone,
     ) -> Option<VertexBuffer> {
-        if self.is_valid_for(ground, tile) {
-            return None;
-        }
         let bounds = point_bounds(points.clone().map(|(point, _)| point));
         let mut sampler = ground.tile(tile).sampler(bounds);
         // Joins, caps and vertical runs share a center even when their offsets differ.

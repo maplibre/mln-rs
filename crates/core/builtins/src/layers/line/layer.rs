@@ -435,7 +435,8 @@ impl Layer for RenderLineLayer {
             let res = &mut cx.res;
             if let (Some(cache), Some(ground), Some(heights)) =
                 (&mut cached.ground, cx.frame.ground.as_deref(), &bucket.heights)
-                && let Some(buffer) = cache.stand_with_offsets(
+                && !cache.is_valid_for(ground, tile_id.to_unwrapped())
+                && let Some(buffer) = cache.write_with_offsets(
                     res,
                     ground,
                     tile_id.to_unwrapped(),
