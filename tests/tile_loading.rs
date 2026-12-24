@@ -328,7 +328,8 @@ fn a_loaded_child_replaces_parent_extrusions_while_its_siblings_load() {
     let image = map.image();
     assert_eq!(pixel(&image, 64, 64)[3], 0);
     assert_eq!(pixel(&image, 192, 64)[3], 255);
-    for request in std::mem::take(&mut *held.lock()) {
+    let requests = std::mem::take(&mut *held.lock());
+    for request in requests {
         request.respond(no_content()).unwrap();
     }
     map.settle();

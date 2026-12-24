@@ -951,8 +951,10 @@ impl Layer for RenderFillExtrusionLayer {
                 }
                 cached.shadow_map_id = Some(shadow.map().id());
             }
+            let clip = !tile.mask().is_whole();
             // A drape holds the ground, not what stands on it.
             for draw in cached.draws.iter().filter(|_| !in_drape) {
+                draw.mesh.set_shader_define(res, programs::TILE_CLIP, clip);
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
                 if cached.opaque {
                     draw.mesh.set_color_mode(res, extrusion_color_mode(opaque));
@@ -985,6 +987,7 @@ impl Layer for RenderFillExtrusionLayer {
             if !in_drape && let Some(shadow) = shadow {
                 let caster_proj = shadow.caster_projection(&tile_id.to_unwrapped(), uniforms.transform);
                 for caster in &cached.shadow_casters {
+                    caster.mesh.set_shader_define(res, programs::TILE_CLIP, clip);
                     if let Some(atlases) = &caster.atlases {
                         atlases.bind(&caster.mesh, res, cx.frame);
                     }
@@ -1026,6 +1029,8 @@ impl Layer for RenderFillExtrusionLayer {
                 cached.ground = geometry.draws(res, target, render_data, binders, &layer.paint);
             }
             let Some(ground) = &cached.ground else { continue };
+            ground.occluded.set_shader_define(res, programs::TILE_CLIP, clip);
+            ground.resolve.set_shader_define(res, programs::TILE_CLIP, clip);
             let into_target = Draw { depth: Depth::Off, ..Draw::DEFAULT };
             // The quads lie in the ground's plane, as the roof of an
             // extrusion without a height does: nearer by the setback, they
@@ -1502,12 +1507,9 @@ impl ExtrusionTileUniforms {
     /// Keep buffered walls and roofs intact on whole tiles. Only a fallback
     /// shared with finer tiles needs to cut its mesh into disjoint parts.
     fn drawables(&self, mask: &TileMask) -> impl Iterator<Item = FillExtrusionDrawableUBO> {
-        mask.iter().map(|part| {
-            let mut drawable = self.drawable;
-            if part.z != 0 {
-                drawable.tile_part = crate::layers::tile_coverage::tile_part(part);
-            }
-            drawable
+        mask.iter().map(|part| FillExtrusionDrawableUBO {
+            tile_part: crate::layers::tile_coverage::tile_part(part),
+            ..self.drawable
         })
     }
 

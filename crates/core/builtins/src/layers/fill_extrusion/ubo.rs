@@ -33,7 +33,7 @@ uniform_block! {
         /// `[origin_u, origin_v, origin_z, units_per_meter]` for globe shadow
         /// projection and receiver normal-offset bias.
         pub shadow_globe: [f32; 4],
-        /// Origin and scale of the uncovered part, zero scale for a whole tile.
+        /// Origin and scale mapping the uncovered part to a full tile.
         pub tile_part: [f32; 4],
     }
 }
