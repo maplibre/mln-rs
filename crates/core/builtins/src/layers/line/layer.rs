@@ -169,11 +169,34 @@ impl LineTile {
     }
 }
 
-fn needs_depth(cx: &TileCx<'_, '_, RenderLineLayer>, map_aligned: bool) -> bool {
-    let paint = &cx.values.evaluated.paint;
-    *paint.line_layer_opacity.uniform() >= 1.0
-        && ((cx.base.writes_late_depth && *paint.line_layer_blend.uniform() == LayerBlendType::Normal)
-            || (map_aligned && cx.frame.shadow.is_some()))
+/// Values of the shared shader's `line_pass` uniform. Both depth passes
+/// use paint coverage. Only the light's view clamps casters to the near plane.
+#[repr(u32)]
+enum LinePass {
+    Color = 0,
+    SceneDepth = 1,
+    ShadowDepth = 2,
+}
+
+/// A single color-masked mesh can serve either or both depth passes.
+struct DepthPasses<'a> {
+    scene: bool,
+    shadow: Option<&'a FrameShadow>,
+}
+
+impl<'a> DepthPasses<'a> {
+    fn new(paint: &LinePaintProperties<PossiblyEvaluated>, under_volume: bool, frame: &'a LayerFrame<'_>) -> Self {
+        let opaque = *paint.line_layer_opacity.uniform() >= 1.0;
+        Self {
+            scene: opaque && under_volume && *paint.line_layer_blend.uniform() == LayerBlendType::Normal,
+            shadow: frame.shadow.as_deref().filter(|_| opaque),
+        }
+    }
+
+    fn needs_mesh(cx: &TileCx<'_, '_, RenderLineLayer>, map_aligned: bool) -> bool {
+        let passes = DepthPasses::new(&cx.values.evaluated.paint, cx.base.writes_late_depth, cx.frame);
+        passes.scene || (map_aligned && passes.shadow.is_some())
+    }
 }
 
 /// The blocks of a draw, of the program of its line type.
@@ -431,7 +454,9 @@ impl Layer for RenderLineLayer {
         };
         let alignment = cx.values.style.layout.line_pitch_alignment.as_constant();
         Evaluation {
-            casts_shadow: evaluation.draws && alignment != Some(&AlignmentType::Viewport),
+            casts_shadow: evaluation.draws
+                && *evaluated.line_layer_opacity.uniform() >= 1.0
+                && alignment != Some(&AlignmentType::Viewport),
             drapes_by_bearing,
             lighting_mix: crate::layers::draped_lighting_mix(*evaluated.line_lighting_mix.uniform()),
             ..evaluation
@@ -442,7 +467,7 @@ impl Layer for RenderLineLayer {
     /// gradient, its ramp is of the layer's color ramp.
     fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &LineTile) -> bool {
         tile.passes == render_passes(cx.values)
-            && tile.depth.is_some() == needs_depth(cx, tile.map_aligned)
+            && tile.depth.is_some() == DepthPasses::needs_mesh(cx, tile.map_aligned)
             && tile.color_ramp_version.is_none_or(|version| version == self.color_ramp_version)
     }
 
@@ -509,7 +534,7 @@ impl Layer for RenderLineLayer {
         let receiver = shadow.and_then(FrameShadow::view_receiver);
         let map = shadow.filter(|_| receiver.is_some()).map(FrameShadow::map);
         let mut casts = false;
-        let writes_depth = cx.base.writes_late_depth && opacity >= 1.0 && blend == LayerBlendType::Normal;
+        let depth_passes = DepthPasses::new(paint, cx.base.writes_late_depth, cx.frame);
         // On targets that can't share depth with a composite, a normal
         // blend can still test depth by applying opacity per fragment.
         let direct = raised && !cx.frame.composites_with_frame_depth && blend == LayerBlendType::Normal;
@@ -582,14 +607,16 @@ impl Layer for RenderLineLayer {
                 blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
                 let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
                 if cached.map_aligned
-                    && let (Some(shadow), Some(caster)) = (shadow, &cached.depth)
+                    && let (Some(shadow), Some(caster)) = (depth_passes.shadow, &cached.depth)
                 {
                     let projection = shadow.caster_projection(&tile.tile_id, transform);
                     let cast = Draw { order: caster.seq(), opaque: true, depth, ..draw };
                     blocks.push(out.shadow(), caster, tile_id, &projection, cast, mask);
                     casts = true;
                 }
-                if writes_depth && let Some(mesh) = &cached.depth {
+                if depth_passes.scene
+                    && let Some(mesh) = &cached.depth
+                {
                     let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
                     blocks.push(out.late_depth(), mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
                 }
@@ -603,11 +630,11 @@ impl Layer for RenderLineLayer {
             out.main().block(&block);
         }
         if casts {
-            out.shadow().block(&LineEvaluatedPropsUBO { depth_only: 1, shadow_caster: 1, ..props });
+            out.shadow().block(&LineEvaluatedPropsUBO { line_pass: LinePass::ShadowDepth as u32, ..props });
         }
         out.main().block(&props);
-        if writes_depth {
-            out.late_depth().block(&LineEvaluatedPropsUBO { depth_only: 1, ..props });
+        if depth_passes.scene {
+            out.late_depth().block(&LineEvaluatedPropsUBO { line_pass: LinePass::SceneDepth as u32, ..props });
         }
     }
 
@@ -765,7 +792,7 @@ impl RenderLineLayer {
     ) -> Option<LineTile> {
         // A camera-facing ribbon has no fixed footprint under the light.
         let map_aligned = cx.base.raised && tile_bucket.bucket.heights.is_some() && !tile_bucket.bucket.mesh.viewport();
-        let needs_depth = needs_depth(cx, map_aligned);
+        let needs_depth = DepthPasses::needs_mesh(cx, map_aligned);
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let paint = binders.bind_paint(res, geometry, evaluated);
@@ -1092,8 +1119,8 @@ impl RenderLineLayer {
                 crate::layers::layer_lighting_mix(frame, *evaluated.line_lighting_mix.uniform())
             },
             raised_opacity,
-            depth_only: 0,
-            shadow_caster: 0,
+            line_pass: LinePass::Color as u32,
+            pad1: 0.0,
             pad2: 0.0,
             pad3: 0.0,
         }

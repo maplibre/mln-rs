@@ -97,7 +97,7 @@ macro_rules! finish_raised_line {
     }
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
-    if (props.depth_only != 0u) {
+    if (props.line_pass != 0u) {
         if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
             discard;
         }
@@ -244,7 +244,7 @@ macro_rules! project_line {
     gl_Position.z = min(gl_Position.z, gl_Position.w * 0.999999);
 #endif
     // Preserve the projected footprint of casters above the shadow volume.
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
 #ifdef MLN_GL
         gl_Position.z = max(gl_Position.z, -gl_Position.w);
 #else
@@ -260,7 +260,7 @@ macro_rules! project_line {
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);
     float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
         extrude_length_with_perspective = extrude_length_without_perspective;
     }
     v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;

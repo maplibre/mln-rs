@@ -133,7 +133,7 @@ macro_rules! project_line {
     // A high orbit may be visible beyond the horizon's far plane.
     clip_position.z = min(position.z, position.w * 0.999999);
 #endif
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
         clip_position.z = max(clip_position.z, 0.0);
     }
 #endif
@@ -144,7 +144,7 @@ macro_rules! project_line {
     // Calculate gamma scale
     let extrude_length_without_perspective = length(dist);
     var extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
         extrude_length_with_perspective = extrude_length_without_perspective;
     }
     let gamma_scale = extrude_length_without_perspective / max(extrude_length_with_perspective, 1e-6);
@@ -166,7 +166,7 @@ macro_rules! finish_raised_line {
     }
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
-    if (props.depth_only != 0u) {
+    if (props.line_pass != 0u) {
         if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
             discard;
         }

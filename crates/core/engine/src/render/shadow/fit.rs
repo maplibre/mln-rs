@@ -7,6 +7,7 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
 use mln_style::geo::WrapMode;
 use mln_style::geometry::Point;
+use mln_style::range::Range;
 use mln_style::types::LightAnchorType;
 
 use crate::camera::{Elevation, VerticalPerspectiveProjection, View};
@@ -185,6 +186,18 @@ pub(crate) struct ShadowFit {
 }
 
 impl ShadowFit {
+    /// Preserve the shadow map's precision near the ground even with orbits
+    /// hundreds of kilometers up. Receivers at source heights contribute up
+    /// to one camera distance. Higher casters still project their footprints
+    /// from the light's near plane.
+    pub(crate) fn receiver_bounds(view: &View, content: Range<f32>, raised: Range<f32>) -> (f64, f64) {
+        let limit = view.camera_to_center_distance() * view.meters_per_pixel();
+        (
+            f64::from(content.min).min(f64::from(raised.min).max(-limit)),
+            f64::from(content.max).max(f64::from(raised.max).min(limit)),
+        )
+    }
+
     /// Fits the ground-aligned oblique shadow frustum for `view` and `light`.
     ///
     /// `content_elevation_m` is the `(min_rel, max_rel)` content height range

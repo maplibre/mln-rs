@@ -12,7 +12,7 @@ const FINISH_RAISED_LINE: &str = r"
     }
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
-    if (props.depth_only != 0u) {
+    if (props.line_pass != 0u) {
         if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
             discard;
         }
@@ -170,7 +170,7 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     output.position.z = min(output.position.z, output.position.w * 0.999999);
 #endif
     // Preserve the projected footprint of casters above the shadow volume.
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
         output.position.z = max(output.position.z, 0.0);
     }
 #endif
@@ -182,7 +182,7 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     // calculate how much the perspective view squishes or stretches the extrude
     float extrude_length_without_perspective = length(dist);
     float extrude_length_with_perspective = length(projected_extrude.xy / output.position.w * paintParams.units_to_pixels);
-    if (props.shadow_caster != 0u) {
+    if (props.line_pass == 2u) {
         extrude_length_with_perspective = extrude_length_without_perspective;
     }
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
