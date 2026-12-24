@@ -16,11 +16,13 @@ pub use reproject::features_to_world;
 
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error as ConversionError};
-use crate::expression::{Expr, Functions};
+use crate::expression::{EvaluationContext, Expr, Functions, with_geojson_feature};
+use crate::feature::{Feature, Heights, Identifier, geojson as convert};
 use crate::filter::Filter;
 use crate::layer::SourceKind;
 use crate::range::Range;
 use crate::source::{JsonObject, Source, SourceData, SourceTypeInfo, StyleSourceType};
+use crate::types::HeightMode;
 use crate::{Edit, constants};
 
 /// A `clusterProperties` member: its map expression, then its reduce
@@ -118,6 +120,57 @@ impl GeoJSONOptions {
     pub fn default_options() -> Arc<GeoJSONOptions> {
         static OPTIONS: OnceLock<Arc<GeoJSONOptions>> = OnceLock::new();
         Arc::clone(OPTIONS.get_or_init(|| Arc::new(GeoJSONOptions::default())))
+    }
+}
+
+/// A source's filtered features in input order. When a height mode is set,
+/// each feature has one height per position, including ring closures.
+pub struct SourceFeatures {
+    features: Vec<Feature>,
+    heights: Option<Vec<Heights>>,
+}
+
+impl SourceFeatures {
+    /// Filters in lng/lat, before generating or promoting ids. Missing or
+    /// unrepresentable heights count as zero meters.
+    pub fn new(data: GeoJson, options: &GeoJSONOptions, mode: Option<HeightMode>) -> Result<Self, geojson::Error> {
+        let count = convert::feature_count(&data);
+        let mut features = Vec::with_capacity(count);
+        let mut heights = mode.map(|_| Vec::with_capacity(count));
+        convert::for_each_feature(data, mode.is_some(), |mut feature, meters| {
+            if let Some(filter) = &options.filter
+                && !with_geojson_feature(&feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx))
+            {
+                return;
+            }
+            if let Some(property) = &options.promote_id {
+                feature.id = Identifier::promoted(feature.properties.get(property));
+            } else if options.generate_id {
+                feature.id = Identifier::Uint(features.len() as u64);
+            }
+            features.push(feature);
+            if let (Some(heights), Some(mode)) = (&mut heights, mode) {
+                heights.push(Heights { mode, meters });
+            }
+        })?;
+        Ok(Self { features, heights })
+    }
+
+    #[must_use]
+    pub fn features(&self) -> &[Feature] {
+        &self.features
+    }
+
+    /// The heights in feature order, absent on a two-dimensional source.
+    #[must_use]
+    pub fn heights(&self) -> Option<&[Heights]> {
+        self.heights.as_deref()
+    }
+
+    /// The features without heights, as used for point clustering.
+    #[must_use]
+    pub fn into_features(self) -> Vec<Feature> {
+        self.features
     }
 }
 

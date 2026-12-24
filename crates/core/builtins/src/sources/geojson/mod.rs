@@ -30,13 +30,11 @@ use mln_engine::storage::Data;
 use mln_engine::tile::{FeatureParts, TileData};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::{
-    EvaluationContext, Expr, evaluate_accumulated, from_expression_value, with_geojson_feature,
-};
-use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+use mln_style::expression::{Expr, evaluate_accumulated, from_expression_value};
+use mln_style::feature::{Feature, PropertyMap, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
-use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, features_to_world};
+use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, SourceFeatures};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
 use parking_lot::Mutex;
@@ -233,13 +231,13 @@ impl cluster::Aggregate for ClusterExpressions<'_> {
 /// in the world square of `world`. Only the features of a feature
 /// collection (`collection`) cluster.
 fn create(
-    features: Features,
+    features: SourceFeatures,
     collection: bool,
     options: &Arc<GeoJSONOptions>,
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
     let scale: f64 = f64::from(constants::EXTENT) / constants::TILE_SIZE_D;
-    if options.cluster && collection && !features.is_empty() {
+    if options.cluster && collection && !features.features().is_empty() {
         let cluster_options = cluster::Options {
             max_zoom: options.cluster_max_zoom,
             extent: constants::EXTENT as u16,
@@ -250,7 +248,7 @@ fn create(
         let expressions = ClusterExpressions(&options.cluster_properties);
         let aggregate: Option<&dyn cluster::Aggregate> =
             (!options.cluster_properties.is_empty()).then_some(&expressions);
-        let clusters = cluster::Clusters::new(features, world, cluster_options, aggregate)
+        let clusters = cluster::Clusters::new(features.into_features(), world, cluster_options, aggregate)
             .map_err(|e| Error::invalid_argument(e.to_string()))?;
         return Ok(Arc::new(ClusterData { clusters, world: world.clone() }));
     }
@@ -266,7 +264,7 @@ fn create(
         wrap: world.wraps(),
         ..Default::default()
     };
-    let index = tile::TileIndex::new(&features_to_world(features, world), tile_options);
+    let index = tile::TileIndex::new(features.into_world(world).features(), tile_options);
     Ok(Arc::new(IndexData { index, world: world.clone() }))
 }
 
@@ -345,27 +343,8 @@ pub fn create_geojson_data_in(
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
-    let mut features =
-        mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
-    if let Some(filter) = &options.filter {
-        features.retain(|feature| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx)));
-    }
-    assign_ids(&mut features, options);
+    let features = SourceFeatures::new(geojson, options, None).map_err(|e| Error::invalid_argument(e.to_string()))?;
     create(features, collection, options, world)
-}
-
-/// Gives `features` the ids that `options` asks for: their index for
-/// `generateId`, the value of their `promoteId` property for that.
-fn assign_ids(features: &mut Features, options: &GeoJSONOptions) {
-    if let Some(property) = &options.promote_id {
-        for feature in features {
-            feature.id = Identifier::promoted(feature.properties.get(property));
-        }
-    } else if options.generate_id {
-        for (index, feature) in features.iter_mut().enumerate() {
-            feature.id = Identifier::Uint(index as u64);
-        }
-    }
 }
 
 /// The data of GeoJSON text `data`, built with `options`. Text that isn't
