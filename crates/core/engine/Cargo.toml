@@ -51,6 +51,7 @@ font-face-shaper = [
 # nothing: their tiles load, keep their bytes and read as tiles without
 # layers. The workspace's packages that read MLT tiles turn it on.
 mlt = ["dep:mlt-core"]
+mlt-v2 = ["mlt", "mlt-core/unstable-v2"]
 # SQLite: OfflineDatabase, the Database file source (the ambient cache and
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
@@ -121,7 +122,7 @@ mln_wire = { workspace = true, features = [
   "js",
   "parking_lot",
 ] }
-mlt-core = { workspace = true, optional = true, features = ["unstable-v2"] }
+mlt-core = { workspace = true, optional = true }
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true

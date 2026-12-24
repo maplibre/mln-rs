@@ -53,6 +53,8 @@ d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
 gl = ["mln_runtime/gl", "dep:mln_gl", "mln_gl?/macos"]
 # MapLibre Tiles (MLT) decoding.
 mlt = ["mln_engine/mlt"]
+# Opt in to the experimental MLT v2 wire format.
+mlt-v2 = ["mlt", "mln_engine/mlt-v2"]
 # SQLite ambient cache, offline regions, and mbtiles:// sources (native only;
 # no-op on wasm32).
 sqlite-cache = ["mln_runtime/sqlite-cache"]

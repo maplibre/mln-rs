@@ -778,8 +778,8 @@ mod tests {
                 GeometryType::Point => feature.points([line[0]]),
                 GeometryType::MultiPoint => feature.points(line),
                 GeometryType::LineString | GeometryType::MultiLineString => feature.line(line),
-                GeometryType::Polygon | GeometryType::MultiPolygon => feature.exterior_ring(ring),
-                GeometryType::Mesh => unreachable!("v1 has no meshes"),
+                kind if kind.is_polygon() => feature.exterior_ring(ring),
+                _ => unreachable!("v1 has no meshes"),
             }
             .unwrap();
             feature.id(Some(u64::from(i)));

@@ -109,6 +109,9 @@
 //! whose `encoding` is `"mlt"`. An app whose styles have none can turn it off
 //! to leave the MLT decoder out of its binary; MLT sources then draw nothing,
 //! and the first MLT tile logs a warning.
+//! By default the decoder reads v1 layers. The optional `mlt-v2` feature
+//! also reads experimental v2 vector layers, including their vertex
+//! heights. Without it, the decoder skips v2 layers in mixed tiles.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
