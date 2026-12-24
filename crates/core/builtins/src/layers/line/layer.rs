@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use mln_engine::draw::ground::{GroundHeights, height_binding};
-use mln_engine::draw::projection::{TileMatrix, TileTransform, tile_projection_ubo_with_depth};
+use mln_engine::draw::projection::{SCENE_DEPTH_SETBACK, TileMatrix, TileTransform, tile_projection_ubo_with_depth};
 use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     Uniforms, VertexBinding, refresh_paint_attributes,
@@ -482,7 +482,7 @@ impl Layer for RenderLineLayer {
                 };
                 // Keep zero-height lines above the globe and a stroke
                 // above the depth of a casing drawn before a volume.
-                let bias = if raised { -1.0 / f64::from(1 << 20) } else { 0.0 };
+                let bias = if raised { -SCENE_DEPTH_SETBACK } else { 0.0 };
                 let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, raised, bias);
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {

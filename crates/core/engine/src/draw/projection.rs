@@ -20,6 +20,12 @@ use crate::render::paint_parameters::TransformParameters;
 use crate::render::tile::RenderTile;
 use crate::tile::UnwrappedTileID;
 
+/// Separation for coincident surfaces in the scene's 0..1 depth range.
+/// Sixteen steps of a 24-bit buffer cover small differences in projection
+/// and rasterization between meshes. Within this distance draw order can
+/// decide visibility. Positive setbacks move depth away from the camera.
+pub const SCENE_DEPTH_SETBACK: f64 = 1.0 / (1 << 20) as f64;
+
 /// Which of the frame's projection matrices projects a tile's geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TileMatrix {
