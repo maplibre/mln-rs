@@ -4,7 +4,7 @@ use super::{answer, fixture, temp_path};
 use crate::storage::file_source::FileSource;
 use crate::storage::mbtiles_file_source::MBTilesFileSource;
 use crate::storage::resource::{Kind, LoadingMethod, Prior, Resource, TileFormat};
-use crate::storage::response::{Reason, Response};
+use crate::storage::response::{Caching, Reason, Response};
 
 /// The `mbtiles://` URL of the fixture `file_name`.
 fn fixture_url(file_name: &str) -> String {
@@ -122,6 +122,21 @@ fn a_tile_without_data_is_empty() {
     );
     let res = answer(&mbtiles_file_source(), &resource);
     assert!(res.is_no_content(), "{res:?}");
+}
+
+/// A tile never expires, so a map that has it doesn't request it again.
+#[test]
+fn a_tile_never_expires() {
+    let fs = mbtiles_file_source();
+    let mut resource = tile("geography-class-png.mbtiles", 0);
+    let res = answer(&fs, &resource);
+    assert!(res.data().is_some());
+    assert_eq!(Caching::default(), res.caching);
+
+    resource.prior = Some(Prior::from_response(&res));
+    let res = answer(&fs, &resource);
+    assert!(res.is_not_modified());
+    assert_eq!(Caching::default(), res.caching);
 }
 
 #[test]
