@@ -1,25 +1,34 @@
 //! Ranks a line's points for simplification, by Douglas-Peucker.
 
+use glam::DVec3;
+
 use super::geometry::Vertex;
 
-/// Sets each point's importance: its squared distance from the segment that
-/// Douglas-Peucker would replace it with, for the points farther than
-/// `tolerance`, and 1 for the ends. The others keep theirs.
-pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
-    let Some(last) = points.len().checked_sub(1) else { return };
-    points[0].importance = 1.0;
-    points[last].importance = 1.0;
+/// Stores the first zoom at which the point's squared distance from the
+/// replacement segment exceeds the squared tolerance. Comparing in f64 here
+/// keeps the zoom decision exact without storing the distance on every point.
+pub(super) fn simplify(points: &mut [Vertex], tolerances: &[f64], height_scale: f64) {
+    if height_scale == 0.0 {
+        rank(points, tolerances, |v| DVec3::new(v.x, v.y, 0.0));
+    } else {
+        rank(points, tolerances, |v| DVec3::new(v.x, v.y, f64::from(v.meters) * height_scale));
+    }
+}
 
-    let sq_tolerance = tolerance * tolerance;
+fn rank(points: &mut [Vertex], tolerances: &[f64], position: impl Fn(Vertex) -> DVec3) {
+    let Some(last) = points.len().checked_sub(1) else { return };
+    points[0].min_zoom = 0;
+    points[last].min_zoom = 0;
+    let Some(&sq_tolerance) = tolerances.last() else { return };
     let mut ranges = vec![(0, last)];
     while let Some((first, last)) = ranges.pop() {
-        let (a, b) = (points[first], points[last]);
+        let (a, b) = (position(points[first]), position(points[last]));
         let mid = first + (last - first) / 2;
         let mut farthest = None;
         let mut max_sq_dist = sq_tolerance;
         let mut min_pos_to_mid = 0;
         for (i, p) in points.iter().enumerate().take(last).skip(first + 1) {
-            let sq_dist = sq_seg_dist(*p, a, b);
+            let sq_dist = sq_seg_dist(position(*p), a, b);
             if sq_dist > max_sq_dist {
                 farthest = Some(i);
                 max_sq_dist = sq_dist;
@@ -36,7 +45,7 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
             }
         }
         if let Some(index) = farthest {
-            points[index].importance = max_sq_dist;
+            points[index].min_zoom = tolerances.partition_point(|&t| t >= max_sq_dist) as u8;
             if index - first > 1 {
                 ranges.push((first, index));
             }
@@ -48,20 +57,21 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
 }
 
 /// The squared distance from `p` to the segment from `a` to `b`.
-fn sq_seg_dist(p: Vertex, a: Vertex, b: Vertex) -> f64 {
-    let (mut x, mut y) = (a.x, a.y);
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if dx != 0.0 || dy != 0.0 {
-        let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
-        if t > 1.0 {
-            (x, y) = (b.x, b.y);
-        } else if t > 0.0 {
-            x += dx * t;
-            y += dy * t;
-        }
+fn sq_seg_dist(p: DVec3, a: DVec3, b: DVec3) -> f64 {
+    let ab = b - a;
+    let length_squared = ab.length_squared();
+    if length_squared == 0.0 {
+        return p.distance_squared(a);
     }
-    let (dx, dy) = (p.x - x, p.y - y);
-    dx * dx + dy * dy
+    let t = (p - a).dot(ab) / length_squared;
+    let nearest = if t > 1.0 {
+        b
+    } else if t > 0.0 {
+        a + ab * t
+    } else {
+        a
+    };
+    p.distance_squared(nearest)
 }
 
 #[cfg(test)]

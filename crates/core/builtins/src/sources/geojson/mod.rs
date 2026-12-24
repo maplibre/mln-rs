@@ -264,7 +264,7 @@ fn create(
         wrap: world.wraps(),
         ..Default::default()
     };
-    let index = tile::TileIndex::new(features.into_world(world).features(), tile_options);
+    let index = tile::TileIndex::from_source(&features.into_world(world), world, tile_options);
     Ok(Arc::new(IndexData { index, world: world.clone() }))
 }
 

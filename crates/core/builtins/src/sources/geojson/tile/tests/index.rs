@@ -275,3 +275,70 @@ fn cut_tile_keeps_an_unclipped_line_as_far_before_the_tile_as_its_vertices_reach
     let Some(Geometry::LineString(line)) = &feature.geometry else { panic!("{feature:?}") };
     assert_eq!(line.0[..], [Coord { x, y: 4096 }, Coord { x: 4096, y: 4096 }]);
 }
+
+fn raised_index(data: &str, tile: TileOptions) -> TileIndex {
+    use mln_style::crs::MERCATOR;
+    use mln_style::sources::geojson::{GeoJSONOptions, SourceFeatures};
+    use mln_style::types::HeightMode;
+
+    let features = SourceFeatures::new(data.parse().unwrap(), &GeoJSONOptions::default(), Some(HeightMode::Absolute))
+        .unwrap()
+        .into_world(&MERCATOR);
+    TileIndex::from_source(&features, &MERCATOR, Options { tile, ..Options::default() })
+}
+
+#[test]
+fn a_summit_on_a_straight_line_appears_when_its_height_exceeds_the_tolerance() {
+    // At the equator the tolerance is about 98 meters at zoom 0 and 49 at zoom 1.
+    let index = raised_index(
+        r#"{"type":"LineString","coordinates":[[-120,0],[-90,0,70],[-60,0]]}"#,
+        TileOptions { tolerance: 0.01, buffer: 0, ..Default::default() },
+    );
+    assert_eq!(index.parts(0, 0, 0).unwrap().heights[0].meters, [0., 0.]);
+    assert_eq!(index.parts(1, 0, 1).unwrap().heights[0].meters, [0., 70., 0.]);
+}
+
+#[test]
+fn adjacent_tiles_agree_on_height_and_progress_after_a_vertical_climb() {
+    let index = raised_index(
+        r#"{"type":"LineString","coordinates":[[-90,0,-20],[-90,0,80],[90,0,120]]}"#,
+        TileOptions { line_metrics: true, tolerance: 0., buffer: 0, ..Default::default() },
+    );
+    let left = index.parts(1, 0, 1).unwrap();
+    let right = index.parts(1, 1, 1).unwrap();
+    assert_eq!(left.heights[0].meters, [-20., 80., 100.]);
+    assert_eq!(right.heights[0].meters, [100., 120.]);
+    let end = &left.features[0].properties["mapbox_clip_end"];
+    assert_eq!(end, &right.features[0].properties["mapbox_clip_start"]);
+    assert!(matches!(end, Value::Double(fraction) if *fraction > 0.5 && *fraction < 1.));
+}
+
+#[test]
+fn reversing_a_polygon_ring_reverses_its_heights_alone() {
+    let index = raised_index(
+        r#"{"type":"Polygon","coordinates":[
+            [[0,0,1],[30,0,2],[30,30,3],[0,30,4],[0,0,1]],
+            [[10,10,5],[20,10,6],[20,20,7],[10,20,8],[10,10,5]]
+        ]}"#,
+        TileOptions::default(),
+    );
+    let tile = index.parts(0, 0, 0).unwrap();
+    assert_eq!(tile.heights[0].meters, [1., 4., 3., 2., 1., 5., 6., 7., 8., 5.]);
+}
+
+#[test]
+fn a_vertical_line_in_a_collection_keeps_its_length_and_its_own_heights() {
+    let index = raised_index(
+        r#"{"type":"GeometryCollection","geometries":[
+            {"type":"Point","coordinates":[0,0,17]},
+            {"type":"MultiLineString","coordinates":[[[0,0,1],[0,0,1]],[[0,0,-3],[0,0,42]]]}
+        ]}"#,
+        TileOptions { line_metrics: true, tolerance: 0., ..Default::default() },
+    );
+    let tile = index.parts(0, 0, 0).unwrap();
+    assert_eq!(tile.features.len(), 2);
+    assert_eq!(tile.heights[0].meters, [17.]);
+    assert_eq!(tile.heights[1].meters, [-3., 42.]);
+    assert_eq!(tile.features[1].properties["mapbox_clip_start"], Value::Double(0.));
+    assert_eq!(tile.features[1].properties["mapbox_clip_end"], Value::Double(1.));
+}
