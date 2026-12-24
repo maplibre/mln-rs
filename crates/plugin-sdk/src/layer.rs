@@ -20,11 +20,11 @@ use crate::extension::CompiledExpr;
 use crate::program::{AttributeFormat, Program, ProgramDesc, TextureSlot};
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
-    FeatureId, FeatureType, FrameInfo, GpuEnd, GroundFrame, IndexStreamId, LatLng, LayerInput, LendAt, LendFrame,
-    LendStage, LightInfo, MapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo,
-    ProjectionVariant, RenderPass, RenderPasses, SamplerState, ScreenPoint, ShadowFrameReceiver, ShadowParams,
-    ShadowTileReceiver, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat, TileChanges,
-    TileId, TileOrder, TileTransform, Vec2, VertexStreamId, ViewInfo,
+    DrawTileId, FeatureId, FeatureType, FrameInfo, GpuEnd, GroundFrame, IndexStreamId, LatLng, LayerInput, LendAt,
+    LendFrame, LendStage, LightInfo, MapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint,
+    ProjectionUbo, ProjectionVariant, RenderPass, RenderPasses, SamplerState, ScreenPoint, ShadowFrameReceiver,
+    ShadowParams, ShadowTileReceiver, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat,
+    TileChanges, TileId, TileOrder, TileTransform, Vec2, VertexStreamId, ViewInfo,
 };
 
 // Host handle for one-time plugin initialization
@@ -627,18 +627,18 @@ impl GroundHeights {
         &mut *self.inner
     }
 
-    /// Samples terrain heights at `centers` in `tile_id` and binds them to
+    /// Samples terrain heights at `centers` in `draw_id` and binds them to
     /// `attribute_name` on `mesh` when terrain data changes.
     pub fn apply(
         &mut self,
         mesh: &Mesh,
         res: &mut Resources<'_>,
         frame: Frame<'_>,
-        tile_id: TileId,
+        draw_id: DrawTileId,
         attribute_name: &str,
         centers: &[PointI16],
     ) -> Result<()> {
-        res.backend.apply_ground_heights(self, mesh, frame, tile_id, attribute_name, centers)
+        res.backend.apply_ground_heights(self, mesh, frame, draw_id.tile_id(), attribute_name, centers)
     }
 }
 
@@ -1371,14 +1371,16 @@ impl<'a> Tile<'a> {
         Self { backend }
     }
 
+    /// The id that the tile's resources and changes are kept under.
     #[must_use]
     pub fn id(&self) -> TileId {
         self.backend.id()
     }
 
+    /// The id that the frame draws the tile under.
     #[must_use]
-    pub fn draw_id(&self) -> TileId {
-        self.backend.draw_id()
+    pub fn draw_id(&self) -> DrawTileId {
+        DrawTileId::new(self.backend.draw_id())
     }
 
     #[must_use]
@@ -1766,8 +1768,8 @@ impl<'a> Frame<'a> {
         self.backend.light()
     }
 
-    pub fn tile_projection(&self, tile_id: TileId, transform: TileTransform) -> Result<ProjectionUbo> {
-        self.backend.tile_projection(tile_id, transform)
+    pub fn tile_projection(&self, draw_id: DrawTileId, transform: TileTransform) -> Result<ProjectionUbo> {
+        self.backend.tile_projection(draw_id.tile_id(), transform)
     }
 
     /// Computes a column-major world-to-clip matrix in `f64` relative to
@@ -1782,8 +1784,8 @@ impl<'a> Frame<'a> {
     }
 
     #[must_use]
-    pub fn ground_height(&self, tile_id: TileId, x: f32, y: f32) -> f32 {
-        self.backend.ground_height(tile_id, x, y)
+    pub fn ground_height(&self, draw_id: DrawTileId, x: f32, y: f32) -> f32 {
+        self.backend.ground_height(draw_id.tile_id(), x, y)
     }
 
     #[must_use]
@@ -1836,16 +1838,16 @@ impl FrameShadow<'_> {
         self.backend.shadow_map_texture()
     }
 
-    /// Light-space projection UBO for casting `tile_id`'s geometry into
+    /// Light-space projection UBO for casting `draw_id`'s geometry into
     /// [`Draws::shadow`].
-    pub fn caster_projection(&self, tile_id: TileId, transform: TileTransform) -> Result<ProjectionUbo> {
-        self.backend.shadow_caster_projection(tile_id, transform)
+    pub fn caster_projection(&self, draw_id: DrawTileId, transform: TileTransform) -> Result<ProjectionUbo> {
+        self.backend.shadow_caster_projection(draw_id.tile_id(), transform)
     }
 
     /// Compact per-tile affine shadow receiver coordinates (`32` bytes), paired
     /// with [`frame_receiver`](Self::frame_receiver).
-    pub fn tile_receiver(&self, tile_id: TileId, transform: TileTransform) -> Result<ShadowTileReceiver> {
-        self.backend.shadow_tile_receiver(tile_id, transform)
+    pub fn tile_receiver(&self, draw_id: DrawTileId, transform: TileTransform) -> Result<ShadowTileReceiver> {
+        self.backend.shadow_tile_receiver(draw_id.tile_id(), transform)
     }
 }
 
@@ -1891,8 +1893,8 @@ impl<'a> View<'a> {
         self.backend.world_copies()
     }
 
-    pub fn project_tile_point(&self, tile_id: TileId, x: f64, y: f64, elevation_m: f64) -> Result<ProjectedPoint> {
-        self.backend.project_tile_point(tile_id, x, y, elevation_m)
+    pub fn project_tile_point(&self, draw_id: DrawTileId, x: f64, y: f64, elevation_m: f64) -> Result<ProjectedPoint> {
+        self.backend.project_tile_point(draw_id.tile_id(), x, y, elevation_m)
     }
 
     #[must_use]
@@ -2065,15 +2067,17 @@ impl<'a> DrawGroup<'a> {
         self.backend.push(mesh, options, blocks)
     }
 
+    /// Pushes a draw of `mesh` of the tile `draw_id`, which it clips to where
+    /// [`DrawOptions::clip`] says so.
     pub fn push_at(
         &mut self,
         mesh: &Mesh,
-        tile_id: TileId,
+        draw_id: DrawTileId,
         projection: &ProjectionUbo,
         options: DrawOptions,
         blocks: &[&[u8]],
     ) -> Result<()> {
-        self.backend.push_at(mesh, tile_id, projection, options, blocks)
+        self.backend.push_at(mesh, draw_id.tile_id(), projection, options, blocks)
     }
 
     pub fn set_block(&mut self, program: &Program, buffer_name: &str, bytes: &[u8]) -> Result<()> {
@@ -2362,13 +2366,13 @@ impl<'a> FrameQueryCx<'a> {
     }
 
     #[must_use]
-    pub fn ground_height(&self, tile_id: TileId, x: f32, y: f32) -> f32 {
-        self.ro.ground_height(tile_id, x, y)
+    pub fn ground_height(&self, draw_id: DrawTileId, x: f32, y: f32) -> f32 {
+        self.ro.ground_height(draw_id.tile_id(), x, y)
     }
 
     #[must_use]
-    pub fn ground_visibility(&self, tile_id: TileId, x: f64, y: f64, elevation_m: f64) -> f64 {
-        self.ro.ground_visibility(tile_id, x, y, elevation_m)
+    pub fn ground_visibility(&self, draw_id: DrawTileId, x: f64, y: f64, elevation_m: f64) -> f64 {
+        self.ro.ground_visibility(draw_id.tile_id(), x, y, elevation_m)
     }
 
     pub fn push_feature_json(&mut self, geojson_feature: &str) -> Result<()> {

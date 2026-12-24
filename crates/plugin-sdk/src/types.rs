@@ -198,6 +198,31 @@ impl TileId {
     }
 }
 
+/// A tile in the world copy that a frame draws it in: what projects it, clips
+/// it and reads the ground under it.
+///
+/// [`Tile::draw_id`](crate::Tile::draw_id) gives a tile's. It differs from
+/// [`Tile::id`](crate::Tile::id), which the tile's resources and changes are
+/// kept under, where a terrain drape draws the tile in another world copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DrawTileId(TileId);
+
+impl DrawTileId {
+    /// `tile_id` drawn in the world copy of its own `wrap`, for a layer that
+    /// picks where it draws. For a [`Tile`](crate::Tile), use its
+    /// [`draw_id`](crate::Tile::draw_id) instead.
+    #[must_use]
+    pub const fn new(tile_id: TileId) -> Self {
+        Self(tile_id)
+    }
+
+    /// The tile's coordinate, whose `wrap` is the world copy it draws in.
+    #[must_use]
+    pub const fn tile_id(self) -> TileId {
+        self.0
+    }
+}
+
 /// A tile geometry's vertex stream: the `index`-th stream added with
 /// [`TileGeometryBuilder::add_vertices`](crate::TileGeometryBuilder::add_vertices).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
