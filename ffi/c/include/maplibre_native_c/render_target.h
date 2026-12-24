@@ -1098,7 +1098,8 @@ typedef struct mln_render_abandon_result {
  *
  * If attaching fails, the map stays in MLN_RENDER_STATE_FAILED so
  * mln_map_get_render_failure() can read the error; call mln_map_detach_target()
- * or mln_map_abandon_target() before attaching another target.
+ * or mln_map_abandon_target() before attaching another target. After
+ * MLN_STATUS_TARGET_LOST the map has no target, and another can attach.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring has depth textures, but
@@ -1120,6 +1121,8 @@ typedef struct mln_render_abandon_result {
  * - MLN_STATUS_NATIVE_ERROR when `device` is null and the platform can't
  *   create a device, or when the library can't create its graphics context or
  *   present to the window.
+ * - MLN_STATUS_TARGET_LOST when the map loses its target before the attach
+ *   finishes.
  */
 MLN_BINDING("execution=lifecycle")
 MLN_API mln_status mln_map_attach_target(

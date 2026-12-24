@@ -18,7 +18,9 @@ use mln_style::size::Size;
 
 pub use self::acquired::{AcquiredFrame, FrameView};
 pub(crate) use self::attach::attach;
-pub(crate) use self::shared::{Abandoner, PreparedDemand, RedrawAction, SessionId, SessionShared, WorkId};
+pub(crate) use self::shared::{
+    Abandoner, PreparedDemand, RedrawAction, SessionId, SessionShared, WorkId, ended_before_attach,
+};
 use self::shared::{Pacing, SessionState, check_usable, released};
 use super::driver::DriverWork;
 use super::target::{

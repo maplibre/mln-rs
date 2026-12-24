@@ -20,7 +20,7 @@ use self::frames::{Behind, PendingDemand, StillDemand};
 pub(crate) use self::init::Init;
 #[cfg(target_family = "wasm")]
 pub(crate) use self::init::{cancel_preparing, prepare};
-use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId};
+use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId, ended_before_attach};
 use super::target::{Driver, Wake, run_wake};
 use crate::completion::Resolver;
 use crate::log_target;
@@ -288,7 +288,9 @@ impl Worker {
             state.attach.take()
         };
         if let Some(attach) = attach {
-            turn.resolve(attach, Ok(()));
+            // A session that a detach or release reached first built no renderer.
+            let built = if self.session.is_some() { Ok(()) } else { Err(ended_before_attach()) };
+            turn.resolve(attach, built);
         }
         // A new session has the map's latest update to draw.
         if self.session.is_some() && self.latest().is_some() {
@@ -488,7 +490,7 @@ impl Worker {
         self.channel = None;
         let attach = self.shared.state.lock().attach.take();
         if let Some(attach) = attach {
-            turn.resolve(attach, Err(Error::target_lost("the render session ended before it attached")));
+            turn.resolve(attach, Err(ended_before_attach()));
         }
         self.drop_gfx();
     }

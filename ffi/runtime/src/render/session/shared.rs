@@ -511,8 +511,7 @@ impl SessionShared {
     pub(super) fn start_detach(&self, mut state: parking_lot::MutexGuard<'_, SessionState>) {
         if self.thread.get().is_none() {
             state.lifecycle = RenderSessionState::Detached;
-            return self
-                .end_without_driver(state, || Error::target_lost("the render session ended before it attached"));
+            return self.end_without_driver(state, ended_before_attach);
         }
         state.lifecycle = RenderSessionState::Detaching;
         if state.map.is_none() {
@@ -727,6 +726,11 @@ impl SessionShared {
 
 pub(super) fn released() -> Error {
     Error::invalid_state("the render session was released")
+}
+
+/// The error of an attach whose session ends before the attach finishes.
+pub(crate) fn ended_before_attach() -> Error {
+    Error::target_lost("the render session ended before it attached")
 }
 
 /// Fails unless the session takes work: it is attaching or attached, and

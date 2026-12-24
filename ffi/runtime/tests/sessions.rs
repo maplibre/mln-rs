@@ -1078,6 +1078,20 @@ fn a_demand_made_while_attaching_renders_after_the_attach() {
 }
 
 #[test]
+fn an_attach_whose_target_ends_before_it_is_built_is_lost() {
+    let runtime = runtime();
+    for end in [Map::detach_target, Map::release, Map::dispose] {
+        let map = red_map(&runtime);
+        let open = hold_runtime(&map);
+        let attached = start(|r| map.attach_target(offscreen(SIZE), AttachOptions::default(), r));
+        let ended = start(|r| end(&map, r));
+        drop(open);
+        assert_eq!(ErrorKind::TargetLost, attached.wait().unwrap_err().kind);
+        ended.wait().unwrap();
+    }
+}
+
+#[test]
 fn a_detached_session_frees_its_map_and_refuses_work() {
     let runtime = runtime();
     let map = red_map(&runtime);

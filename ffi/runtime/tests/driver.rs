@@ -322,6 +322,19 @@ fn a_target_released_while_attaching_lets_go_without_a_service() {
 }
 
 #[test]
+fn an_attach_detached_before_its_first_service_is_lost() {
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let (attached, driven) = start_attach(&map, offscreen(), caller_options(), Count::default());
+    // The runtime's thread bound the session before the read.
+    wait(|r| map.camera(r));
+    let (reply, detached) = driven.reply();
+    map.detach_target(reply).unwrap();
+    driven.serviced(detached).unwrap();
+    assert_eq!(ErrorKind::TargetLost, attached.try_recv().unwrap().unwrap_err().kind);
+}
+
+#[test]
 fn an_abandon_completes_pending_work_at_once() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
