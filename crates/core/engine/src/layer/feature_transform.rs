@@ -16,12 +16,12 @@ use mln_style::expression::{
     Dependency, EvaluationContext, GlobalStateMap, collect_global_state_refs, collect_host_function_refs,
     host_function_refs_intersect,
 };
-use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Heights, Identifier};
 use mln_style::filter::Filter;
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::layer::SourceKind;
-use mln_style::types::VisibilityType;
+use mln_style::types::{HeightMode, VisibilityType};
 use mln_style::{Style, sort};
 use mln_wire::{Reader, Wire, Writer};
 
@@ -216,12 +216,13 @@ impl Wire for TransformedFeatures {
 #[derive(Default)]
 pub struct TransformEdits {
     feature_count: usize,
+    height_mode: Option<HeightMode>,
     edits: Vec<(u32, FeatureEdit)>,
 }
 
 impl TransformEdits {
-    fn new(feature_count: usize) -> Self {
-        Self { feature_count, edits: Vec::new() }
+    fn new(layer: &TileLayer<'_>) -> Self {
+        Self { feature_count: layer.len(), height_mode: layer.height_mode(), edits: Vec::new() }
     }
 
     /// Removes target feature `index` (in `0..feature_count`).
@@ -239,11 +240,13 @@ impl TransformEdits {
     }
 
     /// Replaces the geometry of target feature `index`. Empty `rings` drops it.
+    /// A replacement in a layer with heights uses the same height mode.
+    /// Positions supplied without heights have zero height in that mode.
     pub fn replace_geometry(
         &mut self,
         index: usize,
         feature_type: FeatureType,
-        rings: GeometryCollection,
+        mut rings: GeometryCollection,
     ) -> Result<(), Error> {
         if index >= self.feature_count {
             return Err(Error::invalid_argument(format!(
@@ -255,6 +258,16 @@ impl TransformEdits {
             if rings.is_empty() || feature_type == FeatureType::Unknown {
                 self.edits.push((idx, FeatureEdit::Dropped));
             } else {
+                if let Some(heights) = rings.heights() {
+                    if Some(heights.mode) != self.height_mode {
+                        return Err(Error::invalid_argument(
+                            "a feature transform cannot change the layer's height mode",
+                        ));
+                    }
+                } else if let Some(mode) = self.height_mode {
+                    let count = rings.iter().map(Vec::len).sum();
+                    rings.set_heights(Arc::new(Heights { mode, meters: vec![0.0; count] }))?;
+                }
                 self.edits.push((idx, FeatureEdit::Geometry { feature_type, rings }));
             }
         }
@@ -1012,7 +1025,7 @@ pub(crate) fn run_transform_chain(
             loaded_target: None,
             loaded_aux: None,
         };
-        let mut out = TransformEdits::new(base_layer.len());
+        let mut out = TransformEdits::new(base_layer);
         let name = attached.transformer.name();
         let outcome = panic::catch(|| attached.transformer.transform(&mut cx, &mut out))
             .unwrap_or_else(|message| Err(Error::failed(format!("feature transform '{name}' panicked: {message}"))));
@@ -1050,6 +1063,47 @@ mod tests {
     }
 
     #[test]
+    fn xy_replacements_inherit_the_layer_height_mode_in_any_order() {
+        use crate::tile::{FeatureParts, GeoJsonFeature};
+
+        let line = vec![Point::new(10, 20), Point::new(30, 40)];
+        let feature = GeoJsonFeature {
+            geometry: Some(geo_types::LineString::from(vec![(1, 2), (3, 4)]).into()),
+            ..GeoJsonFeature::default()
+        };
+        for mode in [HeightMode::Absolute, HeightMode::Ground] {
+            let source = Arc::new(Heights { mode, meters: vec![2.0, 3.0] });
+            let data = TileData::Parts(Arc::new(FeatureParts {
+                features: Arc::new(vec![feature.clone(), feature.clone()]),
+                heights: vec![source; 2],
+                ..Default::default()
+            }));
+            for replaced in [&[0][..], &[1], &[0, 1]] {
+                let layer = data.layer("").unwrap().unwrap();
+                let mut edits = TransformEdits::new(&layer);
+                for &i in replaced {
+                    edits
+                        .replace_geometry(i, FeatureType::LineString, GeometryCollection::from(vec![line.clone()]))
+                        .unwrap();
+                }
+                let edited = layer.with_edits(Arc::new(edits.finish()));
+                for i in 0..2 {
+                    let f = edited.feature(i).unwrap();
+                    let geometry = f.geometry().unwrap();
+                    let heights = geometry.heights().unwrap();
+                    assert_eq!(heights.mode, mode);
+                    if replaced.contains(&i) {
+                        assert_eq!(geometry[0], line);
+                        assert_eq!(heights.meters, [0.0, 0.0]);
+                    } else {
+                        assert_eq!(heights.meters, [2.0, 3.0]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn transformed_features_and_source_transforms_round_trip_over_wire() {
         let mut rings = GeometryCollection::from(vec![vec![
             Point::new(0, 0),
@@ -1057,12 +1111,7 @@ mod tests {
             Point::new(100, 100),
             Point::new(0, 0),
         ]]);
-        rings
-            .set_heights(Arc::new(mln_style::feature::Heights {
-                mode: mln_style::types::HeightMode::Ground,
-                meters: vec![1.0, 2.0, 3.0, 1.0],
-            }))
-            .unwrap();
+        rings.set_heights(Arc::new(Heights { mode: HeightMode::Ground, meters: vec![1.0, 2.0, 3.0, 1.0] })).unwrap();
         let edits = TransformedFeatures::from_edits(vec![
             (5, FeatureEdit::Dropped),
             (2, FeatureEdit::Geometry { feature_type: FeatureType::Polygon, rings }),

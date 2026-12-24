@@ -18,6 +18,8 @@ use mln_style::feature::{
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
+#[cfg(feature = "mlt-v2")]
+use mln_style::types::HeightMode;
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
 use crate::log_target;
@@ -638,6 +640,16 @@ impl Layer {
         })
     }
 
+    #[cfg(feature = "mlt-v2")]
+    fn vertical_axis(&self) -> Option<(HeightMode, mlt_core::ZStep)> {
+        let axis = self.geometry.z_axis()?;
+        let mode = match axis.mode {
+            mlt_core::HeightMode::Absolute => HeightMode::Absolute,
+            mlt_core::HeightMode::Ground => HeightMode::Ground,
+        };
+        Some((mode, axis.step))
+    }
+
     /// The geometry of feature `index`, scaled to [`EXTENT`], with a tessellated polygon's triangles.
     /// Decoding closes polygon rings, which the tile stores without their closing vertex.
     fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
@@ -646,21 +658,16 @@ impl Layer {
         let convert = |c: i32| (f64::from(c) * scale).round() as i16;
         let invalid = || TileError::Geometry("MLT vertex out of range".to_owned());
         #[cfg(feature = "mlt-v2")]
-        if let Some(axis) = self.geometry.z_axis() {
+        if let Some((mode, step)) = self.vertical_axis() {
             use mln_style::feature::Heights;
-            use mln_style::types::HeightMode;
 
             let xyz = vertices.as_chunks::<3>().0;
             let mut meters = Vec::new();
             let mut geometry = self.collect_geometry(index, |i| {
                 let &[x, y, z] = xyz.get(i).ok_or_else(invalid)?;
-                meters.push(axis.step.elevation(z) as f32);
+                meters.push(step.elevation(z) as f32);
                 Ok(GeometryCoordinate::new(convert(x), convert(y)))
             })?;
-            let mode = match axis.mode {
-                mlt_core::HeightMode::Absolute => HeightMode::Absolute,
-                mlt_core::HeightMode::Ground => HeightMode::Ground,
-            };
             geometry.set_heights(Arc::new(Heights { mode, meters })).map_err(|e| TileError::Geometry(e.to_string()))?;
             return Ok(geometry);
         }
@@ -753,6 +760,11 @@ impl Layer {
 pub struct MltLayer<'a>(&'a Layer);
 
 impl<'a> MltLayer<'a> {
+    #[cfg(feature = "mlt-v2")]
+    pub(crate) fn height_mode(self) -> Option<HeightMode> {
+        self.0.vertical_axis().map(|(mode, _)| mode)
+    }
+
     pub(crate) fn name(self) -> &'a str {
         &self.0.name
     }
@@ -907,7 +919,6 @@ mod tests {
     #[cfg(feature = "mlt-v2")]
     mod version_two {
         use mln_style::feature::Heights;
-        use mln_style::types::HeightMode;
 
         use super::*;
 

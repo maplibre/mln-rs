@@ -189,12 +189,8 @@ impl Position {
     }
 
     fn distance(self, to: Self, units_per_meter: f64) -> f64 {
-        let across = self.map().distance(to.map());
-        if units_per_meter == 0.0 {
-            return across;
-        }
         let rise = (f64::from(to.z) - f64::from(self.z)) * units_per_meter;
-        (across * across + rise * rise).sqrt()
+        (self.map().distance_squared(to.map()) + rise * rise).sqrt()
     }
 
     fn interpolate(self, to: Self, t: f64) -> Self {

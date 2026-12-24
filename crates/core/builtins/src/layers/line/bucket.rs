@@ -298,10 +298,11 @@ impl LineBucket {
                 progress.resize(vertices.len(), LineProgressVertex::default());
             }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| {
-                let positions = raised.vertices.get_mut();
-                positions.resize(vertices.len(), Position::default());
-                Elevation { meters, units_per_meter: raised.units_per_meter, granularity, vertices: positions }
+            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| Elevation {
+                meters,
+                units_per_meter: raised.units_per_meter,
+                granularity,
+                vertices: raised.vertices.get_mut(),
             });
             let length = add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
