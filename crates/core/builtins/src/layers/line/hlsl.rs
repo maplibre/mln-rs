@@ -24,10 +24,15 @@ const FINISH_RAISED_LINE: &str = r"
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    float4 drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.position);
+    float4 surface = color * (alpha * opacity);
+    float4 lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(input.shadow_coord, shadow.params.w);
+    float occlusion = shadow_occluded(input.shadow_coord, shadow.depth_bias);
+    float3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
+    float3 shadowed = lerp(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
+    lighting.rgb = lerp(lighting.rgb, shadowed, occlusion);
 #endif
+    float4 drawn = mln_fog(lighting, input.position);
 #ifdef LINE_HEIGHT
     drawn *= props.raised_opacity;
 #endif

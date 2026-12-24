@@ -41,10 +41,15 @@ macro_rules! finish_raised_line {
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+    float4 surface = float4(color * (alpha * opacity));
+    float4 lighting = mln_light(surface, ndotl, props.lighting_mix, paintParams);
 #if defined(SHADOWS)
-    drawn.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(in.shadow_coord, shadow.params.w, shadow_map, shadow_map_sampler);
+    float occlusion = shadow_occluded(in.shadow_coord, shadow.depth_bias, shadow_map, shadow_map_sampler);
+    float3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0, paintParams).rgb;
+    float3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
+    lighting.rgb = mix(lighting.rgb, shadowed, occlusion);
 #endif
+    float4 drawn = mln_fog(lighting, in.position.w, paintParams);
 #if defined(LINE_HEIGHT)
     drawn *= props.raised_opacity;
 #endif

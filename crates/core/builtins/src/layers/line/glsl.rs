@@ -110,10 +110,15 @@ macro_rules! finish_raised_line {
 #else
     highp float ndotl = paintParams.light_ambient.w;
 #endif
-    fragColor = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), gl_FragCoord.w);
+    highp vec4 surface = color * (alpha * opacity);
+    highp vec4 lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    fragColor.rgb *= 1.0 - shadow.params.rgb * shadow_occluded(v_shadow_coord, shadow.params.w);
+    highp float occlusion = shadow_occluded(v_shadow_coord, shadow.depth_bias);
+    highp vec3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
+    highp vec3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
+    lighting.rgb = mix(lighting.rgb, shadowed, occlusion);
 #endif
+    fragColor = mln_fog(lighting, gl_FragCoord.w);
 #ifdef LINE_HEIGHT
     fragColor *= props.raised_opacity;
 #endif

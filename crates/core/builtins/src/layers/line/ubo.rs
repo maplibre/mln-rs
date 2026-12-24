@@ -130,7 +130,10 @@ uniform_block! {
 uniform_block! {
     /// Shadow darkening and bias, and the frame's receiver transform.
     pub struct LineShadowUBO {
-        pub params: [f32; 4],
+        pub intensity: f32,
+        pub ground_darkening: f32,
+        pub depth_bias: f32,
+        pub pad1: f32,
         pub flat_z: [f32; 4],
         pub row0: [f32; 4],
         pub row1: [f32; 4],

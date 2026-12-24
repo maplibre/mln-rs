@@ -184,13 +184,15 @@ macro_rules! finish_raised_line {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+    let surface = color * (alpha * opacity);
+    var lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    let darkening = shadow.params.rgb * shadow_occluded(in.v_shadow_coord, shadow.params.w);
-    let shaded = vec4<f32>(drawn.rgb * (1.0 - darkening), drawn.a);
-#else
-    let shaded = drawn;
+    let occlusion = shadow_occluded(in.v_shadow_coord, shadow.depth_bias);
+    let indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
+    let shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
+    lighting = vec4<f32>(mix(lighting.rgb, shadowed, occlusion), surface.a);
 #endif
+    let shaded = mln_fog(lighting, in.position.w);
 #ifdef LINE_HEIGHT
     return shaded * props.raised_opacity;
 #else

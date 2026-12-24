@@ -1,0 +1,101 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Fog tints the shadow on the lower track as strongly as the sunlit surface at the same distance.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85
+    }
+  },
+  "center": [
+    0.0,
+    0.0
+  ],
+  "zoom": 5,
+  "pitch": 75,
+  "bearing": 0,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      270,
+      72
+    ],
+    "intensity": 0.92,
+    "shadow-intensity": 1.0
+  },
+  "sources": {
+    "bridge": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -10,
+            5,
+            10
+          ],
+          [
+            10,
+            5,
+            10
+          ]
+        ]
+      }
+    },
+    "over": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            -1,
+            39000
+          ],
+          [
+            0,
+            16,
+            39000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e6e9ec"
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "bridge",
+      "paint": {
+        "line-color": "white",
+        "line-width": 250,
+        "org.maplibre.mlnrs:line-lighting-mix": 1
+      }
+    },
+    {
+      "id": "over",
+      "type": "line",
+      "source": "over",
+      "paint": {
+        "line-width": 72,
+        "line-color": "orange"
+      }
+    }
+  ],
+  "sky": {
+    "fog-color": "white",
+    "fog-ground-blend": 0,
+    "horizon-fog-blend": 1
+  }
+}

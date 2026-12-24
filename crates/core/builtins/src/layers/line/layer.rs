@@ -630,9 +630,17 @@ impl Layer for RenderLineLayer {
         if let Some(shadow) = shadow {
             let receiver = shadow.frame_receiver();
             let [row0, row1, row2] = receiver.globe_rows;
-            let [r, g, b] = shadow.ground_darkening(cx.frame.light, props.lighting_mix);
-            let block =
-                LineShadowUBO { params: [r, g, b, shadow.receiver_bias()], flat_z: receiver.flat_z, row0, row1, row2 };
+            let params = shadow.params();
+            let block = LineShadowUBO {
+                intensity: params.intensity,
+                ground_darkening: params.ground_darkening,
+                depth_bias: shadow.receiver_bias(),
+                pad1: 0.0,
+                flat_z: receiver.flat_z,
+                row0,
+                row1,
+                row2,
+            };
             out.main().block(&block);
         }
         if casts {
