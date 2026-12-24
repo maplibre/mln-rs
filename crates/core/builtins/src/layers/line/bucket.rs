@@ -25,7 +25,8 @@ use mln_style::types::{AlignmentType, HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
-    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Neighbors, Position, add_line,
+    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Output, Position, ViewportCorner,
+    ViewportVertex, add_line,
 };
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
@@ -156,16 +157,33 @@ impl PaintPropertyBinderBase for DashArrayBinder {
 pub(crate) struct LineHeights {
     pub(crate) mode: HeightMode,
     pub(crate) units_per_meter: f64,
-    pub(crate) vertices: GeometryVec<Position>,
-    pub(crate) neighbors: GeometryVec<Neighbors>,
     range: Range<f32>,
+}
+
+#[derive(Clone, mln_wire::Wire)]
+pub(super) enum LineMesh {
+    Map { vertices: GeometryVec<LineLayoutVertex>, positions: GeometryVec<Position> },
+    Viewport { vertices: GeometryVec<ViewportVertex>, corners: GeometryVec<ViewportCorner> },
+}
+
+impl LineMesh {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Map { vertices, .. } => vertices.len(),
+            Self::Viewport { vertices, .. } => vertices.len(),
+        }
+    }
+
+    pub(super) fn viewport(&self) -> bool {
+        matches!(self, Self::Viewport { .. })
+    }
 }
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
-    pub(crate) vertices: GeometryVec<LineLayoutVertex>,
-    pub(crate) heights: Option<Box<LineHeights>>,
+    pub(super) mesh: LineMesh,
+    pub(crate) heights: Option<LineHeights>,
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
     pub(crate) progress: GeometryVec<LineProgressVertex>,
@@ -200,7 +218,7 @@ impl LineBucket {
         }
         LineBucket {
             layout,
-            vertices: GeometryVec::default(),
+            mesh: LineMesh::Map { vertices: GeometryVec::default(), positions: GeometryVec::default() },
             heights: None,
             progress: GeometryVec::default(),
             clips: Vec::new(),
@@ -247,6 +265,10 @@ impl LineBucket {
         line_width / 2.0 + offset.abs() + (translate[0] * translate[0] + translate[1] * translate[1]).sqrt()
     }
 
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.mesh.len()
+    }
+
     /// Whether the bucket has anything to draw.
     #[must_use]
     pub(crate) fn has_data(&self) -> bool {
@@ -266,13 +288,15 @@ impl LineBucket {
     ) {
         let mut meters = lines.heights().map(|heights| {
             let raised = self.heights.get_or_insert_with(|| {
-                Box::new(LineHeights {
+                if *self.layout.line_pitch_alignment.uniform() == AlignmentType::Viewport {
+                    self.mesh =
+                        LineMesh::Viewport { vertices: GeometryVec::default(), corners: GeometryVec::default() };
+                }
+                LineHeights {
                     mode: heights.mode,
                     units_per_meter: tile_units_per_ground_meter(world, canonical),
-                    vertices: GeometryVec::default(),
-                    neighbors: GeometryVec::default(),
                     range: Range::default(),
-                })
+                }
             });
             heights.extend_range(&mut raised.range);
             heights.meters.as_slice()
@@ -295,30 +319,30 @@ impl LineBucket {
                 line
             };
             let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip)), ..*options };
-            let (vertices, progress) = (self.vertices.get_mut(), self.progress.get_mut());
+            let progress = self.progress.get_mut();
             if options.clip.is_some() {
-                progress.resize(vertices.len(), LineProgressVertex::default());
+                progress.resize(self.mesh.len(), LineProgressVertex::default());
             }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-            let elevation = heights.zip(self.heights.as_mut()).map(|(meters, raised)| {
-                let granularity =
-                    super::mesh::pieces(raised.mode, granularity, self.subdivision_granularity.terrain > 1);
-                let positions = raised.vertices.get_mut();
-                let neighbors = (*self.layout.line_pitch_alignment.uniform() == AlignmentType::Viewport)
-                    .then(|| raised.neighbors.get_mut());
-                Elevation {
-                    meters,
-                    units_per_meter: raised.units_per_meter,
-                    granularity,
-                    vertices: positions,
-                    neighbors,
-                }
+            let elevation = heights.zip(self.heights.as_ref()).map(|(meters, raised)| Elevation {
+                meters,
+                units_per_meter: raised.units_per_meter,
+                granularity: super::mesh::pieces(raised.mode, granularity, self.subdivision_granularity.terrain > 1),
             });
+            let output = match &mut self.mesh {
+                LineMesh::Map { vertices, positions } => Output::Map {
+                    vertices: vertices.get_mut(),
+                    positions: elevation.as_ref().map(|_| positions.get_mut()),
+                },
+                LineMesh::Viewport { vertices, corners } => {
+                    Output::Viewport { vertices: vertices.get_mut(), corners: corners.get_mut() }
+                }
+            };
             let length =
-                add_line(vertices, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
+                add_line(output, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
             if !progress.is_empty() {
-                progress.resize(vertices.len(), LineProgressVertex::default());
+                progress.resize(self.mesh.len(), LineProgressVertex::default());
             }
         }
     }
@@ -396,19 +420,27 @@ impl Bucket for LineBucket {
     }
 
     fn upload(&mut self, up: &mut Upload<'_>) {
-        if let Some(heights) = &mut self.heights
-            && up.caps().is_some()
-            && (heights.mode != HeightMode::Ground || self.subdivision_granularity.terrain <= 1)
-        {
-            if heights.neighbors.is_empty() {
-                up.derive(&heights.vertices, |vertices| vertices.iter().map(|p| p.z).collect());
-            } else {
-                up.derive(&heights.vertices, |vertices| heights.samples(vertices, |_| 0.0));
+        let fixed = up.caps().is_some()
+            && self
+                .heights
+                .as_ref()
+                .is_some_and(|h| h.mode != HeightMode::Ground || self.subdivision_granularity.terrain <= 1);
+        match &mut self.mesh {
+            LineMesh::Map { vertices, positions } => {
+                if fixed {
+                    up.derive(positions, |points| points.iter().map(|p| p.z).collect());
+                    positions.discard();
+                }
+                up.vec(vertices);
             }
-            heights.neighbors.discard();
-            heights.vertices.discard();
+            LineMesh::Viewport { vertices, corners } => {
+                if fixed {
+                    up.derive(corners, |corners| super::layer::viewport_heights(corners, |_| 0.0));
+                    corners.discard();
+                }
+                up.vec(vertices);
+            }
         }
-        up.vec(&mut self.vertices);
         if !self.clips.is_empty() {
             up.vec(&mut self.progress);
         }

@@ -8,7 +8,14 @@ macro_rules! line_constants {
         r"
 const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
 
-#ifdef LINE_VIEWPORT
+"
+    };
+}
+
+macro_rules! line_geometry {
+    (Map, helpers) => { "" };
+    (Viewport, helpers) => {
+        r"
 // Project the incoming and outgoing tangents before choosing a join.
 // Homogeneous differences preserve direction across the camera plane.
 fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f32>, side: f32, turn: f32, min_cos: f32, lengths: vec2<f32>, focal: f32) -> vec3<f32> {
@@ -37,45 +44,12 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     let along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
     return vec3<f32>(right, along);
 }
-#endif
 "
     };
-}
-
-macro_rules! project_line {
-    () => {
+    (Map, project) => {
         r"
-    let ratio = max(drawable.ratio, 1e-6);
-#ifdef LINE_VIEWPORT
-#ifdef LINE_HEIGHT
-    let height_m = in.height;
-#else
-    let height_m = 0.0;
-#endif
-    // The line faces the viewport, as wide as at the map's center there. The
-    // extrusion is how far along the line a cap goes, and the offset where in its
-    // join the vertex is and how long a miter joins it.
-    let projection = projectionVector[globalIndex.value];
-    let center = projectTileFor3D(pos, height_m, projection);
-    let before = projectTileFor3D(vec2<f32>(in.neighbors.xy), in.segments.x, projection);
-    let after = projectTileFor3D(vec2<f32>(in.neighbors.zw), in.segments.y, projection);
-    let turn = -v_normal.y * a_extrude.y * LINE_NORMAL_SCALE;
-    let threshold = dot(vec2<f32>(in.offset_normal) + vec2<f32>(128.0, 128.0), vec2<f32>(1.0, 256.0)) / 65534.0;
-    let lengths = in.segments.zw;
-    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
-    let right = sideways.xy;
-    // Correct the distance at a miter so dashes end across the stroke.
-    let farther = (-v_normal.y * outset - offset) * sideways.z;
-    let dist = -v_normal.y * outset * (right + vec2<f32>(right.y, -right.x) * a_extrude.x * LINE_NORMAL_SCALE);
-    let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
-    let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
-    let position = center + vec4<f32>(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
-    let extrudedPos = pos;
-#ifdef PROJECTION_GLOBE
-    out.v_tile_x = antimeridianClipX(pos, projection);
-    out.v_globe_normal = globeSurfaceNormal(pos, vec2<f32>(0.0, 0.0), projection);
-#endif
-#else
+    let a_extrude = vec2<f32>(in.data.xy) - 128.0;
+    let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * 2.0;
     let farther = 0.0;
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
@@ -114,7 +88,43 @@ macro_rules! project_line {
 #endif
 #endif
 
+"
+    };
+    (Viewport, project) => {
+        r"
+    let v_linesofar = f32(in.join_data.x) * 2.0;
+    let projection = projectionVector[globalIndex.value];
+    let center = projectTileFor3D(pos, in.heights.y, projection);
+    let before = projectTileFor3D(vec2<f32>(in.neighbors.xy), in.heights.x, projection);
+    let after = projectTileFor3D(vec2<f32>(in.neighbors.zw), in.heights.z, projection);
+    let turn = f32(in.join_data.w) / 63.0;
+    let threshold = f32(in.join_data.y) / 65534.0;
+    let lengths = in.lengths;
+    let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
+    let right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    let farther = (-v_normal.y * outset - offset) * sideways.z;
+    let dist = outset * (-v_normal.y * right + vec2<f32>(right.y, -right.x) * (f32(in.join_data.z) - 1.0));
+    let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
+    let position = center + vec4<f32>(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    let extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    out.v_tile_x = antimeridianClipX(pos, projection);
+    out.v_globe_normal = globeSurfaceNormal(pos, vec2<f32>(0.0, 0.0), projection);
 #endif
+"
+    };
+}
+
+macro_rules! project_line {
+    ($kind:ident) => {
+        concat!(
+            r"
+    let ratio = max(drawable.ratio, 1e-6);
+",
+            line_geometry!($kind, project),
+            r"
 #ifdef LINE_HEIGHT
     out.v_tile_at = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw;
 #ifdef PROJECTION_GLOBE
@@ -132,6 +142,7 @@ macro_rules! project_line {
     let extrude_length_with_perspective = length(projected_extrude.xy / position.w * paintParams.units_to_pixels);
     let gamma_scale = extrude_length_without_perspective / max(extrude_length_with_perspective, 1e-6);
 "
+        )
     };
 }
 
@@ -187,10 +198,13 @@ macro_rules! clip_line_to_tile {
     };
 }
 
-pub(crate) const LINE_PATTERN: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        line_constants!(),
-        r"
+macro_rules! line_pattern_source {
+    ($kind:ident) => {
+        WgslSource {
+            vertex: Some(concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -232,10 +246,6 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[index];
 
     let antialiasing = 0.5 / paintParams.pixel_ratio;
-    let lineDistanceScale = 2.0;
-
-    let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * lineDistanceScale;
 
     let raw_pos = vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y));
     let pos = floor(raw_pos * 0.5);
@@ -276,8 +286,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let inset = gapwidth + select(0.0, antialiasing, gapwidth > 0.0);
     let outset = gapwidth + halfwidth * select(1.0, 2.0, gapwidth > 0.0) + select(0.0, antialiasing, halfwidth != 0.0);
 ",
-        project_line!(),
-        r"
+                project_line!($kind),
+                r"
     out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
@@ -287,9 +297,9 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
-        r"
+            )),
+            fragment: Some(concat!(
+                r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -411,20 +421,28 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let color = mix(color_a, color_b, tileProps.fade);
 
 #ifndef PROJECTION_GLOBE",
-        clip_line_to_tile!(),
-        r"#endif
+                clip_line_to_tile!(),
+                r"#endif
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    )),
-    prelude: None,
-};
+            )),
+            prelude: None,
+        }
+    };
+}
 
-pub(crate) const LINE_SDF: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_PATTERN: WgslSource = line_pattern_source!(Map);
+pub(crate) const LINE_PATTERN_VIEWPORT: WgslSource = line_pattern_source!(Viewport);
+
+macro_rules! line_sdf_source {
+    ($kind:ident) => {
+        WgslSource {
+            vertex: Some(concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -471,11 +489,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[index];
 
     // Constants
-    let LINE_DISTANCE_SCALE = 2.0;
 
     // Unpack vertex data
-    let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * LINE_DISTANCE_SCALE;
 
     // Unpack position and normal
     let pos = floor(vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y)) * 0.5);
@@ -528,8 +543,8 @@ fn main(in: VertexInput) -> VertexOutput {
                  select(0.0, antialiasing, halfwidth != 0.0);
 
     // Scale the extrusion vector",
-        project_line!(),
-        r"
+                project_line!($kind),
+                r"
     // Calculate texture coordinates
     var patternscale_a = drawable.patternscale_a;
     var patternscale_b = drawable.patternscale_b;
@@ -562,9 +577,9 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
-        r"
+            )),
+            fragment: Some(concat!(
+                r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -665,20 +680,28 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #endif
 
 #ifndef PROJECTION_GLOBE",
-        clip_line_to_tile!(),
-        r"#endif
+                clip_line_to_tile!(),
+                r"#endif
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    )),
-    prelude: None,
-};
+            )),
+            prelude: None,
+        }
+    };
+}
 
-pub(crate) const LINE: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_SDF: WgslSource = line_sdf_source!(Map);
+pub(crate) const LINE_SDF_VIEWPORT: WgslSource = line_sdf_source!(Viewport);
+
+macro_rules! line_source {
+    ($kind:ident) => {
+        WgslSource {
+            vertex: Some(concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -718,7 +741,6 @@ fn main(in: VertexInput) -> VertexOutput {
     let antialiasing = 0.5 / pixel_ratio;
 
     // Unpack vertex data
-    let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
     let raw_pos = vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y));
     let pos = floor(raw_pos * 0.5);
     let normal = raw_pos - 2.0 * pos;
@@ -761,8 +783,8 @@ fn main(in: VertexInput) -> VertexOutput {
                  select(0.0, antialiasing, halfwidth != 0.0);
 
     // Scale the extrusion vector down to a normal and then up by the line width",
-        project_line!(),
-        r"
+                project_line!($kind),
+                r"
     out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
@@ -771,9 +793,9 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    )),
-    fragment: Some(concat!(
-        r"
+            )),
+            fragment: Some(concat!(
+                r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
     @location(0) v_width2: vec2<f32>,
@@ -843,12 +865,17 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #endif
 
 #ifndef PROJECTION_GLOBE",
-        clip_line_to_tile!(),
-        r"#endif
+                clip_line_to_tile!(),
+                r"#endif
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    )),
-    prelude: None,
-};
+            )),
+            prelude: None,
+        }
+    };
+}
+
+pub(crate) const LINE: WgslSource = line_source!(Map);
+pub(crate) const LINE_VIEWPORT: WgslSource = line_source!(Viewport);

@@ -65,7 +65,7 @@ fn a_line_bucket_with_a_clipped_line_has_progress_for_every_vertex() {
             add_feature(&mut bucket, &feature);
         }
         assert_eq!(bucket.clips, rows, "{clips:?}");
-        let progress = if rows.is_empty() { 0 } else { bucket.vertices.len() };
+        let progress = if rows.is_empty() { 0 } else { bucket.mesh.len() };
         assert_eq!(bucket.progress.len(), progress, "{clips:?}");
     }
 }
@@ -91,7 +91,7 @@ fn static_heights_move_to_the_tiles_shared_geometry() {
     with_resources(|res| {
         let mut geometry = BucketGeometry::default();
         bucket.upload(&mut Upload::geometry(&mut geometry, res));
-        let positions = &bucket.heights.as_ref().unwrap().vertices;
+        let super::LineMesh::Map { positions, .. } = &bucket.mesh else { panic!("map-aligned line") };
         assert!(positions.is_moved());
         assert!(derived_vertices(&geometry, positions).is_some());
     });
@@ -153,7 +153,7 @@ fn a_query_reaches_the_lines_offset_farthest_either_way() {
         bucket.paint_property_binders.populate(
             PopulateContext {
                 feature: &feature,
-                length: bucket.vertices.len(),
+                length: bucket.mesh.len(),
                 index,
                 pattern_positions: &positions,
                 pattern_dependencies: None,

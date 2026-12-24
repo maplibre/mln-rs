@@ -67,9 +67,15 @@ pub static PROGRAMS: &[&Program] = &[
     #[cfg(feature = "layer-line")]
     &line::programs::LINE,
     #[cfg(feature = "layer-line")]
+    &line::programs::LINE_VIEWPORT,
+    #[cfg(feature = "layer-line")]
     &line::programs::LINE_PATTERN,
     #[cfg(feature = "layer-line")]
+    &line::programs::LINE_PATTERN_VIEWPORT,
+    #[cfg(feature = "layer-line")]
     &line::programs::LINE_SDF,
+    #[cfg(feature = "layer-line")]
+    &line::programs::LINE_SDF_VIEWPORT,
     #[cfg(feature = "layer-raster")]
     &raster::programs::RASTER,
     #[cfg(feature = "layer-fill-extrusion")]

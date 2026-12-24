@@ -10,10 +10,10 @@ use mln_style::expression::EvaluationContext;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Heights};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
-use mln_style::types::{AlignmentType, HeightMode};
+use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
-use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Position, add_line};
+use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Output, Position, ViewportVertex, add_line};
 
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -107,7 +107,7 @@ impl Stroke<'_> {
         let center = DVec2::from_array(at.xy.map(f64::from));
         let scale = self.region.projector.line_scale_at(&Point::new(center.x, center.y))
             * f64::from(self.region.pixels_to_tile_units);
-        let normal = normal(vertex);
+        let normal = normal(vertex.a1);
         let extrude = DVec2::from_array([vertex.a2[0], vertex.a2[1]].map(f64::from)) - 128.0;
         let offset = DVec2::from_array(vertex.a3.map(f64::from));
         let point = center + (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
@@ -115,7 +115,7 @@ impl Stroke<'_> {
         Vertex { position: point.extend(height), center, normal, screen, distance }
     }
 
-    fn facing_corner(&self, at: Position, pair: [Position; 2], vertices: &[LineLayoutVertex], shown: &mut Vec<Vertex>) {
+    fn facing_corner(&self, at: Position, pair: [Position; 2], vertices: &[ViewportVertex], shown: &mut Vec<Vertex>) {
         let center = DVec2::from_array(at.xy.map(f64::from));
         let height = self.height(at);
         let (screen, w) = self.projected(center, height);
@@ -129,13 +129,12 @@ impl Stroke<'_> {
             (pixels - screen) * flip * (distance / w)
         });
         for &vertex in vertices {
-            let normal = normal(vertex);
-            let extrude = DVec2::new(f64::from(vertex.a2[0]), f64::from(vertex.a2[1])) - 128.0;
+            let normal = normal(vertex.pos_normal);
             let side = -normal.y;
-            let threshold = u16::from_le_bytes(vertex.a3.map(|b| (b as u8) ^ 128));
-            let right = facing_right(-back, forward, side, extrude.y * side / 63.0, f64::from(threshold) / 65534.0);
-            let cap = -right.perp() * (extrude.x / 63.0);
-            let delta = (right + cap) * (side * self.half_width) + right * self.offset;
+            let [_, threshold, cap, turn] = vertex.join;
+            let right = facing_right(-back, forward, side, f64::from(turn) / 63.0, f64::from(threshold) / 65534.0);
+            let cap = -right.perp() * (f64::from(cap) - 1.0);
+            let delta = right * (side * self.half_width + self.offset) + cap * self.half_width;
             let screen = screen + delta * flip * (self.region.view.camera_to_center_distance() / w);
             shown.push(Vertex { position: center.extend(height), center, normal, screen, distance: w });
         }
@@ -298,8 +297,8 @@ impl Bounds {
     }
 }
 
-fn normal(vertex: LineLayoutVertex) -> DVec2 {
-    DVec2::new(f64::from(vertex.a1[0] & 1), f64::from((vertex.a1[1] & 1) * 2 - 1))
+fn normal(pos: [i16; 2]) -> DVec2 {
+    DVec2::new(f64::from(pos[0] & 1), f64::from((pos[1] & 1) * 2 - 1))
 }
 
 fn facing_right(mut incoming: DVec2, mut outgoing: DVec2, side: f64, turn: f64, threshold: f64) -> DVec2 {
@@ -396,7 +395,7 @@ pub(crate) fn hit(
         subdivision.terrain > 1,
     );
     let (mut positions, mut vertices, mut shown) = (Vec::new(), Vec::new(), Vec::new());
-    let mut neighbors = (*layout.line_pitch_alignment.uniform() == AlignmentType::Viewport).then(Vec::new);
+    let (mut facing, mut corners) = (Vec::new(), Vec::new());
     let mut scratch = LineScratch::default();
     let mut meters = heights.meters.as_slice();
     let mut nearest = f64::INFINITY;
@@ -405,16 +404,20 @@ pub(crate) fn hit(
         positions.clear();
         vertices.clear();
         shown.clear();
-        if let Some(pairs) = &mut neighbors {
-            pairs.clear();
-        }
-        let elevation =
-            Elevation { meters, units_per_meter, granularity, vertices: &mut positions, neighbors: neighbors.as_mut() };
-        add_line(&mut vertices, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
-        shown.reserve(vertices.len());
-        if let Some(pairs) = &neighbors {
-            for (&at, n) in positions.iter().zip(pairs) {
-                stroke.facing_corner(at, n.pair, &vertices[shown.len()..n.end as usize], &mut shown);
+        let output = if bucket.mesh.viewport() {
+            corners.clear();
+            facing.clear();
+            Output::Viewport { vertices: &mut facing, corners: &mut corners }
+        } else {
+            Output::Map { vertices: &mut vertices, positions: Some(&mut positions) }
+        };
+        let elevation = Elevation { meters, units_per_meter, granularity };
+        add_line(output, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
+        shown.reserve(vertices.len() + facing.len());
+        if bucket.mesh.viewport() {
+            for corner in &corners {
+                let [a, at, b] = corner.points;
+                stroke.facing_corner(at, [a, b], &facing[shown.len()..corner.end as usize], &mut shown);
             }
         } else {
             for run in positions.chunk_by(|a, b| a == b) {

@@ -1,6 +1,6 @@
 //! The lines' programs.
 
-use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float4, Short2, Short4, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float3, Float4, Short2, Short4, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -20,13 +20,12 @@ const LINE_GRADIENT_DEFINE: &str = "LINE_GRADIENT";
 /// The define of the line programs' variants that draw lines at their
 /// height.
 const LINE_HEIGHT_DEFINE: &str = "LINE_HEIGHT";
-const LINE_VIEWPORT_DEFINE: &str = "LINE_VIEWPORT";
 
 /// The defines of the line programs that support `line-gradient`.
-const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
+const LINE_GRADIENT_DEFINES: &[&str] = &["TILE_CLIP", LINE_GRADIENT_DEFINE, LINE_HEIGHT_DEFINE];
 
 /// The defines of the line pattern program.
-const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE, LINE_VIEWPORT_DEFINE];
+const LINE_PATTERN_DEFINES: &[&str] = &["TILE_CLIP", LINE_HEIGHT_DEFINE];
 
 /// The define of the line programs' variants that clip to their tile.
 pub(crate) const TILE_CLIP: Define = LINE.define("TILE_CLIP");
@@ -42,8 +41,6 @@ pub(crate) const LINE_HEIGHT: Define = LINE.define(LINE_HEIGHT_DEFINE);
 const LINE_COLOR_RAMP: ProgramTexture =
     ProgramTexture::new("color_ramp", Stages::Fragment).only_in(Variants::Defined(LINE_GRADIENT_DEFINE));
 
-/// A vertex's position, doubled, with its round and up flags in the low
-/// bits.
 /// A line program's buffer of draws, of `T`s: the draws of a layer's line
 /// programs write one buffer of draws and one of tiles.
 const fn line_drawable<T: UniformBlock>() -> ProgramBuffer {
@@ -72,10 +69,10 @@ const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2).only_in(Vari
 /// A raised vertex’s height in meters.
 const LINE_HEIGHTS: Attribute = Attribute::new("height", Float).only_in(Variants::Defined(LINE_HEIGHT_DEFINE));
 
-/// A viewport join uses the directions of both projected segments.
-pub(crate) const LINE_VIEWPORT: Define = LINE.define(LINE_VIEWPORT_DEFINE);
-const LINE_NEIGHBORS: Attribute = Attribute::new("neighbors", Short4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
-const LINE_SEGMENTS: Attribute = Attribute::new("segments", Float4).only_in(Variants::Defined(LINE_VIEWPORT_DEFINE));
+const LINE_JOIN: Attribute = Attribute::new("join_data", UShort4);
+const LINE_NEIGHBORS: Attribute = Attribute::new("neighbors", Short4);
+const LINE_LENGTHS: Attribute = Attribute::new("lengths", Float2);
+const LINE_VIEWPORT_HEIGHTS: Attribute = Attribute::new("heights", Float3);
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
@@ -116,8 +113,6 @@ pub static LINE: Program = Program {
         LINE_OFFSET,
         LINE_WIDTH,
         LINE_HEIGHTS,
-        LINE_NEIGHBORS,
-        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[LINE_COLOR_RAMP],
@@ -139,6 +134,33 @@ pub static LINE: Program = Program {
         .glsl_es(&glsl::LINE_ES),
 };
 
+pub static LINE_VIEWPORT: Program = Program {
+    name: "LineViewportShader",
+    attributes: &[
+        LINE_POS_NORMAL,
+        LINE_JOIN,
+        LINE_NEIGHBORS,
+        LINE_LENGTHS,
+        LINE_COLOR,
+        LINE_PROGRESS,
+        LINE_BLUR,
+        LINE_OPACITY,
+        LINE_GAP_WIDTH,
+        LINE_OFFSET,
+        LINE_WIDTH,
+        LINE_VIEWPORT_HEIGHTS,
+    ],
+    sources: Sources::NONE
+        .defines(&[LINE_HEIGHT_DEFINE])
+        .wgsl(&wgsl::LINE_VIEWPORT)
+        .msl(&msl::LINE_VIEWPORT)
+        .hlsl(&hlsl::LINE_VIEWPORT)
+        .glsl(&glsl::LINE_VIEWPORT)
+        .spirv(mln_gfx::include_spirv!("../../spirv/LineViewportShader.br"))
+        .glsl_es(&glsl::LINE_VIEWPORT_ES),
+    ..LINE
+};
+
 pub static LINE_PATTERN: Program = Program {
     name: "LinePatternShader",
     buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
@@ -157,8 +179,6 @@ pub static LINE_PATTERN: Program = Program {
         LINE_PATTERN_FROM,
         LINE_PATTERN_TO,
         LINE_HEIGHTS,
-        LINE_NEIGHBORS,
-        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -181,6 +201,33 @@ pub static LINE_PATTERN: Program = Program {
         .glsl_es(&glsl::LINE_PATTERN_ES),
 };
 
+pub static LINE_PATTERN_VIEWPORT: Program = Program {
+    name: "LinePatternViewportShader",
+    attributes: &[
+        LINE_POS_NORMAL,
+        LINE_JOIN,
+        LINE_NEIGHBORS,
+        LINE_LENGTHS,
+        LINE_BLUR,
+        LINE_OPACITY,
+        LINE_GAP_WIDTH,
+        LINE_OFFSET,
+        LINE_WIDTH,
+        LINE_PATTERN_FROM,
+        LINE_PATTERN_TO,
+        LINE_VIEWPORT_HEIGHTS,
+    ],
+    sources: Sources::NONE
+        .defines(&[LINE_HEIGHT_DEFINE])
+        .wgsl(&wgsl::LINE_PATTERN_VIEWPORT)
+        .msl(&msl::LINE_PATTERN_VIEWPORT)
+        .hlsl(&hlsl::LINE_PATTERN_VIEWPORT)
+        .glsl(&glsl::LINE_PATTERN_VIEWPORT)
+        .spirv(mln_gfx::include_spirv!("../../spirv/LinePatternViewportShader.br"))
+        .glsl_es(&glsl::LINE_PATTERN_VIEWPORT_ES),
+    ..LINE_PATTERN
+};
+
 pub static LINE_SDF: Program = Program {
     name: "LineSDFShader",
     buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
@@ -201,8 +248,6 @@ pub static LINE_SDF: Program = Program {
         LINE_FLOOR_WIDTH,
         LINE_DASHARRAY,
         LINE_HEIGHTS,
-        LINE_NEIGHBORS,
-        LINE_SEGMENTS,
     ],
     instance_attributes: &[],
     textures: &[IMAGE, LINE_COLOR_RAMP],
@@ -224,4 +269,33 @@ pub static LINE_SDF: Program = Program {
         .glsl(&glsl::LINE_SDF)
         .spirv(mln_gfx::include_spirv!("../../spirv/LineSDFShader.br"))
         .glsl_es(&glsl::LINE_SDF_ES),
+};
+
+pub static LINE_SDF_VIEWPORT: Program = Program {
+    name: "LineSDFViewportShader",
+    attributes: &[
+        LINE_POS_NORMAL,
+        LINE_JOIN,
+        LINE_NEIGHBORS,
+        LINE_LENGTHS,
+        LINE_COLOR,
+        LINE_PROGRESS,
+        LINE_BLUR,
+        LINE_OPACITY,
+        LINE_GAP_WIDTH,
+        LINE_OFFSET,
+        LINE_WIDTH,
+        LINE_FLOOR_WIDTH,
+        LINE_DASHARRAY,
+        LINE_VIEWPORT_HEIGHTS,
+    ],
+    sources: Sources::NONE
+        .defines(&[LINE_HEIGHT_DEFINE])
+        .wgsl(&wgsl::LINE_SDF_VIEWPORT)
+        .msl(&msl::LINE_SDF_VIEWPORT)
+        .hlsl(&hlsl::LINE_SDF_VIEWPORT)
+        .glsl(&glsl::LINE_SDF_VIEWPORT)
+        .spirv(mln_gfx::include_spirv!("../../spirv/LineSDFViewportShader.br"))
+        .glsl_es(&glsl::LINE_SDF_VIEWPORT_ES),
+    ..LINE_SDF
 };
