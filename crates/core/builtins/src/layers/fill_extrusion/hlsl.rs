@@ -138,6 +138,7 @@ pub(crate) const FILL_EXTRUSION: HlslSource = HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
+    float2 tile_at : TEXCOORD8;
     float4 color : TEXCOORD0;
 #ifdef ELEVATION_COLOR
     float elevation : TEXCOORD1;
@@ -254,6 +255,7 @@ Varyings main(VertexInput input) {
     float ele = 0.0;
 #endif
     float z = top + ele;
+    output.tile_at = (roof_pos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     output.wall_height = 1.0e9;
@@ -318,7 +320,9 @@ float4 elevation_color(float elevation, float3 run) {
         r"
 #endif
 
-float4 main(Varyings input) : SV_Target {
+float4 main(Varyings input) : SV_Target {",
+        crate::layers::tile_coverage::clip_hlsl!(),
+        r"
 #ifdef SHADOWS
     float shadow_weight = 0.0;
     if (input.shadow_coord.w > 0.0) {
@@ -460,6 +464,7 @@ Varyings main(VertexInput input) {
 #endif
 
     float2 at = pos_xy.x == 0.0 ? p1 : p2;
+    output.tile_at = (at - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(at, z);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -605,6 +610,7 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 #endif
 
     float2 at = pos_xy.x == 0.0 ? p1 : p2;
+    output.tile_at = (at - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(at, z);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -626,6 +632,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN: HlslSource = HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
+    float2 tile_at : TEXCOORD8;
     float4 lighting : TEXCOORD0;
     float2 pos_a : TEXCOORD1;
     float2 pos_b : TEXCOORD2;
@@ -718,6 +725,7 @@ Varyings main(VertexInput input) {
     float ele = 0.0;
 #endif
     float z = top + ele;
+    output.tile_at = (roof_pos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     output.wall_height = 1.0e9;
@@ -810,7 +818,9 @@ Varyings main(VertexInput input) {
         r"
 #endif
 
-float4 main(Varyings input) : SV_Target {
+float4 main(Varyings input) : SV_Target {",
+        crate::layers::tile_coverage::clip_hlsl!(),
+        r"
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
@@ -957,6 +967,7 @@ Varyings main(VertexInput input) {
 #endif
 
     float2 at = pos_xy.x == 0.0 ? p1 : p2;
+    output.tile_at = (at - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(at, z);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -1050,6 +1061,7 @@ pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: HlslSource = HlslSource {
     shared: r"
 struct Varyings {
     float4 position : SV_Position;
+    float2 tile_at : TEXCOORD8;
 #ifndef OCCLUSION_RESOLVE
     float2 from_wall : TEXCOORD0;
     nointerpolation float2 wall : TEXCOORD1;
@@ -1108,6 +1120,7 @@ Varyings main(VertexInput input) {
     float side = 2.0 * corner.y - 1.0;
     float reach = drawableVector[ubo_index].ground_occlusion_radius.y;
     float2 at = lerp(p1, p2, end) + (along * (2.0 * end - 1.0) + float2(-along.y, along.x) * side) * reach;
+    output.tile_at = (at - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
     output.position = projectTileFor3D(at, 0.0);
 
 #ifndef OCCLUSION_RESOLVE
@@ -1119,8 +1132,11 @@ Varyings main(VertexInput input) {
     return output;
 }
 "],
-    fragment: &[r"
-float4 main(Varyings input) : SV_Target {
+    fragment: &[
+        r"
+float4 main(Varyings input) : SV_Target {",
+        crate::layers::tile_coverage::clip_hlsl!(),
+        r"
     float4 fragColor = 0;
 #ifdef OCCLUSION_RESOLVE
     // The target's texel at the fragment's pixel.
@@ -1134,5 +1150,6 @@ float4 main(Varyings input) : SV_Target {
 #endif
     return fragColor;
 }
-"],
+",
+    ],
 };

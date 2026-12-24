@@ -79,7 +79,8 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues,
-    OnTerrain, PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices,
+    OnTerrain, PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, TileMask, bucket_indexes, bucket_vertices,
+    derived_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ShaderKey};
@@ -972,11 +973,13 @@ impl Layer for RenderFillExtrusionLayer {
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, res, cx.frame);
                 }
-                if has_pattern {
-                    let tile_props = uniforms.tile_props(&draw.mesh, res);
-                    out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, (uniforms.drawable, tile_props));
-                } else {
-                    out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, uniforms.drawable);
+                let pattern = has_pattern.then(|| uniforms.tile_props(&draw.mesh, res));
+                for drawable in uniforms.drawables(tile.mask()) {
+                    if let Some(props) = pattern {
+                        out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, (drawable, props));
+                    } else {
+                        out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, drawable);
+                    }
                 }
             }
             if !in_drape && let Some(shadow) = shadow {
@@ -991,19 +994,15 @@ impl Layer for RenderFillExtrusionLayer {
                         depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                         clip: false,
                     };
-                    if has_pattern {
-                        let tile_props = uniforms.tile_props(&caster.mesh, res);
-                        out.shadow().push_at(
-                            &caster.mesh,
-                            tile_id,
-                            &caster_proj,
-                            caster_draw,
-                            (uniforms.drawable, tile_props),
-                        );
-                    } else {
-                        out.shadow().push_at(&caster.mesh, tile_id, &caster_proj, caster_draw, uniforms.drawable);
+                    let pattern = has_pattern.then(|| uniforms.tile_props(&caster.mesh, res));
+                    for drawable in uniforms.drawables(tile.mask()) {
+                        if let Some(props) = pattern {
+                            out.shadow().push_at(&caster.mesh, tile_id, &caster_proj, caster_draw, (drawable, props));
+                        } else {
+                            out.shadow().push_at(&caster.mesh, tile_id, &caster_proj, caster_draw, drawable);
+                        }
+                        cast_shadow = true;
                     }
-                    cast_shadow = true;
                 }
             }
 
@@ -1027,10 +1026,7 @@ impl Layer for RenderFillExtrusionLayer {
                 cached.ground = geometry.draws(res, target, render_data, binders, &layer.paint);
             }
             let Some(ground) = &cached.ground else { continue };
-            let projection = uniforms.projection_zero;
             let into_target = Draw { depth: Depth::Off, ..Draw::DEFAULT };
-            out.target(target).push_at(&ground.occluded, tile_id, &projection, into_target, uniforms.drawable);
-            occluded = true;
             // The quads lie in the ground's plane, as the roof of an
             // extrusion without a height does: nearer by the setback, they
             // draw over it as over the ground. A drape has that plane alone.
@@ -1042,7 +1038,11 @@ impl Layer for RenderFillExtrusionLayer {
                 depth: Depth::Volume { mask: DepthMaskType::ReadOnly },
                 clip: true,
             };
-            out.main().push_at(&ground.resolve, tile_id, &projection, onto_frame, uniforms.drawable);
+            for drawable in uniforms.drawables(tile.mask()) {
+                out.target(target).push_at(&ground.occluded, tile_id, &uniforms.projection_zero, into_target, drawable);
+                out.main().push_at(&ground.resolve, tile_id, &projection, onto_frame, drawable);
+                occluded = true;
+            }
         }
 
         let (light, state) = (cx.frame.light, cx.frame.view);
@@ -1499,6 +1499,18 @@ struct ExtrusionTileUniforms {
 }
 
 impl ExtrusionTileUniforms {
+    /// Keep buffered walls and roofs intact on whole tiles. Only a fallback
+    /// shared with finer tiles needs to cut its mesh into disjoint parts.
+    fn drawables(&self, mask: &TileMask) -> impl Iterator<Item = FillExtrusionDrawableUBO> {
+        mask.iter().map(|part| {
+            let mut drawable = self.drawable;
+            if part.z != 0 {
+                drawable.tile_part = crate::layers::tile_coverage::tile_part(part);
+            }
+            drawable
+        })
+    }
+
     #[expect(clippy::too_many_arguments, reason = "precomputes tile-level UBOs once per tile")]
     fn new(
         layer: &EvaluatedLayer<FillExtrusion>,
@@ -1554,6 +1566,7 @@ impl ExtrusionTileUniforms {
             paint_layout,
             ground_occlusion_intensity,
             ground_occlusion_radius,
+            tile_part: [0.0; 4],
             shadow_flat: shadow_tile.flat,
             shadow_globe: [shadow_tile.globe[0], shadow_tile.globe[1], shadow_tile.globe[2], units_per_meter],
         };

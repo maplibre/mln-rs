@@ -212,6 +212,7 @@ macro_rules! plain_vertex {
 invariant gl_Position;
 
 MLN_LOC(0) out vec4 v_color;
+MLN_LOC(8) out highp vec2 v_tile_at;
 #ifdef ELEVATION_COLOR
 MLN_LOC(1) out highp float v_elevation;
 MLN_LOC(2) flat out highp vec3 v_run;
@@ -305,6 +306,7 @@ const PLAIN_FRAGMENT: &str = concat!(
     shading!(),
     r"
 MLN_LOC(0) in vec4 v_color;
+MLN_LOC(8) in highp vec2 v_tile_at;
 #ifdef ELEVATION_COLOR
 MLN_LOC(1) in highp float v_elevation;
 MLN_LOC(2) flat in highp vec3 v_run;
@@ -355,7 +357,9 @@ MLN_LOC(6) in highp vec4 v_shadow_coord;
     wall_occlusion!("4"),
     shadow_sample!(),
     r"
-void main() {
+void main() {",
+    crate::layers::tile_coverage::clip_glsl!(),
+    r"
 #ifdef SHADOWS
     highp float shadow_weight = 0.0;
     if (v_shadow_coord.w > 0.0) {
@@ -467,6 +471,7 @@ void main() {
     float ele = 0.0;
 #endif
     float z = top + ele;
+    v_tile_at = (roof_pos - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
     gl_Position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     v_wall_height = 1.0e9;
@@ -570,6 +575,7 @@ macro_rules! fill_extrusion_wall_main {
 #endif
 
     vec2 at = pos_xy.x == 0.0 ? p1 : p2;
+    v_tile_at = (at - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
     gl_Position = projectTileFor3D(at, z);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -676,6 +682,7 @@ precision highp float;
 #endif
 
 MLN_LOC(0) in vec4 v_lighting;
+MLN_LOC(8) in highp vec2 v_tile_at;
 MLN_LOC(1) in vec2 v_pos_a;
 MLN_LOC(2) in vec2 v_pos_b;
 
@@ -697,7 +704,9 @@ MLN_LOC(7) in highp vec4 v_shadow_coord;
     wall_occlusion!("5"),
     shadow_sample!(),
     r"
-void main() {
+void main() {",
+    crate::layers::tile_coverage::clip_glsl!(),
+    r"
     highp vec4 pattern_from;
 #if defined(HAS_UNIFORM_u_pattern_from)
     pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
@@ -760,6 +769,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN: GlslSource = GlslSource {
 invariant gl_Position;
 
 MLN_LOC(0) out vec4 v_lighting;
+MLN_LOC(8) out highp vec2 v_tile_at;
 MLN_LOC(1) out vec2 v_pos_a;
 MLN_LOC(2) out vec2 v_pos_b;
 
@@ -820,6 +830,7 @@ void main() {
     float ele = 0.0;
 #endif
     float z = top + ele;
+    v_tile_at = (roof_pos - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
     gl_Position = projectTileFor3D(roof_pos, z);
 #ifdef WALL_OCCLUSION
     v_wall_height = 1.0e9;
@@ -918,6 +929,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: GlslSource = GlslSource {
 invariant gl_Position;
 
 MLN_LOC(0) out vec4 v_lighting;
+MLN_LOC(8) out highp vec2 v_tile_at;
 MLN_LOC(1) out vec2 v_pos_a;
 MLN_LOC(2) out vec2 v_pos_b;
 
@@ -1002,6 +1014,7 @@ void main() {
 #endif
 
     vec2 at = pos_xy.x == 0.0 ? p1 : p2;
+    v_tile_at = (at - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
     gl_Position = projectTileFor3D(at, z);
 #ifdef WALL_OCCLUSION
 #ifdef TERRAIN
@@ -1105,6 +1118,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
 /// darkens by what the first drew into the layer's target at its pixel.
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: GlslSource = GlslSource {
     vertex: r"
+MLN_LOC(8) out highp vec2 v_tile_at;
 #ifndef OCCLUSION_RESOLVE
 MLN_LOC(0) out highp vec2 v_from_wall;
 MLN_LOC(1) flat out highp vec2 v_wall;
@@ -1163,6 +1177,7 @@ void main() {
     highp float side = 2.0 * corner.y - 1.0;
     highp float reach = MLN_ELEM(drawableVector).ground_occlusion_radius.y;
     highp vec2 at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + vec2(-along.y, along.x) * side) * reach;
+    v_tile_at = (at - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
     gl_Position = projectTileFor3D(at, 0.0);
 
 #ifndef OCCLUSION_RESOLVE
@@ -1173,13 +1188,17 @@ void main() {
 #endif
 }
 ",
-    fragment: r"
+    fragment: concat!(
+        r"
+MLN_LOC(8) in highp vec2 v_tile_at;
 #ifndef OCCLUSION_RESOLVE
 MLN_LOC(0) in highp vec2 v_from_wall;
 MLN_LOC(1) flat in highp vec2 v_wall;
 #endif
 
-void main() {
+void main() {",
+        crate::layers::tile_coverage::clip_glsl!(),
+        r"
 #ifdef OCCLUSION_RESOLVE
     // The target's texel at the fragment's pixel.
     highp float occluded = texture(u_ground_occlusion, gl_FragCoord.xy / paintParams.world_size).r;
@@ -1191,7 +1210,8 @@ void main() {
     fragColor = vec4(v_wall.y * nearness * sqrt(nearness));
 #endif
 }
-",
+"
+    ),
 };
 
 pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource =

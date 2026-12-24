@@ -87,14 +87,11 @@ macro_rules! line_constants {
 /// Depth needs paint and coverage only. Shade surviving color fragments.
 macro_rules! finish_raised_line {
     () => {
-        r"
-#ifdef LINE_HEIGHT
-    // Stencil masks lie on the ground. Test the ribbon in tile space
-    // instead, shifting both edges by 0.01 pixel to break ties at seams.
-    highp vec2 tile_at = v_tile_at + fwidth(v_tile_at) * 0.01;
-    if (any(lessThan(tile_at, vec2(0.0))) || any(greaterThanEqual(tile_at, vec2(8192.0)))) {
-        discard;
-    }
+        concat!(
+            r"
+#ifdef LINE_HEIGHT",
+            crate::layers::tile_coverage::clip_glsl!(),
+            r"
     // Depth is binary. Keep opaque paint inside the half-coverage
     // contour, including dash edges.
     if (props.line_pass != 0u) {
@@ -123,6 +120,7 @@ macro_rules! finish_raised_line {
     fragColor *= props.raised_opacity;
 #endif
 "
+        )
     };
 }
 

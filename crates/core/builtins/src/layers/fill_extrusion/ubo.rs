@@ -3,7 +3,7 @@
 use mln_gfx::shaders::block::uniform_block;
 
 uniform_block! {
-    /// The fill extrusion shader's per-drawable uniform block (`96` bytes).
+    /// The fill extrusion shader's per-drawable uniform block (`112` bytes).
     pub struct FillExtrusionDrawableUBO {
         pub pixel_coord_upper: [f32; 2],
         pub pixel_coord_lower: [f32; 2],
@@ -33,6 +33,8 @@ uniform_block! {
         /// `[origin_u, origin_v, origin_z, units_per_meter]` for globe shadow
         /// projection and receiver normal-offset bias.
         pub shadow_globe: [f32; 4],
+        /// Origin and scale of the uncovered part, zero scale for a whole tile.
+        pub tile_part: [f32; 4],
     }
 }
 

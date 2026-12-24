@@ -219,12 +219,7 @@ impl LineBlocks {
         draw: Draw,
         mask: &TileMask,
     ) {
-        // A fallback can share its extent with several loaded children.
-        // Keep the mesh and clip each draw to one disjoint uncovered part.
-        for part in mask {
-            let scale = (1u64 << part.z) as f32;
-            let size = EXTENT as f32 / scale;
-            let tile_part = [part.x as f32 * size, part.y as f32 * size, scale, scale];
+        for tile_part in mask.iter().map(crate::layers::tile_coverage::tile_part) {
             match self {
                 LineBlocks::Simple(mut drawable) => {
                     drawable.tile_part = tile_part;

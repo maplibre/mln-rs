@@ -283,3 +283,53 @@ fn a_polygon_adds_heat_once_while_its_tiles_load() {
     assert_eq!(before, after);
     assert_eq!(during, after);
 }
+
+#[test]
+fn a_loaded_child_replaces_parent_extrusions_while_its_siblings_load() {
+    let mut map = Display::new(StillOptions::default());
+    let held: Arc<Mutex<Vec<ResourceRequest>>> = Arc::default();
+    let pending = Arc::clone(&held);
+    map.context.set_resource_provider(move |request: ResourceRequest| {
+        let id = request.resource().tile_data.as_ref().unwrap();
+        let response = match (id.z, id.x, id.y) {
+            (0, _, _) => file_response("test/fixtures/map/globe_tile_masks/ocean.mvt"),
+            (1, 0, 0) => crate::support::mvt::point_tile(),
+            _ => {
+                pending.lock().push(request);
+                return;
+            }
+        };
+        let _ = request.respond(response);
+    });
+    map.load_json(
+        r#"{
+        "version": 8,
+        "sources": {"a": {"type": "vector", "tiles": ["a/{z}/{x}/{y}"]}},
+        "layers": [{"id":"volume","type":"fill-extrusion","source":"a","source-layer":"water",
+            "paint":{"fill-extrusion-height":100}}]
+    }"#,
+    );
+    map.jump(zoom(0.5));
+    map.settle();
+    let since = map.event_count();
+    map.jump(zoom(1.1));
+    map.frames_until(
+        since,
+        |events| {
+            events.iter().any(|event| {
+                matches!(event,
+                    MapEvent::TileAction { op: TileOperation::EndParse, id, .. } if id.canonical.z == 1
+                )
+            })
+        },
+        |_| false,
+    );
+    map.frame(DemandMode::Force);
+    let image = map.image();
+    assert_eq!(pixel(&image, 64, 64)[3], 0);
+    assert_eq!(pixel(&image, 192, 64)[3], 255);
+    for request in std::mem::take(&mut *held.lock()) {
+        request.respond(no_content()).unwrap();
+    }
+    map.settle();
+}

@@ -911,9 +911,11 @@ impl SourceTiles {
                     }
                 }
             }
-            // Elevated geometry cannot use a ground-plane stencil. Like
-            // sparse fallbacks, it needs the uncovered parts in tile space.
-            if !self.info.sparse && self.info.height_ranges.is_empty() {
+            // A finer tile can replace part of a fallback on any source,
+            // even while ordinary tiles load. At one zoom with no empty
+            // descendants, every tile still has its initial whole mask.
+            let mut zooms = self.rendered.iter().map(|(id, _)| id.canonical.z);
+            if self.clip_occluders.is_empty() && zooms.next().is_none_or(|z| zooms.all(|other| other == z)) {
                 return;
             }
         }
