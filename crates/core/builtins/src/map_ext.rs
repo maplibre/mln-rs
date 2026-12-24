@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn geojson_source_options_preserve_the_height_reference() {
         let registry = crate::registry();
-        for height_mode in [None, Some(HeightMode::Absolute)] {
+        for height_mode in [None, Some(HeightMode::Absolute), Some(HeightMode::Ground)] {
             let options = GeoJsonSourceOptions { height_mode, ..Default::default() };
             let core = options.to_core(registry.functions()).unwrap();
             assert_eq!(core.height_mode, height_mode);

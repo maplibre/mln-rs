@@ -1,0 +1,123 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Over a 2,000 m plateau exaggerated twice, the blue line at 5,000 m meets the orange line 1,000 m above ground. The plateau hides the red line at 3,000 m.",
+      "width": 256,
+      "height": 192
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 11.5,
+  "pitch": 55,
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 2
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "absolute": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.022,
+            0,
+            5000
+          ],
+          [
+            0,
+            0,
+            5000
+          ]
+        ]
+      }
+    },
+    "ground": {
+      "type": "geojson",
+      "heightMode": "ground",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            0,
+            1000
+          ],
+          [
+            0.022,
+            0,
+            1000
+          ]
+        ]
+      }
+    },
+    "below": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.022,
+            0,
+            3000
+          ],
+          [
+            0.022,
+            0,
+            3000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "white",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "absolute",
+      "source": "absolute",
+      "type": "line",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10
+      }
+    },
+    {
+      "id": "ground",
+      "source": "ground",
+      "type": "line",
+      "paint": {
+        "line-color": "orange",
+        "line-width": 10
+      }
+    },
+    {
+      "id": "below",
+      "source": "below",
+      "type": "line",
+      "paint": {
+        "line-color": "red",
+        "line-width": 10
+      }
+    }
+  ]
+}
