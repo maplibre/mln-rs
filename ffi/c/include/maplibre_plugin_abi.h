@@ -494,7 +494,7 @@ typedef enum mln_plugin_overlap_mode : uint32_t {
   MLN_PLUGIN_OVERLAP_COOPERATIVE = 2u,
 } mln_plugin_overlap_mode;
 
-/** How a layer composites onto what is drawn beneath it. */
+/** How a layer blends with what is drawn below it. */
 typedef enum mln_plugin_layer_blend : uint32_t {
   MLN_PLUGIN_LAYER_BLEND_NORMAL = 0u,
   MLN_PLUGIN_LAYER_BLEND_MULTIPLY = 1u,
@@ -573,9 +573,8 @@ typedef struct mln_plugin_evaluation_result {
   uint8_t has_repaint_after;
   uint8_t reads_collision_shapes;
   /**
-   * The `mln_plugin_layer_blend` the layer composites its main draws with. Any
-   * other value fails the evaluation, and the layer draws nothing in that
-   * frame.
+   * The layer's `mln_plugin_layer_blend`.
+   * With any other value, the layer isn't drawn that frame.
    */
   uint8_t blend;
   uint8_t has_placement;

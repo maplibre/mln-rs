@@ -351,11 +351,11 @@ pub struct Evaluation {
     /// ([`Frame::collision_shapes`]). Placement records them only while a
     /// layer the frame draws reads them.
     pub reads_collision_shapes: bool,
-    /// The blend the layer composites its main draws onto the frame with
-    /// ([`DrawGroup::set_composite`]). The host orders the frame by it before
-    /// [`LayerInstance::prepare`]: a layer whose blend reads the backdrop
-    /// behind it can't draw into a shared target, and over terrain one that
-    /// isn't [`LayerBlend::Normal`] blends with the layers draped under it.
+    /// How the layer blends with what is drawn below it.
+    /// Must match the blend you give the main group in [`DrawGroup::set_composite`].
+    ///
+    /// The host uses this to plan the frame before it calls [`LayerInstance::prepare`].
+    /// For example, a [`LayerBlend::Multiply`] layer can't draw into a shared target.
     pub blend: LayerBlend,
     /// Whether the layer casts directional shadows into the frame's shadow map.
     pub casts_shadow: bool,
@@ -2081,8 +2081,9 @@ impl<'a> DrawGroup<'a> {
 
     /// Makes this frame's draws of the group composite onto the frame as
     /// `composite` says. A frame where the layer doesn't call it draws the
-    /// group straight onto the frame. The main group's blend must be the one
-    /// the layer's [`Evaluation::blend`] declares.
+    /// group straight onto the frame.
+    ///
+    /// For the main group, the blend must match [`Evaluation::blend`].
     pub fn set_composite(&mut self, composite: Composite) -> Result<()> {
         self.backend.set_composite(composite)
     }

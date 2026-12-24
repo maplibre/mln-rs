@@ -474,8 +474,8 @@ pub struct Evaluation {
     ///
     /// [`LayerFrame::collision_shapes`]: crate::draw::draws::LayerFrame::collision_shapes
     pub reads_collision_shapes: bool,
-    /// The blend the layer composites onto the frame with. The engine sets a
-    /// [`Layer`]'s from its style ([`StyleLayerType::layer_blend`]).
+    /// How the layer blends with what is drawn below it.
+    /// For a [`Layer`], the engine sets this from its style.
     pub blend: LayerBlendType,
     /// Placement parameters for a placing dynamic layer (`None` skips
     /// placement for this frame).
