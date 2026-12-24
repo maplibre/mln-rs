@@ -1,18 +1,19 @@
 //! Showcase: "Roof gallery" (`fill-extrusion` roofs + `mln-rs-projections`:
-//! the style spec's roof shapes on a `200 × 100 m` `org.maplibre.mlnrs.plugin.planar`
-//! table).
+//! all 17 `fill-extrusion-roof-shape` values organized by architectural family
+//! on a `200 × 140 m` `org.maplibre.mlnrs.plugin.planar` table).
 //!
-//! Displays the eleven `fill-extrusion-roof-shape` values, on L-shaped,
-//! T-shaped, courtyard-holed, circular and square-base footprints too, with
-//! live roof-height scaling, sun azimuth, opacity, ambient occlusion, camera
-//! presets, and roof-aware tap inspection.
+//! Switches every pavilion live across Standard, L-plan, T-plan, and Courtyard
+//! footprints, exercises `fill-extrusion-roof-orientation`,
+//! `fill-extrusion-roof-direction`, and omitted-height default pitch vs custom
+//! `fill-extrusion-roof-height`, and supports roof-aware tap inspection.
 
-use core::f64::consts::TAU;
+use core::f64::consts::{PI, TAU};
 
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_plugin::{CrsPoint, LatLng as PluginLatLng, ProjectionPlugin as _};
 use mln_projections::{PLANAR_NAME, PlanarPlugin};
 use mln_style::geo::LatLng;
+use serde_json::{Value, json};
 
 use crate::lab::{
     Control, ControlValue, HostState, LabEffect, MapPopup, Probe, ProbeCx, ProbeMeta, QueryHit, SegmentOption, TapEvent,
@@ -20,250 +21,317 @@ use crate::lab::{
 use crate::{PLANAR_HEIGHT_METERS, PLANAR_WIDTH_METERS};
 
 const BUILDINGS_LAYER: &str = "gallery-buildings";
+const ROOF_ORIENTATION_PROP: &str = "org.maplibre.mlnrs:fill-extrusion-roof-orientation";
 
-/// The deepest zoom with tiles of the pavilions. Its tiles are 12.5 m wide,
-/// and a tile holds a polygon whole that is under two tiles across: every
-/// pavilion, the widest being 20 m. A deeper tile would hold only a part of
-/// a pavilion, and the roof over a part isn't the roof over the whole.
+/// The deepest zoom with tiles of the pavilions. Its tiles are 12.5 m wide
+/// (`max(200, 140) / 16`), and a tile holds a polygon whole that is under two
+/// tiles across: every pavilion, the widest being 16 m. A deeper tile would
+/// hold only a part of a pavilion, and the roof over a part isn't the roof
+/// over the whole.
 const BUILDINGS_MAX_ZOOM: u8 = 4;
 
-/// Ambient occlusion's wall and ground intensity while the switch is on.
-const AMBIENT_OCCLUSION_INTENSITY: f64 = 0.3;
+/// Wall height (in meters) used when an explicit custom roof height is active,
+/// and for the flat reference pavilion.
+const BASE_WALL_HEIGHT: f64 = 7.0;
 
-#[derive(Clone, Copy)]
-enum FootprintKind {
-    Rect { w: f64, d: f64 },
-    LShape { w: f64, d: f64, arm_w: f64, arm_d: f64 },
-    TShape { w: f64, d: f64, stem_w: f64, bar_d: f64 },
-    Courtyard { w: f64, d: f64, hole_w: f64, hole_d: f64 },
-    Circle { radius: f64, sides: usize },
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FootprintSet {
+    Standard,
+    LPlan,
+    TPlan,
+    Courtyard,
+}
+
+impl FootprintSet {
+    const ALL: [Self; 4] = [Self::Standard, Self::LPlan, Self::TPlan, Self::Courtyard];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::LPlan => "l_plan",
+            Self::TPlan => "t_plan",
+            Self::Courtyard => "courtyard",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::LPlan => "L-plan",
+            Self::TPlan => "T-plan",
+            Self::Courtyard => "Courtyard",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "standard" => Some(Self::Standard),
+            "l_plan" => Some(Self::LPlan),
+            "t_plan" => Some(Self::TPlan),
+            "courtyard" => Some(Self::Courtyard),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OrientationMode {
+    Along,
+    Across,
+    Bearing,
+}
+
+impl OrientationMode {
+    const ALL: [Self; 3] = [Self::Along, Self::Across, Self::Bearing];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Along => "along",
+            Self::Across => "across",
+            Self::Bearing => "bearing",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Along => "Along",
+            Self::Across => "Across",
+            Self::Bearing => "Bearing",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "along" => Some(Self::Along),
+            "across" => Some(Self::Across),
+            "bearing" => Some(Self::Bearing),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
-struct Pavilion {
-    name: &'static str,
+enum Family {
+    Pitched,
+    Hipped,
+    MansardSaltbox,
+    Radial,
+}
+
+impl Family {
+    const fn row_y(self) -> f64 {
+        match self {
+            Self::Pitched => 117.0,
+            Self::Hipped => 86.0,
+            Self::MansardSaltbox => 55.0,
+            Self::Radial => 24.0,
+        }
+    }
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Pitched => "PITCHED & VAULTED",
+            Self::Hipped => "HIPPED",
+            Self::MansardSaltbox => "MANSARD & SALTBOX",
+            Self::Radial => "RADIAL & DOMED",
+        }
+    }
+
+    const fn roof_color(self) -> &'static str {
+        match self {
+            Self::Pitched => "#b85a3a",
+            Self::Hipped => "#4f6d84",
+            Self::MansardSaltbox => "#8a5a3c",
+            Self::Radial => "#3e7c71",
+        }
+    }
+
+    const ALL: [Self; 4] = [Self::Pitched, Self::Hipped, Self::MansardSaltbox, Self::Radial];
+}
+
+#[derive(Clone, Copy)]
+struct Specimen {
     label: &'static str,
     shape: &'static str,
-    footprint_note: &'static str,
+    family: Family,
     cx: f64,
-    cy: f64,
-    footprint: FootprintKind,
-    wall_height: f64,
-    roof_height: f64,
-    wall_color: &'static str,
-    roof_color: &'static str,
+    /// Total building height in meters used in default-pitch mode so every
+    /// roof clears its walls at its spec pitch without clamping.
+    default_total_height: f64,
+    /// Optional roof color override (used for `flat`).
+    roof_color_override: Option<&'static str>,
 }
 
-const PAVILIONS: &[Pavilion] = &[
-    // Row 1 (North, y = 79): classic pitched & multi-slope roofs
-    Pavilion {
-        name: "Gabled Hall",
-        label: "Gabled",
-        shape: "gabled",
-        footprint_note: "17 × 11 m",
-        cx: 26.0,
-        cy: 79.0,
-        footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
-        wall_height: 7.0,
-        roof_height: 5.5,
-        wall_color: "#e8e1d3",
-        roof_color: "#b85a3a",
+impl Specimen {
+    const fn cy(self) -> f64 {
+        self.family.row_y()
+    }
+
+    const fn roof_color(self) -> &'static str {
+        match self.roof_color_override {
+            Some(color) => color,
+            None => self.family.roof_color(),
+        }
+    }
+
+    fn needs_side_bearing(self) -> bool {
+        matches!(self.shape, "side_hipped" | "side_half_hipped")
+    }
+}
+
+const WALL_COLOR: &str = "#e9e3d7";
+
+const SPECIMENS: &[Specimen] = &[
+    // Row 1 (North): Pitched & vaulted
+    Specimen {
+        label: "Flat",
+        shape: "flat",
+        family: Family::Pitched,
+        cx: 46.0,
+        default_total_height: BASE_WALL_HEIGHT,
+        roof_color_override: Some("#8f98a3"),
     },
-    Pavilion {
-        name: "Hipped Wing",
-        label: "Hipped (L-plan)",
-        shape: "hipped",
-        footprint_note: "17 × 14 m L-plan",
-        cx: 63.0,
-        cy: 79.0,
-        footprint: FootprintKind::LShape { w: 17.0, d: 14.0, arm_w: 8.5, arm_d: 7.5 },
-        wall_height: 7.0,
-        roof_height: 5.0,
-        wall_color: "#ebe5d8",
-        roof_color: "#52697d",
-    },
-    Pavilion {
-        name: "Half-Hipped House",
-        label: "Half-hipped",
-        shape: "half_hipped",
-        footprint_note: "17 × 11 m",
-        cx: 100.0,
-        cy: 79.0,
-        footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
-        wall_height: 7.0,
-        roof_height: 5.5,
-        wall_color: "#e6d8be",
-        roof_color: "#a84f37",
-    },
-    Pavilion {
-        name: "Gambrel Barn",
-        label: "Gambrel",
-        shape: "gambrel",
-        footprint_note: "17 × 12 m",
-        cx: 137.0,
-        cy: 79.0,
-        footprint: FootprintKind::Rect { w: 17.0, d: 12.0 },
-        wall_height: 7.0,
-        roof_height: 6.5,
-        wall_color: "#ded6c8",
-        roof_color: "#9d3b32",
-    },
-    Pavilion {
-        name: "Saltbox Cottage",
-        label: "Saltbox",
-        shape: "saltbox",
-        footprint_note: "16 × 12 m",
-        cx: 174.0,
-        cy: 79.0,
-        footprint: FootprintKind::Rect { w: 16.0, d: 12.0 },
-        wall_height: 6.5,
-        roof_height: 6.0,
-        wall_color: "#e9e4d9",
-        roof_color: "#8b5a3c",
-    },
-    // Row 2 (Middle, y = 50): courtyard mansard, vaulted, tilted & flat roofs
-    Pavilion {
-        name: "Courtyard Mansard",
-        label: "Mansard",
-        shape: "mansard",
-        footprint_note: "20 × 14 m courtyard",
-        cx: 26.0,
-        cy: 50.0,
-        footprint: FootprintKind::Courtyard { w: 20.0, d: 14.0, hole_w: 8.0, hole_d: 5.5 },
-        wall_height: 8.0,
-        roof_height: 5.0,
-        wall_color: "#e6dfd2",
-        roof_color: "#4a5a6a",
-    },
-    Pavilion {
-        name: "Skillion Studio",
+    Specimen {
         label: "Skillion",
         shape: "skillion",
-        footprint_note: "17 × 11 m",
-        cx: 63.0,
-        cy: 50.0,
-        footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
-        wall_height: 6.5,
-        roof_height: 6.0,
-        wall_color: "#dcd9d2",
-        roof_color: "#475569",
+        family: Family::Pitched,
+        cx: 79.5,
+        default_total_height: 10.0,
+        roof_color_override: None,
     },
-    Pavilion {
-        name: "Barrel Vault",
+    Specimen {
+        label: "Gabled",
+        shape: "gabled",
+        family: Family::Pitched,
+        cx: 113.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Gambrel",
+        shape: "gambrel",
+        family: Family::Pitched,
+        cx: 146.5,
+        default_total_height: 12.0,
+        roof_color_override: None,
+    },
+    Specimen {
         label: "Round",
         shape: "round",
-        footprint_note: "19 × 11 m",
-        cx: 100.0,
-        cy: 50.0,
-        footprint: FootprintKind::Rect { w: 19.0, d: 11.0 },
-        wall_height: 7.0,
-        roof_height: 6.0,
-        wall_color: "#e8e0d0",
-        roof_color: "#467d70",
+        family: Family::Pitched,
+        cx: 180.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
     },
-    Pavilion {
-        name: "Pyramid Pavilion",
+    // Row 2: Hipped
+    Specimen {
+        label: "Hipped",
+        shape: "hipped",
+        family: Family::Hipped,
+        cx: 52.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Half-hipped",
+        shape: "half_hipped",
+        family: Family::Hipped,
+        cx: 93.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Side-hipped",
+        shape: "side_hipped",
+        family: Family::Hipped,
+        cx: 134.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Side half-hipped",
+        shape: "side_half_hipped",
+        family: Family::Hipped,
+        cx: 175.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    // Row 3: Mansard & saltbox
+    Specimen {
+        label: "Mansard",
+        shape: "mansard",
+        family: Family::MansardSaltbox,
+        cx: 52.0,
+        default_total_height: 12.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Saltbox",
+        shape: "saltbox",
+        family: Family::MansardSaltbox,
+        cx: 93.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Double saltbox",
+        shape: "double_saltbox",
+        family: Family::MansardSaltbox,
+        cx: 134.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    Specimen {
+        label: "Quadruple saltbox",
+        shape: "quadruple_saltbox",
+        family: Family::MansardSaltbox,
+        cx: 175.0,
+        default_total_height: 10.0,
+        roof_color_override: None,
+    },
+    // Row 4 (South): Radial & domed
+    Specimen {
         label: "Pyramidal",
         shape: "pyramidal",
-        footprint_note: "13 × 13 m",
-        cx: 137.0,
-        cy: 50.0,
-        footprint: FootprintKind::Rect { w: 13.0, d: 13.0 },
-        wall_height: 7.0,
-        roof_height: 7.5,
-        wall_color: "#e3d5bd",
-        roof_color: "#c27d38",
+        family: Family::Radial,
+        cx: 52.0,
+        default_total_height: 10.5,
+        roof_color_override: None,
     },
-    Pavilion {
-        name: "Modernist Terrace",
-        label: "Flat (T-plan)",
-        shape: "flat",
-        footprint_note: "17 × 13 m T-plan",
-        cx: 174.0,
-        cy: 50.0,
-        footprint: FootprintKind::TShape { w: 17.0, d: 13.0, stem_w: 7.5, bar_d: 6.0 },
-        wall_height: 9.5,
-        roof_height: 0.0,
-        wall_color: "#e2e0da",
-        roof_color: "#8f98a3",
+    Specimen {
+        label: "Cone",
+        shape: "cone",
+        family: Family::Radial,
+        cx: 93.0,
+        default_total_height: 10.5,
+        roof_color_override: None,
     },
-    // Row 3 (South, y = 21): domes, spires & complex footprints
-    Pavilion {
-        name: "Rotunda Dome",
+    Specimen {
         label: "Dome",
         shape: "dome",
-        footprint_note: "14 m diameter",
-        cx: 26.0,
-        cy: 21.0,
-        footprint: FootprintKind::Circle { radius: 7.0, sides: 24 },
-        wall_height: 7.5,
-        roof_height: 7.5,
-        wall_color: "#ece8e0",
-        roof_color: "#3e7c71",
+        family: Family::Radial,
+        cx: 134.0,
+        default_total_height: 12.5,
+        roof_color_override: None,
     },
-    Pavilion {
-        name: "Gabled Wing",
-        label: "Gabled (L-plan)",
-        shape: "gabled",
-        footprint_note: "15 × 13 m L-plan",
-        cx: 63.0,
-        cy: 21.0,
-        footprint: FootprintKind::LShape { w: 15.0, d: 13.0, arm_w: 7.0, arm_d: 6.5 },
-        wall_height: 7.0,
-        roof_height: 4.5,
-        wall_color: "#ede6d8",
-        roof_color: "#c89332",
-    },
-    Pavilion {
-        name: "Conical Tower",
-        label: "Pyramidal (round)",
-        shape: "pyramidal",
-        footprint_note: "11 m diameter",
-        cx: 100.0,
-        cy: 21.0,
-        footprint: FootprintKind::Circle { radius: 5.5, sides: 24 },
-        wall_height: 8.0,
-        roof_height: 10.0,
-        wall_color: "#ddd6ca",
-        roof_color: "#3b4d61",
-    },
-    Pavilion {
-        name: "T-Plan Villa",
-        label: "Hipped (T-plan)",
-        shape: "hipped",
-        footprint_note: "19 × 14 m T-plan",
-        cx: 137.0,
-        cy: 21.0,
-        footprint: FootprintKind::TShape { w: 19.0, d: 14.0, stem_w: 8.0, bar_d: 7.0 },
-        wall_height: 7.0,
-        roof_height: 5.5,
-        wall_color: "#eadcd0",
-        roof_color: "#b4533c",
-    },
-    Pavilion {
-        name: "Square-Base Dome",
-        label: "Dome (square)",
-        shape: "dome",
-        footprint_note: "13 × 13 m",
-        cx: 174.0,
-        cy: 21.0,
-        footprint: FootprintKind::Rect { w: 13.0, d: 13.0 },
-        wall_height: 7.5,
-        roof_height: 6.5,
-        wall_color: "#e4d8c5",
-        roof_color: "#7c5c43",
+    Specimen {
+        label: "Onion",
+        shape: "onion",
+        family: Family::Radial,
+        cx: 175.0,
+        default_total_height: 16.5,
+        roof_color_override: None,
     },
 ];
 
 const CAMERA_PRESETS: [(&str, &str); 3] = [("iso", "Isometric"), ("low", "Low angle"), ("top", "Top down")];
 
 pub(crate) struct RoofGalleryProbe {
-    roof_scale: f64,
-    sun_azimuth: f64,
-    sun_polar: f64,
-    shadow_intensity: f64,
-    opacity: f64,
-    ambient_occlusion: bool,
+    footprint: FootprintSet,
+    orientation: OrientationMode,
+    bearing: f64,
+    use_default_pitch: bool,
+    roof_height: f64,
     view: String,
     planar: PlanarPlugin,
 }
@@ -271,12 +339,11 @@ pub(crate) struct RoofGalleryProbe {
 impl Default for RoofGalleryProbe {
     fn default() -> Self {
         Self {
-            roof_scale: 1.0,
-            sun_azimuth: 215.0,
-            sun_polar: 52.0,
-            shadow_intensity: 0.75,
-            opacity: 1.0,
-            ambient_occlusion: true,
+            footprint: FootprintSet::Standard,
+            orientation: OrientationMode::Along,
+            bearing: 90.0,
+            use_default_pitch: true,
+            roof_height: 5.0,
             view: "iso".to_owned(),
             planar: PlanarPlugin::new(PLANAR_WIDTH_METERS, PLANAR_HEIGHT_METERS),
         }
@@ -297,16 +364,30 @@ impl RoofGalleryProbe {
         ring
     }
 
-    fn pavilion_rings(&self, p: &Pavilion) -> (Vec<Vec<[f64; 2]>>, f64) {
-        let (cx, cy) = (p.cx, p.cy);
-        match p.footprint {
-            FootprintKind::Rect { w, d } => {
-                let (hw, hd) = (w * 0.5, d * 0.5);
+    fn specimen_rings(&self, s: Specimen, set: FootprintSet) -> (Vec<Vec<[f64; 2]>>, &'static str) {
+        let (cx, cy) = (s.cx, s.cy());
+        match (set, s.family) {
+            (FootprintSet::Standard, Family::Radial) => {
+                // 12-gon so flat-faceted `pyramidal` contrasts clearly against
+                // smooth-shaded `cone`, `dome`, and overhanging `onion`.
+                let radius = 6.0;
+                let sides = 12usize;
+                let pts: Vec<(f64, f64)> = (0..sides)
+                    .map(|i| {
+                        let a = TAU * (i as f64) / (sides as f64) + PI / (sides as f64);
+                        (cx + radius * a.cos(), cy + radius * a.sin())
+                    })
+                    .collect();
+                (vec![self.ring_lnglat(&pts)], "12-gon · 12 m")
+            }
+            (FootprintSet::Standard, _) => {
+                let (hw, hd) = (7.5, 5.0);
                 let outer =
                     self.ring_lnglat(&[(cx - hw, cy - hd), (cx + hw, cy - hd), (cx + hw, cy + hd), (cx - hw, cy + hd)]);
-                (vec![outer], cy - hd)
+                (vec![outer], "Rectangle · 15 × 10 m")
             }
-            FootprintKind::LShape { w, d, arm_w, arm_d } => {
+            (FootprintSet::LPlan, _) => {
+                let (w, d, arm_w, arm_d) = (15.5, 13.0, 7.5, 6.5);
                 let (x0, x1) = (cx - w * 0.5, cx + w * 0.5);
                 let (y0, y1) = (cy - d * 0.5, cy + d * 0.5);
                 let outer = self.ring_lnglat(&[
@@ -317,9 +398,10 @@ impl RoofGalleryProbe {
                     (x0 + arm_w, y1),
                     (x0, y1),
                 ]);
-                (vec![outer], y0)
+                (vec![outer], "L-plan · 15.5 × 13 m")
             }
-            FootprintKind::TShape { w, d, stem_w, bar_d } => {
+            (FootprintSet::TPlan, _) => {
+                let (w, d, stem_w, bar_d) = (16.0, 13.0, 7.0, 6.0);
                 let (x0, x1) = (cx - w * 0.5, cx + w * 0.5);
                 let (y0, y1) = (cy - d * 0.5, cy + d * 0.5);
                 let (sx0, sx1) = (cx - stem_w * 0.5, cx + stem_w * 0.5);
@@ -334,11 +416,11 @@ impl RoofGalleryProbe {
                     (x0, y_bar),
                     (sx0, y_bar),
                 ]);
-                (vec![outer], y0)
+                (vec![outer], "T-plan · 16 × 13 m")
             }
-            FootprintKind::Courtyard { w, d, hole_w, hole_d } => {
-                let (hw, hd) = (w * 0.5, d * 0.5);
-                let (ihw, ihd) = (hole_w * 0.5, hole_d * 0.5);
+            (FootprintSet::Courtyard, _) => {
+                let (hw, hd) = (8.0, 6.5);
+                let (ihw, ihd) = (3.5, 2.75);
                 let outer =
                     self.ring_lnglat(&[(cx - hw, cy - hd), (cx + hw, cy - hd), (cx + hw, cy + hd), (cx - hw, cy + hd)]);
                 let hole = self.ring_lnglat(&[
@@ -347,76 +429,114 @@ impl RoofGalleryProbe {
                     (cx + ihw, cy + ihd),
                     (cx + ihw, cy - ihd),
                 ]);
-                (vec![outer, hole], cy - hd)
-            }
-            FootprintKind::Circle { radius, sides } => {
-                let pts: Vec<(f64, f64)> = (0..sides)
-                    .map(|i| {
-                        let a = TAU * (i as f64) / (sides as f64);
-                        (cx + radius * a.cos(), cy + radius * a.sin())
-                    })
-                    .collect();
-                (vec![self.ring_lnglat(&pts)], cy - radius)
+                (vec![outer, hole], "Courtyard · 16 × 13 m")
             }
         }
     }
 
-    fn roof_height_expr(&self) -> serde_json::Value {
-        serde_json::json!(["*", ["get", "roof_height"], self.roof_scale])
+    fn footprint_filter(&self) -> Value {
+        json!(["==", ["get", "footprint"], self.footprint.key()])
     }
 
-    fn total_height_expr(&self) -> serde_json::Value {
-        serde_json::json!(["+", ["get", "wall_height"], ["*", ["get", "roof_height"], self.roof_scale]])
+    fn roof_orientation_json(&self) -> Value {
+        match self.orientation {
+            OrientationMode::Across => json!("across"),
+            OrientationMode::Along | OrientationMode::Bearing => json!("along"),
+        }
     }
 
-    fn ambient_occlusion_intensity(&self) -> f64 {
-        if self.ambient_occlusion { AMBIENT_OCCLUSION_INTENSITY } else { 0.0 }
+    fn roof_direction_json(&self) -> Value {
+        match self.orientation {
+            // `side_hipped` and `side_half_hipped` need a bearing to pick a hip
+            // end; all other shapes omit the property so `orientation` applies.
+            OrientationMode::Along => json!(["get", "side_dir_along"]),
+            OrientationMode::Across => json!(["get", "side_dir_across"]),
+            OrientationMode::Bearing => json!(self.bearing),
+        }
     }
 
-    fn light_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "anchor": "map",
-            "color": "#fff8ee",
-            "intensity": 0.48,
-            "position": [1.5, self.sun_azimuth, self.sun_polar],
-            "shadow-intensity": self.shadow_intensity
-        })
+    fn total_height_json(&self) -> Value {
+        if self.use_default_pitch {
+            json!(["get", "default_height"])
+        } else {
+            json!(["case", ["==", ["get", "shape"], "flat"], BASE_WALL_HEIGHT, BASE_WALL_HEIGHT + self.roof_height])
+        }
+    }
+
+    fn roof_height_json(&self) -> Value {
+        if self.use_default_pitch { Value::Null } else { json!(self.roof_height) }
+    }
+
+    fn sync_orientation(&self, cx: &mut ProbeCx<'_>) {
+        cx.set_layer_property(BUILDINGS_LAYER, ROOF_ORIENTATION_PROP, &self.roof_orientation_json().to_string());
+        cx.set_layer_property(
+            BUILDINGS_LAYER,
+            "fill-extrusion-roof-direction",
+            &self.roof_direction_json().to_string(),
+        );
+    }
+
+    fn sync_height(&self, cx: &mut ProbeCx<'_>) {
+        cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-height", &self.total_height_json().to_string());
+        cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-roof-height", &self.roof_height_json().to_string());
     }
 
     pub(crate) fn build_style_json(&self) -> String {
-        let mut building_features = Vec::with_capacity(PAVILIONS.len());
-        let mut label_features = Vec::with_capacity(PAVILIONS.len());
+        let mut building_features = Vec::with_capacity(SPECIMENS.len() * FootprintSet::ALL.len());
+        let mut label_features = Vec::with_capacity(SPECIMENS.len());
 
-        for p in PAVILIONS {
-            let (rings, min_y) = self.pavilion_rings(p);
-            building_features.push(serde_json::json!({
-                "type": "Feature",
-                "geometry": { "type": "Polygon", "coordinates": rings },
-                "properties": {
-                    "name": p.name,
-                    "shape": p.shape,
-                    "footprint": p.footprint_note,
-                    "wall_height": p.wall_height,
-                    "roof_height": p.roof_height,
-                    "wall_color": p.wall_color,
-                    "roof_color": p.roof_color,
+        for &s in SPECIMENS {
+            for set in FootprintSet::ALL {
+                let (rings, footprint_desc) = self.specimen_rings(s, set);
+                let mut props = serde_json::Map::new();
+                props.insert("label".to_owned(), json!(s.label));
+                props.insert("shape".to_owned(), json!(s.shape));
+                props.insert("footprint".to_owned(), json!(set.key()));
+                props.insert("footprint_desc".to_owned(), json!(footprint_desc));
+                props.insert("default_height".to_owned(), json!(s.default_total_height));
+                props.insert("roof_color".to_owned(), json!(s.roof_color()));
+                if s.needs_side_bearing() {
+                    props.insert("side_dir_along".to_owned(), json!(90.0));
+                    props.insert("side_dir_across".to_owned(), json!(0.0));
                 }
-            }));
-            label_features.push(serde_json::json!({
+                building_features.push(json!({
+                    "type": "Feature",
+                    "geometry": { "type": "Polygon", "coordinates": rings },
+                    "properties": Value::Object(props),
+                }));
+            }
+            label_features.push(json!({
                 "type": "Feature",
-                "geometry": { "type": "Point", "coordinates": self.meter_to_lnglat(p.cx, min_y - 2.6) },
-                "properties": { "label": p.label }
+                "geometry": { "type": "Point", "coordinates": self.meter_to_lnglat(s.cx, s.cy() - 9.4) },
+                "properties": { "label": s.label }
+            }));
+        }
+
+        let mut bay_features = Vec::with_capacity(Family::ALL.len());
+        let mut header_features = Vec::with_capacity(Family::ALL.len());
+        for family in Family::ALL {
+            let cy = family.row_y();
+            let bay = self.ring_lnglat(&[(10.0, cy - 11.5), (192.0, cy - 11.5), (192.0, cy + 12.0), (10.0, cy + 12.0)]);
+            bay_features.push(json!({
+                "type": "Feature",
+                "geometry": { "type": "Polygon", "coordinates": [bay] },
+                "properties": {}
+            }));
+            header_features.push(json!({
+                "type": "Feature",
+                "geometry": { "type": "Point", "coordinates": self.meter_to_lnglat(13.0, cy - 0.5) },
+                "properties": { "title": family.title() }
             }));
         }
 
         let mut minor_grid = Vec::new();
         let mut major_grid = Vec::new();
         for x in (0..=200).step_by(10) {
-            let feat = serde_json::json!({
+            let feat = json!({
                 "type": "Feature",
                 "geometry": {
                     "type": "LineString",
-                    "coordinates": [self.meter_to_lnglat(f64::from(x), 0.0), self.meter_to_lnglat(f64::from(x), 100.0)]
+                    "coordinates": [self.meter_to_lnglat(f64::from(x), 0.0), self.meter_to_lnglat(f64::from(x), PLANAR_HEIGHT_METERS)]
                 },
                 "properties": {}
             });
@@ -426,12 +546,12 @@ impl RoofGalleryProbe {
                 minor_grid.push(feat);
             }
         }
-        for y in (0..=100).step_by(10) {
-            let feat = serde_json::json!({
+        for y in (0..=140).step_by(10) {
+            let feat = json!({
                 "type": "Feature",
                 "geometry": {
                     "type": "LineString",
-                    "coordinates": [self.meter_to_lnglat(0.0, f64::from(y)), self.meter_to_lnglat(200.0, f64::from(y))]
+                    "coordinates": [self.meter_to_lnglat(0.0, f64::from(y)), self.meter_to_lnglat(PLANAR_WIDTH_METERS, f64::from(y))]
                 },
                 "properties": {}
             });
@@ -442,14 +562,42 @@ impl RoofGalleryProbe {
             }
         }
 
-        let plinth = self.ring_lnglat(&[(6.0, 6.0), (194.0, 6.0), (194.0, 94.0), (6.0, 94.0)]);
+        let plinth = self.ring_lnglat(&[
+            (6.0, 6.0),
+            (PLANAR_WIDTH_METERS - 6.0, 6.0),
+            (PLANAR_WIDTH_METERS - 6.0, PLANAR_HEIGHT_METERS - 6.0),
+            (6.0, PLANAR_HEIGHT_METERS - 6.0),
+        ]);
 
-        serde_json::json!({
+        let mut layout = serde_json::Map::new();
+        layout.insert("fill-extrusion-roof-shape".to_owned(), json!(["get", "shape"]));
+        layout.insert(ROOF_ORIENTATION_PROP.to_owned(), self.roof_orientation_json());
+        layout.insert("fill-extrusion-roof-direction".to_owned(), self.roof_direction_json());
+
+        let mut paint = serde_json::Map::new();
+        paint.insert("fill-extrusion-height".to_owned(), self.total_height_json());
+        if !self.use_default_pitch {
+            paint.insert("fill-extrusion-roof-height".to_owned(), self.roof_height_json());
+        }
+        paint.insert("fill-extrusion-color".to_owned(), json!(WALL_COLOR));
+        paint.insert("fill-extrusion-roof-color".to_owned(), json!(["get", "roof_color"]));
+        paint.insert("fill-extrusion-ambient-occlusion-wall-intensity".to_owned(), json!(0.25));
+        paint.insert("fill-extrusion-ambient-occlusion-wall-radius".to_owned(), json!(3.5));
+        paint.insert("fill-extrusion-ambient-occlusion-ground-intensity".to_owned(), json!(0.25));
+        paint.insert("fill-extrusion-ambient-occlusion-ground-radius".to_owned(), json!(2.5));
+
+        json!({
             "version": 8,
-            "name": "Roof gallery · 200 × 100 m",
+            "name": "Roof gallery · 200 × 140 m",
             "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
             "projection": { "type": PLANAR_NAME },
-            "light": self.light_json(),
+            "light": {
+                "anchor": "map",
+                "color": "#fff8ee",
+                "intensity": 0.54,
+                "position": [1.5, 132.0, 50.0],
+                "shadow-intensity": 0.55
+            },
             "sources": {
                 "plinth": {
                     "type": "geojson",
@@ -459,6 +607,7 @@ impl RoofGalleryProbe {
                         "properties": {}
                     }
                 },
+                "bays": { "type": "geojson", "data": { "type": "FeatureCollection", "features": bay_features } },
                 "grid-minor": { "type": "geojson", "data": { "type": "FeatureCollection", "features": minor_grid } },
                 "grid-major": { "type": "geojson", "data": { "type": "FeatureCollection", "features": major_grid } },
                 "buildings": {
@@ -466,14 +615,39 @@ impl RoofGalleryProbe {
                     "maxzoom": BUILDINGS_MAX_ZOOM,
                     "data": { "type": "FeatureCollection", "features": building_features }
                 },
-                "labels": { "type": "geojson", "data": { "type": "FeatureCollection", "features": label_features } }
+                "labels": { "type": "geojson", "data": { "type": "FeatureCollection", "features": label_features } },
+                "headers": { "type": "geojson", "data": { "type": "FeatureCollection", "features": header_features } }
             },
             "layers": [
                 { "id": "bg", "type": "background", "paint": { "background-color": "#f4f1ea" } },
                 { "id": "plinth-fill", "type": "fill", "source": "plinth", "paint": { "fill-color": "#ece7dc" } },
-                { "id": "grid-minor", "type": "line", "source": "grid-minor", "paint": { "line-color": "#e3ddd0", "line-width": 0.75 } },
-                { "id": "grid-major", "type": "line", "source": "grid-major", "paint": { "line-color": "#d5ccb9", "line-width": 1.1 } },
+                { "id": "bay-fill", "type": "fill", "source": "bays", "paint": { "fill-color": "#e6e0d2" } },
+                { "id": "grid-minor", "type": "line", "source": "grid-minor", "paint": { "line-color": "#dfd8ca", "line-width": 0.7 } },
+                { "id": "grid-major", "type": "line", "source": "grid-major", "paint": { "line-color": "#d2c8b6", "line-width": 1.0 } },
+                { "id": "bay-border", "type": "line", "source": "bays", "paint": { "line-color": "#cfc4b1", "line-width": 1.0 } },
                 { "id": "plinth-border", "type": "line", "source": "plinth", "paint": { "line-color": "#b4a894", "line-width": 2.0 } },
+                {
+                    "id": "row-headers",
+                    "type": "symbol",
+                    "source": "headers",
+                    "layout": {
+                        "text-field": ["get", "title"],
+                        "text-font": ["Noto Sans Bold"],
+                        "text-size": 9.5,
+                        "text-letter-spacing": 0.08,
+                        "text-max-width": 7.5,
+                        "text-justify": "left",
+                        "text-anchor": "left",
+                        "text-pitch-alignment": "map",
+                        "text-rotation-alignment": "map",
+                        "text-allow-overlap": true
+                    },
+                    "paint": {
+                        "text-color": "#6e6456",
+                        "text-halo-color": "#e6e0d2",
+                        "text-halo-width": 1.2
+                    }
+                },
                 {
                     "id": "pavilion-labels",
                     "type": "symbol",
@@ -487,8 +661,8 @@ impl RoofGalleryProbe {
                         "text-allow-overlap": true
                     },
                     "paint": {
-                        "text-color": "#443c32",
-                        "text-halo-color": "#ece7dc",
+                        "text-color": "#3d362d",
+                        "text-halo-color": "#e6e0d2",
                         "text-halo-width": 1.3
                     }
                 },
@@ -496,20 +670,9 @@ impl RoofGalleryProbe {
                     "id": BUILDINGS_LAYER,
                     "type": "fill-extrusion",
                     "source": "buildings",
-                    "layout": {
-                        "fill-extrusion-roof-shape": ["get", "shape"]
-                    },
-                    "paint": {
-                        "fill-extrusion-height": self.total_height_expr(),
-                        "fill-extrusion-roof-height": self.roof_height_expr(),
-                        "fill-extrusion-color": ["get", "wall_color"],
-                        "fill-extrusion-roof-color": ["get", "roof_color"],
-                        "fill-extrusion-opacity": self.opacity,
-                        "fill-extrusion-ambient-occlusion-wall-intensity": self.ambient_occlusion_intensity(),
-                        "fill-extrusion-ambient-occlusion-wall-radius": 4.0,
-                        "fill-extrusion-ambient-occlusion-ground-intensity": self.ambient_occlusion_intensity(),
-                        "fill-extrusion-ambient-occlusion-ground-radius": 2.5
-                    }
+                    "filter": self.footprint_filter(),
+                    "layout": Value::Object(layout),
+                    "paint": Value::Object(paint)
                 }
             ]
         })
@@ -518,9 +681,9 @@ impl RoofGalleryProbe {
 
     fn apply_camera(&self, cx: &mut ProbeCx<'_>, mode: CameraUpdateMode) {
         let (cx_m, cy_m, zoom, bearing, pitch) = match self.view.as_str() {
-            "low" => (PLANAR_WIDTH_METERS * 0.38, PLANAR_HEIGHT_METERS * 0.44, 0.92, -16.0, 65.0),
-            "top" => (PLANAR_WIDTH_METERS * 0.30, PLANAR_HEIGHT_METERS * 0.50, 0.78, 0.0, 0.0),
-            _ => (PLANAR_WIDTH_METERS * 0.34, PLANAR_HEIGHT_METERS * 0.50, 0.72, -15.0, 48.0),
+            "low" => (PLANAR_WIDTH_METERS * 0.41, PLANAR_HEIGHT_METERS * 0.44, 0.78, -30.0, 64.0),
+            "top" => (PLANAR_WIDTH_METERS * 0.36, PLANAR_HEIGHT_METERS * 0.50, 0.64, 0.0, 0.0),
+            _ => (PLANAR_WIDTH_METERS * 0.40, PLANAR_HEIGHT_METERS * 0.49, 0.66, -28.0, 47.0),
         };
         let center = self.meter_to_lnglat(cx_m, cy_m);
         if let Ok(lat_lng) = LatLng::new(center[1], center[0]) {
@@ -545,43 +708,48 @@ impl Probe for RoofGalleryProbe {
             id: "roof-gallery",
             title: "Roof gallery",
             icon: "building-2",
-            description: "The style spec's roof shapes on a 200 × 100 m flat meter grid.",
+            description: "All 17 roof shapes across simple and complex building footprints.",
             needs_tap: true,
             owns_style: true,
         }
     }
 
     fn controls(&self, _host: &HostState) -> Vec<Control> {
-        let scale_display =
-            if self.roof_scale <= 0.01 { "Flat".to_owned() } else { format!("{:.1}×", self.roof_scale) };
-        let shadow_display = if self.shadow_intensity <= 0.005 {
-            "Off".to_owned()
-        } else {
-            format!("{}%", (self.shadow_intensity * 100.0).round() as i32)
+        let bearing_display = match self.orientation {
+            OrientationMode::Bearing => format!("{:.0}°", self.bearing),
+            OrientationMode::Along => "Along".to_owned(),
+            OrientationMode::Across => "Across".to_owned(),
         };
-        let opacity_display = format!("{}%", (self.opacity * 100.0).round() as i32);
+        let height_display = if self.use_default_pitch {
+            "Default pitch".to_owned()
+        } else if self.roof_height <= 0.01 {
+            "0 m (Flat)".to_owned()
+        } else {
+            format!("{:.1} m", self.roof_height)
+        };
         vec![
+            Control::segmented_compact(
+                "footprint",
+                "Footprint",
+                self.footprint.key(),
+                FootprintSet::ALL.iter().map(|f| SegmentOption::new(f.key(), f.label())).collect(),
+            ),
+            Control::segmented_compact(
+                "orientation",
+                "Orientation",
+                self.orientation.key(),
+                OrientationMode::ALL.iter().map(|o| SegmentOption::new(o.key(), o.label())).collect(),
+            ),
+            Control::slider_display("bearing", "Roof bearing", self.bearing, 0.0, 360.0, 5.0, bearing_display),
+            Control::switch("default_pitch", "Default pitch", self.use_default_pitch),
+            Control::slider_display("roof_height", "Roof height", self.roof_height, 0.0, 12.0, 0.5, height_display),
             Control::segmented_compact(
                 "view",
                 "Camera",
                 &self.view,
                 CAMERA_PRESETS.iter().map(|(v, l)| SegmentOption::new(*v, *l)).collect(),
             ),
-            Control::slider_display("roof_scale", "Roof height", self.roof_scale, 0.0, 2.0, 0.1, scale_display),
-            Control::slider_display(
-                "shadow_intensity",
-                "Shadows",
-                self.shadow_intensity,
-                0.0,
-                1.0,
-                0.05,
-                shadow_display,
-            ),
-            Control::slider("sun_azimuth", "Sun angle", self.sun_azimuth, 0.0, 360.0, 5.0, "°"),
-            Control::slider("sun_polar", "Sun tilt", self.sun_polar, 10.0, 80.0, 5.0, "°"),
-            Control::slider_display("opacity", "Opacity", self.opacity, 0.3, 1.0, 0.05, opacity_display),
-            Control::switch("ambient_occlusion", "Ambient occlusion", self.ambient_occlusion),
-            Control::stat("hint", "200 × 100 m grid · Drag to orbit · Tap any roof to inspect"),
+            Control::stat("hint", "17 roof shapes · Drag to orbit · Tap any roof to inspect"),
         ]
     }
 
@@ -593,40 +761,41 @@ impl Probe for RoofGalleryProbe {
 
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
         match (id, value) {
+            ("footprint", ControlValue::String(v)) => {
+                if let Some(set) = FootprintSet::parse(&v) {
+                    cx.set_popup(None);
+                    self.footprint = set;
+                    cx.set_layer_property(BUILDINGS_LAYER, "filter", &self.footprint_filter().to_string());
+                }
+            }
+            ("orientation", ControlValue::String(v)) => {
+                if let Some(mode) = OrientationMode::parse(&v) {
+                    cx.set_popup(None);
+                    self.orientation = mode;
+                    self.sync_orientation(cx);
+                }
+            }
+            ("bearing", ControlValue::Number(v)) => {
+                cx.set_popup(None);
+                self.bearing = v.clamp(0.0, 360.0);
+                self.orientation = OrientationMode::Bearing;
+                self.sync_orientation(cx);
+            }
+            ("default_pitch", ControlValue::Bool(on)) => {
+                cx.set_popup(None);
+                self.use_default_pitch = on;
+                self.sync_height(cx);
+            }
+            ("roof_height", ControlValue::Number(v)) => {
+                cx.set_popup(None);
+                self.roof_height = v.clamp(0.0, 12.0);
+                self.use_default_pitch = false;
+                self.sync_height(cx);
+            }
             ("view", ControlValue::String(v)) => {
+                cx.set_popup(None);
                 self.view = v;
                 self.apply_camera(cx, CameraUpdateMode::Ease);
-            }
-            ("roof_scale", ControlValue::Number(v)) => {
-                self.roof_scale = v.clamp(0.0, 2.0);
-                cx.set_layer_property(
-                    BUILDINGS_LAYER,
-                    "fill-extrusion-roof-height",
-                    &self.roof_height_expr().to_string(),
-                );
-                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-height", &self.total_height_expr().to_string());
-            }
-            ("shadow_intensity", ControlValue::Number(v)) => {
-                self.shadow_intensity = v.clamp(0.0, 1.0);
-                cx.set_root_property("light", &self.light_json().to_string());
-            }
-            ("sun_azimuth", ControlValue::Number(v)) => {
-                self.sun_azimuth = v.rem_euclid(360.0);
-                cx.set_root_property("light", &self.light_json().to_string());
-            }
-            ("sun_polar", ControlValue::Number(v)) => {
-                self.sun_polar = v.clamp(10.0, 80.0);
-                cx.set_root_property("light", &self.light_json().to_string());
-            }
-            ("opacity", ControlValue::Number(v)) => {
-                self.opacity = v.clamp(0.3, 1.0);
-                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-opacity", &format!("{:.2}", self.opacity));
-            }
-            ("ambient_occlusion", ControlValue::Bool(on)) => {
-                self.ambient_occlusion = on;
-                let intensity = self.ambient_occlusion_intensity().to_string();
-                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-wall-intensity", &intensity);
-                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-ground-intensity", &intensity);
             }
             _ => {}
         }
@@ -644,29 +813,44 @@ impl Probe for RoofGalleryProbe {
             cx.set_popup(None);
             return;
         };
-        let title = hit.prop("name").unwrap_or("Pavilion").to_owned();
+        let title = hit.prop("label").unwrap_or("Roof").to_owned();
         let shape = hit.prop("shape").unwrap_or("flat");
-        let footprint = hit.prop("footprint").unwrap_or("—").to_owned();
-        let wall_h: f64 = hit.prop("wall_height").and_then(|s| s.parse().ok()).unwrap_or(0.0);
-        let base_roof_h: f64 = hit.prop("roof_height").and_then(|s| s.parse().ok()).unwrap_or(0.0);
-        let roof_h = base_roof_h * self.roof_scale;
-        let total_h = wall_h + roof_h;
+        let footprint = hit.prop("footprint_desc").unwrap_or("—").to_owned();
 
-        let mut rows = vec![
+        let height_setting = if shape == "flat" {
+            "Flat (0 m)".to_owned()
+        } else if self.use_default_pitch {
+            "Default pitch".to_owned()
+        } else {
+            format!("{:.1} m", self.roof_height)
+        };
+
+        let orientation_setting = if shape == "flat" {
+            "—".to_owned()
+        } else {
+            match self.orientation {
+                OrientationMode::Bearing => format!("{:.0}°", self.bearing),
+                OrientationMode::Along if matches!(shape, "side_hipped" | "side_half_hipped") => {
+                    "90° (hip end)".to_owned()
+                }
+                OrientationMode::Across if matches!(shape, "side_hipped" | "side_half_hipped") => {
+                    "0° (hip end)".to_owned()
+                }
+                OrientationMode::Along => "Along".to_owned(),
+                OrientationMode::Across => "Across".to_owned(),
+            }
+        };
+
+        let rows = vec![
             ("Footprint".to_owned(), footprint),
-            ("Total height".to_owned(), format!("{total_h:.1} m")),
-            ("Roof height".to_owned(), format!("{roof_h:.1} m")),
+            ("Height setting".to_owned(), height_setting),
+            ("Orientation setting".to_owned(), orientation_setting),
         ];
-        if let Some(pos) = tap.lng_lat
-            && let Some(pt) = self.planar.forward(PluginLatLng { latitude: pos.latitude(), longitude: pos.longitude() })
-        {
-            rows.push(("Planar pos".to_owned(), format!("x = {:.1} m, y = {:.1} m", pt.x, pt.y)));
-        }
         cx.set_popup(Some(MapPopup {
             screen_x: tap.screen.x,
             screen_y: tap.screen.y,
             title,
-            subtitle: format!("{shape} roof"),
+            subtitle: shape.to_owned(),
             rows,
         }));
     }
@@ -694,11 +878,14 @@ impl Probe for RoofGalleryProbe {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::PAVILIONS;
+    use mln_engine::{Context, ContextOptions, MapOptions};
+
+    use super::{BUILDINGS_LAYER, ROOF_ORIENTATION_PROP, SPECIMENS};
+    use crate::lab::{ControlKind, ControlValue, Lab};
 
     #[test]
     fn the_gallery_shows_every_roof_shape_of_the_style_spec() {
-        let present: BTreeSet<&str> = PAVILIONS.iter().map(|p| p.shape).collect();
+        let present: BTreeSet<&str> = SPECIMENS.iter().map(|s| s.shape).collect();
         let expected = BTreeSet::from([
             "flat",
             "skillion",
@@ -711,7 +898,86 @@ mod tests {
             "saltbox",
             "round",
             "dome",
+            "side_hipped",
+            "side_half_hipped",
+            "double_saltbox",
+            "quadruple_saltbox",
+            "cone",
+            "onion",
         ]);
         assert_eq!(present, expected);
+        assert_eq!(SPECIMENS.len(), expected.len());
+    }
+
+    #[test]
+    fn roof_gallery_controls_update_footprint_orientation_and_height_live() {
+        let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
+        let mut map = context.create_map(MapOptions::default()).unwrap();
+        let mut lab = Lab::new();
+        let effects = lab.select_probe(Some("roof-gallery"), &mut map);
+        let style_json = effects
+            .iter()
+            .find_map(|e| match e {
+                crate::lab::LabEffect::LoadStyleJson { json, .. } => Some(json.as_str()),
+                _ => None,
+            })
+            .expect("roof-gallery loads a standalone style");
+        map.set_style_json(style_json).expect("roof-gallery style loads");
+
+        let prop = |map: &mln_engine::Map, name: &str| {
+            map.style()
+                .layer_property_json(BUILDINGS_LAYER, name)
+                .unwrap()
+                .map(|raw| serde_json::from_str::<serde_json::Value>(&raw).unwrap())
+        };
+
+        // Switching footprint updates the layer filter in place.
+        let _ = lab.set_control("footprint", ControlValue::String("courtyard".to_owned()), &mut map);
+        let filter = map.style().layer_json(BUILDINGS_LAYER).unwrap();
+        assert!(filter.contains(r#""courtyard""#), "expected courtyard filter in {filter}");
+
+        // Dragging the bearing slider switches orientation to bearing and applies a numeric direction.
+        let _ = lab.set_control("bearing", ControlValue::Number(135.0), &mut map);
+        assert_eq!(prop(&map, "fill-extrusion-roof-direction"), Some(serde_json::json!(135.0)));
+        let orientation = lab
+            .snapshot()
+            .active
+            .unwrap()
+            .controls
+            .into_iter()
+            .find_map(|c| match (c.id.as_str(), c.kind) {
+                ("orientation", ControlKind::Segmented { value, .. }) => Some(value),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(orientation, "bearing");
+
+        // Dragging the bearing slider to 360° preserves 360° without wrapping to 0°.
+        let _ = lab.set_control("bearing", ControlValue::Number(360.0), &mut map);
+        assert_eq!(prop(&map, "fill-extrusion-roof-direction"), Some(serde_json::json!(360.0)));
+        let bearing = lab
+            .snapshot()
+            .active
+            .unwrap()
+            .controls
+            .into_iter()
+            .find_map(|c| match (c.id.as_str(), c.kind) {
+                ("bearing", ControlKind::Slider { value, .. }) => Some(value),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(bearing, 360.0);
+
+        // Returning to `across` restores the orientation property and per-feature side-hip bearing.
+        let _ = lab.set_control("orientation", ControlValue::String("across".to_owned()), &mut map);
+        assert_eq!(prop(&map, ROOF_ORIENTATION_PROP), Some(serde_json::json!("across")));
+        assert!(prop(&map, "fill-extrusion-roof-direction").unwrap().to_string().contains("side_dir_across"));
+
+        // Dragging roof height disables default pitch, and re-enabling default pitch omits roof height.
+        assert_eq!(prop(&map, "fill-extrusion-roof-height"), None);
+        let _ = lab.set_control("roof_height", ControlValue::Number(6.5), &mut map);
+        assert_eq!(prop(&map, "fill-extrusion-roof-height"), Some(serde_json::json!(6.5)));
+        let _ = lab.set_control("default_pitch", ControlValue::Bool(true), &mut map);
+        assert_eq!(prop(&map, "fill-extrusion-roof-height"), None);
     }
 }
