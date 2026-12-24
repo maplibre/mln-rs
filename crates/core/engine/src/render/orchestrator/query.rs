@@ -244,7 +244,9 @@ impl RenderOrchestrator {
                     continue;
                 };
                 let query = RenderedFeatureQuery {
-                    screen: &traced,
+                    // A volume tests the projected mesh against the original
+                    // screen polygon. The ground trace only bounds its candidates.
+                    screen: if volume { geometry } else { &traced },
                     ground: mode.ground(elevation),
                     view: &self.view,
                     layers,
@@ -252,7 +254,7 @@ impl RenderOrchestrator {
                     global_state: self.global_state.as_deref(),
                     proj_matrix: &proj_matrix,
                 };
-                results_by_layer.extend(source.query_rendered_features(&query, volume)?);
+                results_by_layer.extend(source.query_rendered_features(&query, &traced, volume)?);
             }
         }
 

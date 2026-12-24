@@ -3,6 +3,7 @@
 
 use glam::{DVec2, DVec3, Vec2};
 use mln_engine::draw::RenderTile;
+use mln_engine::geo::intersection_tests::ring_contains;
 use mln_engine::layer::{Hit, LayerValues, QueryRegion};
 use mln_style::constants::EXTENT;
 use mln_style::expression::EvaluationContext;
@@ -32,32 +33,6 @@ struct Stroke<'a> {
     offset: f64,
     relative: bool,
     size: DVec2,
-}
-
-enum Query {
-    Point(DVec2),
-    Area(SmallVec<[[DVec2; 3]; 2]>),
-}
-
-impl Query {
-    fn new(region: &QueryRegion<'_>, height: f64) -> Self {
-        if let [p] = region.screen {
-            return Self::Point(DVec2::new(p.x, height - p.y));
-        }
-        // The intersection of two triangles is convex even for a query
-        // polygon with several disjoint crossings of the stroke.
-        Self::Area(crate::layers::tessellator::Tessellator::with_shared(|t| {
-            t.triangulate(&[region.screen])
-                .iter()
-                .map(|indices| {
-                    indices.map(|i| {
-                        let p = region.screen[i as usize];
-                        DVec2::new(p.x, height - p.y)
-                    })
-                })
-                .collect()
-        }))
-    }
 }
 
 impl Stroke<'_> {
@@ -137,11 +112,10 @@ impl Stroke<'_> {
             && self.region.shows(Point::new(point.x, point.y), at.z)
     }
 
-    fn distance(&self, triangle: [Vertex; 3], query: &Query) -> Option<f64> {
-        let faces = match query {
-            Query::Point(p) => return self.point(triangle, *p),
-            Query::Area(faces) => faces,
-        };
+    fn distance(&self, triangle: [Vertex; 3], query: &[Vec2]) -> Option<f64> {
+        if let [p] = query {
+            return self.point(triangle, p.as_dvec2());
+        }
         let mut polygon = SmallVec::<[Vertex; 8]>::from_slice(&triangle);
         Bounds::TILE.clip(&mut polygon, |v| v.center);
         clip(&mut polygon, |v| v.distance - self.region.near_distance());
@@ -152,7 +126,7 @@ impl Stroke<'_> {
         let hit = self.parts().any(|part| {
             let mut drawn = polygon.clone();
             part.clip(&mut drawn, |v| v.position.truncate());
-            drawn.len() >= 3 && faces.iter().any(|&face| self.overlap(&drawn, face))
+            drawn.len() >= 3 && self.overlap(triangle, &drawn, query)
         });
         if !hit {
             return None;
@@ -168,24 +142,58 @@ impl Stroke<'_> {
             .min_by(f64::total_cmp)
     }
 
-    fn overlap(&self, drawn: &[Vertex], [a, b, c]: [DVec2; 3]) -> bool {
-        let mut overlap = SmallVec::from_slice(drawn);
-        let sign = (b - a).perp_dot(c - a).signum();
-        for (from, to) in [(a, b), (b, c), (c, a)] {
-            clip(&mut overlap, |v| sign * (to - from).perp_dot(v.screen - from) * v.distance);
-            if overlap.len() < 3 {
-                return false;
+    // The overlap's corners are the stroke vertices inside the query
+    // and the ends of each query edge clipped to the stroke. This also
+    // works for a segment query or a concave ring.
+    fn overlap(&self, triangle: [Vertex; 3], drawn: &[Vertex], query: &[Vec2]) -> bool {
+        let mut sum = DVec2::ZERO;
+        let mut count = 0;
+        let mut hit = |p: DVec2| {
+            sum += p;
+            count += 1;
+            self.point(triangle, p).is_some()
+        };
+        for v in drawn {
+            if ring_contains(query, v.screen.as_vec2()) && hit(v.screen) {
+                return true;
             }
         }
-        // Terrain may hide the corners but leave the middle visible.
-        overlap.iter().any(|v| self.visible(v.position, v.distance)) || {
-            let n = overlap.len() as f64;
-            self.visible(
-                overlap.iter().map(|v| v.position).sum::<DVec3>() / n,
-                overlap.iter().map(|v| v.distance).sum::<f64>() / n,
-            )
+        for (a, b) in query.iter().zip(query.iter().cycle().skip(1)) {
+            if let Some([start, end]) = clip_segment(drawn, a.as_dvec2(), b.as_dvec2())
+                && (hit(start) || hit(end) || hit(start.midpoint(end)))
+            {
+                return true;
+            }
+        }
+        // Terrain can hide the perimeter and leave the middle visible.
+        // For a concave query the mean may lie outside the query.
+        if count == 0 {
+            return false;
+        }
+        let middle = sum / f64::from(count);
+        ring_contains(query, middle.as_vec2()) && self.point(triangle, middle).is_some()
+    }
+}
+
+/// The interval of a segment inside a convex projected stroke polygon.
+fn clip_segment(polygon: &[Vertex], a: DVec2, b: DVec2) -> Option<[DVec2; 2]> {
+    let edges = polygon.iter().zip(polygon.iter().cycle().skip(1));
+    let area: f64 = edges.clone().map(|(p, q)| p.screen.perp_dot(q.screen)).sum();
+    let (mut start, mut end) = (0.0_f64, 1.0_f64);
+    for (p, q) in edges {
+        let edge = (q.screen - p.screen) * area.signum();
+        let from = edge.perp_dot(a - p.screen);
+        let to = edge.perp_dot(b - p.screen);
+        if from < 0.0 && to < 0.0 {
+            return None;
+        }
+        if from < 0.0 {
+            start = start.max(from / (from - to));
+        } else if to < 0.0 {
+            end = end.min(from / (from - to));
         }
     }
+    (start <= end).then(|| [a.lerp(b, start), a.lerp(b, end)])
 }
 
 struct Bounds {
@@ -274,7 +282,8 @@ pub(crate) fn hit(
         relative: heights.mode == HeightMode::Ground,
         size: DVec2::new(f64::from(size.width), f64::from(size.height)),
     };
-    let query = Query::new(region, stroke.size.y);
+    let query: SmallVec<[Vec2; 5]> =
+        region.screen.iter().map(|p| Vec2::new(p.x as f32, (stroke.size.y - p.y) as f32)).collect();
     let Some(data) = region.data::<super::layer::RenderLineLayer>(&values.style.id) else { return Hit::Miss };
     let bucket = data.bucket;
     let Some(raised) = &bucket.heights else { return Hit::Miss };

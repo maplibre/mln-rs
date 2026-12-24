@@ -11,7 +11,8 @@ use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
 
 impl SourceTiles {
     /// The features the source's rendered tiles draw in `query.screen`, screen
-    /// points from the top left, traced past the globe's limb
+    /// points from the top left. The candidate footprint follows `geometry`,
+    /// traced over terrain and past the globe's limb
     /// ([`query_screen_geometry`](crate::query::feature_index::query_screen_geometry)).
     /// With `query.ground`, the ground a frame drew of the terrain, a point finds
     /// features where its line of sight first meets the ground; else, and
@@ -24,11 +25,12 @@ impl SourceTiles {
     pub(crate) fn query_rendered_features(
         &self,
         query: &RenderedFeatureQuery<'_>,
+        geometry: &[crate::geo::ScreenCoordinate],
         volume: bool,
     ) -> Result<crate::query::feature_index::QueryResults, mln_style::error::Error> {
         use crate::camera::tile_coordinate::TileCoordinate;
 
-        let &RenderedFeatureQuery { screen: geometry, ground, view, layers, .. } = query;
+        let &RenderedFeatureQuery { ground, view, layers, .. } = query;
         let feature_state = &self.info.feature_state;
 
         let mut result = crate::query::feature_index::QueryResults::default();

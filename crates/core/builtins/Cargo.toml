@@ -37,7 +37,7 @@ layer-fill = ["dep:earcut"]
 layer-fill-extrusion = ["dep:earcut"]
 layer-heatmap = ["dep:earcut"]
 layer-hillshade = []
-layer-line = ["dep:earcut"]
+layer-line = []
 layer-raster = []
 layer-symbol = []
 # The style specification's `video` source type and its platform media players
