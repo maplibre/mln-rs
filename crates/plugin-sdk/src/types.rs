@@ -198,25 +198,23 @@ impl TileId {
     }
 }
 
-/// A tile in the world copy that a frame draws it in: what projects it, clips
-/// it and reads the ground under it.
+/// Where a frame draws a tile.
 ///
-/// [`Tile::draw_id`](crate::Tile::draw_id) gives a tile's. It differs from
-/// [`Tile::id`](crate::Tile::id), which the tile's resources and changes are
-/// kept under, where a terrain drape draws the tile in another world copy.
+/// Get it from [`Tile::draw_id`](crate::Tile::draw_id).
+/// It can differ from [`Tile::id`](crate::Tile::id), because terrain may draw a tile in another copy of the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DrawTileId(TileId);
 
 impl DrawTileId {
-    /// `tile_id` drawn in the world copy of its own `wrap`, for a layer that
-    /// picks where it draws. For a [`Tile`](crate::Tile), use its
-    /// [`draw_id`](crate::Tile::draw_id) instead.
+    /// For layers that choose for themselves where to draw.
+    /// If you have a [`Tile`](crate::Tile), use its [`draw_id`](crate::Tile::draw_id) instead.
     #[must_use]
     pub const fn new(tile_id: TileId) -> Self {
         Self(tile_id)
     }
 
-    /// The tile's coordinate, whose `wrap` is the world copy it draws in.
+    /// The tile's coordinates.
+    /// `wrap` is the copy of the world it is drawn in.
     #[must_use]
     pub const fn tile_id(self) -> TileId {
         self.0

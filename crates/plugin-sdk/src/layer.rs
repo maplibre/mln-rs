@@ -1371,13 +1371,13 @@ impl<'a> Tile<'a> {
         Self { backend }
     }
 
-    /// The id that the tile's resources and changes are kept under.
+    /// Use this to look up the tile's resources and changes.
     #[must_use]
     pub fn id(&self) -> TileId {
         self.backend.id()
     }
 
-    /// The id that the frame draws the tile under.
+    /// Use this to draw the tile.
     #[must_use]
     pub fn draw_id(&self) -> DrawTileId {
         DrawTileId::new(self.backend.draw_id())
@@ -2067,8 +2067,8 @@ impl<'a> DrawGroup<'a> {
         self.backend.push(mesh, options, blocks)
     }
 
-    /// Pushes a draw of `mesh` of the tile `draw_id`, which it clips to where
-    /// [`DrawOptions::clip`] says so.
+    /// Draws `mesh` at the tile `draw_id`.
+    /// Set [`DrawOptions::clip`] to clip it to that tile.
     pub fn push_at(
         &mut self,
         mesh: &Mesh,
