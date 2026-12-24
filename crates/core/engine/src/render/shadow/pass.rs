@@ -74,8 +74,7 @@ impl FrameShadow {
     /// The depth bias that keeps a flat surface from shadowing itself.
     #[must_use]
     pub fn receiver_bias(&self) -> f32 {
-        let params = self.params();
-        params.depth_bias + params.normal_bias_m * self.frame_receiver().flat_z[2].abs()
+        self.fit.receiver_bias
     }
 
     /// Per-frame affine shadow receiver transform shared by all tiles.

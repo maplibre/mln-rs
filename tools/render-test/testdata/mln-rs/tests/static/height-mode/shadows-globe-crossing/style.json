@@ -1,0 +1,97 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The upper track casts a continuous shadow across the lower track on a zoomed-out globe.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0.0,
+    0.0
+  ],
+  "zoom": 5,
+  "pitch": 20,
+  "bearing": 0,
+  "light": {
+    "anchor": "map",
+    "position": [
+      1.5,
+      270,
+      72
+    ],
+    "intensity": 0.6,
+    "shadow-intensity": 1.0
+  },
+  "projection": {
+    "type": "vertical-perspective"
+  },
+  "sources": {
+    "bridge": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -4,
+            0,
+            10
+          ],
+          [
+            4,
+            0,
+            10
+          ]
+        ]
+      }
+    },
+    "over": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            -4,
+            5000
+          ],
+          [
+            0,
+            4,
+            5000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e6e9ec"
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "bridge",
+      "paint": {
+        "line-color": "royalblue",
+        "line-width": 54
+      }
+    },
+    {
+      "id": "over",
+      "type": "line",
+      "source": "over",
+      "paint": {
+        "line-width": 12,
+        "line-color": "orange"
+      }
+    }
+  ]
+}
