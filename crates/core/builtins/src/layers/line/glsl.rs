@@ -147,7 +147,7 @@ macro_rules! project_line {
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    v_tile_at = extrudedPos;
+    v_tile_at = (extrudedPos - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
 #ifdef PROJECTION_GLOBE
     gl_Position.z = min(gl_Position.z, gl_Position.w * 0.999999);
 #endif

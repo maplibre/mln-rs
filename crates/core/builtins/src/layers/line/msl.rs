@@ -169,7 +169,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
 #if defined(LINE_HEIGHT)
-        .tile_at      = extrudedPos,
+        .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
 #endif
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
@@ -393,7 +393,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
 #if defined(LINE_HEIGHT)
-        .tile_at      = extrudedPos,
+        .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
 #endif
         .width2       = float2(outset, inset),
         .normal       = v_normal,
@@ -564,7 +564,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0), projectionVector[uboIndex]),
 #endif
 #if defined(LINE_HEIGHT)
-        .tile_at      = extrudedPos,
+        .tile_at      = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw,
 #endif
         .width2      = float2(outset, inset),
         .normal      = v_normal,

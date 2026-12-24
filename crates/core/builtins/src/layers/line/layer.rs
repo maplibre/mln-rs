@@ -8,7 +8,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, derived_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, TileMask, UpdateCx, bucket_indexes, bucket_vertices, derived_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
@@ -91,12 +91,36 @@ enum LineBlocks {
 impl LineBlocks {
     /// Pushes `draw` of `mesh` of the tile `tile`, with the blocks and
     /// `projection`, into `group`.
-    fn push(self, group: &mut Group, mesh: &Mesh, tile: OverscaledTileID, projection: &ProjectionUBO, draw: Draw) {
-        match self {
-            LineBlocks::Simple(drawable) => group.push_at(mesh, tile, projection, draw, drawable),
-            LineBlocks::Pattern(drawable, props) => group.push_at(mesh, tile, projection, draw, (drawable, props)),
-            LineBlocks::Sdf(drawable, props) => group.push_at(mesh, tile, projection, draw, (drawable, props)),
-        };
+    fn push(
+        self,
+        group: &mut Group,
+        mesh: &Mesh,
+        tile: OverscaledTileID,
+        projection: &ProjectionUBO,
+        draw: Draw,
+        mask: &TileMask,
+    ) {
+        // A fallback can share its extent with several loaded children.
+        // Keep the mesh and clip each draw to one disjoint uncovered part.
+        for part in mask {
+            let scale = (1u64 << part.z) as f32;
+            let size = EXTENT as f32 / scale;
+            let tile_part = [part.x as f32 * size, part.y as f32 * size, scale, scale];
+            match self {
+                LineBlocks::Simple(mut drawable) => {
+                    drawable.tile_part = tile_part;
+                    group.push_at(mesh, tile, projection, draw, drawable);
+                }
+                LineBlocks::Pattern(mut drawable, props) => {
+                    drawable.tile_part = tile_part;
+                    group.push_at(mesh, tile, projection, draw, (drawable, props));
+                }
+                LineBlocks::Sdf(mut drawable, props) => {
+                    drawable.tile_part = tile_part;
+                    group.push_at(mesh, tile, projection, draw, (drawable, props));
+                }
+            }
+        }
     }
 }
 
@@ -410,6 +434,7 @@ impl Layer for RenderLineLayer {
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 binders.bind_paint(res, render_data.geometry(), evaluated).vertices
             });
+            let mask = if raised { tile.mask() } else { &TileMask::Whole };
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
             if let Some((blocks, projection)) =
                 self.uniforms(&cx.values.evaluated, &tile, cached, raised, cx.frame, res)
@@ -424,7 +449,7 @@ impl Layer for RenderLineLayer {
                 if let Some(atlases) = &cached.atlases {
                     atlases.bind(&cached.mesh, res, cx.frame);
                 }
-                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw);
+                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
             }
         }
 
@@ -739,6 +764,7 @@ impl RenderLineLayer {
 
         let blocks = match cached.line_type {
             LineType::Simple | LineType::Gradient => LineBlocks::Simple(LineDrawableUBO {
+                tile_part: [0.0; 4],
                 ratio,
                 color_t: binders.line_color.interpolation_factor(zoom),
                 blur_t: binders.line_blur.interpolation_factor(zoom),
@@ -752,6 +778,7 @@ impl RenderLineLayer {
                 let texture_size =
                     cached.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
                 let drawable = LinePatternDrawableUBO {
+                    tile_part: [0.0; 4],
                     ratio,
                     blur_t: binders.line_blur.interpolation_factor(zoom),
                     opacity_t: binders.line_opacity.interpolation_factor(zoom),
@@ -819,6 +846,7 @@ impl RenderLineLayer {
                 };
 
                 let drawable = LineSDFDrawableUBO {
+                    tile_part: [0.0; 4],
                     patternscale_a: sdf.patternscale_a,
                     patternscale_b: sdf.patternscale_b,
                     tex_y_a: sdf.tex_y_a,

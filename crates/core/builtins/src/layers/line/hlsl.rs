@@ -74,7 +74,7 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
 #endif
 #endif
 #ifdef LINE_HEIGHT
-    output.tile_at = extrudedPos;
+    output.tile_at = (extrudedPos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
 #ifdef PROJECTION_GLOBE
     output.position.z = min(output.position.z, output.position.w * 0.999999);
 #endif

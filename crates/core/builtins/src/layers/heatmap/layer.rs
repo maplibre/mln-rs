@@ -459,6 +459,21 @@ impl Layer for RenderHeatmapLayer {
     }
 }
 
+/// While siblings load, use the whole parent once. Sparse parents can
+/// persist, so use their uncovered parts alongside the loaded children.
+fn density_mask<'a>(
+    tile: &FrameTile<'a, RenderHeatmapLayer>,
+    sparse: bool,
+    min_zoom: u8,
+    loaded: impl Fn(&OverscaledTileID) -> bool,
+) -> &'a TileMask {
+    if sparse {
+        return tile.mask();
+    }
+    let id = tile.id();
+    if (min_zoom..id.canonical.z).rev().any(|z| loaded(&id.scaled_to(z))) { &TileMask::Empty } else { &TileMask::Whole }
+}
+
 impl RenderHeatmapLayer {
     fn meshes(
         &mut self,
@@ -568,14 +583,11 @@ impl RenderHeatmapLayer {
         let mut min_point_line: Option<f32> = None;
         let mut min_polygon: Option<f32> = None;
         for tile in render_tiles {
-            let tile_id = tile.id();
             let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
                 continue;
             };
-            if tile.mask().is_empty()
-                || (!render_data.geometry().sparse()
-                    && (min_zoom..tile_id.canonical.z).rev().any(|z| cx.tiles.get(&tile_id.scaled_to(z)).is_some()))
-            {
+            let mask = density_mask(tile, render_data.geometry().sparse(), min_zoom, |id| cx.tiles.get(id).is_some());
+            if mask.is_empty() {
                 continue;
             }
             let (pl, poly) = render_data.bucket.min_radius_by_kind(layer_id, constant);
@@ -636,27 +648,22 @@ impl RenderHeatmapLayer {
             let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
                 continue;
             };
-            // While siblings load, draw their parent once. A sparse
-            // ancestor draws only its uncovered parts, so its descendants
-            // supply their own heat.
-            if tile.mask().is_empty()
-                || (!render_data.geometry().sparse()
-                    && (min_zoom..tile_id.canonical.z).rev().any(|z| tiles.get(&tile_id.scaled_to(z)).is_some()))
-            {
+            let mask = density_mask(tile, render_data.geometry().sparse(), min_zoom, |id| tiles.get(id).is_some());
+            if mask.is_empty() {
                 continue;
             }
             let Some((changes, cached)) = tiles.take_changes(&tile_id) else {
                 continue;
             };
-            if tile.mask().is_whole() {
+            if mask.is_whole() {
                 if cached.masked.take().is_some() {
                     cached.meshes = None;
                 }
-            } else if changes.paint || cached.masked.as_ref().is_none_or(|m| &m.mask != tile.mask()) {
-                let Some(mut bucket) = render_data.bucket.masked(&base.style.base().id, tile.mask()) else { continue };
+            } else if changes.paint || cached.masked.as_ref().is_none_or(|m| &m.mask != mask) {
+                let Some(mut bucket) = render_data.bucket.masked(&base.style.base().id, mask) else { continue };
                 let mut geometry = BucketGeometry::default();
                 bucket.upload(&mut Upload::geometry(&mut geometry, res));
-                cached.masked = Some(Box::new(Masked { mask: tile.mask().clone(), bucket, geometry }));
+                cached.masked = Some(Box::new(Masked { mask: mask.clone(), bucket, geometry }));
                 cached.meshes = None;
             }
             let (bucket, geometry) = match &cached.masked {

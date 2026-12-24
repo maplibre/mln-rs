@@ -1,0 +1,42 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The loaded southwest child has a road but no bridge. Only the east half of the parent bridge should remain.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "zoom": 1,
+  "pitch": 0,
+  "sources": {
+    "mixed": {
+      "type": "vector",
+      "encoding": "mlt",
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.heights.mlt"
+      ],
+      "maxzoom": 1,
+      "sparse": true
+    }
+  },
+  "layers": [
+    {
+      "type": "background",
+      "id": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "bridge",
+      "type": "line",
+      "source": "mixed",
+      "source-layer": "bridge",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 8
+      }
+    }
+  ]
+}

@@ -53,7 +53,7 @@ macro_rules! project_line {
 #endif
 
 #ifdef LINE_HEIGHT
-    out.v_tile_at = extrudedPos;
+    out.v_tile_at = (extrudedPos - drawable.tile_part.xy) * drawable.tile_part.zw;
 #ifdef PROJECTION_GLOBE
     // A high orbit may be visible beyond the horizon's far plane.
     let clip_position = vec4<f32>(position.xy, min(position.z, position.w * 0.999999), position.w);
