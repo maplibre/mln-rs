@@ -14,7 +14,6 @@ use serde_json::{Map, Value, json};
 use crate::exec::pool::Pool;
 use crate::lru::Lru;
 use crate::storage::archive_tilejson::archive_tilejson;
-use crate::storage::chrono::Timestamp;
 use crate::storage::compression::{decompress, is_compressed};
 use crate::storage::constants::MBTILES_PROTOCOL;
 use crate::storage::file_source::FileSource;
@@ -205,7 +204,6 @@ impl Databases {
         // already has this tile: skip the re-read and its re-decode.
         if resource.prior.as_ref().and_then(|prior| prior.etag.as_deref()) == Some(resource.url.as_str()) {
             let mut response = Response::not_modified();
-            response.caching.expires = Some(Timestamp::from_secs(i64::MAX));
             response.etag = Some(resource.url.clone());
             return Ok(response);
         }
@@ -247,8 +245,6 @@ impl Databases {
                     data = decompress(&data)?;
                 }
                 let mut response = Response::ok(Arc::new(data));
-                // A tile of a local archive never expires.
-                response.caching.expires = Some(Timestamp::from_secs(i64::MAX));
                 response.etag = Some(resource.url.clone());
                 Ok(response)
             }
