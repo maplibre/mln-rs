@@ -4,7 +4,7 @@
 // projections are entries of one storage buffer of the pass's.
 //
 // The planet draws a little farther from the camera than its surface
-// ([`ground_setback`], [`DEPTH_SETBACK`]). A layer's geometry on the
+// ([`ground_setback`], [`SCENE_DEPTH_SETBACK`]). A layer's geometry on the
 // ground, such as an extrusion's roof at height 0, bends onto the sphere
 // through a coarser mesh than the planet's, whose chords sag deeper below the
 // surface, or through a mesh as fine but split along other diagonals. Drawn
@@ -29,6 +29,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{Depth, Draw, Group};
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
+use crate::draw::projection::SCENE_DEPTH_SETBACK;
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::render::globe::tile_mesh::tile_mesh;
@@ -92,7 +93,7 @@ impl GlobeDepthPass {
                 self.meshes.entry(key).or_insert_with(|| (globe_depth_mesh(context, &shader, canonical), frame));
             *last_drawn = frame;
             let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
-            let projection = globe_ground_projection(state, None, tile_id, DEPTH_SETBACK);
+            let projection = globe_ground_projection(state, None, tile_id, SCENE_DEPTH_SETBACK);
             // The draws draw in the order their meshes were made, and those of
             // one mesh in the cover's order.
             let frame_draw = Draw { order: draw.seq(), depth, ..Draw::DEFAULT };
@@ -204,14 +205,6 @@ pub(crate) fn evict_meshes<T>(meshes: &mut BTreeMap<MeshKey, (T, u64)>, frame: u
         meshes.remove(&oldest);
     }
 }
-
-/// How much farther the planet's depth draws, in the clip space depth that
-/// runs from 0 to 1: 16 steps of a 24-bit depth buffer, which keep its
-/// rounding from mixing the planet's depth with that of geometry on the
-/// ground, which [`ground_setback`] leaves within rounding of it where it
-/// is small, as at high zooms, and where the globe hands over to the flat
-/// map, where both lie on one plane.
-const DEPTH_SETBACK: f64 = 1.0 / (1 << 20) as f64;
 
 /// How far, in meters, the planet's depth draws behind its surface along the
 /// lines of sight, or below it on the flat map, for a tile at `zoom`: as far

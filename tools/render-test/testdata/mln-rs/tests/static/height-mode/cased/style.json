@@ -1,0 +1,83 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Two layers of one source draw at the same heights: the upper covers the lower, its casing, everywhere.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12.5,
+  "pitch": 60,
+  "bearing": 20,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.03,
+            -0.01,
+            100
+          ],
+          [
+            -0.005,
+            0.012,
+            400
+          ],
+          [
+            0.01,
+            -0.01,
+            0
+          ],
+          [
+            0.03,
+            0.01,
+            200
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "casing",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-join": "round",
+        "line-cap": "round"
+      },
+      "paint": {
+        "line-color": "black",
+        "line-width": 14
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-join": "round",
+        "line-cap": "round"
+      },
+      "paint": {
+        "line-color": "yellow",
+        "line-width": 8
+      }
+    }
+  ]
+}

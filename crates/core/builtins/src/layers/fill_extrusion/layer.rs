@@ -70,7 +70,7 @@ use std::mem::offset_of;
 
 use mln_engine::camera::View;
 use mln_engine::draw::ground::{FrameGround, GroundHeights};
-use mln_engine::draw::projection::{TileMatrix, TileTransform, tile_projection_ubo_with_depth};
+use mln_engine::draw::projection::{SCENE_DEPTH_SETBACK, TileMatrix, TileTransform, tile_projection_ubo_with_depth};
 use mln_engine::draw::shadow::{FrameShadow, globe_light_position, light_position};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
@@ -134,20 +134,6 @@ const _: () = {
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: Pass = Pass::Translucent;
-
-/// How far behind its surfaces a draw into depth only writes their depth, in
-/// the clip space depth that runs from 0 to 1: 16 steps of a 24-bit depth
-/// buffer.
-///
-/// Every tile whose buffer reaches a wall draws it, each with its own matrix,
-/// which rounds the wall's depth its own way in the last bits, and places a
-/// pattern on it its own way. Were the depth pass exact, a draw in color would
-/// pass the depth test only where its own tile's copy rounded nearest, and a
-/// patterned wall would mix the tiles' patterns in bands that depend on the
-/// GPU. Set back, every copy passes, and the first to draw a pixel, which the
-/// layer's stencil then keeps, draws all of it. Surfaces closer than this
-/// draw in the order of their draws rather than of their depth.
-const DEPTH_PASS_SETBACK: f64 = 1.0 / (1 << 20) as f64;
 
 /// The order of the draws that darken the frame by the ground's occlusion,
 /// among the layer's: after its extrusions, whose depth hides them.
@@ -758,8 +744,8 @@ impl Layer for RenderFillExtrusionLayer {
 
     /// A tile's draws are built for what the layer's ambient occlusion
     /// darkens.
-    fn keeps(&self, values: &LayerValues<FillExtrusion>, tile: &ExtrusionTile) -> bool {
-        tile.occludes == Occludes::of(&values.evaluated, tile.stands)
+    fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &ExtrusionTile) -> bool {
+        tile.occludes == Occludes::of(&cx.values.evaluated, tile.stands)
     }
 
     /// The layer may draw in the opaque pass where it is opaque
@@ -978,7 +964,10 @@ impl Layer for RenderFillExtrusionLayer {
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
-                let setback = if draw.priority == 0 { DEPTH_PASS_SETBACK } else { 0.0 };
+                // Tiles sharing a wall round its depth differently. Set back
+                // the depth pass so the first copy draws the entire pattern
+                // and stencil keeps later copies from mixing into it in bands.
+                let setback = if draw.priority == 0 { SCENE_DEPTH_SETBACK } else { 0.0 };
                 let projection = uniforms.projection(setback, cx.frame);
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, res, cx.frame);
@@ -1045,7 +1034,7 @@ impl Layer for RenderFillExtrusionLayer {
             // The quads lie in the ground's plane, as the roof of an
             // extrusion without a height does: nearer by the setback, they
             // draw over it as over the ground. A drape has that plane alone.
-            let setback = if in_drape { 0.0 } else { -DEPTH_PASS_SETBACK };
+            let setback = if in_drape { 0.0 } else { -SCENE_DEPTH_SETBACK };
             let projection = uniforms.projection(setback, cx.frame);
             let onto_frame = Draw {
                 order: (GROUND_OCCLUSION_PRIORITY << 56) + ground.resolve.seq(),

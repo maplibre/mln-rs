@@ -315,6 +315,8 @@ pub struct RenderLayerBase {
 
     /// Whether this layer draws its source layer's vertex heights this frame.
     pub raised: bool,
+    /// Whether a volume later in the style needs this raised layer's depth.
+    pub writes_late_depth: bool,
 
     /// Where the tiles the layer's update found are among the frame's
     /// ([`LayerUpdateParameters::found`]).
@@ -355,6 +357,7 @@ impl RenderLayerBase {
             projection_variant: ProjectionVariant::Mercator,
             route: None,
             raised: false,
+            writes_late_depth: false,
             found: 0..0,
             elevation_bounds: (0.0, 0.0),
         }
@@ -909,9 +912,9 @@ pub trait Layer: Sized + 'static {
     fn update(&mut self, _cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>]) {}
 
     /// Whether `tile`, a tile's value the layer made, still draws the tile
-    /// with the layer's `values` of the frame. The engine retires a value
+    /// in the current frame. The engine retires a value
     /// the layer doesn't keep before the layer makes the frame's draws.
-    fn keeps(&self, _values: &LayerValues<Self::Style>, _tile: &Self::Tile) -> bool {
+    fn keeps(&self, _cx: &TileCx<'_, '_, Self>, _tile: &Self::Tile) -> bool {
         true
     }
 
@@ -1151,9 +1154,10 @@ impl<L: Layer> Hosted<L> {
         let Hosted { base, values, tiles: map, layer, .. } = self;
         let mut changed = false;
         let mut fading = false;
+        let mut cx = TileCx { base, values, res: Resources::new(gpu, context), frame };
         if !has_tiles::<L>() {
             for (_, mut entry) in map.entries() {
-                if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+                if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
                     entry.retire();
                     changed = true;
                 }
@@ -1172,7 +1176,7 @@ impl<L: Layer> Hosted<L> {
             if entry.has_changes() {
                 changed = true;
             }
-            if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+            if entry.value.as_ref().is_some_and(|value| !layer.keeps(&cx, value)) {
                 entry.retire();
                 changed = true;
             }
@@ -1183,8 +1187,7 @@ impl<L: Layer> Hosted<L> {
                 // A new value copies its bucket as it is.
                 entry.take_changes();
                 let previous = entry.take_previous();
-                let res = Resources::new(&mut *gpu, &mut *context);
-                *entry.value = layer.tile(&mut TileCx { base, values, res, frame }, tile, data, previous);
+                *entry.value = layer.tile(&mut cx, tile, data, previous);
                 entry.mark_tile_built();
                 if entry.value.is_some() {
                     changed = true;
@@ -1440,8 +1443,8 @@ pub trait RenderLayer {
     );
 
     /// Updates the bounds of vertex heights a layer draws, before the
-    /// frame sets the far plane.
-    fn set_height_range(&mut self, _range: Option<mln_style::range::Range<f32>>) {}
+    /// frame sets the far plane, and whether another volume follows it.
+    fn set_height_range(&mut self, _range: Option<mln_style::range::Range<f32>>, _under_volume: bool) {}
 
     /// How the layer meets terrain ([`Layer::TERRAIN`], standing when raised).
     fn terrain(&self) -> OnTerrain;
@@ -1784,7 +1787,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         }
     }
 
-    fn set_height_range(&mut self, range: Option<mln_style::range::Range<f32>>) {
+    fn set_height_range(&mut self, range: Option<mln_style::range::Range<f32>>, under_volume: bool) {
+        let writes_late_depth = range.is_some() && under_volume;
+        if self.base.writes_late_depth != writes_late_depth {
+            self.base.writes_late_depth = writes_late_depth;
+            self.draws_dirty = true;
+        }
         if self.base.raised != range.is_some() {
             self.retire_draws();
             self.shaders_added = None;

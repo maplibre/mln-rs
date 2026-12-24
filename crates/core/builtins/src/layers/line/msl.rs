@@ -14,7 +14,7 @@ macro_rules! line_constants {
     };
 }
 
-/// Clips a raised line to its tile, and applies the layer's opacity to it.
+/// Depth needs paint and coverage only. Shade surviving color fragments.
 macro_rules! finish_raised_line {
     () => {
         r"
@@ -25,6 +25,22 @@ macro_rules! finish_raised_line {
     if (any(tile_at < 0.0) || any(tile_at >= 8192.0)) {
         discard_fragment();
     }
+    // Depth is binary. Keep opaque paint inside the half-coverage
+    // contour, including dash edges.
+    if (props.depth_only != 0u) {
+        if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
+            discard_fragment();
+        }
+        return half4(0.0);
+    }
+#endif
+#if defined(PROJECTION_GLOBE)
+    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+    const float ndotl = paintParams.light_ambient.w;
+#endif
+    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
+#if defined(LINE_HEIGHT)
     drawn *= props.raised_opacity;
 #endif
     return half4(drawn);
@@ -283,12 +299,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     const float4 color = mix(color_a, color_b, tileProps.fade);
 
-#if defined(PROJECTION_GLOBE)
-    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
-#else
-    const float ndotl = paintParams.light_ambient.w;
-#endif
-    float4 drawn = mln_fog(mln_light(float4(color * alpha * opacity), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
     ),
@@ -483,12 +493,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0) *
                         smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-#if defined(PROJECTION_GLOBE)
-    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
-#else
-    const float ndotl = paintParams.light_ambient.w;
-#endif
-    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
     ),
@@ -620,12 +624,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
-#if defined(PROJECTION_GLOBE)
-    const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
-#else
-    const float ndotl = paintParams.light_ambient.w;
-#endif
-    float4 drawn = mln_fog(mln_light(float4(color * (alpha * opacity)), ndotl, props.lighting_mix, paintParams), in.position.w, paintParams);
 ",
         finish_raised_line!(),
     ),

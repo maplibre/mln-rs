@@ -72,7 +72,7 @@ macro_rules! project_line {
     };
 }
 
-/// Clips a raised line to its tile, and applies the layer's opacity to it.
+/// Depth needs paint and coverage only. Shade surviving color fragments.
 macro_rules! finish_raised_line {
     () => {
         r"
@@ -83,6 +83,22 @@ macro_rules! finish_raised_line {
     if (any(tile_at < vec2<f32>(0.0)) || any(tile_at >= vec2<f32>(8192.0))) {
         discard;
     }
+    // Depth is binary. Keep opaque paint inside the half-coverage
+    // contour, including dash edges.
+    if (props.depth_only != 0u) {
+        if (opacity < 1.0 || color.a < 1.0 || alpha < 0.5) {
+            discard;
+        }
+        return vec4<f32>(0.0);
+    }
+#endif
+#ifdef PROJECTION_GLOBE
+    let ndotl = mln_globe_ndotl(in.v_globe_normal);
+#else
+    let ndotl = paintParams.light_ambient.w;
+#endif
+    let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
+#ifdef LINE_HEIGHT
     return drawn * props.raised_opacity;
 #else
     return drawn;
@@ -329,17 +345,11 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         color_b = textureSample(image, image_sampler, pos_b);
     }
 
-    let pattern_color = mix(color_a, color_b, tileProps.fade);
+    let color = mix(color_a, color_b, tileProps.fade);
 
 #ifndef PROJECTION_GLOBE",
         clip_line_to_tile!(),
         r"#endif
-#ifdef PROJECTION_GLOBE
-    let ndotl = mln_globe_ndotl(in.v_globe_normal);
-#else
-    let ndotl = paintParams.light_ambient.w;
-#endif
-    let drawn = mln_fog(mln_light(pattern_color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
         r"}
@@ -561,7 +571,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // Calculate the antialiasing fade factor
     let pixel_ratio = max(paintParams.pixel_ratio, 1e-6);
     let blur2 = (blur + 1.0 / pixel_ratio) * in.v_gamma_scale;
-    let alpha = clamp(min(dist - (in.v_width2.y - blur2), in.v_width2.x - dist) / blur2, 0.0, 1.0);
+    let coverage = clamp(min(dist - (in.v_width2.y - blur2), in.v_width2.x - dist) / blur2, 0.0, 1.0);
 
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     var dist_a = 0.0;
@@ -579,7 +589,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #endif
 
     // Calculate SDF alpha
-    let sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
+    let alpha = coverage * smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
 #ifdef LINE_GRADIENT
     let color = textureSample(color_ramp, color_ramp_sampler, in.v_uv);
@@ -594,12 +604,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifndef PROJECTION_GLOBE",
         clip_line_to_tile!(),
         r"#endif
-#ifdef PROJECTION_GLOBE
-    let ndotl = mln_globe_ndotl(in.v_globe_normal);
-#else
-    let ndotl = paintParams.light_ambient.w;
-#endif
-    let drawn = mln_fog(mln_light(color * (alpha * opacity * sdf_alpha), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
         r"}
@@ -778,12 +782,6 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifndef PROJECTION_GLOBE",
         clip_line_to_tile!(),
         r"#endif
-#ifdef PROJECTION_GLOBE
-    let ndotl = mln_globe_ndotl(in.v_globe_normal);
-#else
-    let ndotl = paintParams.light_ambient.w;
-#endif
-    let drawn = mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), in.position.w);
 ",
         finish_raised_line!(),
         r"}

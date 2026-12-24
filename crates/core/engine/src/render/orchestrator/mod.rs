@@ -29,7 +29,7 @@ use crate::image::image_store::ImageStore;
 use crate::layer::feature_transform::TransformPlanning;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
-use crate::layer::render_layer::{FrameSourceTiles, RenderLayer};
+use crate::layer::render_layer::{FrameSourceTiles, RenderLayer, SceneGeometry};
 use crate::placement::Placements;
 use crate::render::events::{RendererEvent, Repaint};
 use crate::render::frame::Frame;
@@ -431,7 +431,11 @@ impl RenderOrchestrator {
 
         let tile_store = &mut self.tile_store;
         let mut paint_resources_settled = true;
-        for (layer, will_render) in self.layers.iter_mut().zip(will_render) {
+        let last_volume =
+            self.layers.iter().zip(&will_render).rposition(|(layer, &visible)| {
+                visible && layer.geometry() == SceneGeometry::Volume && !layer.is_routed()
+            });
+        for (index, (layer, will_render)) in self.layers.iter_mut().zip(will_render).enumerate() {
             let evaluated = &*layer.base().evaluated_properties;
             if will_render && evaluated.entry().draws_heights() {
                 let range = self
@@ -440,7 +444,7 @@ impl RenderOrchestrator {
                     .and_then(RenderSource::tiles)
                     .and_then(|key| tile_store.source(key))
                     .and_then(|tiles| tiles.height_range(evaluated));
-                layer.set_height_range(range);
+                layer.set_height_range(range, last_volume.is_some_and(|last| index < last));
             }
             if layer.is_renderable() != will_render {
                 layer.set_renderable(will_render);

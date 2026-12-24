@@ -22,7 +22,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{Depth, Draw, Group};
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
-use crate::draw::projection::{TileTransform, adjust_clip_depth};
+use crate::draw::projection::{SCENE_DEPTH_SETBACK, TileTransform, adjust_clip_depth};
 use crate::draw::range::DrawRange;
 use crate::draw::store::{Texture, TextureKey};
 use crate::draw::vertex_attribute::Uniforms;
@@ -36,11 +36,11 @@ use crate::render::paint_parameters::{PaintParameters, TransformParameters};
 use crate::render::update_parameters::UpdateParameters;
 use crate::tile::OverscaledTileID;
 
-/// Half of `GlobeDepthPass::DEPTH_SETBACK` (`8` steps of a 24-bit depth buffer):
+/// Half the globe depth setback (`8` steps of a 24-bit depth buffer):
 /// sits strictly behind zero-height roofs (`0` setback) so roofs win the depth
 /// test without double darkening, and strictly in front of `GlobeDepthPass`
 /// (`16` steps) so the ground shadow passes depth against the globe depth pass.
-const GROUND_DEPTH_SETBACK: f64 = 0.5 / (1 << 20) as f64;
+const GROUND_DEPTH_SETBACK: f64 = 0.5 * SCENE_DEPTH_SETBACK;
 
 /// What a globe tile's ground mesh depends on: zoom and pole adjacency.
 type MeshKey = (u8, bool, bool);

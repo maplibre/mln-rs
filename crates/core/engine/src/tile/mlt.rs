@@ -1012,11 +1012,11 @@ mod tests {
             assert_eq!(source.height_range(&*high), Some(Range::new(-2.5, 10.0)));
             assert_eq!(source.height_range(&*flat), None);
             assert_eq!(source.height_range(&*dots), None);
-            path.set_height_range(source.height_range(&*high));
+            path.set_height_range(source.height_range(&*high), false);
             assert!(path.geometry() == SceneGeometry::Raised && path.terrain().stands() && !path.routes());
 
             source.clear_all(ctx);
-            path.set_height_range(source.height_range(&*high));
+            path.set_height_range(source.height_range(&*high), false);
             assert!(path.geometry() == SceneGeometry::Planar && path.terrain().drapes() && path.routes());
         }
 

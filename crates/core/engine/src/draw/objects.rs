@@ -891,6 +891,7 @@ impl DrawObjects {
 /// attribute the shader reads that no binding has reads its default value.
 ///
 /// [`Resources::mesh`]: crate::draw::Resources::mesh
+#[derive(Clone)]
 pub struct MeshDesc {
     pub shader: ShaderKey,
     pub color_mode: ColorMode,

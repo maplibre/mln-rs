@@ -1,0 +1,168 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The building shows through the center gap and spaces between dashes. A faded stroke leaves no opaque depth.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0.002
+  ],
+  "zoom": 14,
+  "pitch": 60,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.009,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    -0.003
+                  ],
+                  [
+                    -0.003,
+                    0.003
+                  ],
+                  [
+                    -0.009,
+                    0.003
+                  ],
+                  [
+                    -0.009,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.003,
+                    -0.003
+                  ],
+                  [
+                    0.009,
+                    -0.003
+                  ],
+                  [
+                    0.009,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    0.003
+                  ],
+                  [
+                    0.003,
+                    -0.003
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "line3": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            300
+          ],
+          [
+            0.015,
+            -0.004,
+            300
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "line4": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.015,
+            -0.004,
+            220
+          ],
+          [
+            0.015,
+            -0.004,
+            220
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "solid",
+      "type": "line",
+      "source": "line3",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 5,
+        "line-dasharray": [
+          1,
+          1
+        ],
+        "line-gap-width": 5
+      }
+    },
+    {
+      "id": "behind",
+      "type": "line",
+      "source": "line4",
+      "paint": {
+        "line-color": "red",
+        "line-width": 8,
+        "line-opacity": 0.6
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#ccc",
+        "fill-extrusion-height": 300
+      }
+    }
+  ]
+}
