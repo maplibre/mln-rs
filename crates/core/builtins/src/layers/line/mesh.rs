@@ -627,6 +627,7 @@ impl Builder<'_, ViewportBuffers<'_>> {
     fn corner(&mut self, points: [Position; 3], threshold: u16, pairs: u32, cap: LineCapType) {
         let [a, at, b] = points;
         let lengths = [a, b].map(|p| at.distance(p, self.strip.units_per_meter) as f32);
+        let first = self.strip.last[1].is_none();
         let mut pair = |along: u16, turn: u16, round: bool| {
             loop {
                 for side in [0, 1] {
@@ -655,7 +656,10 @@ impl Builder<'_, ViewportBuffers<'_>> {
                 pair(2, 0, round);
             }
         } else {
-            for i in 0..pairs {
+            // A ring starts with the outgoing pair. The closing corner
+            // emits the full fan at the end of the strip.
+            let start = if first { pairs - 1 } else { 0 };
+            for i in start..pairs {
                 let turn = (f64::from(i) * 63.0 / f64::from((pairs - 1).max(1))).round() as u16;
                 pair(1, turn, false);
             }
