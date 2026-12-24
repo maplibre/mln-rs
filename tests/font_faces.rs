@@ -48,8 +48,7 @@ fn a_maps_fallback_font_face_shapes_its_text() {
     assert!(text > 0, "the label draws");
 }
 
-/// A fallback font face that holds its font file draws the map's text, and the
-/// map requests nothing for it.
+/// A map draws text with an in-memory font, without requesting its URL.
 #[test]
 fn a_fallback_font_face_in_memory_shapes_a_maps_text() {
     let mut map = StillMap::new(StillOptions {
