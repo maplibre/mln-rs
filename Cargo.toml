@@ -663,6 +663,8 @@ sqlite-cache = ["mln_engine/sqlite-cache"]
 # MapLibre Tiles (MLT) sources. Without this feature mln-rs links no MLT
 # decoder, and MLT sources draw nothing.
 mlt = ["mln_engine/mlt"]
+# Opt in to the experimental MLT v2 wire format.
+mlt-v2 = ["mlt", "mln_engine/mlt-v2"]
 # An in-memory ambient cache, for apps that turn `sqlite-cache` off. Unused
 # when `sqlite-cache` is on too; does nothing in the browser.
 memory-cache = ["mln_engine/memory-cache"]

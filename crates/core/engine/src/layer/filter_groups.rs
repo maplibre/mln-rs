@@ -742,7 +742,7 @@ mod tests {
 
     /// A road network as one MLT layer "roads", a column per key and type:
     /// few distinct values over many features, keys some features lack, a
-    /// key unique to each feature, and every geometry type.
+    /// key unique to each feature, and every v1 geometry type.
     #[cfg(feature = "mlt")]
     fn roads_mlt() -> Vec<u8> {
         let classes = ["motorway", "primary", "minor", "path"];
@@ -778,7 +778,8 @@ mod tests {
                 GeometryType::Point => feature.points([line[0]]),
                 GeometryType::MultiPoint => feature.points(line),
                 GeometryType::LineString | GeometryType::MultiLineString => feature.line(line),
-                GeometryType::Polygon | GeometryType::MultiPolygon => feature.exterior_ring(ring),
+                kind if kind.is_polygon() => feature.exterior_ring(ring),
+                _ => unreachable!("v1 has no meshes"),
             }
             .unwrap();
             feature.id(Some(u64::from(i)));
