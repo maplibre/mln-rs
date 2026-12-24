@@ -32,6 +32,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{Expr, evaluate_accumulated, from_expression_value};
 use mln_style::feature::{Feature, PropertyMap, Value};
+use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, SourceFeatures};
@@ -123,6 +124,7 @@ fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<FeaturePa
 /// A `TileIndex`'s tiles, which it cuts as they are asked for.
 struct IndexData {
     index: tile::TileIndex,
+    height_range: Option<Range<f32>>,
     /// How lng/lat maps to the world square the data is tiled in.
     world: WorldMapping,
 }
@@ -134,6 +136,10 @@ impl std::fmt::Debug for IndexData {
 }
 
 impl GeoJSONData for IndexData {
+    fn height_range(&self) -> Option<Range<f32>> {
+        self.height_range
+    }
+
     fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
         Arc::clone(&tile_features(&self.index, id).features)
     }
@@ -264,8 +270,16 @@ fn create(
         wrap: world.wraps(),
         ..Default::default()
     };
-    let index = tile::TileIndex::from_source(&features.into_world(world), world, tile_options);
-    Ok(Arc::new(IndexData { index, world: world.clone() }))
+    let features = features.into_world(world);
+    let height_range = features.heights().map(|heights| {
+        let mut bounds = Range::new(0.0_f32, 0.0_f32);
+        for heights in heights {
+            heights.extend_range(&mut bounds);
+        }
+        bounds
+    });
+    let index = tile::TileIndex::from_source(&features, world, tile_options);
+    Ok(Arc::new(IndexData { index, height_range, world: world.clone() }))
 }
 
 /// A tile's features, in tile coordinates. Features that come from one
@@ -274,6 +288,12 @@ pub type TileFeatures = Vec<Feature<i16, Arc<PropertyMap>>>;
 pub type Features = Vec<Feature<f64>>;
 
 pub trait GeoJSONData: Send + Sync {
+    /// Bounds of the geometry's Z coordinates in meters, including zero.
+    /// They let a pitched view load tiles whose footprints are offscreen.
+    fn height_range(&self) -> Option<Range<f32>> {
+        None
+    }
+
     /// The features of tile `id`, made on the calling thread. The data may
     /// keep them, and hand them out again.
     fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures>;
@@ -543,7 +563,7 @@ impl TileOrigin for GeoJsonOrigin {
                 );
             }
         }
-        data?;
+        update.set_height_range("", data?.height_range());
         Some(Cover {
             tile_size: constants::TILE_SIZE_I,
             zoom_range: source.options.zoom_range(),
@@ -703,3 +723,18 @@ impl std::fmt::Debug for dyn GeoJSONData {
 
 #[cfg(test)]
 mod crs_test;
+
+#[test]
+fn source_bounds_include_signed_heights_before_the_first_tile_is_cut() {
+    use mln_style::types::HeightMode;
+
+    let options = GeoJSONOptions::default_options();
+    let bounds = |mode| {
+        let line = r#"{"type":"LineString","coordinates":[[0,0,-32],[1,0,90],[2,0]]}"#.parse().unwrap();
+        let features = SourceFeatures::new(line, &options, mode).unwrap();
+        create(features, false, &options, &WorldMapping::default()).unwrap().height_range()
+    };
+    assert_eq!(bounds(None), None);
+    assert_eq!(bounds(Some(HeightMode::Ground)), Some(Range::new(-32.0, 90.0)));
+    assert_eq!(bounds(Some(HeightMode::Absolute)), Some(Range::new(-32.0, 90.0)));
+}

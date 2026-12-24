@@ -7,6 +7,7 @@ use mln_wire::{Reader, Wire, Writer};
 use crate::error::Error;
 use crate::feature::{Identifier, PropertyMap, Value, ValueRef};
 use crate::geometry::{FeatureType, Point};
+use crate::range::Range;
 use crate::types::HeightMode;
 
 /// Normalized vector tile coordinates. Each geometry coordinate represents a
@@ -22,6 +23,16 @@ pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 pub struct Heights {
     pub mode: HeightMode,
     pub meters: Vec<f32>,
+}
+
+impl Heights {
+    /// Includes the positions' Z coordinates in the range in meters.
+    pub fn extend_range(&self, range: &mut Range<f32>) {
+        for &z in &self.meters {
+            range.min = range.min.min(z);
+            range.max = range.max.max(z);
+        }
+    }
 }
 
 /// A feature's lines or rings in tile coordinates. Equality compares their

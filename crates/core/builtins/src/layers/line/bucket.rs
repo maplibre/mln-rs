@@ -11,13 +11,14 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image};
-use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::stage::PossiblyEvaluated;
+use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
@@ -150,6 +151,7 @@ impl PaintPropertyBinderBase for DashArrayBinder {
 pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(crate) vertices: GeometryVec<LineLayoutVertex>,
+    height_range: Option<Range<f32>>,
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
     pub(crate) progress: GeometryVec<LineProgressVertex>,
@@ -185,6 +187,7 @@ impl LineBucket {
         LineBucket {
             layout,
             vertices: GeometryVec::default(),
+            height_range: None,
             progress: GeometryVec::default(),
             clips: Vec::new(),
             max_clip_length: 0.0,
@@ -241,16 +244,19 @@ impl LineBucket {
     /// values and clip range are read once, for the first line it draws.
     pub(crate) fn add_geometry(
         &mut self,
-        lines: &[GeometryCoordinates],
+        lines: &GeometryCollection,
         feature: &dyn GeometryTileFeature,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
         tessellator: &mut Tessellator,
     ) {
+        if let Some(heights) = lines.heights() {
+            heights.extend_range(self.height_range.get_or_insert_default());
+        }
         let closed = feature.feature_type() == FeatureType::Polygon;
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);
         let mut options = None;
-        for line in lines {
+        for line in lines.iter() {
             if line.len() < if closed { 3 } else { 2 } {
                 warn_invalid_geometry();
                 continue;
@@ -333,6 +339,10 @@ fn evaluated_or_max(evaluated_constant: Option<f32>, default_value: f32, statist
 }
 
 impl Bucket for LineBucket {
+    fn height_range(&self) -> Option<Range<f32>> {
+        self.height_range
+    }
+
     fn upload(&mut self, up: &mut Upload<'_>) {
         up.vec(&mut self.vertices);
         if !self.clips.is_empty() {

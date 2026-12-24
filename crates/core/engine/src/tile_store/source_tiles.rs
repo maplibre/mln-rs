@@ -13,6 +13,7 @@ use mln_style::collections::VecMap;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::geo::{LatLngBounds, WrapMode};
 use mln_style::property::value::PropertyValue;
+use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
@@ -553,15 +554,23 @@ impl SourceTiles {
         let mut pan_tiles: Vec<OverscaledTileID> = Vec::new();
 
         let requested_zoom = zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2();
+        let content = self.content_elevations(update.layers);
+        let extended;
+        let view = if f64::from(content.min) < view.params().min_content_elevation {
+            extended = view.with_min_content_elevation(f64::from(content.min));
+            &extended
+        } else {
+            view
+        };
         let tile_cover_parameters = TileCoverParameters {
             zoom_tolerance: parameters.tile_lod_zoom_tolerance,
             requested_zoom: Some(requested_zoom),
             round_zoom: info.round_zoom,
-            max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
+            max_content_elevation: f64::from(content.max),
             // A raster tile's pixels stay inside it, and in tile mode the one
             // tile draws its neighbors' features from its buffer.
             content_overflows: self.info.kind == TileKind::Geometry && parameters.mode != MapMode::Tile,
-            ..TileCoverParameters::new(parameters.view)
+            ..TileCoverParameters::new(view)
         };
 
         // While terrain draws, every source's cover holds the tiles under
@@ -952,14 +961,28 @@ impl SourceTiles {
         self.max_content_elevation
     }
 
+    /// Vertex heights affect only layers that draw them.
+    pub(crate) fn height_range(&self, layer: &dyn ErasedEvaluatedLayer) -> Option<Range<f32>> {
+        if self.info.height_ranges.is_empty() || !layer.entry().draws_heights() {
+            return None;
+        }
+        self.info.height_ranges.get(&layer.style().base().source_layer).copied()
+    }
+
     /// Raises the high-water mark of the content elevation, such as
     /// `symbol-height-offset` or `fill-extrusion-height`, to `layers`' and the
-    /// cover's, and returns it.
-    fn update_max_content_elevation(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> f32 {
+    /// cover's. Vertex heights have their own lifetime, as the source can
+    /// replace them without a change to the style.
+    fn content_elevations(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Range<f32> {
+        let mut heights = Range::new(0.0_f32, 0.0_f32);
         let mut max = self.max_content_elevation;
         // Only the buckets know the heights of an expression.
         let mut expression_layers = Vec::new();
         for layer in layers {
+            if let Some(range) = self.height_range(&**layer) {
+                heights.min = heights.min.min(range.min);
+                heights.max = heights.max.max(range.max);
+            }
             match layer.style().content_elevation() {
                 Some(PropertyValue::Constant(height_offset)) => max = max.max(*height_offset),
                 Some(PropertyValue::Expression(_)) => expression_layers.push(layer.style()),
@@ -980,7 +1003,7 @@ impl SourceTiles {
             }
         }
         self.max_content_elevation = max;
-        max
+        Range::new(heights.min, heights.max.max(max))
     }
 
     fn set_necessity(&mut self, id: &DataTileID, ctx: &mut StoreContext, necessity: TileNecessity) {
@@ -1223,6 +1246,7 @@ impl SourceTiles {
 
     pub(crate) fn clear_all(&mut self, ctx: &mut StoreContext) {
         self.info.data_version += 1;
+        self.info.height_ranges.clear();
         self.max_content_elevation = 0.0;
         self.cached_count = 0;
         self.rendered.clear();
