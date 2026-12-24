@@ -65,7 +65,7 @@ use crate::layer::paint_property_binder::{
 };
 use crate::layer::render_layer::{
     DrapeTile, Evaluation, FrameSourceTiles, FrameStores, LayerUpdateParameters, OnTerrain, RenderLayer,
-    RenderLayerBase,
+    RenderLayerBase, SceneGeometry,
 };
 use crate::layer::tile_input::RasterTile;
 use crate::layer::tile_layout::{Built, Resolved};
@@ -2003,8 +2003,8 @@ impl RenderLayer for DynamicHosted {
         self.layer_type.config().terrain
     }
 
-    fn volume(&self) -> bool {
-        self.layer_type.config().volume
+    fn geometry(&self) -> SceneGeometry {
+        if self.layer_type.config().volume { SceneGeometry::Volume } else { SceneGeometry::Planar }
     }
 
     fn routes(&self) -> bool {

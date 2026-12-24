@@ -86,7 +86,9 @@ impl GroundShadowPass {
         let shadow = parameters.shadow.as_deref().filter(|s| !parameters.terrain && s.params().ground_darkening > 1e-5);
         let receivers = shadow.and_then(|shadow| {
             let volume = layers.iter().position(|layer| {
-                !layer.is_routed() && layer.is_renderable() && (layer.volume() || layer.casts_shadow())
+                !layer.is_routed()
+                    && layer.is_renderable()
+                    && (layer.geometry().uses_scene_depth() || layer.casts_shadow())
             })?;
             Some((shadow, volume))
         });

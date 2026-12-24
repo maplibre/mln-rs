@@ -990,6 +990,7 @@ mod tests {
             use serde_json::json;
 
             use crate::exec::pool::TaskGroup;
+            use crate::layer::render_layer::SceneGeometry;
             use crate::map::MapMode;
             use crate::tests::{OneTile, layer, pool, pool_store, render_layer, style};
             use crate::tile::{DataTileID, TileData};
@@ -1012,11 +1013,11 @@ mod tests {
             assert_eq!(source.height_range(&*flat), None);
             assert_eq!(source.height_range(&*dots), None);
             path.set_height_range(source.height_range(&*high));
-            assert!(path.volume() && path.terrain().stands() && !path.routes());
+            assert!(path.geometry() == SceneGeometry::Raised && path.terrain().stands() && !path.routes());
 
             source.clear_all(ctx);
             path.set_height_range(source.height_range(&*high));
-            assert!(!path.volume() && path.terrain().drapes() && path.routes());
+            assert!(path.geometry() == SceneGeometry::Planar && path.terrain().drapes() && path.routes());
         }
 
         #[test]
