@@ -2,9 +2,12 @@ use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
+use mln_wire::{Reader, Wire, Writer};
+
 use crate::error::Error;
 use crate::feature::{Identifier, PropertyMap, Value, ValueRef};
 use crate::geometry::{FeatureType, Point};
+use crate::types::HeightMode;
 
 /// Normalized vector tile coordinates. Each geometry coordinate represents a
 /// point in a bidimensional space, varying from -V...0...+V, where V is the
@@ -13,23 +16,44 @@ pub type GeometryCoordinate = Point<i16>;
 
 pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 
-/// The rings or lines of a feature's geometry, with the triangles of a
-/// pre-tessellated polygon.
-///
-/// `Clone` keeps the triangles. `==` compares only the rings: the triangles
-/// are a tessellation of them.
+/// Z coordinates in meters, in the order of the points across all rings,
+/// including repeated points at the ends of closed rings.
+#[derive(Clone, Debug, PartialEq, Wire)]
+pub struct Heights {
+    pub mode: HeightMode,
+    pub meters: Vec<f32>,
+}
+
+/// A feature's lines or rings in tile coordinates. Equality compares their
+/// positions, including heights, and ignores any tessellation. Mutable access
+/// to the rings drops the heights, whose indices would no longer be valid.
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
+    heights: Option<Arc<Heights>>,
     /// The pre-tessellated triangles of an MLT polygon feature.
-    /// Clones share them, such as an overzoomed tile's copies of its ancestor's geometry.
     triangles: Option<Arc<[u32]>>,
 }
 
 impl GeometryCollection {
     #[must_use]
     pub const fn new() -> Self {
-        GeometryCollection { rings: Vec::new(), triangles: None }
+        Self { rings: Vec::new(), heights: None, triangles: None }
+    }
+
+    /// The geometry's heights, if its positions carry Z.
+    #[must_use]
+    pub fn heights(&self) -> Option<&Heights> {
+        self.heights.as_deref()
+    }
+
+    /// Attaches the heights, failing unless there is one per point.
+    pub fn set_heights(&mut self, heights: Arc<Heights>) -> Result<(), Error> {
+        if heights.meters.len() != self.rings.iter().map(Vec::len).sum::<usize>() {
+            return Err(Error::invalid_argument("expected one height per geometry point"));
+        }
+        self.heights = Some(heights);
+        Ok(())
     }
 
     /// The triangles of a pre-tessellated polygon: three indices per
@@ -49,13 +73,13 @@ impl GeometryCollection {
 
 impl PartialEq for GeometryCollection {
     fn eq(&self, other: &Self) -> bool {
-        self.rings == other.rings
+        self.rings == other.rings && self.heights == other.heights
     }
 }
 
 impl From<Vec<GeometryCoordinates>> for GeometryCollection {
     fn from(rings: Vec<GeometryCoordinates>) -> Self {
-        GeometryCollection { rings, triangles: None }
+        Self { rings, ..Self::new() }
     }
 }
 
@@ -68,7 +92,30 @@ impl Deref for GeometryCollection {
 
 impl DerefMut for GeometryCollection {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.heights = None;
         &mut self.rings
+    }
+}
+
+impl Wire for GeometryCollection {
+    fn write(&self, w: &mut Writer<'_>) {
+        self.rings.write(w);
+        self.heights.write(w);
+        mln_wire::write_seq(w, self.triangles());
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        let mut geometry = Self::from(Vec::read(r)?);
+        if let Some(heights) = Option::read(r)?
+            && geometry.set_heights(heights).is_err()
+        {
+            return r.fail("invalid geometry heights");
+        }
+        let triangles = Vec::<u32>::read(r)?;
+        if !triangles.is_empty() {
+            geometry.set_triangles(triangles.into());
+        }
+        Some(geometry)
     }
 }
 
@@ -142,6 +189,21 @@ mod tests {
         assert!(Feature.properties().is_empty());
         assert_eq!(Feature.id(), Identifier::Null);
         assert!(Feature.geometries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn heights_correspond_to_the_points_across_rings() {
+        let mut geometry =
+            GeometryCollection::from(vec![vec![Point::new(1, 2), Point::new(1, 2)], vec![Point::new(3, 4)]]);
+        let flat = geometry.clone();
+        let heights = |meters| Arc::new(Heights { mode: HeightMode::Absolute, meters });
+        assert!(geometry.set_heights(heights(vec![0.0, 1.0])).is_err());
+        geometry.set_heights(heights(vec![-1.0, 1.0, 2.0])).unwrap();
+        assert_ne!(geometry, flat);
+        let copy = geometry.clone();
+        geometry[0].reverse();
+        assert_eq!(geometry, flat);
+        assert_eq!(copy.heights().unwrap().meters, [-1.0, 1.0, 2.0]);
     }
 
     /// Clones keep the triangles, and equality ignores them.

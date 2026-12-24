@@ -21,7 +21,7 @@ pub use convert::{
     convert_geometry_to_world, signed_area, to_geometry_collection,
 };
 pub use item::{Feature, Identifier, PropertyMap};
-pub use tile_feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
+pub use tile_feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature, Heights};
 pub use value::{Value, ValueObject, ValueRef};
 
 pub use crate::geometry::FeatureType;
