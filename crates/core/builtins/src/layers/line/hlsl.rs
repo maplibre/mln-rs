@@ -31,33 +31,45 @@ const FINISH_RAISED_LINE: &str = r"
 }
 ";
 
-const PROJECT_LINE: &str = r"
-// The maximum allowed miter limit is 2.0 at the moment. The extrude normal is stored
-// in a byte (-128..127). We scale regular normals up to length 63, but there are also
-// 'special' normals that have a bigger length (of up to 126 in this case).
-#define LINE_NORMAL_SCALE (1.0 / 63.0)
-
-void project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
-
+macro_rules! line_geometry {
+    (Map, helpers) => { "" };
+    (Viewport, helpers) => {
+        r"
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+float3 line_right(float4 at, float4 before, float4 after, float2 units, float side, float turn, float min_cos, float2 lengths, float focal) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    float2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    float2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : float2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    float2 per_pixel = lengths * focal * at.w / max(float2(length(arrives), length(leaves)), float2(shortest, shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    float2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle < (sin_angle * side > 0.0 ? 0.5 : min_cos)) {
+        float angle = atan2(sin_angle, cos_angle) * turn;
+        way = float2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    float2 right = float2(-way.y, way.x);
+    float along = lerp(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return float3(right, along);
+}
+"
+    };
+    (Map, project) => {
+        r"
     float2 a_extrude = float2(input.a_data.xy) - 128.0;
-    float2 pos_normal = float2(input.a_pos_normal);
-    float2 pos = floor(pos_normal * 0.5);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of input.a_pos_normal
-    float2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    output.normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
+    float linesofar = (floor(float(input.a_data.z) * 0.25) + float(input.a_data.w) * 64.0) * 2.0;
+    float farther = 0.0;
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -89,6 +101,65 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.position = applyLayerDepth(mul(MLN_PROJECTION.matrix, float4(pos + offset2 / ratio, 0.0, 1.0)) + projected_extrude);
 #endif
 #endif
+"
+    };
+    (Viewport, project) => {
+        r"
+    float linesofar = float(input.a_join_data.x) * 2.0;
+    float4 center = projectTileFor3D(pos, input.a_heights.y);
+    float4 before = projectTileFor3D(float2(input.a_neighbors.xy), input.a_heights.x);
+    float4 after = projectTileFor3D(float2(input.a_neighbors.zw), input.a_heights.z);
+    float turn = float(input.a_join_data.w) / 63.0;
+    float threshold = float(input.a_join_data.y) / 65534.0;
+    float2 lengths = input.a_lengths;
+    float3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
+    float2 right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    float farther = (-normal.y * outset - offset) * sideways.z;
+    float2 dist = outset * (-normal.y * right + float2(right.y, -right.x) * (float(input.a_join_data.z) - 1.0));
+    float2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
+    output.position = center + float4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    float2 extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    output.tile_x = antimeridianClipX(pos);
+    output.globe_normal = globeSurfaceNormal(pos, float2(0.0, 0.0));
+#endif
+"
+    };
+}
+
+macro_rules! project_line {
+    ($kind:ident) => {
+        concat!(line_geometry!($kind, helpers), r"
+// The maximum allowed miter limit is 2.0 at the moment. The extrude normal is stored
+// in a byte (-128..127). We scale regular normals up to length 63, but there are also
+// 'special' normals that have a bigger length (of up to 126 in this case).
+#define LINE_NORMAL_SCALE (1.0 / 63.0)
+
+float project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
+    // the distance over which the line edge fades out.
+    // Retina devices need a smaller distance to avoid aliasing.
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
+
+    float2 pos_normal = float2(input.a_pos_normal);
+    float2 pos = floor(pos_normal * 0.5);
+
+    // x is 1 if it's a round cap, 0 otherwise
+    // y is 1 if the normal points up, and -1 if it points down
+    // We store these in the least significant bit of input.a_pos_normal
+    float2 normal = pos_normal - 2.0 * pos;
+    normal.y = normal.y * 2.0 - 1.0;
+    output.normal = normal;
+
+    float halfwidth = width / 2.0;
+
+    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
+    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+
+",
+            line_geometry!($kind, project),
+            r"
 #ifdef LINE_HEIGHT
     output.tile_at = (extrudedPos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
 #ifdef PROJECTION_GLOBE
@@ -102,11 +173,16 @@ void project_line(VertexInput input, inout Varyings output, float gapwidth, floa
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
+    return linesofar + farther;
 }
-";
+")
+    };
+}
 
-pub(crate) const LINE: HlslSource = HlslSource {
-    shared: r"
+macro_rules! line_source {
+    ($kind:ident) => {
+        HlslSource {
+            shared: r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -132,9 +208,9 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+            vertex: &[
+                project_line!($kind),
+                r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifdef LINE_GRADIENT
@@ -174,9 +250,9 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        r"
+            ],
+            fragment: &[
+                r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -214,12 +290,19 @@ float4 main(Varyings input) : SV_Target {
     float alpha = clamp(min(dist - (input.width2.y - blur2), input.width2.x - dist) / blur2, 0.0, 1.0);
 
 ",
-        FINISH_RAISED_LINE,
-    ],
-};
+                FINISH_RAISED_LINE,
+            ],
+        }
+    };
+}
 
-pub(crate) const LINE_PATTERN: HlslSource = HlslSource {
-    shared: r"
+pub(crate) const LINE: HlslSource = line_source!(Map);
+pub(crate) const LINE_VIEWPORT: HlslSource = line_source!(Viewport);
+
+macro_rules! line_pattern_source {
+    ($kind:ident) => {
+        HlslSource {
+            shared: r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -250,9 +333,9 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+            vertex: &[
+                project_line!($kind),
+                r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifndef HAS_UNIFORM_u_blur
@@ -292,18 +375,13 @@ Varyings main(VertexInput input) {
     output.floorwidth = unpack_mix_float(input.a_width, drawableVector[ubo_index].floorwidth_t);
 #endif
 
-    const float LINE_DISTANCE_SCALE = 2.0;
-
-    float4 data = float4(input.a_data);
-
-    project_line(input, output, gapwidth, offset, width);
-    output.linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+    output.linesofar = project_line(input, output, gapwidth, offset, width);
     return output;
 }
 ",
-    ],
-    fragment: &[
-        r"
+            ],
+            fragment: &[
+                r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -393,12 +471,19 @@ float4 main(Varyings input) : SV_Target {
     float4 color = lerp(color_a, color_b, fade);
 
 ",
-        FINISH_RAISED_LINE,
-    ],
-};
+                FINISH_RAISED_LINE,
+            ],
+        }
+    };
+}
 
-pub(crate) const LINE_SDF: HlslSource = HlslSource {
-    shared: r"
+pub(crate) const LINE_PATTERN: HlslSource = line_pattern_source!(Map);
+pub(crate) const LINE_PATTERN_VIEWPORT: HlslSource = line_pattern_source!(Viewport);
+
+macro_rules! line_sdf_source {
+    ($kind:ident) => {
+        HlslSource {
+            shared: r"
 struct Varyings {
     float4 position : SV_Position;
     float2 normal : TEXCOORD0;
@@ -432,9 +517,9 @@ struct Varyings {
 #endif
 };
 ",
-    vertex: &[
-        PROJECT_LINE,
-        r"
+            vertex: &[
+                project_line!($kind),
+                r"
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifdef LINE_GRADIENT
@@ -477,12 +562,7 @@ Varyings main(VertexInput input) {
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
-    const float LINE_DISTANCE_SCALE = 2.0;
-
-    float4 data = float4(input.a_data);
-    float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
-
-    project_line(input, output, gapwidth, offset, width);
+    float linesofar = project_line(input, output, gapwidth, offset, width);
 
 #ifdef HAS_UNIFORM_u_dasharray
     float2 patternscale_a = drawableVector[ubo_index].patternscale_a;
@@ -503,9 +583,9 @@ Varyings main(VertexInput input) {
     return output;
 }
 ",
-    ],
-    fragment: &[
-        r"
+            ],
+            fragment: &[
+                r"
 float4 main(Varyings input) : SV_Target {
 #ifdef PROJECTION_GLOBE
     if (clippedAtAntimeridian(input.tile_x)) {
@@ -566,6 +646,11 @@ float4 main(Varyings input) : SV_Target {
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
 ",
-        FINISH_RAISED_LINE,
-    ],
-};
+                FINISH_RAISED_LINE,
+            ],
+        }
+    };
+}
+
+pub(crate) const LINE_SDF: HlslSource = line_sdf_source!(Map);
+pub(crate) const LINE_SDF_VIEWPORT: HlslSource = line_sdf_source!(Viewport);

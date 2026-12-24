@@ -48,6 +48,10 @@ independent of this setting.
 With the default registry, loading a style warns and skips experimental
 properties. Adding a layer or setting a property explicitly returns an error.
 
+- `org.maplibre.mlnrs:line-pitch-alignment` in a line layer's layout controls
+  the width direction of lines with GeoJSON or MLT heights. The default `"map"`
+  keeps the width in the map plane. Use `"viewport"` to face the screen, for
+  example on steep tracks and vertical climbs.
 - `org.maplibre.mlnrs:symbol-collision-groups` in a symbol layer's layout lists
   the groups it belongs to (or computes them with `zoom` and `global-state`
   expressions). Symbols collide with those in any group they share. Omitting the

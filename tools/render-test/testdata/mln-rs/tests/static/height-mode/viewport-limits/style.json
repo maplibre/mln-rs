@@ -1,0 +1,125 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "A turn with miter length √10. At left both joins exceed their limit of 2. At right a limit of 4 keeps the pointed tip."
+    }
+  },
+  "center": [
+    0.01,
+    0.01
+  ],
+  "zoom": 14,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "limit": 2
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0.007,
+                  0.01,
+                  0
+                ],
+                [
+                  0.008,
+                  0.013,
+                  0
+                ],
+                [
+                  0.009,
+                  0.01,
+                  0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "limit": 4
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0.011,
+                  0.01,
+                  0
+                ],
+                [
+                  0.012,
+                  0.013,
+                  0
+                ],
+                [
+                  0.013,
+                  0.01,
+                  0
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "miter",
+      "source": "line",
+      "type": "line",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport",
+        "line-join": "miter",
+        "line-miter-limit": [
+          "get",
+          "limit"
+        ]
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 20
+      }
+    },
+    {
+      "id": "round",
+      "source": "line",
+      "type": "line",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport",
+        "line-join": "round",
+        "line-round-limit": [
+          "get",
+          "limit"
+        ]
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 20,
+        "line-translate": [
+          0,
+          120
+        ]
+      }
+    }
+  ]
+}

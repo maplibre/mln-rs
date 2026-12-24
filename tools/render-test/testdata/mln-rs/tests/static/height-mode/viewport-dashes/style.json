@@ -1,0 +1,88 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The dashes of a line that faces the viewport are cut straight across it, up to its corners.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0.001,
+    0.009
+  ],
+  "zoom": 12.6,
+  "pitch": 60,
+  "bearing": 20,
+  "sources": {
+    "flight": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.02,
+            0,
+            0
+          ],
+          [
+            -0.008,
+            0,
+            0
+          ],
+          [
+            -0.008,
+            0,
+            1100
+          ],
+          [
+            0.008,
+            0,
+            1100
+          ],
+          [
+            0.008,
+            0.01,
+            1100
+          ],
+          [
+            0.008,
+            0.01,
+            0
+          ],
+          [
+            0.02,
+            0.01,
+            0
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "flight",
+      "type": "line",
+      "source": "flight",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 10,
+        "line-dasharray": [
+          1,
+          0.5
+        ]
+      }
+    }
+  ]
+}

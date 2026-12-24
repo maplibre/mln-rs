@@ -13,7 +13,7 @@ use mln_style::layers::Line;
 use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
-use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Position, add_line};
+use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Output, Position, ViewportVertex, add_line};
 
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -90,26 +90,53 @@ struct Stroke<'a> {
 }
 
 impl Stroke<'_> {
-    fn project(&self, at: Position, vertex: LineLayoutVertex) -> Vertex {
+    fn height(&self, at: Position) -> f64 {
         let [x, y] = at.xy;
-        let center = Point::new(f64::from(x), f64::from(y));
-        let scale = self.region.projector.line_scale_at(&center) * f64::from(self.region.pixels_to_tile_units);
-        let normal = DVec2::new(f64::from(vertex.a1[0] & 1), f64::from((vertex.a1[1] & 1) * 2 - 1));
-        let extrude = DVec2::new(f64::from(vertex.a2[0]) - 128.0, f64::from(vertex.a2[1]) - 128.0);
-        let offset = DVec2::from_array(vertex.a3.map(f64::from));
-        let point = DVec2::new(center.x, center.y)
-            + (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
         let ground = if self.relative { self.region.ground_height(Point::new(x, y)) } else { 0.0 };
-        let height = ground + f64::from(at.z);
+        ground + f64::from(at.z)
+    }
+
+    fn projected(&self, point: DVec2, height: f64) -> (DVec2, f64) {
         let drawn = point + self.translate;
         let shown = self.region.projector.project_as_drawn(&Point::new(drawn.x, drawn.y), height);
         let screen = (DVec2::new(shown.point.x, shown.point.y) + 1.0) * 0.5 * self.size;
-        Vertex {
-            position: point.extend(height),
-            center: DVec2::new(center.x, center.y),
-            normal,
-            screen,
-            distance: shown.signed_distance_from_camera,
+        (screen, shown.signed_distance_from_camera)
+    }
+
+    fn map_vertex(&self, at: Position, vertex: LineLayoutVertex, height: f64) -> Vertex {
+        let center = DVec2::from_array(at.xy.map(f64::from));
+        let scale = self.region.projector.line_scale_at(&Point::new(center.x, center.y))
+            * f64::from(self.region.pixels_to_tile_units);
+        let normal = normal(vertex.a1);
+        let extrude = DVec2::from_array([vertex.a2[0], vertex.a2[1]].map(f64::from)) - 128.0;
+        let offset = DVec2::from_array(vertex.a3.map(f64::from));
+        let point = center + (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
+        let (screen, distance) = self.projected(point, height);
+        Vertex { position: point.extend(height), center, normal, screen, distance }
+    }
+
+    fn facing_corner(&self, at: Position, pair: [Position; 2], vertices: &[ViewportVertex], shown: &mut Vec<Vertex>) {
+        let center = DVec2::from_array(at.xy.map(f64::from));
+        let height = self.height(at);
+        let (screen, w) = self.projected(center, height);
+        // Form the tangents in pixels with Y down, before the perspective divide.
+        let flip = DVec2::new(1.0, -1.0);
+        let [back, forward] = pair.map(|p| {
+            if p == at {
+                return DVec2::ZERO;
+            }
+            let (pixels, distance) = self.projected(DVec2::from_array(p.xy.map(f64::from)), self.height(p));
+            (pixels - screen) * flip * (distance / w)
+        });
+        for &vertex in vertices {
+            let normal = normal(vertex.pos_normal);
+            let side = -normal.y;
+            let [_, threshold, cap, turn] = vertex.join;
+            let right = facing_right(-back, forward, side, f64::from(turn) / 63.0, f64::from(threshold) / 65534.0);
+            let cap = -right.perp() * (f64::from(cap) - 1.0);
+            let delta = right * (side * self.half_width + self.offset) + cap * self.half_width;
+            let screen = screen + delta * flip * (self.region.view.camera_to_center_distance() / w);
+            shown.push(Vertex { position: center.extend(height), center, normal, screen, distance: w });
         }
     }
 
@@ -270,6 +297,31 @@ impl Bounds {
     }
 }
 
+fn normal(pos: [i16; 2]) -> DVec2 {
+    DVec2::new(f64::from(pos[0] & 1), f64::from((pos[1] & 1) * 2 - 1))
+}
+
+fn facing_right(mut incoming: DVec2, mut outgoing: DVec2, side: f64, turn: f64, threshold: f64) -> DVec2 {
+    if outgoing.length() <= 1e-4 {
+        outgoing = if incoming.length() > 1e-4 { incoming } else { DVec2::X };
+    }
+    if incoming.length() <= 1e-4 {
+        incoming = outgoing;
+    }
+    let a = incoming.normalize();
+    let b = outgoing.normalize();
+    let cos = a.dot(b);
+    let sin = a.perp_dot(b);
+    let half = (0.5 + 0.5 * cos).max(0.0).sqrt();
+    let min_cos = if sin * side > 0.0 { 0.5 } else { threshold };
+    let way = if half < min_cos {
+        DVec2::from_angle(sin.atan2(cos) * turn).rotate(a)
+    } else {
+        (a + b) / (2.0 * half * half).max(1e-6)
+    };
+    way.perp()
+}
+
 /// Clip an area query's triangle before the perspective divide.
 fn clip(polygon: &mut SmallVec<[Vertex; 8]>, side: impl Fn(Vertex) -> f64) {
     let Some(mut a) = polygon.last().copied() else { return };
@@ -343,6 +395,7 @@ pub(crate) fn hit(
         subdivision.terrain > 1,
     );
     let (mut positions, mut vertices, mut shown) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut facing, mut corners) = (Vec::new(), Vec::new());
     let mut scratch = LineScratch::default();
     let mut meters = heights.meters.as_slice();
     let mut nearest = f64::INFINITY;
@@ -351,9 +404,28 @@ pub(crate) fn hit(
         positions.clear();
         vertices.clear();
         shown.clear();
-        let elevation = Elevation { meters, units_per_meter, granularity, vertices: &mut positions };
-        add_line(&mut vertices, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
-        shown.extend(positions.iter().zip(&vertices).map(|(&at, &v)| stroke.project(at, v)));
+        let output = if bucket.mesh.viewport() {
+            corners.clear();
+            facing.clear();
+            Output::Viewport { vertices: &mut facing, corners: &mut corners }
+        } else {
+            Output::Map { vertices: &mut vertices, positions: Some(&mut positions) }
+        };
+        let elevation = Elevation { meters, units_per_meter, granularity };
+        add_line(output, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
+        shown.reserve(vertices.len() + facing.len());
+        if bucket.mesh.viewport() {
+            for corner in &corners {
+                let [a, at, b] = corner.points;
+                stroke.facing_corner(at, [a, b], &facing[shown.len()..corner.end as usize], &mut shown);
+            }
+        } else {
+            for run in positions.chunk_by(|a, b| a == b) {
+                let height = stroke.height(run[0]);
+                let start = shown.len();
+                shown.extend(vertices[start..start + run.len()].iter().map(|&v| stroke.map_vertex(run[0], v, height)));
+            }
+        }
         for indices in &scratch.triangles {
             let triangle = indices.map(|i| shown[i as usize]);
             if let Some(distance) = stroke.distance(triangle, &query) {

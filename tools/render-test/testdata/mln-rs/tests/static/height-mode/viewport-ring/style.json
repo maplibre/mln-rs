@@ -1,0 +1,76 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "The translucent outline has the same coverage at all four corners, including where the ring closes."
+    }
+  },
+  "center": [
+    0.01,
+    0.01
+  ],
+  "zoom": 14,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0.007,
+              0.007,
+              100
+            ],
+            [
+              0.013,
+              0.007,
+              100
+            ],
+            [
+              0.013,
+              0.013,
+              100
+            ],
+            [
+              0.007,
+              0.013,
+              100
+            ],
+            [
+              0.007,
+              0.007,
+              100
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "outline",
+      "source": "line",
+      "type": "line",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport",
+        "line-join": "bevel"
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 44,
+        "line-opacity": 0.5
+      }
+    }
+  ]
+}

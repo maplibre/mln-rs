@@ -346,7 +346,7 @@ impl PatternLayoutSpec for LineLayoutSpec {
     ) {
         cx.index(index, geometry);
         bucket.add_geometry(geometry, feature, cx.canonical(), cx.world(), tessellator);
-        let length = bucket.vertices.len();
+        let length = bucket.vertex_count();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
     }
     fn has_data(bucket: &LineBucket) -> bool {

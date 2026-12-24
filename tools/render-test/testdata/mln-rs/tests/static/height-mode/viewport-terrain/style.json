@@ -1,0 +1,75 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A viewport-facing line follows the exaggerated terrain at a 400 m offset.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    11.52,
+    47.36
+  ],
+  "zoom": 11,
+  "pitch": 60,
+  "terrain": {
+    "source": "terrain",
+    "exaggeration": 1.5
+  },
+  "sources": {
+    "repeat": {
+      "type": "raster",
+      "tiles": [
+        "local://tiles/white-with-x.png"
+      ],
+      "tileSize": 256
+    },
+    "terrain": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/terrain-shading/{z}-{x}-{y}.terrain.png"
+      ],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "high": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            11.42,
+            47.34,
+            400
+          ],
+          [
+            11.62,
+            47.38,
+            400
+          ]
+        ]
+      },
+      "heightMode": "ground"
+    }
+  },
+  "layers": [
+    {
+      "id": "repeat",
+      "type": "raster",
+      "source": "repeat"
+    },
+    {
+      "id": "high",
+      "type": "line",
+      "source": "high",
+      "paint": {
+        "line-color": "blue",
+        "line-width": 4
+      },
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}

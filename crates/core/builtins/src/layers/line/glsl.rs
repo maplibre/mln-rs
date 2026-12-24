@@ -78,6 +78,7 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
+
 "#
     };
 }
@@ -116,22 +117,45 @@ macro_rules! finish_raised_line {
     };
 }
 
-macro_rules! project_line {
-    () => {
+macro_rules! line_geometry {
+    (Map, helpers) => { "" };
+    (Viewport, helpers) => {
         r"
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
+// Project the incoming and outgoing tangents before choosing a join.
+// Homogeneous differences preserve direction across the camera plane.
+vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float turn, float min_cos, vec2 lengths, float focal) {
+    // Which way a point moves, however far it goes, even from behind the camera.
+    vec2 arrives = (at.xy * before.w - before.xy * at.w) * units;
+    vec2 leaves = (after.xy * at.w - at.xy * after.w) * units;
+    float shortest = 1e-4 * at.w * at.w;
+    if (length(leaves) <= shortest) {
+        leaves = length(arrives) > shortest ? arrives : vec2(1.0, 0.0);
+    }
+    if (length(arrives) <= shortest) {
+        arrives = leaves;
+    }
+    vec2 per_pixel = lengths * focal * at.w / max(vec2(length(arrives), length(leaves)), vec2(shortest, shortest));
+    arrives = normalize(arrives);
+    leaves = normalize(leaves);
+    float cos_angle = dot(arrives, leaves);
+    float cos_half_angle = sqrt(max(0.5 + 0.5 * cos_angle, 0.0));
+    vec2 way = (arrives + leaves) / max(2.0 * cos_half_angle * cos_half_angle, 1e-6);
+    float sin_angle = arrives.x * leaves.y - arrives.y * leaves.x;
+    if (cos_half_angle < (sin_angle * side > 0.0 ? 0.5 : min_cos)) {
+        float angle = atan(sin_angle, cos_angle) * turn;
+        way = vec2(arrives.x * cos(angle) - arrives.y * sin(angle), arrives.x * sin(angle) + arrives.y * cos(angle));
+    }
+    vec2 right = vec2(-way.y, way.x);
+    float along = mix(dot(right, arrives) * per_pixel.x, dot(right, leaves) * per_pixel.y, turn);
+    return vec3(right, along);
+}
+"
+    };
+    (Map, project) => {
+        r"
+    vec2 a_extrude = vec2(a_data.xy) - 128.0;
+    float linesofar = (floor(float(a_data.z) * 0.25) + float(a_data.w) * 64.0) * 2.0;
+    highp float farther = 0.0;
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
@@ -163,6 +187,53 @@ macro_rules! project_line {
     gl_Position = applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
 #endif
 #endif
+"
+    };
+    (Viewport, project) => {
+        r"
+    float linesofar = float(a_join_data.x) * 2.0;
+    vec4 center = projectTileFor3D(pos, a_heights.y);
+    vec4 before = projectTileFor3D(vec2(a_neighbors.xy), a_heights.x);
+    vec4 after = projectTileFor3D(vec2(a_neighbors.zw), a_heights.z);
+    highp float turn = float(a_join_data.w) / 63.0;
+    highp float threshold = float(a_join_data.y) / 65534.0;
+    vec2 lengths = a_lengths;
+    vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
+    vec2 right = sideways.xy;
+    // Correct the distance at a miter so dashes end across the stroke.
+    highp float farther = (-normal.y * outset - offset) * sideways.z;
+    vec2 dist = outset * (-normal.y * right + vec2(right.y, -right.x) * (float(a_join_data.z) - 1.0));
+    vec2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
+    vec4 projected_extrude = vec4(dist * to_clip, 0.0, 0.0);
+    gl_Position = center + vec4(-offset * right * to_clip, 0.0, 0.0) + projected_extrude;
+    vec2 extrudedPos = pos;
+#ifdef PROJECTION_GLOBE
+    v_tile_x = antimeridianClipX(pos);
+    v_globe_normal = globeSurfaceNormal(pos, vec2(0.0, 0.0));
+#endif
+"
+    };
+}
+
+macro_rules! project_line {
+    ($kind:ident) => {
+        concat!(r"
+
+    // x is 1 if it's a round cap, 0 otherwise
+    // y is 1 if the normal points up, and -1 if it points down
+    // We store these in the least significant bit of a_pos_normal
+    mediump vec2 normal = pos_normal - 2.0 * pos;
+    normal.y = normal.y * 2.0 - 1.0;
+    v_normal = normal;
+
+    float halfwidth = width / 2.0;
+
+    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
+    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+
+",
+            line_geometry!($kind, project),
+            r"
 #ifdef LINE_HEIGHT
     v_tile_at = (extrudedPos - MLN_ELEM(drawableVector).tile_part.xy) * MLN_ELEM(drawableVector).tile_part.zw;
 #ifdef PROJECTION_GLOBE
@@ -176,14 +247,17 @@ macro_rules! project_line {
     v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     v_width2 = vec2(outset, inset);
-"
+")
     };
 }
 
-pub(crate) const LINE: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+macro_rules! line_source {
+    ($kind:ident) => {
+        GlslSource {
+            vertex: concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
@@ -257,15 +331,14 @@ void main() {
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
 
-    vec2 a_extrude = vec2(a_data.xy) - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
-        project_line!(),
-        r"}
+                project_line!($kind),
+                r"}
 ",
-    ),
-    fragment: concat!(
-        r"
+            ),
+            fragment: concat!(
+                r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -338,18 +411,27 @@ void main() {
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    ),
-};
+            ),
+        }
+    };
+}
+
+pub(crate) const LINE: GlslSource = line_source!(Map);
+pub(crate) const LINE_VIEWPORT: GlslSource = line_source!(Viewport);
 
 pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
+pub(crate) const LINE_VIEWPORT_ES: GlslEsSource = LINE_VIEWPORT.es(&LINE_DECLARATIONS);
 
-pub(crate) const LINE_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+macro_rules! line_pattern_source {
+    ($kind:ident) => {
+        GlslSource {
+            vertex: concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
@@ -428,19 +510,16 @@ void main() {
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
-    const float LINE_DISTANCE_SCALE = 2.0;
 
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
-        project_line!(),
-        r"    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+                project_line!($kind),
+                r"    v_linesofar = linesofar + farther;
 }
 ",
-    ),
-    fragment: concat!(
-        r"#ifdef GL_ES
+            ),
+            fragment: concat!(
+                r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -571,18 +650,27 @@ void main() {
     vec4 color = mix(color_a, color_b, fade);
 
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    ),
-};
+            ),
+        }
+    };
+}
+
+pub(crate) const LINE_PATTERN: GlslSource = line_pattern_source!(Map);
+pub(crate) const LINE_PATTERN_VIEWPORT: GlslSource = line_pattern_source!(Viewport);
 
 pub(crate) const LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
+pub(crate) const LINE_PATTERN_VIEWPORT_ES: GlslEsSource = LINE_PATTERN_VIEWPORT.es(&LINE_PATTERN_DECLARATIONS);
 
-pub(crate) const LINE_SDF: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+macro_rules! line_sdf_source {
+    ($kind:ident) => {
+        GlslSource {
+            vertex: concat!(
+                line_constants!(),
+                line_geometry!($kind, helpers),
+                r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
@@ -673,15 +761,11 @@ void main() {
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
-    const float LINE_DISTANCE_SCALE = 2.0;
 
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
-    float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
-        project_line!(),
-        r"
+                project_line!($kind),
+                r"
     highp vec2 patternscale_a;
     highp vec2 patternscale_b;
     highp float tex_y_a;
@@ -700,13 +784,13 @@ void main() {
     tex_y_b = tex_y_a;
     v_dash_width = a_dasharray.z;
 #endif
-    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
+    v_tex_a = vec2((linesofar + farther) * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
+    v_tex_b = vec2((linesofar + farther) * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
-    ),
-    fragment: concat!(
-        r"
+            ),
+            fragment: concat!(
+                r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -814,10 +898,16 @@ void main() {
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
 ",
-        finish_raised_line!(),
-        r"}
+                finish_raised_line!(),
+                r"}
 ",
-    ),
-};
+            ),
+        }
+    };
+}
+
+pub(crate) const LINE_SDF: GlslSource = line_sdf_source!(Map);
+pub(crate) const LINE_SDF_VIEWPORT: GlslSource = line_sdf_source!(Viewport);
 
 pub(crate) const LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);
+pub(crate) const LINE_SDF_VIEWPORT_ES: GlslEsSource = LINE_SDF_VIEWPORT.es(&LINE_SDF_DECLARATIONS);

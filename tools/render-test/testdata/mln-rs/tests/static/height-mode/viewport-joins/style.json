@@ -1,0 +1,204 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "Miter, bevel and round joins, and butt, square and round caps, of lines that face the viewport."
+    }
+  },
+  "center": [
+    0,
+    0.003
+  ],
+  "zoom": 13,
+  "pitch": 50,
+  "sources": {
+    "miter": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00804,
+            -0.008,
+            0
+          ],
+          [
+            -0.00357,
+            -0.008,
+            300
+          ],
+          [
+            -0.00089,
+            -0.008,
+            0
+          ],
+          [
+            0.00179,
+            -0.008,
+            500
+          ],
+          [
+            0.00536,
+            -0.008,
+            500
+          ],
+          [
+            0.00536,
+            -0.008,
+            100
+          ],
+          [
+            0.00804,
+            -0.008,
+            100
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "bevel": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.00949,
+            0.002999999999999999,
+            0
+          ],
+          [
+            -0.00422,
+            0.002999999999999999,
+            300
+          ],
+          [
+            -0.00105,
+            0.002999999999999999,
+            0
+          ],
+          [
+            0.00211,
+            0.002999999999999999,
+            500
+          ],
+          [
+            0.00632,
+            0.002999999999999999,
+            500
+          ],
+          [
+            0.00632,
+            0.002999999999999999,
+            100
+          ],
+          [
+            0.00949,
+            0.002999999999999999,
+            100
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    },
+    "round": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -0.01116,
+            0.013999999999999999,
+            0
+          ],
+          [
+            -0.00496,
+            0.013999999999999999,
+            300
+          ],
+          [
+            -0.00124,
+            0.013999999999999999,
+            0
+          ],
+          [
+            0.00248,
+            0.013999999999999999,
+            500
+          ],
+          [
+            0.00744,
+            0.013999999999999999,
+            500
+          ],
+          [
+            0.00744,
+            0.013999999999999999,
+            100
+          ],
+          [
+            0.01116,
+            0.013999999999999999,
+            100
+          ]
+        ]
+      },
+      "heightMode": "absolute"
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "miter",
+      "type": "line",
+      "source": "miter",
+      "layout": {
+        "line-join": "miter",
+        "line-cap": "butt",
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "line-color": "blue",
+        "line-width": 12,
+        "line-opacity": 0.5
+      }
+    },
+    {
+      "id": "bevel",
+      "type": "line",
+      "source": "bevel",
+      "layout": {
+        "line-join": "bevel",
+        "line-cap": "square",
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "line-color": "green",
+        "line-width": 12,
+        "line-opacity": 0.5
+      }
+    },
+    {
+      "id": "round",
+      "type": "line",
+      "source": "round",
+      "layout": {
+        "line-join": "round",
+        "line-cap": "round",
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "line-color": "red",
+        "line-width": 12,
+        "line-opacity": 0.5
+      }
+    }
+  ]
+}

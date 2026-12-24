@@ -168,7 +168,7 @@ pub(crate) struct LineClip {
 }
 
 /// A line position in tile coordinates and meters. Raised meshes keep
-/// one per vertex so they can sample the terrain at the centerline.
+/// one per map vertex or viewport corner to sample the terrain.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Position {
@@ -205,6 +205,18 @@ impl Position {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Center {
+    at: Position,
+    grid: bool,
+}
+
+impl Center {
+    fn source(at: Position) -> Self {
+        Self { at, grid: false }
+    }
+}
+
 /// Terrain toggles trigger a new layout. Only ground offsets need the terrain grid.
 pub(crate) fn pieces(mode: HeightMode, granularity: u32, terrain: bool) -> u32 {
     if terrain && mode == HeightMode::Ground { granularity.max(FrameGround::MESH_SIZE) } else { granularity }
@@ -212,16 +224,10 @@ pub(crate) fn pieces(mode: HeightMode, granularity: u32, terrain: bool) -> u32 {
 
 /// Subdivides at the same grid as a flat line. A segment with no
 /// horizontal length can still carry a change in height.
-pub(crate) fn raised_positions(
-    out: &mut Vec<Position>,
-    line: &[Point<i16>],
-    meters: &[f32],
-    granularity: u32,
-    closed: bool,
-) {
+fn raised_positions(out: &mut Vec<Center>, line: &[Point<i16>], meters: &[f32], granularity: u32, closed: bool) {
     let mut positions = line.iter().zip(meters).map(|(&p, &z)| Position::new(p, z));
     let Some(first) = positions.next() else { return };
-    out.push(first);
+    out.push(Center::source(first));
     let cell_size = (f64::from(EXTENT) / f64::from(granularity.max(1))).floor().max(1.0);
     let mut start = first;
     for end in positions.chain(closed.then_some(first)) {
@@ -229,39 +235,71 @@ pub(crate) fn raised_positions(
             grid_crossings(start.point(), end.point(), cell_size, |t, xy| {
                 let xy = [xy.x as i16, xy.y as i16];
                 // A grid corner can round both crossings to one position.
-                if xy != end.xy && out.last().is_none_or(|p| p.xy != xy) {
-                    out.push(Position { xy, z: start.interpolate(end, t).z });
+                if xy != end.xy && out.last().is_none_or(|p| p.at.xy != xy) {
+                    out.push(Center { at: Position { xy, z: start.interpolate(end, t).z }, grid: true });
                 }
             });
         }
-        out.push(end);
+        if end != start {
+            out.push(Center::source(end));
+        }
         start = end;
     }
 }
 
-/// Vertex heights of a source line and the positions of the resulting mesh.
-pub(crate) struct Elevation<'a> {
-    pub(crate) meters: &'a [f32],
-    pub(crate) units_per_meter: f64,
-    pub(crate) granularity: u32,
-    pub(crate) vertices: &'a mut Vec<Position>,
+/// A viewport corner shares a height sample with all the vertices up to
+/// `end` (exclusive), including any pair that resets the dash distance.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct ViewportCorner {
+    pub(super) points: [Position; 3],
+    pub(super) end: u32,
 }
 
-/// The buffers that meshing a line reuses.
+/// Static inputs for a join formed in screen space. Only the three heights
+/// need updating when the terrain changes.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct ViewportVertex {
+    pub(super) pos_normal: [i16; 2],
+    // Distance, minimum cosine, cap direction + 1, fraction along the join.
+    pub(super) join: [u16; 4],
+    neighbors: [i16; 4],
+    lengths: [f32; 2],
+}
+
+mln_engine::vertex_attributes!(ViewportVertex {
+    pos_normal => "pos_normal": Short2,
+    join => "join_data": UShort4,
+    neighbors => "neighbors": Short4,
+    lengths => "lengths": Float2,
+});
+
+pub(super) struct Elevation<'a> {
+    pub(super) meters: &'a [f32],
+    pub(super) units_per_meter: f64,
+    pub(super) granularity: u32,
+}
+
+pub(super) enum Output<'a> {
+    Map { vertices: &'a mut Vec<LineLayoutVertex>, positions: Option<&'a mut Vec<Position>> },
+    Viewport { vertices: &'a mut Vec<ViewportVertex>, corners: &'a mut Vec<ViewportCorner> },
+}
+
 #[derive(Default)]
 pub(crate) struct LineScratch {
-    points: Vec<Position>,
+    points: Vec<Center>,
     pub(super) triangles: Vec<[u32; 3]>,
 }
 
-/// Adds the mesh of `line` to `vertices`, and packs its triangles for drawing
+/// Adds the mesh of `line` to `output`, and packs its triangles for drawing
 /// when requested. Queries use the strip indices in `scratch` directly.
 /// A clipped line also adds a [`LineProgressVertex`] for each vertex to
 /// `progress`. A line of fewer than two distinct points, or a ring of fewer
 /// than three, adds nothing.
 /// Returns the length in tile units for the color ramp of a clipped line.
-pub(crate) fn add_line(
-    vertices: &mut Vec<LineLayoutVertex>,
+pub(super) fn add_line(
+    output: Output<'_>,
     progress: &mut Vec<LineProgressVertex>,
     triangles: Option<&mut Indexed<'_>>,
     scratch: &mut LineScratch,
@@ -272,14 +310,14 @@ pub(crate) fn add_line(
     scratch.triangles.clear();
     let points = &mut scratch.points;
     points.clear();
-    let (units_per_meter, raised) = if let Some(elevation) = elevation {
+    let units_per_meter = if let Some(elevation) = elevation {
         raised_positions(points, line, elevation.meters, elevation.granularity, options.closed);
-        (elevation.units_per_meter, Some(elevation.vertices))
+        elevation.units_per_meter
     } else {
-        points.extend(line.iter().map(|&p| Position::new(p, 0.0)));
-        (0.0, None)
+        points.extend(line.iter().map(|&p| Center::source(Position::new(p, 0.0))));
+        points.dedup();
+        0.0
     };
-    points.dedup();
     if options.closed && points.first() != points.last() {
         points.push(points[0]);
     }
@@ -289,47 +327,39 @@ pub(crate) fn add_line(
 
     let clip = options
         .clip
-        .map(|clip| Clip { clip, length: points.windows(2).map(|s| s[0].distance(s[1], units_per_meter)).sum() });
-    let first = vertices.len();
-    let mut buffers = Buffers { vertices, progress: clip.is_some().then_some(progress), raised };
-    Strip {
-        buffers: &mut buffers,
-        first,
-        triangles: &mut scratch.triangles,
-        last: [None; 2],
-        distance: 0.0,
-        units_per_meter,
-        clip,
-    }
-    .add_line(points, options);
-    if let Some(triangles) = triangles {
-        triangles.add(&mut buffers, first, scratch.triangles.iter().copied());
+        .map(|clip| Clip { clip, length: points.windows(2).map(|s| s[0].at.distance(s[1].at, units_per_meter)).sum() });
+    let progress = clip.is_some().then_some(progress);
+    let strip = Strip { triangles: &mut scratch.triangles, last: [None; 2], distance: 0.0, units_per_meter, clip };
+    match output {
+        Output::Map { vertices, positions } => {
+            let first = vertices.len();
+            let mut map = Builder { buffers: MapBuffers { vertices, positions, progress }, first, strip };
+            map.add_line(points, options);
+            if let Some(indexes) = triangles {
+                indexes.add(&mut map.buffers, first, map.strip.triangles.iter().copied());
+            }
+        }
+        Output::Viewport { vertices, corners } => {
+            let first = vertices.len();
+            let start = corners.len();
+            let mut viewport = Builder {
+                buffers: ViewportBuffers { vertices, corners, progress, first, corner_ids: Vec::new() },
+                first,
+                strip,
+            };
+            viewport.add_line(points, options);
+            if let Some(indexes) = triangles {
+                // Only oversized strips need random access to a vertex's corner.
+                if viewport.buffers.vertices.len() - first > crate::layers::segments::MAX_SEGMENT_VERTICES {
+                    for (i, corner) in viewport.buffers.corners.iter().enumerate().skip(start) {
+                        viewport.buffers.corner_ids.resize(corner.end as usize - first, i as u32);
+                    }
+                }
+                indexes.add(&mut viewport.buffers, first, viewport.strip.triangles.iter().copied());
+            }
+        }
     }
     clip.map_or(0.0, |clip| clip.length)
-}
-
-/// The attributes of a vertex travel together when a segment runs out
-/// of 16-bit indices and the next segment repeats some of its vertices.
-struct Buffers<'a> {
-    vertices: &'a mut Vec<LineLayoutVertex>,
-    progress: Option<&'a mut Vec<LineProgressVertex>>,
-    raised: Option<&'a mut Vec<Position>>,
-}
-
-impl VertexBuffer for Buffers<'_> {
-    fn len(&self) -> usize {
-        self.vertices.len()
-    }
-
-    fn push_copy(&mut self, source: usize) {
-        self.vertices.push_copy(source);
-        if let Some(progress) = &mut self.progress {
-            progress.push_copy(source);
-        }
-        if let Some(raised) = &mut self.raised {
-            raised.push_copy(source);
-        }
-    }
 }
 
 /// The part of the whole line a line is; see [`LineOptions::clip`].
@@ -451,24 +481,203 @@ impl Corner {
     }
 }
 
-/// A triangle strip being added to a line's vertices.
-struct Strip<'a, 'b> {
-    buffers: &'a mut Buffers<'b>,
-    units_per_meter: f64,
-    /// The line's first vertex, which the triangles count from.
+struct MapBuffers<'a> {
+    vertices: &'a mut Vec<LineLayoutVertex>,
+    positions: Option<&'a mut Vec<Position>>,
+    progress: Option<&'a mut Vec<LineProgressVertex>>,
+}
+
+impl VertexBuffer for MapBuffers<'_> {
+    fn len(&self) -> usize {
+        self.vertices.len()
+    }
+
+    fn push_copy(&mut self, source: usize) {
+        self.vertices.push_copy(source);
+        if let Some(progress) = &mut self.progress {
+            progress.push_copy(source);
+        }
+        if let Some(positions) = &mut self.positions {
+            positions.push_copy(source);
+        }
+    }
+}
+
+struct ViewportBuffers<'a> {
+    vertices: &'a mut Vec<ViewportVertex>,
+    corners: &'a mut Vec<ViewportCorner>,
+    progress: Option<&'a mut Vec<LineProgressVertex>>,
     first: usize,
+    corner_ids: Vec<u32>,
+}
+
+impl VertexBuffer for ViewportBuffers<'_> {
+    fn len(&self) -> usize {
+        self.vertices.len()
+    }
+
+    fn push_copy(&mut self, source: usize) {
+        self.vertices.push_copy(source);
+        if let Some(progress) = &mut self.progress {
+            progress.push_copy(source);
+        }
+        let points = self.corners[self.corner_ids[source - self.first] as usize].points;
+        self.corners.push(ViewportCorner { points, end: self.vertices.len() as u32 });
+    }
+}
+
+struct Builder<'a, B> {
+    buffers: B,
+    first: usize,
+    strip: Strip<'a>,
+}
+
+/// Geometry-independent triangle and distance state of one line.
+struct Strip<'a> {
+    units_per_meter: f64,
     triangles: &'a mut Vec<[u32; 3]>,
-    /// The two vertices the next one makes a triangle with.
     last: [Option<u32>; 2],
-    /// How far along the line the vertices being added are, in tile units.
     distance: f64,
     clip: Option<Clip>,
 }
 
-impl Strip<'_, '_> {
+impl Strip<'_> {
+    fn vertex(&mut self, index: u32, progress: &mut Option<&mut Vec<LineProgressVertex>>) -> u32 {
+        if let [Some(a), Some(b)] = self.last {
+            self.triangles.push([a, b, index]);
+        }
+        let distance = match self.clip {
+            // The fraction of the whole line, in the buffer's range.
+            Some(Clip { clip, length }) => {
+                let fraction = if length > 0.0 { self.distance / length } else { 0.0 };
+                if let Some(progress) = progress {
+                    progress.push(LineProgressVertex { a1: [fraction as f32, clip.row as f32] });
+                }
+                (fraction * (clip.end - clip.start) + clip.start) * (MAX_LINE_DISTANCE - 1.0)
+            }
+            None => self.distance,
+        };
+        (distance * LINE_DISTANCE_SCALE) as u32
+    }
+
+    fn reset(&mut self) -> bool {
+        if self.clip.is_none() && self.distance > MAX_LINE_DISTANCE / 2.0 {
+            self.distance = 0.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl<B> Builder<'_, B> {
+    /// Advance along a segment, emitting pairs where the distance starts
+    /// over before it exceeds the range of the dash attribute.
+    fn advance(&mut self, mut from: Position, to: Position, mut emit: impl FnMut(&mut Self, [Position; 3])) {
+        let mut length = from.distance(to, self.strip.units_per_meter);
+        while self.strip.clip.is_none() && self.strip.distance + length >= MAX_LINE_DISTANCE {
+            // Just past half the range, where the next pair starts it over.
+            let step = (MAX_LINE_DISTANCE / 2.0 - self.strip.distance + 1.0).max(1.0);
+            let reset = from.interpolate(to, step / length);
+            // Bound the work even if a source gives astronomical heights,
+            // or the step is smaller than one unit of height precision.
+            if length > 128.0 * MAX_LINE_DISTANCE || reset == from {
+                length %= MAX_LINE_DISTANCE - self.strip.distance;
+                break;
+            }
+            self.strip.distance += from.distance(reset, self.strip.units_per_meter);
+            emit(self, [from, reset, to]);
+            from = reset;
+            length = from.distance(to, self.strip.units_per_meter);
+        }
+        self.strip.distance += length;
+    }
+}
+
+impl Builder<'_, ViewportBuffers<'_>> {
+    fn add_line(&mut self, points: &[Center], options: &LineOptions) {
+        // The shader fans these pairs across a round join.
+        const ROUND_JOIN: u32 = 6;
+        let n = points.len();
+        let closed = options.closed;
+        let (pairs, miter_limit) = match options.join {
+            LineJoinType::Miter => (2, f64::from(options.miter_limit)),
+            LineJoinType::Round => (ROUND_JOIN, f64::from(options.round_limit)),
+            LineJoinType::Bevel => (2, 1.05),
+        };
+        // An outer miter fits when cos(half angle) >= 1/limit. Use 65534
+        // so the default 2 is exact and reserve 65535 for limits below 1.
+        let threshold = if miter_limit < 1.0 { u16::MAX } else { (65534.0 / miter_limit).round() as u16 };
+        for (i, center) in points.iter().enumerate() {
+            let at = center.at;
+            let before = i.checked_sub(1).or(closed.then(|| n - 2)).map(|i| points[i].at);
+            let after = points.get(i + 1).or(closed.then(|| &points[1])).map(|p| p.at);
+            if i > 0 {
+                self.advance(points[i - 1].at, at, |builder, points| {
+                    builder.corner(points, threshold, 1, LineCapType::Butt);
+                });
+            }
+            // A grid sample can bend on terrain or the globe. Reserve the
+            // fine round fan for authored turns.
+            let count = if center.grid && pairs == ROUND_JOIN { 3 } else { pairs };
+            self.corner([before.unwrap_or(at), at, after.unwrap_or(at)], threshold, count, options.cap);
+        }
+    }
+
+    fn corner(&mut self, points: [Position; 3], threshold: u16, pairs: u32, cap: LineCapType) {
+        let [a, at, b] = points;
+        let lengths = [a, b].map(|p| at.distance(p, self.strip.units_per_meter) as f32);
+        let first = self.strip.last[1].is_none();
+        let mut pair = |along: u16, turn: u16, round: bool| {
+            loop {
+                for side in [0, 1] {
+                    let index = (self.buffers.vertices.len() - self.first) as u32;
+                    let distance = self.strip.vertex(index, &mut self.buffers.progress);
+                    self.buffers.vertices.push(ViewportVertex {
+                        pos_normal: [doubled(at.xy[0]) | i16::from(round), doubled(at.xy[1]) | side],
+                        join: [distance as u16, threshold, along, turn],
+                        neighbors: [a.xy[0], a.xy[1], b.xy[0], b.xy[1]],
+                        lengths,
+                    });
+                    self.strip.last = [self.strip.last[1], Some(index)];
+                }
+                if !self.strip.reset() {
+                    break;
+                }
+            }
+        };
+        if a == at || b == at {
+            let round = cap == LineCapType::Round;
+            if a == at && cap != LineCapType::Butt {
+                pair(0, 0, round);
+            }
+            pair(1, 0, false);
+            if b == at && cap != LineCapType::Butt {
+                pair(2, 0, round);
+            }
+        } else {
+            // A ring starts with the outgoing pair. The closing corner
+            // emits the full fan at the end of the strip.
+            let start = if first { pairs - 1 } else { 0 };
+            for i in start..pairs {
+                let turn = (f64::from(i) * 63.0 / f64::from((pairs - 1).max(1))).round() as u16;
+                pair(1, turn, false);
+            }
+        }
+        self.buffers.corners.push(ViewportCorner { points, end: self.buffers.vertices.len() as u32 });
+    }
+}
+
+impl Builder<'_, MapBuffers<'_>> {
+    fn map_segment(&mut self, from: Position, to: Position, normal: DVec2) {
+        self.advance(from, to, |builder, [_, reset, _]| {
+            builder.add_pair(reset, normal, normal, 0.0, 0.0, VertexRound::Sharp);
+        });
+    }
+
     /// Adds the vertices of `points`, which have no repeated point and
     /// repeat the first at the end of a ring.
-    fn add_line(&mut self, points: &[Position], options: &LineOptions) {
+    fn add_line(&mut self, points: &[Center], options: &LineOptions) {
         let n = points.len();
         let closed = options.closed;
         let sharp_corner_offset = match options.overscaling.max(1) {
@@ -478,14 +687,14 @@ impl Strip<'_, '_> {
 
         // A ring's first point follows the one before its last, which is
         // the first again. An open line goes straight on past its ends.
-        let mut prev = closed.then(|| points[n - 2]);
+        let mut prev = closed.then(|| points[n - 2].at);
         // Vertical runs borrow their incoming width direction, or the
         // outgoing one at the start. A wholly vertical line has no map
         // direction, so give it an east-west width.
-        let mut normals = points.windows(2).filter_map(|pair| pair[0].normal(pair[1]));
+        let mut normals = points.windows(2).filter_map(|pair| pair[0].at.normal(pair[1].at));
         let mut prev_normal = if closed { normals.next_back() } else { normals.next() }.unwrap_or(DVec2::X);
-        for (i, &at) in points.iter().enumerate() {
-            let next = points.get(i + 1).copied().or_else(|| closed.then(|| points[1]));
+        for (i, &Center { at, .. }) in points.iter().enumerate() {
+            let next = points.get(i + 1).map(|p| p.at).or_else(|| closed.then(|| points[1].at));
             let next_normal = next.and_then(|next| at.normal(next)).unwrap_or(prev_normal);
             let turn = Turn::new(prev_normal, next_normal);
             let join = prev.is_some() && next.is_some();
@@ -502,7 +711,7 @@ impl Strip<'_, '_> {
                     && length > 2.0 * sharp_corner_offset
                 {
                     let before = at.interpolate(from, sharp_corner_offset / length);
-                    self.advance(from, before, prev_normal);
+                    self.map_segment(from, before, prev_normal);
                     self.add_pair(before, prev_normal, turn.offset_near(prev_normal), 0.0, 0.0, VertexRound::Sharp);
                     from = before;
                 }
@@ -510,9 +719,10 @@ impl Strip<'_, '_> {
                     // A ring's first corner starts as far along as its
                     // closing edge, which its last corner draws, in the
                     // range the distance's bits hold.
-                    self.distance = (self.distance + from.distance(at, self.units_per_meter)) % MAX_LINE_DISTANCE;
+                    self.strip.distance =
+                        (self.strip.distance + from.distance(at, self.strip.units_per_meter)) % MAX_LINE_DISTANCE;
                 } else {
-                    self.advance(from, at, prev_normal);
+                    self.map_segment(from, at, prev_normal);
                 }
             }
 
@@ -527,36 +737,12 @@ impl Strip<'_, '_> {
                 && length > 2.0 * sharp_corner_offset
             {
                 let after = at.interpolate(next, sharp_corner_offset / length);
-                self.advance(at, after, next_normal);
+                self.map_segment(at, after, next_normal);
                 self.add_pair(after, next_normal, turn.offset_near(next_normal), 0.0, 0.0, VertexRound::Sharp);
                 prev = Some(after);
             }
             prev_normal = next_normal;
         }
-    }
-
-    /// Adds the segment from `from` to `to`, whose normal is `normal`, to the
-    /// distance along the line. One that would carry the distance past what
-    /// the buffer holds gets pairs of vertices along it where the distance
-    /// starts over.
-    fn advance(&mut self, mut from: Position, to: Position, normal: DVec2) {
-        let mut length = from.distance(to, self.units_per_meter);
-        while self.clip.is_none() && self.distance + length >= MAX_LINE_DISTANCE {
-            // Just past half the range, where `add_pair` starts it over.
-            let step = (MAX_LINE_DISTANCE / 2.0 - self.distance + 1.0).max(1.0);
-            let reset = from.interpolate(to, step / length);
-            // Bound the work even if a source gives astronomical heights,
-            // or the step is smaller than one unit of height precision.
-            if length > 128.0 * MAX_LINE_DISTANCE || reset == from {
-                length %= MAX_LINE_DISTANCE - self.distance;
-                break;
-            }
-            self.distance += from.distance(reset, self.units_per_meter);
-            self.add_pair(reset, normal, normal, 0.0, 0.0, VertexRound::Sharp);
-            from = reset;
-            length = from.distance(to, self.units_per_meter);
-        }
-        self.distance += length;
     }
 
     /// Adds the vertices of `corner` at `at`: those that end the segment
@@ -605,7 +791,7 @@ impl Strip<'_, '_> {
                     self.add_pair(at, prev_normal, offset, end, end, round);
                     if end != 0.0 {
                         // The cap ends this strip.
-                        self.last = [None; 2];
+                        self.strip.last = [None; 2];
                     }
                 }
                 if starts {
@@ -642,7 +828,7 @@ impl Strip<'_, '_> {
             let normal = turn.prev_normal.lerp(turn.next_normal, t).normalize();
             let slice = self.push(at, normal * sign, offset, VertexRound::Sharp, side);
             // Each slice fans out from the vertex on the inside of the turn.
-            self.last[usize::from(turns_left)] = Some(slice);
+            self.strip.last[usize::from(turns_left)] = Some(slice);
         }
     }
 
@@ -665,47 +851,22 @@ impl Strip<'_, '_> {
             (-normal - along * end_right, -offset, VertexSide::Right),
         ] {
             let vertex = self.push(at, extrude, offset, round, side);
-            self.last = [self.last[1], Some(vertex)];
+            self.strip.last = [self.strip.last[1], Some(vertex)];
         }
 
-        // Past the most distance the buffer holds, the distance starts over
-        // at zero, at a pair of vertices of its own.
-        if self.clip.is_none() && self.distance > MAX_LINE_DISTANCE / 2.0 {
-            self.distance = 0.0;
+        if self.strip.reset() {
             self.add_pair(at, normal, offset, end_left, end_right, round);
         }
     }
 
-    /// Pushes a vertex, makes a triangle of it and the strip's last two,
-    /// and returns its index in the line.
     fn push(&mut self, at: Position, extrude: DVec2, offset: DVec2, round: VertexRound, side: VertexSide) -> u32 {
-        let distance = match self.clip {
-            // The fraction of the whole line, in the buffer's range.
-            Some(Clip { clip, length }) => {
-                let fraction = if length > 0.0 { self.distance / length } else { 0.0 };
-                if let Some(progress) = &mut self.buffers.progress {
-                    progress.push(LineProgressVertex { a1: [fraction as f32, clip.row as f32] });
-                }
-                (fraction * (clip.end - clip.start) + clip.start) * (MAX_LINE_DISTANCE - 1.0)
-            }
-            None => self.distance,
-        };
-        if let Some(raised) = &mut self.buffers.raised {
-            raised.push(at);
+        let index = (self.buffers.vertices.len() - self.first) as u32;
+        let distance = self.strip.vertex(index, &mut self.buffers.progress);
+        self.buffers.vertices.push(LineLayoutVertex::new(at.point(), extrude, offset, round, side, distance));
+        if let Some(positions) = &mut self.buffers.positions {
+            positions.push(at);
         }
-        self.buffers.vertices.push(LineLayoutVertex::new(
-            at.point(),
-            extrude,
-            offset,
-            round,
-            side,
-            (distance * LINE_DISTANCE_SCALE) as u32,
-        ));
-        let vertex = (self.buffers.vertices.len() - 1 - self.first) as u32;
-        if let [Some(a), Some(b)] = self.last {
-            self.triangles.push([a, b, vertex]);
-        }
-        vertex
+        index
     }
 }
 
@@ -719,7 +880,7 @@ mod tests {
         let line = [Point::new(-10, 20), Point::new(10, 20), Point::new(10, 20)];
         raised_positions(&mut positions, &line, &[-5.0, 15.0, 60.0], 2, false);
         assert_eq!(
-            positions,
+            positions.iter().map(|p| p.at).collect::<Vec<_>>(),
             [
                 Position::new(line[0], -5.0),
                 Position::new(Point::new(0, 20), 5.0),
@@ -736,10 +897,9 @@ mod tests {
         let mut progress = Vec::new();
         let mut triangles = Indexed { indexes: &mut Vec::new(), segments: &mut Vec::new() };
         let options = LineOptions { clip: Some(LineClip { start: 0.1, end: 0.9, row: 2 }), ..LineOptions::default() };
-        let elevation =
-            Elevation { meters: &[-1.0, 2.0, 2.0], units_per_meter: 2.0, granularity: 1, vertices: &mut positions };
+        let elevation = Elevation { meters: &[-1.0, 2.0, 2.0], units_per_meter: 2.0, granularity: 1 };
         let length = add_line(
-            &mut Vec::new(),
+            Output::Map { vertices: &mut Vec::new(), positions: Some(&mut positions) },
             &mut progress,
             Some(&mut triangles),
             &mut LineScratch::default(),
@@ -757,10 +917,9 @@ mod tests {
         for top in [80_000.0, f32::MAX] {
             let mut positions = Vec::new();
             let mut triangles = Indexed { indexes: &mut Vec::new(), segments: &mut Vec::new() };
-            let elevation =
-                Elevation { meters: &[0.0, top], units_per_meter: 1.0, granularity: 1, vertices: &mut positions };
+            let elevation = Elevation { meters: &[0.0, top], units_per_meter: 1.0, granularity: 1 };
             add_line(
-                &mut Vec::new(),
+                Output::Map { vertices: &mut Vec::new(), positions: Some(&mut positions) },
                 &mut Vec::new(),
                 Some(&mut triangles),
                 &mut LineScratch::default(),
@@ -784,7 +943,7 @@ mod tests {
         let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
         let options = LineOptions::default();
         add_line(
-            &mut vertices,
+            Output::Map { vertices: &mut vertices, positions: None },
             &mut Vec::new(),
             Some(&mut triangles),
             &mut LineScratch::default(),
@@ -804,8 +963,10 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_clipped_line_too_large_for_a_segment_keeps_its_progress() {
+    #[rstest::rstest]
+    #[case::map(false)]
+    #[case::viewport(true)]
+    fn a_clipped_line_too_large_for_a_segment_keeps_its_heights_and_progress(#[case] viewport: bool) {
         // A line of 64,000 points out along y = 0 and back along y = 1000,
         // two vertices each: more than a segment draws, so later segments
         // draw copies of its vertices.
@@ -817,9 +978,15 @@ mod tests {
         let options = LineOptions { clip: Some(LineClip { start: 0.25, end: 0.5, row: 5 }), ..LineOptions::default() };
         let mut positions = Vec::new();
         let meters: Vec<_> = line.iter().map(|p| f32::from(p.x) + f32::from(p.y)).collect();
-        let elevation = Elevation { meters: &meters, units_per_meter: 1.0, granularity: 1, vertices: &mut positions };
+        let (mut facing, mut corners) = (Vec::new(), Vec::new());
+        let output = if viewport {
+            Output::Viewport { vertices: &mut facing, corners: &mut corners }
+        } else {
+            Output::Map { vertices: &mut vertices, positions: Some(&mut positions) }
+        };
+        let elevation = Elevation { meters: &meters, units_per_meter: 1.0, granularity: 1 };
         add_line(
-            &mut vertices,
+            output,
             &mut progress,
             Some(&mut triangles),
             &mut LineScratch::default(),
@@ -828,9 +995,24 @@ mod tests {
             Some(elevation),
         );
         assert!(segments.len() > 1);
+        let vertices: Vec<_> = if viewport {
+            for corner in corners {
+                let [a, at, b] = corner.points;
+                for vertex in &facing[positions.len()..corner.end as usize] {
+                    assert_eq!(vertex.neighbors, [a.xy[0], a.xy[1], b.xy[0], b.xy[1]]);
+                }
+                positions.resize(corner.end as usize, at);
+                for p in [a, b] {
+                    assert_eq!(p.z, f32::from(p.xy[0]) + f32::from(p.xy[1]));
+                }
+            }
+            facing.iter().map(|v| v.pos_normal).collect()
+        } else {
+            vertices.iter().map(|v| v.a1).collect()
+        };
         assert_eq!(positions.len(), vertices.len());
         for (vertex, point) in vertices.iter().zip(positions) {
-            let [x, y] = vertex.a1.map(|v| v >> 1);
+            let [x, y] = vertex.map(|v| v >> 1);
             assert_eq!(point, Position { xy: [x, y], z: f32::from(x) + f32::from(y) });
         }
 
@@ -842,7 +1024,7 @@ mod tests {
         };
         assert_eq!(progress.len(), vertices.len());
         for (vertex, progress) in vertices.iter().zip(&progress) {
-            let (x, y) = (f64::from(vertex.a1[0] >> 1), f64::from(vertex.a1[1] >> 1));
+            let (x, y) = (f64::from(vertex[0] >> 1), f64::from(vertex[1] >> 1));
             let [along, row] = progress.a1;
             assert!((f64::from(along) - distance(x, y) / 64_998.0).abs() < 1e-6, "{x} {y} {along}");
             assert_eq!(row, 5.0);
@@ -864,7 +1046,7 @@ mod tests {
             let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
             let options = LineOptions { closed, ..LineOptions::default() };
             add_line(
-                &mut vertices,
+                Output::Map { vertices: &mut vertices, positions: None },
                 &mut Vec::new(),
                 Some(&mut triangles),
                 &mut LineScratch::default(),

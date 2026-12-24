@@ -1,0 +1,118 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The globe hides the back of an orbit only where the line passes behind the planet.",
+      "width": 384,
+      "height": 384
+    }
+  },
+  "center": [
+    -20,
+    22
+  ],
+  "zoom": 0,
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 0
+  },
+  "sources": {
+    "orbit": {
+      "type": "geojson",
+      "heightMode": "absolute",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -180,
+            0,
+            6000000
+          ],
+          [
+            -150,
+            0,
+            6000000
+          ],
+          [
+            -120,
+            0,
+            6000000
+          ],
+          [
+            -90,
+            0,
+            6000000
+          ],
+          [
+            -60,
+            0,
+            6000000
+          ],
+          [
+            -30,
+            0,
+            6000000
+          ],
+          [
+            0,
+            0,
+            6000000
+          ],
+          [
+            30,
+            0,
+            6000000
+          ],
+          [
+            60,
+            0,
+            6000000
+          ],
+          [
+            90,
+            0,
+            6000000
+          ],
+          [
+            120,
+            0,
+            6000000
+          ],
+          [
+            150,
+            0,
+            6000000
+          ],
+          [
+            180,
+            0,
+            6000000
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "orbit",
+      "source": "orbit",
+      "type": "line",
+      "layout": {
+        "org.maplibre.mlnrs:line-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "line-width": 4,
+        "line-color": "red"
+      }
+    }
+  ]
+}

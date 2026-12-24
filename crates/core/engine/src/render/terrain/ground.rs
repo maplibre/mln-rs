@@ -75,7 +75,7 @@ pub fn point_center(a1: [i16; 2]) -> [i16; 2] {
 }
 
 /// Inclusive `[min, max]` tile-unit bounds of a set of sampled points.
-pub(crate) fn point_bounds(mut points: impl Iterator<Item = [i16; 2]>) -> ([i16; 2], [i16; 2]) {
+pub fn point_bounds(mut points: impl Iterator<Item = [i16; 2]>) -> ([i16; 2], [i16; 2]) {
     let Some(first) = points.next() else {
         return ([0, 0], [0, 0]);
     };
