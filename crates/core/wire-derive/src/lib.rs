@@ -13,14 +13,14 @@
 //! - `#[wire(default)]` on a struct that implements `Default` reads it into
 //!   its default, one field after another. A struct literal of the fields
 //!   read drops those read so far at each place reading can fail, which
-//!   for a struct of many fields compiles to much more code. Its skipped
-//!   fields keep the struct's default, unless they name their own.
+//!   for a struct of many fields compiles to much more code.
+//!   Skipped fields keep the struct's default, unless they set their own `default`.
 //! - `#[wire(with = "path")]` on a field writes it with `path::write(&field,
 //!   writer)` and reads it with `path::read(reader)`.
 //! - `#[wire(skip)]` on a field leaves it out; it reads as its `Default`, or
 //!   with `#[wire(skip, default = "path")]` as what `path()` returns.
 //!
-//! A field's attributes that repeat or contradict each other are an error.
+//! Repeating an attribute on a field, or combining ones that conflict, is a compile error.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
@@ -40,13 +40,14 @@ pub fn derive_wire(input: TokenStream) -> TokenStream {
     }
 }
 
-/// How a field crosses the wire.
+/// How to write and read a field.
 enum FieldMode {
-    /// Through its type's `Wire`.
+    /// With the field type's own `Wire` impl.
     Wire,
-    /// Through the `write` and `read` at this path.
+    /// With the `write` and `read` functions at this path.
     With(Path),
-    /// Not at all: it reads as what `default` returns, or else its default.
+    /// The field is never written.
+    /// When reading, `default` provides its value, if given.
     Skip { default: Option<Path> },
 }
 
@@ -232,7 +233,7 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 .collect();
             let (write, read) = fields_code(&wire, &data.fields, &bindings)?;
             if container.default {
-                // Hygienic, so that it doesn't shadow a `default` function.
+                // `mixed_site` keeps this from hiding a user's `default` function named `value`.
                 let value = Ident::new("value", Span::mixed_site());
                 let mut reads = Vec::new();
                 for (i, field) in data.fields.iter().enumerate() {
