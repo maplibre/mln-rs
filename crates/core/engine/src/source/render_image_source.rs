@@ -655,7 +655,10 @@ impl RenderImageSource {
             _ => None,
         };
         let static_image = match source_image.image.as_ref() {
-            Some(SourcePixels::Still(image)) if image.valid() => Some(Arc::clone(image)),
+            // Pixels that don't fill the image fail their upload, which reports it.
+            Some(SourcePixels::Still(image)) if !image.size.is_empty() && !image.data.is_empty() => {
+                Some(Arc::clone(image))
+            }
             _ => None,
         };
         if stream.is_none() && self.frame.is_none() && static_image.is_none() {
