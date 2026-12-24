@@ -69,8 +69,9 @@ fn filtering_keeps_heights_with_their_feature_before_numbering() {
     ]}"#
     .parse()
     .unwrap();
-    let flat = SourceFeatures::new(data.clone(), &options, None).unwrap();
-    let raised = SourceFeatures::new(data, &options, Some(HeightMode::Ground)).unwrap();
+    let flat = SourceFeatures::new(data.clone(), &options).unwrap();
+    let raised =
+        SourceFeatures::new(data, &GeoJSONOptions { height_mode: Some(HeightMode::Ground), ..options }).unwrap();
     assert_eq!(flat.features(), raised.features());
     assert_eq!(flat.heights(), None);
     assert_eq!(raised.features()[0].id, Identifier::Uint(0));
@@ -85,8 +86,9 @@ fn heights_follow_the_parallel_across_the_longitude_wrap() {
     ]}"#
     .parse()
     .unwrap();
-    let projected = SourceFeatures::new(data, &GeoJSONOptions::default(), Some(HeightMode::Absolute))
-        .unwrap()
-        .into_world(&crate::crs::MERCATOR);
+    let projected =
+        SourceFeatures::new(data, &GeoJSONOptions { height_mode: Some(HeightMode::Absolute), ..Default::default() })
+            .unwrap()
+            .into_world(&crate::crs::MERCATOR);
     assert_eq!(projected.heights().unwrap()[0].meters, [-10., 0., 10., 20.]);
 }

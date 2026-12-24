@@ -373,6 +373,12 @@ impl Bucket for LineBucket {
     }
 
     fn upload(&mut self, up: &mut Upload<'_>) {
+        if let Some(heights) = &mut self.heights
+            && up.caps().is_some()
+        {
+            up.derive(&heights.vertices, |vertices| vertices.iter().map(|p| p.z).collect());
+            heights.vertices.discard();
+        }
         up.vec(&mut self.vertices);
         if !self.clips.is_empty() {
             up.vec(&mut self.progress);

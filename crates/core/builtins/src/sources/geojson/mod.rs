@@ -363,7 +363,7 @@ pub fn create_geojson_data_in(
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
-    let features = SourceFeatures::new(geojson, options, None).map_err(|e| Error::invalid_argument(e.to_string()))?;
+    let features = SourceFeatures::new(geojson, options).map_err(|e| Error::invalid_argument(e.to_string()))?;
     create(features, collection, options, world)
 }
 
@@ -728,11 +728,10 @@ mod crs_test;
 fn source_bounds_include_signed_heights_before_the_first_tile_is_cut() {
     use mln_style::types::HeightMode;
 
-    let options = GeoJSONOptions::default_options();
-    let bounds = |mode| {
+    let bounds = |height_mode| {
+        let options = Arc::new(GeoJSONOptions { height_mode, ..Default::default() });
         let line = r#"{"type":"LineString","coordinates":[[0,0,-32],[1,0,90],[2,0]]}"#.parse().unwrap();
-        let features = SourceFeatures::new(line, &options, mode).unwrap();
-        create(features, false, &options, &WorldMapping::default()).unwrap().height_range()
+        create_geojson_data(line, &options).unwrap().height_range()
     };
     assert_eq!(bounds(None), None);
     assert_eq!(bounds(Some(HeightMode::Ground)), Some(Range::new(-32.0, 90.0)));
