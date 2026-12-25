@@ -18,7 +18,7 @@ use skrifa::raw::types::{BoundingBox, Matrix};
 use skrifa::{DrawMemory, GlyphId};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics, GlyphPaint};
 use crate::text::rasterize::{Outline, Segment, flatten_cubic, flatten_quad};
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
@@ -47,68 +47,95 @@ thread_local! {
     static COLR_SCRATCH: Cell<ColrScratch> = Cell::new(ColrScratch::default());
 }
 
-/// Paint sink that inspects whether a `COLR` glyph consists of a single
-/// `0xFFFF`-only fill with no compositing layers, so multiplying its final
-/// alpha mask by `text-color` on the GPU is equivalent to OpenType `COLR`
-/// evaluation for both opaque and translucent foreground colors.
-struct ForegroundDetector {
-    fill_count: usize,
-    uses_other: bool,
-}
+// A strip of equal-sized planes shares one atlas bin and one symbol quad.
+// An uninterrupted run of fixed paint flattens on the CPU. Each foreground
+// fill stays separate because overlapping translucent fills compound.
+const FIXED: u32 = GlyphPaint::FIXED.planes();
+const MASK: u32 = 2;
+const GRADIENT: u32 = 3;
 
-impl ForegroundDetector {
-    fn record_palette_index(&mut self, palette_index: u16) {
-        if palette_index != FOREGROUND_PALETTE_INDEX {
-            self.uses_other = true;
+fn ink(brush: &Brush<'_>) -> u32 {
+    match brush {
+        Brush::Solid { palette_index, .. } => {
+            if *palette_index == FOREGROUND_PALETTE_INDEX {
+                MASK
+            } else {
+                FIXED
+            }
         }
+        Brush::LinearGradient { color_stops, .. }
+        | Brush::RadialGradient { color_stops, .. }
+        | Brush::SweepGradient { color_stops, .. } => color_stops
+            .iter()
+            .fold(0, |bits, stop| bits | if stop.palette_index == FOREGROUND_PALETTE_INDEX { MASK } else { FIXED })
+            .max(FIXED),
     }
 }
 
-impl PaintSink for ForegroundDetector {
+#[derive(Default)]
+struct PaintPlan {
+    planes: u32,
+    count: u32,
+    last_fixed: bool,
+    clip_depth: usize,
+    group_depth: usize,
+    needs_isolation: bool,
+    grouped_foreground: bool,
+}
+
+impl PaintPlan {
+    fn push(&mut self, kind: u32) {
+        // Two nonnegative shorts carry the plane types in a text vertex.
+        if self.count < 15 {
+            self.planes |= kind << (self.count * 2);
+        }
+        self.count = self.count.saturating_add(1);
+    }
+
+    fn for_glyph(glyph: &ColorGlyph<'_>) -> Option<Self> {
+        let mut plan = Self::default();
+        glyph.paint(&mut plan).ok()?;
+        // A clipped group applies its outer clip once to the composite.
+        // A stack of individual source-over planes cannot represent that
+        // or an arbitrary blend mode that uses the foreground.
+        if plan.count > 15 || (plan.needs_isolation && plan.grouped_foreground) || plan.planes <= FIXED {
+            return Some(Self { planes: FIXED, count: 1, ..Self::default() });
+        }
+        Some(plan)
+    }
+}
+
+impl PaintSink for PaintPlan {
     fn push_transform(&mut self, _transform: Matrix<f32>) {}
     fn pop_transform(&mut self) {}
-    fn push_clip_glyph(&mut self, _glyph: GlyphId) {}
-    fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {}
-    fn pop_clip(&mut self) {}
-
-    fn push_layer(&mut self, _composite_mode: CompositeMode) {
-        self.uses_other = true;
+    fn push_clip_glyph(&mut self, _glyph: GlyphId) {
+        self.clip_depth += 1;
     }
-
-    fn pop_layer_with_mode(&mut self, _composite_mode: CompositeMode) {
-        self.uses_other = true;
+    fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {
+        self.clip_depth += 1;
+    }
+    fn pop_clip(&mut self) {
+        self.clip_depth = self.clip_depth.saturating_sub(1);
+    }
+    fn push_layer(&mut self, mode: CompositeMode) {
+        self.group_depth += 1;
+        self.needs_isolation |= self.clip_depth != 0 || mode != CompositeMode::SrcOver;
+    }
+    fn pop_layer_with_mode(&mut self, _mode: CompositeMode) {
+        self.group_depth = self.group_depth.saturating_sub(1);
     }
 
     fn fill(&mut self, brush: Brush<'_>) {
-        if self.uses_other {
-            return;
-        }
-        self.fill_count += 1;
-        if self.fill_count > 1 {
-            self.uses_other = true;
-            return;
-        }
-        match brush {
-            Brush::Solid { palette_index, .. } => self.record_palette_index(palette_index),
-            Brush::LinearGradient { color_stops, .. }
-            | Brush::RadialGradient { color_stops, .. }
-            | Brush::SweepGradient { color_stops, .. } => {
-                for stop in color_stops {
-                    self.record_palette_index(stop.palette_index);
-                }
+        let kind = ink(&brush);
+        self.grouped_foreground |= kind != FIXED && self.group_depth != 0;
+        if kind != FIXED || !self.last_fixed {
+            self.push(kind);
+            if kind == GRADIENT {
+                self.push(MASK);
             }
         }
+        self.last_fixed = kind == FIXED;
     }
-}
-
-/// Returns `true` if `color_glyph` performs a single `0xFFFF`-only fill with
-/// no compositing layers, so rasterizing it with white `[255; 4]` produces an
-/// exact coverage mask for GPU-side `text-color` tinting (for both opaque and
-/// translucent foreground colors).
-pub(crate) fn is_pure_foreground(color_glyph: &ColorGlyph<'_>) -> bool {
-    let mut detector = ForegroundDetector { fill_count: 0, uses_other: false };
-    let _ = color_glyph.paint(&mut detector);
-    detector.fill_count == 1 && !detector.uses_other
 }
 
 /// Returns whether this target can decode the pixel format of a bitmap strike.
@@ -148,9 +175,6 @@ pub(crate) fn select_color_bitmap<'a>(
 
 /// Rasterizes `glyph` as a `COLRv0`/`COLRv1` premultiplied RGBA glyph at
 /// `scale * 24 px/em`, reading colors from `face`'s resolved `CPAL` palette.
-/// Pure-`0xFFFF` glyphs (without an explicit `palette-overrides[65535]` entry)
-/// are rasterized with white `[255; 4]` and marked `tint_with_text_color = true`
-/// so the symbol shader tints them dynamically from `text-color`.
 ///
 /// Returns `None` if the font has no `COLR`/`CPAL` definition for `glyph` or
 /// if painting fails (for example, on a malformed paint cycle), so the caller
@@ -171,6 +195,7 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
     let advance_1x = face.scaler().map_or(0.0, |scaler| scaler.linear_glyph_metrics().h_advance(id));
     let advance = advance_1x.round().max(0.0) as u32;
 
+    let plan = PaintPlan::for_glyph(&color_glyph)?;
     let extents = color_glyph.extents().ok()?;
     let mut texture_scale = f64::from(scale.max(1));
     let mut scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
@@ -202,8 +227,10 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
     // Clamp oversized glyphs smoothly to MAX_DIMENSION by reducing texture_scale
     // rather than dropping the glyph when a wide shield is requested at 4x/8x.
     let max_dim = f64::from(MAX_DIMENSION);
-    if width_f > max_dim || height_f > max_dim {
-        let shrink = (max_dim - 2.0) / width_f.max(height_f);
+    // Fit the strip, including its guards, on a 2048-texel atlas page.
+    let max_height = f64::from(MAX_DIMENSION.min(2046 / plan.count - 2));
+    if width_f > max_dim || height_f > max_height {
+        let shrink = ((max_dim - 2.0) / width_f).min((max_height - 2.0) / height_f);
         texture_scale *= shrink;
         scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
         (x_min, y_min, x_max, y_max) = bounds(scale_f64);
@@ -214,7 +241,7 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
     if width_f <= 0.0
         || height_f <= 0.0
         || width_f > max_dim
-        || height_f > max_dim
+        || height_f > max_height
         || ![left_px, bottom_px, right_px, top_px].iter().all(|v| (-32768.0..=32767.0).contains(v))
     {
         return Some(Glyph {
@@ -226,16 +253,13 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
 
     let width = width_f as usize;
     let height = height_f as usize;
-    let tint_with_text_color = face.foreground_override().is_none() && is_pure_foreground(&color_glyph);
-    let foreground =
-        if tint_with_text_color { [255, 255, 255, 255] } else { face.foreground_override().unwrap_or([0, 0, 0, 255]) };
     let painted = COLR_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
         let result = paint_to_rgba(
             &color_glyph,
             font.outline_glyphs(),
             palette,
-            foreground,
+            &plan,
             scale_f64 as f32,
             left_px as f32,
             top_px as f32,
@@ -255,8 +279,7 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
         top: top_px as f32 / scale_1x - (SDF_FONT_SIZE as f32 + f32::from(Glyph::BORDER_SIZE)),
         advance,
         texture_scale: [scale_1x, scale_1x],
-        is_color: true,
-        tint_with_text_color,
+        paint: GlyphPaint::from_planes(plan.planes),
     };
 
     Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(painted), metrics })
@@ -354,8 +377,7 @@ pub(crate) fn rasterize_bitmap_glyph(face: &Face, glyph: GlyphID, scale: u8) -> 
         top: top_1x - (SDF_FONT_SIZE as f32 + f32::from(Glyph::BORDER_SIZE)),
         advance,
         texture_scale: [texture_scale_x, texture_scale_y],
-        is_color: true,
-        tint_with_text_color: false,
+        paint: GlyphPaint::FIXED,
     };
 
     Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(img), metrics })
@@ -429,7 +451,7 @@ fn paint_to_rgba(
     color_glyph: &ColorGlyph<'_>,
     outlines: OutlineGlyphs<'_>,
     palette: &[[u8; 4]],
-    foreground: [u8; 4],
+    plan: &PaintPlan,
     scale: f32,
     left_px: f32,
     top_px: f32,
@@ -437,8 +459,7 @@ fn paint_to_rgba(
     height: usize,
     scratch: &mut ColrScratch,
 ) -> Option<PremultipliedImage> {
-    let mut painter =
-        SoftwarePainter::new(outlines, palette, foreground, scale, left_px, top_px, width, height, scratch);
+    let mut painter = SoftwarePainter::new(outlines, palette, plan, scale, left_px, top_px, width, height, scratch);
     color_glyph.paint(&mut painter).ok()?;
     Some(painter.finish())
 }
@@ -527,7 +548,10 @@ struct PremulStop {
 struct SoftwarePainter<'a> {
     outlines: OutlineGlyphs<'a>,
     palette: &'a [[u8; 4]],
-    foreground: [u8; 4],
+    dynamic: bool,
+    flatten_groups: bool,
+    plane: u32,
+    output: Vec<u8>,
     scale: f32,
     left_px: f32,
     top_px: f32,
@@ -547,7 +571,7 @@ impl<'a> SoftwarePainter<'a> {
     fn new(
         outlines: OutlineGlyphs<'a>,
         palette: &'a [[u8; 4]],
-        foreground: [u8; 4],
+        plan: &PaintPlan,
         scale: f32,
         left_px: f32,
         top_px: f32,
@@ -558,7 +582,10 @@ impl<'a> SoftwarePainter<'a> {
         SoftwarePainter {
             outlines,
             palette,
-            foreground,
+            dynamic: plan.planes != FIXED,
+            flatten_groups: plan.planes != FIXED && !plan.needs_isolation,
+            plane: 0,
+            output: Vec::with_capacity(width * ((height + 2) * plan.count as usize - 2) * 4),
             scale,
             left_px,
             top_px,
@@ -590,8 +617,14 @@ impl<'a> SoftwarePainter<'a> {
     /// gradient interpolation and blending.
     fn resolve_color(&self, palette_index: u16, alpha_multiplier: f32) -> Rgba {
         let a_mul = alpha_multiplier.clamp(0.0, 1.0);
+        if self.plane == MASK {
+            return if palette_index == FOREGROUND_PALETTE_INDEX { [a_mul; 4] } else { [0.0; 4] };
+        }
         let [red, green, blue, alpha] = if palette_index == FOREGROUND_PALETTE_INDEX {
-            self.foreground
+            if self.dynamic {
+                return [0.0; 4];
+            }
+            [0, 0, 0, 255]
         } else if let Some(&rgba) = self.palette.get(usize::from(palette_index)) {
             rgba
         } else {
@@ -709,10 +742,84 @@ impl<'a> SoftwarePainter<'a> {
         }
     }
 
-    fn finish(self) -> PremultipliedImage {
-        let mut data = vec![0u8; self.width * self.height * 4];
-        if let Some(bottom) = self.layers.first() {
-            for (dst, &src) in data.as_chunks_mut::<4>().0.iter_mut().zip(bottom) {
+    fn paint_brush(&mut self, brush: &Brush<'_>) {
+        match *brush {
+            Brush::Solid { palette_index, alpha } => {
+                let color = self.resolve_color(palette_index, alpha);
+                if color[3] > 0.0 {
+                    self.fill_clipped(Matrix::IDENTITY, |_, _| Some(color));
+                }
+            }
+            Brush::LinearGradient { p0, p1, color_stops, extend } => {
+                let stops = self.resolve_stops(color_stops);
+                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
+                    return;
+                };
+                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+                let len_sq = dx * dx + dy * dy;
+                self.fill_clipped(inv, |bx, by| {
+                    if stops.len() == 1 {
+                        Some(stops[0].color)
+                    } else if len_sq <= 1e-12 {
+                        None
+                    } else {
+                        let t = ((bx - p0.x) * dx + (by - p0.y) * dy) / len_sq;
+                        Some(sample_stops(&stops, t, extend))
+                    }
+                });
+            }
+            Brush::RadialGradient { c0, r0, c1, r1, color_stops, extend } => {
+                let stops = self.resolve_stops(color_stops);
+                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
+                    return;
+                };
+                let (cdx, cdy, rd) = (c1.x - c0.x, c1.y - c0.y, r1 - r0);
+                let a = cdx * cdx + cdy * cdy - rd * rd;
+                self.fill_clipped(inv, |bx, by| {
+                    let t = solve_radial(bx - c0.x, by - c0.y, cdx, cdy, r0, rd, a)?;
+                    Some(sample_stops(&stops, t, extend))
+                });
+            }
+            Brush::SweepGradient { c0, start_angle, end_angle, color_stops, extend } => {
+                let stops = self.resolve_stops(color_stops);
+                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
+                    return;
+                };
+                let span = end_angle - start_angle;
+                self.fill_clipped(inv, |bx, by| {
+                    // `skrifa` converts COLRv1 sweep angles to clockwise degrees
+                    // in y-up font coordinates.
+                    let angle = (-(by - c0.y)).atan2(bx - c0.x).to_degrees().rem_euclid(360.0);
+                    let t = if span.abs() <= 1e-6 {
+                        if extend == Extend::Pad {
+                            if angle < start_angle { 0.0 } else { 1.0 }
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        (angle - start_angle) / span
+                    };
+                    Some(sample_stops(&stops, t, extend))
+                });
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        // The atlas adds the outermost padding. Two transparent rows
+        // between planes keep linear filtering inside each padded quad.
+        if !self.output.is_empty() {
+            self.output.resize(self.output.len() + 8 * self.width, 0);
+        }
+        let start = self.output.len();
+        self.output.resize(start + self.width * self.height * 4, 0);
+        if let Some(bottom) = self.layers.first_mut() {
+            for (dst, src) in self.output[start..].as_chunks_mut::<4>().0.iter_mut().zip(bottom) {
+                let src = std::mem::take(src);
+                if self.plane == MASK {
+                    *dst = [to_u8(src[3]); 4];
+                    continue;
+                }
                 let a_f = src[3].clamp(0.0, 1.0);
                 let a = to_u8(a_f);
                 if a == 0 {
@@ -727,7 +834,12 @@ impl<'a> SoftwarePainter<'a> {
                 dst[3] = a;
             }
         }
-        PremultipliedImage::from_vec(Size::new(self.width as u32, self.height as u32), data)
+    }
+
+    fn finish(mut self) -> PremultipliedImage {
+        self.flush();
+        let rows = self.output.len() / (4 * self.width);
+        PremultipliedImage::from_vec(Size::new(self.width as u32, rows as u32), self.output)
     }
 }
 
@@ -796,69 +908,29 @@ impl PaintSink for SoftwarePainter<'_> {
     }
 
     fn fill(&mut self, brush: Brush<'_>) {
-        match brush {
-            Brush::Solid { palette_index, alpha } => {
-                let color = self.resolve_color(palette_index, alpha);
-                if color[3] > 0.0 {
-                    self.fill_clipped(Matrix::IDENTITY, |_, _| Some(color));
-                }
+        if self.dynamic {
+            let kind = ink(&brush);
+            if self.plane != 0 && (kind != FIXED || self.plane != FIXED) {
+                self.flush();
             }
-            Brush::LinearGradient { p0, p1, color_stops, extend } => {
-                let stops = self.resolve_stops(color_stops);
-                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
-                    return;
-                };
-                let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
-                let len_sq = dx * dx + dy * dy;
-                self.fill_clipped(inv, |bx, by| {
-                    if stops.len() == 1 {
-                        Some(stops[0].color)
-                    } else if len_sq <= 1e-12 {
-                        None
-                    } else {
-                        let t = ((bx - p0.x) * dx + (by - p0.y) * dy) / len_sq;
-                        Some(sample_stops(&stops, t, extend))
-                    }
-                });
-            }
-            Brush::RadialGradient { c0, r0, c1, r1, color_stops, extend } => {
-                let stops = self.resolve_stops(color_stops);
-                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
-                    return;
-                };
-                let (cdx, cdy, rd) = (c1.x - c0.x, c1.y - c0.y, r1 - r0);
-                let a = cdx * cdx + cdy * cdy - rd * rd;
-                self.fill_clipped(inv, |bx, by| {
-                    let t = solve_radial(bx - c0.x, by - c0.y, cdx, cdy, r0, rd, a)?;
-                    Some(sample_stops(&stops, t, extend))
-                });
-            }
-            Brush::SweepGradient { c0, start_angle, end_angle, color_stops, extend } => {
-                let stops = self.resolve_stops(color_stops);
-                let (Some(inv), false) = (invert_matrix(self.current_transform()), stops.is_empty()) else {
-                    return;
-                };
-                let span = end_angle - start_angle;
-                self.fill_clipped(inv, |bx, by| {
-                    // `skrifa` converts COLRv1 sweep angles to clockwise degrees
-                    // in y-up font coordinates.
-                    let angle = (-(by - c0.y)).atan2(bx - c0.x).to_degrees().rem_euclid(360.0);
-                    let t = if span.abs() <= 1e-6 {
-                        if extend == Extend::Pad {
-                            if angle < start_angle { 0.0 } else { 1.0 }
-                        } else {
-                            return None;
-                        }
-                    } else {
-                        (angle - start_angle) / span
-                    };
-                    Some(sample_stops(&stops, t, extend))
-                });
+            self.plane = kind;
+            if kind == GRADIENT {
+                // Gradient stops interpolate in premultiplied linear RGB.
+                // Split the same brush into a fixed part and a foreground
+                // weight, reusing the outline's clip mask for both.
+                self.paint_brush(&brush);
+                self.flush();
+                self.plane = MASK;
             }
         }
+        self.paint_brush(&brush);
     }
 
     fn push_layer(&mut self, _composite_mode: CompositeMode) {
+        // Source-over is associative when there is no group clip.
+        if self.flatten_groups {
+            return;
+        }
         self.layers.push(vec![[0.0; 4]; self.width * self.height]);
         self.clip_stacks.push(vec![Clip::Full]);
     }

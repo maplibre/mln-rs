@@ -27,7 +27,7 @@ use crate::storage::{FileSource, Kind, Resource, Response};
 use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    FontData, FontFace, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphIDs, GlyphMetrics, GlyphRange,
+    FontData, FontFace, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphIDs, GlyphMetrics, GlyphPaint, GlyphRange,
     TextOrientation, face_type, glyph_range,
 };
 use crate::text::glyph_cache::GlyphCache;
@@ -1800,7 +1800,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
             g.bitmap = GlyphBitmap::Alpha(AlphaImage::from_vec(Size::new(10, 10), vec![255; 100]));
             g.metrics.width = 4;
             g.metrics.height = 4;
-            g.metrics.is_color = false;
+            g.metrics.paint = GlyphPaint::SDF;
             g
         }
     }
@@ -1838,7 +1838,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
         "scale-scoped alpha fallback must not enter unqualified monochrome map"
     );
     let fallback = answer.color_glyphs[&stack_hash].get(&(mono_id, 2)).expect("scale-scoped fallback");
-    assert!(!fallback.metrics.is_color);
+    assert!(!fallback.metrics.is_color());
     assert!(fallback.bitmap.as_alpha().is_some_and(AlphaImage::valid));
 
     // Packing routes the alpha fallback to the alpha page (not RGBA) and
@@ -1847,7 +1847,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     let (glyph_page, _) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
     let pos_2x = glyph_page.positions.lookup(stack_hash, mono_id, 2).expect("2x fallback packed");
-    assert!(!pos_2x.metrics.is_color, "fallback must pack as an alpha SDF glyph");
+    assert!(!pos_2x.metrics.is_color(), "fallback must pack as an alpha SDF glyph");
     assert!(pos_2x.rect.w > 0 && pos_2x.rect.h > 0);
     assert!(
         !glyph_page.positions.has_glyph(stack_hash, mono_id, 4),
@@ -1889,7 +1889,7 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
                         width: 2,
                         height: 2,
                         texture_scale: [2.0, 2.0],
-                        is_color: true,
+                        paint: GlyphPaint::FIXED,
                         ..Default::default()
                     },
                 })
@@ -1935,7 +1935,7 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
         "recovered PBF clears stale color stand-in"
     );
     let recovered = glyph(&second, 'a').expect("recovered PBF glyph");
-    assert!(!recovered.metrics.is_color);
+    assert!(!recovered.metrics.is_color());
 }
 
 #[test]
@@ -1951,7 +1951,7 @@ fn color_glyph_cache_evicts_least_recently_used_entries_within_byte_budget() {
                 Size::new(pixels, 1),
                 vec![255; (pixels * 4) as usize],
             )),
-            metrics: GlyphMetrics { is_color: true, ..Default::default() },
+            metrics: GlyphMetrics { paint: GlyphPaint::FIXED, ..Default::default() },
         })
     };
     let k1 = (GlyphID::with_type(1, font_face()), 1u8);
@@ -2037,7 +2037,7 @@ fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget()
                         width: 10,
                         height: 10,
                         texture_scale: [f32::from(scale), f32::from(scale)],
-                        is_color: true,
+                        paint: GlyphPaint::FIXED,
                         ..Default::default()
                     },
                 })
@@ -2124,7 +2124,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
                     width: 6,
                     height: 6,
                     texture_scale: [1.0, 1.0],
-                    is_color: true,
+                    paint: GlyphPaint::FIXED,
                     ..Default::default()
                 },
             }
@@ -2163,7 +2163,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
     let (glyph_page, image_page) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
     let pos = glyph_page.positions.lookup(stack_hash, id, 2).expect("legacy color glyph packed");
-    assert!(pos.metrics.is_color);
+    assert!(pos.metrics.is_color());
     assert!(pos.rect.w > 0 && pos.rect.h > 0);
     assert_eq!(image_page.lease.texture_handles().len(), 1);
 }

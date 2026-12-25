@@ -24,9 +24,8 @@ pub(crate) struct SymbolQuad {
     /// The glyph's offset along a line it follows.
     pub(crate) glyph_offset: Vec2,
     pub(crate) is_sdf: bool,
-    /// True for pure-`0xFFFF` color glyphs rasterized as a white coverage mask
-    /// that the symbol shader tints with the layer's `text-color`.
-    pub(crate) tint_with_text_color: bool,
+    /// The glyph's ordered color planes, or zero for a single image.
+    pub(crate) color_planes: u32,
     pub(crate) section_index: usize,
     /// The smallest scale of a stretched icon, where its fixed parts fill it.
     pub(crate) min_font_scale: Vec2,
@@ -188,7 +187,7 @@ pub(crate) fn icon_quads(
             pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
             is_sdf: image.sdf,
-            tint_with_text_color: false,
+            color_planes: 0,
             section_index: 0,
             min_font_scale,
         }
@@ -233,7 +232,10 @@ pub(crate) fn glyph_quads(
 
     for line in &shaped_text.lines {
         for glyph in &line.glyphs {
-            let rect = glyph.rect;
+            let mut rect = glyph.rect;
+            if glyph.metrics.paint.planes() > 2 {
+                rect.h /= glyph.metrics.plane_count();
+            }
             if rect.w == 0 || rect.h == 0 {
                 continue;
             }
@@ -247,7 +249,7 @@ pub(crate) fn glyph_quads(
                     let buf = f32::from(ImagePosition::PADDING) / image.pixel_ratio;
                     ([buf, buf], image.pixel_ratio, image.sdf)
                 }
-                PositionedContent::Glyph(_) if glyph.metrics.is_color => {
+                PositionedContent::Glyph(_) if glyph.metrics.is_color() => {
                     let padding = f32::from(ImagePosition::PADDING);
                     ([padding / scale_x, padding / scale_y], 1.0, false)
                 }
@@ -329,7 +331,6 @@ pub(crate) fn glyph_quads(
             }
 
             let [tl, tr, bl, br] = corners;
-            let tint_with_text_color = !is_sdf && glyph.metrics.tint_with_text_color;
             quads.push(SymbolQuad {
                 tl,
                 tr,
@@ -340,7 +341,7 @@ pub(crate) fn glyph_quads(
                 pixel_offset_br: Vec2::ZERO,
                 glyph_offset,
                 is_sdf,
-                tint_with_text_color,
+                color_planes: glyph.metrics.paint.planes(),
                 section_index: glyph.section_index,
                 min_font_scale: Vec2::ZERO,
             });
@@ -353,7 +354,7 @@ pub(crate) fn glyph_quads(
 #[cfg(test)]
 mod tests {
     use approx::assert_ulps_eq;
-    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
+    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, GlyphPaint, PositionedGlyph, PositionedLine};
 
     use super::*;
 
@@ -384,8 +385,7 @@ mod tests {
             top: -8.0,
             advance: 24,
             texture_scale: [1.0, 1.0],
-            is_color: false,
-            tint_with_text_color: false,
+            paint: GlyphPaint::SDF,
         };
 
         let mut metrics2x = metrics1x;
@@ -450,8 +450,7 @@ mod tests {
             top: -8.0,
             advance: 24,
             texture_scale: [2.0, 1.0],
-            is_color: true,
-            tint_with_text_color: false,
+            paint: GlyphPaint::FIXED,
         };
         // 48x24 bitmap + 1px atlas padding on each side -> 50x26 rect.
         let positioned = PositionedGlyph {

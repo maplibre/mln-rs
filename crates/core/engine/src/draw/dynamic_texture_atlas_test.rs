@@ -9,7 +9,7 @@ use super::{DynamicTextureAtlas, GlyphPage, ImagePage};
 use crate::draw::dynamic_texture::{QueuedPixels, TextureHandle};
 use crate::image::image_store::{ImageMap, ImageType};
 use crate::text::atlas::ImagePosition;
-use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphMetrics, Glyphs};
+use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphMetrics, GlyphPaint, Glyphs};
 
 fn glyph(code: char) -> Arc<Glyph> {
     Arc::new(Glyph {
@@ -486,7 +486,13 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
             Size::new(12, 12),
             [255, 0, 0, 255].repeat(12 * 12),
         )),
-        metrics: GlyphMetrics { width: 6, height: 6, texture_scale: [2.0, 2.0], is_color: true, ..Default::default() },
+        metrics: GlyphMetrics {
+            width: 6,
+            height: 6,
+            texture_scale: [2.0, 2.0],
+            paint: GlyphPaint::FIXED,
+            ..Default::default()
+        },
     });
     let color_4x = Arc::new(Glyph {
         id: color_id,
@@ -494,7 +500,13 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
             Size::new(24, 24),
             [0, 0, 255, 255].repeat(24 * 24),
         )),
-        metrics: GlyphMetrics { width: 6, height: 6, texture_scale: [4.0, 4.0], is_color: true, ..Default::default() },
+        metrics: GlyphMetrics {
+            width: 6,
+            height: 6,
+            texture_scale: [4.0, 4.0],
+            paint: GlyphPaint::FIXED,
+            ..Default::default()
+        },
     });
     let icon = image("pin", false, Size::new(10, 10));
     let glyphs = GlyphMap::from([(0, Glyphs::from([(alpha_id, Some(alpha_glyph))]))]);
@@ -506,7 +518,7 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
     assert_ne!(glyph_page.lease.page(), image_page.lease.page());
     assert_eq!(glyph_page.lease.texture_handles().len(), 1, "only alpha glyph on alpha page");
     assert_eq!(image_page.lease.texture_handles().len(), 3, "icon + both color scales share the RGBA page");
-    assert!(glyph_page.positions.glyphs[&0][&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color));
+    assert!(glyph_page.positions.glyphs[&0][&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color()));
     let pos_2x = glyph_page.positions.color[&0][&(color_id, 2)].expect("2x color glyph packed");
     let pos_4x = glyph_page.positions.color[&0][&(color_id, 4)].expect("4x color glyph packed");
     assert_eq!(pos_2x.rect.w, 14);
@@ -543,7 +555,7 @@ fn oversized_color_glyph_records_explicit_missing_position() {
             width: too_wide,
             height: 4,
             texture_scale: [1.0, 1.0],
-            is_color: true,
+            paint: GlyphPaint::FIXED,
             ..Default::default()
         },
     });
@@ -573,7 +585,7 @@ fn collective_rgba_overflow_sets_overflowed_flag_and_shrunk_set_succeeds() {
                 width: 12,
                 height: 12,
                 texture_scale: [1.0, 1.0],
-                is_color: true,
+                paint: GlyphPaint::FIXED,
                 ..Default::default()
             },
         })
@@ -606,7 +618,13 @@ fn legacy_shaper_color_glyph_in_monochrome_map_packs_onto_rgba_page() {
             Size::new(8, 8),
             [0, 255, 0, 255].repeat(64),
         )),
-        metrics: GlyphMetrics { width: 8, height: 8, texture_scale: [1.0, 1.0], is_color: true, ..Default::default() },
+        metrics: GlyphMetrics {
+            width: 8,
+            height: 8,
+            texture_scale: [1.0, 1.0],
+            paint: GlyphPaint::FIXED,
+            ..Default::default()
+        },
     });
     let glyphs = GlyphMap::from([(0, Glyphs::from([(color_id, Some(legacy_color))]))]);
 
@@ -614,7 +632,7 @@ fn legacy_shaper_color_glyph_in_monochrome_map_packs_onto_rgba_page() {
     assert!(!glyph_page.overflowed);
     assert_eq!(image_page.lease.texture_handles().len(), 1, "legacy RGBA glyph packs onto RGBA page");
     let pos = glyph_page.positions.lookup(0, color_id, DEFAULT_COLOR_SCALE).expect("legacy RGBA glyph position");
-    assert!(pos.metrics.is_color);
+    assert!(pos.metrics.is_color());
     assert_eq!(pos.rect.w, 10);
     assert_eq!(pos.rect.h, 10);
 

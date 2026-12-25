@@ -22,11 +22,6 @@ pub(crate) struct Face {
     /// `FontPalette` selection and any per-index overrides. Empty if the font
     /// has no `CPAL` table.
     resolved_palette: Arc<[[u8; 4]]>,
-    /// Explicit face-level override for OpenType `0xFFFF` foreground color
-    /// (`palette-overrides: { "65535": ... }`), if configured.
-    foreground_override: Option<[u8; 4]>,
-    /// The outlines from CoreText, at the face's weight, of a system font
-    /// whose outlines are in a format the map doesn't read.
     #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
     core_text_outlines: Option<crate::text::system_fonts::apple::Outlines>,
 }
@@ -87,13 +82,10 @@ impl Face {
         let font = font.map(|font| crate::text::weight::with_variations(font, weight, italic, variations));
         let resolved_palette =
             font.as_ref().map_or_else(|| Arc::from([]), |font| resolve_cpal_palette(font, palette, palette_overrides));
-        let foreground_override =
-            palette_overrides.iter().rev().find(|&&(index, _)| index == 0xFFFF).map(|&(_, rgba)| rgba);
         Face {
             font,
             scaler: Arc::default(),
             resolved_palette,
-            foreground_override,
             #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
             core_text_outlines,
         }
@@ -115,12 +107,6 @@ impl Face {
     #[must_use]
     pub(crate) fn resolved_palette(&self) -> &[[u8; 4]] {
         &self.resolved_palette
-    }
-
-    /// Face-level override for `0xFFFF` foreground color, if configured.
-    #[must_use]
-    pub(crate) fn foreground_override(&self) -> Option<[u8; 4]> {
-        self.foreground_override
     }
 
     /// The hinted glyph loader of a valid face: the font's own hinting, or

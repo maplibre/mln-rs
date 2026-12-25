@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 
 use mln_style::bitmap::{AlphaImage, PremultipliedImage};
@@ -199,6 +199,31 @@ pub fn for_each_color_scale(mask: u8, mut f: impl FnMut(u8)) {
     }
 }
 
+/// An SDF or a stack of color planes. Leaving zero unused keeps
+/// `Option<GlyphPosition>` the same size as `GlyphPosition` in the atlas.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, mln_wire::Wire)]
+pub struct GlyphPaint(NonZeroU32);
+
+impl GlyphPaint {
+    /// A signed distance field in the alpha atlas.
+    pub const SDF: Self = Self(NonZeroU32::MAX);
+    /// A single RGBA bitmap with its own colors.
+    pub const FIXED: Self = Self(NonZeroU32::MIN);
+
+    pub(crate) fn from_planes(planes: u32) -> Self {
+        NonZeroU32::new(planes).map_or(Self::SDF, Self)
+    }
+
+    /// Zero for an SDF. Color glyphs have two bits per RGBA atlas plane,
+    /// bottom paint first. 1 is fixed color, 2 is foreground coverage,
+    /// 3 adds the next plane's foreground weight to a gradient's fixed
+    /// contribution before compositing.
+    #[must_use]
+    pub const fn planes(self) -> u32 {
+        if self.0.get() == Self::SDF.0.get() { 0 } else { self.0.get() }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, mln_wire::Wire)]
 pub struct GlyphMetrics {
     pub width: u32,
@@ -211,13 +236,7 @@ pub struct GlyphMetrics {
     /// for 48 px local glyphs, `[s, s]` for demand-scaled `COLR` glyphs, or
     /// `[ppem_x / 24.0, ppem_y / 24.0]` for bitmap color strikes).
     pub texture_scale: [f32; 2],
-    /// True when the glyph is a premultiplied RGBA color glyph packed into
-    /// the tile's RGBA image atlas rather than an SDF glyph in the alpha atlas.
-    pub is_color: bool,
-    /// True when a color glyph uses only the OpenType `0xFFFF` foreground
-    /// sentinel and was rasterized as a white premultiplied coverage mask to
-    /// be tinted dynamically on the GPU with the layer's `text-color`.
-    pub tint_with_text_color: bool,
+    pub paint: GlyphPaint,
 }
 
 impl Default for GlyphMetrics {
@@ -229,13 +248,30 @@ impl Default for GlyphMetrics {
             top: 0.0,
             advance: 0,
             texture_scale: [1.0, 1.0],
-            is_color: false,
-            tint_with_text_color: false,
+            paint: GlyphPaint::SDF,
         }
     }
 }
 
 impl GlyphMetrics {
+    /// Whether the glyph draws from the RGBA atlas.
+    #[must_use]
+    pub fn is_color(&self) -> bool {
+        self.paint != GlyphPaint::SDF
+    }
+
+    /// Number of equally sized planes in the padded atlas rectangle.
+    #[must_use]
+    pub fn plane_count(&self) -> u16 {
+        (self.paint.planes().max(1).ilog2() / 2 + 1) as u16
+    }
+
+    /// Whether any plane can draw even with a transparent text color.
+    #[must_use]
+    pub fn has_fixed_color(&self) -> bool {
+        self.paint.planes() & 0x5555_5555 != 0
+    }
+
     /// Positive `[x, y]` texture scale factors, defaulting each axis to `1.0`
     /// if unset or invalid.
     #[must_use]
@@ -410,9 +446,7 @@ pub struct Shaping {
     /// Whether the text holds an RGBA color glyph (requiring linear texture
     /// filtering).
     pub color_glyphs_in_text: bool,
-    /// Whether the text holds an RGBA color glyph that draws independently of
-    /// `text-color` (fixed-palette `COLR`, `sbix`, or `CBDT`, i.e. not
-    /// GPU-tinted by `text-color`).
+    /// Whether any part of a color glyph can draw with transparent `text-color`.
     pub fixed_color_glyphs_in_text: bool,
 }
 
@@ -630,10 +664,14 @@ impl FontFace {
     }
 
     /// Applies per-index `CPAL` color overrides on top of the selected palette.
+    /// The reserved foreground index 65535 is ignored.
     #[must_use]
     pub fn with_palette_overrides(mut self, overrides: Vec<(u16, mln_style::color::Color)>) -> Self {
-        let mut srgba: Vec<(u16, [u8; 4])> =
-            overrides.into_iter().map(|(idx, color)| (idx, mln_style::font_face::color_to_srgba8(color))).collect();
+        let mut srgba: Vec<(u16, [u8; 4])> = overrides
+            .into_iter()
+            .filter(|(idx, _)| *idx != u16::MAX)
+            .map(|(idx, color)| (idx, mln_style::font_face::color_to_srgba8(color)))
+            .collect();
         srgba.sort_by_key(|&(idx, _)| idx);
         let mut deduped: Vec<(u16, [u8; 4])> = Vec::with_capacity(srgba.len());
         for entry in srgba {

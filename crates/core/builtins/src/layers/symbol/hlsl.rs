@@ -60,7 +60,6 @@ Varyings main(",
     float2 a_tex = data.xy;
     float2 a_size = data.zw;
     float a_size_min = floor(a_size[0] * 0.5);
-    float a_size_max = floor(a_size[1] * 0.5);
 ",
             $early_cull,
             r"
@@ -131,7 +130,7 @@ Varyings main(",
     int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
     float size;
     if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = lerp(a_size_min, a_size_max, drawableVector[ubo_index].size_t) / 128.0;
+        size = lerp(a_size_min, a_size.y, drawableVector[ubo_index].size_t) / 128.0;
     } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
         size = a_size_min / 128.0;
     } else {
@@ -387,7 +386,6 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    bool is_halo = drawableVector[ubo_index].draws_halo != 0 && (instance_id + first_instance) == 0u;
     bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    bool is_tinted = a_size[1] - 2.0 * a_size_max != 0.0;
     // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         output.position = float4(-2.0, -2.0, -2.0, 1.0);
@@ -399,9 +397,43 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (input.is_icon != 0) {
-        float4 iconSample = texture_icon_texture.Sample(texture_icon_sampler, uv);
-        float4 shaded = (input.is_icon == 2 ? fill_color * iconSample.a : iconSample) * opacity;
+        r"    if (input.planes != 0u) {
+        float4 texel = texture_icon_texture.SampleLevel(texture_icon_sampler, uv, 0.0);
+        float4 shaded = input.planes == 2u ? float4(fill_color) * texel.a : texel;
+        if (input.planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            float3 fg = float4(fill_color).rgb / max(float(fill_color.a), 0.000001);
+            float3 fgLinear = lerp(fg / 12.92, pow((fg + 0.055) / 1.055, 2.4), step(0.04045, fg));
+            float4 tint = float4(fgLinear * float(fill_color.a), float(fill_color.a));
+            float4 result = 0.0;
+            float4 gradient = 0.0;
+            float2 coord = uv;
+            uint planes = input.planes;
+            for (;;) {
+                uint kind = planes & 3u;
+                float4 src = tint * texel.a;
+                if (kind != 2u) {
+                    float3 c = texel.rgb / max(texel.a, 0.000001);
+                    float3 rgb = lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
+                    src = float4(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = 0.0;
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += input.plane_step;
+                texel = texture_icon_texture.SampleLevel(texture_icon_sampler, coord, 0.0);
+            }
+            float3 c = result.rgb / max(result.a, 0.000001);
+            float3 rgb = lerp(c * 12.92, 1.055 * pow(c, (1.0 / 2.4)) - 0.055, step(0.0031308, c));
+            shaded = float4(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
 #ifdef PROJECTION_GLOBE
         float ndotl = mln_globe_ndotl(input.globe_normal);
 #else
@@ -414,7 +446,9 @@ macro_rules! text_and_icon_branch {
 }
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
-    shared: symbol_sdf_varyings!("    nointerpolation int is_icon : TEXCOORD10;\n"),
+    shared: symbol_sdf_varyings!(
+        "    nointerpolation uint planes : TEXCOORD10;\n    nointerpolation float plane_step : TEXCOORD6;\n"
+    ),
     vertex: &[
         UNPACK_OPACITY,
         GROUND_VISIBILITY,
@@ -424,7 +458,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
             texsize: "is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize",
-            tail: symbol_sdf_vertex_tail!("    output.is_icon = is_icon ? (is_tinted ? 2 : 1) : 0;\n"),
+            tail: symbol_sdf_vertex_tail!("    output.planes = is_icon ? max(1u, uint(input.a_pixeloffset.x) | (uint(input.a_pixeloffset.y) << 15u)) : 0u;\n    output.plane_step = float(input.a_pixeloffset.z) / texsize.y;\n"),
         },
     ],
     fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],

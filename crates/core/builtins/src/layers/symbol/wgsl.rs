@@ -83,7 +83,6 @@ fn main(",
     let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
     let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
     let a_size_min = floor(a_size.x * 0.5);
-    let a_size_max = floor(a_size.y * 0.5);
 ",
             $early_cull,
             r"
@@ -157,7 +156,7 @@ fn main(",
     let size_feature_constant = drawable.is_size_feature_constant != 0;
     var size: f32;
     if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size_max, drawable.size_t) / 128.0;
+        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
     } else if (size_zoom_constant && !size_feature_constant) {
         size = a_size_min / 128.0;
     } else {
@@ -416,7 +415,6 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    let is_halo = drawable.draws_halo != 0 && instance_index == 0u;
     let is_icon = a_size.x - 2.0 * a_size_min == 0.0;
-    let is_tinted = a_size.y - 2.0 * a_size_max != 0.0;
     // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
@@ -430,9 +428,43 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (in.is_icon != 0u) {
-        let iconSample = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
-        let shaded = select(iconSample, fill_color * iconSample.a, in.is_icon == 2u) * opacity;
+        r"    if (in.planes != 0u) {
+        var texel = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
+        var shaded = select(texel, fill_color * texel.a, in.planes == 2u);
+        if (in.planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            let fg = fill_color.rgb / max(fill_color.a, 0.000001);
+            let linear = select(fg / 12.92, pow((fg + 0.055) / 1.055, vec3<f32>(2.4)), fg > vec3<f32>(0.04045));
+            let tint = vec4<f32>(linear * fill_color.a, fill_color.a);
+            var result = vec4<f32>(0.0);
+            var gradient = vec4<f32>(0.0);
+            var coord = uv;
+            var planes = in.planes;
+            loop {
+                let kind = planes & 3u;
+                var src = tint * texel.a;
+                if (kind != 2u) {
+                    let c = texel.rgb / max(texel.a, 0.000001);
+                    let rgb = select(c / 12.92, pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c > vec3<f32>(0.04045));
+                    src = vec4<f32>(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = vec4<f32>(0.0);
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += in.plane_step;
+                texel = textureSampleLevel(texture_icon, texture_icon_sampler, coord, 0.0);
+            }
+            let c = result.rgb / max(result.a, 0.000001);
+            let rgb = select(c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
+            shaded = vec4<f32>(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
 #ifdef PROJECTION_GLOBE
         let ndotl = mln_globe_ndotl(in.globe_normal);
 #else
@@ -446,15 +478,15 @@ macro_rules! text_and_icon_branch {
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
     vertex: Some(symbol_vertex! {
-        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
+        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
         params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "select(drawable.texsize, drawable.texsize_icon, is_icon)",
-        tail: symbol_sdf_vertex_tail!("    out.is_icon = select(0u, select(1u, 2u, is_tinted), is_icon);\n"),
+        tail: symbol_sdf_vertex_tail!("    out.planes = select(0u, max(1u, u32(in.pixeloffset.x) | (u32(in.pixeloffset.y) << 15u)), is_icon);\n    out.plane_step = f32(in.pixeloffset.z) / texsize.y;\n"),
     }),
     fragment: Some(symbol_sdf_fragment! {
-        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
+        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
         icon_branch: text_and_icon_branch!(),
         sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
     }),

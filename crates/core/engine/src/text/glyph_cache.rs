@@ -122,7 +122,7 @@ impl GlyphCache {
         let [sx, sy] = metrics.texture_scale();
         sx.to_bits().hash(&mut hasher);
         sy.to_bits().hash(&mut hasher);
-        metrics.is_color.hash(&mut hasher);
+        metrics.paint.hash(&mut hasher);
         glyph.bitmap.is_color().hash(&mut hasher);
         let size = glyph.bitmap.size();
         size.width.hash(&mut hasher);

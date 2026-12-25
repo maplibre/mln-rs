@@ -122,6 +122,7 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
     attributes: &[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
+        SYMBOL_PIXEL_OFFSET,
         SYMBOL_PROJECTED_POS,
         SYMBOL_FADE_OPACITY,
         SYMBOL_FILL_COLOR,

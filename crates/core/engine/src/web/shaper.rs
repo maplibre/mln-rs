@@ -284,12 +284,12 @@ impl FontFaceShaper for ShaperFace {
         let Some(WireMetrics { metrics, bitmap: size }) = WireMetrics::decode_one(&metrics) else {
             return empty;
         };
-        let channels = if metrics.is_color { 4usize } else { 1usize };
+        let channels = if metrics.is_color() { 4usize } else { 1usize };
         let expected_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
         if bitmap.len() != expected_len {
             return empty;
         }
-        let bitmap = if metrics.is_color {
+        let bitmap = if metrics.is_color() {
             GlyphBitmap::Color(PremultipliedImage::from_vec(size, bitmap))
         } else {
             GlyphBitmap::Alpha(AlphaImage::from_vec(size, bitmap))
@@ -359,11 +359,11 @@ impl FontFaceShaper for ShaperFace {
         let mut out = Vec::with_capacity(glyphs.len());
         for (&glyph_id, &record) in glyphs.iter().zip(WireMetrics::records(&metrics)) {
             let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
-            let channels = if metrics.is_color { 4usize } else { 1usize };
+            let channels = if metrics.is_color() { 4usize } else { 1usize };
             let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
             let bitmap_end = bitmap_offset.saturating_add(byte_len);
             let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-                Some(slice) if metrics.is_color => {
+                Some(slice) if metrics.is_color() => {
                     GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
                 }
                 Some(slice) => GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())),
@@ -394,11 +394,11 @@ impl FontFaceShaper for ShaperFace {
         let mut out = Vec::with_capacity(requests.len());
         for (&(glyph_id, _), &record) in requests.iter().zip(WireMetrics::records(&metrics)) {
             let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
-            let channels = if metrics.is_color { 4usize } else { 1usize };
+            let channels = if metrics.is_color() { 4usize } else { 1usize };
             let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
             let bitmap_end = bitmap_offset.saturating_add(byte_len);
             let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-                Some(slice) if metrics.is_color => {
+                Some(slice) if metrics.is_color() => {
                     GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
                 }
                 Some(slice) => GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())),

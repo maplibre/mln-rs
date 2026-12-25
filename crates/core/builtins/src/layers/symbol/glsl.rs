@@ -76,7 +76,6 @@ void main() {
     vec2 a_tex = data.xy;
     vec2 a_size = data.zw;
     float a_size_min = floor(a_size[0] * 0.5);
-    float a_size_max = floor(a_size[1] * 0.5);
 ",
             $early_cull,
             r"
@@ -155,7 +154,7 @@ void main() {
     int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
     float size;
     if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = mix(a_size_min, a_size_max, MLN_ELEM(drawableVector).size_t) / 128.0;
+        size = mix(a_size_min, a_size.y, MLN_ELEM(drawableVector).size_t) / 128.0;
     } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
         size = a_size_min / 128.0;
     } else {
@@ -383,7 +382,6 @@ macro_rules! text_and_icon_cull {
         concat!(
             symbol_sdf_instance!(),
             r"    bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    bool is_tinted = a_size[1] - 2.0 * a_size_max != 0.0;
     // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
@@ -396,9 +394,43 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (v_is_icon != 0) {
-        lowp vec4 iconSample = texture(u_texture_icon, uv);
-        lowp vec4 shaded = (v_is_icon == 2 ? fill_color * iconSample.a : iconSample) * opacity;
+        r"    if (v_planes != 0u) {
+        highp vec4 texel = textureLod(u_texture_icon, uv, 0.0);
+        highp vec4 shaded = v_planes == 2u ? vec4(fill_color) * texel.a : texel;
+        if (v_planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            highp vec3 fg = vec4(fill_color).rgb / max(float(fill_color.a), 0.000001);
+            highp vec3 fgLinear = mix(fg / 12.92, pow((fg + 0.055) / 1.055, vec3(2.4)), greaterThan(fg, vec3(0.04045)));
+            highp vec4 tint = vec4(fgLinear * float(fill_color.a), float(fill_color.a));
+            highp vec4 result = vec4(0.0);
+            highp vec4 gradient = vec4(0.0);
+            highp vec2 coord = uv;
+            highp uint planes = v_planes;
+            for (;;) {
+                highp uint kind = planes & 3u;
+                highp vec4 src = tint * texel.a;
+                if (kind != 2u) {
+                    highp vec3 c = texel.rgb / max(texel.a, 0.000001);
+                    highp vec3 rgb = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
+                    src = vec4(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = vec4(0.0);
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += v_plane_step;
+                texel = textureLod(u_texture_icon, coord, 0.0);
+            }
+            highp vec3 c = result.rgb / max(result.a, 0.000001);
+            highp vec3 rgb = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+            shaded = vec4(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
         fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
         return;
     }
@@ -459,15 +491,15 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
     vertex: symbol_vertex! {
         decls: concat!(
             "#define SDF_PX 8.0\n",
-            symbol_sdf_varyings!("out", "MLN_LOC(10) flat out lowp int v_is_icon;\n"),
+            symbol_sdf_varyings!("out", "MLN_LOC(10) flat out highp uint v_planes;\nMLN_LOC(6) flat out highp float v_plane_step;\n"),
         ),
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "is_icon ? MLN_ELEM(drawableVector).texsize_icon : MLN_ELEM(drawableVector).texsize",
-        tail: symbol_sdf_vertex_tail!("    v_is_icon = is_icon ? (is_tinted ? 2 : 1) : 0;\n"),
+        tail: symbol_sdf_vertex_tail!("    v_planes = is_icon ? max(1u, uint(a_pixeloffset.x) | (uint(a_pixeloffset.y) << 15u)) : 0u;\n    v_plane_step = float(a_pixeloffset.z) / texsize.y;\n"),
     },
     fragment: symbol_sdf_fragment! {
-        decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in lowp int v_is_icon;\n"),
+        decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n"),
         icon_branch: text_and_icon_branch!(),
     },
 };

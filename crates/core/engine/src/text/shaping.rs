@@ -16,7 +16,7 @@ use crate::text::atlas::{ImagePosition, ImagePositions};
 use crate::text::bidi;
 use crate::text::constants::ONE_EM;
 use crate::text::glyph::{
-    Bounds, Glyph, GlyphFont, GlyphID, GlyphMetrics, GlyphPositions, PositionedContent, PositionedGlyph,
+    Bounds, Glyph, GlyphFont, GlyphID, GlyphMetrics, GlyphPaint, GlyphPositions, PositionedContent, PositionedGlyph,
     PositionedLine, Shaping, pbf_code,
 };
 use crate::text::line_breaks::determine_line_breaks;
@@ -570,8 +570,7 @@ impl LineShaper<'_> {
                         top: -f32::from(Glyph::BORDER_SIZE),
                         advance: if vertical { pixel_height } else { pixel_width },
                         texture_scale: [1.0, 1.0],
-                        is_color: false,
-                        tint_with_text_color: false,
+                        paint: GlyphPaint::SDF,
                     };
                     content = PositionedContent::Image(id.clone());
                     rect = image.padded_rect;
@@ -665,9 +664,9 @@ fn shape_lines(
         glyph.x += shift.x;
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
-        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_)) || glyph.metrics.is_color;
-        color_glyphs_in_text |= glyph.metrics.is_color;
-        fixed_color_glyphs_in_text |= glyph.metrics.is_color && !glyph.metrics.tint_with_text_color;
+        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_)) || glyph.metrics.is_color();
+        color_glyphs_in_text |= glyph.metrics.is_color();
+        fixed_color_glyphs_in_text |= glyph.metrics.has_fixed_color();
     }
 
     let [x, y] = options.offset;

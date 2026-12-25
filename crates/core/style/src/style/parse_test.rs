@@ -215,30 +215,40 @@ fn fallback_font_faces_need_a_url_and_valid_ranges() {
 }
 
 #[test]
-fn font_faces_parse_palettes_overrides_and_single_objects() {
+fn palette_options_require_the_experimental_registry_and_prefix() {
     use crate::font_face::FontPalette;
 
-    let mut parser = Parser::new(&StyleRegistry::with_builtins());
-    parser
-        .parse(
-            r##"{
+    let json = r##"{
         "version": 8,
         "font-faces": {
-            "Shields-Light": { "url": "shields.ttf", "palette": "light" },
-            "Shields-Dark": [{ "url": "shields.ttf", "palette": "dark", "palette-overrides": { "2": "#00ff00", "0": "rgba(255, 0, 0, 0.5)" } }],
-            "Shields-Idx": { "url": "shields.ttf", "palette": 3 }
+            "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": "light"}],
+            "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": "dark",
+                      "org.maplibre.mlnrs:palette-overrides": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
+            "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": 3}],
+            "Plain": [{"url": "a.ttf", "palette": 1, "palette-overrides": {"0": "red"}}],
+            "Invalid": {"url": "a.ttf"}
         }
-    }"##,
-        )
-        .unwrap();
+    }"##;
+    let mut standard = Parser::new(&StyleRegistry::with_builtins());
+    standard.parse(json).unwrap();
+    let faces = standard.font_faces.unwrap();
+    assert_eq!(faces.len(), 4);
+    for face in faces.iter() {
+        assert_eq!(face.palette, FontPalette::Index(0));
+        assert_eq!(face.palette_overrides, []);
+    }
+
+    let mut parser = Parser::new(&StyleRegistry::experimental_builtins());
+    parser.parse(json).unwrap();
     let faces = parser.font_faces.unwrap();
-    assert_eq!(faces.len(), 3);
+    assert_eq!(faces.len(), 4);
     let by_name = |name: &str| faces.iter().find(|f| f.name == name).unwrap();
-    assert_eq!(by_name("Shields-Light").palette, FontPalette::Light);
-    assert_eq!(by_name("Shields-Light").palette_overrides, []);
-    assert_eq!(by_name("Shields-Dark").palette, FontPalette::Dark);
-    assert_eq!(by_name("Shields-Dark").palette_overrides, vec![(0, [255, 0, 0, 128]), (2, [0, 255, 0, 255])]);
-    assert_eq!(by_name("Shields-Idx").palette, FontPalette::Index(3));
+    assert_eq!(by_name("Light").palette, FontPalette::Light);
+    assert_eq!(by_name("Dark").palette, FontPalette::Dark);
+    assert_eq!(by_name("Dark").palette_overrides, vec![(0, [255, 0, 0, 128]), (2, [0, 255, 0, 255])]);
+    assert_eq!(by_name("Index").palette, FontPalette::Index(3));
+    assert_eq!(by_name("Plain").palette, FontPalette::Index(0));
+    assert_eq!(by_name("Plain").palette_overrides, []);
 }
 
 /// A document nested past 127 levels is refused, however deep, without

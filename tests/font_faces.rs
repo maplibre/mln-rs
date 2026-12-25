@@ -25,7 +25,8 @@ const SERBIAN_FORMS: &[u8] = include_bytes!("../crates/core/engine/tests/fixture
 
 /// A minimal font with monochrome `'M'`, `COLRv0` `'V'` (outline-less base,
 /// `CPAL` v1 light red/blue & dark magenta/teal palettes), `COLRv1` linear-
-/// gradient `'G'`, and `COLRv1` `0xFFFF` foreground-tinted `'F'`.
+/// gradient `'G'`, foreground `'F'`, foreground between red and blue layers
+/// `'X'`, overlapping foregrounds `'Y'` and a foreground-to-blue gradient `'Z'`.
 const COLR_MVG: &[u8] = include_bytes!("../crates/core/engine/tests/fixtures/colr-mvg.ttf");
 
 /// A map whose one fallback font face is a Khmer font loads it and draws a
@@ -232,7 +233,11 @@ fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text()
 /// foreground glyphs inherit data-driven and `format`-section `text-color`s.
 #[test]
 fn font_faces_support_dynamic_cpal_palettes_overrides_and_foreground_tinting() {
+    let mut builder = mln_engine::RegistryBuilder::new();
+    mln_builtins::register_builtins(&mut builder).unwrap();
+    builder.enable_experimental_style();
     let mut map = StillMap::new(StillOptions {
+        registry: Some(builder.build()),
         pixel_ratio: 2.0,
         map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
         ..StillOptions::default()
@@ -245,12 +250,12 @@ fn font_faces_support_dynamic_cpal_palettes_overrides_and_foreground_tinting() {
         r##"{
             "version": 8,
             "font-faces": {
-                "ColrDark": { "url": "fonts/colr.ttf", "palette": "dark" },
-                "ColrCustom": {
+                "ColrDark": [{ "url": "fonts/colr.ttf", "org.maplibre.mlnrs:palette": "dark" }],
+                "ColrCustom": [{
                     "url": "fonts/colr.ttf",
-                    "palette": "light",
-                    "palette-overrides": { "0": "#ff8800" }
-                }
+                    "org.maplibre.mlnrs:palette": "light",
+                    "org.maplibre.mlnrs:palette-overrides": { "0": "#ff8800" }
+                }]
             },
             "sources": {
                 "pts": {
@@ -305,6 +310,48 @@ fn font_faces_support_dynamic_cpal_palettes_overrides_and_foreground_tinting() {
     assert!(has_fg_blue, "0xFFFF glyph inherits feature text-color (#4466ff)");
     assert!(has_orange, "palette-overrides recolors entry 0 to orange (#ff8800)");
     assert!(has_fg_green, "0xFFFF glyph inherits format-section text-color (#00ff44)");
+}
+
+#[test]
+fn changing_text_color_preserves_the_paint_order_inside_color_glyphs() {
+    let mut map = StillMap::still();
+    let _requests = serve(&map.context, |_| Response::ok(Arc::new(COLR_MVG.to_vec())));
+    map.load_json(
+        r#"{
+        "version": 8,
+        "font-faces": { "Test": "font.ttf" },
+        "sources": {"p": {"type": "geojson", "data": {"type": "Point", "coordinates": [0,0]}}},
+        "layers": [{
+            "id": "label", "type": "symbol", "source": "p",
+            "layout": {"text-field": "XYZ", "text-font": ["Test"], "text-size": 60},
+            "paint": {"text-color": "rgba(0,255,0,0.5)"}
+        }]
+    }"#,
+    );
+    let image = map.render();
+    let pixel = |x, y| crate::support::pixel(&image, x, y);
+    // Half green over red in linear light, then opaque blue on the lower half.
+    let [r, g, b, a] = pixel(68, 114);
+    assert!((186..=189).contains(&r) && (186..=189).contains(&g), "{r} {g}");
+    assert_eq!([b, a], [0, 255]);
+    assert_eq!(pixel(68, 146), [0, 0, 255, 255]);
+    // Two half-opaque green fills give 75% coverage.
+    let [r, g, b, a] = pixel(128, 128);
+    assert_eq!([r, b], [0, 0]);
+    assert!((190..=192).contains(&a) && g == a, "{g} {a}");
+    // At the midpoint the two stops contribute 25% green and 50% blue.
+    let [r, g, b, a] = pixel(188, 128);
+    assert_eq!(r, 0);
+    assert!((112..=121).contains(&g) && (157..=165).contains(&b) && (189..=196).contains(&a), "{g} {b} {a}");
+
+    map.map.edit_style(|style| style.set_layer_property_json("label", "text-color", r#""transparent""#)).unwrap();
+    let image = map.render();
+    assert_eq!(crate::support::pixel(&image, 68, 114), [255, 0, 0, 255]);
+    assert_eq!(crate::support::pixel(&image, 68, 146), [0, 0, 255, 255]);
+    assert_eq!(crate::support::pixel(&image, 128, 128), [0; 4]);
+    let [r, g, b, a] = crate::support::pixel(&image, 188, 128);
+    assert_eq!([r, g], [0, 0]);
+    assert!((125..=133).contains(&a) && b == a, "{b} {a}");
 }
 
 /// `0xFFFF` foreground-tinted glyphs resolve per drawing layer when two
