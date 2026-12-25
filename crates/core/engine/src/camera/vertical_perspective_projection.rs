@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
 use glam::dcamera::rh::proj::opengl::perspective;
-use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
+use glam::{DMat3, DMat4, DQuat, DVec2, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
@@ -1298,13 +1298,31 @@ fn zoom_turning_the_planet(
 }
 
 impl VerticalPerspectiveProjection {
+    /// Keep the shader's offsets small on overscaled tiles. Snap the
+    /// anchor to a whole tile unit so subtraction stays exact on the grid.
+    pub(crate) fn tile_anchor(view: &View, tile_id: &UnwrappedTileID) -> Point<f64> {
+        let tile = tile_id.canonical;
+        let tiles = (1u64 << tile.z) as f64;
+        let extent = f64::from(EXTENT);
+        if view.scale() < 2.0 * tiles {
+            return Point::new(extent * 0.5, extent * 0.5);
+        }
+        let center = view.center_world();
+        let x = center.x * tiles - f64::from(tile.x);
+        let y = center.y * tiles - f64::from(tile.y);
+        // Pick the copy of the tile nearest the view across the antimeridian.
+        let x = x - ((x - 0.5) / tiles).round_ties_even() * tiles;
+        let snap = |u: f64| (u.clamp(0.0, 1.0) * extent).round();
+        Point::new(snap(x), snap(y))
+    }
+
     /// [`Projection::projection_data`](crate::camera::Projection::projection_data) on the globe.
     pub(crate) fn projection_data(view: &View, tile_id: &UnwrappedTileID, mercator_matrix: &DMat4) -> ProjectionData {
-        // The middle of the tile; the shaders' `GLOBE_ANCHOR`.
-        let middle = Point::new(f64::from(EXTENT) / 2.0, f64::from(EXTENT) / 2.0);
+        let anchor = Self::tile_anchor(view, tile_id);
         ProjectionData {
-            sphere_anchor: Self::tile_coordinates_to_sphere(&middle, tile_id),
-            sphere_anchor_angles: Self::tile_coordinates_to_angles(&middle, tile_id),
+            anchor_shift: DVec2::splat(f64::from(EXTENT) * 0.5) - DVec2::new(anchor.x, anchor.y),
+            sphere_anchor: Self::tile_coordinates_to_sphere(&anchor, tile_id),
+            sphere_anchor_angles: Self::tile_coordinates_to_angles(&anchor, tile_id),
             main_matrix: view.globe_view_projection_matrix(),
             tile_mercator_coords: mercator_tile_coords(tile_id),
             clipping_plane: view.globe_clipping_plane(),
