@@ -1,4 +1,16 @@
 {
+  "static/fill-extrusion-ambient-occlusion-wall/terrain": {
+    "allowed": 0.0041,
+    "reason": "On OpenHarmony's emulator, 968 of 262,144 pixels differ at the 0.02 threshold, mostly in the hillshade. The walls match."
+  },
+  "static/projection/globe/terrain/heatmap-elevation": {
+    "allowed": 0.0012,
+    "reason": "On OpenHarmony's emulator, hillshade sampling differs on 66 of 65,536 pixels. The heatmap and circles match."
+  },
+  "static/projection/globe/terrain/vertical-perspective": {
+    "allowed": 0.0087,
+    "reason": "On OpenHarmony's emulator, hillshade sampling along the ridges differs on 520 of 65,536 pixels."
+  },
   "static/terrain/hillshade-illumination-anchor/viewport-basic": {
     "allowed": 0.00046,
     "reason": "On OpenHarmony's emulator (Mesa 22.2.5 llvmpipe), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00037."
