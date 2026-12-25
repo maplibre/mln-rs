@@ -430,4 +430,12 @@ void main() {
 ",
 };
 
-pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_DECLARATIONS);
+/// The `R16Float` polygon integral table needs full sampler precision on GL ES
+/// so hardware linear filtering doesn't quantize short-edge tails.
+const HEATMAP_SHAPE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: HEATMAP_DECLARATIONS.members,
+    highp_samplers: &["integral"],
+    ..GlslEsDeclarations::DEFAULT
+};
+
+pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_SHAPE_DECLARATIONS);
