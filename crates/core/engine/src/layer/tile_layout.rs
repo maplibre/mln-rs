@@ -25,7 +25,7 @@ use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontFaces, GlyphDependencies, GlyphPositions, for_each_color_scale};
+use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions, color_scales};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{LayerSource, OverscaledTileID, TileData, TileLayers};
@@ -107,11 +107,8 @@ impl Dependencies {
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
             let stack_hash = font_stack_hash(font_stack);
-            let stack_scales = self.glyphs.glyph_scales.get(font_stack);
-            ids.iter().all(|&id| match stack_scales {
-                Some(scales) => scales.all_scales(id, |scale| resolved.glyphs.has_glyph(stack_hash, id, scale)),
-                None => resolved.glyphs.has_glyph(stack_hash, id, DEFAULT_COLOR_SCALE),
-            })
+            ids.iter()
+                .all(|(&id, &mask)| color_scales(mask).all(|scale| resolved.glyphs.has_glyph(stack_hash, id, scale)))
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
             let stack_hash = font_stack_hash(font_stack);
@@ -126,11 +123,7 @@ impl Dependencies {
                         if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
                             return true;
                         }
-                        let mut ok = true;
-                        for_each_color_scale(scale_mask, |scale| {
-                            ok &= resolved.glyphs.has_glyph(stack_hash, glyph_id, scale);
-                        });
-                        ok
+                        color_scales(scale_mask).all(|scale| resolved.glyphs.has_glyph(stack_hash, glyph_id, scale))
                     })
                 })
             })

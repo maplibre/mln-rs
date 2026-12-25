@@ -16,7 +16,7 @@ use crate::text::atlas::{ImagePosition, ImagePositions};
 use crate::text::bidi;
 use crate::text::constants::ONE_EM;
 use crate::text::glyph::{
-    Bounds, Glyph, GlyphFont, GlyphID, GlyphMetrics, GlyphPaint, GlyphPositions, PositionedContent, PositionedGlyph,
+    Bounds, Glyph, GlyphFont, GlyphID, GlyphLayout, GlyphPaint, GlyphPositions, PositionedContent, PositionedGlyph,
     PositionedLine, Shaping, pbf_code,
 };
 use crate::text::line_breaks::determine_line_breaks;
@@ -563,16 +563,14 @@ impl LineShaper<'_> {
                     let [width, height] = image.display_size();
                     // An image narrower than its padding has no size.
                     let (pixel_width, pixel_height) = (width as u32, height as u32);
-                    metrics = GlyphMetrics {
-                        width: pixel_width,
-                        height: pixel_height,
+                    metrics = GlyphLayout {
                         left: f32::from(ImagePosition::PADDING),
                         top: -f32::from(Glyph::BORDER_SIZE),
                         advance: if vertical { pixel_height } else { pixel_width },
                         texture_scale: [1.0, 1.0],
                         paint: GlyphPaint::SDF,
                     };
-                    content = PositionedContent::Image(id.clone());
+                    content = PositionedContent::Image(id.as_str().into());
                     rect = image.padded_rect;
                     scale = ONE_EM / options.text_size_at_bucket_zoom;
                     baseline_offset = content_size.baseline_offset(height * scale, vertical, *vertical_align);
@@ -664,9 +662,11 @@ fn shape_lines(
         glyph.x += shift.x;
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
-        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_)) || glyph.metrics.is_color();
-        color_glyphs_in_text |= glyph.metrics.is_color();
-        fixed_color_glyphs_in_text |= glyph.metrics.has_fixed_color();
+        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_));
+        if glyph.metrics.paint.is_color() {
+            color_glyphs_in_text = true;
+            fixed_color_glyphs_in_text |= glyph.metrics.paint.has_fixed_color();
+        }
     }
 
     let [x, y] = options.offset;
@@ -676,7 +676,7 @@ fn shape_lines(
         lines: positioned_lines,
         bounds: Bounds { left, top, right: left + max_line_length, bottom: top + height },
         verticalizable,
-        icons_in_text,
+        icons_in_text: icons_in_text || color_glyphs_in_text,
         color_glyphs_in_text,
         fixed_color_glyphs_in_text,
     }

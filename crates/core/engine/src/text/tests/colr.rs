@@ -454,7 +454,7 @@ fn colr_v0_rasterizes_outline_less_base_glyph_with_layered_colors() {
     assert_eq!(id.code, 1);
 
     let glyph = shaper.rasterize_glyph(id);
-    assert!(glyph.metrics.is_color());
+    assert!(glyph.metrics.paint.is_color());
     assert_eq!(glyph.metrics.texture_scale, [2.0, 2.0]);
     assert_eq!(glyph.metrics.advance, 24);
     let rgba = glyph.bitmap.as_color().expect("color RGBA bitmap");
@@ -476,8 +476,8 @@ fn colr_v0_pure_foreground_sentinel_draws_white_tint_mask() {
     );
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.clone());
     let glyph = shaper.rasterize_glyph(shaper.glyph_of('F').unwrap());
-    assert!(glyph.metrics.is_color());
-    assert!(!glyph.metrics.has_fixed_color());
+    assert!(glyph.metrics.paint.is_color());
+    assert!(!glyph.metrics.paint.has_fixed_color());
     assert_eq!(sample_rgba(&glyph.bitmap, 24, 24), [255, 255, 255, 255]);
 
     // The foreground is never a CPAL entry, even with an explicit override.
@@ -507,8 +507,8 @@ fn translucent_foreground_can_cover_the_same_pixel_twice() {
     );
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), two_layer_font);
     let glyph = shaper.rasterize_glyph(shaper.glyph_of('O').unwrap());
-    assert!(!glyph.metrics.has_fixed_color());
-    assert_eq!(glyph.metrics.plane_count(), 2);
+    assert!(!glyph.metrics.paint.has_fixed_color());
+    assert_eq!(glyph.metrics.paint.plane_count(), 2);
     assert_eq!(sample_rgba(&glyph.bitmap, 24, 24)[3], 255);
     assert_eq!(sample_rgba(&glyph.bitmap, 24, 74)[3], 255);
 }
@@ -624,7 +624,7 @@ fn source_over_keeps_the_foreground_live_over_an_opaque_backdrop() {
     );
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
     let glyph = shaper.rasterize_glyph(shaper.glyph_of('C').unwrap());
-    assert_eq!(glyph.metrics.plane_count(), 2);
+    assert_eq!(glyph.metrics.paint.plane_count(), 2);
     assert_eq!(sample_rgba(&glyph.bitmap, 24, 24), [0, 255, 0, 255]);
     assert_eq!(sample_rgba(&glyph.bitmap, 24, 74)[3], 128);
 }
@@ -690,7 +690,7 @@ fn colr_v1_paint_cycle_falls_back_to_monochrome_outline_without_panicking() {
     let id = shaper.glyph_of('X').unwrap();
     let glyph = shaper.rasterize_glyph(id);
     // Falls back cleanly to monochrome outline rather than panicking.
-    assert!(!glyph.metrics.is_color());
+    assert!(!glyph.metrics.paint.is_color());
     assert!(glyph.bitmap.as_alpha().is_some_and(|a| a.data.iter().any(|&v| v > 0)));
 }
 
@@ -715,9 +715,9 @@ fn rasterize_sdf_batch_keeps_color_glyphs_as_rgba_and_converts_monochrome_to_sdf
 
     let batch = FontFaceShaper::rasterize_sdf_batch(&shaper, &shaped.glyphs);
     assert_eq!(batch.len(), 2);
-    assert!(!batch[0].metrics.is_color());
+    assert!(!batch[0].metrics.paint.is_color());
     assert!(batch[0].bitmap.as_alpha().is_some());
-    assert!(batch[1].metrics.is_color());
+    assert!(batch[1].metrics.paint.is_color());
     assert_eq!(sample_rgba(&batch[1].bitmap, 24, 24), [20, 180, 240, 255]);
 }
 
@@ -785,7 +785,7 @@ fn mixed_gradient_keeps_complementary_palette_and_foreground_weights() {
     // Glyph 1: fixed palette color.
     // Glyph 2: COLRv1 linear gradient from 0xFFFF foreground to fixed blue.
     let paint =
-        paint_glyph(2, &paint_linear_gradient([0, 0], [1000, 0], [0, 1000], 0, &[(0.0, 0xFFFF, 1.0), (1.0, 0, 1.0)]));
+        paint_glyph(2, &paint_linear_gradient([0, 0], [875, 0], [0, 1000], 0, &[(0.0, 0xFFFF, 1.0), (1.0, 0, 1.0)]));
     let font = build_font(
         &[
             RectGlyph { advance: 500, rect: None },
@@ -818,8 +818,13 @@ fn mixed_gradient_keeps_complementary_palette_and_foreground_weights() {
     assert!(shaper.is_color_glyph(mixed_id));
 
     let glyph = shaper.rasterize_color_glyph(mixed_id, 2);
-    assert!(glyph.metrics.has_fixed_color());
-    assert_eq!(glyph.metrics.plane_count(), 2);
+    assert!(glyph.metrics.paint.has_fixed_color());
+    assert_eq!(glyph.metrics.paint.plane_count(), 2);
+    // 875 font units span 21 texels at 1x. The center lands exactly on
+    // a texel and both weights are 0.5 before quantization.
+    let small = shaper.rasterize_color_glyph(mixed_id, 1);
+    assert_eq!(sample_rgba(&small.bitmap, 10, 12)[3], 127);
+    assert_eq!(sample_rgba(&small.bitmap, 10, 38)[3], 128);
     for x in 0..48 {
         let [r, g, b, a] = sample_rgba(&glyph.bitmap, x, 24);
         assert_eq!([r, g, b], [0, 0, a]);
@@ -1106,7 +1111,7 @@ fn cbdt_anisotropic_strike_preserves_independent_x_and_y_texture_scales() {
     let id_mixed = shaper_mixed.glyph_of('E').expect("mixed CBDT color glyph recognized");
     assert!(shaper_mixed.is_color_glyph(id_mixed));
     let at_1x = shaper_mixed.rasterize_color_glyph(id_mixed, 1);
-    assert!(at_1x.metrics.is_color(), "1x request must skip 24 ppem grayscale mask and decode 48 ppem PNG");
+    assert!(at_1x.metrics.paint.is_color(), "1x request must skip 24 ppem grayscale mask and decode 48 ppem PNG");
     assert_eq!(at_1x.bitmap.size(), Size::new(48, 48));
     assert_eq!(sample_rgba(&at_1x.bitmap, 24, 24), [10, 220, 90, 255]);
 }

@@ -104,17 +104,35 @@ type Release = (PageId, Vec<TextureHandle>);
 /// its bins.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BinUse {
-    /// A monochrome SDF glyph on an alpha page: `scale == 0` for an ordinary
-    /// glyph in `glyphs`, or `scale > 0` for a color glyph fallback at `scale`.
+    /// Stack, glyph and scale (zero for size-independent glyphs). Both
+    /// alpha and RGBA pages can hold either kind of request.
     Glyph(u64, GlyphID, u8),
-    /// An RGBA color glyph on an RGBA image page: `scale == 0` for an RGBA
-    /// glyph returned by a custom shaper without `is_color_glyph`, or
-    /// `scale > 0` for a scaled color glyph in `color_glyphs`.
-    ColorGlyph(u64, GlyphID, u8),
     /// An image, as an icon or a pattern.
     Image(String, ImageType),
     /// The bin of a 1×1 page, for a layout with nothing on its page.
     Dummy,
+}
+
+struct TileGlyph<'a> {
+    stack: u64,
+    id: GlyphID,
+    scale: u8,
+    glyph: &'a Arc<Glyph>,
+}
+
+impl TileGlyph<'_> {
+    fn bin(&self) -> BinUse {
+        BinUse::Glyph(self.stack, self.id, self.scale)
+    }
+
+    fn place(&self, positions: &mut GlyphPositions, rect: Option<RectU16>) {
+        let position = rect.map(|rect| GlyphPosition { rect, metrics: self.glyph.metrics.into() });
+        if self.scale == 0 {
+            positions.glyphs.entry(self.stack).or_default().insert(self.id, position);
+        } else {
+            positions.color.entry(self.stack).or_default().insert((self.id, self.scale), position);
+        }
+    }
 }
 
 /// A hold on bins of one atlas page, for a layout that draws from them.
@@ -367,65 +385,47 @@ impl DynamicTextureAtlas {
         patterns: &ImageMap,
     ) -> (GlyphPage, ImagePage) {
         self.free_released();
-        let mut alpha_drawn: Vec<(BinUse, &Arc<Glyph>)> = Vec::new();
-        let mut color_drawn: Vec<(BinUse, &Arc<Glyph>)> = Vec::new();
-        for (font_stack, font_glyphs) in glyphs {
-            for (id, glyph) in font_glyphs {
-                let Some(glyph) = glyph.as_ref() else {
-                    continue;
-                };
-                if !glyph.bitmap.valid() {
-                    continue;
-                }
-                if glyph.bitmap.is_color() {
-                    let size = glyph_padded_size(glyph);
-                    if size.width <= self.max_side && size.height <= self.max_side {
-                        color_drawn.push((BinUse::ColorGlyph(*font_stack, *id, 0), glyph));
-                    } else {
-                        tracing::warn!(
-                            target: log_target::RENDER,
-                            glyph = id.code,
-                            width = glyph.bitmap.size().width,
-                            height = glyph.bitmap.size().height,
-                            "A color glyph is too large for the atlas and isn't drawn"
-                        );
-                    }
+        let mut positions = GlyphPositions::new();
+        let mut alpha_drawn = Vec::new();
+        let mut color_drawn = Vec::new();
+        let unscaled =
+            glyphs.iter().flat_map(|(&stack, ids)| ids.iter().map(move |(&id, glyph)| (stack, id, 0, glyph.as_ref())));
+        let scaled = color_glyphs
+            .iter()
+            .flat_map(|(&stack, ids)| ids.iter().map(move |(&(id, scale), glyph)| (stack, id, scale, Some(glyph))));
+        for (stack, id, scale, glyph) in unscaled.chain(scaled) {
+            let Some(glyph) = glyph else {
+                positions.glyphs.entry(stack).or_default().insert(id, None);
+                continue;
+            };
+            let item = TileGlyph { stack, id, scale, glyph };
+            if !glyph.bitmap.valid() {
+                item.place(&mut positions, Some(RectU16::default()));
+            } else if !glyph.bitmap.is_color() {
+                alpha_drawn.push(item);
+            } else {
+                let size = glyph_padded_size(glyph);
+                if size.width <= self.max_side && size.height <= self.max_side {
+                    color_drawn.push(item);
                 } else {
-                    alpha_drawn.push((BinUse::Glyph(*font_stack, *id, 0), glyph));
+                    item.place(&mut positions, None);
+                    tracing::warn!(
+                        target: log_target::RENDER,
+                        glyph = id.code,
+                        width = glyph.bitmap.size().width,
+                        height = glyph.bitmap.size().height,
+                        "A color glyph is too large for the atlas and isn't drawn"
+                    );
                 }
             }
         }
 
-        for (font_stack, font_color_glyphs) in color_glyphs {
-            for (&(id, scale), glyph) in font_color_glyphs {
-                if !glyph.bitmap.valid() {
-                    continue;
-                }
-                if glyph.bitmap.is_color() {
-                    let size = glyph_padded_size(glyph);
-                    if size.width <= self.max_side && size.height <= self.max_side {
-                        color_drawn.push((BinUse::ColorGlyph(*font_stack, id, scale), glyph));
-                    } else {
-                        tracing::warn!(
-                            target: log_target::RENDER,
-                            glyph = id.code,
-                            width = glyph.bitmap.size().width,
-                            height = glyph.bitmap.size().height,
-                            "A color glyph is too large for the atlas and isn't drawn"
-                        );
-                    }
-                } else {
-                    alpha_drawn.push((BinUse::Glyph(*font_stack, id, scale), glyph));
-                }
-            }
-        }
-
-        let (glyph_lease, mut alpha_rects, alpha_failed) = if alpha_drawn.is_empty() {
-            (self.dummy_lease(TexturePixelType::Alpha), Vec::new().into_iter(), false)
+        let (glyph_lease, alpha_failed) = if alpha_drawn.is_empty() {
+            (self.dummy_lease(TexturePixelType::Alpha), false)
         } else if let Some((index, mut texture_handles)) =
             self.place(TexturePixelType::Alpha, |atlas, page, handles| {
-                for (_, glyph) in &alpha_drawn {
-                    let Some(handle) = atlas.reserve_glyph(page, glyph) else {
+                for item in &alpha_drawn {
+                    let Some(handle) = atlas.reserve_glyph(page, item.glyph) else {
                         return false;
                     };
                     handles.push(handle);
@@ -434,100 +434,43 @@ impl DynamicTextureAtlas {
             })
         {
             let texture = &mut self.pages[index].texture;
-            for (tex_handle, (_, glyph)) in texture_handles.iter_mut().zip(&alpha_drawn) {
+            for (tex_handle, item) in texture_handles.iter_mut().zip(&alpha_drawn) {
+                item.place(&mut positions, Some(rect_without_extra_padding(*tex_handle.rectangle())));
                 if tex_handle.is_upload_needed() {
-                    texture.upload_glyph(Arc::clone(glyph), PADDING, tex_handle);
+                    texture.upload_glyph(Arc::clone(item.glyph), PADDING, tex_handle);
                 }
             }
-            let rects: Vec<RectU16> = texture_handles.iter().map(|handle| *handle.rectangle()).collect();
-            let uses = alpha_drawn.into_iter().map(|(bin_use, _)| bin_use).collect();
-            (self.lease(&self.pages[index], texture_handles, uses), rects.into_iter(), false)
+            let uses = alpha_drawn.iter().map(TileGlyph::bin).collect();
+            (self.lease(&self.pages[index], texture_handles, uses), false)
         } else {
+            for item in &alpha_drawn {
+                item.place(&mut positions, None);
+            }
             tracing::warn!(
                 target: log_target::RENDER,
                 glyphs = alpha_drawn.len(),
                 "A layout's glyphs fit no atlas page"
             );
-            (self.dummy_lease(TexturePixelType::Alpha), Vec::new().into_iter(), true)
+            (self.dummy_lease(TexturePixelType::Alpha), true)
         };
 
-        let (image_page, mut color_rects, rgba_failed) = self.pack_rgba_page(icons, patterns, color_drawn);
-
-        let mut positions = GlyphPositions::new();
-        for (&font_stack, font_glyphs) in glyphs {
-            let font_positions = positions.glyphs.entry(font_stack).or_default();
-            for (&id, glyph) in font_glyphs {
-                let position = match glyph.as_ref() {
-                    None => None,
-                    Some(glyph) if !glyph.bitmap.valid() => {
-                        Some(GlyphPosition { rect: RectU16::default(), metrics: glyph.metrics })
-                    }
-                    Some(glyph) if glyph.bitmap.is_color() => {
-                        let size = glyph_padded_size(glyph);
-                        if rgba_failed || size.width > self.max_side || size.height > self.max_side {
-                            None
-                        } else {
-                            Some(GlyphPosition {
-                                rect: color_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
-                                metrics: glyph.metrics,
-                            })
-                        }
-                    }
-                    Some(glyph) => {
-                        if alpha_failed {
-                            None
-                        } else {
-                            Some(GlyphPosition {
-                                rect: alpha_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
-                                metrics: glyph.metrics,
-                            })
-                        }
-                    }
-                };
-                font_positions.insert(id, position);
-            }
-        }
-        for (&font_stack, font_color_glyphs) in color_glyphs {
-            let font_positions = positions.color.entry(font_stack).or_default();
-            for (&(id, scale), glyph) in font_color_glyphs {
-                let position = if !glyph.bitmap.valid() {
-                    Some(GlyphPosition { rect: RectU16::default(), metrics: glyph.metrics })
-                } else if glyph.bitmap.is_color() {
-                    let size = glyph_padded_size(glyph);
-                    if rgba_failed || size.width > self.max_side || size.height > self.max_side {
-                        None
-                    } else {
-                        Some(GlyphPosition {
-                            rect: color_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
-                            metrics: glyph.metrics,
-                        })
-                    }
-                } else if alpha_failed {
-                    None
-                } else {
-                    Some(GlyphPosition {
-                        rect: alpha_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
-                        metrics: glyph.metrics,
-                    })
-                };
-                font_positions.insert((id, scale), position);
-            }
-        }
+        let (image_page, rgba_failed) = self.pack_rgba_page(icons, patterns, &color_drawn, &mut positions);
         (GlyphPage { positions, lease: glyph_lease, overflowed: alpha_failed || rgba_failed }, image_page)
     }
 
     /// Packs `icons` and `patterns` into one page.
     pub(crate) fn pack_images(&mut self, icons: &ImageMap, patterns: &ImageMap) -> ImagePage {
         self.free_released();
-        self.pack_rgba_page(icons, patterns, Vec::new()).0
+        self.pack_rgba_page(icons, patterns, &[], &mut GlyphPositions::new()).0
     }
 
     fn pack_rgba_page(
         &mut self,
         icons: &ImageMap,
         patterns: &ImageMap,
-        color_glyphs: Vec<(BinUse, &Arc<Glyph>)>,
-    ) -> (ImagePage, std::vec::IntoIter<RectU16>, bool) {
+        color_glyphs: &[TileGlyph<'_>],
+        glyph_positions: &mut GlyphPositions,
+    ) -> (ImagePage, bool) {
         let mut positions = (
             ImagePositions::with_capacity_and_hasher(icons.len(), RandomState::default()),
             ImagePositions::with_capacity_and_hasher(patterns.len(), RandomState::default()),
@@ -555,7 +498,7 @@ impl DynamicTextureAtlas {
             .collect();
         if images.is_empty() && color_glyphs.is_empty() {
             let lease = self.dummy_lease(TexturePixelType::Rgba);
-            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, Vec::new().into_iter(), false);
+            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, false);
         }
         let placed = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
             for (image, kind) in &images {
@@ -564,8 +507,8 @@ impl DynamicTextureAtlas {
                 };
                 handles.push(handle);
             }
-            for (_, glyph) in &color_glyphs {
-                let Some(handle) = atlas.reserve_glyph(page, glyph) else {
+            for item in color_glyphs {
+                let Some(handle) = atlas.reserve_glyph(page, item.glyph) else {
                     return false;
                 };
                 handles.push(handle);
@@ -573,6 +516,13 @@ impl DynamicTextureAtlas {
             true
         });
         let Some((index, mut texture_handles)) = placed else {
+            for item in color_glyphs {
+                item.place(glyph_positions, None);
+            }
+            // A large set of color glyphs must not displace the tile's icons and patterns.
+            if !images.is_empty() && !color_glyphs.is_empty() {
+                return (self.pack_rgba_page(icons, patterns, &[], glyph_positions).0, true);
+            }
             tracing::warn!(
                 target: log_target::RENDER,
                 images = images.len(),
@@ -580,7 +530,7 @@ impl DynamicTextureAtlas {
                 "A layout's images fit no atlas page"
             );
             let lease = self.dummy_lease(TexturePixelType::Rgba);
-            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, Vec::new().into_iter(), true);
+            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, true);
         };
 
         let image_count = images.len();
@@ -613,20 +563,19 @@ impl DynamicTextureAtlas {
                 .entry(image.id.clone())
                 .or_insert_with(|| ImagePosition::new(rect_without_extra_padding(rect), image));
         }
-        let mut color_rects = Vec::with_capacity(color_glyphs.len());
-        for (tex_handle, (_, glyph)) in glyph_handles.iter_mut().zip(&color_glyphs) {
+        for (tex_handle, item) in glyph_handles.iter_mut().zip(color_glyphs) {
             if tex_handle.is_upload_needed() {
-                texture.upload_glyph(Arc::clone(glyph), PADDING, tex_handle);
+                texture.upload_glyph(Arc::clone(item.glyph), PADDING, tex_handle);
             }
-            color_rects.push(*tex_handle.rectangle());
+            item.place(glyph_positions, Some(rect_without_extra_padding(*tex_handle.rectangle())));
         }
         let uses = images
             .iter()
             .map(|(image, kind)| BinUse::Image(image.id.clone(), *kind))
-            .chain(color_glyphs.into_iter().map(|(bin_use, _)| bin_use))
+            .chain(color_glyphs.iter().map(TileGlyph::bin))
             .collect();
         let lease = self.lease(&self.pages[index], texture_handles, uses);
-        (ImagePage { icons: positions.0, patterns: positions.1, lease }, color_rects.into_iter(), false)
+        (ImagePage { icons: positions.0, patterns: positions.1, lease }, false)
     }
 
     /// The index of the first page of `pixel_type` that `reserve` fits on,

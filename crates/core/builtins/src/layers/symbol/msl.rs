@@ -394,7 +394,7 @@ macro_rules! text_and_icon_branch {
         if (in.planes > 2u) {
             // Compose the glyph in linear light before fading it as a unit.
             float3 fg = float4(fill_color).rgb / max(float(fill_color.a), 0.000001);
-            float3 fgLinear = select(fg / 12.92, pow((fg + 0.055) / 1.055, float3(2.4)), fg > 0.04045);
+            float3 fgLinear = select(fg / 12.92, pow(max((fg + 0.055) / 1.055, 0.0), float3(2.4)), fg > 0.04045);
             float4 tint = float4(fgLinear * float(fill_color.a), float(fill_color.a));
             float4 result = float4(0.0);
             float4 gradient = float4(0.0);
@@ -402,7 +402,8 @@ macro_rules! text_and_icon_branch {
             uint planes = in.planes;
             for (;;) {
                 uint kind = planes & 3u;
-                float4 src = tint * texel.a;
+                // Filtering the two planes independently can round their sum above one.
+                float4 src = tint * min(texel.a, 1.0 - gradient.a);
                 if (kind != 2u) {
                     float3 c = texel.rgb / max(texel.a, 0.000001);
                     float3 rgb = select(c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)), c > 0.04045);
@@ -421,7 +422,7 @@ macro_rules! text_and_icon_branch {
                 texel = texture_icon.sample(texture_icon_sampler, coord, level(0.0));
             }
             float3 c = result.rgb / max(result.a, 0.000001);
-            float3 rgb = select(c * 12.92, 1.055 * pow(c, float3(1.0 / 2.4)) - 0.055, c > 0.0031308);
+            float3 rgb = select(c * 12.92, 1.055 * pow(max(c, 0.0), float3(1.0 / 2.4)) - 0.055, c > 0.0031308);
             shaded = float4(rgb * result.a, result.a);
         }
         shaded *= opacity;

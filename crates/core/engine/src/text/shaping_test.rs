@@ -10,7 +10,7 @@ use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    Bounds, GlyphFont, GlyphID, GlyphMetrics, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
+    Bounds, GlyphFont, GlyphID, GlyphLayout, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
     PositionedLine, Shaping, face_type,
 };
 use crate::text::shaper::{GlyphAdjust, ShapedText};
@@ -32,7 +32,7 @@ fn pbf_section(scale: f32) -> SectionOptions {
 /// Glyphs that advance 12 for every character of `string`, its vertical
 /// punctuation and its shaped sections' glyphs.
 fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
-    let metrics = GlyphMetrics { width: 10, height: 18, left: 1.0, top: -8.0, advance: 12, ..Default::default() };
+    let metrics = GlyphLayout { left: 1.0, top: -8.0, advance: 12, ..Default::default() };
     let position = GlyphPosition { metrics, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     for i in 0..string.len() {
@@ -118,7 +118,7 @@ fn zero_width_spaces_break_lines_that_overflow() {
         ("\u{200b}\u{200b}\u{200b}\u{200b}\u{200b}", 1.0, 1),
     ];
     // Only 中 has a glyph, 21 wide.
-    let metrics = GlyphMetrics { width: 18, height: 18, left: 2.0, top: -8.0, advance: 21, ..Default::default() };
+    let metrics = GlyphLayout { left: 2.0, top: -8.0, advance: 21, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     glyph_positions
         .glyphs
@@ -344,7 +344,7 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
                 vertical: false,
                 scale: 1.0,
                 rect: RectU16::default(),
-                metrics: GlyphMetrics::default(),
+                metrics: GlyphLayout::default(),
                 section_index: 0,
             }],
             line_offset: 0.0,

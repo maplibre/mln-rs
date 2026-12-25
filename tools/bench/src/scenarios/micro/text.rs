@@ -279,7 +279,8 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let font_positions = positions.glyphs.entry(font_stack_hash(&font_stack)).or_default();
     for range in glyph_ranges(&labels) {
         for glyph in parse_glyph_pbf(range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
-            font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));
+            font_positions
+                .insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics.into(), ..GlyphPosition::default() }));
         }
     }
     let section = SectionOptions::new(1.0, font_stack, GlyphFont::FontPBF, None);

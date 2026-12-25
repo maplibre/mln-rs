@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
-use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont, GlyphID};
+use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
 use crate::text::{ShapeDirection, ShapedText};
 
 /// Variable-font style and OpenType `CPAL` palette options passed when opening
@@ -54,23 +54,18 @@ pub trait FontFaceShaper {
         false
     }
 
+    /// The subset of newly encountered glyphs that need scale-specific bitmaps.
+    fn color_glyphs(&self, ids: &[GlyphID]) -> Vec<GlyphID> {
+        ids.iter().copied().filter(|&id| self.is_color_glyph(id)).collect()
+    }
+
     /// Rasterizes a batch of color glyph requests `(glyph, scale)` into
     /// premultiplied RGBA bitmaps at each request's physical scale bucket
     /// (`1, 2, 4, 8`). Any glyph that falls back to a monochrome outline is
     /// SDF-transformed so the caller can route it directly to the alpha atlas.
     fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
-        requests
-            .iter()
-            .map(|&(glyph_id, _)| {
-                let mut glyph = self.rasterize(glyph_id);
-                if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
-                    let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);
-                    glyph.bitmap = GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, &mut scratch));
-                }
-                glyph
-            })
-            .collect()
+        requests.iter().map(|&(glyph_id, _)| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
     }
 
     /// Shapes a batch of `(text, direction)` runs in `language` in one call,
@@ -90,17 +85,7 @@ pub trait FontFaceShaper {
     /// returning one [`Glyph`] per entry in the same order.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
-        glyphs
-            .iter()
-            .map(|&glyph_id| {
-                let mut glyph = self.rasterize(glyph_id);
-                if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
-                    let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);
-                    glyph.bitmap = GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, &mut scratch));
-                }
-                glyph
-            })
-            .collect()
+        glyphs.iter().map(|&glyph_id| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
     }
 }
 
@@ -197,8 +182,8 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
     use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
-    use crate::text::glyph::{FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
-    use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
+    use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+    use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.
@@ -285,15 +270,7 @@ mod in_process {
             let mut scratch = SdfScratch::default();
             requests
                 .iter()
-                .map(|&(glyph_id, scale)| {
-                    let mut glyph = self.rasterize_color_glyph(glyph_id, scale);
-                    if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
-                        let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);
-                        glyph.bitmap =
-                            GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, &mut scratch));
-                    }
-                    glyph
-                })
+                .map(|&(glyph_id, scale)| to_sdf_with(self.rasterize_color_glyph(glyph_id, scale), &mut scratch))
                 .collect()
         }
     }

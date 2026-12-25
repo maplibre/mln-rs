@@ -23,10 +23,25 @@ impl Default for FontPalette {
     }
 }
 
+/// Sort overrides by palette index, keeping the last color for each index.
+/// The foreground index belongs to the style's text color.
+#[must_use]
+pub fn palette_overrides(colors: Vec<(u16, Color)>) -> Vec<(u16, [u8; 4])> {
+    let mut overrides: Vec<_> = colors
+        .into_iter()
+        .rev()
+        .filter(|(index, _)| *index != u16::MAX)
+        .map(|(index, color)| (index, color_to_srgba8(color)))
+        .collect();
+    overrides.sort_by_key(|&(index, _)| index);
+    overrides.dedup_by_key(|entry| entry.0);
+    overrides
+}
+
 /// Converts a straight extended-sRGB [`Color`] into unpremultiplied 8-bit
 /// sRGBA `[r, g, b, a]`.
 #[must_use]
-pub fn color_to_srgba8(color: Color) -> [u8; 4] {
+fn color_to_srgba8(color: Color) -> [u8; 4] {
     let [r, g, b, a] = color.to_srgb();
     let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     [to_u8(r), to_u8(g), to_u8(b), to_u8(a)]

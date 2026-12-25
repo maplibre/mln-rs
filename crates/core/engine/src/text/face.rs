@@ -18,6 +18,7 @@ pub(crate) struct Face {
     font: Option<Font>,
     /// The hinted glyph loader at `SDF_FONT_SIZE`, made on first use.
     scaler: Arc<OnceLock<ScalerFont>>,
+    has_bitmap_strikes: bool,
     /// Resolved OpenType `CPAL` palette (unpremultiplied sRGBA) after applying
     /// `FontPalette` selection and any per-index overrides. Empty if the font
     /// has no `CPAL` table.
@@ -83,6 +84,7 @@ impl Face {
         let resolved_palette =
             font.as_ref().map_or_else(|| Arc::from([]), |font| resolve_cpal_palette(font, palette, palette_overrides));
         Face {
+            has_bitmap_strikes: font.as_ref().is_some_and(|font| font.bitmap_strikes().source().is_some()),
             font,
             scaler: Arc::default(),
             resolved_palette,
@@ -130,7 +132,7 @@ impl Face {
         if !self.resolved_palette.is_empty() && font.color_glyphs().get(id).is_some() {
             return true;
         }
-        crate::text::colr::select_color_bitmap(font, id, None).is_some()
+        self.has_bitmap_strikes && crate::text::colr::select_color_bitmap(font, id, None).is_some()
     }
 
     /// The index of the glyph the font maps `c` to, if the map can draw it:

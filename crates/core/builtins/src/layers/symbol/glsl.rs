@@ -400,7 +400,7 @@ macro_rules! text_and_icon_branch {
         if (v_planes > 2u) {
             // Compose the glyph in linear light before fading it as a unit.
             highp vec3 fg = vec4(fill_color).rgb / max(float(fill_color.a), 0.000001);
-            highp vec3 fgLinear = mix(fg / 12.92, pow((fg + 0.055) / 1.055, vec3(2.4)), greaterThan(fg, vec3(0.04045)));
+            highp vec3 fgLinear = mix(fg / 12.92, pow(max((fg + 0.055) / 1.055, vec3(0.0)), vec3(2.4)), greaterThan(fg, vec3(0.04045)));
             highp vec4 tint = vec4(fgLinear * float(fill_color.a), float(fill_color.a));
             highp vec4 result = vec4(0.0);
             highp vec4 gradient = vec4(0.0);
@@ -408,7 +408,8 @@ macro_rules! text_and_icon_branch {
             highp uint planes = v_planes;
             for (;;) {
                 highp uint kind = planes & 3u;
-                highp vec4 src = tint * texel.a;
+                // Filtering the two planes independently can round their sum above one.
+                highp vec4 src = tint * min(texel.a, 1.0 - gradient.a);
                 if (kind != 2u) {
                     highp vec3 c = texel.rgb / max(texel.a, 0.000001);
                     highp vec3 rgb = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
@@ -427,7 +428,7 @@ macro_rules! text_and_icon_branch {
                 texel = textureLod(u_texture_icon, coord, 0.0);
             }
             highp vec3 c = result.rgb / max(result.a, 0.000001);
-            highp vec3 rgb = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+            highp vec3 rgb = mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
             shaded = vec4(rgb * result.a, result.a);
         }
         shaded *= opacity;

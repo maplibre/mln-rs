@@ -94,44 +94,7 @@ impl TileLayout {
         (z, x, y): (u8, u32, u32),
         data: &TileData,
     ) -> Result<crate::text::glyph::GlyphDependencies, Error> {
-        if style.source(source).is_none() {
-            return Err(Error::invalid_argument(format!("the style has no source {source}")));
-        }
-        let parameters = PropertyEvaluationParameters::new(f64::from(z));
-        let mut layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = Vec::new();
-        for layer in style.layers() {
-            let base = layer.style().base();
-            if base.source != source || base.visibility == VisibilityType::None || !include(layer.style().type_name()) {
-                continue;
-            }
-            let mut render_layer = registry
-                .layer_type(layer.style().type_name())
-                .and_then(|layer_type| layer_type.create_render_layer(layer.style()))
-                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.id())))?;
-            render_layer.evaluate(&parameters);
-            layers.push(Arc::clone(&render_layer.base().evaluated_properties));
-        }
-        let layout = TileLayout {
-            id: OverscaledTileID::new(z, 0, CanonicalTileID::new(z, x, y)),
-            style: Arc::new(SourceStyle {
-                version: 0,
-                layers,
-                transforms: Arc::default(),
-                global_state: Some(Arc::clone(style.global_state())),
-                font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
-                glyph_url: style.glyph_url().to_owned(),
-                world: style.world(),
-                layer_groups: std::sync::OnceLock::new(),
-            }),
-            available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
-            params: LayoutParams {
-                mode: MapMode::Continuous,
-                pixel_ratio: 1.0,
-                subdivision_granularity: style.projection().subdivision_granularity(),
-                first_load: true,
-            },
-            resolved: Arc::default(),
-        };
+        let layout = Self::prepare(registry, style, source, include, (z, x, y), z)?;
         match layout.job(data.clone()) {
             JobResult::NeedsDeps(dependencies) => Ok(dependencies.glyphs),
             JobResult::Laid(output) => Ok(output.deps.glyphs),
@@ -157,6 +120,26 @@ impl TileLayout {
         data: &TileData,
         load: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<TileLayout, Error> {
+        let mut layout = Self::prepare(registry, style, source, include, (z, x, y), overscaled_z)?;
+        match layout.job(data.clone()) {
+            JobResult::NeedsDeps(dependencies) => layout.resolved = Arc::new(resolve(&dependencies, style, &load)?),
+            JobResult::Laid(_) => {}
+            JobResult::Failed(error) => return Err(error),
+            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
+                return Err(Error::failed("a layout job answered as no layout does"));
+            }
+        }
+        Ok(layout)
+    }
+
+    fn prepare(
+        registry: &Arc<Registry>,
+        style: &Style,
+        source: &str,
+        include: impl Fn(&str) -> bool,
+        (z, x, y): (u8, u32, u32),
+        overscaled_z: u8,
+    ) -> Result<Self, Error> {
         if style.source(source).is_none() {
             return Err(Error::invalid_argument(format!("the style has no source {source}")));
         }
@@ -178,7 +161,7 @@ impl TileLayout {
             layers.push(Arc::clone(&render_layer.base().evaluated_properties));
         }
 
-        let mut layout = TileLayout {
+        Ok(TileLayout {
             id: OverscaledTileID::new(overscaled_z, 0, CanonicalTileID::new(z, x, y)),
             style: Arc::new(SourceStyle {
                 version: 0,
@@ -198,16 +181,7 @@ impl TileLayout {
                 first_load: true,
             },
             resolved: Arc::default(),
-        };
-        match layout.job(data.clone()) {
-            JobResult::NeedsDeps(dependencies) => layout.resolved = Arc::new(resolve(&dependencies, style, &load)?),
-            JobResult::Laid(_) => {}
-            JobResult::Failed(error) => return Err(error),
-            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
-                return Err(Error::failed("a layout job answered as no layout does"));
-            }
-        }
-        Ok(layout)
+        })
     }
 
     /// Lays `data` out, as the job that a tile worker runs once its glyphs
@@ -543,7 +517,7 @@ fn resolve(
     let mut glyphs = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
         let font_glyphs = glyphs.entry(font_stack_hash(font_stack)).or_default();
-        let ranges: BTreeSet<_> = ids.iter().map(|id| glyph_range(*id)).collect();
+        let ranges: BTreeSet<_> = ids.keys().map(|id| glyph_range(*id)).collect();
         for range in ranges {
             let url = Resource::glyphs(style.glyph_url(), font_stack, (range.first, range.second)).url;
             let Some(bytes) = load(&url) else { continue };
@@ -552,7 +526,7 @@ fn resolve(
                 font_glyphs.insert(glyph.id, Some(Arc::new(glyph)));
             }
         }
-        for id in ids {
+        for id in ids.keys() {
             font_glyphs.entry(*id).or_insert(None);
         }
     }

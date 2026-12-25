@@ -543,7 +543,7 @@ impl SymbolLayout {
                         // A face's glyph 0 stands for its font file; the
                         // device's fonts have none to load.
                         if section.font != GlyphFont::SYSTEM {
-                            dependencies.insert(GlyphID::with_type(0, section.font));
+                            dependencies.insert(GlyphID::with_type(0, section.font), 0);
                         }
                         this.has_font_text = true;
                     }
@@ -700,8 +700,6 @@ mod tests {
 
     #[test]
     fn symbol_layout_scopes_pbf_glyph_scales_per_glyph_including_vertical_punctuation() {
-        use std::collections::BTreeSet;
-
         use geo_types::Point;
         use mln_engine::bench::TileLayout;
         use mln_style::Style;
@@ -747,29 +745,20 @@ mod tests {
         let deps = TileLayout::discover(&registry, &style, "source", |_| true, (0, 0, 0), &data).unwrap();
 
         let stack = vec!["Test".to_owned()];
-        let scales = &deps.glyph_scales[&stack];
+        let scales = &deps.glyphs[&stack];
         let gid_a = GlyphID::from_char('A').unwrap();
         let gid_cjk = GlyphID::from_char('中').unwrap();
         let gid_paren = GlyphID::from_char('（').unwrap();
         let gid_vert_paren = i18n::verticalize_punctuation('（').and_then(GlyphID::from_char).unwrap();
 
-        let collect = |gid: GlyphID| {
-            let mut out = BTreeSet::new();
-            scales.for_each_scale(gid, |scale| {
-                out.insert(scale);
-            });
-            out
-        };
-        assert_eq!(collect(gid_a), BTreeSet::from([1]));
-        assert_eq!(collect(gid_cjk), BTreeSet::from([2]));
-        assert_eq!(collect(gid_paren), BTreeSet::from([2]));
-        assert_eq!(collect(gid_vert_paren), BTreeSet::from([2]));
+        assert_eq!(scales[&gid_a], 1);
+        assert_eq!(scales[&gid_cjk], 2);
+        assert_eq!(scales[&gid_paren], 2);
+        assert_eq!(scales[&gid_vert_paren], 2);
     }
 
     #[test]
     fn decreasing_text_size_picks_scale_from_larger_zoom_endpoint() {
-        use std::collections::BTreeSet;
-
         use geo_types::Point;
         use mln_engine::bench::TileLayout;
         use mln_style::Style;
@@ -798,10 +787,7 @@ mod tests {
             id: Identifier::Uint(1),
         }]));
         let deps = TileLayout::discover(&registry, &style, "source", |_| true, (9, 0, 0), &data).unwrap();
-        let mut scales = BTreeSet::new();
-        deps.glyph_scales[&vec!["Test".to_owned()]].for_each_scale(GlyphID::from_char('A').unwrap(), |s| {
-            scales.insert(s);
-        });
-        assert_eq!(scales, BTreeSet::from([8]), "z9 tile must pick 8x for 192px even when z10 shrinks to 12px");
+        let scales = &deps.glyphs[&vec!["Test".to_owned()]];
+        assert_eq!(scales[&GlyphID::from_char('A').unwrap()], 8);
     }
 }

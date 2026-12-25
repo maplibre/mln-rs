@@ -434,7 +434,7 @@ macro_rules! text_and_icon_branch {
         if (in.planes > 2u) {
             // Compose the glyph in linear light before fading it as a unit.
             let fg = fill_color.rgb / max(fill_color.a, 0.000001);
-            let linear = select(fg / 12.92, pow((fg + 0.055) / 1.055, vec3<f32>(2.4)), fg > vec3<f32>(0.04045));
+            let linear = select(fg / 12.92, pow(max((fg + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4)), fg > vec3<f32>(0.04045));
             let tint = vec4<f32>(linear * fill_color.a, fill_color.a);
             var result = vec4<f32>(0.0);
             var gradient = vec4<f32>(0.0);
@@ -442,7 +442,8 @@ macro_rules! text_and_icon_branch {
             var planes = in.planes;
             loop {
                 let kind = planes & 3u;
-                var src = tint * texel.a;
+                // Filtering the two planes independently can round their sum above one.
+                var src = tint * min(texel.a, 1.0 - gradient.a);
                 if (kind != 2u) {
                     let c = texel.rgb / max(texel.a, 0.000001);
                     let rgb = select(c / 12.92, pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c > vec3<f32>(0.04045));
@@ -461,7 +462,7 @@ macro_rules! text_and_icon_branch {
                 texel = textureSampleLevel(texture_icon, texture_icon_sampler, coord, 0.0);
             }
             let c = result.rgb / max(result.a, 0.000001);
-            let rgb = select(c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
+            let rgb = select(c * 12.92, 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
             shaded = vec4<f32>(rgb * result.a, result.a);
         }
         shaded *= opacity;

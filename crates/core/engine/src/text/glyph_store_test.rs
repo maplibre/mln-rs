@@ -305,7 +305,7 @@ impl Fixture {
     fn load(&self, font_stack: &FontStack, c: char) -> Arc<Glyph> {
         self.respond(serve(GLYPHS));
         self.glyphs().set_url(GLYPHS);
-        let ids: GlyphIDs = [gid(c)].into_iter().collect();
+        let ids: GlyphIDs = BTreeMap::from([(gid(c), 0)]);
         self.answered(GlyphDependencies { glyphs: VecMap::from([(font_stack.clone(), ids)]), ..Default::default() });
         self.glyphs().glyph(font_stack, gid(c))
     }
@@ -360,7 +360,7 @@ fn gid(c: char) -> GlyphID {
 }
 
 fn dependencies(chars: &[char]) -> GlyphDependencies {
-    let ids: GlyphIDs = chars.iter().map(|c| gid(*c)).collect();
+    let ids: GlyphIDs = chars.iter().map(|c| (gid(*c), 0)).collect();
     GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), ..Default::default() }
 }
 
@@ -569,7 +569,7 @@ fn a_wait_requests_the_font_stacks_evicted_while_it_waits_again() {
     let loaded_stack = vec!["Loaded Stack".to_owned()];
     fixture.load(&loaded_stack, 'a');
 
-    let ids: GlyphIDs = [gid('a')].into_iter().collect();
+    let ids: GlyphIDs = BTreeMap::from([(gid('a'), 0)]);
     fixture.request(GlyphDependencies {
         glyphs: VecMap::from([(loaded_stack.clone(), ids.clone()), (test_stack(), ids)]),
         ..Default::default()
@@ -726,12 +726,12 @@ fn font_face_fixture(engine: &Arc<DeferredEngine>) -> Fixture {
 
 /// The font face's file and the shaping of `FACE_TEXT` with it.
 fn font_face_dependencies() -> GlyphDependencies {
-    let ids: GlyphIDs = [GlyphID::with_type(0, font_face())].into_iter().collect();
+    let ids: GlyphIDs = BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]);
     let shapes = VecMap::from([(
         test_stack(),
         VecMap::from([((font_face(), TextOrientation::Horizontal), BTreeMap::from([(FACE_TEXT.to_vec(), 0)]))]),
     )]);
-    GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), shapes, ..Default::default() }
+    GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), shapes }
 }
 
 fn face_codes(answer: &ResolvedGlyphs) -> Vec<u16> {
@@ -1136,7 +1136,7 @@ fn a_chooser_never_runs_on_the_render_thread() {
     let (fixture, _) = letter_fixture(&fonts, LetterEngine::default());
     fixture.glyphs().set_url("");
     let mut dependencies = system_text("ab");
-    dependencies.glyphs = VecMap::from([(test_stack(), [gid('中')].into_iter().collect())]);
+    dependencies.glyphs = VecMap::from([(test_stack(), BTreeMap::from([(gid('中'), 0)]))]);
     fixture.answered(dependencies);
     let asked = fonts.asked.lock();
     assert!(!asked.is_empty());
@@ -1175,7 +1175,7 @@ fn a_device_face_loads_at_its_weight_and_style() {
         .with_data(FontData::from(b"font".to_vec()));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     let mut dependencies = system_text("a");
-    dependencies.glyphs = VecMap::from([(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect())]);
+    dependencies.glyphs = VecMap::from([(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]))]);
     fixture.answered(dependencies);
     let upright = FontFace::device("bold", 700, false, FontData::default()).font;
     let italic = FontFace::device("bold", 700, true, FontData::default()).font;
@@ -1333,7 +1333,7 @@ fn a_device_face_that_fails_to_load_draws_nothing() {
     let (fixture, _) = letter_fixture(&DeviceFonts::new(|_| Some("font")), engine);
     fixture.glyphs().set_url("");
     let mut dependencies = system_text("b");
-    dependencies.glyphs = VecMap::from([(test_stack(), [gid('a')].into_iter().collect())]);
+    dependencies.glyphs = VecMap::from([(test_stack(), BTreeMap::from([(gid('a'), 0)]))]);
 
     let answer = fixture.answered(dependencies);
     assert!(glyph(&answer, 'a').is_none());
@@ -1631,9 +1631,8 @@ fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
         texts.insert(format!("l{i}").chars().collect(), 0);
     }
     let deps = GlyphDependencies {
-        glyphs: VecMap::from([(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect())]),
+        glyphs: VecMap::from([(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]))]),
         shapes: VecMap::from([(test_stack(), VecMap::from([((font_face(), TextOrientation::Horizontal), texts)]))]),
-        ..Default::default()
     };
     let answer = fixture.answered(deps);
     let shaped = &answer.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)];
@@ -1822,7 +1821,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     fixture.glyphs().set_url("");
 
     let mut deps = GlyphDependencies::default();
-    deps.glyphs.insert(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect());
+    deps.glyphs.insert(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]));
     deps.shapes
         .entry(test_stack())
         .or_default()
@@ -1838,7 +1837,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
         "scale-scoped alpha fallback must not enter unqualified monochrome map"
     );
     let fallback = answer.color_glyphs[&stack_hash].get(&(mono_id, 2)).expect("scale-scoped fallback");
-    assert!(!fallback.metrics.is_color());
+    assert!(!fallback.metrics.paint.is_color());
     assert!(fallback.bitmap.as_alpha().is_some_and(AlphaImage::valid));
 
     // Packing routes the alpha fallback to the alpha page (not RGBA) and
@@ -1847,7 +1846,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     let (glyph_page, _) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
     let pos_2x = glyph_page.positions.lookup(stack_hash, mono_id, 2).expect("2x fallback packed");
-    assert!(!pos_2x.metrics.is_color(), "fallback must pack as an alpha SDF glyph");
+    assert!(!pos_2x.metrics.paint.is_color(), "fallback must pack as an alpha SDF glyph");
     assert!(pos_2x.rect.w > 0 && pos_2x.rect.h > 0);
     assert!(
         !glyph_page.positions.has_glyph(stack_hash, mono_id, 4),
@@ -1855,12 +1854,40 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     );
 }
 
+#[cfg(feature = "font-face-shaper")]
+#[test]
+fn tiles_share_the_atlas_bin_of_a_local_color_fallback() {
+    use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
+    use crate::image::image_store::ImageMap;
+    use crate::text::glyph::DEFAULT_COLOR_SCALE;
+
+    let fixture = Fixture::new(LocalGlyphs::default(), ResponseType::Synchronous);
+    let font = include_bytes!("../../tests/fixtures/colr-mvg.ttf");
+    let face = FontFace::fallback("app://color.ttf", vec![(0, 0xFFFF)]).with_data(font.to_vec().into());
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
+    fixture.glyphs().set_url("");
+
+    let mut atlas = DynamicTextureAtlas::new(512);
+    let mut tile = || {
+        let answer = fixture.answered(dependencies(&['V']));
+        let (glyphs, images) =
+            atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::new(), &ImageMap::new());
+        let pos = glyphs.positions.lookup(font_stack_hash(&test_stack()), gid('V'), DEFAULT_COLOR_SCALE).unwrap();
+        assert!(pos.metrics.paint.is_color());
+        (images.lease, pos.rect)
+    };
+    let (first, a) = tile();
+    let (second, b) = tile();
+    assert_eq!(first.page(), second.page());
+    assert_eq!(a, b);
+}
+
 /// When a failed PBF range later recovers, any color fallback stand-in cached
 /// in `color_sources` is cleared so the recovered PBF glyph is used instead.
 #[test]
 fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
-    use super::DEFAULT_COLOR_SCALE;
     use crate::text::GlyphBitmap;
+    use crate::text::glyph::DEFAULT_COLOR_SCALE;
 
     struct ColorFallbackShaper {
         font: GlyphFont,
@@ -1935,7 +1962,7 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
         "recovered PBF clears stale color stand-in"
     );
     let recovered = glyph(&second, 'a').expect("recovered PBF glyph");
-    assert!(!recovered.metrics.is_color());
+    assert!(!recovered.metrics.paint.is_color());
 }
 
 #[test]
@@ -2071,7 +2098,7 @@ fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget()
     }
 
     let mut deps = GlyphDependencies::default();
-    deps.glyphs.insert(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect());
+    deps.glyphs.insert(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]));
     deps.shapes
         .entry(test_stack())
         .or_default()
@@ -2148,7 +2175,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
     fixture.glyphs().set_url("");
 
     let mut deps = GlyphDependencies::default();
-    deps.glyphs.insert(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect());
+    deps.glyphs.insert(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]));
     deps.shapes
         .entry(test_stack())
         .or_default()
@@ -2163,7 +2190,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
     let (glyph_page, image_page) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
     let pos = glyph_page.positions.lookup(stack_hash, id, 2).expect("legacy color glyph packed");
-    assert!(pos.metrics.is_color());
+    assert!(pos.metrics.paint.is_color());
     assert!(pos.rect.w > 0 && pos.rect.h > 0);
     assert_eq!(image_page.lease.texture_handles().len(), 1);
 }

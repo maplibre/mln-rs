@@ -92,7 +92,7 @@ fn discover_records_what_the_layouts_need() {
     let glyphs = &discovered.dependencies.glyphs.glyphs;
     assert_eq!(glyphs.keys().collect::<Vec<_>>(), [&vec!["Test".to_owned()]]);
     assert_eq!(
-        glyphs[&vec!["Test".to_owned()]].iter().copied().collect::<Vec<_>>(),
+        glyphs[&vec!["Test".to_owned()]].keys().copied().collect::<Vec<_>>(),
         [GlyphID::from(u16::from(b'a')), GlyphID::from(u16::from(b'b'))]
     );
     let mut images: Vec<(&str, ImageType)> =
@@ -230,12 +230,11 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     );
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {
-            glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
+            glyphs: VecMap::from([(stack.clone(), BTreeMap::from([(a, 0)]))]),
             shapes: VecMap::from([(
                 stack.clone(),
                 VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text.clone(), 0)]))]),
             )]),
-            glyph_scales: VecMap::new(),
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()

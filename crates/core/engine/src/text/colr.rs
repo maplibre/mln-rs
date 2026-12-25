@@ -821,7 +821,9 @@ impl<'a> SoftwarePainter<'a> {
                     continue;
                 }
                 let a_f = src[3].clamp(0.0, 1.0);
-                let a = to_u8(a_f);
+                // Round the fixed part of a mixed gradient down at ties.
+                // Its foreground mask rounds up, so two halves sum to 255.
+                let a = if self.plane == GRADIENT { 255 - to_u8(1.0 - a_f) } else { to_u8(a_f) };
                 if a == 0 {
                     continue;
                 }

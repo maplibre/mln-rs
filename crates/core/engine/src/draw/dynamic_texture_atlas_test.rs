@@ -518,7 +518,7 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
     assert_ne!(glyph_page.lease.page(), image_page.lease.page());
     assert_eq!(glyph_page.lease.texture_handles().len(), 1, "only alpha glyph on alpha page");
     assert_eq!(image_page.lease.texture_handles().len(), 3, "icon + both color scales share the RGBA page");
-    assert!(glyph_page.positions.glyphs[&0][&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color()));
+    assert!(glyph_page.positions.glyphs[&0][&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.paint.is_color()));
     let pos_2x = glyph_page.positions.color[&0][&(color_id, 2)].expect("2x color glyph packed");
     let pos_4x = glyph_page.positions.color[&0][&(color_id, 4)].expect("4x color glyph packed");
     assert_eq!(pos_2x.rect.w, 14);
@@ -526,8 +526,7 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
     assert_ne!(pos_2x.rect, pos_4x.rect);
 
     // Retaining only one color scale drops the icon and the other scale.
-    let kept =
-        atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::ColorGlyph(0, id, 4) if *id == color_id));
+    let kept = atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::Glyph(0, id, 4) if *id == color_id));
     assert_eq!(kept.texture_handles().len(), 1);
     drop(image_page);
     atlas.free_released();
@@ -594,7 +593,9 @@ fn collective_rgba_overflow_sets_overflowed_flag_and_shrunk_set_succeeds() {
     let g2 = make_color(u16::from(b'b'));
     let both = ColorGlyphMap::from([(0, ColorGlyphs::from([((g1.id, 1), Arc::clone(&g1)), ((g2.id, 1), g2)]))]);
 
-    let (overflow_page, _) = atlas.pack_tile(&GlyphMap::new(), &both, &ImageMap::new(), &ImageMap::new());
+    let icons = map(&image("pin", false, Size::new(8, 8)));
+    let (overflow_page, image_page) = atlas.pack_tile(&GlyphMap::new(), &both, &icons, &ImageMap::new());
+    assert!(image_page.icons.contains_key("pin"));
     assert!(overflow_page.overflowed, "collective RGBA overflow must set overflowed");
     assert_eq!(overflow_page.positions.color[&0].get(&(g1.id, 1)), Some(&None));
 
@@ -632,11 +633,10 @@ fn legacy_shaper_color_glyph_in_monochrome_map_packs_onto_rgba_page() {
     assert!(!glyph_page.overflowed);
     assert_eq!(image_page.lease.texture_handles().len(), 1, "legacy RGBA glyph packs onto RGBA page");
     let pos = glyph_page.positions.lookup(0, color_id, DEFAULT_COLOR_SCALE).expect("legacy RGBA glyph position");
-    assert!(pos.metrics.is_color());
+    assert!(pos.metrics.paint.is_color());
     assert_eq!(pos.rect.w, 10);
     assert_eq!(pos.rect.h, 10);
 
-    let kept =
-        atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::ColorGlyph(0, id, 0) if *id == color_id));
+    let kept = atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::Glyph(0, id, 0) if *id == color_id));
     assert_eq!(kept.texture_handles().len(), 1);
 }

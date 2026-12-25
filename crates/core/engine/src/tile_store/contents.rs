@@ -4,7 +4,7 @@
 //! tile data, the resolved glyphs and images, and the leases on their atlas
 //! bins), so queries and feature state read what is drawn.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ use crate::render::orchestrator::drop_on_workers;
 use crate::render::tile::ViewPlace;
 use crate::source::source_state::SourceFeatureState;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{DEFAULT_COLOR_SCALE, GlyphID, GlyphPositions, for_each_color_scale};
+use crate::text::glyph::{GlyphID, GlyphPositions, color_scales};
 use crate::text::glyph_store::{GlyphRanges, ShapeResults};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::feature::Feature;
@@ -333,7 +333,24 @@ impl Answer {
         let atlases = self.atlases.as_ref()?;
 
         let mut shaping = ShapeResults::new();
-        let mut wanted_color: VecMap<u64, BTreeSet<(GlyphID, u8)>> = VecMap::new();
+        let mut glyphs = GlyphPositions::new();
+        let mut keep = |stack, id: GlyphID, mask| {
+            if let Some(&pos) = resolved.glyphs.glyphs.get(&stack).and_then(|map| map.get(&id)) {
+                glyphs.glyphs.entry(stack).or_default().insert(id, pos);
+            } else if let Some(positions) = resolved.glyphs.color.get(&stack) {
+                for scale in color_scales(mask) {
+                    if let Some(&pos) = positions.get(&(id, scale)) {
+                        glyphs.color.entry(stack).or_default().insert((id, scale), pos);
+                    }
+                }
+            }
+        };
+        for (font_stack, ids) in &deps.glyphs.glyphs {
+            let stack = font_stack_hash(font_stack);
+            for (&id, &mask) in ids {
+                keep(stack, id, mask);
+            }
+        }
         for (font_stack, types) in &deps.glyphs.shapes {
             let Some(shaped) = resolved.shaping.get(font_stack) else {
                 continue;
@@ -347,50 +364,11 @@ impl Answer {
                     if let Some(result) = shaped.get(text) {
                         let kept = shaping.entry(font_stack.clone()).or_default().entry(*key).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
-                        let color_set = wanted_color.entry(stack_hash).or_default();
                         for &gid in &result.glyphs {
-                            for_each_color_scale(scale_mask, |scale| {
-                                color_set.insert((gid, scale));
-                            });
+                            keep(stack_hash, gid, scale_mask);
                         }
                     }
                 }
-            }
-        }
-        // The glyphs the layout names, and those its shaped text came out as.
-        let mut wanted: VecMap<u64, BTreeSet<GlyphID>> = VecMap::new();
-        for (font_stack, ids) in &deps.glyphs.glyphs {
-            let stack_hash = font_stack_hash(font_stack);
-            wanted.entry(stack_hash).or_default().extend(ids.iter().copied());
-            let color_set = wanted_color.entry(stack_hash).or_default();
-            let stack_scales = deps.glyphs.glyph_scales.get(font_stack);
-            for &id in ids {
-                if let Some(scales) = stack_scales {
-                    scales.for_each_scale(id, |scale| {
-                        color_set.insert((id, scale));
-                    });
-                } else {
-                    color_set.insert((id, DEFAULT_COLOR_SCALE));
-                }
-            }
-        }
-        for (font_stack, types) in &shaping {
-            let ids = wanted.entry(font_stack_hash(font_stack)).or_default();
-            for texts in types.values() {
-                ids.extend(texts.values().flat_map(|shaped| shaped.glyphs.iter().copied()));
-            }
-        }
-        let mut glyphs = GlyphPositions::new();
-        for (font_stack, ids) in &wanted {
-            if let Some(positions) = resolved.glyphs.glyphs.get(font_stack) {
-                let kept = glyphs.glyphs.entry(*font_stack).or_default();
-                kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
-            }
-        }
-        for (font_stack, keys) in &wanted_color {
-            if let Some(positions) = resolved.glyphs.color.get(font_stack) {
-                let kept = glyphs.color.entry(*font_stack).or_default();
-                kept.extend(keys.iter().filter_map(|key| Some((*key, *positions.get(key)?))));
             }
         }
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
@@ -436,32 +414,17 @@ impl Answer {
             return None;
         }
 
-        let glyph_lease = atlas.retain(&atlases.glyphs, |bin| match bin {
-            BinUse::Glyph(font_stack, id, 0) => {
-                glyphs.glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id))
-            }
-            BinUse::Glyph(font_stack, id, scale) => glyphs
-                .color
-                .get(font_stack)
-                .and_then(|positions| positions.get(&(*id, *scale)))
-                .is_some_and(Option::is_some),
-            BinUse::ColorGlyph(..) | BinUse::Image(..) => false,
-            BinUse::Dummy => true,
-        });
-        let image_lease = atlas.retain(&atlases.images, |bin| match bin {
+        let keep_bin = |bin: &BinUse| match bin {
             BinUse::Image(id, ImageType::Icon) => icons.contains_key(id),
             BinUse::Image(id, ImageType::Pattern) => patterns.contains_key(id),
-            BinUse::ColorGlyph(font_stack, id, 0) => {
-                glyphs.glyphs.get(font_stack).and_then(|positions| positions.get(id)).is_some_and(Option::is_some)
+            BinUse::Glyph(stack, id, 0) => glyphs.glyphs.get(stack).is_some_and(|map| map.contains_key(id)),
+            BinUse::Glyph(stack, id, scale) => {
+                glyphs.color.get(stack).is_some_and(|map| map.contains_key(&(*id, *scale)))
             }
-            BinUse::ColorGlyph(font_stack, id, scale) => glyphs
-                .color
-                .get(font_stack)
-                .and_then(|positions| positions.get(&(*id, *scale)))
-                .is_some_and(Option::is_some),
-            BinUse::Glyph(..) => false,
             BinUse::Dummy => true,
-        });
+        };
+        let glyph_lease = atlas.retain(&atlases.glyphs, keep_bin);
+        let image_lease = atlas.retain(&atlases.images, keep_bin);
         let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
         let atlases = TileAtlases { glyphs: glyph_lease, images: image_lease, pattern_positions: patterns };
         Some(Answer {

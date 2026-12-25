@@ -560,6 +560,7 @@ fn parse_font_file(
 
     if let Some(overrides) = overrides {
         if let Some(map) = overrides.as_object() {
+            let mut colors = Vec::new();
             for (key, value) in members(map) {
                 let Ok(index @ 0..=65534) = key.parse::<u16>() else {
                     warnings.push(format!("Invalid palette-overrides index in font-face: {key}"));
@@ -569,21 +570,9 @@ fn parse_font_file(
                     warnings.push(format!("Invalid palette-overrides color in font-face for index {index}"));
                     continue;
                 };
-                font_face.palette_overrides.push((index, crate::font_face::color_to_srgba8(color)));
+                colors.push((index, color));
             }
-            font_face.palette_overrides.sort_by_key(|&(index, _)| index);
-            // Keep the last override when an index repeats.
-            let mut deduped: Vec<(u16, [u8; 4])> = Vec::with_capacity(font_face.palette_overrides.len());
-            for entry in font_face.palette_overrides {
-                if let Some(last) = deduped.last_mut()
-                    && last.0 == entry.0
-                {
-                    last.1 = entry.1;
-                } else {
-                    deduped.push(entry);
-                }
-            }
-            font_face.palette_overrides = deduped;
+            font_face.palette_overrides = crate::font_face::palette_overrides(colors);
         } else {
             warnings.push("Invalid palette-overrides in font-face: must be an object".to_owned());
         }
