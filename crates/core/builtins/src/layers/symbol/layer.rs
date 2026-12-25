@@ -131,9 +131,13 @@ impl SymbolDrawData {
     /// triangles once for the halos, where the draw draws them, then once
     /// for the fills, as instances in that order, so the fills cover the
     /// halos.
-    fn ranges(&self, segments: &[SegmentBase]) -> Vec<DrawRange> {
+    fn ranges(&self, ranges: &[DrawRange]) -> Vec<DrawRange> {
+        let ranges = match self.segment {
+            Some(i) => ranges.get(i..=i).unwrap_or_default(),
+            None => ranges,
+        };
         let instance_count = u32::from(self.halo) + u32::from(self.fill);
-        segments.iter().map(|segment| DrawRange { instance_count, ..segment.range() }).collect()
+        ranges.iter().filter(|r| r.index_count != 0).map(|r| DrawRange { instance_count, ..*r }).collect()
     }
 }
 
@@ -311,10 +315,8 @@ struct SharedVertices {
     vertices: SymbolVertices,
     shader: ShaderKey,
     row_layout: u32,
-    /// The indices of the triangles of the icons that don't turn with the
-    /// map, or of the text, and of the icons that do, in the triangles'
-    /// order since they last changed it, once a draw needs them.
-    indexes: [Option<IndexBuffer>; 2],
+    /// Visible triangles in draw order, separately for each alignment.
+    indexes: [Option<SymbolIndexes>; 2],
     /// Counts the changes to what `vertices` bind, which a draw binds again
     /// when it draws next.
     revision: u32,
@@ -346,10 +348,30 @@ impl SharedVertices {
 
     /// The indices of the triangles of `buffer` that turn with the map or
     /// not (`map_aligned`), which the draws share.
-    fn indexes(&mut self, res: &mut Resources<'_>, indexes_slice: &[u16], map_aligned: bool) -> IndexBuffer {
-        let indexes = &mut self.indexes[usize::from(map_aligned)];
-        indexes.get_or_insert_with(|| res.indexes(indexes_slice)).clone()
+    fn indexes(
+        &mut self,
+        res: &mut Resources<'_>,
+        buffer: &Buffer,
+        placed: Option<&BufferPlacementState>,
+        draw: &SymbolDrawData,
+    ) -> (IndexBuffer, Vec<DrawRange>) {
+        let slot = &mut self.indexes[usize::from(draw.map_aligned)];
+        let indexes = slot.get_or_insert_with(|| {
+            let triangles = buffer.triangles(draw.map_aligned);
+            let source = placed.map_or(&triangles.indexes[..], |p| p.indexes(buffer, draw.map_aligned));
+            let opacity = placed.map_or(&[][..], BufferPlacementState::opacity_attribute_data);
+            let (visible, ranges) = triangles.visible_indexes(source, opacity);
+            SymbolIndexes { buffer: res.indexes(&visible), ranges }
+        });
+        (indexes.buffer.clone(), draw.ranges(&indexes.ranges))
     }
+}
+
+/// The visible quads, with a range per original segment so sorted draws
+/// and both halo and fill passes can share the same index buffer.
+struct SymbolIndexes {
+    buffer: IndexBuffer,
+    ranges: Vec<DrawRange>,
 }
 
 /// Puts a copy of `vertices`, which placement updates, into `placed`, the
@@ -451,7 +473,7 @@ impl SymbolTile {
             }
         }
 
-        // The triangles' order changed for the draws that show no symbols
+        // The triangles changed for the draws that show no symbols
         // too, which take the new indices once they show some.
         if cx.refresh.sort {
             for shared in self.shared.iter_mut().flatten() {
@@ -498,15 +520,8 @@ impl SymbolTile {
             }
             let buffer = kind.buffer(cx.bucket);
             let placed_buf = kind.placed_buffer(cx.placed);
-            let triangles = buffer.triangles(draw.data.map_aligned);
-            let indexes_slice = placed_buf.map_or(&triangles.indexes[..], |p| p.indexes(buffer, draw.data.map_aligned));
-            if draw_changes.sort && !indexes_slice.is_empty() {
-                let segments = match draw.data.segment {
-                    Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
-                    None => &triangles.segments,
-                };
-                let ranges = draw.data.ranges(segments);
-                let indexes = shared.indexes(res, indexes_slice, draw.data.map_aligned);
+            if draw_changes.sort {
+                let (indexes, ranges) = shared.indexes(res, buffer, placed_buf, &draw.data);
                 draw.mesh.replace_indexes(res, indexes, ranges);
             }
         }
@@ -1111,7 +1126,7 @@ impl Layer for RenderSymbolLayer {
                 let res = &mut cx.res;
                 let shader = shared.shader.clone();
                 let textures = draw_atlases.textures(&shader);
-                let indexes = shared.indexes(res, indexes_slice, group.map_aligned);
+                let (indexes, ranges) = shared.indexes(res, buffer, placed_buf, &data);
                 let mesh = res.mesh(MeshDesc {
                     shader,
                     color_mode,
@@ -1121,7 +1136,7 @@ impl Layer for RenderSymbolLayer {
                     vertex_count: buffer.attribute_data.len(),
                     instances: None,
                     indexes,
-                    ranges: data.ranges(segments),
+                    ranges,
                     textures,
                 });
                 if shared.shader.includes(Variants::PerVertex)

@@ -21,7 +21,7 @@ pub struct BucketChanges {
     /// The positions that placement moves, such as of labels along lines or
     /// at variable anchors.
     pub dynamic: bool,
-    /// The order of the bucket's triangles.
+    /// Which triangles the bucket draws and in what order.
     pub sort: bool,
 }
 
