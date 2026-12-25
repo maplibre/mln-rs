@@ -96,7 +96,7 @@ impl HeatmapBucket {
                 for &rect @ [left, top, right, bottom] in &bounds {
                     if matches!(shape.shape, Shape::Line) {
                         let segment = [a, b].map(|[x, y]| Point::new(x, y));
-                        if let Some(clipped) = clip_to_box(segment, left, top, right, bottom) {
+                        if let Some(clipped) = clip_to_box(segment, left, top, right, bottom, bottom == EXTENT as i16) {
                             pieces.segment(clipped);
                         }
                     } else {
