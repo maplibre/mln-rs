@@ -1,6 +1,7 @@
 // The per-point instances are stored in a `GeometryVec`, which a worker fills
 // and the bucket's upload moves into the context's stores, which its draws read.
 
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
@@ -9,12 +10,14 @@ use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct CircleBinders for CirclePaintProperties<PossiblyEvaluated> {
-        circle_blur: PaintPropertyBinder<f32> => ["blur"],
+        // Colors come first so neither of their two components can straddle a texel.
         circle_color: PaintPropertyBinder<Color> => ["color"],
+        circle_stroke_color: PaintPropertyBinder<Color> => ["stroke_color"],
+        circle_blur: PaintPropertyBinder<f32> => ["blur"],
         circle_opacity: PaintPropertyBinder<f32> => ["opacity"],
         circle_radius: PaintPropertyBinder<f32> => ["radius"],
-        circle_stroke_color: PaintPropertyBinder<Color> => ["stroke_color"],
         circle_stroke_opacity: PaintPropertyBinder<f32> => ["stroke_opacity"],
         circle_stroke_width: PaintPropertyBinder<f32> => ["stroke_width"],
     }
@@ -48,6 +51,7 @@ pub(crate) struct CircleBucket {
     /// frame orders across its tiles.
     pub(crate) segments: Vec<CircleSegment>,
     pub(crate) paint_property_binders: LayerBinders<CircleBinders>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
 }
 
 impl CircleBucket {
@@ -87,6 +91,29 @@ impl Bucket for CircleBucket {
             self.centers = self.vertices.data().iter().map(|vertex| vertex.pos).collect();
         }
         up.vec(&mut self.vertices);
-        up.binders(&mut self.paint_property_binders);
+        if !self.features.is_empty() {
+            up.vec(&mut self.features);
+        }
+        up.rows(&mut self.paint_property_binders);
+    }
+}
+
+impl CircleBinders {
+    /// Stride in texels and offsets in units of one scalar property. Seven data-driven
+    /// fields plus padding need at most twelve units with one stop and ten with two.
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.circle_color, 0),
+                (&self.circle_stroke_color, 0),
+                (&self.circle_blur, 0),
+                (&self.circle_opacity, 0),
+                (&self.circle_radius, 0),
+                (&self.circle_stroke_opacity, 0),
+                (&self.circle_stroke_width, 0),
+            ],
+        )
     }
 }

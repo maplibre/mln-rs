@@ -89,7 +89,7 @@ fn shader_table_respects_variants_and_texel_reads() {
     )));
     assert!(!terrain.bindings.iter().any(|(res, _)| *res == Resource::Sampler(ground_slot)));
 
-    let paint_id = FILL_EXTRUSION_PULLED.buffer_id("wallPaint");
+    let paint_id = FILL_EXTRUSION_PULLED.buffer_id("featureRows");
     let per_vertex = shader_table(&FILL_EXTRUSION_PULLED.variant_key(&[], ProjectionVariant::Mercator), true);
     assert!(per_vertex.bindings.iter().any(|(res, _)| *res == Resource::Buffer(paint_id)));
 

@@ -1,0 +1,160 @@
+{
+  "version": 8,
+  "zoom": 0.5,
+  "metadata": {
+    "test": {
+      "width": 144,
+      "height": 52,
+      "description": "Selecting a multipoint turns both circles green. The next feature keeps its own color, radius and stroke.",
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "points",
+            "id": 1
+          },
+          {
+            "active": true
+          }
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {
+              "color": "#d01020",
+              "stroke-color": "#152040",
+              "radius": 8,
+              "blur": 0,
+              "opacity": 0.9,
+              "stroke-width": 3,
+              "stroke-opacity": 1
+            },
+            "geometry": {
+              "type": "MultiPoint",
+              "coordinates": [
+                [
+                  -22,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {
+              "color": "#2955ee",
+              "stroke-color": "#600090",
+              "radius": 11,
+              "blur": 0.1,
+              "opacity": 1,
+              "stroke-width": 2,
+              "stroke-opacity": 0.6
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                22,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "dots",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": [
+          "case",
+          [
+            "boolean",
+            [
+              "feature-state",
+              "active"
+            ],
+            false
+          ],
+          "#00aa40",
+          [
+            "get",
+            "color"
+          ]
+        ],
+        "circle-stroke-color": [
+          "get",
+          "stroke-color"
+        ],
+        "circle-radius": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          0,
+          [
+            "get",
+            "radius"
+          ],
+          1,
+          [
+            "+",
+            [
+              "get",
+              "radius"
+            ],
+            2
+          ]
+        ],
+        "circle-blur": [
+          "get",
+          "blur"
+        ],
+        "circle-opacity": [
+          "get",
+          "opacity"
+        ],
+        "circle-stroke-width": [
+          "get",
+          "stroke-width"
+        ],
+        "circle-stroke-opacity": [
+          "get",
+          "stroke-opacity"
+        ]
+      }
+    }
+  ]
+}

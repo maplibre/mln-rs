@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec2;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::text::glyph::TextImages;
@@ -32,24 +33,58 @@ use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct SymbolIconBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_color: PaintPropertyBinder<Color> => ["fill_color"],
         icon_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         icon_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
 );
 
+impl SymbolIconBinders {
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.icon_color, 0),
+                (&self.icon_halo_color, 0),
+                (&self.icon_opacity, 0),
+                (&self.icon_halo_width, 0),
+                (&self.icon_halo_blur, 0),
+            ],
+        )
+    }
+}
+
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct SymbolTextBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_color: PaintPropertyBinder<Color> => ["fill_color"],
         text_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         text_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
 );
+
+impl SymbolTextBinders {
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.text_color, 0),
+                (&self.text_halo_color, 0),
+                (&self.text_opacity, 0),
+                (&self.text_halo_width, 0),
+                (&self.text_halo_blur, 0),
+            ],
+        )
+    }
+}
 
 /// The layout attributes of a symbol quad's vertex, and the quad's atlas
 /// origin.
@@ -339,6 +374,7 @@ pub(crate) struct PlacedSymbol {
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
 pub(crate) struct Buffer {
     pub(crate) attribute_data: GeometryVec<SymbolLayoutVertex>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
     /// The triangles of the quads, but those of icons that rotate with the
     /// map.
     pub(crate) triangles: Triangles,
@@ -769,10 +805,13 @@ impl Bucket for SymbolBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         for buffer in [&mut self.text, &mut self.icon, &mut self.sdf_icon] {
             up.vec(&mut buffer.attribute_data);
+            if !buffer.features.is_empty() {
+                up.vec(&mut buffer.features);
+            }
         }
         for (layer_id, paint) in &mut self.paint_properties {
-            up.paint(layer_id, &mut paint.icon_binders);
-            up.paint(layer_id, &mut paint.text_binders);
+            up.paint_rows(layer_id, &mut paint.icon_binders);
+            up.paint_rows(layer_id, &mut paint.text_binders);
         }
     }
 

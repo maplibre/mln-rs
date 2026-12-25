@@ -2,38 +2,14 @@
 //! A kernel can still spread past the cut, including into an empty tile.
 
 use mln_engine::layer::TileMask;
-use mln_engine::layer::binders::{InterleavedVertexBuffer, LayerBinders};
 use mln_engine::tile::cut::clip_ring;
 use mln_style::constants::EXTENT;
 use mln_style::feature::GeometryCoordinate as Point;
 
-use super::bucket::{HeatmapBinders, HeatmapBucket, HeatmapLayoutVertex};
+use super::bucket::{HeatmapBucket, HeatmapLayoutVertex};
 use super::shape::{Shape, ShapeBucket};
 use crate::layers::clip_lines::clip_to_box;
 use crate::layers::segments::add_point_quads;
-
-/// The paint of the original vertices or instances at the given indexes,
-/// in the order the pieces use them.
-fn paint(layer: &str, source: &HeatmapBinders, indexes: &[usize]) -> Option<LayerBinders<HeatmapBinders>> {
-    let stride = source.interleaved_vertex_buffer.stride;
-    let mut values = Vec::with_capacity(indexes.len() * stride);
-    if stride != 0 {
-        let data = source.interleaved_vertex_buffer.shared_vertex_vector.data();
-        for &i in indexes {
-            values.extend_from_slice(data.get(i * stride..(i + 1) * stride)?);
-        }
-    }
-    let result = HeatmapBinders {
-        heatmap_radius: source.heatmap_radius.clone(),
-        heatmap_weight: source.heatmap_weight.clone(),
-        interleaved_vertex_buffer: InterleavedVertexBuffer {
-            stride,
-            vertex_count: indexes.len(),
-            shared_vertex_vector: values.into(),
-        },
-    };
-    Some(LayerBinders::from_layers(vec![(layer.to_owned(), result)]))
-}
 
 /// The intersection of a triangle with a box is convex. The internal
 /// edges of its triangle fan cancel in the density.
@@ -59,7 +35,7 @@ fn clip_triangle(fills: &mut ShapeBucket, edges: &mut ShapeBucket, triangle: [[i
 }
 
 impl HeatmapBucket {
-    pub(super) fn masked(&self, layer: &str, mask: &TileMask) -> Option<Self> {
+    pub(super) fn masked(&self, mask: &TileMask) -> Self {
         let mut result = Self::default();
         let bounds: Vec<_> = mask
             .iter()
@@ -69,29 +45,28 @@ impl HeatmapBucket {
                 (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
             })
             .collect();
-        if let Some(binders) = self.paint_property_binders.get(layer) {
-            let mut indexes = Vec::new();
+        if !self.centers.is_empty() {
+            let features = self.features.data();
             let points = self.centers.iter().enumerate().filter_map(|(i, &[x, y])| {
                 if !bounds.iter().any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y)) {
                     return None;
                 }
-                indexes.extend(i * 4..i * 4 + 4);
+                if let Some(row) = features.get(i * 4) {
+                    result.features.get_mut().extend([*row; 4]);
+                }
                 Some(Point::new(x, y))
             });
             add_point_quads(result.vertices.get_mut(), &mut result.segments, 0.0, points, |a1| HeatmapLayoutVertex {
                 a1,
             });
-            result.paint_property_binders = paint(layer, binders, &indexes)?;
         }
         for shape in &self.shapes {
             if matches!(shape.shape, Shape::Boundary | Shape::Fold) {
                 continue;
             }
-            let Some(binders) = shape.binders.get(layer) else { continue };
-            let mut pieces = ShapeBucket::new(shape.shape, LayerBinders::default());
-            let mut indexes = Vec::new();
-            let mut edges = ShapeBucket::new(Shape::Boundary, LayerBinders::default());
-            let mut edge_indexes = Vec::new();
+            let features = shape.features.data();
+            let mut pieces = ShapeBucket::new(shape.shape);
+            let mut edges = ShapeBucket::new(Shape::Boundary);
             for (i, &[a, b, c]) in shape.positions.as_chunks::<3>().0.iter().enumerate() {
                 for &rect @ [left, top, right, bottom] in &bounds {
                     if matches!(shape.shape, Shape::Line) {
@@ -103,16 +78,17 @@ impl HeatmapBucket {
                         clip_triangle(&mut pieces, &mut edges, [a, b, c], rect);
                     }
                 }
-                indexes.resize(pieces.instances.len(), i);
-                edge_indexes.resize(edges.instances.len(), i);
+                if let Some(row) = features.get(i) {
+                    pieces.features.get_mut().resize(pieces.instances.len(), *row);
+                    edges.features.get_mut().resize(edges.instances.len(), *row);
+                }
             }
-            for (mut group, indices) in [(pieces, indexes), (edges, edge_indexes)] {
-                if !indices.is_empty() {
-                    group.binders = paint(layer, binders, &indices)?;
+            for group in [pieces, edges] {
+                if !group.instances.is_empty() {
                     result.shapes.push(group);
                 }
             }
         }
-        Some(result)
+        result
     }
 }

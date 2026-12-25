@@ -250,31 +250,31 @@ Varyings main(VertexInput input) {
     // Along the row of the tile's color ramp that covers the clipped line.
     output.uv = float2(input.a_progress.x, (input.a_progress.y + 0.5) / drawableVector[ubo_index].ramp_height);
 #elif !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].color_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
@@ -392,40 +392,40 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
 
 #ifndef HAS_UNIFORM_u_pattern_from
-    output.pattern_from = float4(input.a_pattern_from);
+    output.pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u);
 #endif
 
 #ifndef HAS_UNIFORM_u_pattern_to
-    output.pattern_to = float4(input.a_pattern_to);
+    output.pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u);
 #endif
 #ifndef HAS_UNIFORM_u_width
-    output.floorwidth = unpack_mix_float(input.a_width, drawableVector[ubo_index].floorwidth_t);
+    output.floorwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].floorwidth_t);
 #endif
 
     output.linesofar = project_line(input, output, gapwidth, offset, width, input.a_path.xy);
@@ -593,38 +593,38 @@ Varyings main(VertexInput input) {
     // Along the row of the tile's color ramp that covers the clipped line.
     output.uv = float2(input.a_progress.x, (input.a_progress.y + 0.5) / drawableVector[ubo_index].ramp_height);
 #elif !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].color_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_floorwidth
-    float floorwidth = unpack_mix_float(input.a_floorwidth, drawableVector[ubo_index].floorwidth_t);
+    float floorwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u, drawableVector[ubo_index].floorwidth_t);
     output.floorwidth = floorwidth;
 #else
     float floorwidth = props.floorwidth;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
@@ -633,16 +633,17 @@ Varyings main(VertexInput input) {
 #ifdef HAS_UNIFORM_u_dasharray
     float2 patternscale_a = drawableVector[ubo_index].patternscale_a;
     float2 patternscale_b = drawableVector[ubo_index].patternscale_b;
-    float tex_y_a = drawableVector[ubo_index].tex_y_a;
+    float tex_y_a = drawableVector[ubo_index].tex_y_a_or_atlas_height;
     float tex_y_b = drawableVector[ubo_index].tex_y_b;
 #else
-    // The dash attribute: the pattern's middle row, row span and length.
-    float atlas_height = drawableVector[ubo_index].atlas_height;
-    float2 patternscale_a = float2(drawableVector[ubo_index].patternscale_a.x / input.a_dasharray.z, -input.a_dasharray.y / 2.0 / atlas_height);
-    float2 patternscale_b = float2(drawableVector[ubo_index].patternscale_b.x / input.a_dasharray.z, patternscale_a.y);
-    float tex_y_a = (input.a_dasharray.x + 0.5) / atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    float4 dash = row_quad(ROW_DATA, input.a_feature * (drawableVector[ubo_index].row_layout & 15u));
+    float atlas_height = drawableVector[ubo_index].tex_y_a_or_atlas_height;
+    float2 patternscale_a = float2(drawableVector[ubo_index].patternscale_a.x / dash.z, -dash.y / 2.0 / atlas_height);
+    float2 patternscale_b = float2(drawableVector[ubo_index].patternscale_b.x / dash.z, patternscale_a.y);
+    float tex_y_a = (dash.x + 0.5) / atlas_height;
     float tex_y_b = tex_y_a;
-    output.dash_width = input.a_dasharray.z;
+    output.dash_width = dash.z;
 #endif
     output.tex_a = float2(linesofar * patternscale_a.x / floorwidth, output.normal.y * patternscale_a.y + tex_y_a);
     output.tex_b = float2(linesofar * patternscale_b.x / floorwidth, output.normal.y * patternscale_b.y + tex_y_b);

@@ -29,13 +29,13 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_weight
     let weight = props.weight;
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
+    let weight = unpack_mix_float(row_quad(in.feature).zw, drawable.weight_t);
 #endif
 
 #ifdef HAS_UNIFORM_u_radius
     let radius = min(props.radius, 2048.0);
 #else
-    let radius = min(unpack_mix_float(in.radius, drawable.radius_t), 2048.0);
+    let radius = min(unpack_mix_float(row_quad(in.feature).xy, drawable.radius_t), 2048.0);
 #endif
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
@@ -228,12 +228,12 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_weight
     let weight = props.weight;
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
+    let weight = unpack_mix_float(row_quad(in.feature).zw, drawable.weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = unpack_mix_float(row_quad(in.feature).xy, drawable.radius_t);
 #endif
     let corner = vec2<f32>(in.corner);
     let startPos = vec2<f32>(in.start_pos);

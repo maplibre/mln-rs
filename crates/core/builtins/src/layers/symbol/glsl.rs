@@ -1,19 +1,10 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the symbols'
 //! programs.
 
-use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
-/// The precisions of the icons' values.
-const SYMBOL_ICON_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { members: &[], attributes: &[(Low, &["opacity"])], highp_samplers: &["ground_depth"] };
-
-/// The precisions of the text's values.
-const SYMBOL_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[],
-    attributes: &[(Low, &["halo_blur", "halo_width", "opacity"])],
-    highp_samplers: &["ground_depth"],
-};
+const SYMBOL_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { highp_samplers: &["ground_depth", "feature_rows"], ..GlslEsDeclarations::DEFAULT };
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -87,7 +78,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_opacity)
     invisible = base_fade == 0.0 || a_projected_pos.x < -1e30;
 #else
-    opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
     invisible = base_fade == 0.0 || opacity == 0.0 || a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
@@ -150,12 +141,11 @@ void main() {
     vec2 a_offset = pos_offset.zw;
     highp float segment_angle = -a_projected_pos[2];
 
-    int is_size_zoom_constant = MLN_ELEM(drawableVector).is_size_zoom_constant;
-    int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
+
     float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
+    if (MLN_ELEM(drawableVector).size_stops == 2) {
         size = mix(a_size_min, a_size.y, MLN_ELEM(drawableVector).size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+    } else if (MLN_ELEM(drawableVector).size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = MLN_ELEM(drawableVector).size;
@@ -279,13 +269,13 @@ macro_rules! symbol_sdf_vertex_tail {
 #if defined(HAS_UNIFORM_u_halo_width)
     halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
 #else
-    halo_width = unpack_mix_float(a_halo_width, MLN_ELEM(drawableVector).halo_width_t);
+    halo_width = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u, MLN_ELEM(drawableVector).halo_width_t);
 #endif
     lowp float halo_blur;
 #if defined(HAS_UNIFORM_u_halo_blur)
     halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
+    halo_blur = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     v_is_halo = is_halo ? 1 : 0;
@@ -294,10 +284,10 @@ macro_rules! symbol_sdf_vertex_tail {
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
-    v_fill_color = unpack_mix_color(a_fill_color, MLN_ELEM(drawableVector).fill_color_t);
+    v_fill_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).fill_color_t);
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-    v_halo_color = unpack_mix_color(a_halo_color, MLN_ELEM(drawableVector).halo_color_t);
+    v_halo_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).halo_color_t);
 #endif
 ",
             $($extra,)?
@@ -470,7 +460,7 @@ void main() {
 ",
 };
 
-pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_ICON_DECLARATIONS);
+pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_DECLARATIONS);
 
 pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
     vertex: symbol_vertex! {
@@ -486,7 +476,7 @@ pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
     },
 };
 
-pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_DECLARATIONS);
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
     vertex: symbol_vertex! {
@@ -505,4 +495,4 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
     },
 };
 
-pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_DECLARATIONS);

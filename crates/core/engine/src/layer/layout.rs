@@ -411,19 +411,18 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         LayerBinders::new(self.layers, self.zoom())
     }
 
-    /// Writes the values of `feature`, the feature at `index`, into
-    /// `binders` for the vertices up to `vertices`, those added since the
-    /// last call. `section` is the formatted section of the feature's text
-    /// that the vertices draw, which a property's `["get", ..]` of the
-    /// section reads; `patterns` the feature's patterns by layer, which the
-    /// values take where the resolved patterns put them. A layer whose
-    /// vertices draw neither passes `None` for both.
+    /// Writes the paint of `feature` at `index` into the records added since
+    /// the last call. `length` counts all paint records so far, one per
+    /// vertex or one per feature for indexed paint. `section` supplies the
+    /// formatted text section a property can read with `["get", ..]`, and
+    /// `patterns` supplies the feature's patterns by layer. A layer that
+    /// draws neither passes `None` for both.
     pub fn populate<P: PaintBinders>(
         &self,
         binders: &mut LayerBinders<P>,
         index: usize,
         feature: &dyn GeometryTileFeature,
-        vertices: usize,
+        length: usize,
         section: Option<&Value>,
         patterns: Option<&PatternLayerMap>,
     ) {
@@ -434,7 +433,7 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         binders.populate(
             crate::layer::binders::PopulateContext {
                 feature,
-                length: vertices,
+                length,
                 index,
                 pattern_positions: positions,
                 pattern_dependencies: None,

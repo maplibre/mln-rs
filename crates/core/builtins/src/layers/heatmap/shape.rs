@@ -25,21 +25,20 @@
 use std::f64::consts::TAU;
 
 use half::f16;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBuffer};
-use mln_engine::layer::binders::LayerBinders;
 use mln_engine::layer::{GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::{clip_polygon_to_tile, limit_holes};
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings, signed_area};
 
-use super::bucket::HeatmapBinders;
 use crate::layers::clip_lines::clip_to_box;
 use crate::layers::subdivision::{subdivide_polygon_grid, subdivide_vertex_line};
 use crate::layers::tessellator::Tessellator;
 
 /// The four meshes share a program. Each instance supplies one triangle
-/// or segment and one set of paint attributes, regardless of strip size.
+/// or segment and the row of its feature, regardless of strip size.
 #[derive(Clone, Copy, mln_wire::Wire)]
 pub(crate) enum Shape {
     Fill,
@@ -94,7 +93,7 @@ pub(crate) struct ShapeBucket {
     pub(crate) instances: GeometryVec<ShapeInstance>,
     /// One for each instance, or none where no instance has a neighbor.
     pub(crate) neighbors: GeometryVec<Neighbor>,
-    pub(crate) binders: LayerBinders<HeatmapBinders>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
     /// Each instance's start, end and third position, plus its neighbor when
     /// `has_neighbors()`, kept before the instances move so terrain heights
     /// and fallback masks can read them.
@@ -103,10 +102,10 @@ pub(crate) struct ShapeBucket {
 }
 
 impl ShapeBucket {
-    pub(crate) fn new(shape: Shape, binders: LayerBinders<HeatmapBinders>) -> Self {
+    pub(crate) fn new(shape: Shape) -> Self {
         Self {
             shape,
-            binders,
+            features: GeometryVec::default(),
             instances: GeometryVec::default(),
             neighbors: GeometryVec::default(),
             positions: Vec::new(),
@@ -136,7 +135,7 @@ impl ShapeBucket {
         if !self.neighbors.is_empty() {
             up.vec(&mut self.neighbors);
         }
-        super::bucket::upload_paint(up, &mut self.binders);
+        super::bucket::upload_features(up, &mut self.features);
     }
 
     pub(crate) fn add_lines(

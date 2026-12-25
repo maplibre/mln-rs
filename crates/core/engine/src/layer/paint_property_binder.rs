@@ -30,8 +30,10 @@ use crate::tile::TileLayer;
 use crate::tile::feature::feature_id_to_string;
 
 /// Maps vertex range to feature index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub(crate) struct FeatureVertexRange {
+    /// A formatted section's overrides also apply when feature state changes.
+    section: Option<Box<Value>>,
     pub(crate) feature_index: usize,
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -57,13 +59,22 @@ impl FeatureVertexRanges {
         let map = map.get_or_insert_with(|| {
             Box::new(Self { canonical: *cx.canonical, world: cx.world.clone(), ranges: HashMap::default() })
         });
-        map.ranges.entry(id).or_default().push(FeatureVertexRange { feature_index: cx.index, start, end: cx.length });
+        let section = match cx.formatted_section {
+            Value::Null => None,
+            Value::Object(options) if options.is_empty() => None,
+            value => Some(Box::new(value.clone())),
+        };
+        map.ranges.entry(id).or_default().push(FeatureVertexRange {
+            feature_index: cx.index,
+            start,
+            end: cx.length,
+            section,
+        });
     }
 }
 
-/// The data-driven attribute values of all the binders of one
-/// `paint_property_binders!` struct, one interleaved vertex per layout
-/// vertex.
+/// Interleaved paint values for a set of binders. A layout writes one
+/// record per vertex or, for indexed paint, one per feature.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct InterleavedVertexBuffer {
     pub stride: usize,
@@ -292,6 +303,7 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
                 let Ok(feature) = layer.feature(pos.feature_index) else { continue };
                 let inputs = EvaluationContext::from_feature(Some(&feature))
                     .with_feature_state(Some(state))
+                    .with_formatted_section(pos.section.as_deref())
                     .with_canonical_tile_id(Some(&map.canonical))
                     .with_world(Some(&map.world));
                 let evaluate = |zoom| expression.evaluate(&EvaluationContext { zoom, ..inputs }, default_value.clone());
@@ -343,12 +355,6 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         PaintPropertyBinder { kind, statistics: PaintPropertyStatistics::default() }
     }
 
-    /// The size in bytes of the zoom-interpolated vertex: `2 * DIMENSIONS`
-    /// floats.
-    fn zoom_interpolated_size() -> usize {
-        2 * T::DIMENSIONS * 4
-    }
-
     /// Adds the binder's zoom-interpolated vertex to the vertex format. The
     /// constant binder has no vertex data and does nothing.
     ///
@@ -360,14 +366,33 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// which is 0 for a source function, so the unused floats must be there
     /// and finite.
     pub(crate) fn set_interleaved_buffer(&mut self, buffer: &mut InterleavedVertexBuffer) {
-        let vertex_data = match &mut self.kind {
+        self.set_row_field(buffer, false);
+    }
+
+    /// Places a property in a feature row. A source-only row omits the
+    /// unused second zoom stop of every field.
+    pub fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, source_only: bool) {
+        let (vertex_data, stops) = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { vertex_data, .. }
-            | PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => vertex_data,
+            PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => {
+                (vertex_data, if source_only { 1 } else { 2 })
+            }
+            PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (vertex_data, 2),
         };
-        let new_vertex_offset = buffer.extend_vertex_format(Self::zoom_interpolated_size(), align_of::<f32>());
+        let size = stops * T::DIMENSIONS * size_of::<f32>();
+        let new_vertex_offset = buffer.extend_vertex_format(size, align_of::<f32>());
         if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
             *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
+        }
+    }
+
+    /// Reserves both stops even for uniform fields so a shader can read a
+    /// whole row at fixed offsets without per-draw layout information.
+    pub fn set_fixed_row_field(&mut self, buffer: &mut InterleavedVertexBuffer) {
+        if matches!(self.kind, PaintPropertyBinderKind::Constant { .. }) {
+            buffer.extend_vertex_format(2 * T::DIMENSIONS * size_of::<f32>(), align_of::<f32>());
+        } else {
+            self.set_row_field(buffer, false);
         }
     }
 
@@ -375,7 +400,9 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
 
-    pub(crate) fn is_interpolated(&self) -> bool {
+    /// Whether the binder interpolates values at two zoom stops.
+    #[must_use]
+    pub fn is_interpolated(&self) -> bool {
         matches!(self.kind, PaintPropertyBinderKind::CompositeFunction { .. })
     }
 
@@ -657,13 +684,13 @@ impl<T> CrossFadedPaintPropertyBinderKind<T> {
     }
 }
 
-/// The binder of a `*-pattern` property. A feature's vertex holds its image's
-/// place in the atlas, four `u16`s that both the from and the to attributes
-/// read, then the image's pixel ratio, an `f32`, which a third attribute reads
-/// where the layer's shaders size the pattern by it.
+/// Both cross-fade endpoints read the same atlas rectangle and pixel ratio.
+/// Vertex attributes store the rectangle in four shorts. A feature row
+/// uses four floats so a texture fetch preserves every coordinate exactly.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub struct CrossFadedPaintPropertyBinder<T> {
     pub(crate) kind: CrossFadedPaintPropertyBinderKind<T>,
+    rows: bool,
 }
 
 /// The size of a pattern vertex: the image's four `u16`s, then its pixel
@@ -702,7 +729,24 @@ impl CrossFadedPaintPropertyBinder<Image> {
                 populated_count: 0,
             },
         };
-        CrossFadedPaintPropertyBinder { kind }
+        CrossFadedPaintPropertyBinder { kind, rows: false }
+    }
+
+    /// Whether the image expression depends on zoom.
+    #[must_use]
+    pub fn is_interpolated(&self) -> bool {
+        matches!(&self.kind, CrossFadedPaintPropertyBinderKind::Composite { expression, .. } if !expression.is_zoom_constant())
+    }
+
+    /// A whole texel for the rectangle followed by one scalar for its pixel ratio.
+    pub fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, source_only: bool) {
+        let CrossFadedPaintPropertyBinderKind::Composite { vertex_data, .. } = &mut self.kind else {
+            return;
+        };
+        self.rows = true;
+        let texel = crate::draw::rows::ROW_ALIGNMENT;
+        let offset = buffer.extend_vertex_format(texel + if source_only { 4 } else { 8 }, texel);
+        *vertex_data = InterleavedVertexData::Interleaved { offset };
     }
 
     /// Adds the binder's vertex data to the vertex format; only the composite
@@ -734,36 +778,29 @@ impl CrossFadedPaintPropertyBinder<Image> {
         let InterleavedVertexData::Interleaved { offset: vertex_offset } = vertex_data else {
             return;
         };
-        match pattern_dependencies {
+        let (rect, ratio) = match pattern_dependencies {
             Some(dependencies) if !dependencies.mid.is_empty() => {
-                if !pattern_positions.is_empty() {
-                    // Only the middle pattern reaches the GPU, but a feature
-                    // needs all three.
-                    let (Some(_), Some(image_mid), Some(_)) = (
-                        pattern_positions.get(&dependencies.min),
-                        pattern_positions.get(&dependencies.mid),
-                        pattern_positions.get(&dependencies.max),
-                    ) else {
-                        return;
-                    };
-
-                    let vertex = pattern_vertex(image_mid.tlbr(), image_mid.pixel_ratio);
-                    buffer.fill(*populated_count..length, *vertex_offset, &vertex);
-                    *populated_count = (*populated_count).max(length);
-                }
+                // Only the middle pattern reaches the GPU, but a feature needs all three.
+                let (Some(_), Some(image), Some(_)) = (
+                    pattern_positions.get(&dependencies.min),
+                    pattern_positions.get(&dependencies.mid),
+                    pattern_positions.get(&dependencies.max),
+                ) else {
+                    return;
+                };
+                (image.tlbr(), image.pixel_ratio)
             }
-            _ => {
-                // Unlike other properties with expressions that evaluate to
-                // null, the default value for `*-pattern` properties is an
-                // empty string and will not have a valid entry in the
-                // pattern positions. We still need to populate the attribute
-                // buffers to avoid crashes when we try to draw the layer
-                // because we don't know at draw time if all features were
-                // evaluated to valid pattern dependencies.
-                buffer.fill(*populated_count..length, *vertex_offset, &pattern_vertex([0; 4], 1.0));
-                *populated_count = (*populated_count).max(length);
-            }
+            // The default empty pattern has no entry in the atlas.
+            _ => ([0; 4], 1.0),
+        };
+        let range = *populated_count..length;
+        if self.rows {
+            let [x, y, right, bottom] = rect.map(f32::from);
+            buffer.fill(range, *vertex_offset, bytemuck::bytes_of(&[x, y, right, bottom, ratio]));
+        } else {
+            buffer.fill(range, *vertex_offset, &pattern_vertex(rect, ratio));
         }
+        *populated_count = (*populated_count).max(length);
     }
 
     /// The zoom interpolation factors, always (0, 0) for pattern binders.
@@ -779,6 +816,12 @@ impl CrossFadedPaintPropertyBinder<Image> {
     /// ratio. `None` without values.
     pub(crate) fn apply_paint_property(&self, index: usize) -> Option<(AttributeDataType, u32)> {
         let vertex_offset = self.kind.vertex_offset()?;
+        if self.rows {
+            return Some(match index {
+                0 | 1 => (AttributeDataType::Float4, vertex_offset as u32),
+                _ => (AttributeDataType::Float, (vertex_offset + crate::draw::rows::ROW_ALIGNMENT) as u32),
+            });
+        }
         Some(match index {
             0 | 1 => (AttributeDataType::UShort4, vertex_offset as u32),
             _ => (AttributeDataType::Float, (vertex_offset + PATTERN_PIXEL_RATIO_OFFSET) as u32),
@@ -970,7 +1013,7 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// The binders of `paint` in a tile at `zoom`.
     fn new(paint: &Self::Paint, zoom: f32) -> Self;
 
-    /// The values, one interleaved vertex per vertex of the bucket.
+    /// The interleaved values in the order the layout populated them.
     fn vertices_mut(&mut self) -> &mut InterleavedVertexBuffer;
 
     /// Writes the values of `cx.feature`, the feature at `cx.index` of the tile
@@ -1071,9 +1114,39 @@ impl<P: PaintBinders> LayerBinders<P> {
 /// struct with one binder per property, each with the names of the attributes
 /// a program reads its values from (fields in the interleaved vertex order),
 /// and the shared `InterleavedVertexBuffer`, and its [`PaintBinders`].
+/// Use `[rows]` for numeric and color fields indexed by feature. A layer
+/// with no composite expression then stores just one stop per field.
+/// Use `[fixed_rows]` when the entire layout fits in a single texel.
 #[macro_export]
 macro_rules! paint_property_binders {
+    (@layout $result:ident, $properties:ident, [$($field:ident),+]) => {
+        $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
+            &mut $result.$field, &mut $result.interleaved_vertex_buffer);)+
+    };
+    (@layout $result:ident, $properties:ident, [$($field:ident),+], rows) => {
+        let source_only = $result.source_rows();
+        $($result.$field.set_row_field(&mut $result.interleaved_vertex_buffer, source_only);)+
+        $result.interleaved_vertex_buffer.extend_vertex_format(0, $crate::draw::rows::ROW_ALIGNMENT);
+    };
+    (@layout $result:ident, $properties:ident, [$($field:ident),+], fixed_rows) => {
+        if false $(|| !$properties.$field.is_constant())+ {
+            $($result.$field.set_fixed_row_field(&mut $result.interleaved_vertex_buffer);)+
+            $result.interleaved_vertex_buffer.extend_vertex_format(0, $crate::draw::rows::ROW_ALIGNMENT);
+        }
+    };
+    (@methods $props:path, [$($field:ident),+], fixed_rows) => {};
+    (@methods $props:path, [$($field:ident),+]) => {};
+    (@methods $props:path, [$($field:ident),+], rows) => {
+        pub(crate) fn source_rows(&self) -> bool {
+            $(!self.$field.is_interpolated()) && +
+        }
+
+        pub(crate) fn source_rows_for(paint: &$props) -> bool {
+            $(paint.$field.expression().is_none_or(|expression| expression.is_zoom_constant())) && +
+        }
+    };
     (
+        $([$format:ident])?
         $(#[$meta:meta])*
         pub struct $name:ident for $props:path {
             $($field:ident: $binder:ty => [$($attribute:expr),+]),+ $(,)?
@@ -1095,8 +1168,7 @@ macro_rules! paint_property_binders {
                     interleaved_vertex_buffer: Default::default(),
                     $($field: <$binder>::create(&properties.$field, z),)+
                 };
-                $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
-                    &mut result.$field, &mut result.interleaved_vertex_buffer);)+
+                $crate::paint_property_binders!(@layout result, properties, [$($field),+] $(, $format)?);
                 result
             }
 
@@ -1142,6 +1214,8 @@ macro_rules! paint_property_binders {
         }
 
         impl $name {
+            $crate::paint_property_binders!(@methods $props, [$($field),+] $(, $format)?);
+
             /// The properties of `evaluated` that a program reads from
             /// uniforms where every data-driven one has values per vertex,
             /// as [`paint`](Self::paint) finds them of a bucket with
@@ -1150,6 +1224,21 @@ macro_rules! paint_property_binders {
             pub(crate) fn uniforms(evaluated: &$props) -> $crate::draw::Uniforms {
                 let mut uniforms = $crate::draw::Uniforms::default();
                 $(if evaluated.$field.is_constant() {
+                    $(uniforms.insert($attribute);)+
+                })+
+                uniforms
+            }
+
+            /// A tile can still have constant binders while its layer's paint
+            /// changes. Check for populated rows without building attribute
+            /// descriptions for values that the shader fetches by index.
+            pub(crate) fn row_uniforms(&self, evaluated: &$props) -> $crate::draw::Uniforms {
+                let mut uniforms = $crate::draw::Uniforms::default();
+                $(if evaluated.$field.is_constant()
+                    || $crate::layer::binders::PaintPropertyBinderBase::binder_vertex_count(
+                        &self.$field, &self.interleaved_vertex_buffer,
+                    ) == 0
+                {
                     $(uniforms.insert($attribute);)+
                 })+
                 uniforms

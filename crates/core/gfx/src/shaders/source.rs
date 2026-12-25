@@ -13,6 +13,9 @@ use crate::shaders::block::Block;
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Sources {
+    /// Shared helpers inserted after the vertex declarations and before
+    /// the program text. Metal shares one library between stages.
+    pub vertex_prelude: &'static VertexPrelude,
     pub wgsl: Option<&'static WgslSource>,
     pub msl: Option<&'static MslSource>,
     pub hlsl: Option<&'static HlslSource>,
@@ -41,8 +44,23 @@ impl Sources {
     pub const GLSL_ES_ENABLED: bool = cfg!(feature = "glsl-es");
 
     /// No text in any language.
-    pub const NONE: Sources =
-        Sources { wgsl: None, msl: None, hlsl: None, spirv: None, glsl: None, glsl_es: None, defines: &[] };
+    pub const NONE: Sources = Sources {
+        vertex_prelude: &VertexPrelude::EMPTY,
+        wgsl: None,
+        msl: None,
+        hlsl: None,
+        spirv: None,
+        glsl: None,
+        glsl_es: None,
+        defines: &[],
+    };
+
+    /// Adds shared vertex helpers, such as a program's choice of how to
+    /// fetch data from a buffer or a texture.
+    #[must_use]
+    pub const fn vertex_prelude(self, helpers: &'static VertexPrelude) -> Sources {
+        Sources { vertex_prelude: helpers, ..self }
+    }
 
     /// It, with `source` as its WGSL where the `wgsl` feature is on.
     #[must_use]
@@ -80,10 +98,41 @@ impl Sources {
         if cfg!(feature = "glsl-es") { Sources { glsl_es: Some(source), ..self } } else { self }
     }
 
+    /// Omits the GL ES stages for a program that pulls vertex buffers,
+    /// which GL ES vertex shaders cannot read.
+    #[must_use]
+    pub const fn without_glsl_es(self) -> Sources {
+        Sources { glsl_es: None, ..self }
+    }
+
     /// It, with `defines` as the defines its text tests.
     #[must_use]
     pub const fn defines(self, defines: &'static [&'static str]) -> Sources {
         Sources { defines, ..self }
+    }
+}
+
+/// Vertex helpers shared by programs in each enabled shader language.
+#[derive(Debug)]
+pub struct VertexPrelude {
+    pub wgsl: &'static str,
+    pub msl: &'static str,
+    pub hlsl: &'static str,
+    pub glsl: &'static str,
+}
+
+impl VertexPrelude {
+    pub const EMPTY: Self = Self::new("", "", "", "");
+
+    /// Keeps only the languages enabled for this build, as [`Sources`] does.
+    #[must_use]
+    pub const fn new(wgsl: &'static str, msl: &'static str, hlsl: &'static str, glsl: &'static str) -> Self {
+        Self {
+            wgsl: if Sources::WGSL_ENABLED { wgsl } else { "" },
+            msl: if Sources::MSL_ENABLED { msl } else { "" },
+            hlsl: if Sources::HLSL_ENABLED { hlsl } else { "" },
+            glsl: if Sources::GLSL_ENABLED || Sources::GLSL_ES_ENABLED { glsl } else { "" },
+        }
     }
 }
 

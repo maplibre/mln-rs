@@ -55,31 +55,31 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = row_number(in.feature, drawable.row_layout, 20u, drawable.radius_t);
     out.radius = radius;
 #endif
 
 #ifdef HAS_UNIFORM_u_stroke_width
     let stroke_width = props.stroke_width;
 #else
-    let stroke_width = unpack_mix_float(in.stroke_width, drawable.stroke_width_t);
+    let stroke_width = row_number(in.feature, drawable.row_layout, 28u, drawable.stroke_width_t);
     out.stroke_width = stroke_width;
 #endif
 
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.blur = row_number(in.feature, drawable.row_layout, 12u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 16u, drawable.opacity_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_color
-    out.stroke_color = unpack_mix_color(in.stroke_color, drawable.stroke_color_t);
+    out.stroke_color = row_color(in.feature, drawable.row_layout, 8u, drawable.stroke_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_opacity
-    out.stroke_opacity = unpack_mix_float(in.stroke_opacity, drawable.stroke_opacity_t);
+    out.stroke_opacity = row_number(in.feature, drawable.row_layout, 24u, drawable.stroke_opacity_t);
 #endif
 
     let radius_with_stroke = radius + stroke_width;
