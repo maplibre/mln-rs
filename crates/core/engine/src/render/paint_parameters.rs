@@ -1090,6 +1090,8 @@ fn global_paint_params_ubo(
         fog_color: fog.fog_color,
         fog_horizon_color: fog.horizon_color,
         fog_depth_range: fog.depth_range,
+        fog_sky_color: fog.sky_color,
+        fog_sky_gradient: fog.sky_gradient,
         fog_ground_blend: fog.ground_blend,
         fog_horizon_blend: fog.horizon_blend,
         light_ambient,

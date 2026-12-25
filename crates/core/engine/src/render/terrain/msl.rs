@@ -207,7 +207,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     shaded.rgb *= neutral;
 #endif
-    return half4(mln_fog(shaded, in.position.w, paintParams));
+    return half4(mln_fog_at(shaded, in.position.w, in.position.xy, paintParams));
 }
 "
             ),

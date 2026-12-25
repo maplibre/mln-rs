@@ -153,9 +153,9 @@ fn puck_shape(in: FragmentInput) -> vec4<f32> {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifdef TERRAIN
-    return mln_fog(puck_shape(in) * in.visibility, in.position.w);
+    return mln_fog_at(puck_shape(in) * in.visibility, in.position.w, in.position.xy);
 #else
-    return mln_fog(puck_shape(in), in.position.w);
+    return mln_fog_at(puck_shape(in), in.position.w, in.position.xy);
 #endif
 }
 ";

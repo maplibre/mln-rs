@@ -134,7 +134,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let lit = lit_color(vec3<f32>(1.0), lighting.z, lighting.x, lighting.y, wall_occlusion(in.wall_height));
     lighting = vec4<f32>(lit, 1.0) * lighting.w;
 #endif
-    return mln_fog(mix(color_a, color_b, props.fade) * lighting, in.position.w);
+    return mln_fog_at(mix(color_a, color_b, props.fade) * lighting, in.position.w, in.position.xy);
 }
 "
 );
@@ -250,7 +250,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     }
 #endif
 #endif
-    return mln_fog(color, in.position.w);
+    return mln_fog_at(color, in.position.w, in.position.xy);
 }
 "
 );

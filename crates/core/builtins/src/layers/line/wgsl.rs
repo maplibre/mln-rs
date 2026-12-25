@@ -189,7 +189,7 @@ macro_rules! finish_raised_line {
     let shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting = vec4<f32>(mix(lighting.rgb, shadowed, occlusion), surface.a);
 #endif
-    let shaded = mln_fog(lighting, in.position.w);
+    let shaded = mln_fog_at(lighting, in.position.w, in.position.xy);
 #ifdef LINE_HEIGHT
     return shaded * props.raised_opacity;
 #else

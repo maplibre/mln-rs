@@ -297,7 +297,7 @@ inline float projectLineThickness(float, device const ProjectionUBO&) {
 /// Mix a premultiplied color with the sky fog in linear light, preserving
 /// coverage. Perspective depth is affine in the fragment's reciprocal clip w.
 pub(crate) const FOG: &str = r"
-static float4 mln_fog(float4 color, float inv_w, device const GlobalPaintParamsUBO& params) {
+static float4 mln_fog_at(float4 color, float inv_w, float2 pixel, device const GlobalPaintParamsUBO& params) {
     const float near = params.fog_depth_range.x;
     const float far = params.fog_depth_range.y;
     if (params.fog_ground_blend >= 1.0 || far <= near || color.a == 0.0) {
@@ -309,12 +309,28 @@ static float4 mln_fog(float4 color, float inv_w, device const GlobalPaintParamsU
     }
     const float horizon_blend = params.fog_horizon_blend;
     const float horizon = smoothstep(0.0, 1.0, (depth - horizon_blend) / max(1.0 - horizon_blend, 1e-6));
-    const float4 tint = mix(params.fog_color, params.fog_horizon_color, horizon);
+    float4 tint = mix(params.fog_color, params.fog_horizon_color, horizon);
+    float4 sky = params.fog_sky_gradient;
+    if (sky.w > 0.0 && inv_w <= sky.w) {
+        float2 delta = (pixel - params.world_size * 0.5) / params.pixel_ratio;
+        float above = dot(delta, sky.xy) - sky.z;
+        if (above > 0.0) {
+            // Match the sky pass's premultiplied sRGB ramp, then fog in linear light.
+            float weight = max(1.0 - above, 0.0);
+            float3 encoded = pow(tint.rgb / max(tint.a, 1e-6), float3(1.0 / 2.2));
+            float4 ramp = mix(params.fog_sky_color, float4(encoded * tint.a, tint.a), weight * weight);
+            tint = float4(pow(ramp.rgb / max(ramp.a, 1e-6), float3(2.2)) * ramp.a, ramp.a);
+        }
+    }
     const float along = (depth - params.fog_ground_blend) / (1.0 - params.fog_ground_blend);
     const float strength = along * along;
     const float3 surface = pow(max(color.rgb / color.a, float3(0.0)), float3(2.2));
     const float3 mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return float4(pow(mixed, float3(1.0 / 2.2)) * color.a, color.a);
+}
+
+static float4 mln_fog(float4 color, float inv_w, device const GlobalPaintParamsUBO& params) {
+    return mln_fog_at(color, inv_w, params.world_size * 0.5, params);
 }
 
 static float mln_globe_ndotl(float3 globe_normal, device const GlobalPaintParamsUBO& params) {
