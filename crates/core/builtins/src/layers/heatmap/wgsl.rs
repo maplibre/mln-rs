@@ -254,9 +254,9 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
     out.edge = vec4<f32>(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
 #ifdef TERRAIN
         let pa = projectTileWithElevation(startPos, in.ground_height.x, projection);
@@ -264,15 +264,7 @@ fn main(in: VertexInput) -> VertexOutput {
         let pc = projectTileWithElevation(vec2<f32>(in.third_pos), in.ground_height.z, projection);
         out.edge.w = select(-density, density, dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0);
 #else
-#ifdef PROJECTION_GLOBE
-        let pa = projectTileWithElevation(startPos, 0.0, projection);
-        let pb = projectTileWithElevation(endPos, 0.0, projection);
-        let pc = projectTileWithElevation(vec2<f32>(in.third_pos), 0.0, projection);
-        out.edge.w = select(-density, density, dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0);
-#else
-        // Flat fills are emitted clockwise on screen (front_facing == false).
         out.edge.w = -density;
-#endif
 #endif
     }
 #endif

@@ -274,22 +274,17 @@ void main() {
 #endif
     v_edge = vec4(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
-#if defined(TERRAIN) || defined(PROJECTION_GLOBE)
 #ifdef TERRAIN
         highp vec3 eles = a_ground_height.xyz;
-#else
-        highp vec3 eles = vec3(0.0);
-#endif
         highp vec4 pa = projectTileWithElevation(startPos, eles.x);
         highp vec4 pb = projectTileWithElevation(endPos, eles.y);
         highp vec4 pc = projectTileWithElevation(vec2(a_third_pos), eles.z);
         v_edge.w = dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0 ? density : -density;
 #else
-        // Flat fills are emitted clockwise on screen (gl_FrontFacing == false).
         v_edge.w = -density;
 #endif
     }

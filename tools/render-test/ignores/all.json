@@ -116,7 +116,6 @@
   "static/fill-layer-blend/overdraw-inspector": "skip - showOverdrawInspector, a map option mln-rs doesn't have: an overdraw inspector changes how every layer draws, which a layer of its own can't",
   "static/fill-layer-blend/under-opaque-fill-antialiased": "The expected image is drawn with multisampling (\"antialias\": true), which mln-rs doesn't do",
   "static/geojson/inline-linestring-fill": "current behavior is arbitrary",
-  "static/heatmap-geometry-mode/polygon-globe-edge": "Polygons straddling the globe horizon produce hot limb artifacts where clipped fills and boundary strips fail to cancel (https://github.com/maplibre/mln-rs/issues/2284).",
   "static/mlt/render-layers/render-landcover": "debug's tile borders, which mln-rs's tile boundaries overlay draws in its own colors and labels",
   "static/mlt/render-layers/render-landcover-untessellated": "debug's tile borders, which mln-rs's tile boundaries overlay draws in its own colors and labels",
   "static/mlt/render-layers/render-roads": "debug's tile borders, which mln-rs's tile boundaries overlay draws in its own colors and labels",
