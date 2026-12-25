@@ -136,7 +136,6 @@
   "static/raster-layer-blend/under-opaque-fill-antialiased": "The expected image is drawn with multisampling (\"antialias\": true), which mln-rs doesn't do",
   "static/regressions/mapbox-gl-js#6806": "The heatmap over the fill differs from both expected images on every backend. Not yet explained",
   "static/regressions/mapbox-gl-js#7302": "skip - A canvas source draws a GL JS HTML canvas",
-  "static/sky/horizon-high-zoom": "The sky gradient reaches its horizon color below the visible ground edge (https://github.com/maplibre/mln-rs/issues/2271).",
   "static/sparse-tileset/vectorbase": "Single pixels along the coasts differ from GL JS's",
   "static/terrain/fill-extrusion-vertical-gradient-pattern": "The extrusion stands where GL JS's does, its roof's edges on the same rows, but the pattern on its roof samples its texels a fraction of a pixel apart from GL JS's: 1602 of 262144 px differ on RADV, 1650 on llvmpipe and 1654 on lavapipe (0.6%)",
   "static/zoomed-fill/negative-zoom": "The style's zoom is -1, and mln-rs clamps the camera's zoom to 0, so the world draws at zoom 0's scale"
