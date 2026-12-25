@@ -152,9 +152,9 @@ float projectLineThickness(float tileY) {
     return thickness;
 }
 
-// The clipping plane's value at a point offset from the tile's anchor, off 1.
-float globeComputeClippingZ(float3 offset) {
-    return 1.0 - (dot(offset, MLN_PROJECTION.clipping_plane.xyz) + MLN_PROJECTION.anchor.w);
+// Signed distance to the horizon plane, positive on the visible side.
+float globeClipDistance(float3 offset) {
+    return dot(offset, MLN_PROJECTION.clipping_plane.xyz) + MLN_PROJECTION.anchor.w;
 }
 
 // A point on the unit sphere, offset from the tile's anchor, raised by `elevation` meters.
@@ -166,8 +166,9 @@ float3 globeElevate(float3 offset, float elevation) {
 float4 interpolateProjection(float2 posInTile, float3 sphereOffset, float elevation) {
     float3 elevatedOffset = globeElevate(sphereOffset, elevation);
     float4 globePosition = mul(MLN_PROJECTION.matrix, float4(elevatedOffset, 1.0));
-    // Clip the far side of the globe through Z; the layer's depth shift keeps layer order.
-    globePosition.z = globeComputeClippingZ(elevatedOffset) * globePosition.w - MLN_PROJECTION.depth_offset;
+    // W - Z must keep the plane distance's sign even for corners behind the camera.
+    // Otherwise clipping a triangle that crosses the eye can discard its visible end.
+    globePosition.z = globePosition.w - globeClipDistance(elevatedOffset) * abs(globePosition.w) - MLN_PROJECTION.depth_offset;
 
     if (MLN_PROJECTION.projection_transition > 0.999) {
         return globePosition;

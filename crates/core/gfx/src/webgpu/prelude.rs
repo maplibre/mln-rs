@@ -164,9 +164,9 @@ fn projectLineThickness(tileY: f32, projection: ProjectionUBO) -> f32 {
     return thickness;
 }
 
-// The clipping plane's value at a point offset from the tile's anchor, off 1.
-fn globeComputeClippingZ(offset: vec3<f32>, projection: ProjectionUBO) -> f32 {
-    return 1.0 - (dot(offset, projection.clipping_plane.xyz) + projection.anchor.w);
+// Signed distance to the horizon plane, positive on the visible side.
+fn globeClipDistance(offset: vec3<f32>, projection: ProjectionUBO) -> f32 {
+    return dot(offset, projection.clipping_plane.xyz) + projection.anchor.w;
 }
 
 // A point on the unit sphere, offset from the tile's anchor, raised by `elevation` meters.
@@ -178,8 +178,9 @@ fn globeElevate(offset: vec3<f32>, elevation: f32, projection: ProjectionUBO) ->
 fn interpolateProjection(posInTile: vec2<f32>, sphereOffset: vec3<f32>, elevation: f32, projection: ProjectionUBO) -> vec4<f32> {
     let elevatedOffset = globeElevate(sphereOffset, elevation, projection);
     var globePosition = projection.matrix * vec4<f32>(elevatedOffset, 1.0);
-    // Clip the far side of the globe through Z; the layer's depth shift keeps layer order.
-    globePosition.z = globeComputeClippingZ(elevatedOffset, projection) * globePosition.w - projection.depth_offset;
+    // W - Z must keep the plane distance's sign even for corners behind the camera.
+    // Otherwise clipping a triangle that crosses the eye can discard its visible end.
+    globePosition.z = globePosition.w - globeClipDistance(elevatedOffset, projection) * abs(globePosition.w) - projection.depth_offset;
 
     if (projection.projection_transition > 0.999) {
         return globePosition;

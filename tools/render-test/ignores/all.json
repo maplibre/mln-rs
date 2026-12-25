@@ -131,7 +131,7 @@
   "static/projection/globe/terrain/fill-seams/checkerboard": "Its checkers' edges are as sharp as its drapes let them be, and land a fraction of a pixel from GL JS's. Its tiles show large enough that their drapes take the most texels a drape takes, GL JS's, twice as wide as their tiles: 3,032 of 65,536 px differ on RADV, and 1,201 with drapes four times as wide",
   "static/projection/globe/terrain/fog": "Globe projection suppresses fog over distant terrain (https://github.com/maplibre/mln-rs/issues/2272).",
   "static/projection/globe/terrain/heatmap": "Fails as projection/globe/heatmap, the same view without terrain, does: the kernels on the planet's limb differ from the expected image's",
-  "static/projection/globe/vertical-perspective-clipping-mask": "Tile corners behind the camera clip away the foreground at high pitch (https://github.com/maplibre/mln-rs/issues/2268).",
+  "static/projection/globe/vertical-perspective-clipping-mask": "The foreground is visible, but globe fog is missing along the horizon (https://github.com/maplibre/mln-rs/issues/2272).",
   "static/projection/globe/vertical-perspective-overscaled": "At zoom 20 the same point lands at different positions in tiles from zooms 0, 3 and 20 (https://github.com/maplibre/mln-rs/issues/2269).",
   "static/raster-layer-blend/under-opaque-fill-antialiased": "The expected image is drawn with multisampling (\"antialias\": true), which mln-rs doesn't do",
   "static/regressions/mapbox-gl-js#6806": "The heatmap over the fill differs from both expected images on every backend. Not yet explained",
