@@ -1,8 +1,8 @@
-//! Shared Lab core, plugin registry, style catalog, and runtime style edits for
+//! Shared demo app, plugin registry, style catalog, and runtime style edits for
 //! the desktop and web example apps.
 
+pub mod app;
 pub mod catalog;
-pub mod lab;
 pub mod style;
 pub mod theme;
 
@@ -41,7 +41,7 @@ impl PluginHandles {
     }
 }
 
-/// Builds the Lab's runtime registry — all built-ins plus every first-party
+/// Builds the app's runtime registry — all built-ins plus every first-party
 /// layer, expression, and projection plugin — along with its shared host
 /// handles.
 #[must_use]
@@ -51,7 +51,7 @@ pub fn registry_with_handles() -> (Arc<Registry>, PluginHandles) {
     (registry, PluginHandles { opening_hours_clock: clock })
 }
 
-/// Builds the Lab's runtime registry with a caller-supplied [`OpeningHoursClock`].
+/// Builds the app's runtime registry with a caller-supplied [`OpeningHoursClock`].
 #[must_use]
 pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     let mut builder = RegistryBuilder::new();
@@ -88,7 +88,7 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     builder.build()
 }
 
-/// Convenience helper returning just the Lab's [`Registry`].
+/// Convenience helper returning just the app's [`Registry`].
 #[must_use]
 pub fn registry() -> Arc<Registry> {
     registry_with_handles().0
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_registers_all_lab_plugins() {
+    fn registry_registers_all_app_plugins() {
         let (registry, handles) = registry_with_handles();
         let style = registry.style();
         assert!(style.layer_type(mln_debug_overlays::COLLISION_BOXES_LAYER_TYPE).is_some());

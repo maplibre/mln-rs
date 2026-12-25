@@ -2,136 +2,30 @@
 // (map-worker.ts), the style picker's previews' (preview-worker.ts), and
 // their nested tile workers' Web Workers (tile-worker.ts).
 
-import type { Terrain } from "./styles.ts";
+import type {
+  AppSnapshot,
+  Gallery,
+  InitialView,
+  ControlEdit,
+  WebRequest,
+} from "./pkg/mln_web.js";
+export type {
+  AppSnapshot,
+  Gallery,
+  Instrument,
+  LodPreset,
+  ControlEdit,
+  Panel,
+  CameraField,
+  Control as AppControl,
+  ControlValue as AppControlValue,
+  MapPopup,
+  ToolState,
+  WebRequest,
+} from "./pkg/mln_web.js";
 
 /** A projection type of the style spec. */
 export type ProjectionType = "mercator" | "globe";
-
-/** One segment in a segmented control. */
-export interface SegmentOption {
-  value: string;
-  label: string;
-  icon?: string;
-}
-
-/** Camera field bound to a live-synced slider. */
-export type CameraField = "pitch" | "bearing" | "roll" | "fov";
-
-/** One destination row in a places list. */
-export interface PlaceItem {
-  id: string;
-  name: string;
-  subtitle?: string;
-}
-
-/** One control row in an active showcase's sheet. */
-export type LabControl =
-  | {
-      id: string;
-      label: string;
-      type: "segmented";
-      value: string;
-      options: SegmentOption[];
-      style?: "pills" | "compact";
-    }
-  | {
-      id: string;
-      label: string;
-      type: "slider";
-      value: number;
-      min: number;
-      max: number;
-      step: number;
-      unit: string;
-      display?: string;
-      live?: CameraField;
-    }
-  | { id: string; label: string; type: "switch"; value: boolean }
-  | {
-      id: string;
-      label: string;
-      type: "swatches";
-      value: string;
-      presets: string[];
-    }
-  | {
-      id: string;
-      label: string;
-      type: "search";
-      value: string;
-      placeholder: string;
-    }
-  | {
-      id: string;
-      label: string;
-      type: "places";
-      items: PlaceItem[];
-      active?: string;
-    }
-  | {
-      id: string;
-      label: string;
-      type: "play";
-      playing: boolean;
-      play_label: string;
-      pause_label: string;
-    }
-  | {
-      id: string;
-      label: string;
-      type: "stat";
-      text: string;
-    };
-
-/** Value sent back to Rust when the user interacts with a showcase control. */
-export type LabControlValue =
-  | { type: "bool"; value: boolean }
-  | { type: "number"; value: number }
-  | { type: "string"; value: string }
-  | { type: "trigger" };
-
-export interface ShowcaseListItem {
-  id: string;
-  title: string;
-  icon: string;
-  description: string;
-}
-
-export interface ActiveShowcase {
-  id: string;
-  title: string;
-  icon: string;
-  description: string;
-  controls: LabControl[];
-  needs_tap: boolean;
-  owns_style: boolean;
-}
-
-export interface ToolState {
-  tile_borders: boolean;
-  tile_colors: boolean;
-  label_boxes: boolean;
-  inspect: boolean;
-}
-
-export interface MapPopup {
-  screen_x: number;
-  screen_y: number;
-  title: string;
-  subtitle: string;
-  rows: [string, string][];
-}
-
-export interface LabSnapshot {
-  showcases: ShowcaseListItem[];
-  active: ActiveShowcase | null;
-  /** The Camera popover's controls, independent of the active showcase. */
-  camera: LabControl[];
-  /** The Level of detail popover's controls, as independent of it. */
-  lod: LabControl[];
-  tools: ToolState;
-  popup?: MapPopup;
-}
 
 /** Full live camera including roll and FOV. */
 export type CameraFull = [
@@ -143,18 +37,6 @@ export type CameraFull = [
   roll: number,
   fov: number,
 ];
-
-/** Host-level effect emitted by the Rust Lab inside the map worker. */
-export type WebLabHostEffect =
-  | { type: "hover"; popup: MapPopup | null }
-  | { type: "syncClock"; unix_seconds: number }
-  | { type: "fetchJson"; request_id: number; url: string }
-  | { type: "loadStyleImage"; probe: string; id: string; file: string }
-  | { type: "loadCatalogStyle"; key: string }
-  | { type: "restoreCatalogStyle" }
-  | { type: "probeStyleDark"; dark: boolean }
-  | { type: "projection"; projection: ProjectionType | null }
-  | { type: "freeBearing"; on: boolean };
 
 /** What the map draws with, each a build of the module. */
 export type Backend = "webgpu" | "webgl2";
@@ -256,12 +138,10 @@ export interface Start {
   width: number;
   height: number;
   ratio: number;
-  style: StyleSource;
-  /** The terrain the map adds to the style (styles.ts). */
-  terrain: Terrain | undefined;
+  style: string;
+  view: InitialView;
   /** JSON: font files that every font stack falls back to. */
   fallbackFontFaces: string | null;
-  camera: Camera;
   /**
    * Whether the map draws CJK glyphs with the browser's fonts rather than
    * downloading them.
@@ -293,21 +173,13 @@ export type ToMap =
   | { type: "nextFrame" }
   | { type: "resize"; width: number; height: number }
   | { type: "pixelRatio"; ratio: number }
-  | {
-      type: "style";
-      seq: number;
-      style: StyleSource;
-      terrain: Terrain | undefined;
-    }
+  | { type: "style"; style: string }
   | { type: "jumpTo"; camera: Camera }
   | { type: "resetNorth" }
   // The projection the map draws with in place of the style's
   // (WebMap::set_projection): a style spec projection type, or null for the
   // style's own.
   | { type: "projection"; projection: ProjectionType | null }
-  // Whether drags and zooms on the globe turn the bearing
-  // (WebMap::set_globe_free_bearing).
-  | { type: "globeFreeBearing"; on: boolean }
   // Another map's camera, which this one follows.
   | { type: "follow"; camera: Camera }
   // Stop the camera's own motion: an ease, momentum, a wheel's eased zoom.
@@ -318,14 +190,10 @@ export type ToMap =
   // Whether the page shows its debug overlay (debug.ts): while it does, the
   // map's Web Worker reports each frame that draws.
   | { type: "debug"; on: boolean }
-  // Showcase & Tools interactions forwarded to the shared Rust Lab core.
-  | { type: "labSelectProbe"; id: string | null }
-  | { type: "labDismissStyleProbe"; nextCamera?: Camera }
-  | { type: "labControl"; id: string; value: LabControlValue }
-  | { type: "labCameraControl"; id: string; value: LabControlValue }
-  | { type: "labLodControl"; id: string; value: LabControlValue }
-  | { type: "labTool"; id: string; on: boolean }
-  | { type: "labClearPopup" }
+  // Showcase & Tools interactions forwarded to the shared Rust app.
+  | { type: "appSelectDemo"; id: string | null }
+  | { type: "appControl"; edit: ControlEdit }
+  | { type: "appClearPopup" }
   // A frame of the video that a VideoRequest opened and its time in seconds,
   // or why the video doesn't play (video.ts).
   | {
@@ -429,16 +297,17 @@ export type FromMap =
       northDirection: NorthDirection;
     }
   | { type: "attribution"; attribution: string[] }
-  | { type: "styleName"; seq: number; name: string }
+  | { type: "styleName"; name: string }
   // Whether the loaded style can be drawn in another projection: its own puts
   // its features on the Earth.
-  | { type: "projectionOverridable"; seq: number; overridable: boolean }
+  | { type: "projectionOverridable"; overridable: boolean }
   // While the page shows its debug overlay.
   | { type: "frame"; sample: FrameSample }
   | { type: "stats"; stats: DebugStats }
-  // Lab UI snapshot and host-coordinated effects.
-  | { type: "labSnapshot"; snapshot: LabSnapshot }
-  | { type: "labHostEffect"; effect: WebLabHostEffect }
+  // App snapshot and host-coordinated effects.
+  | { type: "appGallery"; gallery: Gallery }
+  | { type: "appSnapshot"; snapshot: AppSnapshot }
+  | { type: "appHostEffect"; effect: WebRequest }
   // The map stopped: a panic, or it failed to start.
   | { type: "fatal"; message: string }
   // The map didn't start: the browser's API couldn't draw it.
@@ -453,9 +322,6 @@ export type FromMap =
 export interface Preview {
   id: string;
   canvas: OffscreenCanvas;
-  style: StyleSource;
-  /** The terrain the map adds to the style (styles.ts). */
-  terrain: Terrain | undefined;
   /** Initial camera for this preview. */
   camera: Camera;
 }

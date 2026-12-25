@@ -238,7 +238,7 @@ async function run(start: StartPreviews) {
   localIdeographs = start.localIdeographs;
 
   createPreview = async (preview: Preview, slot: PreviewSlot) => {
-    const { id, canvas, style, terrain } = preview;
+    const { id, canvas } = preview;
     const show = shared ? canvas.getContext("bitmaprenderer") : null;
     if (show) fit(canvas);
 
@@ -252,6 +252,7 @@ async function run(start: StartPreviews) {
         loadShaper,
         fallbackFontFaces,
         localIdeographs,
+        id,
       );
     } catch (error) {
       if (stopped || slots.get(id) !== slot) return;
@@ -269,10 +270,6 @@ async function run(start: StartPreviews) {
     }
 
     guard(() => {
-      const terrainJson =
-        terrain === undefined ? undefined : JSON.stringify(terrain);
-      if ("url" in style) map.set_style_url(style.url, terrainJson);
-      else map.set_style_json(style.json, terrainJson);
       map.set_projection(currentProjection ?? undefined);
       map.jump_to(...slot.camera);
       slot.entry = {

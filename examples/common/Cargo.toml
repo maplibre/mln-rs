@@ -7,7 +7,7 @@ description.workspace = true
 license.workspace = true
 repository.workspace = true
 include.workspace = true
-# Shared Lab core, plugin registry, style catalog, and runtime style helpers
+# Shared demo app, plugin registry, style catalog, and runtime style helpers
 # for the desktop and web example apps. Never released.
 publish = false
 
@@ -85,6 +85,7 @@ mln_d3d12 = { workspace = true, optional = true }
 js-sys.workspace = true
 mln_gl = { workspace = true, optional = true }
 mln_webgpu = { workspace = true, optional = true }
+tsify.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = [
   "WebGl2RenderingContext",

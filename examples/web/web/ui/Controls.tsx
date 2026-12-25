@@ -1,14 +1,13 @@
-import { Check, MapPin, Pause, Play, Search, X } from "lucide-react";
-import { RadioGroup, Slider, Switch, ToggleGroup } from "radix-ui";
+import { MapPin, Pause, Play, Search, X } from "lucide-react";
+import { Slider, Switch, ToggleGroup } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 
 import type {
   CameraField,
   CameraFull,
-  LabControl,
-  LabControlValue,
+  AppControl,
+  AppControlValue,
 } from "../protocol.ts";
-import { ShowcaseIcon } from "./icons.tsx";
 
 function liveCameraValue(field: CameraField, full: CameraFull): number {
   switch (field) {
@@ -32,30 +31,28 @@ function formatNumber(value: number, step: number, unit: string): string {
 }
 
 export function ShowcaseControl({
-  control,
+  control: { id, label, kind: control },
   cameraFull,
   onChange,
 }: {
-  control: LabControl;
+  control: AppControl;
   cameraFull: CameraFull;
-  onChange: (id: string, value: LabControlValue) => void;
+  onChange: (id: string, value: AppControlValue) => void;
 }) {
   switch (control.type) {
     case "segmented": {
-      const compact = control.style === "compact";
-
       return (
         <div className="space-y-1.5">
-          {control.label && (
+          {label && (
             <div className="text-[12px] font-medium text-ink-muted">
-              {control.label}
+              {label}
             </div>
           )}
           <ToggleGroup.Root
             type="single"
             value={control.value}
             onValueChange={(next) => {
-              if (next) onChange(control.id, { type: "string", value: next });
+              if (next) onChange(id, { type: "string", value: next });
             }}
             className="grid grid-flow-col auto-cols-fr gap-1 rounded-[8px] bg-well p-1"
           >
@@ -65,17 +62,12 @@ export function ShowcaseControl({
                 <ToggleGroup.Item
                   key={opt.value}
                   value={opt.value}
-                  className={`flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-colors ${
-                    compact ? "h-8 px-1 text-[12px]" : "h-8 px-2 text-[12px]"
-                  } ${
+                  className={`flex h-8 items-center justify-center rounded-[6px] px-1 text-[12px] font-medium transition-colors ${
                     selected
                       ? "bg-surface text-ink ring-1 ring-rule"
                       : "text-ink-muted hover:text-ink"
                   }`}
                 >
-                  {opt.icon && (
-                    <ShowcaseIcon name={opt.icon} className="size-3.5" />
-                  )}
                   <span className="truncate">{opt.label}</span>
                 </ToggleGroup.Item>
               );
@@ -95,9 +87,7 @@ export function ShowcaseControl({
       return (
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] font-medium text-ink">
-              {control.label}
-            </span>
+            <span className="text-[13px] font-medium text-ink">{label}</span>
             <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
               {readout}
             </span>
@@ -110,7 +100,7 @@ export function ShowcaseControl({
             step={control.step}
             onValueChange={([next]) => {
               if (next !== undefined) {
-                onChange(control.id, { type: "number", value: next });
+                onChange(id, { type: "number", value: next });
               }
             }}
           >
@@ -118,7 +108,7 @@ export function ShowcaseControl({
               <Slider.Range className="absolute h-full bg-accent" />
             </Slider.Track>
             <Slider.Thumb
-              aria-label={control.label}
+              aria-label={label}
               className="block size-4 rounded-full border-2 border-accent bg-surface transition-transform hover:scale-110"
             />
           </Slider.Root>
@@ -129,13 +119,12 @@ export function ShowcaseControl({
     case "switch":
       return (
         <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
-          <span className="text-[13px] font-medium text-ink">
-            {control.label}
-          </span>
+          <span className="text-[13px] font-medium text-ink">{label}</span>
           <Switch.Root
+            aria-label={label}
             checked={control.value}
             onCheckedChange={(checked) =>
-              onChange(control.id, { type: "bool", value: checked })
+              onChange(id, { type: "bool", value: checked })
             }
             className="relative h-5 w-9 shrink-0 rounded-full bg-well transition-colors data-[state=checked]:bg-accent"
           >
@@ -144,52 +133,11 @@ export function ShowcaseControl({
         </label>
       );
 
-    case "swatches":
-      return (
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-medium text-ink-muted">
-            {control.label}
-          </div>
-          <RadioGroup.Root
-            value={control.value.toLowerCase()}
-            onValueChange={(next) =>
-              onChange(control.id, { type: "string", value: next })
-            }
-            className="flex flex-wrap items-center gap-2 py-0.5"
-          >
-            {control.presets.map((hex) => {
-              const selected =
-                hex.toLowerCase() === control.value.toLowerCase();
-              return (
-                <RadioGroup.Item
-                  key={hex}
-                  value={hex.toLowerCase()}
-                  aria-label={`${control.label} ${hex}`}
-                  style={{ backgroundColor: hex }}
-                  className={`flex size-7 items-center justify-center rounded-[6px] border transition-transform hover:scale-105 ${
-                    selected
-                      ? "border-accent ring-2 ring-accent ring-offset-2 ring-offset-[var(--ring-offset)]"
-                      : "border-black/15"
-                  }`}
-                >
-                  {selected && (
-                    <Check
-                      className="size-3.5 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)]"
-                      strokeWidth={2.5}
-                    />
-                  )}
-                </RadioGroup.Item>
-              );
-            })}
-          </RadioGroup.Root>
-        </div>
-      );
-
     case "search":
       return (
         <SearchControl
-          id={control.id}
-          label={control.label}
+          id={id}
+          label={label}
           value={control.value}
           placeholder={control.placeholder}
           onChange={onChange}
@@ -199,9 +147,9 @@ export function ShowcaseControl({
     case "places":
       return (
         <div className="space-y-1.5">
-          {control.label && (
+          {label && (
             <div className="text-[12px] font-medium text-ink-muted">
-              {control.label}
+              {label}
             </div>
           )}
           <div className="divide-y divide-rule overflow-hidden rounded-[8px] border border-rule bg-surface">
@@ -212,7 +160,7 @@ export function ShowcaseControl({
                   key={item.id}
                   type="button"
                   onClick={() =>
-                    onChange(control.id, { type: "string", value: item.id })
+                    onChange(id, { type: "string", value: item.id })
                   }
                   className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors ${
                     active ? "bg-accent/10 text-ink" : "hover:bg-hover text-ink"
@@ -241,7 +189,7 @@ export function ShowcaseControl({
       return (
         <button
           type="button"
-          onClick={() => onChange(control.id, { type: "trigger" })}
+          onClick={() => onChange(id, { type: "trigger" })}
           className={`flex h-9 w-full items-center justify-center gap-2 rounded-[8px] text-[13px] font-medium transition-colors ${
             control.playing
               ? "border border-rule bg-surface text-ink hover:bg-hover"
@@ -282,7 +230,7 @@ function SearchControl({
   label: string;
   value: string;
   placeholder: string;
-  onChange: (id: string, value: LabControlValue) => void;
+  onChange: (id: string, value: AppControlValue) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const pending = useRef<string[]>([]);
