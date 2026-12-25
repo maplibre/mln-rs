@@ -641,7 +641,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
     use super::*;
-    use crate::app::{App, ControlKind, ControlValue, HostRequest};
+    use crate::app::{App, ControlKind, ControlValue, HostRequest, StyleLoad};
 
     fn test_map_with_liberty_like_layers() -> mln_engine::Map {
         let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
@@ -741,7 +741,7 @@ mod tests {
         let mut app = App::new();
         let effects = app.select_demo(Some("sunlight"), &mut map);
         app.on_style_loaded(&mut map);
-        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadCatalogStyle("liberty-3d"))));
+        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadStyle(StyleLoad::Catalog("liberty-3d")))));
         assert_eq!(light(&map)[GROUND_LIGHTING_MIX], 1.0);
         assert_eq!(paint(&map, TERRAIN_HILLSHADE, "visibility"), "none");
         assert_eq!(paint(&map, BUILDING_3D_LAYER, "fill-extrusion-color"), "rgba(222,222,222,1)");

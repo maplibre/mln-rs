@@ -80,22 +80,38 @@ impl Default for LodState {
 }
 
 impl LodState {
+    pub(super) fn apply(&mut self, map: &mut Map) {
+        if let Some(preset) = self.preset {
+            self.zoom_tolerance = preset.zoom_tolerance(map);
+        } else {
+            self.zoom_tolerance = self.zoom_tolerance.clamp(0.0, MAX_ZOOM_TOLERANCE);
+            self.preset = self.matching_preset();
+        }
+        self.zoom_shift = self.zoom_shift.clamp(-3.0, 3.0);
+        map.set_tile_options(&TileOptions {
+            lod_zoom_tolerance: Some(self.zoom_tolerance),
+            lod_zoom_shift: Some(self.zoom_shift),
+            ..Default::default()
+        });
+    }
+
+    fn matching_preset(self) -> Option<LodPreset> {
+        LodPreset::OPTIONS.into_iter().map(|(p, _, _)| p).find(|p| p.fixed() == Some(self.zoom_tolerance))
+    }
+
     pub(super) fn ui(&mut self, ui: &mut Ui<'_>, tools: &mut ToolState) {
         let choices = LodPreset::OPTIONS.map(|(preset, key, label)| (Some(preset), key, label));
-        if let Some(cx) = ui.select("preset", "Preset", &mut self.preset, &choices)
-            && let Some(preset) = self.preset
-        {
-            self.set_zoom_tolerance(preset.zoom_tolerance(cx.map), cx.map);
+        if let Some(cx) = ui.select("preset", "Preset", &mut self.preset, &choices) {
+            self.apply(cx.map);
         }
         if let Some(cx) =
             ui.slider("zoom-tolerance", "Zoom tolerance", &mut self.zoom_tolerance, 0.0..=MAX_ZOOM_TOLERANCE, 0.5, "")
         {
-            self.preset =
-                LodPreset::OPTIONS.into_iter().map(|(p, _, _)| p).find(|p| p.fixed() == Some(self.zoom_tolerance));
-            self.apply_zoom_tolerance(cx.map);
+            self.preset = None;
+            self.apply(cx.map);
         }
         if let Some(cx) = ui.slider("zoom-shift", "Zoom shift", &mut self.zoom_shift, -3.0..=3.0, 0.5, "") {
-            cx.map.set_tile_options(&TileOptions { lod_zoom_shift: Some(self.zoom_shift), ..Default::default() });
+            self.apply(cx.map);
         }
         if let Some(cx) = ui.switch("tile-borders", "Tile borders", &mut tools.tile_borders) {
             apply_tool_overlays(cx.map, *tools);
@@ -109,25 +125,17 @@ impl LodState {
     /// shows now, for a preset that follows the view. Returns whether the
     /// controls changed.
     pub(super) fn follow_view(&mut self, map: &mut Map) -> bool {
-        match self.preset {
-            Some(preset) if preset.fixed().is_none() => self.set_zoom_tolerance(preset.zoom_tolerance(map), map),
-            _ => false,
-        }
-    }
-
-    /// Sets the tolerance on `map`. Returns whether it differs from the one
-    /// it had.
-    fn set_zoom_tolerance(&mut self, value: f64, map: &mut Map) -> bool {
-        if self.zoom_tolerance == value {
+        let Some(preset) = self.preset else { return false };
+        if preset.fixed().is_some() {
             return false;
         }
-        self.zoom_tolerance = value;
-        self.apply_zoom_tolerance(map);
+        let tolerance = preset.zoom_tolerance(map);
+        if self.zoom_tolerance == tolerance {
+            return false;
+        }
+        self.zoom_tolerance = tolerance;
+        map.set_tile_options(&TileOptions { lod_zoom_tolerance: Some(tolerance), ..Default::default() });
         true
-    }
-
-    fn apply_zoom_tolerance(self, map: &mut Map) {
-        map.set_tile_options(&TileOptions { lod_zoom_tolerance: Some(self.zoom_tolerance), ..Default::default() });
     }
 }
 
@@ -138,6 +146,24 @@ mod tests {
     use mln_style::size::Size;
 
     use crate::app::{App, ControlKind, ControlValue, Panel};
+
+    #[test]
+    fn restoring_a_view_applies_presets_and_custom_tolerances_to_the_map_and_panel() {
+        let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
+        let mut map = context.create_map(MapOptions::default()).unwrap();
+        let mut app = App::new();
+        let tools = super::ToolState { tile_borders: true, inspect: true, ..Default::default() };
+        let lod = serde_json::from_str(r#"{"preset":"one-zoom","zoomTolerance":2.5,"zoomShift":1.5}"#).unwrap();
+        app.restore_view(tools, lod, &mut map);
+        assert_eq!(app.snapshot().tools, tools);
+        assert_eq!(map.snapshot().tile.lod_zoom_tolerance, 8.0);
+        assert_eq!(map.snapshot().tile.lod_zoom_shift, 1.5);
+        let lod = serde_json::from_str(r#"{"preset":null,"zoomTolerance":1.5,"zoomShift":0}"#).unwrap();
+        app.restore_view(tools, lod, &mut map);
+        assert_eq!(app.snapshot().lod_settings, lod);
+        assert_eq!(map.snapshot().tile.lod_zoom_tolerance, 1.5);
+        assert_eq!(map.snapshot().tile.lod_zoom_shift, 0.0);
+    }
 
     #[test]
     fn the_controls_set_the_maps_tile_settings_and_the_tile_overlays() {

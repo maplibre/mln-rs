@@ -13,7 +13,7 @@ use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::MERCATOR;
 use mln_style::geo::LatLng;
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
 
 /// Reference latitude for the honest zoom-only baseline expression.
 const CALIBRATION_LAT_DEG: f64 = 45.0;
@@ -251,7 +251,7 @@ impl Demo for TrueWidth {
     }
 
     fn open(&mut self, cx: &mut Scene<'_>) {
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
+        cx.load_json(self.build_style_json(), false);
         self.jump_to_city(cx);
     }
 }

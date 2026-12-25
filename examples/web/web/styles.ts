@@ -28,7 +28,7 @@ import {
 
 /**
  * 3D terrain that the map adds to a style that has none once it loads
- * (WebMap::set_style_url), as does GL JS's map in the comparison
+ * (App::finish_style), as does GL JS's map in the comparison
  * (compare.ts): the `raster-dem` source, the style's `terrain` on it at
  * `exaggeration`, with `hillshade`, a hillshade of it with that paint
  * under the layer `before` if the style has it, else on top, and with `sky`,

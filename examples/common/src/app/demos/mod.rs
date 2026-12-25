@@ -51,7 +51,7 @@ mod tests {
     use mln_style::hash::HashSet;
 
     use super::*;
-    use crate::app::{App, Panel};
+    use crate::app::{App, Panel, StyleLoad};
     use crate::registry;
 
     #[test]
@@ -61,8 +61,8 @@ mod tests {
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
-        for item in &snapshot.showcases {
-            assert!(ids.insert(item.id.as_str()), "duplicate showcase id: {}", item.id);
+        for item in &App::gallery().showcases {
+            assert!(ids.insert(item.id), "duplicate showcase id: {}", item.id);
             assert_ne!(item.title, "");
             assert_ne!(item.icon, "");
             assert!(item.description.chars().count() <= 70, "description too long: {}", item.description);
@@ -90,6 +90,22 @@ mod tests {
         let json = serde_json::to_string(&snapshot).expect("AppSnapshot serializes to JSON");
         let round_trip: crate::app::AppSnapshot = serde_json::from_str(&json).expect("AppSnapshot deserializes");
         assert_eq!(round_trip, snapshot);
+    }
+
+    #[test]
+    fn gallery_groups_cover_the_style_catalog_once_in_provider_order() {
+        let gallery = App::gallery();
+        let mut seen = HashSet::default();
+        for group in &gallery.style_groups {
+            let mut matching = crate::catalog::styles()
+                .iter()
+                .filter(|style| group.heading == "Other" || group.heading == style.provider);
+            for key in &group.keys {
+                assert!(seen.insert(key), "duplicate style {key}");
+                assert!(matching.any(|style| style.key.as_ref() == Some(key)), "unexpected style {key}");
+            }
+        }
+        assert_eq!(seen.len(), crate::catalog::styles().len());
     }
 
     #[test]
@@ -342,7 +358,7 @@ mod tests {
 
         let mut app = App::new();
         let effects = app.select_demo(Some("global-atmosphere"), &mut map);
-        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadCatalogStyle("dark"))));
+        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadStyle(StyleLoad::Catalog("dark")))));
         let effects = app.on_style_loaded(&mut map);
         assert!(effects.iter().any(|e| matches!(e, HostRequest::SetProjection(Some(p)) if p == "globe")));
 
@@ -406,7 +422,7 @@ mod tests {
 
         let mut app = App::new();
         let effects = app.select_demo(Some("aerial-video"), &mut map);
-        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadCatalogStyle("liberty-3d"))));
+        assert!(effects.iter().any(|e| matches!(e, HostRequest::LoadStyle(StyleLoad::Catalog("liberty-3d")))));
 
         assert!(players.events.lock().is_empty());
         app.on_style_loaded(&mut map);
@@ -484,13 +500,11 @@ mod tests {
 
     #[test]
     fn heat_radius_slider_updates_the_layer_within_its_advertised_range() {
-        use crate::app::{ControlValue, HostRequest};
+        use crate::app::ControlValue;
         let mut app = App::new();
         let mut map = loaded_map_with_players(std::sync::Arc::default());
         let requests = app.select_demo(Some("heat-spread"), &mut map);
-        let [HostRequest::LoadStyleJson { json, .. }] = requests.as_slice() else { panic!("expected heatmap style") };
-        map.set_style_json(json).unwrap();
-        app.finish_style(&mut map, None, None);
+        finish_load(&mut app, &mut map, requests);
         let sheet = app.snapshot().active.unwrap();
         for (input, expected) in [(23.0, 23.0), (200.0, 60.0)] {
             app.edit(Panel::Demo(sheet.visit).edit("radius", ControlValue::Number(input)), &mut map);
@@ -499,13 +513,46 @@ mod tests {
         }
     }
 
+    fn finish_load(app: &mut App, map: &mut mln_engine::Map, requests: Vec<crate::app::HostRequest>) {
+        for request in requests {
+            if let crate::app::HostRequest::LoadStyle(load) = request {
+                app.load_style(load, map);
+            }
+        }
+        app.finish_style(map, None);
+    }
+
+    #[test]
+    fn picking_a_style_keeps_overlays_but_replaces_standalone_scenes_and_their_cameras() {
+        let mut app = App::new();
+        let mut map = loaded_map_with_players(std::sync::Arc::default());
+        app.select_demo(Some("weather"), &mut map);
+        let visit = app.snapshot().active.unwrap().visit;
+        let requests = app.pick_style(crate::catalog::style_for("osm-carto"), &mut map);
+        finish_load(&mut app, &mut map, requests);
+        assert_eq!(app.snapshot().active.unwrap().visit, visit);
+        assert_eq!(app.active_demo_id(), Some("weather"));
+
+        let requests = app.select_demo(Some("roof-gallery"), &mut map);
+        finish_load(&mut app, &mut map, requests);
+        let arctic = crate::catalog::style_for("arctic");
+        let camera = arctic.camera.unwrap();
+        let requests = app.pick_style(arctic, &mut map);
+        finish_load(&mut app, &mut map, requests);
+        assert_eq!(app.active_demo_id(), None);
+        assert_eq!(app.style().key.as_deref(), Some("arctic"));
+        let actual = map.camera();
+        assert!((actual.center.latitude() - camera.center.latitude()).abs() < 1e-8);
+        assert!((actual.center.longitude() - camera.center.longitude()).abs() < 1e-8);
+        assert!((actual.zoom - camera.zoom).abs() < 1e-8);
+    }
+
     #[test]
     fn switching_between_standalone_demos_keeps_the_original_catalog_view() {
         use mln_engine::camera::{CameraOptions, CameraUpdate};
         use mln_style::geo::LatLng;
 
-        use crate::app::HostRequest;
-        let mut app = App::new();
+        let mut app = App::with_style(crate::catalog::style_for("osm-carto"));
         let mut map = loaded_map_with_players(std::sync::Arc::default());
         let center = LatLng::new(41.0, 12.0).unwrap();
         map.update_camera(&CameraUpdate {
@@ -515,21 +562,13 @@ mod tests {
         let original = map.camera();
         for name in ["roof-gallery", "true-width"] {
             let requests = app.select_demo(Some(name), &mut map);
-            let json = requests
-                .iter()
-                .find_map(|r| match r {
-                    HostRequest::LoadStyleJson { json, .. } => Some(json),
-                    _ => None,
-                })
-                .unwrap();
-            map.set_style_json(json).unwrap();
-            app.finish_style(&mut map, None, None);
+            finish_load(&mut app, &mut map, requests);
         }
         assert_ne!(map.camera().center, original.center);
         let requests = app.select_demo(None, &mut map);
-        assert!(matches!(requests.as_slice(), [HostRequest::RestoreCatalogStyle]));
-        map.set_style_json(r#"{"version":8,"sources":{},"layers":[]}"#).unwrap();
-        app.finish_style(&mut map, None, None);
+        finish_load(&mut app, &mut map, requests);
+        assert_eq!(app.style().key.as_deref(), Some("osm-carto"));
+        assert!(map.source("osm").is_some());
         assert_eq!(map.camera().center, original.center);
         assert_eq!(map.camera().zoom, original.zoom);
     }
@@ -540,7 +579,7 @@ mod tests {
         let mut app = App::new();
         let mut map = loaded_map_with_players(std::sync::Arc::default());
         app.select_demo(Some("aerial-video"), &mut map);
-        app.finish_style(&mut map, None, None);
+        app.finish_style(&mut map, None);
         let sheet = app.snapshot().active.unwrap();
         let button = sheet.controls.iter().find(|c| matches!(c.kind, ControlKind::Play { .. })).unwrap();
         for expected in [false, true] {

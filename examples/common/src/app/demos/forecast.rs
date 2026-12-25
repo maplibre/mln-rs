@@ -418,7 +418,7 @@ impl Demo for Forecast {
     fn open(&mut self, cx: &mut Scene<'_>) {
         self.cities_request = Some(cx.fetch_json(CITIES_URL));
         cx.emit(HostRequest::SetProjection(None));
-        cx.emit(HostRequest::LoadStyleJson { json: Self::build_style_json(), dark: true });
+        cx.load_json(Self::build_style_json(), true);
         cx.top_down(48.0, 9.0, 3.4);
     }
 

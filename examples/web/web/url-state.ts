@@ -6,6 +6,7 @@ import type {
   Backend,
   Camera,
   CameraFull,
+  LodPreset,
   ProjectionType,
   ToolState,
 } from "./protocol.ts";
@@ -16,8 +17,12 @@ export const DEFAULT_FOV = 36.87;
 /** Default LOD zoom tolerance (matches mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE). */
 export const DEFAULT_ZOOM_TOLERANCE = 2.5;
 
-export const LOD_PRESETS = ["default", "gl-js", "by-size", "one-zoom"] as const;
-export type LodPreset = (typeof LOD_PRESETS)[number];
+export const LOD_PRESETS = [
+  "default",
+  "gl-js",
+  "by-size",
+  "one-zoom",
+] as const satisfies readonly LodPreset[];
 
 export interface UrlLodState {
   /** Named preset, or `null` when zoom tolerance is set to a custom value. */

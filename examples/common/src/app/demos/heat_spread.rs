@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, PlaceItem, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
 
 /// USGS earthquakes, the data of GL JS's heatmap example.
 const EARTHQUAKES_URL: &str = "https://maplibre.org/maplibre-gl-js/docs/assets/earthquakes.geojson";
@@ -254,7 +254,7 @@ impl HeatSpread {
     }
 
     fn load(&self, cx: &mut Scene<'_>) {
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
+        cx.load_json(self.build_style_json(), false);
         let scene = self.scene();
         cx.top_down(scene.lat, scene.lng, scene.zoom);
     }

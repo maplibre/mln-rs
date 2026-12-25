@@ -21,7 +21,7 @@ use std::time::Duration;
 use mln_builtins::sources::video::{VideoHost, WebPlayers};
 use mln_engine::camera::{
     AnimationOptions, BearingLimit, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
-    GlobePanMode, LogicalExtent, PitchLimit,
+    LogicalExtent, PitchLimit,
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
@@ -32,8 +32,12 @@ use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::target::{DemandMode, FrameDisposition, Surface};
 use mln_engine::web::{pump, shaper};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, MapTarget};
-use mln_example_common::app::{App, ControlEdit, HostRequest, Inspection, LiveCamera, MapPopup, TapEvent, set_follow};
-use mln_example_common::style::{Terrain, set_projection, style_projection_is_geographic};
+use mln_example_common::app::{
+    App, ControlEdit, HostRequest, Inspection, LiveCamera, LodState, MapPopup, StyleLoad, TapEvent, ToolState,
+    set_follow,
+};
+use mln_example_common::catalog::{self, StyleSource};
+use mln_example_common::style::{set_projection, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::{Error, ErrorKind};
@@ -73,6 +77,16 @@ thread_local! {
 /// How many phases `WebMap::frame_timings` reports.
 const PHASES: usize = 3;
 
+/// Shareable map settings applied together before the first frame.
+#[derive(serde::Deserialize, tsify::Tsify)]
+#[serde(rename_all = "camelCase")]
+struct InitialView {
+    camera: [f64; 7],
+    free_bearing: bool,
+    tools: ToolState,
+    lod: LodState,
+}
+
 /// Host-side effects serialized back to `map-worker.ts` (and on to `main.ts`
 /// or the tile workers).
 #[derive(Serialize, tsify::Tsify)]
@@ -93,12 +107,9 @@ enum WebRequest {
         id: &'static str,
         file: &'static str,
     },
-    LoadCatalogStyle {
-        key: String,
-    },
-    RestoreCatalogStyle,
-    DemoStyleDark {
-        dark: bool,
+    StyleChanged {
+        style: String,
+        demo_dark: Option<bool>,
     },
     Projection {
         #[tsify(type = "'mercator' | 'globe' | null")]
@@ -157,8 +168,6 @@ pub struct WebMap {
     /// What the frames up to the last one that drew spent on each phase
     /// (`frame_timings`).
     phases: [f64; PHASES],
-    /// The terrain that the page adds to the style (`set_style_url`).
-    terrain: Option<Terrain>,
     /// The projection type the page draws with, or `None` for the style's
     /// own (`set_projection`).
     projection: Option<String>,
@@ -213,6 +222,7 @@ impl WebMap {
         load_shaper: js_sys::Function,
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
+        style: String,
         cap_drape_memory: Option<bool>,
         video_host: Option<VideoHost>,
     ) -> Result<WebMap, JsValue> {
@@ -263,7 +273,8 @@ impl WebMap {
             .await
             .map_err(|error| not_supported(&error))?;
 
-        let mut app = App::new();
+        let mut app = App::with_style(catalog::style_for(&style));
+        app.load_style(StyleLoad::Current, &mut map);
         app.sync_camera_settings(&map.snapshot().camera_settings);
 
         Ok(WebMap {
@@ -288,7 +299,6 @@ impl WebMap {
             map_tapped: false,
             tasks: 0.0,
             phases: [0.0; PHASES],
-            terrain: None,
             projection: None,
             app,
             hover: None,
@@ -301,29 +311,27 @@ impl WebMap {
         })
     }
 
-    /// Loads a style from a URL, and adds `terrain` to it once it loads:
-    /// the JSON of web/styles.ts's `Terrain`, which a catalog entry of
-    /// examples/styles.json can have. Fails when `terrain` isn't one.
-    pub fn set_style_url(&mut self, url: &str, terrain: Option<String>) -> Result<(), JsValue> {
-        let terrain = terrain.map(|json| Terrain::parse(&json)).transpose().map_err(js_error)?;
-        self.terrain = terrain;
-        self.app.style_loading();
-        self.loaded = false;
-        self.gestures.camera_mut().set_style_url(url);
+    pub fn restore_view(&mut self, json: &str) -> Result<(), JsValue> {
+        let view: InitialView = serde_json::from_str(json).map_err(js_error)?;
+        if view.free_bearing {
+            let map = self.gestures.camera_mut();
+            sent(map.set_camera_settings(&mln_example_common::app::free_bearing_options(true)));
+            self.app.sync_camera_settings(&map.camera_settings());
+        }
+        let [lat, lon, zoom, bearing, pitch, roll, fov] = view.camera;
+        let map = self.gestures.camera_mut();
+        map.jump_to(&CameraOptions {
+            roll: Some(roll),
+            fov: ((fov - LiveCamera::default().fov).abs() >= 0.05).then_some(fov),
+            ..camera_options(lat, lon, zoom, bearing, pitch)
+        });
+        self.app.restore_view(view.tools, view.lod, map);
         Ok(())
     }
 
-    /// Loads a style from a JSON string, and adds `terrain` to it once it
-    /// loads, as [`set_style_url`](Self::set_style_url) does.
-    pub fn set_style_json(&mut self, json: &str, terrain: Option<String>) -> Result<(), JsValue> {
-        let terrain = terrain.map(|json| Terrain::parse(&json)).transpose().map_err(js_error)?;
-        self.terrain = terrain;
-        self.app.style_loading();
-        self.loaded = false;
-        if let Err(error) = self.gestures.camera_mut().set_style_json(json) {
-            tracing::error!(%error, "the map refused a style");
-        }
-        Ok(())
+    pub fn pick_style(&mut self, spec: &str) {
+        let effects = self.app.pick_style(catalog::style_for(spec), self.gestures.camera_mut());
+        self.handle_requests(effects);
     }
 
     /// Draws the map with the style spec's projection type `projection`
@@ -414,20 +422,6 @@ impl WebMap {
             elasticity: Some(mln_engine::camera::CameraElasticity::NONE),
             ..Default::default()
         }));
-        self.app.sync_camera_settings(&self.gestures.camera().snapshot().camera_settings);
-    }
-
-    /// Lets drags and zooms on the globe turn the bearing with the planet,
-    /// so that a drag carries on over a pole (`GlobePanMode::Trackball` with
-    /// unconstrained bearing). Off, as the map starts, they use turntable mode
-    /// with the default north-up-at-low-zoom bearing limit.
-    pub fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        let options = CameraSettingsOptions {
-            globe_pan_mode: Some(if free_bearing { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
-            bearing: Some(if free_bearing { BearingLimit::Free } else { BearingLimit::DEFAULT }),
-            ..Default::default()
-        };
-        sent(self.gestures.camera_mut().set_camera_settings(&options));
         self.app.sync_camera_settings(&self.gestures.camera().snapshot().camera_settings);
     }
 
@@ -535,8 +529,7 @@ impl WebMap {
         self.handle_requests(requests);
 
         if std::mem::take(&mut self.style_loaded) {
-            let requests =
-                self.app.finish_style(self.gestures.camera_mut(), self.terrain.as_ref(), self.projection.as_deref());
+            let requests = self.app.finish_style(self.gestures.camera_mut(), self.projection.as_deref());
             self.handle_requests(requests);
         }
 
@@ -824,6 +817,11 @@ impl WebMap {
         self.app.revision()
     }
 
+    /// Read once when the page connects to the worker.
+    pub fn app_gallery_json() -> Result<String, JsValue> {
+        serde_json::to_string(&App::gallery()).map_err(js_error)
+    }
+
     /// Current app snapshot as JSON.
     #[must_use]
     pub fn app_snapshot_json(&mut self) -> String {
@@ -834,23 +832,6 @@ impl WebMap {
     pub fn app_select_demo(&mut self, id: Option<String>) {
         let effects = self.app.select_demo(id.as_deref(), self.gestures.camera_mut());
         drop(id);
-        self.handle_requests(effects);
-    }
-
-    /// Stops a style-owning demo because the host is loading another style,
-    /// optionally deferring `next_camera` (`[lat, lon, zoom, bearing, pitch]`)
-    /// until that replacement style finishes loading.
-    pub fn app_dismiss_style_demo(&mut self, next_camera: Option<Vec<f64>>) {
-        let deferred = next_camera.and_then(|c| {
-            let [lat, lon, zoom, bearing, pitch] = c.try_into().ok()?;
-            Some(CameraUpdate {
-                mode: CameraUpdateMode::Jump,
-                camera: camera_options(lat, lon, zoom, bearing, pitch),
-                animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
-            })
-        });
-        let effects = self.app.dismiss_style_demo(self.gestures.camera_mut(), deferred);
         self.handle_requests(effects);
     }
 
@@ -1043,20 +1024,17 @@ impl WebMap {
     fn handle_requests(&mut self, effects: Vec<HostRequest>) {
         for effect in effects {
             match effect {
-                HostRequest::LoadStyleJson { json, dark } => {
-                    self.terrain = None;
-                    self.app.style_loading();
+                HostRequest::LoadStyle(load) => {
+                    let demo_dark = load.demo_dark();
                     self.loaded = false;
-                    if let Err(error) = self.gestures.camera_mut().set_style_json(&json) {
-                        tracing::error!(%error, "the map refused a showcase style");
-                    }
-                    self.app_effects.push(WebRequest::DemoStyleDark { dark });
-                }
-                HostRequest::LoadCatalogStyle(key) => {
-                    self.app_effects.push(WebRequest::LoadCatalogStyle { key: key.to_owned() });
-                }
-                HostRequest::RestoreCatalogStyle => {
-                    self.app_effects.push(WebRequest::RestoreCatalogStyle);
+                    self.app.load_style(load, self.gestures.camera_mut());
+                    let style = self.app.style();
+                    let spec = match (&style.key, &style.source) {
+                        (Some(key), _) => key,
+                        (None, StyleSource::Url(url)) => url,
+                        (None, StyleSource::Json(_)) => continue,
+                    };
+                    self.app_effects.push(WebRequest::StyleChanged { style: spec.clone(), demo_dark });
                 }
                 HostRequest::SetProjection(spec) => {
                     self.set_projection(spec.clone());

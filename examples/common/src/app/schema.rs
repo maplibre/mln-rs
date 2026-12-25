@@ -48,7 +48,8 @@ impl Default for LiveCamera {
 }
 
 /// Static metadata describing one showcase.
-#[derive(Clone, Copy, Debug)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct DemoInfo {
     pub id: &'static str,
     pub title: &'static str,
@@ -56,6 +57,7 @@ pub struct DemoInfo {
     pub icon: &'static str,
     /// Plain-English one-line description (<= 70 characters, zero jargon).
     pub description: &'static str,
+    #[serde(skip)]
     pub base: super::Base,
 }
 
@@ -237,14 +239,31 @@ pub struct MapPopup {
     pub rows: Vec<(String, String)>,
 }
 
-/// Summary row for the showcase gallery.
+/// A popover in the map's instrument column.
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DemoListItem {
-    pub id: String,
-    pub title: String,
-    pub icon: String,
-    pub description: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Instrument {
+    Tools,
+    Camera,
+    Lod,
+}
+
+/// The gallery and toolbar layout, read once per host.
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[derive(Serialize)]
+pub struct Gallery {
+    pub showcases: Vec<DemoInfo>,
+    pub style_groups: Vec<StyleGroup>,
+    pub instruments: Vec<(Instrument, &'static str)>,
+}
+
+/// Styles from a single provider, or the group of one-off providers.
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[derive(Serialize)]
+pub struct StyleGroup {
+    pub heading: String,
+    pub keys: Vec<String>,
 }
 
 /// Full UI state for the currently active showcase.
@@ -252,19 +271,15 @@ pub struct DemoListItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActiveDemoSnapshot {
     pub id: String,
-    pub title: String,
-    pub icon: String,
-    pub description: String,
     pub controls: Vec<Control>,
     pub visit: u32,
     pub owns_style: bool,
 }
 
-/// Complete serializable snapshot of the Showcase & Tools UI state.
+/// Mutable UI state. Titles and descriptions live in the gallery.
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppSnapshot {
-    pub showcases: Vec<DemoListItem>,
     pub active: Option<ActiveDemoSnapshot>,
     /// The Camera popover's controls, independent of the active showcase.
     pub camera: Vec<Control>,

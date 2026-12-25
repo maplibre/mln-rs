@@ -12,7 +12,7 @@ use mln_engine::camera::{
 use mln_engine::geo::EdgeInsets;
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, PlaceItem, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
 
 pub(crate) struct CityFlights {
     motion: String,
@@ -95,12 +95,12 @@ impl Demo for CityFlights {
             match place.as_str() {
                 "manhattan" => self.move_to(cx, 40.7082, -74.0112, 15.2, 62.0, 28.0),
                 "canyon" => {
-                    cx.emit(HostRequest::LoadCatalogStyle("liberty-3d"));
+                    cx.load_catalog("liberty-3d");
                     self.move_to(cx, 36.1069, -112.1129, 12.2, 68.0, 35.0);
                 }
                 "tokyo" => self.move_to(cx, 35.6812, 139.7671, 13.6, 54.0, -22.0),
                 "alps" => {
-                    cx.emit(HostRequest::LoadCatalogStyle("satellite-3d"));
+                    cx.load_catalog("satellite-3d");
                     self.move_to(cx, 45.9766, 7.6585, 12.5, 72.0, 210.0);
                 }
                 "europe" => {

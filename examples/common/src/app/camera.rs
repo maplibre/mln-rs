@@ -480,6 +480,16 @@ impl CameraPanelState {
     }
 }
 
+/// The bound options that toggle trackball globe panning and free bearing.
+#[must_use]
+pub fn free_bearing_options(free_bearing: bool) -> CameraSettingsOptions {
+    CameraSettingsOptions {
+        globe_pan_mode: Some(if free_bearing { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
+        bearing: Some(if free_bearing { BearingLimit::Free } else { BearingLimit::DEFAULT }),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mln_engine::camera::{BearingLimit, CameraDetents, PitchLimit};

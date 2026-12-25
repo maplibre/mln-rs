@@ -15,26 +15,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BridgeState, MapBridge } from "../map-bridge.ts";
 import { type PreviewSession, startPreviewSession } from "../previews.ts";
 import { findSavedStyle } from "../saved-styles.ts";
-import { STYLES, type Style, styleFromSaved, styleId } from "../styles.ts";
+import { type Style, styleFor, styleFromSaved, styleId } from "../styles.ts";
 
 const PREVIEW_WIDTH = 142;
 const PREVIEW_HEIGHT = 88;
-
-function groupedStyles(styles: readonly Style[]): [string, Style[]][] {
-  const counts = new Map<string, number>();
-  for (const style of styles) {
-    counts.set(style.provider, (counts.get(style.provider) ?? 0) + 1);
-  }
-  const groups = new Map<string, Style[]>();
-  for (const style of styles) {
-    const heading =
-      (counts.get(style.provider) ?? 0) > 1 ? style.provider : "Other";
-    const list = groups.get(heading);
-    if (list) list.push(style);
-    else groups.set(heading, [style]);
-  }
-  return [...groups.entries()];
-}
 
 export function StyleGallery({
   bridge,
@@ -43,7 +27,16 @@ export function StyleGallery({
   bridge: MapBridge;
   state: BridgeState;
 }) {
-  const allGroups = useMemo(() => groupedStyles(STYLES), []);
+  const allGroups = useMemo(
+    () =>
+      state.gallery?.style_groups.map(
+        ({ heading, keys }): [string, Style[]] => [
+          heading,
+          keys.map((key) => styleFor(key)),
+        ],
+      ) ?? [],
+    [state.gallery],
+  );
   const providers = useMemo(
     () => allGroups.map(([provider]) => provider),
     [allGroups],

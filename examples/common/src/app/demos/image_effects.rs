@@ -20,7 +20,7 @@ use mln_image_process::LAYER_TYPE;
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
 
 const OPENFREEMAP_TILES: &str = "https://tiles.openfreemap.org/planet";
 const OPENFREEMAP_GLYPHS: &str = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
@@ -1056,7 +1056,7 @@ impl ImageEffects {
     }
 
     fn reload(&self, cx: &mut Scene<'_>) {
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: self.look != "watercolor" });
+        cx.load_json(self.build_style_json(), self.look != "watercolor");
     }
 
     fn move_to_scene(&self, cx: &mut Scene<'_>, animate: bool) {

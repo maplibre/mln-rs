@@ -6,7 +6,7 @@
 
 use mln_regex::{REGEX_MATCH_EXPRESSION, REGEX_REPLACE_EXPRESSION};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
 
 const HIGHLIGHT_LAYER: &str = "sn-match-lines";
 const LABEL_LAYER: &str = "sn-street-labels";
@@ -205,7 +205,7 @@ impl Demo for StreetNames {
     }
 
     fn open(&mut self, cx: &mut Scene<'_>) {
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
+        cx.load_json(self.build_style_json(), false);
         cx.top_down(37.7885, -122.4085, 14.5);
     }
 }

@@ -29,7 +29,12 @@ import {
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { MapBridge } from "../map-bridge.ts";
-import type { AppControl, Panel, ProjectionType } from "../protocol.ts";
+import type {
+  AppControl,
+  Instrument,
+  Panel,
+  ProjectionType,
+} from "../protocol.ts";
 import { ShowcaseControl } from "../ui/Controls.tsx";
 import { ShowcaseIcon } from "../ui/icons.tsx";
 import { DEFAULT_FOV } from "../url-state.ts";
@@ -56,10 +61,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
   // users can collapse it after load.
   const [attrOpen, setAttrOpen] = useState(true);
   // The instrument column's open popover; opening one closes the others.
-  const [popover, setPopover] = useState<"tools" | "camera" | "lod" | null>(
-    null,
-  );
-  const popoverProps = (which: NonNullable<typeof popover>) => ({
+  const [popover, setPopover] = useState<Instrument | null>(null);
+  const popoverProps = (which: Instrument) => ({
     open: popover === which,
     onOpenChange: (open: boolean) =>
       setPopover((current) =>
@@ -110,7 +113,9 @@ export function App({ bridge }: { bridge: MapBridge }) {
   }
 
   const app = state.app;
-  const active = app?.active ?? null;
+  const visit = app?.active;
+  const info = state.gallery?.showcases.find((item) => item.id === visit?.id);
+  const active = visit && info ? { ...info, ...visit } : null;
   const popup = app?.popup ?? (app?.tools.inspect ? state.hover : null);
   const hovering = !app?.popup;
   const tools = app?.tools ?? {
@@ -156,6 +161,82 @@ export function App({ bridge }: { bridge: MapBridge }) {
         onChange={(id, value) => bridge.actions.edit({ panel, id, value })}
       />
     ));
+
+  const instruments = {
+    tools: { Icon: SlidersHorizontal, badge: anyToolActive },
+    camera: { Icon: CameraIcon, badge: anyCameraAdjusted },
+    lod: { Icon: Grid2x2, badge: anyLodActive },
+  };
+
+  const renderTools = () => (
+    <>
+      <div className="grid grid-cols-2 gap-1.5">
+        <ToolTile
+          icon={<SquareDashed className="size-3.5" />}
+          label="Label boxes"
+          active={tools.label_boxes}
+          onClick={() =>
+            bridge.actions.setTool("label-boxes", !tools.label_boxes)
+          }
+        />
+        <ToolTile
+          icon={<Crosshair className="size-3.5" />}
+          label="Inspect"
+          active={tools.inspect}
+          onClick={() => bridge.actions.setTool("inspect", !tools.inspect)}
+        />
+        <ToolTile
+          icon={<Activity className="size-3.5" />}
+          label="Performance"
+          active={state.telemetry.enabled}
+          onClick={() => bridge.actions.setTelemetry(!state.telemetry.enabled)}
+        />
+      </div>
+
+      <ToolTile
+        icon={<Columns2 className="size-3.5" />}
+        label="Compare with GL JS"
+        active={state.compare}
+        fullWidth
+        onClick={() => bridge.actions.setCompare(!state.compare)}
+      />
+
+      <ToolTile
+        icon={<Gauge className="size-3.5" />}
+        label="Cap drape memory"
+        active={state.capDrapeMemory}
+        fullWidth
+        onClick={() => bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)}
+      />
+
+      {state.canSwitchBackend && (
+        <div className="space-y-1.5 border-t border-rule pt-2.5">
+          <div className="text-[12px] font-medium text-ink-muted">Renderer</div>
+          <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
+            {(["webgpu", "webgl2"] as const).map((b) => {
+              const selected = state.backend === b;
+              return (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => {
+                    if (!selected) bridge.actions.switchBackend();
+                  }}
+                  className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
+                    selected
+                      ? "bg-surface text-ink ring-1 ring-rule"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {b === "webgpu" ? "WebGPU" : "WebGL 2"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   const selectShowcase = (id: string) => {
     bridge.actions.selectShowcase(id);
@@ -308,7 +389,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                           </div>
                         ) : (
                           <div className="divide-y divide-rule">
-                            {(app?.showcases ?? []).map((item) => {
+                            {(state.gallery?.showcases ?? []).map((item) => {
                               const isRunning = active?.id === item.id;
                               return (
                                 <button
@@ -417,134 +498,34 @@ export function App({ bridge }: { bridge: MapBridge }) {
 
           {/* Tools, Camera and Level of detail popovers (each dismisses on primary map click, Escape, or its trigger; stays open on map drags) */}
           <div className="survey-surface pointer-events-auto flex flex-col gap-0.5 rounded-[12px] p-1">
-            <Popover.Root {...popoverProps("tools")}>
-              <PopoverButton
-                label="Tools"
-                icon={
-                  <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-                }
-                badge={anyToolActive}
-              />
-
-              <Popover.Portal>
-                <Popover.Content
-                  side="left"
-                  align="start"
-                  sideOffset={10}
-                  onOpenAutoFocus={(e) => e.preventDefault()}
-                  onPointerDownOutside={(e) => e.preventDefault()}
-                  onFocusOutside={(e) => e.preventDefault()}
-                  onInteractOutside={(e) => e.preventDefault()}
-                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
-                >
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <ToolTile
-                      icon={<SquareDashed className="size-3.5" />}
-                      label="Label boxes"
-                      active={tools.label_boxes}
-                      onClick={() =>
-                        bridge.actions.setTool(
-                          "label-boxes",
-                          !tools.label_boxes,
-                        )
-                      }
-                    />
-                    <ToolTile
-                      icon={<Crosshair className="size-3.5" />}
-                      label="Inspect"
-                      active={tools.inspect}
-                      onClick={() =>
-                        bridge.actions.setTool("inspect", !tools.inspect)
-                      }
-                    />
-                    <ToolTile
-                      icon={<Activity className="size-3.5" />}
-                      label="Performance"
-                      active={state.telemetry.enabled}
-                      onClick={() =>
-                        bridge.actions.setTelemetry(!state.telemetry.enabled)
-                      }
-                    />
-                  </div>
-
-                  <ToolTile
-                    icon={<Columns2 className="size-3.5" />}
-                    label="Compare with GL JS"
-                    active={state.compare}
-                    fullWidth
-                    onClick={() => bridge.actions.setCompare(!state.compare)}
+            {state.gallery?.instruments.map(([panel, label]) => {
+              const { Icon, badge } = instruments[panel];
+              return (
+                <Popover.Root key={panel} {...popoverProps(panel)}>
+                  <PopoverButton
+                    label={label}
+                    icon={<Icon className="size-4" strokeWidth={1.75} />}
+                    badge={badge}
                   />
-
-                  <ToolTile
-                    icon={<Gauge className="size-3.5" />}
-                    label="Cap drape memory"
-                    active={state.capDrapeMemory}
-                    fullWidth
-                    onClick={() =>
-                      bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
-                    }
-                  />
-
-                  {state.canSwitchBackend && (
-                    <div className="space-y-1.5 border-t border-rule pt-2.5">
-                      <div className="text-[12px] font-medium text-ink-muted">
-                        Renderer
-                      </div>
-                      <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
-                        {(["webgpu", "webgl2"] as const).map((b) => {
-                          const selected = state.backend === b;
-                          return (
-                            <button
-                              key={b}
-                              type="button"
-                              onClick={() => {
-                                if (!selected) bridge.actions.switchBackend();
-                              }}
-                              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
-                                selected
-                                  ? "bg-surface text-ink ring-1 ring-rule"
-                                  : "text-ink-muted hover:text-ink"
-                              }`}
-                            >
-                              {b === "webgpu" ? "WebGPU" : "WebGL 2"}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
-
-            {(
-              [
-                ["camera", "Camera", CameraIcon, anyCameraAdjusted],
-                ["lod", "Level of detail", Grid2x2, anyLodActive],
-              ] as const
-            ).map(([panel, label, Icon, badge]) => (
-              <Popover.Root key={panel} {...popoverProps(panel)}>
-                <PopoverButton
-                  label={label}
-                  icon={<Icon className="size-4" strokeWidth={1.75} />}
-                  badge={badge}
-                />
-                <Popover.Portal>
-                  <Popover.Content
-                    side="left"
-                    align="start"
-                    sideOffset={10}
-                    onOpenAutoFocus={(e) => e.preventDefault()}
-                    onPointerDownOutside={(e) => e.preventDefault()}
-                    onFocusOutside={(e) => e.preventDefault()}
-                    onInteractOutside={(e) => e.preventDefault()}
-                    className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
-                  >
-                    {controls(panel, app?.[panel] ?? [])}
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            ))}
+                  <Popover.Portal>
+                    <Popover.Content
+                      side="left"
+                      align="start"
+                      sideOffset={10}
+                      onOpenAutoFocus={(e) => e.preventDefault()}
+                      onPointerDownOutside={(e) => e.preventDefault()}
+                      onFocusOutside={(e) => e.preventDefault()}
+                      onInteractOutside={(e) => e.preventDefault()}
+                      className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
+                    >
+                      {panel === "tools"
+                        ? renderTools()
+                        : controls(panel, app?.[panel] ?? [])}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              );
+            })}
           </div>
 
           {/* Zoom + / − and Compass */}

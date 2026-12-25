@@ -40,10 +40,11 @@ import {
   customStyleFor,
   sameStyle,
   styleFor,
+  styleId,
   styleUrlParam,
 } from "./styles.ts";
 import {
-  DEFAULT_FOV,
+  DEFAULT_ZOOM_TOLERANCE,
   UrlStateController,
   cameraFromHash,
   parseUrl,
@@ -198,7 +199,7 @@ const urlState = new UrlStateController(
   location.hash,
 );
 
-const { source: initialStyle, terrain: initialTerrain } = current;
+const initialStyle = current.source;
 toMap({ type: "preload", style: initialStyle, ratio, zoom: initialCamera[2] });
 
 // Firefox lazily populates each system font family on the main thread; a
@@ -253,10 +254,18 @@ compiling.then(
         width: size[0],
         height: size[1],
         ratio,
-        style: initialStyle,
-        terrain: initialTerrain,
+        style: styleId(current),
         fallbackFontFaces,
-        camera: initialCamera,
+        view: {
+          camera: latestCameraFull,
+          freeBearing: parsedUrl.view.freeBearing,
+          tools: parsedUrl.view.tools,
+          lod: {
+            ...parsedUrl.view.lod,
+            zoomTolerance:
+              parsedUrl.view.lod.zoomTolerance ?? DEFAULT_ZOOM_TOLERANCE,
+          },
+        },
         localIdeographs,
         capDrapeMemory,
         fixedLimits,
@@ -435,7 +444,6 @@ let comparison: Comparison | null = null;
 let comparing = false;
 let currentProjection: ProjectionType | null = null;
 let styleName = "";
-let styleSeq = 0;
 let demoOwnsStyle = false;
 let demoStyleDark: boolean | null = null;
 
@@ -459,6 +467,7 @@ const bridge = new MapBridge(
     northDirection: { kind: "angle", degrees: -initialCamera[3] },
     mapSize: size,
     ratio,
+    gallery: null,
     app: null,
     hover: null,
     compare: false,
@@ -477,7 +486,6 @@ const bridge = new MapBridge(
   },
   {
     selectShowcase(id) {
-      urlState.patch({ probe: id });
       toMap({ type: "appSelectDemo", id });
     },
     edit(edit) {
@@ -493,35 +501,14 @@ const bridge = new MapBridge(
       applyProjection(projection, true);
     },
     selectStyle(next) {
-      if (demoOwnsStyle) {
-        const [, , , bearing, pitch] = latestCamera;
-        const nextCamera: Camera | undefined = next.camera
-          ? [
-              next.camera.center[1],
-              next.camera.center[0],
-              next.camera.zoom,
-              bearing,
-              pitch,
-            ]
-          : undefined;
-        toMap({ type: "appDismissStyleDemo", nextCamera });
-        urlState.patch({ probe: null });
-        loadCatalogStyle(next, false);
-        return;
-      }
-      if (sameStyle(next, current)) {
-        return;
-      }
-      loadCatalogStyle(next, true);
+      if (!demoOwnsStyle && sameStyle(next, current)) return;
+      if (next.camera) comparison?.lead();
+      toMap({ type: "style", style: styleId(next) });
     },
     selectStyleUrl(url) {
       const next = customStyleFor(url, savedStyles, location.href);
       if (!next) return false;
-      if (demoOwnsStyle) {
-        toMap({ type: "appDismissStyleDemo" });
-        urlState.patch({ probe: null });
-      }
-      loadCatalogStyle(next, false);
+      bridge.actions.selectStyle(next);
       return true;
     },
     saveCurrentCustomStyle() {
@@ -622,25 +609,19 @@ function syncThemeAndStyle() {
   });
 }
 
-function loadCatalogStyle(next: Style, jumpToStyleCamera: boolean) {
+function onStyleChanged(spec: string, demoDark: boolean | null) {
+  demoStyleDark = demoDark;
+  demoOwnsStyle = demoDark !== null;
+  styleName = "";
+  bridge.update({ attributions: [] });
+  if (demoOwnsStyle) {
+    syncThemeAndStyle();
+    return;
+  }
+  const next = styleFor(spec, savedStyles);
   current = next;
   customStyleDark = Boolean(next.dark);
-  demoOwnsStyle = false;
-  demoStyleDark = null;
-  styleName = "";
-  const seq = ++styleSeq;
-  bridge.update({ attributions: [] });
   syncThemeAndStyle();
-  toMap({ type: "style", seq, style: next.source, terrain: next.terrain });
-  if (jumpToStyleCamera && next.camera) {
-    const [, , , bearing, pitch] = latestCamera;
-    const { center, zoom } = next.camera;
-    comparison?.lead();
-    toMap({
-      type: "jumpTo",
-      camera: [center[1], center[0], zoom, bearing, pitch],
-    });
-  }
   comparison?.setStyle(next);
   urlState.patch({ style: styleUrlParam(next) });
 }
@@ -701,6 +682,7 @@ function applyAppSnapshot(snapshot: AppSnapshot) {
   demoOwnsStyle = Boolean(snapshot.active?.owns_style);
   if (!demoOwnsStyle) demoStyleDark = null;
   urlState.patch({
+    probe: snapshot.active?.id ?? null,
     lod: snapshot.lod_settings,
     tools: snapshot.tools,
   });
@@ -713,19 +695,8 @@ function applyAppRequest(effect: WebRequest) {
     case "hover":
       bridge.update({ hover: effect.popup });
       break;
-    case "loadCatalogStyle": {
-      const next = styleFor(effect.key, savedStyles);
-      loadCatalogStyle(next, false);
-      break;
-    }
-    case "restoreCatalogStyle":
-      loadCatalogStyle(current, false);
-      break;
-    case "demoStyleDark":
-      demoOwnsStyle = true;
-      demoStyleDark = effect.dark;
-      styleName = "";
-      syncThemeAndStyle();
+    case "styleChanged":
+      onStyleChanged(effect.style, effect.demo_dark);
       break;
     case "projection":
       applyProjection(effect.projection, false);
@@ -811,11 +782,9 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       bridge.update({ attributions: sanitizeAttribution(data.attribution) });
       break;
     case "projectionOverridable":
-      if (data.seq !== styleSeq) break;
       bridge.update({ projectionOverridable: data.overridable });
       break;
     case "styleName": {
-      if (data.seq !== styleSeq) break;
       styleName = data.name;
       const customUrl = currentCustomUrl();
       if (!demoOwnsStyle && customUrl && data.name) {
@@ -839,6 +808,9 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
     case "videoControl":
     case "videoSeek":
       videos.handle(data);
+      break;
+    case "appGallery":
+      bridge.update({ gallery: data.gallery });
       break;
     case "appSnapshot":
       applyAppSnapshot(data.snapshot);
@@ -1040,73 +1012,10 @@ void otherBackendCanDraw().then((can) => {
 
 // Apply initial URL parameters.
 if (parsedUrl.view.compare) void setComparing(true);
-if (parsedUrl.view.freeBearing) {
-  toMap({ type: "globeFreeBearing", on: true });
-}
 if (parsedUrl.view.projection !== null) {
   applyProjection(parsedUrl.view.projection, true);
 }
 if (parsedUrl.view.debug) setTelemetry(true);
-if (Math.abs(parsedUrl.view.roll) >= 0.05) {
-  bridge.actions.edit({
-    panel: "camera",
-    id: "roll",
-    value: { type: "number", value: parsedUrl.view.roll },
-  });
-}
-if (Math.abs(parsedUrl.view.fov - DEFAULT_FOV) >= 0.05) {
-  bridge.actions.edit({
-    panel: "camera",
-    id: "fov",
-    value: { type: "number", value: parsedUrl.view.fov },
-  });
-}
-if (parsedUrl.view.tools.label_boxes) {
-  toMap({ type: "appTool", id: "label-boxes", on: true });
-}
-if (parsedUrl.view.tools.inspect) {
-  toMap({ type: "appTool", id: "inspect", on: true });
-}
-if (parsedUrl.view.tools.tile_borders) {
-  bridge.actions.edit({
-    panel: "lod",
-    id: "tile-borders",
-    value: { type: "bool", value: true },
-  });
-}
-if (parsedUrl.view.tools.tile_colors) {
-  bridge.actions.edit({
-    panel: "lod",
-    id: "tile-colors",
-    value: { type: "bool", value: true },
-  });
-}
-if (
-  parsedUrl.view.lod.preset !== null &&
-  parsedUrl.view.lod.preset !== "default"
-) {
-  bridge.actions.edit({
-    panel: "lod",
-    id: "preset",
-    value: { type: "string", value: parsedUrl.view.lod.preset },
-  });
-} else if (
-  parsedUrl.view.lod.preset === null &&
-  parsedUrl.view.lod.zoomTolerance !== null
-) {
-  bridge.actions.edit({
-    panel: "lod",
-    id: "zoom-tolerance",
-    value: { type: "number", value: parsedUrl.view.lod.zoomTolerance },
-  });
-}
-if (Math.abs(parsedUrl.view.lod.zoomShift) >= 0.01) {
-  bridge.actions.edit({
-    panel: "lod",
-    id: "zoom-shift",
-    value: { type: "number", value: parsedUrl.view.lod.zoomShift },
-  });
-}
 if (initialShowcaseId) {
   toMap({ type: "appSelectDemo", id: initialShowcaseId });
 }

@@ -5,7 +5,7 @@ use mln_engine::map::CameraChange;
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui, log_err};
+use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui, log_err};
 use crate::catalog::{StyleSource, style_for};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -201,7 +201,7 @@ impl ElevatedStreets {
             self.liberty = None;
             return;
         };
-        cx.emit(HostRequest::LoadStyleJson { json: style.to_string(), dark: false });
+        cx.load_json(style.to_string(), false);
         cx.camera(CameraUpdate { mode: CameraUpdateMode::Jump, camera: self.city.camera(), ..Default::default() });
     }
 }
@@ -293,7 +293,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
     use super::*;
-    use crate::app::{App, ControlKind, ControlValue};
+    use crate::app::{App, ControlKind, ControlValue, HostRequest, StyleLoad};
 
     fn liberty() -> String {
         let mut layers = vec![json!({"id":"building-3d","type":"fill-extrusion","source":"map","paint":{}})];
@@ -318,7 +318,9 @@ mod tests {
         let effects = app.select_demo(Some("elevated-streets"), &mut map);
         let [HostRequest::FetchJson { request_id, .. }] = effects.as_slice() else { panic!("missing Liberty request") };
         let effects = app.on_fetch_result(*request_id, Ok(liberty()), &mut map);
-        let [HostRequest::LoadStyleJson { json, .. }, ..] = effects.as_slice() else { panic!("missing city style") };
+        let [HostRequest::LoadStyle(StyleLoad::Demo { json, .. }), ..] = effects.as_slice() else {
+            panic!("missing city style")
+        };
         map.set_style_json(json).unwrap();
         assert!(map.style().terrain().is_none());
         for key in ["raised", "piers", "shadows"] {
@@ -327,7 +329,9 @@ mod tests {
         let state = json!({"raised": false, "piers": false});
         assert_eq!(serde_json::from_str::<Value>(&map.style().global_state_json()).unwrap(), state);
         let effects = app.set_control("city", ControlValue::String("seattle".into()), &mut map);
-        let [HostRequest::LoadStyleJson { json, .. }, ..] = effects.as_slice() else { panic!("missing city style") };
+        let [HostRequest::LoadStyle(StyleLoad::Demo { json, .. }), ..] = effects.as_slice() else {
+            panic!("missing city style")
+        };
         map.set_style_json(json).unwrap();
         assert!(map.style().terrain().is_some());
         assert_eq!(serde_json::from_str::<Value>(&map.style().global_state_json()).unwrap(), state);

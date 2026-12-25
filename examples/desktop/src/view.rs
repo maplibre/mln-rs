@@ -36,8 +36,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mln_engine::camera::{
-    AnimationOptions, BearingLimit, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
-    GlobePanMode, LogicalExtent, PitchLimit,
+    AnimationOptions, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+    LogicalExtent, PitchLimit,
 };
 use mln_engine::frame_pacer::{FrameGate, FramePacer, GateReady, RefreshSource, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
@@ -51,8 +51,10 @@ use mln_engine::storage::network_status::{NetworkController, NetworkGuard};
 use mln_engine::storage::{FileSourceExt, OnlineFileSource, Request, Resource};
 use mln_engine::target::{DemandMode, Device, FrameDisposition};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, RenderMode};
-use mln_example_common::app::{App, AppSnapshot, HostRequest, LiveCamera, TapEvent, set_follow};
-use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
+use mln_example_common::app::{
+    App, AppSnapshot, Gallery, HostRequest, LiveCamera, StyleLoad, TapEvent, free_bearing_options, set_follow,
+};
+use mln_example_common::catalog::{self, ProjectionOverride, StyleSource};
 use mln_example_common::style::style_projection_is_geographic;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::error::Error;
@@ -226,13 +228,13 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     };
 
     let initial_demo = args.demo.clone();
-    let mut app = App::new();
+    let style_dark = style.dark;
+    let mut app = App::with_style(style);
     app.sync_camera_settings(&map.snapshot().camera_settings);
     let mut controls = Controls::default();
     if initial_demo.is_some() {
         controls.open_gallery();
     }
-    let style_dark = style.dark;
     let app_snapshot = app.snapshot();
 
     let mut view = View {
@@ -265,8 +267,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         ui_shapes: Vec::new(),
         paint,
         style_info: StyleInfo::default(),
-        styles: catalog::styles(),
-        style,
+        gallery: App::gallery(),
         active_dark: style_dark,
         projection: ProjectionOverride::default(),
         app,
@@ -296,8 +297,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         }
         let _ = view.proxy.send_event(UserEvent::SetTitle(title));
     } else {
-        let style = view.style.clone();
-        view.load_style(style);
+        view.load_style(StyleLoad::Current);
         if let Some(demo_id) = initial_demo {
             let effects = view.app.select_demo(Some(&demo_id), view.gestures.camera_mut());
             // A camera given on the command line outranks the showcase's opening view.
@@ -425,8 +425,7 @@ struct View {
     ui_shapes: Vec<egui::epaint::ClippedShape>,
     paint: SharedPaint,
     style_info: StyleInfo,
-    styles: Vec<StyleEntry>,
-    style: StyleEntry,
+    gallery: Gallery,
     /// Whether the currently displayed style (catalog or demo) is dark.
     active_dark: bool,
     /// The projection override picked in the app, applied to each style.
@@ -481,28 +480,22 @@ impl View {
         at.saturating_duration_since(self.start).as_secs_f64() * 1000.0
     }
 
-    /// Loads `style` and names the window after it.
-    fn load_style(&mut self, style: StyleEntry) {
-        match &style.source {
-            StyleSource::Url(url) => self.map_mut().set_style_url(url),
-            StyleSource::Json(json) => {
-                if let Err(e) = self.map_mut().set_style_json(json) {
-                    tracing::error!(error = %e, "Failed to load the style");
-                }
-            }
-        }
-        let name = if !style.name.is_empty() {
-            style.name.clone()
-        } else if let StyleSource::Url(url) = &style.source {
-            url.clone()
-        } else {
-            "custom style".to_owned()
-        };
-        let _ = self.proxy.send_event(UserEvent::SetTitle(format!("mln-rs Lab: {name}")));
-        self.active_dark = style.dark;
-        self.style = style;
-        self.app.style_loading();
+    fn load_style(&mut self, load: StyleLoad) {
+        let demo_dark = load.demo_dark();
+        self.app.load_style(load, self.gestures.camera_mut());
         self.style_loaded = false;
+        let style = self.app.style();
+        self.active_dark = demo_dark.unwrap_or(style.dark);
+        let name = if let Some(id) = self.app.active_demo_id().filter(|_| demo_dark.is_some()) {
+            id
+        } else if !style.name.is_empty() {
+            &style.name
+        } else if let StyleSource::Url(url) = &style.source {
+            url
+        } else {
+            "custom style"
+        };
+        let _ = self.proxy.send_event(UserEvent::SetTitle(format!("mln-rs: {name}")));
     }
 
     fn live_camera(&self) -> LiveCamera {
@@ -512,21 +505,7 @@ impl View {
     fn handle_requests(&mut self, effects: Vec<HostRequest>) {
         for effect in effects {
             match effect {
-                HostRequest::LoadStyleJson { json, dark } => {
-                    self.active_dark = dark;
-                    self.app.style_loading();
-                    self.style_loaded = false;
-                    if let Err(e) = self.map_mut().set_style_json(&json) {
-                        tracing::warn!(error = %e, "Loading showcase style JSON failed");
-                    }
-                }
-                HostRequest::LoadCatalogStyle(key) => {
-                    self.load_style(catalog::style_for(key));
-                }
-                HostRequest::RestoreCatalogStyle => {
-                    let style = self.style.clone();
-                    self.load_style(style);
-                }
+                HostRequest::LoadStyle(load) => self.load_style(load),
                 HostRequest::SetProjection(spec) => {
                     self.projection = spec.as_deref().map_or(ProjectionOverride::Style, ProjectionOverride::from_key);
                     let projection = self.projection;
@@ -589,11 +568,7 @@ impl View {
                 }
                 MapEvent::StyleLoaded => {
                     self.style_loaded = true;
-                    let effects = self.app.finish_style(
-                        self.gestures.camera_mut(),
-                        self.style.terrain.as_ref(),
-                        self.projection.spec_type(),
-                    );
+                    let effects = self.app.finish_style(self.gestures.camera_mut(), self.projection.spec_type());
                     self.handle_requests(effects);
                     self.refresh_style_info(true);
                 }
@@ -951,8 +926,8 @@ impl View {
         let adapter = self.adapter_name();
         let north_direction = self.map().snapshot().north_direction;
         let shown = Shown {
-            styles: &self.styles,
-            style: &self.style,
+            gallery: &self.gallery,
+            style: self.app.style(),
             dark: self.active_dark,
             style_name: &self.style_info.name,
             projection: self.projection,
@@ -1014,21 +989,9 @@ impl View {
                 };
                 self.gestures.step_to(&north);
             }
-            Action::PickStyle(index) => {
-                if let Some(style) = self.styles.get(index).cloned() {
-                    let camera = style.camera;
-                    if self.app.active_owns_style() {
-                        let deferred = camera.map(|c| CameraUpdate { camera: c.options(), ..Default::default() });
-                        let effects = self.app.dismiss_style_demo(self.gestures.camera_mut(), deferred);
-                        self.handle_requests(effects);
-                        self.load_style(style);
-                    } else {
-                        self.load_style(style);
-                        if let Some(camera) = camera {
-                            self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
-                        }
-                    }
-                }
+            Action::PickStyle(key) => {
+                let effects = self.app.pick_style(catalog::style_for(&key), self.gestures.camera_mut());
+                self.handle_requests(effects);
             }
             Action::SetProjection(projection) => {
                 self.projection = projection;
@@ -1157,11 +1120,11 @@ impl View {
     fn log_loaded_style(&self, info: &StyleInfo) {
         let label = if let Some(benchmark) = &self.benchmark {
             format!("\"{}\"", benchmark.name())
-        } else if !self.style.name.is_empty() {
-            format!("\"{}\"", self.style.name)
+        } else if !self.app.style().name.is_empty() {
+            format!("\"{}\"", self.app.style().name)
         } else if !info.name.is_empty() {
             format!("\"{}\"", info.name)
-        } else if let StyleSource::Url(url) = &self.style.source
+        } else if let StyleSource::Url(url) = &self.app.style().source
             && !url.is_empty()
         {
             url.clone()
@@ -1376,14 +1339,5 @@ fn zoom_step(levels: f64) -> Input {
         zoom: levels,
         bearing: 0.0,
         pitch: 0.0,
-    }
-}
-
-/// The bound options that toggle trackball globe panning and free bearing.
-fn free_bearing_options(free_bearing: bool) -> CameraSettingsOptions {
-    CameraSettingsOptions {
-        globe_pan_mode: Some(if free_bearing { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
-        bearing: Some(if free_bearing { BearingLimit::Free } else { BearingLimit::DEFAULT }),
-        ..Default::default()
     }
 }

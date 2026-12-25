@@ -16,24 +16,40 @@ use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_style::error::Error;
 use mln_style::image::StyleImage;
 
+pub use self::camera::free_bearing_options;
 pub use self::lod::LodState;
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
-    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, DemoInfo,
-    DemoListItem, Inspection, LiveCamera, MapPopup, Panel, PlaceItem, QueryHit, SegmentOption, SegmentStyle, TapEvent,
-    ToolState,
+    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, DemoInfo, Gallery,
+    Inspection, Instrument, LiveCamera, MapPopup, Panel, PlaceItem, QueryHit, SegmentOption, SegmentStyle, StyleGroup,
+    TapEvent, ToolState,
 };
 use self::ui::Ui;
+use crate::catalog::{self, StyleEntry, StyleSource};
+
+/// A style requested by the app. Hosts pass it to [`App::load_style`] in
+/// order with other effects, including changes to the projection.
+#[derive(Clone, Debug)]
+pub enum StyleLoad {
+    Current,
+    Catalog(&'static str),
+    Demo { json: String, dark: bool },
+}
+
+impl StyleLoad {
+    #[must_use]
+    pub fn demo_dark(&self) -> Option<bool> {
+        match self {
+            Self::Demo { dark, .. } => Some(*dark),
+            _ => None,
+        }
+    }
+}
 
 /// Host-level side effects emitted by [`App`] methods.
 #[derive(Clone, Debug)]
 pub enum HostRequest {
-    /// Load a showcase-owned standalone style JSON.
-    LoadStyleJson { json: String, dark: bool },
-    /// Load a named style from `examples/styles.json` (e.g. `"liberty-3d"`).
-    LoadCatalogStyle(&'static str),
-    /// Restore the user's selected catalog style after leaving a style-owning showcase.
-    RestoreCatalogStyle,
+    LoadStyle(StyleLoad),
     /// Override the map projection (`None` reverts to the style's own).
     SetProjection(Option<String>),
     /// Emitted when globe trackball panning toggles (`false` = turntable, `true` = trackball)
@@ -45,9 +61,15 @@ pub enum HostRequest {
     SyncOpeningHoursClock(i64),
     /// Decode an opaque image from the showcase's asset directory in the browser.
     #[cfg(target_family = "wasm")]
-    LoadStyleImage { id: &'static str, file: &'static str },
+    LoadStyleImage {
+        id: &'static str,
+        file: &'static str,
+    },
     /// Fetch a JSON document over HTTP(S) and feed the response back to [`App::on_fetch_result`].
-    FetchJson { request_id: u64, url: String },
+    FetchJson {
+        request_id: u64,
+        url: String,
+    },
 }
 
 #[derive(Default)]
@@ -67,13 +89,18 @@ struct Scene<'a> {
 
 impl Scene<'_> {
     fn emit(&mut self, effect: HostRequest) {
-        if matches!(
-            effect,
-            HostRequest::LoadStyleJson { .. } | HostRequest::LoadCatalogStyle(_) | HostRequest::RestoreCatalogStyle
-        ) {
+        if matches!(effect, HostRequest::LoadStyle(_)) {
             self.state.loading = true;
         }
         self.effects.push(effect);
+    }
+
+    fn load_json(&mut self, json: String, dark: bool) {
+        self.emit(HostRequest::LoadStyle(StyleLoad::Demo { json, dark }));
+    }
+
+    fn load_catalog(&mut self, key: &'static str) {
+        self.emit(HostRequest::LoadStyle(StyleLoad::Catalog(key)));
     }
 
     fn fetch_json(&mut self, url: impl Into<String>) -> u64 {
@@ -284,6 +311,8 @@ impl Entry {
     }
 }
 
+static ENTRIES: std::sync::LazyLock<Vec<Entry>> = std::sync::LazyLock::new(demos::gallery);
+
 struct Visit {
     info: DemoInfo,
     demo: Box<dyn Demo>,
@@ -291,13 +320,13 @@ struct Visit {
 
 /// Shared application state for the native and browser hosts.
 pub struct App {
-    gallery: Vec<Entry>,
     active: Option<Visit>,
     tools: ToolState,
     lod: LodState,
     camera: camera::CameraPanelState,
     live_camera: LiveCamera,
     scene: SceneState,
+    style: StyleEntry,
     catalog_camera: Option<CameraUpdate>,
     revision: u64,
     visit: u32,
@@ -313,8 +342,13 @@ impl Default for App {
 impl App {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_style(catalog::default_style())
+    }
+
+    #[must_use]
+    pub fn with_style(style: StyleEntry) -> Self {
         Self {
-            gallery: demos::gallery(),
+            style,
             active: None,
             tools: ToolState::default(),
             lod: LodState::default(),
@@ -339,7 +373,7 @@ impl App {
     }
 
     #[must_use]
-    pub fn active_owns_style(&self) -> bool {
+    fn active_owns_style(&self) -> bool {
         self.active.as_ref().is_some_and(|v| v.info.base == Base::Standalone)
     }
 
@@ -372,29 +406,41 @@ impl App {
         }
     }
 
+    #[must_use]
+    pub fn gallery() -> Gallery {
+        let styles = catalog::styles();
+        let mut counts = std::collections::BTreeMap::new();
+        for style in styles {
+            *counts.entry(&style.provider).or_insert(0) += 1;
+        }
+        let mut style_groups: Vec<StyleGroup> = Vec::new();
+        for style in styles {
+            let Some(key) = &style.key else { continue };
+            let heading = if counts[&style.provider] > 1 { &style.provider } else { "Other" };
+            if let Some(group) = style_groups.iter_mut().find(|group| group.heading == heading) {
+                group.keys.push(key.clone());
+            } else {
+                style_groups.push(StyleGroup { heading: heading.to_owned(), keys: vec![key.clone()] });
+            }
+        }
+        Gallery {
+            showcases: ENTRIES.iter().map(|entry| entry.info).collect(),
+            style_groups,
+            instruments: vec![
+                (Instrument::Tools, "Tools"),
+                (Instrument::Camera, "Camera"),
+                (Instrument::Lod, "Level of detail"),
+            ],
+        }
+    }
+
     pub fn snapshot(&mut self) -> AppSnapshot {
-        let showcases = self
-            .gallery
-            .iter()
-            .map(|entry| {
-                let info = entry.info;
-                DemoListItem {
-                    id: info.id.into(),
-                    title: info.title.into(),
-                    icon: info.icon.into(),
-                    description: info.description.into(),
-                }
-            })
-            .collect();
         let active = self.active.as_mut().map(|visit| {
             let info = visit.info;
             let mut ui = Ui::describe(self.live_camera);
             visit.demo.ui(&mut ui);
             ActiveDemoSnapshot {
                 id: info.id.into(),
-                title: info.title.into(),
-                icon: info.icon.into(),
-                description: info.description.into(),
                 controls: ui.rows(),
                 visit: self.visit,
                 owns_style: info.base == Base::Standalone,
@@ -405,7 +451,6 @@ impl App {
         let mut lod = Ui::describe(self.live_camera);
         self.lod.ui(&mut lod, &mut self.tools);
         AppSnapshot {
-            showcases,
             active,
             camera: camera.rows(),
             lod: lod.rows(),
@@ -442,7 +487,7 @@ impl App {
     pub fn select_demo(&mut self, id: Option<&str>, map: &mut Map) -> Vec<HostRequest> {
         let next = match id {
             Some(id) => {
-                let Some(entry) = self.gallery.iter().find(|e| e.info.id == id) else { return Vec::new() };
+                let Some(entry) = ENTRIES.iter().find(|e| e.info.id == id) else { return Vec::new() };
                 Some(Visit { info: entry.info, demo: (entry.create)() })
             }
             None => None,
@@ -463,11 +508,11 @@ impl App {
         match base {
             Base::Catalog(key) => {
                 self.scene.loading = true;
-                requests.push(HostRequest::LoadCatalogStyle(key));
+                requests.push(HostRequest::LoadStyle(StyleLoad::Catalog(key)));
             }
             Base::Current if restore => {
                 self.scene.loading = true;
-                requests.push(HostRequest::RestoreCatalogStyle);
+                requests.push(HostRequest::LoadStyle(StyleLoad::Current));
             }
             _ => {}
         }
@@ -481,14 +526,43 @@ impl App {
         requests
     }
 
-    pub fn dismiss_style_demo(&mut self, map: &mut Map, next_camera: Option<CameraUpdate>) -> Vec<HostRequest> {
-        let requests = self.leave(map);
-        self.scene.pending_camera = next_camera.or(self.catalog_camera.take());
+    /// The user's catalog or custom style, retained while a demo owns the map.
+    #[must_use]
+    pub fn style(&self) -> &StyleEntry {
+        &self.style
+    }
+
+    /// Picking a style keeps overlays running. A standalone scene gives way
+    /// to the picked style's camera, or the view saved when the scene opened.
+    pub fn pick_style(&mut self, style: StyleEntry, map: &mut Map) -> Vec<HostRequest> {
+        let mut requests = if self.active_owns_style() { self.leave(map) } else { Vec::new() };
+        let restored = self.catalog_camera.take();
+        self.scene.pending_camera =
+            style.camera.map(|c| CameraUpdate { camera: c.options(), ..Default::default() }).or(restored);
+        self.style = style;
+        self.scene.loading = true;
+        requests.push(HostRequest::LoadStyle(StyleLoad::Current));
         requests
     }
 
-    pub fn style_loading(&mut self) {
+    /// Start a document load. A demo's inline style never replaces the
+    /// catalog entry used for restoration or inherits its terrain.
+    pub fn load_style(&mut self, load: StyleLoad, map: &mut Map) {
         self.scene.loading = true;
+        if let StyleLoad::Catalog(key) = &load {
+            self.style = catalog::style_for(key);
+        }
+        let result = match load {
+            StyleLoad::Demo { json, .. } => map.set_style_json(&json),
+            _ => match &self.style.source {
+                StyleSource::Url(url) => return map.set_style_url(url),
+                StyleSource::Json(json) => map.set_style_json(json),
+            },
+        };
+        if let Err(error) = result {
+            self.style_failed();
+            tracing::error!(target: "mln_example::app", %error, "Failed to load style");
+        }
     }
 
     pub fn style_failed(&mut self) {
@@ -500,19 +574,14 @@ impl App {
         self.scene.pending_camera = Some(camera);
     }
 
-    pub fn finish_style(
-        &mut self,
-        map: &mut Map,
-        terrain: Option<&crate::style::Terrain>,
-        projection: Option<&str>,
-    ) -> Vec<HostRequest> {
+    pub fn finish_style(&mut self, map: &mut Map, projection: Option<&str>) -> Vec<HostRequest> {
         // A previous document's event can still be queued when the host
         // starts loading a replacement.
         if !map.style_document_loaded() {
             return Vec::new();
         }
         if !self.active_owns_style()
-            && let Some(terrain) = terrain
+            && let Some(terrain) = &self.style.terrain
         {
             log_err(crate::style::add_terrain(map, terrain));
         }
@@ -558,6 +627,17 @@ impl App {
     #[cfg(test)]
     fn set_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<HostRequest> {
         self.edit(Panel::Demo(self.visit).edit(id, value), map)
+    }
+
+    /// Restore a shared view independently of the currently visible panels.
+    pub fn restore_view(&mut self, tools: ToolState, mut lod: LodState, map: &mut Map) {
+        self.tools = tools;
+        lod.apply(map);
+        self.lod = lod;
+        if !self.scene.loading {
+            apply_tool_overlays(map, tools);
+        }
+        self.revision += 1;
     }
 
     /// Keeps a level-of-detail preset that follows the view at what `map`

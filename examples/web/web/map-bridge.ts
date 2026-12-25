@@ -10,6 +10,7 @@ import type {
   FrameSample,
   ControlEdit,
   AppSnapshot,
+  Gallery,
   MapPopup,
   NorthDirection,
   ProjectionType,
@@ -52,6 +53,7 @@ export interface BridgeState {
   northDirection: NorthDirection;
   mapSize: [number, number];
   ratio: number;
+  gallery: Gallery | null;
   app: AppSnapshot | null;
   hover: MapPopup | null;
   compare: boolean;

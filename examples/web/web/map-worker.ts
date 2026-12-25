@@ -35,13 +35,13 @@ import type {
   FromTileWorker,
   Input,
   AppSnapshot,
+  Gallery,
   Loaded,
   Start,
   StyleSource,
   ToMap,
   WebRequest,
 } from "./protocol.ts";
-import type { Terrain } from "./styles.ts";
 
 // Every URL this worker fetched, and how many times, and how many fetches
 // are still transferring: the map's fetches look the global `fetch` up at
@@ -410,9 +410,8 @@ async function run({
   height,
   ratio,
   style,
-  terrain,
+  view,
   fallbackFontFaces,
-  camera,
   localIdeographs,
   capDrapeMemory,
   fixedLimits,
@@ -555,6 +554,7 @@ async function run({
       loadShaper,
       fallbackFontFaces,
       localIdeographs,
+      style,
       capDrapeMemory,
       videoHost,
     );
@@ -590,6 +590,13 @@ async function run({
               });
             }
           }
+        } else if (effect.type === "styleChanged") {
+          started = performance.now();
+          loaded = null;
+          attribution = "";
+          styleName = "";
+          projectionOverridable = null;
+          post({ type: "appHostEffect", effect });
         } else if (effect.type === "loadStyleImage") {
           const { demo, id, file } = effect;
           styleImage(demo, file).then(
@@ -662,12 +669,12 @@ async function run({
   }
   const checkMap: WebMap & CheckWebMap = map;
 
-  if (fixedLimits) {
-    map.use_fixed_limits();
-    syncApp();
-  }
-  applyStyle(map, style, terrain);
-  map.jump_to(...camera);
+  if (fixedLimits) map.use_fixed_limits();
+  map.restore_view(JSON.stringify(view));
+  post({
+    type: "appGallery",
+    gallery: JSON.parse(WebMap.app_gallery_json()) as Gallery,
+  });
 
   let started = performance.now();
   let loaded: Loaded | null = null;
@@ -681,7 +688,6 @@ async function run({
   let attribution = "";
   let styleName = "";
   let projectionOverridable: boolean | null = null;
-  let styleSeq = 0;
   // Whether the page shows its debug overlay.
   let debug = false;
   // A report put off by `report`'s pace, for when its time comes.
@@ -727,12 +733,12 @@ async function run({
       const name = map.style_name();
       if (name !== styleName) {
         styleName = name;
-        post({ type: "styleName", seq: styleSeq, name });
+        post({ type: "styleName", name });
       }
       const overridable = map.projection_overridable();
       if (overridable !== projectionOverridable) {
         projectionOverridable = overridable;
-        post({ type: "projectionOverridable", seq: styleSeq, overridable });
+        post({ type: "projectionOverridable", overridable });
       }
     }
     if (debug) {
@@ -899,15 +905,8 @@ async function run({
           reportCanvasSize();
           break;
         case "style":
-          applyStyle(map, data.style, data.terrain);
-          started = performance.now();
-          loaded = null;
-          styleSeq = data.seq;
-          // The page clears both for the new style, so they go again even
-          // when the new style's are the same.
-          attribution = "";
-          styleName = "";
-          projectionOverridable = null;
+          map.pick_style(data.style);
+          syncApp();
           report(true);
           break;
         case "jumpTo":
@@ -915,10 +914,6 @@ async function run({
           break;
         case "resetNorth":
           map.reset_north();
-          break;
-        case "globeFreeBearing":
-          map.set_globe_free_bearing(data.on);
-          syncApp();
           break;
         case "projection":
           map.set_projection(data.projection ?? undefined);
@@ -957,12 +952,6 @@ async function run({
           break;
         case "appSelectDemo":
           map.app_select_demo(data.id ?? undefined);
-          syncApp();
-          break;
-        case "appDismissStyleDemo":
-          map.app_dismiss_style_demo(
-            data.nextCamera ? new Float64Array(data.nextCamera) : undefined,
-          );
           syncApp();
           break;
         case "appControl":
@@ -1006,18 +995,6 @@ async function run({
   syncingApp = true;
   guard(syncApp);
   return handle;
-}
-
-// Loads `style`, to which the map adds `terrain` once it loads.
-function applyStyle(
-  map: WebMap,
-  style: StyleSource,
-  terrain: Terrain | undefined,
-) {
-  const terrainJson =
-    terrain === undefined ? undefined : JSON.stringify(terrain);
-  if ("url" in style) map.set_style_url(style.url, terrainJson);
-  else map.set_style_json(style.json, terrainJson);
 }
 
 // The frame just drawn, in the task that drew it: the canvas keeps its frame

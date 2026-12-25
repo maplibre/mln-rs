@@ -8,16 +8,14 @@
 // - bottom-right: collapsible Attribution pill
 // - floating anchored MapPopup on tap inspect or showcase feature taps
 
-use std::collections::BTreeMap;
-
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Frame, Id, LayerId, Margin, Order, Rect, RichText, Sense, Shadow,
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_example_common::app::{
-    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, LiveCamera,
-    MapPopup, Panel,
+    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, DemoInfo, Gallery,
+    Instrument, LiveCamera, LodState, MapPopup, Panel,
 };
 use mln_example_common::catalog::{ProjectionOverride, StyleEntry};
 use mln_example_common::theme::{self, Rgba};
@@ -36,8 +34,8 @@ pub(crate) enum Action {
     ZoomOut,
     /// Ease the bearing and pitch back to zero.
     ResetNorth,
-    /// Load the catalog style at this index of `Shown::styles`.
-    PickStyle(usize),
+    /// Load the catalog style with this key.
+    PickStyle(String),
     /// Override the map projection (`ProjectionOverride::Style` clears override).
     SetProjection(ProjectionOverride),
     /// Activate a showcase by ID, or `None` to stop the active showcase.
@@ -62,7 +60,7 @@ pub(crate) enum Action {
 
 /// What the controls show, as of this frame.
 pub(crate) struct Shown<'a> {
-    pub styles: &'a [StyleEntry],
+    pub gallery: &'a Gallery,
     pub style: &'a StyleEntry,
     /// Whether the active style (catalog or showcase-owned) uses a dark theme.
     pub dark: bool,
@@ -103,9 +101,7 @@ pub(crate) struct Controls {
     pub(crate) sheet_open: bool,
     tab: SheetTab,
     browsing_list: bool,
-    tools_open: bool,
-    camera_open: bool,
-    lod_open: bool,
+    popover: Option<Instrument>,
     perf_open: bool,
     attribution_open: bool,
 }
@@ -116,9 +112,7 @@ impl Default for Controls {
             sheet_open: false,
             tab: SheetTab::Showcases,
             browsing_list: false,
-            tools_open: false,
-            camera_open: false,
-            lod_open: false,
+            popover: None,
             perf_open: false,
             // OSM requires attribution to be visible initially without interaction;
             // users can collapse it after load.
@@ -145,9 +139,7 @@ impl Controls {
     /// Dismisses transient popovers on a normal primary click on the map
     /// (not on pans or right-click drags).
     pub(crate) fn dismiss_popovers(&mut self) {
-        self.tools_open = false;
-        self.camera_open = false;
-        self.lod_open = false;
+        self.popover = None;
     }
 }
 
@@ -242,36 +234,33 @@ impl Controls {
 
         // Top-right: 1-click Projection icons + Tools + Camera + Level of
         // detail + Zoom + Compass
-        let buttons = egui::Area::new(Id::unique("instruments"))
+        let anchor = egui::Area::new(Id::unique("instruments"))
             .anchor(Align2::RIGHT_TOP, vec2(-GUTTER, GUTTER))
             .order(Order::Foreground)
             .constrain(true)
             .show(ctx, |ui| self.instruments(ui, shown, &palette, &mut actions))
             .inner;
 
-        // The popovers, each just left of the button that opens it
-        if self.tools_open {
-            egui::Area::new(Id::unique("tools_popover"))
+        if let Some((panel, button)) = anchor {
+            egui::Area::new(popover_id(panel))
                 .pivot(Align2::RIGHT_TOP)
-                .fixed_pos(popover_corner(buttons.tools))
+                .fixed_pos(popover_corner(button))
                 .order(Order::Tooltip)
                 .constrain(true)
-                .show(ctx, |ui| self.tools_popover(ui, shown, &palette, &mut actions));
-        }
-        for (open, id, button, panel, controls) in [
-            (self.camera_open, "camera_popover", buttons.camera, Panel::Camera, &shown.app.camera),
-            (self.lod_open, "lod_popover", buttons.lod, Panel::Lod, &shown.app.lod),
-        ] {
-            if open {
-                egui::Area::new(Id::unique(id))
-                    .pivot(Align2::RIGHT_TOP)
-                    .fixed_pos(popover_corner(button))
-                    .order(Order::Tooltip)
-                    .constrain(true)
-                    .show(ctx, |ui| {
-                        Self::controls_popover(ui, panel, controls, shown.camera, &palette, &mut actions);
-                    });
-            }
+                .show(ctx, |ui| match panel {
+                    Instrument::Tools => self.tools_popover(ui, shown, &palette, &mut actions),
+                    Instrument::Camera => Self::controls_popover(
+                        ui,
+                        Panel::Camera,
+                        &shown.app.camera,
+                        shown.camera,
+                        &palette,
+                        &mut actions,
+                    ),
+                    Instrument::Lod => {
+                        Self::controls_popover(ui, Panel::Lod, &shown.app.lod, shown.camera, &palette, &mut actions);
+                    }
+                });
         }
 
         // Bottom-left: Renderer badge + adaptive telemetry strip
@@ -298,7 +287,7 @@ impl Controls {
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if shown.app.popup.is_some() {
                 actions.push(Action::ClearPopup);
-            } else if self.tools_open || self.camera_open || self.lod_open {
+            } else if self.popover.is_some() {
                 self.dismiss_popovers();
             } else {
                 self.sheet_open = false;
@@ -309,8 +298,11 @@ impl Controls {
     }
 
     fn dock_and_sheet(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        let active = shown.app.active.as_ref();
-        let active_title = active.map_or("Showcases", |p| p.title.as_str());
+        let active =
+            shown.app.active.as_ref().and_then(|demo| {
+                shown.gallery.showcases.iter().find(|info| info.id == demo.id).map(|info| (demo, info))
+            });
+        let active_title = active.map_or("Showcases", |(_, info)| info.title);
         let style_subtitle = if shown.app.active.as_ref().is_some_and(|p| p.owns_style) {
             if shown.style_name.is_empty() { active_title } else { shown.style_name }
         } else if !shown.style.name.is_empty() {
@@ -402,10 +394,10 @@ impl Controls {
                         ui.set_width(SHEET_WIDTH - 24.0);
                         match self.tab {
                             SheetTab::Showcases => {
-                                if let Some(demo) = active
+                                if let Some((demo, info)) = active
                                     && !self.browsing_list
                                 {
-                                    self.showcase_detail(ui, demo, shown.camera, palette, actions);
+                                    self.showcase_detail(ui, demo, info, shown.camera, palette, actions);
                                 } else {
                                     self.showcase_list(ui, shown, palette, actions);
                                 }
@@ -423,8 +415,8 @@ impl Controls {
         let active_id = shown.app.active.as_ref().map(|a| a.id.as_str());
         ui.spacing_mut().item_spacing.y = 4.0;
         let inner_width = ui.available_width();
-        for item in &shown.app.showcases {
-            let is_running = active_id == Some(item.id.as_str());
+        for item in &shown.gallery.showcases {
+            let is_running = active_id == Some(item.id);
             let mut prepared = Frame::new()
                 .fill(if is_running { palette.accent.gamma_multiply(0.14) } else { Color32::TRANSPARENT })
                 .stroke(if is_running { Stroke::new(1.0, palette.accent) } else { Stroke::NONE })
@@ -437,7 +429,7 @@ impl Controls {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add(
-                        egui::Label::new(RichText::new(&item.title).size(13.0).strong().color(if is_running {
+                        egui::Label::new(RichText::new(item.title).size(13.0).strong().color(if is_running {
                             palette.accent
                         } else {
                             palette.ink
@@ -445,13 +437,13 @@ impl Controls {
                         .wrap(),
                     );
                     ui.add(
-                        egui::Label::new(RichText::new(&item.description).size(11.5).color(palette.ink_muted)).wrap(),
+                        egui::Label::new(RichText::new(item.description).size(11.5).color(palette.ink_muted)).wrap(),
                     );
                 });
             }
             let rect = prepared.allocate_space(ui).rect;
             let resp = ui
-                .interact(rect, ui.scope_id().with(&item.id), Sense::click())
+                .interact(rect, ui.scope_id().with(item.id), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if resp.hovered() && !is_running {
                 prepared.frame.fill = palette.hover;
@@ -459,7 +451,7 @@ impl Controls {
             prepared.paint(ui);
             if resp.clicked() {
                 self.browsing_list = false;
-                actions.push(Action::SelectDemo(Some(item.id.clone())));
+                actions.push(Action::SelectDemo(Some(item.id.to_owned())));
             }
         }
     }
@@ -468,6 +460,7 @@ impl Controls {
         &mut self,
         ui: &mut Ui,
         demo: &ActiveDemoSnapshot,
+        info: &DemoInfo,
         camera: LiveCamera,
         palette: &Palette,
         actions: &mut Vec<Action>,
@@ -500,9 +493,9 @@ impl Controls {
         });
 
         ui.add_space(4.0);
-        ui.label(RichText::new(&demo.title).size(16.0).strong().color(palette.ink));
+        ui.label(RichText::new(info.title).size(16.0).strong().color(palette.ink));
         ui.add_space(2.0);
-        ui.label(RichText::new(&demo.description).size(12.0).color(palette.ink_muted));
+        ui.label(RichText::new(info.description).size(12.0).color(palette.ink_muted));
         ui.add_space(10.0);
         hairline(ui, palette.rule);
         ui.add_space(10.0);
@@ -670,29 +663,15 @@ impl Controls {
             ui.add_space(8.0);
         }
 
-        let mut provider_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for s in shown.styles {
-            *provider_counts.entry(s.provider.as_str()).or_default() += 1;
-        }
-        let mut grouped: Vec<(&str, Vec<(usize, &StyleEntry)>)> = Vec::new();
-        for (idx, s) in shown.styles.iter().enumerate() {
-            let heading = if provider_counts.get(s.provider.as_str()).copied().unwrap_or(0) > 1 {
-                s.provider.as_str()
-            } else {
-                "Other"
-            };
-            if let Some((_, list)) = grouped.iter_mut().find(|(h, _)| *h == heading) {
-                list.push((idx, s));
-            } else {
-                grouped.push((heading, vec![(idx, s)]));
-            }
-        }
-
         let owns_style = shown.app.active.as_ref().is_some_and(|p| p.owns_style);
-        for (heading, entries) in grouped {
-            ui.label(RichText::new(heading).size(12.0).color(palette.ink_muted));
+        for group in &shown.gallery.style_groups {
+            ui.label(RichText::new(&group.heading).size(12.0).color(palette.ink_muted));
             ui.add_space(4.0);
-            for (idx, entry) in entries {
+            for key in &group.keys {
+                let Some(entry) = mln_example_common::catalog::styles().iter().find(|s| s.key.as_ref() == Some(key))
+                else {
+                    continue;
+                };
                 let selected = !owns_style && entry.key.is_some() && shown.style.key == entry.key;
                 let resp = Frame::new()
                     .fill(if selected { palette.accent.gamma_multiply(0.14) } else { palette.surface })
@@ -721,7 +700,7 @@ impl Controls {
                     .interact(Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if resp.clicked() {
-                    actions.push(Action::PickStyle(idx));
+                    actions.push(Action::PickStyle(key.clone()));
                 }
                 ui.add_space(4.0);
             }
@@ -735,7 +714,7 @@ impl Controls {
         shown: &Shown<'_>,
         palette: &Palette,
         actions: &mut Vec<Action>,
-    ) -> InstrumentButtons {
+    ) -> Option<(Instrument, Rect)> {
         ui.set_width(TOOL_BTN + 8.0);
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -770,31 +749,39 @@ impl Controls {
             || self.perf_open
             || shown.network != Network::Online
             || shown.cache_disabled;
-        let buttons = palette
+        let anchor = palette
             .shell_frame()
             .inner_margin(Margin::same(4))
             .show(ui, |ui| {
                 ui.set_width(TOOL_BTN);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let tools = popover_button(ui, "Tools", self.tools_open, any_active, palette, paint_sliders_glyph);
-                if tools.clicked() {
-                    self.tools_open = !self.tools_open;
-                    (self.camera_open, self.lod_open) = (false, false);
+                let mut anchor = None;
+                for (i, &(panel, label)) in shown.gallery.instruments.iter().enumerate() {
+                    if i > 0 {
+                        hairline_width(ui, TOOL_BTN, palette.rule);
+                    }
+                    let (badge, glyph): (bool, Glyph) = match panel {
+                        Instrument::Tools => (any_active, paint_sliders_glyph),
+                        Instrument::Camera => (
+                            shown.camera.roll.abs() >= 0.05
+                                || (shown.camera.fov - LiveCamera::default().fov).abs() >= 0.05,
+                            paint_camera_glyph,
+                        ),
+                        Instrument::Lod => (
+                            tools.tile_borders || tools.tile_colors || shown.app.lod_settings != LodState::default(),
+                            paint_tiles_glyph,
+                        ),
+                    };
+                    let open = self.popover == Some(panel);
+                    let response = popover_button(ui, label, open, badge, palette, glyph);
+                    if response.clicked() {
+                        self.popover = (!open).then_some(panel);
+                    }
+                    if self.popover == Some(panel) {
+                        anchor = Some((panel, response.rect));
+                    }
                 }
-                hairline_width(ui, TOOL_BTN, palette.rule);
-                let camera = popover_button(ui, "Camera", self.camera_open, false, palette, paint_camera_glyph);
-                if camera.clicked() {
-                    self.camera_open = !self.camera_open;
-                    (self.tools_open, self.lod_open) = (false, false);
-                }
-                hairline_width(ui, TOOL_BTN, palette.rule);
-                let overlays = shown.app.tools.tile_borders || shown.app.tools.tile_colors;
-                let lod = popover_button(ui, "Level of detail", self.lod_open, overlays, palette, paint_tiles_glyph);
-                if lod.clicked() {
-                    self.lod_open = !self.lod_open;
-                    (self.tools_open, self.camera_open) = (false, false);
-                }
-                InstrumentButtons { tools: tools.rect, camera: camera.rect, lod: lod.rect }
+                anchor
             })
             .inner;
 
@@ -823,7 +810,7 @@ impl Controls {
                 actions.push(Action::ResetNorth);
             }
         });
-        buttons
+        anchor
     }
 
     fn controls_popover(
@@ -968,11 +955,10 @@ impl Controls {
     }
 }
 
-/// Where the instrument column's popover buttons are, to anchor their popovers.
-struct InstrumentButtons {
-    tools: Rect,
-    camera: Rect,
-    lod: Rect,
+type Glyph = fn(&egui::Painter, egui::Pos2, Color32);
+
+fn popover_id(panel: Instrument) -> Id {
+    Id::unique("instrument").with(panel)
 }
 
 /// The top-right corner of a popover beside `button`, left of the column.
@@ -982,14 +968,7 @@ fn popover_corner(button: Rect) -> egui::Pos2 {
 
 /// An instrument-column button that opens a popover, drawn with `glyph` in
 /// the given color, with an accent dot when `badge`.
-fn popover_button(
-    ui: &mut Ui,
-    tip: &str,
-    open: bool,
-    badge: bool,
-    palette: &Palette,
-    glyph: fn(&egui::Painter, egui::Pos2, Color32),
-) -> egui::Response {
+fn popover_button(ui: &mut Ui, tip: &str, open: bool, badge: bool, palette: &Palette, glyph: Glyph) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BTN, TOOL_BTN), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
     let fill = if open {
@@ -1133,10 +1112,12 @@ mod tests {
     #[test]
     fn dock_sheet_expands_and_instruments_stay_compact_at_right_edge() {
         let styles = styles();
-        let app = App::new().snapshot();
+        let mut state = App::new();
+        let gallery = App::gallery();
+        let app = state.snapshot();
         let attributions = vec!["<a href=\"https://openfreemap.org\">OpenFreeMap</a>".to_owned()];
         let mut shown = Shown {
-            styles: &styles,
+            gallery: &gallery,
             style: &styles[0],
             dark: false,
             style_name: "Liberty",
@@ -1165,7 +1146,7 @@ mod tests {
         assert!(collapsed.width() <= SHEET_WIDTH + 8.0, "dock width overflow: {collapsed:?}");
 
         controls.sheet_open = true;
-        controls.tools_open = true;
+        controls.popover = Some(Instrument::Tools);
         run_frames(&ctx, &mut controls, &shown, 3);
 
         let expanded = ctx.memory(|m| m.area_rect(Id::unique("dock_sheet"))).expect("expanded dock_sheet rect");
@@ -1185,33 +1166,31 @@ mod tests {
             "instruments column should stay anchored to the right edge: {instruments:?}"
         );
 
-        let tools = ctx.memory(|m| m.area_rect(Id::unique("tools_popover"))).expect("tools_popover rect");
+        let tools = ctx.memory(|m| m.area_rect(popover_id(Instrument::Tools))).expect("tools_popover rect");
         assert!(tools.width() <= 300.0, "tools popover width overflow: {tools:?}");
         assert!(tools.right() <= instruments.left(), "tools popover should sit left of instruments");
 
         // The Camera popover replaces Tools beside the instrument column, and
         // passive repaints with fractional live values must not emit camera actions.
-        controls.tools_open = false;
-        controls.camera_open = true;
+        controls.popover = Some(Instrument::Camera);
         shown.camera.pitch = 33.4;
         shown.camera.bearing = 17.6;
         let camera_actions = run_frames(&ctx, &mut controls, &shown, 3);
         assert!(camera_actions.is_empty(), "passive Camera popover repaint must not emit actions");
         shown.camera = LiveCamera::default();
-        let camera = ctx.memory(|m| m.area_rect(Id::unique("camera_popover"))).expect("camera_popover rect");
+        let camera = ctx.memory(|m| m.area_rect(popover_id(Instrument::Camera))).expect("camera_popover rect");
         assert!(camera.width() <= 300.0, "camera popover width overflow: {camera:?}");
         assert!(camera.right() <= instruments.left(), "camera popover should sit left of instruments");
         assert!(camera.height() > 200.0, "camera popover should show its sliders: {camera:?}");
-        controls.camera_open = false;
 
         // So does the Level of detail popover.
-        controls.lod_open = true;
+        controls.popover = Some(Instrument::Lod);
         run_frames(&ctx, &mut controls, &shown, 3);
-        let lod = ctx.memory(|m| m.area_rect(Id::unique("lod_popover"))).expect("lod_popover rect");
+        let lod = ctx.memory(|m| m.area_rect(popover_id(Instrument::Lod))).expect("lod_popover rect");
         assert!(lod.width() <= 300.0, "level of detail popover width overflow: {lod:?}");
         assert!(lod.right() <= instruments.left(), "level of detail popover should sit left of instruments");
         assert!(lod.height() > 120.0, "level of detail popover should show its sliders and switches: {lod:?}");
-        controls.lod_open = false;
+        controls.popover = None;
 
         // Switch to Styles tab and verify it also stays tall and bounded.
         controls.tab = SheetTab::Styles;
@@ -1229,10 +1208,7 @@ mod tests {
         // Verify a short active showcase shrinks to its content rather than leaving blank scroll area.
         let mut short_app = app.clone();
         short_app.active = Some(ActiveDemoSnapshot {
-            id: "short".to_owned(),
-            title: "Short".to_owned(),
-            description: "Just one switch.".to_owned(),
-            icon: "sparkles".to_owned(),
+            id: gallery.showcases[0].id.to_owned(),
             owns_style: false,
             visit: 1,
             controls: vec![Control {

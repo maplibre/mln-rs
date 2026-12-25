@@ -1,9 +1,14 @@
 # mln-rs-example-common
 
-The desktop and browser galleries share one Rust app. It owns the active demo,
-camera and map tools, and produces a snapshot for egui and React. The Wasm build
-generates TypeScript types for the snapshot. Hosts render controls and handle
-platform work such as fetching data, loading catalog styles and decoding images.
+The desktop and browser hosts read the same Rust gallery once. It lists the
+demos, orders the toolbar buttons and groups the shared style catalog by
+provider. The app sends changing controls, the active demo ID and map tools in a
+separate snapshot. The Wasm build generates TypeScript types for both.
+
+The app loads styles and decides when to keep a demo running, restore the
+catalog view or use a style's opening camera. Hosts supply the platform UI,
+input, network and media services. The browser restores a shared view from typed
+camera, tool and tile settings independently of which panels are open.
 
 ## Adding a demo
 
@@ -14,10 +19,10 @@ the web to go straight to it.
 
 Each visit starts with fresh state. Choose `Base::Current` to work on the
 current map, `Base::Catalog(key)` to start with a specific style, or
-`Base::Standalone` to load your own style in `open`. Use `open` for the initial
-camera, `setup` to install layers whenever a base style becomes ready, and
-`close` to remove overlays and release resources. Animated demos opt in with
-`needs_tick` and `tick`.
+`Base::Standalone` to call `cx.load_json` with your own style in `open`. Use
+`open` for the initial camera, `setup` to install layers whenever a base style
+becomes ready, and `close` to remove overlays and release resources. Animated
+demos opt in with `needs_tick` and `tick`.
 
 Declare each control and handle its edits together in `ui`. For example, the
 Weather demo updates all its particle layers when the wind direction changes.

@@ -2,10 +2,18 @@
 // (map-worker.ts), the style picker's previews' (preview-worker.ts), and
 // their nested tile workers' Web Workers (tile-worker.ts).
 
-import type { AppSnapshot, ControlEdit, WebRequest } from "./pkg/mln_web.js";
-import type { Terrain } from "./styles.ts";
+import type {
+  AppSnapshot,
+  Gallery,
+  InitialView,
+  ControlEdit,
+  WebRequest,
+} from "./pkg/mln_web.js";
 export type {
   AppSnapshot,
+  Gallery,
+  Instrument,
+  LodPreset,
   ControlEdit,
   Panel,
   CameraField,
@@ -130,12 +138,10 @@ export interface Start {
   width: number;
   height: number;
   ratio: number;
-  style: StyleSource;
-  /** The terrain the map adds to the style (styles.ts). */
-  terrain: Terrain | undefined;
+  style: string;
+  view: InitialView;
   /** JSON: font files that every font stack falls back to. */
   fallbackFontFaces: string | null;
-  camera: Camera;
   /**
    * Whether the map draws CJK glyphs with the browser's fonts rather than
    * downloading them.
@@ -167,21 +173,13 @@ export type ToMap =
   | { type: "nextFrame" }
   | { type: "resize"; width: number; height: number }
   | { type: "pixelRatio"; ratio: number }
-  | {
-      type: "style";
-      seq: number;
-      style: StyleSource;
-      terrain: Terrain | undefined;
-    }
+  | { type: "style"; style: string }
   | { type: "jumpTo"; camera: Camera }
   | { type: "resetNorth" }
   // The projection the map draws with in place of the style's
   // (WebMap::set_projection): a style spec projection type, or null for the
   // style's own.
   | { type: "projection"; projection: ProjectionType | null }
-  // Whether drags and zooms on the globe turn the bearing
-  // (WebMap::set_globe_free_bearing).
-  | { type: "globeFreeBearing"; on: boolean }
   // Another map's camera, which this one follows.
   | { type: "follow"; camera: Camera }
   // Stop the camera's own motion: an ease, momentum, a wheel's eased zoom.
@@ -194,7 +192,6 @@ export type ToMap =
   | { type: "debug"; on: boolean }
   // Showcase & Tools interactions forwarded to the shared Rust app.
   | { type: "appSelectDemo"; id: string | null }
-  | { type: "appDismissStyleDemo"; nextCamera?: Camera }
   | { type: "appControl"; edit: ControlEdit }
   | { type: "appTool"; id: string; on: boolean }
   | { type: "appClearPopup" }
@@ -301,14 +298,15 @@ export type FromMap =
       northDirection: NorthDirection;
     }
   | { type: "attribution"; attribution: string[] }
-  | { type: "styleName"; seq: number; name: string }
+  | { type: "styleName"; name: string }
   // Whether the loaded style can be drawn in another projection: its own puts
   // its features on the Earth.
-  | { type: "projectionOverridable"; seq: number; overridable: boolean }
+  | { type: "projectionOverridable"; overridable: boolean }
   // While the page shows its debug overlay.
   | { type: "frame"; sample: FrameSample }
   | { type: "stats"; stats: DebugStats }
   // App snapshot and host-coordinated effects.
+  | { type: "appGallery"; gallery: Gallery }
   | { type: "appSnapshot"; snapshot: AppSnapshot }
   | { type: "appHostEffect"; effect: WebRequest }
   // The map stopped: a panic, or it failed to start.
@@ -325,9 +323,6 @@ export type FromMap =
 export interface Preview {
   id: string;
   canvas: OffscreenCanvas;
-  style: StyleSource;
-  /** The terrain the map adds to the style (styles.ts). */
-  terrain: Terrain | undefined;
   /** Initial camera for this preview. */
   camera: Camera;
 }

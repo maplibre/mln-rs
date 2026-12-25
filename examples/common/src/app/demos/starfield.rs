@@ -360,7 +360,7 @@ impl Demo for Starfield {
         let size = cx.map.snapshot().view.extent.size;
         let zoom = (f64::from(size.width.min(size.height).max(1)) / 240.0).log2().max(0.0);
         cx.emit(HostRequest::SetProjection(None));
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: true });
+        cx.load_json(self.build_style_json(), true);
         cx.camera(CameraUpdate {
             mode: CameraUpdateMode::Jump,
             camera: CameraOptions {
@@ -381,7 +381,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
     use super::*;
-    use crate::app::{App, ControlValue};
+    use crate::app::{App, ControlValue, StyleLoad};
 
     #[test]
     fn controls_edit_the_selected_population_and_keep_the_other_stars() {
@@ -389,7 +389,7 @@ mod tests {
         let mut map = context.create_map(MapOptions::default()).unwrap();
         let mut app = App::new();
         for effect in app.select_demo(Some("starfield"), &mut map) {
-            if let HostRequest::LoadStyleJson { json, .. } = effect {
+            if let HostRequest::LoadStyle(StyleLoad::Demo { json, .. }) = effect {
                 map.set_style_json(&json).unwrap();
             }
         }

@@ -177,7 +177,7 @@ impl LiveLocation {
         let (lon, lat, zoom, pitch, bearing) = match self.place.as_str() {
             "alps" => {
                 self.playing = false;
-                cx.emit(HostRequest::LoadCatalogStyle("liberty-3d"));
+                cx.load_catalog("liberty-3d");
                 (7.7491, 46.0207, 13.4, 65.0, 215.0) // Zermatt / Matterhorn
             }
             "dateline" => {

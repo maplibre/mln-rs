@@ -92,16 +92,19 @@ fn parse_catalog() -> (String, Vec<StyleEntry>) {
     (default, styles)
 }
 
+// The app, picker and preview maps all resolve the same immutable catalog.
+static CATALOG: std::sync::LazyLock<(String, Vec<StyleEntry>)> = std::sync::LazyLock::new(parse_catalog);
+
 /// All catalog styles in `examples/styles.json` order.
 #[must_use]
-pub fn styles() -> Vec<StyleEntry> {
-    parse_catalog().1
+pub fn styles() -> &'static [StyleEntry] {
+    &CATALOG.1
 }
 
 /// The default style from `examples/styles.json`.
 #[must_use]
 pub fn default_style() -> StyleEntry {
-    let (default_key, list) = parse_catalog();
+    let (default_key, list) = &*CATALOG;
     list.iter()
         .find(|style| style.key.as_deref() == Some(default_key.as_str()))
         .or_else(|| list.first())
@@ -121,10 +124,10 @@ pub fn default_style() -> StyleEntry {
 /// an arbitrary URL / local file path.
 #[must_use]
 pub fn style_for(spec: &str) -> StyleEntry {
-    if let Some(known) = styles().into_iter().find(|style| {
+    if let Some(known) = styles().iter().find(|style| {
         style.key.as_deref() == Some(spec) || matches!(&style.source, StyleSource::Url(url) if url == spec)
     }) {
-        return known;
+        return known.clone();
     }
     let url = if spec.contains("://") { spec.to_owned() } else { format!("file://{spec}") };
     let provider = url
@@ -208,7 +211,7 @@ mod tests {
         assert!(!catalog.is_empty(), "examples/styles.json must list at least one style");
 
         let mut keys = HashSet::default();
-        for style in &catalog {
+        for style in catalog {
             let key = style.key.as_deref().expect("catalog styles have keys");
             assert_ne!(key, "");
             assert!(keys.insert(key), "duplicate style key: {key}");

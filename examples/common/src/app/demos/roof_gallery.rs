@@ -743,7 +743,7 @@ impl Demo for RoofGallery {
 
     fn open(&mut self, cx: &mut Scene<'_>) {
         cx.emit(HostRequest::SetProjection(None));
-        cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
+        cx.load_json(self.build_style_json(), false);
         self.apply_camera(cx, CameraUpdateMode::Jump);
     }
 
@@ -833,7 +833,7 @@ mod tests {
         let style_json = effects
             .iter()
             .find_map(|e| match e {
-                crate::app::HostRequest::LoadStyleJson { json, .. } => Some(json.as_str()),
+                crate::app::HostRequest::LoadStyle(crate::app::StyleLoad::Demo { json, .. }) => Some(json.as_str()),
                 _ => None,
             })
             .expect("roof-gallery loads a standalone style");
