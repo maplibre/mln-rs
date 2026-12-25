@@ -6,7 +6,7 @@ use super::geojson_options::convert_geojson_options;
 use super::{Converter, Convertible, Error};
 use crate::expression::Functions;
 use crate::source::SourceData;
-use crate::sources::geojson::{GeoJSONOptions, GeoJsonSourceOptions, GeoJsonSourceType};
+use crate::sources::geojson::{GeoJSONOptions, GeoJsonInput, GeoJsonSourceOptions, GeoJsonSourceType};
 use crate::sources::image::{ImageSourceOptions, ImageSourceType};
 use crate::sources::video::{VideoSourceOptions, VideoSourceType};
 
@@ -34,10 +34,10 @@ pub(crate) fn convert_geojson_source(
         // the style.
         let mut geojson_error = Error::default();
         let geojson = GeoJson::convert(&data_value, &mut geojson_error).ok_or(geojson_error.message);
-        options.inline = Some(Arc::new(geojson));
+        options.input = Some(GeoJsonInput::Inline(Arc::new(geojson)));
         Some(SourceData::new(options))
     } else if let Some(url) = data_value.to_string() {
-        options.url = Some(url);
+        options.input = Some(GeoJsonInput::Url(url));
         Some(SourceData::new(options))
     } else {
         error.message = "GeoJSON data must be a URL or an object".to_owned();

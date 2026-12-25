@@ -167,8 +167,7 @@ fn set_data_replaces_inline_geojson() {
     .unwrap();
     style.apply(set_data("source", Some(Arc::clone(&data)))).unwrap();
     let source = style.source("source").unwrap();
-    let options = geojson_options(source);
-    assert!(options.inline.is_none() && options.url.is_none());
+    assert!(geojson_options(source).input.is_none());
     assert!(matches!(GeoJsonSource::load(SourceData::<GeoJsonSourceType>::recover(source).unwrap()), Load::Done));
     assert!(Arc::ptr_eq(&data, geojson_data(source).unwrap()));
 }
