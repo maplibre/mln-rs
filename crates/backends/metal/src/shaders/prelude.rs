@@ -165,9 +165,9 @@ inline float projectLineThickness(float tileY, device const ProjectionUBO& proje
     return thickness;
 }
 
-// The clipping plane's value at a point offset from the tile's anchor, off 1.
-inline float globeComputeClippingZ(float3 offset, device const ProjectionUBO& projection) {
-    return 1.0 - (dot(offset, projection.clipping_plane.xyz) + projection.anchor.w);
+// Signed distance to the horizon plane, positive on the visible side.
+inline float globeClipDistance(float3 offset, device const ProjectionUBO& projection) {
+    return dot(offset, projection.clipping_plane.xyz) + projection.anchor.w;
 }
 
 // A point on the unit sphere, offset from the tile's anchor, raised by `elevation` meters.
@@ -179,10 +179,11 @@ inline float3 globeElevate(float3 offset, float elevation, device const Projecti
 inline float4 interpolateProjection(float2 posInTile, float3 sphereOffset, float elevation, device const ProjectionUBO& projection) {
     const float3 elevatedOffset = globeElevate(sphereOffset, elevation, projection);
     float4 globePosition = projection.matrix * float4(elevatedOffset, 1.0);
-    // Clip the far side of the globe through Z; the layer's depth shift keeps layer order.
+    // W - Z must keep the plane distance's sign even for corners behind the camera.
+    // Otherwise clipping a triangle that crosses the eye can discard its visible end.
     // The layer offset is subtracted in clip space on purpose: the separation it buys grows as the camera nears the
     // sphere, where the hemisphere's Z gradient is steepest; a constant NDC offset z-fights fill against outline.
-    globePosition.z = globeComputeClippingZ(elevatedOffset, projection) * globePosition.w - projection.depth_offset;
+    globePosition.z = globePosition.w - globeClipDistance(elevatedOffset, projection) * abs(globePosition.w) - projection.depth_offset;
 
     if (projection.projection_transition > 0.999) {
         return globePosition;

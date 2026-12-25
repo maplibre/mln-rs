@@ -1,0 +1,34 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A fill covers the whole viewport even when some corners of its tile lie behind the camera.",
+      "width": 128,
+      "height": 128
+    }
+  },
+  "center": [-122.4, 37.8],
+  "zoom": 20,
+  "pitch": 50,
+  "bearing": 35,
+  "projection": { "type": "vertical-perspective" },
+  "sources": {
+    "land": {
+      "type": "geojson",
+      "maxzoom": 14,
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-122.42, 37.78],
+            [-122.38, 37.78],
+            [-122.38, 37.82],
+            [-122.42, 37.82],
+            [-122.42, 37.78]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [{ "id": "land", "type": "fill", "source": "land" }]
+}

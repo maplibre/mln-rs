@@ -1357,8 +1357,8 @@ impl VerticalPerspectiveProjection {
         let mut occluded = globeness > 0.0 && globe.occluded;
         if elevation <= 0.0 {
             let surface = Self::tile_coordinates_to_sphere(point, tile_id);
-            let clipping_z = 1.0 - point_plane_signed_distance(data.clipping_plane, surface);
-            occluded = globeness * clipping_z * globe_w > w;
+            let distance = point_plane_signed_distance(data.clipping_plane, surface);
+            occluded = globeness * (globe_w - distance * globe_w.abs()) > w;
         }
         ProjectedTilePoint {
             point: Point::new(
