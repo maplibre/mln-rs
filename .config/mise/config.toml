@@ -3,7 +3,7 @@
 # the tasks and `mise run <task>` runs one. The tasks of more than a few lines
 # are scripts in .config/mise/tasks/.
 
-min_version = "2026.10.0"
+min_version = "2026.12.8"
 
 [settings]
 experimental = true
@@ -21,8 +21,11 @@ lockfile_platforms = [
   "windows-x64",
 ]
 # Rust comes from rust-toolchain.toml, which rustup and CI also read; mise
-# installs that toolchain through rustup.
+# installs that toolchain through rustup. Leave it out of mise.lock so
+# rust-toolchain.toml is the single pin (Dependabot bumps it without updating
+# mise.lock, and CI runs with MISE_LOCKED=1).
 idiomatic_version_file_enable_tools = ["rust"]
+lockfile_idiomatic_version_files = false
 # Adopt upcoming mise defaults early:
 # Default in mise 2027.5.0 (removes arg/option/flag template functions in run
 # scripts).
