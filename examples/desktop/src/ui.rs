@@ -41,11 +41,6 @@ pub(crate) enum Action {
     /// Activate a showcase by ID, or `None` to stop the active showcase.
     SelectDemo(Option<String>),
     Edit(ControlEdit),
-    /// Toggle a developer tool (`label-boxes`, `inspect`).
-    SetTool {
-        id: &'static str,
-        on: bool,
-    },
     /// Dismiss the anchored map popup.
     ClearPopup,
     /// Switch the native network profile.
@@ -516,7 +511,7 @@ impl Controls {
     ) {
         let edit = |value| Action::Edit(panel.edit(&control.id, value));
         match &control.kind {
-            ControlKind::Segmented { value, options, .. } => {
+            ControlKind::Segmented { value, options } => {
                 if !control.label.is_empty() {
                     ui.label(RichText::new(&control.label).size(12.0).color(palette.ink_muted));
                     ui.add_space(4.0);
@@ -833,24 +828,16 @@ impl Controls {
     }
 
     fn tools_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        let tools = shown.app.tools;
         palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(256.0);
             ui.spacing_mut().item_spacing.y = 10.0;
 
-            ui.columns(2, |cols| {
-                if tool_tile(&mut cols[0], "Label boxes", tools.label_boxes, palette).clicked() {
-                    actions.push(Action::SetTool { id: "label-boxes", on: !tools.label_boxes });
-                }
-                if tool_tile(&mut cols[1], "Inspect", tools.inspect, palette).clicked() {
-                    actions.push(Action::SetTool { id: "inspect", on: !tools.inspect });
-                }
-            });
-            ui.columns(2, |cols| {
-                if tool_tile(&mut cols[0], "Performance", self.perf_open, palette).clicked() {
-                    self.perf_open = !self.perf_open;
-                }
-            });
+            for control in &shown.app.tool_controls {
+                Self::render_control(ui, Panel::Tools, control, shown.camera, palette, actions);
+            }
+            if tool_tile(ui, "Performance", self.perf_open, palette).clicked() {
+                self.perf_open = !self.perf_open;
+            }
 
             if Kind::ALL.len() > 1 {
                 hairline(ui, palette.rule);

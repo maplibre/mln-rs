@@ -491,9 +491,6 @@ const bridge = new MapBridge(
     edit(edit) {
       toMap({ type: "appControl", edit });
     },
-    setTool(id, on) {
-      toMap({ type: "appTool", id, on });
-    },
     clearPopup() {
       toMap({ type: "appClearPopup" });
     },

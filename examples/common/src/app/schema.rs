@@ -67,31 +67,6 @@ pub struct DemoInfo {
 pub struct SegmentOption {
     pub value: String,
     pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-}
-
-impl SegmentOption {
-    #[must_use]
-    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
-        Self { value: value.into(), label: label.into(), icon: None }
-    }
-
-    #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
-}
-
-/// Visual layout for a segmented control.
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SegmentStyle {
-    #[default]
-    Pills,
-    Compact,
 }
 
 /// Camera field tracked live on the host so camera sliders move smoothly with
@@ -132,7 +107,6 @@ pub enum ControlKind {
     Segmented {
         value: String,
         options: Vec<SegmentOption>,
-        style: SegmentStyle,
     },
     Slider {
         value: f64,
@@ -182,6 +156,7 @@ pub struct Control {
 #[serde(rename_all = "camelCase")]
 pub enum Panel {
     Demo(u32),
+    Tools,
     Camera,
     Lod,
 }
@@ -287,6 +262,7 @@ pub struct AppSnapshot {
     /// showcase.
     pub lod: Vec<Control>,
     pub lod_settings: super::lod::LodState,
+    pub tool_controls: Vec<Control>,
     pub tools: ToolState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<MapPopup>,

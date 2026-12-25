@@ -6,19 +6,19 @@
 
 use mln_regex::{REGEX_MATCH_EXPRESSION, REGEX_REPLACE_EXPRESSION};
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 const HIGHLIGHT_LAYER: &str = "sn-match-lines";
 const LABEL_LAYER: &str = "sn-street-labels";
 
 pub(crate) struct StreetNames {
-    naming: String,
+    naming: &'static str,
     query: String,
 }
 
 impl Default for StreetNames {
     fn default() -> Self {
-        Self { naming: "short".to_owned(), query: "Avenue|Boulevard".to_owned() }
+        Self { naming: "short", query: "Avenue|Boulevard".to_owned() }
     }
 }
 
@@ -188,13 +188,9 @@ impl Demo for StreetNames {
             format!("Live OpenFreeMap streets · matching \"{}\"", self.query.trim())
         };
 
-        if let Some((v, cx)) = ui.segmented(
-            "naming",
-            "Label style",
-            &self.naming,
-            vec![SegmentOption::new("full", "Market Street"), SegmentOption::new("short", "Market St")],
-        ) {
-            self.naming = v;
+        if let Some(cx) =
+            ui.choice("naming", "Label style", &mut self.naming, [("full", "Market Street"), ("short", "Market St")])
+        {
             self.update_styles(cx);
         }
         if let Some((v, cx)) = ui.search("query", "Find streets", &self.query, "e.g. Avenue|Boulevard or ^M") {

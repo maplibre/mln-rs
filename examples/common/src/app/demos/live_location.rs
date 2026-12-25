@@ -12,7 +12,7 @@ use mln_engine::map::{CameraChange, CameraChangeSource};
 use mln_location_puck::LAYER_TYPE;
 use mln_style::geo::LatLng;
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, TapEvent, Ui};
+use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, TapEvent, Ui};
 
 const PUCK_LAYER: &str = "app-live-location-puck";
 const ROUTE_SOURCE: &str = "app-live-location-route";
@@ -39,9 +39,9 @@ fn shortest_angle_delta(current_deg: f64, target_deg: f64) -> f64 {
 }
 
 pub(crate) struct LiveLocation {
-    place: String,
-    follow: String,
-    signal: String,
+    place: &'static str,
+    follow: &'static str,
+    signal: &'static str,
     playing: bool,
     position: [f64; 2],
     bearing: f64,
@@ -54,9 +54,9 @@ impl Default for LiveLocation {
     fn default() -> Self {
         let start = BROOKLYN_WALK[0];
         Self {
-            place: "brooklyn".to_owned(),
-            follow: "free".to_owned(),
-            signal: "strong".to_owned(),
+            place: "brooklyn",
+            follow: "free",
+            signal: "strong",
             playing: true,
             position: start,
             bearing: 318.0,
@@ -165,8 +165,7 @@ impl LiveLocation {
         }
     }
 
-    fn change_place(&mut self, place: String, cx: &mut Scene<'_>) {
-        self.place = place;
+    fn change_place(&mut self, cx: &mut Scene<'_>) {
         self.jump_to_place(cx);
         if !cx.state.loading {
             self.attach(cx);
@@ -174,7 +173,7 @@ impl LiveLocation {
     }
 
     fn jump_to_place(&mut self, cx: &mut Scene<'_>) {
-        let (lon, lat, zoom, pitch, bearing) = match self.place.as_str() {
+        let (lon, lat, zoom, pitch, bearing) = match self.place {
             "alps" => {
                 self.playing = false;
                 cx.load_catalog("liberty-3d");
@@ -232,22 +231,18 @@ impl Demo for LiveLocation {
 
         if let Some((playing, cx)) = ui.play("play", play_label, "Pause walk", self.playing) {
             if !self.playing && self.place == "alps" {
-                self.change_place("brooklyn".to_owned(), cx);
+                self.place = "brooklyn";
+                self.change_place(cx);
             } else {
                 self.playing = playing;
             }
         }
-        if let Some((v, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "follow",
             "Camera",
-            &self.follow,
-            vec![
-                SegmentOption::new("free", "Free").with_icon("hand"),
-                SegmentOption::new("follow", "Follow").with_icon("locate-fixed"),
-                SegmentOption::new("heading", "Heading").with_icon("navigation"),
-            ],
+            &mut self.follow,
+            [("free", "Free"), ("follow", "Follow"), ("heading", "Heading")],
         ) {
-            self.follow = v;
             let following = self.is_following();
             cx.emit(HostRequest::SetCenterAnchoredZoom(following));
             if following {
@@ -257,27 +252,18 @@ impl Demo for LiveLocation {
                 self.recenter_ms = 0.0;
             }
         }
-        if let Some((v, cx)) = ui.segmented(
-            "signal",
-            "GPS signal",
-            &self.signal,
-            vec![SegmentOption::new("strong", "Strong"), SegmentOption::new("weak", "Weak")],
-        ) {
-            self.signal = v;
+        if let Some(cx) = ui.choice("signal", "GPS signal", &mut self.signal, [("strong", "Strong"), ("weak", "Weak")])
+        {
             cx.set_layer_property(PUCK_LAYER, "puck-accuracy-radius", &format!("{:.1}", self.accuracy_m()));
             cx.set_layer_property(PUCK_LAYER, "puck-bearing-accuracy", &format!("{:.1}", self.bearing_accuracy()));
         }
-        if let Some((v, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "place",
             "Location",
-            &self.place,
-            vec![
-                SegmentOption::new("brooklyn", "Brooklyn"),
-                SegmentOption::new("alps", "Alps 3D"),
-                SegmentOption::new("dateline", "Date Line"),
-            ],
+            &mut self.place,
+            [("brooklyn", "Brooklyn"), ("alps", "Alps 3D"), ("dateline", "Date Line")],
         ) {
-            self.change_place(v, cx);
+            self.change_place(cx);
         }
         ui.stat("source", hint);
     }
@@ -315,13 +301,13 @@ impl Demo for LiveLocation {
             return false;
         }
         if change.parts.pan && self.is_following() {
-            self.follow = "free".to_owned();
+            self.follow = "free";
             self.recenter_ms = 0.0;
             cx.emit(HostRequest::SetCenterAnchoredZoom(false));
             return true;
         }
         if change.parts.bearing && self.follow == "heading" {
-            self.follow = "follow".to_owned();
+            self.follow = "follow";
             self.recenter_ms = 0.0;
             return true;
         }

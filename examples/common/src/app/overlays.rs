@@ -5,12 +5,25 @@ use mln_debug_overlays::{COLLISION_BOXES_LAYER_TYPE, TILE_BOUNDARIES_LAYER_TYPE,
 use mln_engine::Map;
 use mln_style::Edit;
 
-use super::ToolState;
+use super::{ToolState, Ui};
 
 const TOOL_COLLISION_BOXES_ID: &str = "app-tool-collision-boxes";
 const TOOL_TILE_BOUNDARIES_PREFIX: &str = "app-tool-tile-boundaries-";
 const TOOL_TILE_TINT_SOURCE: &str = "app-tool-tile-tint-source";
 const TOOL_TILE_TINT_LAYER: &str = "app-tool-tile-tint-layer";
+
+impl ToolState {
+    pub(super) fn ui(&mut self, ui: &mut Ui<'_>) {
+        if let Some(cx) = ui.switch("label-boxes", "Label boxes", &mut self.label_boxes) {
+            apply_tool_overlays(cx.map, *self);
+        }
+        if let Some(cx) = ui.switch("inspect", "Inspect", &mut self.inspect)
+            && !self.inspect
+        {
+            cx.set_popup(None);
+        }
+    }
+}
 
 /// Returns whether `layer_id` belongs to a synthetic debug overlay added by
 /// [`apply_tool_overlays`], so generic feature inspection skips it.
@@ -28,14 +41,8 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
     if !core.style_document_loaded() {
         return;
     }
-    let existing_layers: Vec<String> = core
-        .style()
-        .layers()
-        .map(|l| l.id().to_owned())
-        .filter(|id| {
-            id == TOOL_COLLISION_BOXES_ID || id == TOOL_TILE_TINT_LAYER || id.starts_with(TOOL_TILE_BOUNDARIES_PREFIX)
-        })
-        .collect();
+    let existing_layers: Vec<String> =
+        core.style().layers().map(|l| l.id().to_owned()).filter(|id| is_tool_overlay_layer(id)).collect();
     let has_tint_source = core.style().source(TOOL_TILE_TINT_SOURCE).is_some();
     let sources: Vec<String> = if tools.tile_borders {
         core.style()
@@ -112,4 +119,29 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
         }
         Ok(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_engine::{Context, ContextOptions, MapOptions};
+
+    use crate::app::{App, ControlValue, Panel, TapEvent};
+
+    #[test]
+    fn disabling_inspect_dismisses_the_popup_and_keeps_label_boxes() {
+        let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
+        let mut map = context.create_map(MapOptions::default()).unwrap();
+        map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
+        let mut app = App::new();
+        app.edit(Panel::Tools.edit("label-boxes", ControlValue::Bool(true)), &mut map);
+        app.edit(Panel::Tools.edit("inspect", ControlValue::Bool(true)), &mut map);
+        assert!(app.can_hover());
+        let tap = TapEvent { screen: mln_engine::geo::ScreenCoordinate::default(), lng_lat: None };
+        app.scene.popup = Some(crate::app::schema::popup_from_hits(tap, None, 0));
+
+        app.edit(Panel::Tools.edit("inspect", ControlValue::Bool(false)), &mut map);
+        assert!(!app.can_hover());
+        assert!(app.snapshot().popup.is_none());
+        assert!(map.style().layers().any(|l| l.id() == super::TOOL_COLLISION_BOXES_ID));
+    }
 }

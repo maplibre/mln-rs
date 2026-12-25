@@ -14,7 +14,7 @@ use mln_style::sources::geojson::GeoJSONOptions;
 use serde_json::json;
 
 use super::playback::Playback;
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 const BASE_STYLE: &str = "liberty-3d";
 
@@ -105,7 +105,7 @@ fn to_lat_lngs(coords: [[f64; 2]; 4]) -> Option<[LatLng; 4]> {
 
 pub(crate) struct AerialVideo {
     playback: Playback,
-    footprint: String,
+    footprint: &'static str,
     opacity: f64,
     show_outline: bool,
     under_labels: bool,
@@ -115,7 +115,7 @@ impl Default for AerialVideo {
     fn default() -> Self {
         Self {
             playback: Playback::new(CLIP_DURATION_S),
-            footprint: "anchored".to_owned(),
+            footprint: "anchored",
             opacity: 0.95,
             show_outline: true,
             under_labels: true,
@@ -125,7 +125,7 @@ impl Default for AerialVideo {
 
 impl AerialVideo {
     fn current_coords(&self) -> [[f64; 2]; 4] {
-        footprint_coords(&self.footprint, self.playback.position)
+        footprint_coords(self.footprint, self.playback.position)
     }
 
     pub(crate) fn video_source_json(&self) -> String {
@@ -254,23 +254,18 @@ impl Demo for AerialVideo {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        let mode = &self.footprint;
+        let mode = self.footprint;
         self.playback.ui(ui, [VIDEO_SOURCE], |time, cx| {
             if mode == "sweep" {
                 Self::apply_coordinates(footprint_coords(mode, time), cx);
             }
         });
-        if let Some((mode, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "footprint",
             "Footprint",
-            &self.footprint,
-            vec![
-                SegmentOption::new("anchored", "Anchored"),
-                SegmentOption::new("oblique", "Oblique"),
-                SegmentOption::new("sweep", "Moving"),
-            ],
+            &mut self.footprint,
+            [("anchored", "Anchored"), ("oblique", "Oblique"), ("sweep", "Moving")],
         ) {
-            self.footprint = mode;
             Self::apply_coordinates(self.current_coords(), cx);
         }
         if let Some((opacity, cx)) = ui.slider_display(

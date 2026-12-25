@@ -4,14 +4,14 @@ use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_style::geo::LatLng;
 use serde_json::json;
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, Ui};
 
 const PANORAMA: &str = "milky-way";
 const MASK: &str = "milky-way-density";
 
 pub(crate) struct Starfield {
     orbits: bool,
-    gradient: String,
+    gradient: &'static str,
     angle: f64,
     stop: f64,
     photo: f64,
@@ -19,7 +19,7 @@ pub(crate) struct Starfield {
     latitude: f64,
     roll: f64,
     sampled: bool,
-    backdrop: String,
+    backdrop: &'static str,
     density: f64,
     size: f64,
     twinkle: f64,
@@ -33,8 +33,8 @@ impl Default for Starfield {
     fn default() -> Self {
         Self {
             orbits: true,
-            backdrop: "midnight".into(),
-            gradient: "none".into(),
+            backdrop: "midnight",
+            gradient: "none",
             angle: 15.0,
             stop: 0.65,
             photo: 0.65,
@@ -74,14 +74,14 @@ fn orbit(tilt: f64, height: f64, color: &str) -> serde_json::Value {
 
 impl Starfield {
     fn start_color(&self) -> &'static str {
-        match self.gradient.as_str() {
+        match self.gradient {
             "linear" => "#1a4a77",
             _ => self.space_color(),
         }
     }
 
     fn space_color(&self) -> &'static str {
-        match self.backdrop.as_str() {
+        match self.backdrop {
             "black" => "#000000",
             "clear" => "transparent",
             _ => "#07091e",
@@ -243,13 +243,12 @@ impl Demo for Starfield {
         if let Some(cx) = ui.slider("photo", "Panorama opacity", &mut self.photo, 0.0..=1.0, 0.05, "") {
             cx.set_layer_property("space", "backdrop-image-opacity", &json!(self.photo).to_string());
         }
-        if let Some((v, cx)) = ui.segmented(
+        if let Some(cx) = ui.select(
             "distribution",
             "Milky Way",
-            if self.sampled { "sampled" } else { "band" },
-            vec![SegmentOption::new("sampled", "From photo"), SegmentOption::new("band", "Band")],
+            &mut self.sampled,
+            &[(true, "sampled", "From photo"), (false, "band", "Band")],
         ) {
-            self.sampled = v == "sampled";
             cx.edit_style(|style| {
                 style.set_layer_property_json(
                     "milky-way",
@@ -281,26 +280,16 @@ impl Demo for Starfield {
         if let Some(cx) = ui.slider("roll", "Sky roll", &mut self.roll, -180.0..=180.0, 1.0, "°") {
             self.sync_orientation(cx);
         }
-        if let Some((v, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "backdrop",
             "Space color",
-            &self.backdrop,
-            vec![
-                SegmentOption::new("midnight", "Midnight"),
-                SegmentOption::new("black", "Black"),
-                SegmentOption::new("clear", "Clear"),
-            ],
+            &mut self.backdrop,
+            [("midnight", "Midnight"), ("black", "Black"), ("clear", "Clear")],
         ) {
-            self.backdrop = v;
             self.sync_backdrop(cx);
         }
-        if let Some((v, cx)) = ui.segmented(
-            "gradient",
-            "Gradient",
-            &self.gradient,
-            vec![SegmentOption::new("none", "Off"), SegmentOption::new("linear", "Linear")],
-        ) {
-            self.gradient = v;
+        if let Some(cx) = ui.choice("gradient", "Gradient", &mut self.gradient, [("none", "Off"), ("linear", "Linear")])
+        {
             self.sync_backdrop(cx);
         }
 

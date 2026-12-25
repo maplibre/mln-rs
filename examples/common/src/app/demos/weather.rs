@@ -21,7 +21,7 @@ use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use serde_json::json;
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 const LEAF_IMAGE_ID: &str = "app-weather-leaf";
 const FROZEN_TIME_S: f64 = 12.5;
@@ -201,7 +201,7 @@ fn leaf_sdf_image() -> StyleImage {
 }
 
 pub(crate) struct Weather {
-    effect: String,
+    effect: &'static str,
     intensity: f64,
     wind_dir: f64,
     wind: f64,
@@ -210,7 +210,7 @@ pub(crate) struct Weather {
 
 impl Default for Weather {
     fn default() -> Self {
-        Self { effect: "rain".to_owned(), intensity: 12.0, wind_dir: 135.0, wind: 35.0, frozen: false }
+        Self { effect: "rain", intensity: 12.0, wind_dir: 135.0, wind: 35.0, frozen: false }
     }
 }
 
@@ -329,18 +329,12 @@ impl Demo for Weather {
         let intensity_display =
             if self.intensity <= 0.0 { "Off".to_owned() } else { format!("{}", self.intensity.round() as u32) };
 
-        if let Some((v, cx)) = ui.segmented_compact(
+        if let Some(cx) = ui.choice(
             "effect",
             "Effect",
-            &self.effect,
-            vec![
-                SegmentOption::new("rain", "Rain"),
-                SegmentOption::new("snow", "Snow"),
-                SegmentOption::new("embers", "Embers"),
-                SegmentOption::new("leaves", "Leaves"),
-            ],
+            &mut self.effect,
+            [("rain", "Rain"), ("snow", "Snow"), ("embers", "Embers"), ("leaves", "Leaves")],
         ) {
-            self.effect = v;
             self.show_selected(cx);
         }
         if let Some((n, cx)) =

@@ -15,7 +15,7 @@ use mln_projections::{PLANAR_NAME, PlanarPlugin};
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, MapPopup, QueryHit, Scene, SegmentOption, TapEvent, Ui};
+use crate::app::{Base, Demo, DemoInfo, HostRequest, MapPopup, QueryHit, Scene, TapEvent, Ui};
 use crate::{PLANAR_HEIGHT_METERS, PLANAR_WIDTH_METERS};
 
 const BUILDINGS_LAYER: &str = "gallery-buildings";
@@ -291,7 +291,7 @@ pub(crate) struct RoofGallery {
     bearing: f64,
     use_default_pitch: bool,
     roof_height: f64,
-    view: String,
+    view: &'static str,
     planar: PlanarPlugin,
 }
 
@@ -303,7 +303,7 @@ impl Default for RoofGallery {
             bearing: 90.0,
             use_default_pitch: true,
             roof_height: 5.0,
-            view: "iso".to_owned(),
+            view: "iso",
             planar: PlanarPlugin::new(PLANAR_WIDTH_METERS, PLANAR_HEIGHT_METERS),
         }
     }
@@ -639,7 +639,7 @@ impl RoofGallery {
     }
 
     fn apply_camera(&self, cx: &mut Scene<'_>, mode: CameraUpdateMode) {
-        let (cx_m, cy_m, zoom, bearing, pitch) = match self.view.as_str() {
+        let (cx_m, cy_m, zoom, bearing, pitch) = match self.view {
             "low" => (PLANAR_WIDTH_METERS * 0.41, PLANAR_HEIGHT_METERS * 0.44, 0.78, -30.0, 64.0),
             "top" => (PLANAR_WIDTH_METERS * 0.36, PLANAR_HEIGHT_METERS * 0.50, 0.64, 0.0, 0.0),
             _ => (PLANAR_WIDTH_METERS * 0.40, PLANAR_HEIGHT_METERS * 0.49, 0.66, -28.0, 47.0),
@@ -728,14 +728,8 @@ impl Demo for RoofGallery {
             self.use_default_pitch = false;
             self.sync_height(cx);
         }
-        if let Some((v, cx)) = ui.segmented_compact(
-            "view",
-            "Camera",
-            &self.view,
-            CAMERA_PRESETS.iter().map(|(v, l)| SegmentOption::new(*v, *l)).collect(),
-        ) {
+        if let Some(cx) = ui.choice("view", "Camera", &mut self.view, CAMERA_PRESETS) {
             cx.set_popup(None);
-            self.view = v;
             self.apply_camera(cx, CameraUpdateMode::Ease);
         }
         ui.stat("hint", "17 roof shapes · Drag to orbit · Tap any roof to inspect");

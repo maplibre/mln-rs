@@ -13,7 +13,7 @@ use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::MERCATOR;
 use mln_style::geo::LatLng;
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 /// Reference latitude for the honest zoom-only baseline expression.
 const CALIBRATION_LAT_DEG: f64 = 45.0;
@@ -45,21 +45,21 @@ struct CityPreset {
 }
 
 /// Three real cities spanning Equator -> mid-latitude -> Arctic Circle.
-const CITIES: &[CityPreset] = &[
+const CITIES: [CityPreset; 3] = [
     CityPreset { id: "singapore", label: "Singapore 1°", lat: 1.2838, lng: 103.8515, zoom: 16.0 },
     CityPreset { id: "turin", label: "Turin 45°", lat: 45.0703, lng: 7.6869, zoom: 16.0 },
     CityPreset { id: "tromso", label: "Tromsø 70°", lat: 69.6492, lng: 18.9553, zoom: 16.0 },
 ];
 
 pub(crate) struct TrueWidth {
-    mode: String,
-    city: String,
+    mode: &'static str,
+    city: &'static str,
     scale_factor: f64,
 }
 
 impl Default for TrueWidth {
     fn default() -> Self {
-        Self { mode: "real".to_owned(), city: "singapore".to_owned(), scale_factor: 1.0 }
+        Self { mode: "real", city: "singapore", scale_factor: 1.0 }
     }
 }
 
@@ -215,22 +215,12 @@ impl Demo for TrueWidth {
         let hemi = if lat >= 0.0 { "N" } else { "S" };
         let mpp_str = if mpp >= 10.0 { format!("{mpp:.0}") } else { format!("{mpp:.2}") };
 
-        if let Some((v, cx)) = ui.segmented(
-            "mode",
-            "Road widths",
-            &self.mode,
-            vec![SegmentOption::new("real", "True meters"), SegmentOption::new("zoom", "Zoom (45° N)")],
-        ) {
-            self.mode = v;
+        if let Some(cx) =
+            ui.choice("mode", "Road widths", &mut self.mode, [("real", "True meters"), ("zoom", "Zoom (45° N)")])
+        {
             self.sync_widths(cx);
         }
-        if let Some((v, cx)) = ui.segmented(
-            "city",
-            "Latitude",
-            &self.city,
-            CITIES.iter().map(|c| SegmentOption::new(c.id, c.label)).collect(),
-        ) {
-            self.city = v;
+        if let Some(cx) = ui.choice("city", "Latitude", &mut self.city, CITIES.map(|city| (city.id, city.label))) {
             self.jump_to_city(cx);
         }
         if let Some((v, cx)) = ui.slider_display(

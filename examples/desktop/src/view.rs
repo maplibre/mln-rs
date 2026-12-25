@@ -1007,10 +1007,6 @@ impl View {
                 self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
-            Action::SetTool { id, on } => {
-                self.app.set_tool(id, on, self.gestures.camera_mut());
-                self.ui_repaint_at = Some(Instant::now());
-            }
             Action::ClearPopup => {
                 self.app.clear_popup();
                 self.ui_repaint_at = Some(Instant::now());

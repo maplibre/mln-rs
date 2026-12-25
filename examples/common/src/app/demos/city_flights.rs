@@ -12,22 +12,22 @@ use mln_engine::camera::{
 use mln_engine::geo::EdgeInsets;
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, Ui};
 
 pub(crate) struct CityFlights {
-    motion: String,
+    motion: &'static str,
     active_place: Option<String>,
 }
 
 impl Default for CityFlights {
     fn default() -> Self {
-        Self { motion: "fly".to_owned(), active_place: None }
+        Self { motion: "fly", active_place: None }
     }
 }
 
 impl CityFlights {
     fn camera_mode(&self) -> (CameraUpdateMode, AnimationOptions) {
-        match self.motion.as_str() {
+        match self.motion {
             "ease" => (CameraUpdateMode::Ease, AnimationOptions::new(Duration::from_millis(1200))),
             "jump" => (CameraUpdateMode::Jump, AnimationOptions::default()),
             // Stock `fly_to`: lets the camera pick its own natural zoom-out arc and duration.
@@ -67,18 +67,8 @@ impl Demo for CityFlights {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if let Some((v, _)) = ui.segmented(
-            "motion",
-            "Flight style",
-            &self.motion,
-            vec![
-                SegmentOption::new("fly", "Fly"),
-                SegmentOption::new("ease", "Ease"),
-                SegmentOption::new("jump", "Jump"),
-            ],
-        ) {
-            self.motion = v;
-        }
+        let _ =
+            ui.choice("motion", "Flight style", &mut self.motion, [("fly", "Fly"), ("ease", "Ease"), ("jump", "Jump")]);
         if let Some((place, cx)) = ui.places(
             "places",
             "Destinations",

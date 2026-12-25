@@ -843,11 +843,6 @@ impl WebMap {
         Ok(())
     }
 
-    /// Toggles one of the developer tools (`label-boxes`, `inspect`).
-    pub fn app_set_tool(&mut self, id: &str, on: bool) {
-        self.app.set_tool(id, on, self.gestures.camera_mut());
-    }
-
     /// Dismisses the anchored map popup.
     pub fn app_clear_popup(&mut self) {
         self.pointer_leave();

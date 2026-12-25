@@ -11,7 +11,7 @@ use mln_clip::{CLIP_LAYERS_MEMBER, CLIP_MODE_MEMBER, LAYER_TYPE as CLIP_LAYER_TY
 use mln_gltf::LAYER_TYPE as GLTF_LAYER_TYPE;
 use serde::Deserialize;
 
-use crate::app::{Base, Demo, DemoInfo, MapPopup, PlaceItem, QueryHit, Scene, SegmentOption, TapEvent, Ui};
+use crate::app::{Base, Demo, DemoInfo, MapPopup, PlaceItem, QueryHit, Scene, TapEvent, Ui};
 
 const OPEN_LANDMARKS_ORIGIN: &str = "https://open-landmarks.benmaps.fr";
 const SOURCE_ID: &str = "app-landmarks-source";
@@ -141,7 +141,7 @@ enum FetchStep {
 #[derive(Clone, Debug)]
 struct PendingFetch {
     request_id: u64,
-    channel: String,
+    channel: &'static str,
     step: FetchStep,
     attribution: String,
 }
@@ -248,14 +248,14 @@ enum RawFootprint {
 }
 
 pub(crate) struct Landmarks {
-    channel: String,
-    detail_mode: String,
+    channel: &'static str,
+    detail_mode: &'static str,
     carve_out: bool,
     shadow_intensity: f64,
     sun_azimuth: f64,
     sun_polar: f64,
     active_place: Option<String>,
-    cache: BTreeMap<String, LoadedChannel>,
+    cache: BTreeMap<&'static str, LoadedChannel>,
     pending: Option<PendingFetch>,
     last_error: Option<String>,
 }
@@ -263,8 +263,8 @@ pub(crate) struct Landmarks {
 impl Default for Landmarks {
     fn default() -> Self {
         Self {
-            channel: "latest".to_owned(),
-            detail_mode: "auto".to_owned(),
+            channel: "latest",
+            detail_mode: "auto",
             carve_out: true,
             shadow_intensity: 0.75,
             sun_azimuth: 225.0,
@@ -300,11 +300,11 @@ impl Landmarks {
     }
 
     fn active_data(&self) -> Option<&LoadedChannel> {
-        self.cache.get(&self.channel)
+        self.cache.get(self.channel)
     }
 
     fn ensure_channel_loaded(&mut self, cx: &mut Scene<'_>) {
-        if self.cache.contains_key(&self.channel) {
+        if self.cache.contains_key(self.channel) {
             return;
         }
         if self.pending.as_ref().is_some_and(|p| p.channel == self.channel) {
@@ -315,7 +315,7 @@ impl Landmarks {
         let request_id = cx.fetch_json(url);
         self.pending = Some(PendingFetch {
             request_id,
-            channel: self.channel.clone(),
+            channel: self.channel,
             step: FetchStep::Pointer,
             attribution: String::new(),
         });
@@ -339,7 +339,7 @@ impl Landmarks {
         if !self.carve_out || self.active_data().is_none() {
             return;
         }
-        let detail_mode = self.detail_mode.clone();
+        let detail_mode = self.detail_mode;
         cx.edit_style(move |style| {
             if style.source(CLIP_SOURCE_ID).is_none() {
                 return Ok(());
@@ -349,7 +349,7 @@ impl Landmarks {
             if targets.is_empty() {
                 return Ok(());
             }
-            for layer_json in clip_layer_specs(&detail_mode, &targets) {
+            for layer_json in clip_layer_specs(detail_mode, &targets) {
                 style.add_layer_json(&layer_json, None)?;
             }
             Ok(())
@@ -384,7 +384,7 @@ impl Landmarks {
     }
 
     pub(crate) fn layer_specs(&self) -> Vec<String> {
-        match self.detail_mode.as_str() {
+        match self.detail_mode {
             "low" => vec![gltf_layer_json(LAYER_LOW_STD, "low_url", 13.0, None, None)],
             "detail" => vec![gltf_layer_json(LAYER_DETAIL_STD, "detail_url", 13.0, None, None)],
             _ => vec![
@@ -447,7 +447,7 @@ impl Demo for Landmarks {
         {
             self.active_place = Some(place);
             if preset.requires_preview && self.channel != "preview" {
-                self.channel = "preview".to_owned();
+                self.channel = "preview";
                 self.ensure_channel_loaded(cx);
                 if self.active_data().is_some() {
                     self.attach(cx);
@@ -471,30 +471,21 @@ impl Demo for Landmarks {
         if let Some(cx) = ui.switch("carve-out", "Carve out base buildings", &mut self.carve_out) {
             self.apply_carve_outs(cx);
         }
-        if let Some((ch, cx)) = ui.segmented(
-            "channel",
-            "Catalogue",
-            &self.channel,
-            vec![SegmentOption::new("preview", "Preview"), SegmentOption::new("latest", "Approved")],
-        ) {
-            self.channel = ch;
+        if let Some(cx) =
+            ui.choice("channel", "Catalogue", &mut self.channel, [("preview", "Preview"), ("latest", "Approved")])
+        {
             self.last_error = None;
             self.ensure_channel_loaded(cx);
             if self.active_data().is_some() {
                 self.attach(cx);
             }
         }
-        if let Some((mode, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "detail",
             "Model detail",
-            &self.detail_mode,
-            vec![
-                SegmentOption::new("auto", "Auto"),
-                SegmentOption::new("low", "Low"),
-                SegmentOption::new("detail", "Detail"),
-            ],
+            &mut self.detail_mode,
+            [("auto", "Auto"), ("low", "Low"), ("detail", "Detail")],
         ) {
-            self.detail_mode = mode;
             self.attach_layers_only(cx);
         }
         ui.stat("status", self.status_text());
@@ -564,7 +555,7 @@ impl Demo for Landmarks {
             FetchStep::Assets => match parse_assets_channel(&body, &pending.attribution) {
                 Ok(loaded) => {
                     self.last_error = None;
-                    self.cache.insert(pending.channel.clone(), loaded);
+                    self.cache.insert(pending.channel, loaded);
                     if pending.channel == self.channel {
                         self.attach(cx);
                     }
@@ -1012,7 +1003,7 @@ mod tests {
         for layer_json in demo.layer_specs() {
             style.add_layer_json(&layer_json, None).expect("glTF layer parses");
         }
-        for clip_json in clip_layer_specs(&demo.detail_mode, LIBERTY_BUILDING_LAYERS) {
+        for clip_json in clip_layer_specs(demo.detail_mode, LIBERTY_BUILDING_LAYERS) {
             style.add_layer_json(&clip_json, None).expect("clip layer parses");
         }
         assert!(style.layer(LAYER_CLIP_MAJOR).is_some());

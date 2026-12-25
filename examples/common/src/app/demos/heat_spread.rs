@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, Ui};
 
 /// USGS earthquakes, the data of GL JS's heatmap example.
 const EARTHQUAKES_URL: &str = "https://maplibre.org/maplibre-gl-js/docs/assets/earthquakes.geojson";
@@ -101,7 +101,7 @@ fn by_road_class(major: f64, arterial: f64, tertiary: f64, minor: f64, other: f6
 
 pub(crate) struct HeatSpread {
     scene: &'static str,
-    mode: String,
+    mode: &'static str,
     radius: f64,
     saturation: f64,
     radius_by_feature: bool,
@@ -112,7 +112,7 @@ impl Default for HeatSpread {
         let first = &SCENES[0];
         Self {
             scene: first.id,
-            mode: first.mode.to_owned(),
+            mode: first.mode,
             radius: first.radius,
             saturation: first.saturation,
             radius_by_feature: false,
@@ -280,22 +280,17 @@ impl Demo for HeatSpread {
         ) {
             let next = scene(&id);
             self.scene = next.id;
-            self.mode = next.mode.to_owned();
+            self.mode = next.mode;
             self.radius = next.radius;
             self.saturation = next.saturation;
             self.load(cx);
         }
-        if let Some((mode, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "mode",
             "Spread heat",
-            &self.mode,
-            vec![
-                SegmentOption::new("point", "At points"),
-                SegmentOption::new("line", "Along lines"),
-                SegmentOption::new("polygon", "Over areas"),
-            ],
+            &mut self.mode,
+            [("point", "At points"), ("line", "Along lines"), ("polygon", "Over areas")],
         ) {
-            self.mode = mode;
             cx.set_layer_property(HEAT_LAYER, "heatmap-geometry-mode", &json!(self.mode).to_string());
         }
         if let Some(cx) = ui.slider("radius", "Radius", &mut self.radius, 1.0..=60.0, 1.0, "px") {

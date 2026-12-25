@@ -33,6 +33,10 @@ if let Some(cx) = ui.slider("wind_dir", "Wind direction", &mut self.wind_dir, 0.
 }
 ```
 
+For a fixed list of choices, `ui.choice` binds a string key to a list of key and
+label pairs. Use `ui.select` when the demo stores a typed value such as an enum.
+Both accept only the choices the panel currently offers.
+
 The app runs `ui` to describe the panel and again to apply an edit. Use a
 stable, unique key per control. Only the edited control returns a scene. Keep
 map changes inside that branch so reading the panel has no side effects.

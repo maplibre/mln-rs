@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, Ui};
 use crate::style::TERRAIN_HILLSHADE;
 
 const BASE_STYLE: &str = "liberty-3d";
@@ -495,21 +495,17 @@ impl Demo for Sunlight {
         let altitude = (90.0 - sample.polar).round() as i32;
         let azimuth = sample.azimuth.round() as i32;
 
-        if let Some((preset, cx)) = ui.segmented_compact(
+        let mut preset = self.preset_key();
+        if let Some(cx) = ui.choice(
             "preset",
             "Lighting preset",
-            self.preset_key(),
-            vec![
-                SegmentOption::new("dawn", "Dawn"),
-                SegmentOption::new("noon", "Noon"),
-                SegmentOption::new("golden", "Golden"),
-                SegmentOption::new("twilight", "Twilight"),
-            ],
+            &mut preset,
+            [("dawn", "Dawn"), ("noon", "Noon"), ("golden", "Golden"), ("twilight", "Twilight")],
         ) {
             self.animate = false;
             self.directional_intensity = None;
             self.ambient_intensity = None;
-            self.time_hours = match preset.as_str() {
+            self.time_hours = match preset {
                 "dawn" => 6.5,
                 "noon" => 12.5,
                 "twilight" => 19.25,

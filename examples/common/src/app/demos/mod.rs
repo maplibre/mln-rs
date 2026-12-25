@@ -115,7 +115,7 @@ mod tests {
 
         let mut effects = image_effects::ImageEffects::default();
         Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects neon style parses");
-        effects.look = "watercolor".to_owned();
+        effects.look = "watercolor";
         Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects watercolor style parses");
 
         let sky = starfield::Starfield::default();

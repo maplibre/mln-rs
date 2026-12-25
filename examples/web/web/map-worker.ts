@@ -958,10 +958,6 @@ async function run({
           map.app_edit(JSON.stringify(data.edit));
           syncApp();
           break;
-        case "appTool":
-          map.app_set_tool(data.id, data.on);
-          syncApp();
-          break;
         case "appClearPopup":
           map.app_clear_popup();
           syncApp();

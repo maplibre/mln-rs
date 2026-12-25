@@ -5,7 +5,7 @@ use mln_engine::map::CameraChange;
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui, log_err};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui, log_err};
 use crate::catalog::{StyleSource, style_for};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -231,13 +231,12 @@ impl Demo for ElevatedStreets {
             City::Seattle => "I-5 at Lakeview Boulevard · Heights estimated from USGS lidar",
         };
 
-        if let Some((city, cx)) = ui.segmented(
+        if let Some(cx) = ui.select(
             "city",
             "City",
-            if self.city == City::Dallas { "dallas" } else { "seattle" },
-            vec![SegmentOption::new("dallas", "Dallas"), SegmentOption::new("seattle", "Seattle")],
+            &mut self.city,
+            &[(City::Dallas, "dallas", "Dallas"), (City::Seattle, "seattle", "Seattle")],
         ) {
-            self.city = if city == "seattle" { City::Seattle } else { City::Dallas };
             self.load(cx);
         }
         if let Some(cx) = ui.switch("raised", "Elevated roads", &mut self.raised) {

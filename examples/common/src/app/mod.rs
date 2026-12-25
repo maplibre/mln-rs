@@ -21,8 +21,8 @@ pub use self::lod::LodState;
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
     ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, DemoInfo, Gallery,
-    Inspection, Instrument, LiveCamera, MapPopup, Panel, PlaceItem, QueryHit, SegmentOption, SegmentStyle, StyleGroup,
-    TapEvent, ToolState,
+    Inspection, Instrument, LiveCamera, MapPopup, Panel, PlaceItem, QueryHit, SegmentOption, StyleGroup, TapEvent,
+    ToolState,
 };
 use self::ui::Ui;
 use crate::catalog::{self, StyleEntry, StyleSource};
@@ -446,6 +446,8 @@ impl App {
                 owns_style: info.base == Base::Standalone,
             }
         });
+        let mut tools = Ui::describe(self.live_camera);
+        self.tools.ui(&mut tools);
         let mut camera = Ui::describe(self.live_camera);
         self.camera.ui(&mut camera);
         let mut lod = Ui::describe(self.live_camera);
@@ -455,6 +457,7 @@ impl App {
             camera: camera.rows(),
             lod: lod.rows(),
             lod_settings: self.lod,
+            tool_controls: tools.rows(),
             tools: self.tools,
             popup: self.scene.popup.clone(),
         }
@@ -617,6 +620,7 @@ impl App {
                 }
                 active.demo.ui(&mut ui);
             }
+            Panel::Tools => self.tools.ui(&mut ui),
             Panel::Camera => self.camera.ui(&mut ui),
             Panel::Lod => self.lod.ui(&mut ui, &mut self.tools),
         }
@@ -646,22 +650,6 @@ impl App {
         if self.lod.follow_view(map) {
             self.revision += 1;
         }
-    }
-
-    /// Toggles a developer tool in the Tools popover.
-    pub fn set_tool(&mut self, id: &str, on: bool, map: &mut Map) {
-        match id {
-            "label-boxes" if self.tools.label_boxes != on => self.tools.label_boxes = on,
-            "inspect" if self.tools.inspect != on => {
-                self.tools.inspect = on;
-                if !on {
-                    self.scene.popup = None;
-                }
-            }
-            _ => return,
-        }
-        apply_tool_overlays(map, self.tools);
-        self.revision += 1;
     }
 
     pub fn on_tap(&mut self, tap: TapEvent, map: &mut Map) -> Vec<HostRequest> {

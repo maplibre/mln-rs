@@ -8,7 +8,7 @@
 use serde_json::json;
 
 use super::playback::Playback;
-use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, Ui};
 
 const BASE_STYLE: &str = "dark";
 
@@ -57,30 +57,30 @@ const VAPOR_FEED: FeedSpec = FeedSpec { source_id: VAPOR_SOURCE, layer_id: VAPOR
 const ALL_FEEDS: [FeedSpec; 3] = [CLOUDS_FEED, PRECIP_FEED, VAPOR_FEED];
 
 pub(crate) struct GlobalAtmosphere {
-    feed: String,
+    feed: &'static str,
     playback: Playback,
     opacity: f64,
-    blend: String,
+    blend: &'static str,
     under_labels: bool,
-    projection: String,
+    projection: &'static str,
 }
 
 impl Default for GlobalAtmosphere {
     fn default() -> Self {
         Self {
-            feed: "both".to_owned(),
+            feed: "both",
             playback: Playback::new(CLIP_DURATION_S),
             opacity: 0.85,
-            blend: "screen".to_owned(),
+            blend: "screen",
             under_labels: true,
-            projection: "globe".to_owned(),
+            projection: "globe",
         }
     }
 }
 
 impl GlobalAtmosphere {
     fn active_feeds(&self) -> &'static [FeedSpec] {
-        match self.feed.as_str() {
+        match self.feed {
             "clouds" => &[CLOUDS_FEED],
             "rain" => &[PRECIP_FEED],
             "vapor" => &[VAPOR_FEED],
@@ -174,19 +174,14 @@ impl Demo for GlobalAtmosphere {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if let Some((feed, cx)) = ui.segmented(
+        let previous_feed = self.active_feeds()[0].source_id;
+        if let Some(cx) = ui.choice(
             "feed",
             "Feed",
-            &self.feed,
-            vec![
-                SegmentOption::new("both", "Both"),
-                SegmentOption::new("clouds", "Clouds"),
-                SegmentOption::new("rain", "Rain"),
-                SegmentOption::new("vapor", "Vapor"),
-            ],
+            &mut self.feed,
+            [("both", "Both"), ("clouds", "Clouds"), ("rain", "Rain"), ("vapor", "Vapor")],
         ) {
-            let _ = self.playback.advance(cx, self.active_feeds()[0].source_id);
-            self.feed = feed;
+            let _ = self.playback.advance(cx, previous_feed);
             self.attach(cx);
         }
         self.playback.ui(ui, self.active_feeds().iter().map(|feed| feed.source_id), |_, _| {});
@@ -201,29 +196,19 @@ impl Demo for GlobalAtmosphere {
             self.opacity = opacity;
             self.apply_layer_paint("raster-opacity", &json!(self.opacity).to_string(), cx);
         }
-        if let Some((blend, cx)) = ui.segmented(
+        if let Some(cx) = ui.choice(
             "blend",
             "Blend",
-            &self.blend,
-            vec![
-                SegmentOption::new("screen", "Screen"),
-                SegmentOption::new("plus-lighter", "Add"),
-                SegmentOption::new("normal", "Normal"),
-            ],
+            &mut self.blend,
+            [("screen", "Screen"), ("plus-lighter", "Add"), ("normal", "Normal")],
         ) {
-            self.blend = blend;
             self.apply_layer_paint("raster-layer-blend", &json!(self.blend).to_string(), cx);
         }
         if let Some(cx) = ui.switch("under-labels", "Under labels", &mut self.under_labels) {
             self.reattach_layers_only(cx);
         }
-        if let Some((proj, cx)) = ui.segmented(
-            "projection",
-            "View",
-            &self.projection,
-            vec![SegmentOption::new("globe", "Globe"), SegmentOption::new("flat", "Flat")],
-        ) {
-            self.projection = proj;
+        if let Some(cx) = ui.choice("projection", "View", &mut self.projection, [("globe", "Globe"), ("flat", "Flat")])
+        {
             self.apply_projection(cx);
         }
         ui.stat("credit", "NASA SVS · GEOS-5 global water cycle (public domain)");

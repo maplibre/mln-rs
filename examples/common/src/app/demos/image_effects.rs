@@ -20,20 +20,20 @@ use mln_image_process::LAYER_TYPE;
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 const OPENFREEMAP_TILES: &str = "https://tiles.openfreemap.org/planet";
 const OPENFREEMAP_GLYPHS: &str = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 
 pub(crate) struct ImageEffects {
-    pub(crate) look: String,
+    pub(crate) look: &'static str,
     spread: f64,
     atmosphere: bool,
 }
 
 impl Default for ImageEffects {
     fn default() -> Self {
-        Self { look: "neon".to_owned(), spread: 11.0, atmosphere: true }
+        Self { look: "neon", spread: 11.0, atmosphere: true }
     }
 }
 
@@ -1100,13 +1100,7 @@ impl Demo for ImageEffects {
             ("Glow spread", "Outlines & vignette")
         };
 
-        if let Some((v, cx)) = ui.segmented(
-            "look",
-            "Look",
-            &self.look,
-            vec![SegmentOption::new("neon", "Neon"), SegmentOption::new("watercolor", "Watercolor")],
-        ) {
-            self.look = v;
+        if let Some(cx) = ui.choice("look", "Look", &mut self.look, [("neon", "Neon"), ("watercolor", "Watercolor")]) {
             self.reload(cx);
             self.move_to_scene(cx, true);
         }

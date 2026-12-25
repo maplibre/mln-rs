@@ -10,7 +10,7 @@ use mln_style::sources::geojson::GeoJSONOptions;
 use mln_style::types::HeightMode;
 use serde_json::json;
 
-use crate::app::{Base, Demo, DemoInfo, Scene, SegmentOption, Ui};
+use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
 
 const FLIGHT: &str = "app-flight";
 const TRACK: &str = "app-ground-track";
@@ -40,13 +40,13 @@ const PATH: [[f64; 2]; 16] = [
 
 pub(crate) struct DroneFlight {
     clearance: f64,
-    alignment: String,
+    alignment: &'static str,
     track: bool,
 }
 
 impl Default for DroneFlight {
     fn default() -> Self {
-        Self { clearance: 240.0, alignment: "viewport".into(), track: true }
+        Self { clearance: 240.0, alignment: "viewport", track: true }
     }
 }
 
@@ -133,13 +133,9 @@ impl Demo for DroneFlight {
                 style.apply(geojson_source::set_data(FLIGHT, Some(data)))
             });
         }
-        if let Some((alignment, cx)) = ui.segmented(
-            "alignment",
-            "Line faces",
-            &self.alignment,
-            vec![SegmentOption::new("viewport", "Screen"), SegmentOption::new("map", "Map")],
-        ) {
-            self.alignment = alignment;
+        if let Some(cx) =
+            ui.choice("alignment", "Line faces", &mut self.alignment, [("viewport", "Screen"), ("map", "Map")])
+        {
             for layer in [EDGE, FLIGHT] {
                 cx.set_layer_property(layer, ALIGNMENT, &json!(self.alignment).to_string());
             }

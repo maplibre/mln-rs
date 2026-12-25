@@ -8,7 +8,6 @@ import type {
   AppControl,
   AppControlValue,
 } from "../protocol.ts";
-import { ShowcaseIcon } from "./icons.tsx";
 
 function liveCameraValue(field: CameraField, full: CameraFull): number {
   switch (field) {
@@ -42,8 +41,6 @@ export function ShowcaseControl({
 }) {
   switch (control.type) {
     case "segmented": {
-      const compact = control.style === "compact";
-
       return (
         <div className="space-y-1.5">
           {label && (
@@ -65,17 +62,12 @@ export function ShowcaseControl({
                 <ToggleGroup.Item
                   key={opt.value}
                   value={opt.value}
-                  className={`flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-colors ${
-                    compact ? "h-8 px-1 text-[12px]" : "h-8 px-2 text-[12px]"
-                  } ${
+                  className={`flex h-8 items-center justify-center rounded-[6px] px-1 text-[12px] font-medium transition-colors ${
                     selected
                       ? "bg-surface text-ink ring-1 ring-rule"
                       : "text-ink-muted hover:text-ink"
                   }`}
                 >
-                  {opt.icon && (
-                    <ShowcaseIcon name={opt.icon} className="size-3.5" />
-                  )}
                   <span className="truncate">{opt.label}</span>
                 </ToggleGroup.Item>
               );
@@ -129,6 +121,7 @@ export function ShowcaseControl({
         <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
           <span className="text-[13px] font-medium text-ink">{label}</span>
           <Switch.Root
+            aria-label={label}
             checked={control.value}
             onCheckedChange={(checked) =>
               onChange(id, { type: "bool", value: checked })

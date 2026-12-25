@@ -68,7 +68,6 @@ export interface BridgeState {
 export interface BridgeActions {
   selectShowcase(id: string | null): void;
   edit(control: ControlEdit): void;
-  setTool(id: "label-boxes" | "inspect", on: boolean): void;
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;
   selectStyle(style: Style): void;

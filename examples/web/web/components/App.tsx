@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronUp,
   Columns2,
-  Crosshair,
   Gauge,
   Globe,
   Grid2x2,
@@ -15,7 +14,6 @@ import {
   Minus,
   Plus,
   SlidersHorizontal,
-  SquareDashed,
   X,
 } from "lucide-react";
 import {
@@ -170,34 +168,18 @@ export function App({ bridge }: { bridge: MapBridge }) {
 
   const renderTools = () => (
     <>
-      <div className="grid grid-cols-2 gap-1.5">
-        <ToolTile
-          icon={<SquareDashed className="size-3.5" />}
-          label="Label boxes"
-          active={tools.label_boxes}
-          onClick={() =>
-            bridge.actions.setTool("label-boxes", !tools.label_boxes)
-          }
-        />
-        <ToolTile
-          icon={<Crosshair className="size-3.5" />}
-          label="Inspect"
-          active={tools.inspect}
-          onClick={() => bridge.actions.setTool("inspect", !tools.inspect)}
-        />
-        <ToolTile
-          icon={<Activity className="size-3.5" />}
-          label="Performance"
-          active={state.telemetry.enabled}
-          onClick={() => bridge.actions.setTelemetry(!state.telemetry.enabled)}
-        />
-      </div>
+      {controls("tools", app?.tool_controls ?? [])}
+      <ToolTile
+        icon={<Activity className="size-3.5" />}
+        label="Performance"
+        active={state.telemetry.enabled}
+        onClick={() => bridge.actions.setTelemetry(!state.telemetry.enabled)}
+      />
 
       <ToolTile
         icon={<Columns2 className="size-3.5" />}
         label="Compare with GL JS"
         active={state.compare}
-        fullWidth
         onClick={() => bridge.actions.setCompare(!state.compare)}
       />
 
@@ -205,7 +187,6 @@ export function App({ bridge }: { bridge: MapBridge }) {
         icon={<Gauge className="size-3.5" />}
         label="Cap drape memory"
         active={state.capDrapeMemory}
-        fullWidth
         onClick={() => bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)}
       />
 
@@ -747,13 +728,11 @@ function ToolTile({
   icon,
   label,
   active,
-  fullWidth = false,
   onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   active: boolean;
-  fullWidth?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -761,9 +740,7 @@ function ToolTile({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`flex h-9 items-center gap-2 rounded-[8px] border px-2.5 text-[12px] font-medium transition-colors ${
-        fullWidth ? "w-full justify-center" : ""
-      } ${
+      className={`flex h-9 items-center gap-2 rounded-[8px] border px-2.5 text-[12px] font-medium transition-colors w-full justify-center ${
         active
           ? "border-accent bg-accent/12 text-accent"
           : "border-rule bg-surface text-ink hover:bg-hover"

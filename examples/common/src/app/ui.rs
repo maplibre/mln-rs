@@ -1,9 +1,7 @@
 //! A panel is evaluated either to describe its current rows or to deliver one edit.
 //! Only the edited row gets a scene, so building a snapshot cannot change the map.
 
-use super::{
-    CameraField, Control, ControlKind, ControlValue, LiveCamera, PlaceItem, Scene, SegmentOption, SegmentStyle,
-};
+use super::{CameraField, Control, ControlKind, ControlValue, LiveCamera, PlaceItem, Scene, SegmentOption};
 
 pub(super) struct Ui<'a> {
     pub(super) camera: LiveCamera,
@@ -187,8 +185,10 @@ impl<'a> Ui<'a> {
     ) -> Option<&mut Scene<'a>> {
         let (ControlValue::String(key), cx) = self.row(id, label, || ControlKind::Segmented {
             value: options.iter().find(|(v, _, _)| v == current).map_or("", |item| item.1).to_owned(),
-            options: options.iter().map(|(_, key, text)| SegmentOption::new(*key, *text)).collect(),
-            style: SegmentStyle::Compact,
+            options: options
+                .iter()
+                .map(|(_, key, text)| SegmentOption { value: (*key).to_owned(), label: (*text).to_owned() })
+                .collect(),
         })?
         else {
             return None;
@@ -201,44 +201,14 @@ impl<'a> Ui<'a> {
         Some(cx)
     }
 
-    pub(super) fn segmented(
+    /// A choice whose wire key is also the value stored by the demo.
+    pub(super) fn choice<const N: usize>(
         &mut self,
         id: &str,
         label: &str,
-        current: impl Into<String>,
-        options: Vec<SegmentOption>,
-    ) -> Option<(String, &mut Scene<'a>)> {
-        self.choice(id, label, current.into(), options, SegmentStyle::Pills)
-    }
-
-    pub(super) fn segmented_compact(
-        &mut self,
-        id: &str,
-        label: &str,
-        current: impl Into<String>,
-        options: Vec<SegmentOption>,
-    ) -> Option<(String, &mut Scene<'a>)> {
-        self.choice(id, label, current.into(), options, SegmentStyle::Compact)
-    }
-
-    fn choice(
-        &mut self,
-        id: &str,
-        label: &str,
-        value: String,
-        options: Vec<SegmentOption>,
-        style: SegmentStyle,
-    ) -> Option<(String, &mut Scene<'a>)> {
-        if let Some((_, ControlValue::String(v), _)) = &self.edit
-            && (&value == v || !options.iter().any(|option| option.value == *v))
-        {
-            return None;
-        }
-        let (ControlValue::String(v), scene) =
-            self.row(id, label, || ControlKind::Segmented { value, options, style })?
-        else {
-            return None;
-        };
-        Some((v.clone(), scene))
+        current: &mut &'static str,
+        options: [(&'static str, &str); N],
+    ) -> Option<&mut Scene<'a>> {
+        self.select(id, label, current, &options.map(|(key, text)| (key, key, text)))
     }
 }

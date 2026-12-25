@@ -193,7 +193,6 @@ export type ToMap =
   // Showcase & Tools interactions forwarded to the shared Rust app.
   | { type: "appSelectDemo"; id: string | null }
   | { type: "appControl"; edit: ControlEdit }
-  | { type: "appTool"; id: string; on: boolean }
   | { type: "appClearPopup" }
   // A frame of the video that a VideoRequest opened and its time in seconds,
   // or why the video doesn't play (video.ts).
