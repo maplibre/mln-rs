@@ -42,8 +42,8 @@ use windows::Win32::Media::MediaFoundation::{
     CLSID_MFMediaEngineClassFactory, IMFAsyncCallback, IMFAsyncResult, IMFAttributes, IMFByteStream,
     IMFDXGIDeviceManager, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify,
     MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_ERROR,
-    MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY, MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_EVENT_SEEKED,
-    MF_MEDIA_ENGINE_READY_HAVE_METADATA, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFARGB, MFSTARTUP_LITE,
+    MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_READY_HAVE_METADATA, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
+    MF_VERSION, MFARGB, MFSTARTUP_LITE,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -334,8 +334,9 @@ enum Output {
 #[derive(Default)]
 struct PlaybackState {
     output: Output,
+    /// Presentation time of the frame available for transfer, in seconds.
+    frame_time: Option<f64>,
     due: bool,
-    seeking: bool,
     paused: bool,
     /// `(position, needs_apply)` survives URL fallback even after this engine accepted the seek.
     startup_seek: Option<(Duration, bool)>,
@@ -469,7 +470,7 @@ impl Player<'_> {
 
     fn is_idle(&self) -> bool {
         let s = &self.state;
-        s.paused && s.output != Output::Pending && !s.seeking && !s.due && !matches!(s.startup_seek, Some((_, true)))
+        s.paused && s.output != Output::Pending && !s.due && !matches!(s.startup_seek, Some((_, true)))
     }
 
     /// Plays until the player drops or this URL fails.
@@ -530,15 +531,17 @@ impl Player<'_> {
     }
 
     fn apply_seek(&mut self, position: Duration) {
-        // A seek to the current position may complete without a SEEKED event.
-        // SAFETY: plain calls of the live engine.
-        let result = unsafe {
-            let result = self.engine.SetCurrentTime(position.as_secs_f64());
-            self.state.seeking = self.engine.IsSeeking().as_bool();
-            result
-        };
-        match result {
-            Ok(()) => self.state.due |= !self.state.seeking,
+        // SAFETY: a plain call of the live engine.
+        match unsafe { self.engine.SetCurrentTime(position.as_secs_f64()) } {
+            Ok(()) => {
+                // An asynchronous seek invalidates the old frame. A seek to
+                // the current position can finish without decoding another.
+                // SAFETY: a plain query of the live engine.
+                if unsafe { self.engine.IsSeeking() }.as_bool() {
+                    self.state.frame_time = None;
+                }
+                self.state.due = true;
+            }
             Err(error) => tracing::warn!(
                 target: crate::log_target::RENDER,
                 url_index = self.url,
@@ -576,14 +579,6 @@ impl Player<'_> {
                     self.apply_seek(position);
                 }
             }
-            event if event == MF_MEDIA_ENGINE_EVENT_SEEKED.0 => {
-                // SAFETY: a plain query of the live engine.
-                if !unsafe { self.engine.IsSeeking() }.as_bool() {
-                    self.state.seeking = false;
-                    self.state.due = true;
-                }
-            }
-            event if event == MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY.0 => self.state.due = true,
             _ => {}
         }
         Ok(())
@@ -599,23 +594,38 @@ impl Player<'_> {
         let status = unsafe {
             (windows::core::Interface::vtable(&self.engine).OnVideoStreamTick)(self.engine.as_raw(), &raw mut pts)
         };
-        let new = status == S_OK;
+        // SEEKED and the first decoded frame can arrive in either order.
+        // Only a successful tick pairs a timestamp with transferable pixels.
+        if status == S_OK {
+            self.state.frame_time = Some(pts as f64 / 1e7);
+            self.state.due = true;
+        }
+        if !self.state.due || matches!(self.state.startup_seek, Some((_, true))) {
+            return Ok(());
+        }
         // SAFETY: a plain query of the live engine.
         if unsafe { self.engine.IsSeeking() }.as_bool() {
-            self.state.seeking = true;
             return Ok(());
         }
-        self.state.due |= self.state.seeking;
-        self.state.seeking = false;
-        if matches!(self.state.startup_seek, Some((_, true))) || !(new || self.state.due) {
-            return Ok(());
+        if self.state.paused {
+            // A paused engine can finish a seek without queuing a frame.
+            // In that case run it just until the first frame is ready.
+            // SAFETY: plain calls of the live engine.
+            unsafe {
+                match (self.state.frame_time, self.engine.IsPaused().as_bool()) {
+                    (None, true) => self.engine.Play().map_err(|error| format!("starting a paused seek: {error}"))?,
+                    (Some(_), false) => self.engine.Pause().map_err(|error| format!("pausing the video: {error}"))?,
+                    _ => {}
+                }
+            }
         }
+        let Some(time) = self.state.frame_time else {
+            return Ok(());
+        };
         let Some(size) = self.video_size() else {
             return Ok(());
         };
         self.state.due = false;
-        // SAFETY: a plain query.
-        let time = if new { pts as f64 / 1e7 } else { unsafe { self.engine.GetCurrentTime() } };
         let pixels = if self.state.output == Output::Cpu || self.frames.gpu_frames_refused() {
             self.cpu_frame(size)?
         } else {
