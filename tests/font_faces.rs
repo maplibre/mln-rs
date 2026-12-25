@@ -5,11 +5,20 @@ use std::sync::Arc;
 
 use mln_rs::MapOptions;
 use mln_rs::mln_engine::storage::Response;
+use mln_rs::mln_engine::text::glyph::FontFace;
 
 use crate::support::{StillMap, StillOptions, not_found, serve};
 
 /// A font of Khmer, with the glyphs of "ខ្មែរ".
 const KHMER_FONT: &[u8] = include_bytes!("../crates/core/engine/tests/fixtures/khmer.ttf");
+
+/// A style without glyph PBFs that draws "ខ្មែរ".
+const KHMER_LABEL: &str = r#"{
+    "version": 8,
+    "sources": {"point": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+    "layers": [{"id": "label", "type": "symbol", "source": "point",
+                "layout": {"text-field": "ខ្មែរ", "text-font": ["Any Font"], "text-size": 48}}]
+}"#;
 
 /// A font with "б" and the form it draws for Serbian.
 const SERBIAN_FORMS: &[u8] = include_bytes!("../crates/core/engine/tests/fixtures/serbian-forms.ttf");
@@ -32,18 +41,27 @@ fn a_maps_fallback_font_face_shapes_its_text() {
         "fonts/khmer.ttf" => Response::ok(Arc::new(KHMER_FONT.to_vec())),
         _ => not_found(),
     });
-    map.load_json(
-        r#"{
-        "version": 8,
-        "sources": {"point": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
-        "layers": [{"id": "label", "type": "symbol", "source": "point",
-                    "layout": {"text-field": "ខ្មែរ", "text-font": ["Any Font"], "text-size": 48}}]
-    }"#,
-    );
+    map.load_json(KHMER_LABEL);
     let image = map.render();
     assert!(requests.all().iter().any(|(_, url)| url == "fonts/khmer.ttf"), "the map loads its fallback font face");
     let text = image.data.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 200).count();
     assert!(text > 0, "the label draws");
+}
+
+/// A map draws text with an in-memory font, without requesting its URL.
+#[test]
+fn a_fallback_font_face_in_memory_shapes_a_maps_text() {
+    let mut map = StillMap::new(StillOptions {
+        map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
+        ..StillOptions::default()
+    });
+    let requests = serve(&map.context, |_| not_found());
+    let khmer = FontFace::fallback("khmer", vec![(0x1780, 0x17FF)]).with_data(KHMER_FONT.to_vec().into());
+    map.map.set_fallback_font_face_list(vec![khmer]);
+    map.load_json(KHMER_LABEL);
+    let image = map.render();
+    assert_eq!(requests.all(), []);
+    assert!(image.data.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 200), "the label draws");
 }
 
 /// A map draws its text in the forms its fonts have for the map's text

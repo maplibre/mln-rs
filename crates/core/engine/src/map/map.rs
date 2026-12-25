@@ -1563,10 +1563,10 @@ impl Map {
         Ok(())
     }
 
-    /// [`set_fallback_font_faces`](Self::set_fallback_font_faces) with faces
-    /// an app has made, such as `FontFace::fallback(url, ranges).with_data(bytes)`
-    /// for a font file it holds in memory, or `FontFace::system`, for the
-    /// device's fonts that the renderer's `LocalGlyphs::chooser` chooses.
+    /// Like [`set_fallback_font_faces`](Self::set_fallback_font_faces), but without the JSON.
+    ///
+    /// Use [`FontFace::with_data`] for a font you already have in memory.
+    /// Use [`FontFace::system`] for the device's fonts.
     pub fn set_fallback_font_face_list(&mut self, faces: FontFaces) {
         self.loader.set_fallback_font_faces(Some(Arc::new(faces)));
     }

@@ -429,10 +429,22 @@ fn regular_weight() -> u16 {
 }
 
 impl FontFace {
+    /// Uses the font file at `url` for the characters in `ranges`.
+    /// Only applies to labels whose `text-font` includes `name`.
     #[must_use]
     pub fn new(name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
+        FontFace::with_type(face_type(url, name, &ranges), name, url, ranges)
+    }
+
+    /// Like [`new`](Self::new), but works as a fallback for any `text-font`.
+    #[must_use]
+    pub fn fallback(url: &str, ranges: Vec<FontFaceRange>) -> Self {
+        FontFace::new("", url, ranges)
+    }
+
+    fn with_type(font: GlyphFont, name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
         FontFace {
-            font: GlyphFont::FontPBF,
+            font,
             name: name.to_owned(),
             url: url.to_owned(),
             ranges,
@@ -450,7 +462,7 @@ impl FontFace {
     /// that draws it.
     #[must_use]
     pub fn system(ranges: Vec<FontFaceRange>) -> Self {
-        FontFace { font: GlyphFont::SYSTEM, ..FontFace::new("", "", ranges) }
+        FontFace::with_type(GlyphFont::SYSTEM, "", "", ranges)
     }
 
     /// One of the device's fonts, which a
@@ -463,17 +475,15 @@ impl FontFace {
     #[must_use]
     pub fn device(url: &str, weight: u16, italic: bool, data: FontData) -> Self {
         let style = if italic { "i" } else { "" };
-        FontFace {
-            font: face_type(&format!("{url}@{weight}{style}"), "", &[]),
-            weight,
-            italic,
-            ..FontFace::new("", url, Vec::new()).with_data(data)
-        }
+        let font = face_type(&format!("{url}@{weight}{style}"), "", &[]);
+        FontFace { weight, italic, ..FontFace::with_type(font, "", url, Vec::new()).with_data(data) }
     }
 
-    /// The face with its font file in memory, so that `url` only names it.
+    /// Uses `data` as the font file instead of downloading it.
+    ///
+    /// The URL is still used to tell fonts apart, so give each font its own.
     #[must_use]
-    pub(crate) fn with_data(mut self, data: FontData) -> Self {
+    pub fn with_data(mut self, data: FontData) -> Self {
         self.data = Some(data);
         self
     }
@@ -483,10 +493,7 @@ impl FontFace {
 /// type.
 impl From<&mln_style::font_face::FontFace> for FontFace {
     fn from(face: &mln_style::font_face::FontFace) -> Self {
-        FontFace {
-            font: face_type(&face.url, &face.name, &face.ranges),
-            ..FontFace::new(&face.name, &face.url, face.ranges.clone())
-        }
+        FontFace::new(&face.name, &face.url, face.ranges.clone())
     }
 }
 
