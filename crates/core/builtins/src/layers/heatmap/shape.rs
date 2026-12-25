@@ -24,15 +24,14 @@
 
 use std::f64::consts::TAU;
 
+use half::f16;
 use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBuffer};
 use mln_engine::layer::binders::LayerBinders;
 use mln_engine::layer::{GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::{clip_polygon_to_tile, limit_holes};
 use mln_gfx::gfx_types::AttributeDataType;
-use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings, signed_area};
-use mln_style::size::Size;
 
 use super::bucket::HeatmapBinders;
 use crate::layers::clip_lines::clip_to_box;
@@ -398,25 +397,20 @@ impl ShapeTemplate {
     }
 }
 
+pub(crate) const INTEGRAL_TABLE_SIDE: u32 = 33;
+
 /// Owen's T for an endpoint at tangential distance t and perpendicular
 /// distance h. Columns sample u = t / (h + t), so the shader needs no atan.
-/// Rows cover h in [0, 4] standard deviations. T is in [0, 1/4]. Store it
-/// in two channels so short edges keep 16-bit precision across their
-/// endpoints. An RG texel decodes as (256 R + G) / 1028, since
-/// 4 × 65535 / 255 = 1028. The shaders fetch the four surrounding texels
-/// directly and interpolate in float, because hardware linear filtering on
-/// 8-bit formats can quantize each channel independently across R carry
-/// boundaries.
+/// Rows cover h in [0, 4] standard deviations. T is in [0, 1/4].
 ///
-/// The table is 33 texels on a side, which the shaders' lookups assume.
-/// Neighboring fragments look up texels rows apart, so a larger table
-/// misses in small texture caches. Bilinear interpolation between these
-/// texels stays within 0.0032 of T.
-pub(crate) fn integral_table() -> PremultipliedImage {
-    const SIDE: usize = 33;
+/// Stored as half floats (`R16Float`) so GPUs filter it in floating point
+/// rather than quantizing 8-bit channels independently. The table is 33
+/// texels on a side, which the shaders' lookups assume.
+pub(crate) fn integral_table() -> Vec<f16> {
+    const SIDE: usize = INTEGRAL_TABLE_SIDE as usize;
     const SUBSTEPS: usize = 8;
     const STEP: f64 = 1.0 / (SIDE - 1) as f64;
-    let mut image = PremultipliedImage::new(Size::new(SIDE as u32, SIDE as u32));
+    let mut table = vec![f16::ZERO; SIDE * SIDE];
     let angles: [f64; SIDE] = std::array::from_fn(|i| {
         let u = i as f64 * STEP;
         u.atan2(1.0 - u)
@@ -429,17 +423,16 @@ pub(crate) fn integral_table() -> PremultipliedImage {
             (width / TAU, -0.5 * scale * scale)
         })
     });
-    for (row, pixels) in image.data.as_chunks_mut::<{ 4 * SIDE }>().0.iter_mut().enumerate() {
+    for (row, cells) in table.as_chunks_mut::<SIDE>().0.iter_mut().enumerate() {
         let h = 4.0 * row as f64 * STEP;
         let mut mass = 0.0;
-        pixels[..4].copy_from_slice(&[0, 0, 0, 255]);
-        for (pixel, subintervals) in pixels[4..].as_chunks_mut::<4>().0.iter_mut().zip(&intervals) {
+        cells[0] = f16::ZERO;
+        for (cell, subintervals) in cells[1..].iter_mut().zip(&intervals) {
             for &(width, exponent) in subintervals {
                 mass += (h * h * exponent).exp() * width;
             }
-            let [hi, lo] = ((mass * 4.0 * 65535.0).round() as u16).to_be_bytes();
-            *pixel = [hi, lo, 0, 255];
+            *cell = f16::from_f64(mass);
         }
     }
-    image
+    table
 }

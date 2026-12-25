@@ -381,18 +381,9 @@ void main() {
 MLN_LOC(0) in highp vec4 v_edge;
 #ifdef HEATMAP_POLYGON
 MLN_LOC(1) in highp float v_kind;
-highp float massTexel(ivec2 coord) {
-    return dot(texelFetch(u_integral, coord, 0).rg, vec2(256.0, 1.0) / 1028.0);
-}
-
 highp float mass(highp vec2 uv) {
-    highp vec2 p = clamp(uv, 0.0, 1.0) * 32.0;
-    ivec2 lo = ivec2(floor(p));
-    ivec2 hi = min(lo + ivec2(1), ivec2(32));
-    highp vec2 f = p - vec2(lo);
-    highp float row0 = mix(massTexel(lo), massTexel(ivec2(hi.x, lo.y)), f.x);
-    highp float row1 = mix(massTexel(ivec2(lo.x, hi.y)), massTexel(hi), f.x);
-    return mix(row0, row1, f.y);
+    highp vec2 coord = (uv * 32.0 + 0.5) / 33.0;
+    return textureLod(u_integral, coord, 0.0).r;
 }
 
 highp float tail(highp float t, highp float h, highp float dt, highp float dh) {

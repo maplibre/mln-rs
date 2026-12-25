@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use half::slice::HalfFloatSliceExt as _;
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, globe_ray_matrix, tile_projection_ubo};
 use mln_engine::draw::{
@@ -19,7 +20,7 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::gfx_types::AttributeDataType;
-use mln_gfx::gpu::ShaderKey;
+use mln_gfx::gpu::{ShaderKey, TextureFormat};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -39,7 +40,9 @@ use mln_style::size::Size;
 use mln_style::types::{HeatmapGeometryModeType, TranslateAnchorType};
 
 use super::MAX_HEATMAP_RADIUS;
-use super::shape::{Corner, Neighbor, OWN_THIRD, Shape, ShapeInstance, ShapeTemplate, integral_table};
+use super::shape::{
+    Corner, INTEGRAL_TABLE_SIDE, Neighbor, OWN_THIRD, Shape, ShapeInstance, ShapeTemplate, integral_table,
+};
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapBucket, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
@@ -501,15 +504,22 @@ impl RenderHeatmapLayer {
             if !matches!(shapes.shape, Shape::Line) {
                 shader = shader.with_define(programs::POLYGON);
                 let table = self.integral.get_or_insert_with(|| {
-                    res.image_texture(
-                        Rc::new(integral_table()),
+                    let texture = res.texture(
+                        TextureFormat::R16Float,
                         SamplerState {
-                            filter: TextureFilterType::Nearest,
+                            filter: TextureFilterType::Linear,
                             wrap_u: TextureWrapType::Clamp,
                             wrap_v: TextureWrapType::Clamp,
                             ..Default::default()
                         },
-                    )
+                    );
+                    let data = integral_table();
+                    let bytes = bytemuck::cast_slice::<u16, u8>(data.reinterpret_cast());
+                    let size = mln_gfx::Size::new(INTEGRAL_TABLE_SIDE, INTEGRAL_TABLE_SIDE);
+                    if let Err(error) = res.write_texture(&texture, bytes, size) {
+                        res.fail(format!("Uploading heatmap integral table failed: {error}"));
+                    }
+                    texture
                 });
                 textures[INTEGRAL_SLOT] = Some(table.clone());
             }

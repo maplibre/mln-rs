@@ -342,18 +342,9 @@ Varyings main(VertexInput input) {
 "],
     fragment: &[r"
 #ifdef HEATMAP_POLYGON
-float massTexel(int2 coord) {
-    return dot(integral_texture.Load(int3(coord, 0)).rg, float2(256.0, 1.0) / 1028.0);
-}
-
 float mass(float2 uv) {
-    float2 p = saturate(uv) * 32.0;
-    int2 lo = int2(floor(p));
-    int2 hi = min(lo + int2(1, 1), int2(32, 32));
-    float2 f = p - float2(lo);
-    float row0 = lerp(massTexel(lo), massTexel(int2(hi.x, lo.y)), f.x);
-    float row1 = lerp(massTexel(int2(lo.x, hi.y)), massTexel(hi), f.x);
-    return lerp(row0, row1, f.y);
+    float2 coord = (uv * 32.0 + 0.5) / 33.0;
+    return integral_texture.SampleLevel(integral_sampler, coord, 0.0).r;
 }
 
 float tail(float t, float h, float dt, float dh) {
