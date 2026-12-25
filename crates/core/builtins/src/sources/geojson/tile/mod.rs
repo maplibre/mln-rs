@@ -286,6 +286,7 @@ impl TileIndex {
             features: Arc::new(tile.features),
             whole_polygons: tile.whole_polygons,
             heights: tile.heights,
+            line_distances: tile.line_distances,
         };
         let node = Arc::new(Node { features: Arc::new(parts), bbox, source: Mutex::new(source) });
         // A request that finds the tile before the tiles below it are cut

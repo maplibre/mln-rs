@@ -153,6 +153,7 @@ fn every_shader_source_compiles() {
 fn vertex_format(data_type: AttributeDataType) -> (MTLVertexFormat, usize) {
     match data_type {
         AttributeDataType::Byte2 => (MTLVertexFormat::Char2, 4),
+        AttributeDataType::Byte4 => (MTLVertexFormat::Char4, 4),
         AttributeDataType::UByte4 => (MTLVertexFormat::UChar4, 4),
         AttributeDataType::Short2 => (MTLVertexFormat::Short2, 4),
         AttributeDataType::Short4 => (MTLVertexFormat::Short4, 8),

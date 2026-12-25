@@ -35,7 +35,9 @@ use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
 use crate::layers::line::bucket::{LineBinders, LineBucket, LineMesh};
 use crate::layers::line::dashes::{LineAtlas, LinePatternCap};
-use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex, Position, ViewportCorner, ViewportVertex};
+use crate::layers::line::mesh::{
+    LineLayoutVertex, LinePathVertex, LineProgressVertex, Position, ViewportCorner, ViewportVertex,
+};
 use crate::layers::line::programs;
 use crate::layers::line::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO, LineSDFDrawableUBO,
@@ -846,6 +848,8 @@ impl RenderLineLayer {
             textures = atlases.textures(&shader);
         }
 
+        let path =
+            if has_dasharray || has_pattern { Some(bucket_vertices(geometry, bucket.path.as_ref()?)?) } else { None };
         let gradient = matches!(line_type, LineType::Gradient | LineType::GradientSdf);
         // A gradient has a ramp only where the bucket has clipped lines,
         // whose progress it moved.
@@ -892,6 +896,7 @@ impl RenderLineLayer {
         let ground = dynamic.then(Box::<GroundHeights>::default);
         let vertices = [layout]
             .into_iter()
+            .chain(path.as_ref().map(VertexBinding::of::<LinePathVertex>))
             .chain(progress.as_ref().map(VertexBinding::of::<LineProgressVertex>))
             .chain(height)
             .chain(paint.vertices)

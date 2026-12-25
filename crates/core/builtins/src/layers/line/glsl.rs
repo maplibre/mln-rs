@@ -158,18 +158,22 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
 }
 "
     };
+    (Map, distance) => {
+        "    highp float linesofar = a_path.x - offset * a_path.y * adjustedThickness / ratio;\n"
+    };
+    (Viewport, distance) => {
+        "    highp float linesofar = a_path.x + (-normal.y * outset - offset) * sideways.z;\n"
+    };
     (Map, project) => {
         r"
-    vec2 a_extrude = vec2(a_data.xy) - 128.0;
-    float linesofar = (floor(float(a_data.z) * 0.25) + float(a_data.w) * 64.0) * 2.0;
-    highp float farther = 0.0;
+    vec2 a_extrude = vec2(a_data.xy);
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
+    mediump vec2 offset2 = offset * vec2(a_data.zw) * LINE_NORMAL_SCALE * normal.y;
 
     mediump float ratio = MLN_ELEM(drawableVector).ratio;
 #ifdef PROJECTION_GLOBE
@@ -186,6 +190,7 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
     v_globe_normal = globeSurfaceNormal(extrudedPos, vec2(0.0, 0.0));
     vec4 projected_extrude = gl_Position - projected_no_extrude;
 #else
+    highp float adjustedThickness = 1.0;
     vec4 projected_extrude = MLN_PROJECTION.matrix * vec4(dist / ratio, 0.0, 0.0);
 #ifdef LINE_HEIGHT
     vec2 extrudedPos = pos + (offset2 + dist) / ratio;
@@ -198,7 +203,6 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
     };
     (Viewport, project) => {
         r"
-    float linesofar = float(a_join_data.x) * 2.0;
     vec4 center = projectTileFor3D(pos, a_heights.y);
     vec4 before = projectTileFor3D(vec2(a_neighbors.xy), a_heights.x);
     vec4 after = projectTileFor3D(vec2(a_neighbors.zw), a_heights.z);
@@ -207,8 +211,6 @@ vec3 line_right(vec4 at, vec4 before, vec4 after, vec2 units, float side, float 
     vec2 lengths = a_lengths;
     vec3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     vec2 right = sideways.xy;
-    // Correct the distance at a miter so dashes end across the stroke.
-    highp float farther = (-normal.y * outset - offset) * sideways.z;
     vec2 dist = outset * (-normal.y * right + vec2(right.y, -right.x) * (float(a_join_data.z) - 1.0));
     vec2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     vec4 projected_extrude = vec4(dist * to_clip, 0.0, 0.0);
@@ -460,6 +462,20 @@ pub(crate) const LINE_VIEWPORT: GlslSource = line_source!(Viewport);
 pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
 pub(crate) const LINE_VIEWPORT_ES: GlslEsSource = LINE_VIEWPORT.es(&LINE_DECLARATIONS);
 
+macro_rules! line_phase {
+    () => {
+        r"
+// Each block holds 256 * 256 tile units. Reduce between multiplies
+// to keep the fractional repeat at high zoom.
+highp float line_phase(highp float blocks, highp float period) {
+    if (blocks == 0.0 || period <= 0.0) { return 0.0; }
+    highp float part = mod(blocks, period) * 256.0;
+    return mod(mod(part, period) * 256.0, period) / period;
+}
+"
+    };
+}
+
 macro_rules! line_pattern_source {
     ($kind:ident) => {
         GlslSource {
@@ -472,6 +488,7 @@ MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
 MLN_LOC(3) out float v_linesofar;
+MLN_LOC(13) flat out highp float v_blocks;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(4) out lowp float v_blur;
@@ -552,12 +569,16 @@ void main() {
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
                 project_line!($kind),
-                r"    v_linesofar = linesofar + farther;
+                line_geometry!($kind, distance),
+                r"
+    v_blocks = a_path.z;
+    v_linesofar = linesofar;
 }
 ",
             ),
             fragment: concat!(
                 shadow_sample!(),
+                line_phase!(),
                 r"#ifdef GL_ES
 precision highp float;
 #endif
@@ -566,6 +587,7 @@ MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
 MLN_LOC(3) in float v_linesofar;
+MLN_LOC(13) flat in highp float v_blocks;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(4) in lowp float v_blur;
@@ -676,14 +698,16 @@ void main() {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     vec4 color_a = vec4(0.0);
     if (fade < 1.0) {
-        float x_a = mod(v_linesofar / pattern_size_a.x * aspect_a, 1.0);
+        float phase_a = line_phase(v_blocks, pattern_size_a.x / max(aspect_a, 1e-6));
+        float x_a = mod(v_linesofar / pattern_size_a.x * aspect_a + phase_a, 1.0);
         highp vec2 pos_a = atlas_pos((pattern_tl_a - 1.0) * texel_size, (pattern_br_a - pattern_tl_a + 2.0) * texel_size * vec2(x_a, y));
         pos_a = clamp(pos_a, (pattern_tl_a - 1.0) * texel_size + half_texel, (pattern_br_a + 1.0) * texel_size - half_texel);
         color_a = texture(u_image, pos_a);
     }
     vec4 color_b = vec4(0.0);
     if (fade > 0.0) {
-        float x_b = mod(v_linesofar / pattern_size_b.x * aspect_b, 1.0);
+        float phase_b = line_phase(v_blocks, pattern_size_b.x / max(aspect_b, 1e-6));
+        float x_b = mod(v_linesofar / pattern_size_b.x * aspect_b + phase_b, 1.0);
         highp vec2 pos_b = atlas_pos((pattern_tl_b - 1.0) * texel_size, (pattern_br_b - pattern_tl_b + 2.0) * texel_size * vec2(x_b, y));
         pos_b = clamp(pos_b, (pattern_tl_b - 1.0) * texel_size + half_texel, (pattern_br_b + 1.0) * texel_size - half_texel);
         color_b = texture(u_image, pos_b);
@@ -711,6 +735,7 @@ macro_rules! line_sdf_source {
         GlslSource {
             vertex: concat!(
                 line_constants!(),
+                line_phase!(),
                 line_geometry!($kind, helpers),
                 r"
 
@@ -810,6 +835,7 @@ void main() {
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);",
                 project_line!($kind),
+                line_geometry!($kind, distance),
                 r"
     highp vec2 patternscale_a;
     highp vec2 patternscale_b;
@@ -829,8 +855,10 @@ void main() {
     tex_y_b = tex_y_a;
     v_dash_width = a_dasharray.z;
 #endif
-    v_tex_a = vec2((linesofar + farther) * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2((linesofar + farther) * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
+    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
+    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
+    v_tex_a.x += line_phase(a_path.z, floorwidth / patternscale_a.x);
+    v_tex_b.x += line_phase(a_path.z, floorwidth / patternscale_b.x);
 }
 ",
             ),
