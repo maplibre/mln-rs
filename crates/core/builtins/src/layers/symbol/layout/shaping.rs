@@ -410,6 +410,8 @@ impl SymbolLayout {
                 text.is_some_and(|text| text.icons_in_text) || shaped_text_orientations.vertical.icons_in_text;
             self.color_glyphs_in_text |= text.is_some_and(|text| text.color_glyphs_in_text)
                 || shaped_text_orientations.vertical.color_glyphs_in_text;
+            self.uses_foreground_color_glyphs |= text.is_some_and(|text| text.uses_foreground_color_glyphs)
+                || shaped_text_orientations.vertical.uses_foreground_color_glyphs;
             if text.is_some() || shaped_icon.is_some() {
                 let shaped = ShapedFeature {
                     text: shaped_text_orientations,

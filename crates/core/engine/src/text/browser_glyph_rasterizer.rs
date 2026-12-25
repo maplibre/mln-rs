@@ -258,7 +258,7 @@ impl Canvas {
                 left: f32::from(Glyph::BORDER_SIZE) + 0.5,
                 top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
                 advance: (measured.width() / scale).round() as u32,
-                is_double_resolution: true,
+                texture_scale: [TEXTURE_SCALE as f32, TEXTURE_SCALE as f32],
                 is_color: false,
             };
             placed.push((orig_idx, col, row, glyph_id, metrics));

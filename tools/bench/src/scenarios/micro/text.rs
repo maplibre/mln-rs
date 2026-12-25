@@ -276,7 +276,7 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let labels = labels(&fixtures, tile);
     let font_stack = vec![FONT.to_owned()];
     let mut positions = GlyphPositions::new();
-    let font_positions = positions.entry(font_stack_hash(&font_stack)).or_default();
+    let font_positions = positions.glyphs.entry(font_stack_hash(&font_stack)).or_default();
     for range in glyph_ranges(&labels) {
         for glyph in parse_glyph_pbf(range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
             font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));

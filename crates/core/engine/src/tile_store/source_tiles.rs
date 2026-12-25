@@ -796,13 +796,32 @@ impl SourceTiles {
                     return;
                 }
                 // A new pixel ratio lays the tile out again, as do a new
-                // glyphs URL and new font faces, whose glyphs its labels then
-                // get, without the relayout that drops the cached tiles.
+                // glyphs URL, new font faces, or a paint update that
+                // invalidates baked foreground-tinted color glyphs, without
+                // the relayout that drops the cached tiles.
                 let laid_out_otherwise = tile.tile().pipeline.layout().is_some_and(|layout| {
                     layout.params.pixel_ratio != parameters.pixel_ratio
                         || layout.style.as_ref().is_some_and(|laid| !laid.glyphs_as(&style))
                 });
-                if relayout || laid_out_otherwise {
+                let view_zoom = parameters.view.zoom() as f32;
+                let paint_relayouts = tile.tile().contents().and_then(Contents::geometry).is_some_and(|geometry| {
+                    let is_active = tile.tile().pipeline.is_active();
+                    let pending_layout = is_active.then(|| tile.tile().pipeline.layout()).flatten();
+                    let pending_layers =
+                        pending_layout.and_then(|layout| layout.style.as_deref()).map(|s| s.layers.as_slice());
+                    let pending_view_zoom = pending_layout.map(|layout| layout.params.view_zoom);
+                    geometry.result.paint_update_relayouts(pending_layers, pending_view_zoom, &style.layers, view_zoom)
+                        || (geometry.answer.atlas_overflowed
+                            && !is_active
+                            && tile
+                                .tile()
+                                .pipeline
+                                .layout()
+                                .and_then(|layout| layout.style.as_ref())
+                                .is_some_and(|laid| !Arc::ptr_eq(laid, &style)))
+                });
+                if relayout || laid_out_otherwise || paint_relayouts {
+                    tile.set_view_zoom(view_zoom);
                     tile.set_style(&style, parameters.pixel_ratio, parameters.subdivision_granularity);
                 }
             });
@@ -1154,20 +1173,45 @@ impl SourceTiles {
     }
 
     /// Brings the rendered tiles' buckets up to date with the source's
-    /// feature state, and adds the buckets whose vertex data that changed to
-    /// `changed`.
-    pub(crate) fn coalesce_feature_state(&mut self, changed: &mut ChangedBuckets) {
-        let SourceTiles { info, tiles, rendered, .. } = self;
-        info.feature_state.coalesce_changes(
-            |apply| {
-                for entry in rendered.values() {
-                    if let Some(shown) = tiles.get_mut(&entry.key).and_then(|slot| slot.tile.shown.as_mut()) {
-                        apply(shown);
+    /// feature state, adds the buckets whose vertex data that changed to
+    /// `changed`, and re-lays out any tiles whose baked atlas dependencies
+    /// changed with feature state.
+    pub(crate) fn coalesce_feature_state(&mut self, changed: &mut ChangedBuckets, ctx: &mut StoreContext) {
+        let mut relayout_tiles = Vec::new();
+        {
+            let SourceTiles { info, tiles, rendered, .. } = self;
+            let before_version = info.feature_state.version();
+            info.feature_state.coalesce_changes(
+                |apply| {
+                    for entry in rendered.values() {
+                        if let Some(shown) = tiles.get_mut(&entry.key).and_then(|slot| slot.tile.shown.as_mut())
+                            && apply(shown)
+                            && !relayout_tiles.contains(&entry.key)
+                        {
+                            relayout_tiles.push(entry.key);
+                        }
+                    }
+                },
+                changed,
+            );
+            let after_version = info.feature_state.version();
+            if after_version != before_version {
+                for (key, slot) in tiles.iter() {
+                    let stale_work = slot.tile.pipeline.layout().is_some_and(|layout| {
+                        layout.feature_state_version().is_some_and(|version| version != after_version)
+                            && layout.dependencies().is_some_and(|deps| deps.glyphs.has_feature_state_foreground)
+                    });
+                    if stale_work && !relayout_tiles.contains(key) {
+                        relayout_tiles.push(*key);
                     }
                 }
-            },
-            changed,
-        );
+            }
+        }
+        for key in relayout_tiles {
+            self.update(&key, ctx, |tile| {
+                tile.relayout();
+            });
+        }
     }
 
     pub(crate) fn set_cache_enabled(&mut self, enable: bool) {

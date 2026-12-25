@@ -107,10 +107,8 @@ impl crate::source::source_state::FeatureStateTarget for Shown {
         &mut self,
         states: &crate::layer::bucket::LayerFeatureStates,
         changed: &mut crate::layer::layer_drawing::ChangedBuckets,
-    ) {
-        if let Some(contents) = self.contents.geometry_mut() {
-            contents.set_feature_state(states, changed);
-        }
+    ) -> bool {
+        self.contents.geometry_mut().is_some_and(|contents| contents.set_feature_state(states, changed))
     }
 }
 

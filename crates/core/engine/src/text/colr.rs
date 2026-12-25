@@ -1,34 +1,30 @@
-//! Software rasterizer for OpenType `COLRv0` and `COLRv1` color glyphs
-//! (with `CPAL` palettes), built on `skrifa`'s paint graph traversal and
-//! `ab_glyph_rasterizer`.
-//!
-//! Color glyphs are rasterized at 2x resolution (`COLOR_FONT_SIZE`, 48 px/em)
-//! without an SDF border into premultiplied sRGBA bitmaps, aligned to the same
-//! baseline and horizontal advance as monochrome 24 px SDF glyphs.
+//! Software rasterizer for OpenType color glyphs:
+//! - `COLRv0` and `COLRv1` (with `CPAL` palettes, overrides, and `0xFFFF`
+//!   foreground tinting) via `skrifa`'s paint graph traversal and
+//!   `ab_glyph_rasterizer`, rasterized at the requested demand-scaled ppem
+//!   bucket (`24, 48, 96, 192 px/em`) in premultiplied linear-light RGB;
+//! - `sbix` and `CBDT`/`CBLC` embedded color bitmap strikes, decoded natively
+//!   and downsampled only when significantly larger than the target ppem.
 
 use std::cell::Cell;
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
-use skrifa::font::glyph::color::{Brush, Color, ColorGlyph, ColorStop, CompositeMode, Extend, PaintSink};
+use skrifa::font::glyph::bitmap::{BitmapSource, Pixels};
+use skrifa::font::glyph::color::{Brush, ColorGlyph, ColorStop, CompositeMode, Extend, PaintSink};
 use skrifa::font::glyph::outline::{DrawOptions, OutlineGlyphs, TransformSink};
 use skrifa::raw::types::{BoundingBox, Matrix};
 use skrifa::{DrawMemory, GlyphId};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
+use crate::text::glyph::{ColorVariant, Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
 use crate::text::rasterize::{Outline, Segment, flatten_cubic, flatten_quad};
-
-/// Rasterization scale relative to `SDF_FONT_SIZE` (24 px/em -> 48 px/em).
-const COLOR_SCALE: u32 = 2;
-const COLOR_FONT_SIZE: i32 = SDF_FONT_SIZE * COLOR_SCALE as i32;
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
 const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
 
-/// Maximum pixel count of a single color glyph bitmap (bounded by
-/// `Glyph::MAX_COLOR_DIMENSION` on each axis).
+/// Maximum pixel dimension of a single color glyph bitmap on each axis.
 const MAX_DIMENSION: u32 = Glyph::MAX_COLOR_DIMENSION;
 
 /// Premultiplied linear-light RGBA pixel in `[0.0, 1.0]`.
@@ -51,16 +47,69 @@ thread_local! {
     static COLR_SCRATCH: Cell<ColrScratch> = Cell::new(ColrScratch::default());
 }
 
-/// Rasterizes `glyph` as a `COLRv0`/`COLRv1` premultiplied RGBA glyph.
+/// Paint sink that inspects only palette indices to detect whether a `COLR`
+/// glyph references the `0xFFFF` foreground sentinel.
+struct ForegroundDetector(bool);
+
+impl PaintSink for ForegroundDetector {
+    fn push_transform(&mut self, _transform: Matrix<f32>) {}
+    fn pop_transform(&mut self) {}
+    fn push_clip_glyph(&mut self, _glyph: GlyphId) {}
+    fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {}
+    fn pop_clip(&mut self) {}
+    fn push_layer(&mut self, _composite_mode: CompositeMode) {}
+    fn pop_layer_with_mode(&mut self, _composite_mode: CompositeMode) {}
+
+    fn fill(&mut self, brush: Brush<'_>) {
+        if self.0 {
+            return;
+        }
+        match brush {
+            Brush::Solid { palette_index, .. } => {
+                if palette_index == FOREGROUND_PALETTE_INDEX {
+                    self.0 = true;
+                }
+            }
+            Brush::LinearGradient { color_stops, .. }
+            | Brush::RadialGradient { color_stops, .. }
+            | Brush::SweepGradient { color_stops, .. } => {
+                if color_stops.iter().any(|s| s.palette_index == FOREGROUND_PALETTE_INDEX) {
+                    self.0 = true;
+                }
+            }
+        }
+    }
+}
+
+/// Returns `true` if `color_glyph`'s paint graph references the `0xFFFF`
+/// foreground color sentinel.
+pub(crate) fn uses_foreground(color_glyph: &ColorGlyph<'_>) -> bool {
+    let mut detector = ForegroundDetector(false);
+    let _ = color_glyph.paint(&mut detector);
+    detector.0
+}
+
+/// Returns whether this target can decode the pixel format of a bitmap strike.
+pub(crate) fn supports_bitmap_pixels(pixels: Pixels<'_>) -> bool {
+    matches!(pixels, Pixels::Bgra(_) | Pixels::Png(_))
+}
+
+/// Rasterizes `glyph` as a `COLRv0`/`COLRv1` premultiplied RGBA glyph at
+/// `variant.scale * 24 px/em`, tinting any `0xFFFF` foreground references with
+/// `variant.foreground` and reading colors from `face`'s resolved `CPAL`
+/// palette.
 ///
 /// Returns `None` if the font has no `COLR`/`CPAL` definition for `glyph` or
-/// if painting the glyph fails (for example, on a malformed paint cycle), so
-/// the caller can fall back to the monochrome outline path.
-pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID) -> Option<Glyph> {
+/// if painting fails (for example, on a malformed paint cycle), so the caller
+/// can fall back to bitmap strikes or monochrome outlines.
+pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorVariant) -> Option<Glyph> {
     let font = face.font()?;
+    let palette = face.resolved_palette();
+    if palette.is_empty() {
+        return None;
+    }
     let id = GlyphId::new(u32::from(glyph.code));
     let color_glyph = font.color_glyphs().get(id)?;
-    let palette = font.palettes().get(0)?;
     let upem = font.units_per_em();
     if upem == 0 {
         return None;
@@ -70,19 +119,24 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID) -> Option<Glyph
     let advance = advance_1x.round().max(0.0) as u32;
 
     let extents = color_glyph.extents().ok()?;
-    let scale_f64 = f64::from(COLOR_FONT_SIZE) / f64::from(upem);
-    let scale = scale_f64 as f32;
-    let x_min = f64::from(extents.x_bearing) * scale_f64;
-    let x_max = f64::from(extents.x_bearing + extents.width) * scale_f64;
-    let y_max = f64::from(extents.y_bearing) * scale_f64;
-    let y_min = f64::from(extents.y_bearing - extents.height) * scale_f64;
+    let mut texture_scale = f64::from(variant.scale.max(1));
+    let mut scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
 
+    let bounds = |s: f64| {
+        let x_min = f64::from(extents.x_bearing) * s;
+        let x_max = f64::from(extents.x_bearing + extents.width) * s;
+        let y_max = f64::from(extents.y_bearing) * s;
+        let y_min = f64::from(extents.y_bearing - extents.height) * s;
+        (x_min, y_min, x_max, y_max)
+    };
+    let (mut x_min, mut y_min, mut x_max, mut y_max) = bounds(scale_f64);
     if ![x_min, x_max, y_min, y_max].iter().all(|v| v.is_finite()) {
         return None;
     }
 
-    let (left_px, bottom_px, right_px, top_px) = (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
-    let (width_f, height_f) = (right_px - left_px, top_px - bottom_px);
+    let (mut left_px, mut bottom_px, mut right_px, mut top_px) =
+        (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
+    let (mut width_f, mut height_f) = (right_px - left_px, top_px - bottom_px);
 
     if width_f <= 0.0 || height_f <= 0.0 {
         return Some(Glyph {
@@ -91,8 +145,23 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID) -> Option<Glyph
             metrics: GlyphMetrics { advance, ..Default::default() },
         });
     }
-    if width_f > f64::from(MAX_DIMENSION)
-        || height_f > f64::from(MAX_DIMENSION)
+
+    // Clamp oversized glyphs smoothly to MAX_DIMENSION by reducing texture_scale
+    // rather than dropping the glyph when a wide shield is requested at 4x/8x.
+    let max_dim = f64::from(MAX_DIMENSION);
+    if width_f > max_dim || height_f > max_dim {
+        let shrink = (max_dim - 2.0) / width_f.max(height_f);
+        texture_scale *= shrink;
+        scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
+        (x_min, y_min, x_max, y_max) = bounds(scale_f64);
+        (left_px, bottom_px, right_px, top_px) = (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
+        (width_f, height_f) = (right_px - left_px, top_px - bottom_px);
+    }
+
+    if width_f <= 0.0
+        || height_f <= 0.0
+        || width_f > max_dim
+        || height_f > max_dim
         || ![left_px, bottom_px, right_px, top_px].iter().all(|v| (-32768.0..=32767.0).contains(v))
     {
         return Some(Glyph {
@@ -109,8 +178,9 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID) -> Option<Glyph
         let result = paint_to_rgba(
             &color_glyph,
             font.outline_glyphs(),
-            palette.colors(),
-            scale,
+            palette,
+            variant.foreground_rgba(),
+            scale_f64 as f32,
             left_px as f32,
             top_px as f32,
             width,
@@ -121,25 +191,191 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID) -> Option<Glyph
         result
     })?;
 
-    let scale_1x = COLOR_SCALE as f32;
+    let scale_1x = texture_scale as f32;
     let metrics = GlyphMetrics {
-        width: (width as u32).div_ceil(COLOR_SCALE),
-        height: (height as u32).div_ceil(COLOR_SCALE),
+        width: (width as f32 / scale_1x).ceil() as u32,
+        height: (height as f32 / scale_1x).ceil() as u32,
         left: left_px as f32 / scale_1x,
         top: top_px as f32 / scale_1x - (SDF_FONT_SIZE as f32 + f32::from(Glyph::BORDER_SIZE)),
         advance,
-        is_double_resolution: true,
+        texture_scale: [scale_1x, scale_1x],
         is_color: true,
     };
 
     Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(painted), metrics })
 }
 
+/// Decodes an embedded `sbix` or `CBDT`/`CBLC` color bitmap strike closest to
+/// `scale * 24 px/em`, preserving native resolution unless downsampling is
+/// needed to avoid severe minification aliasing or exceeding `MAX_DIMENSION`.
+pub(crate) fn rasterize_bitmap_glyph(face: &Face, glyph: GlyphID, scale: u8) -> Option<Glyph> {
+    let font = face.font()?;
+    let strikes = font.bitmap_strikes();
+    if !matches!(strikes.source(), Some(BitmapSource::Sbix | BitmapSource::Cbdt)) {
+        return None;
+    }
+    let upem = font.units_per_em();
+    if upem == 0 {
+        return None;
+    }
+    let id = GlyphId::new(u32::from(glyph.code));
+    let target_ppem = (SDF_FONT_SIZE as f32) * f32::from(scale.max(1));
+    let bitmap = strikes.select_bitmap(id, Some(target_ppem))?;
+    let ppem_x = f32::from(bitmap.ppem_x());
+    let ppem_y = f32::from(bitmap.ppem_y());
+    if ppem_x <= 0.0 || ppem_y <= 0.0 {
+        return None;
+    }
+
+    let mut img = match bitmap.pixels() {
+        Pixels::Bgra(bgra) => {
+            let (w, h) = (bgra.width(), bgra.height());
+            if w == 0 || h == 0 {
+                return None;
+            }
+            let mut rgba = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(4));
+            for chunk in bgra.data().as_chunks::<4>().0 {
+                let [b, g, r, a] = *chunk;
+                // Keep premultiplied invariant r, g, b <= a.
+                rgba.extend_from_slice(&[r.min(a), g.min(a), b.min(a), a]);
+            }
+            PremultipliedImage::from_vec(Size::new(w, h), rgba)
+        }
+        Pixels::Png(bytes) => crate::image::decode_png(bytes).ok()?,
+        Pixels::Mask(_) => return None,
+    };
+
+    let (src_w, src_h) = (img.size.width, img.size.height);
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+
+    // Downsample only when the strike exceeds MAX_DIMENSION or either strike
+    // axis is more than 2x larger than the target ppem (e.g. a 160ppem Apple
+    // emoji strike drawn for a 24px label). Scale each axis against its own
+    // ppem so anisotropic CBDT strikes keep their logical proportions.
+    let mut effective_ppem_x = ppem_x;
+    let mut effective_ppem_y = ppem_y;
+    let oversize = src_w > MAX_DIMENSION || src_h > MAX_DIMENSION;
+    if oversize || ppem_x.max(ppem_y) > target_ppem * 2.0 {
+        let mut factor_x = if ppem_x > target_ppem * 2.0 { target_ppem / ppem_x } else { 1.0 };
+        let mut factor_y = if ppem_y > target_ppem * 2.0 { target_ppem / ppem_y } else { 1.0 };
+        let max_dim = MAX_DIMENSION as f32;
+        if src_w as f32 * factor_x > max_dim {
+            factor_x = max_dim / src_w as f32;
+        }
+        if src_h as f32 * factor_y > max_dim {
+            factor_y = max_dim / src_h as f32;
+        }
+        let dst_w = ((src_w as f32 * factor_x).round() as u32).clamp(1, MAX_DIMENSION);
+        let dst_h = ((src_h as f32 * factor_y).round() as u32).clamp(1, MAX_DIMENSION);
+        if dst_w < src_w || dst_h < src_h {
+            img = downsample_premul_rgba(&img, dst_w, dst_h);
+            effective_ppem_x = ppem_x * (dst_w as f32 / src_w as f32);
+            effective_ppem_y = ppem_y * (dst_h as f32 / src_h as f32);
+        }
+    }
+
+    let advance_1x = if let Some(adv_px) = bitmap.h_advance() {
+        adv_px as f32 * (SDF_FONT_SIZE as f32) / ppem_x
+    } else {
+        face.scaler().map_or(0.0, |scaler| scaler.linear_glyph_metrics().h_advance(id))
+    };
+    let advance = advance_1x.round().max(0.0) as u32;
+
+    let extents = bitmap.extents();
+    let fu_to_1x = (SDF_FONT_SIZE as f32) / f32::from(upem);
+    let left_1x = (bitmap.x_bearing() as f32 + extents.x_bearing) * fu_to_1x;
+    let top_1x = (bitmap.y_bearing() as f32 + extents.y_bearing) * fu_to_1x;
+    let texture_scale_x = effective_ppem_x / (SDF_FONT_SIZE as f32);
+    let texture_scale_y = effective_ppem_y / (SDF_FONT_SIZE as f32);
+    if !texture_scale_x.is_finite() || texture_scale_x <= 0.0 || !texture_scale_y.is_finite() || texture_scale_y <= 0.0
+    {
+        return None;
+    }
+
+    let metrics = GlyphMetrics {
+        width: (img.size.width as f32 / texture_scale_x).ceil() as u32,
+        height: (img.size.height as f32 / texture_scale_y).ceil() as u32,
+        left: left_1x,
+        top: top_1x - (SDF_FONT_SIZE as f32 + f32::from(Glyph::BORDER_SIZE)),
+        advance,
+        texture_scale: [texture_scale_x, texture_scale_y],
+        is_color: true,
+    };
+
+    Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(img), metrics })
+}
+
+/// Box/area-filter downsampling of a premultiplied sRGBA image in linear light.
+fn downsample_premul_rgba(src: &PremultipliedImage, dst_w: u32, dst_h: u32) -> PremultipliedImage {
+    let (sw, sh) = (src.size.width as usize, src.size.height as usize);
+    let (dw, dh) = (dst_w as usize, dst_h as usize);
+    let src_px = src.data.as_chunks::<4>().0;
+    let mut out = vec![0u8; dw * dh * 4];
+    let dst_px = out.as_chunks_mut::<4>().0;
+    let scale_x = sw as f32 / dw as f32;
+    let scale_y = sh as f32 / dh as f32;
+
+    for dy in 0..dh {
+        let sy0 = dy as f32 * scale_y;
+        let sy1 = (dy + 1) as f32 * scale_y;
+        let iy0 = (sy0.floor() as usize).min(sh.saturating_sub(1));
+        let iy1 = (sy1.ceil() as usize).min(sh);
+        for dx in 0..dw {
+            let sx0 = dx as f32 * scale_x;
+            let sx1 = (dx + 1) as f32 * scale_x;
+            let ix0 = (sx0.floor() as usize).min(sw.saturating_sub(1));
+            let ix1 = (sx1.ceil() as usize).min(sw);
+            let mut acc = [0.0f32; 4];
+            let mut w_sum = 0.0f32;
+            for iy in iy0..iy1 {
+                let wy = (sy1.min((iy + 1) as f32) - sy0.max(iy as f32)).max(0.0);
+                let row = iy * sw;
+                for ix in ix0..ix1 {
+                    let wx = (sx1.min((ix + 1) as f32) - sx0.max(ix as f32)).max(0.0);
+                    let w = wx * wy;
+                    w_sum += w;
+                    if let Some(&[r, g, b, a]) = src_px.get(row + ix)
+                        && a > 0
+                    {
+                        let af = f32::from(a) / 255.0;
+                        let r_lin = srgb_to_linear((f32::from(r) / 255.0 / af).clamp(0.0, 1.0)) * af;
+                        let g_lin = srgb_to_linear((f32::from(g) / 255.0 / af).clamp(0.0, 1.0)) * af;
+                        let b_lin = srgb_to_linear((f32::from(b) / 255.0 / af).clamp(0.0, 1.0)) * af;
+                        acc[0] += r_lin * w;
+                        acc[1] += g_lin * w;
+                        acc[2] += b_lin * w;
+                        acc[3] += af * w;
+                    }
+                }
+            }
+            if w_sum > 0.0
+                && let Some(dst) = dst_px.get_mut(dy * dw + dx)
+            {
+                let inv = 1.0 / w_sum;
+                let pix = [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv];
+                let a_f = pix[3].clamp(0.0, 1.0);
+                let a = to_u8(a_f);
+                if a > 0 {
+                    let lin = unpremul(pix);
+                    dst[0] = to_u8(linear_to_srgb(lin[0]) * a_f).min(a);
+                    dst[1] = to_u8(linear_to_srgb(lin[1]) * a_f).min(a);
+                    dst[2] = to_u8(linear_to_srgb(lin[2]) * a_f).min(a);
+                    dst[3] = a;
+                }
+            }
+        }
+    }
+    PremultipliedImage::from_vec(Size::new(dst_w, dst_h), out)
+}
+
 #[expect(clippy::too_many_arguments, reason = "internal helper passing raster dimensions and scratch buffers")]
 fn paint_to_rgba(
     color_glyph: &ColorGlyph<'_>,
     outlines: OutlineGlyphs<'_>,
-    palette: &[Color],
+    palette: &[[u8; 4]],
+    foreground: [u8; 4],
     scale: f32,
     left_px: f32,
     top_px: f32,
@@ -147,7 +383,8 @@ fn paint_to_rgba(
     height: usize,
     scratch: &mut ColrScratch,
 ) -> Option<PremultipliedImage> {
-    let mut painter = SoftwarePainter::new(outlines, palette, scale, left_px, top_px, width, height, scratch);
+    let mut painter =
+        SoftwarePainter::new(outlines, palette, foreground, scale, left_px, top_px, width, height, scratch);
     color_glyph.paint(&mut painter).ok()?;
     Some(painter.finish())
 }
@@ -235,7 +472,8 @@ struct PremulStop {
 
 struct SoftwarePainter<'a> {
     outlines: OutlineGlyphs<'a>,
-    palette: &'a [Color],
+    palette: &'a [[u8; 4]],
+    foreground: [u8; 4],
     scale: f32,
     left_px: f32,
     top_px: f32,
@@ -254,7 +492,8 @@ impl<'a> SoftwarePainter<'a> {
     #[expect(clippy::too_many_arguments, reason = "internal painter state constructor")]
     fn new(
         outlines: OutlineGlyphs<'a>,
-        palette: &'a [Color],
+        palette: &'a [[u8; 4]],
+        foreground: [u8; 4],
         scale: f32,
         left_px: f32,
         top_px: f32,
@@ -265,6 +504,7 @@ impl<'a> SoftwarePainter<'a> {
         SoftwarePainter {
             outlines,
             palette,
+            foreground,
             scale,
             left_px,
             top_px,
@@ -291,22 +531,22 @@ impl<'a> SoftwarePainter<'a> {
         }
     }
 
-    /// Resolves a CPAL color entry into premultiplied linear-light RGBA, as
-    /// required by OpenType CPAL/COLR for gradient interpolation and blending.
+    /// Resolves a CPAL color entry (or `0xFFFF` foreground color) into
+    /// premultiplied linear-light RGBA, as required by OpenType CPAL/COLR for
+    /// gradient interpolation and blending.
     fn resolve_color(&self, palette_index: u16, alpha_multiplier: f32) -> Rgba {
         let a_mul = alpha_multiplier.clamp(0.0, 1.0);
-        let (r, g, b, a) = if palette_index == FOREGROUND_PALETTE_INDEX {
-            (0.0, 0.0, 0.0, a_mul)
-        } else if let Some(record) = self.palette.get(usize::from(palette_index)) {
-            (
-                srgb_to_linear(f32::from(record.red) / 255.0),
-                srgb_to_linear(f32::from(record.green) / 255.0),
-                srgb_to_linear(f32::from(record.blue) / 255.0),
-                (f32::from(record.alpha) / 255.0) * a_mul,
-            )
+        let [red, green, blue, alpha] = if palette_index == FOREGROUND_PALETTE_INDEX {
+            self.foreground
+        } else if let Some(&rgba) = self.palette.get(usize::from(palette_index)) {
+            rgba
         } else {
             return [0.0; 4];
         };
+        let r = srgb_to_linear(f32::from(red) / 255.0);
+        let g = srgb_to_linear(f32::from(green) / 255.0);
+        let b = srgb_to_linear(f32::from(blue) / 255.0);
+        let a = (f32::from(alpha) / 255.0) * a_mul;
         [r * a, g * a, b * a, a]
     }
 

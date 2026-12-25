@@ -21,7 +21,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::image::image_store::{ImageDependencies, ImageType};
-use crate::layer::bucket::Bucket;
+use crate::layer::bucket::{Bucket, LayoutFeatureStates};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::{FilterGroups, Selected, SelectedIter};
 use crate::layer::layer_resource::LayoutResourceKey;
@@ -82,6 +82,8 @@ pub struct LayoutParameters<'a> {
     pub(crate) unavailable_images: &'a UnavailableImages,
     /// The tile's feature groups, shared by the layouts' filters.
     pub(crate) filter_groups: &'a mut FilterGroups,
+    /// The source's current feature states, when non-empty.
+    pub(crate) feature_states: Option<&'a LayoutFeatureStates>,
 }
 
 /// What a layout reads of its tile while it selects features.
@@ -110,6 +112,14 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
         f64::from(self.tile().overscaled_z)
     }
 
+    /// The map's current view zoom, used to evaluate composite `text-color`
+    /// expressions for `COLR` `0xFFFF` glyphs with the same zoom semantics as
+    /// paint-time shader interpolation.
+    #[must_use]
+    pub fn view_zoom(&self) -> f32 {
+        self.parameters.bucket_parameters.view_zoom
+    }
+
     /// How the map renders.
     #[must_use]
     pub fn mode(&self) -> MapMode {
@@ -133,6 +143,15 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     #[must_use]
     pub fn world(&self) -> &'a WorldMapping {
         &self.parameters.bucket_parameters.world
+    }
+
+    /// The source's current feature states for the layout's source layer, if
+    /// any feature on that source layer has state set.
+    #[must_use]
+    pub fn feature_state(&self, id: &mln_style::feature::Identifier) -> Option<&'a mln_style::feature::FeatureState> {
+        let states = self.parameters.feature_states?.get(self.source_layer_name())?;
+        let key = crate::tile::feature::feature_id_to_string(id)?;
+        states.get(&key)
     }
 
     /// What the layout properties evaluate with: the tile's zoom and the

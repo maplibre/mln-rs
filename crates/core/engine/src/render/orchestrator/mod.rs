@@ -155,6 +155,10 @@ pub(crate) struct RenderOrchestrator {
     /// layer draws across frames.
     draw_epochs: DrawFrameEpochs,
     draw_frame_state: Option<DrawFrameState>,
+    /// Bucket vertex changes produced by feature-state coalescing that have not
+    /// yet been delivered to layers/terrain (e.g. across an incomplete still
+    /// frame that returned `None`).
+    pending_changed_buckets: ChangedBuckets,
 
     /// Last, so that they drop after the fields above: the render sources'
     /// tiles free their data on the thread pool (`drop_on_workers`).
@@ -242,6 +246,7 @@ impl RenderOrchestrator {
             tile_projections: TileProjections::default(),
             draw_epochs: DrawFrameEpochs::default(),
             draw_frame_state: None,
+            pending_changed_buckets: ChangedBuckets::default(),
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             _wait_for_drops: WaitOnDrop(drops.clone()),
             thread_pool,
@@ -421,6 +426,14 @@ impl RenderOrchestrator {
         #[cfg(feature = "bench")]
         crate::bench::observe_cover(&self.view, &self.tile_store);
 
+        // Coalesce feature state before driving tiles so any bucket whose
+        // baked atlas dependencies depend on feature state (e.g. `COLR`
+        // `0xFFFF` foreground glyphs) starts relaying out in this update and
+        // counts toward `frame.loaded`. Dirty marks accumulate on
+        // `pending_changed_buckets` so an incomplete still frame returning
+        // `None` below cannot drop them.
+        self.coalesce_feature_states();
+
         // A synchronous source's tile laid out by its answer isn't in this
         // update's render tiles yet: the next update has it.
         let answered = self.tile_store.drive();
@@ -464,10 +477,9 @@ impl RenderOrchestrator {
             return None;
         }
 
-        // The buckets whose vertex data the frame's feature state and symbol
-        // placement change, which the draws that copied it copy again.
-        let mut changed_buckets = ChangedBuckets::default();
-        self.update_render_tiles(&mut frame, &mut changed_buckets);
+        // Compute the tiles' matrices for the frame and give each layer its
+        // tiles.
+        self.update_render_tiles(&mut frame);
         self.update_layer_tiles(update_parameters, &frame);
 
         frame.symbols_started = Instant::now();
@@ -485,6 +497,7 @@ impl RenderOrchestrator {
 
         // The buckets of the layers that place, and of those that draw
         // buckets other layers place, follow the placement.
+        let mut changed_buckets = std::mem::take(&mut self.pending_changed_buckets);
         self.placements.update(
             &frame.transform.view,
             update_parameters.mode,
@@ -516,6 +529,7 @@ impl RenderOrchestrator {
         self.leave_layers();
 
         self.placements.forget_buckets();
+        self.pending_changed_buckets = ChangedBuckets::default();
 
         self.tile_store.images_mut().clear();
         self.tile_store.glyphs().evict(&VecSet::new());

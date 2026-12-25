@@ -1,8 +1,8 @@
 #[cfg(not(target_family = "wasm"))]
 use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "font-face-shaper"))]
 use mln_style::error::Error;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "font-face-shaper"))]
 use mln_style::size::Size;
 
 /// The image formats `decode_image` recognizes, by their magic bytes.
@@ -82,7 +82,7 @@ pub(crate) fn decode_image_straight(data: &[u8]) -> Result<UnassociatedImage, Er
 
 /// The output buffer belongs to us, outside the codecs' own memory limits.
 /// Count the final RGBA pixels even when the decoder writes fewer channels.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "font-face-shaper"))]
 pub(super) fn rgba_buffer(size: Size, format: &str) -> Result<Vec<u8>, Error> {
     const MAX_PIXELS: u64 = 4096 * 4096;
     if size.area() > MAX_PIXELS {
@@ -97,7 +97,7 @@ pub(super) fn rgba_buffer(size: Size, format: &str) -> Result<Vec<u8>, Error> {
 
 /// Widens the pixels of `N` bytes packed at the front of `data` to the
 /// four-byte pixels that fill it, each by `to_rgba`, in place.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), feature = "font-face-shaper"))]
 pub(crate) fn expand_to_rgba<const N: usize>(data: &mut [u8], to_rgba: impl Fn([u8; N]) -> [u8; 4]) {
     // Back to front: a pixel's wider copy lands at or past where it was, so
     // it overwrites only pixels already widened.

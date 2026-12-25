@@ -383,17 +383,23 @@ fn queries_and_feature_state_read_the_shown_contents() {
     // A feature state edit reaches the shown contents, over their data.
     let mut state = mln_style::feature::FeatureState::new();
     state.insert("hover".to_owned(), mln_style::feature::Value::Bool(true));
-    let (source, _) = tile.store.source_mut(key).expect("the source");
+    let (source, ctx) = tile.store.source_mut(key).expect("the source");
     source.info.feature_state.update_state(None, "1", &state);
-    source.coalesce_feature_state(&mut ChangedBuckets::default());
+    source.coalesce_feature_state(&mut ChangedBuckets::default(), ctx);
     let version = source.info.feature_state.version();
     let shown_version = |tile: &OneTile| tile.tile().shown.as_ref().expect("contents").feature_state_version;
     // Not rendered, so the coalesce left it.
     assert_eq!(shown_version(&tile), 0);
     tile.with(|tile| {
         let (info, tile) = tile.parts();
-        info.feature_state
-            .coalesce_changes(|apply| tile.shown.as_mut().into_iter().for_each(apply), &mut ChangedBuckets::default());
+        info.feature_state.coalesce_changes(
+            |apply| {
+                if let Some(shown) = tile.shown.as_mut() {
+                    let _ = apply(shown);
+                }
+            },
+            &mut ChangedBuckets::default(),
+        );
     });
     assert_eq!(shown_version(&tile), version);
 
@@ -772,6 +778,7 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
         let contents = tiles.tile_at(id).contents().and_then(Contents::geometry).expect("a layout");
         let glyphs = &contents.answer.resolved.glyphs;
         glyphs
+            .glyphs
             .values()
             .flat_map(|positions| positions.iter())
             .any(|(id, position)| id.char() == Some('a') && position.is_some())

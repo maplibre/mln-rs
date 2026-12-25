@@ -38,7 +38,7 @@ use crate::render::orchestrator::drop_on_workers;
 use crate::render::tile::ViewPlace;
 use crate::source::source_state::SourceFeatureState;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{GlyphID, GlyphPositions};
+use crate::text::glyph::{ColorVariant, GlyphID, GlyphPositions};
 use crate::text::glyph_store::{GlyphRanges, ShapeResults};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::feature::Feature;
@@ -260,16 +260,56 @@ impl LayoutResult {
         Some(result)
     }
 
+    /// Whether any bucket in this layout has baked atlas dependencies
+    /// invalidated by a paint-only update in `next_layers` or by `view_zoom`.
+    /// When `pending_layers` is `Some`, a relayout for those layers at
+    /// `pending_view_zoom` is already active and `next_layers` / `view_zoom`
+    /// are compared against it instead.
+    pub(crate) fn paint_update_relayouts(
+        &self,
+        pending_layers: Option<&[Arc<dyn ErasedEvaluatedLayer>]>,
+        pending_view_zoom: Option<f32>,
+        next_layers: &[Arc<dyn ErasedEvaluatedLayer>],
+        view_zoom: f32,
+    ) -> bool {
+        let LayoutBuckets { buckets, laid, layers: ids } = &self.layer_render_data;
+        for next in next_layers {
+            let layer_id = &next.style().base().id;
+            let Some(&index) = ids.get(layer_id.as_str()) else {
+                continue;
+            };
+            let laid = &laid[index];
+            if laid.layer.style().type_name() != next.style().type_name() {
+                continue;
+            }
+            let pending = pending_layers
+                .and_then(|layers| layers.iter().find(|layer| layer.style().base().id == *layer_id))
+                .map(Arc::as_ref);
+            if buckets[laid.bucket].paint_update_relayouts(
+                layer_id,
+                pending,
+                next.as_ref(),
+                pending_view_zoom,
+                view_zoom,
+            ) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Brings the buckets' feature state to `states`, for the features of
     /// the data they were built from. Returns the ids of the buckets whose
-    /// vertex data changed.
-    pub(crate) fn set_feature_state(&mut self, states: &LayerFeatureStates) -> Vec<SimpleIdentity> {
+    /// vertex data changed, and whether any changed bucket requires a
+    /// relayout.
+    pub(crate) fn set_feature_state(&mut self, states: &LayerFeatureStates) -> (Vec<SimpleIdentity>, bool) {
         let mut changed = Vec::new();
+        let mut relayout = false;
         let Some(layers) = self.feature_index.data() else {
-            return changed;
+            return (changed, false);
         };
         if states.is_empty() {
-            return changed;
+            return (changed, false);
         }
         let LayoutBuckets { buckets, laid, layers: ids } = &mut self.layer_render_data;
         for (layer_id, &index) in ids.iter() {
@@ -286,10 +326,11 @@ impl LayoutResult {
                 let bucket = &mut buckets[laid.bucket];
                 if bucket.set_feature_state(feature_states, &source_layer, layer_id) {
                     changed.push(bucket.id());
+                    relayout |= bucket.feature_state_relayouts();
                 }
             }
         }
-        changed
+        (changed, relayout)
     }
 }
 
@@ -318,6 +359,10 @@ pub(crate) struct Answer {
     /// while the installed tile is shown, so sibling tiles share the cached
     /// decode without re-fetching.
     pub(crate) held_layer_resources: VecMap<LayoutResourceKey, Arc<LayerResource>>,
+    /// True when the atlas ran out of space packing this answer's combined
+    /// dependencies, so a later layout with fewer dependencies re-packs
+    /// instead of reusing overflow-induced `None` entries.
+    pub(crate) atlas_overflowed: bool,
 }
 
 impl Answer {
@@ -329,18 +374,33 @@ impl Answer {
         let atlases = self.atlases.as_ref()?;
 
         let mut shaping = ShapeResults::new();
+        let mut wanted_color: VecMap<u64, BTreeSet<(GlyphID, ColorVariant)>> = VecMap::new();
         for (font_stack, types) in &deps.glyphs.shapes {
             let Some(shaped) = resolved.shaping.get(font_stack) else {
                 continue;
             };
+            let stack_hash = font_stack_hash(font_stack);
             for (key, texts) in types {
                 let Some(shaped) = shaped.get(key) else {
                     continue;
                 };
-                for text in texts {
+                for (text, variants) in texts {
                     if let Some(result) = shaped.get(text) {
                         let kept = shaping.entry(font_stack.clone()).or_default().entry(*key).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
+                        let color_set = wanted_color.entry(stack_hash).or_default();
+                        for &gid in &result.glyphs {
+                            if variants.is_empty() {
+                                color_set.insert((gid, ColorVariant::default()));
+                            } else {
+                                for &v in variants {
+                                    color_set.insert((gid, v));
+                                    if v.foreground.is_some() {
+                                        color_set.insert((gid, v.without_foreground()));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -348,7 +408,24 @@ impl Answer {
         // The glyphs the layout names, and those its shaped text came out as.
         let mut wanted: VecMap<u64, BTreeSet<GlyphID>> = VecMap::new();
         for (font_stack, ids) in &deps.glyphs.glyphs {
-            wanted.entry(font_stack_hash(font_stack)).or_default().extend(ids.iter().copied());
+            let stack_hash = font_stack_hash(font_stack);
+            wanted.entry(stack_hash).or_default().extend(ids.iter().copied());
+            let color_set = wanted_color.entry(stack_hash).or_default();
+            let stack_variants = deps.glyphs.glyph_variants.get(font_stack);
+            for &id in ids {
+                if let Some(set) = stack_variants.and_then(|map| map.get(&id))
+                    && !set.is_empty()
+                {
+                    for &v in set {
+                        color_set.insert((id, v));
+                        if v.foreground.is_some() {
+                            color_set.insert((id, v.without_foreground()));
+                        }
+                    }
+                } else {
+                    color_set.insert((id, ColorVariant::default()));
+                }
+            }
         }
         for (font_stack, types) in &shaping {
             let ids = wanted.entry(font_stack_hash(font_stack)).or_default();
@@ -358,11 +435,16 @@ impl Answer {
         }
         let mut glyphs = GlyphPositions::new();
         for (font_stack, ids) in &wanted {
-            let Some(positions) = resolved.glyphs.get(font_stack) else {
-                continue;
-            };
-            let kept = glyphs.entry(*font_stack).or_default();
-            kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
+            if let Some(positions) = resolved.glyphs.glyphs.get(font_stack) {
+                let kept = glyphs.glyphs.entry(*font_stack).or_default();
+                kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
+            }
+        }
+        for (font_stack, keys) in &wanted_color {
+            if let Some(positions) = resolved.glyphs.color.get(font_stack) {
+                let kept = glyphs.color.entry(*font_stack).or_default();
+                kept.extend(keys.iter().filter_map(|key| Some((*key, *positions.get(key)?))));
+            }
         }
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
             positions
@@ -390,7 +472,10 @@ impl Answer {
             .map(|(key, value)| (key.clone(), Arc::clone(value)))
             .collect();
 
-        let glyph_count = |positions: &GlyphPositions| positions.values().map(BTreeMap::len).sum::<usize>();
+        let glyph_count = |positions: &GlyphPositions| {
+            positions.glyphs.values().map(BTreeMap::len).sum::<usize>()
+                + positions.color.values().map(BTreeMap::len).sum::<usize>()
+        };
         let shaping_count = |shaping: &ShapeResults| {
             shaping.values().flat_map(|types| types.values()).map(BTreeMap::len).sum::<usize>()
         };
@@ -405,14 +490,29 @@ impl Answer {
         }
 
         let glyph_lease = atlas.retain(&atlases.glyphs, |bin| match bin {
-            BinUse::Glyph(font_stack, id) => glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id)),
-            BinUse::Image(..) => false,
+            BinUse::Glyph(font_stack, id) => {
+                glyphs.glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id))
+            }
+            BinUse::ColorGlyphAlpha(font_stack, id, variant) => glyphs
+                .color
+                .get(font_stack)
+                .and_then(|positions| positions.get(&(*id, *variant)))
+                .is_some_and(Option::is_some),
+            BinUse::GlyphRgba(..) | BinUse::ColorGlyph(..) | BinUse::Image(..) => false,
             BinUse::Dummy => true,
         });
         let image_lease = atlas.retain(&atlases.images, |bin| match bin {
             BinUse::Image(id, ImageType::Icon) => icons.contains_key(id),
             BinUse::Image(id, ImageType::Pattern) => patterns.contains_key(id),
-            BinUse::Glyph(font_stack, id) => glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id)),
+            BinUse::GlyphRgba(font_stack, id) => {
+                glyphs.glyphs.get(font_stack).and_then(|positions| positions.get(id)).is_some_and(Option::is_some)
+            }
+            BinUse::ColorGlyph(font_stack, id, variant) => glyphs
+                .color
+                .get(font_stack)
+                .and_then(|positions| positions.get(&(*id, *variant)))
+                .is_some_and(Option::is_some),
+            BinUse::Glyph(..) | BinUse::ColorGlyphAlpha(..) => false,
             BinUse::Dummy => true,
         });
         let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
@@ -423,6 +523,7 @@ impl Answer {
             failed_glyphs: self.failed_glyphs.clone(),
             failed_layer_resources,
             held_layer_resources,
+            atlas_overflowed: self.atlas_overflowed,
         })
     }
 }
@@ -483,12 +584,15 @@ impl GeometryContents {
     }
 
     /// Brings the buckets' feature state to `states`, for the features of
-    /// the data they were built from, and adds the buckets whose vertex data
-    /// that changed to `changed`.
-    pub(crate) fn set_feature_state(&mut self, states: &LayerFeatureStates, changed: &mut ChangedBuckets) {
-        for id in self.result.set_feature_state(states) {
+    /// the data they were built from, adds the buckets whose vertex data that
+    /// changed to `changed`, and returns whether any updated bucket requires
+    /// a relayout.
+    pub(crate) fn set_feature_state(&mut self, states: &LayerFeatureStates, changed: &mut ChangedBuckets) -> bool {
+        let (ids, relayout) = self.result.set_feature_state(states);
+        for id in ids {
             changed.mark(id, BucketChanges { paint: true, ..BucketChanges::default() });
         }
+        relayout || (self.answer.atlas_overflowed && self.deps.glyphs.has_feature_state_foreground)
     }
 
     /// The largest query radius of `layers`' buckets.

@@ -214,6 +214,33 @@ fn fallback_font_faces_need_a_url_and_valid_ranges() {
     assert!(parse_fallback_font_faces(r#"[{"url": "a.ttf", "unicode-range": ["U+XYZ-FF"]}]"#).is_err());
 }
 
+#[test]
+fn font_faces_parse_palettes_overrides_and_single_objects() {
+    use crate::font_face::FontPalette;
+
+    let mut parser = Parser::new(&StyleRegistry::with_builtins());
+    parser
+        .parse(
+            r##"{
+        "version": 8,
+        "font-faces": {
+            "Shields-Light": { "url": "shields.ttf", "palette": "light" },
+            "Shields-Dark": [{ "url": "shields.ttf", "palette": "dark", "palette-overrides": { "2": "#00ff00", "0": "rgba(255, 0, 0, 0.5)" } }],
+            "Shields-Idx": { "url": "shields.ttf", "palette": 3 }
+        }
+    }"##,
+        )
+        .unwrap();
+    let faces = parser.font_faces.unwrap();
+    assert_eq!(faces.len(), 3);
+    let by_name = |name: &str| faces.iter().find(|f| f.name == name).unwrap();
+    assert_eq!(by_name("Shields-Light").palette, FontPalette::Light);
+    assert_eq!(by_name("Shields-Light").palette_overrides, []);
+    assert_eq!(by_name("Shields-Dark").palette, FontPalette::Dark);
+    assert_eq!(by_name("Shields-Dark").palette_overrides, vec![(0, [255, 0, 0, 128]), (2, [0, 255, 0, 255])]);
+    assert_eq!(by_name("Shields-Idx").palette, FontPalette::Index(3));
+}
+
 /// A document nested past 127 levels is refused, however deep, without
 /// overflowing the stack.
 #[test]

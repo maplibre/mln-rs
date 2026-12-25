@@ -27,6 +27,7 @@ fn params() -> LayoutParams {
     LayoutParams {
         mode: MapMode::Static,
         pixel_ratio: 1.0,
+        view_zoom: 0.0,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         first_load: true,
     }
@@ -50,6 +51,7 @@ fn memoized(style: &Arc<SourceStyle>, images: &Arc<VecSet<String>>) -> Memoized 
         glyph_pbfs: true,
         world: &style.world,
         available_images: images,
+        feature_states: None,
         params: params(),
     };
     let discovered = discover(&input).expect("a discovery");
@@ -86,6 +88,7 @@ fn run(
         available_images: Arc::clone(images),
         data: DataInput::Full { key, data: Some(point()) },
         aux_tiles: Vec::new(),
+        feature_states: None,
         params: params(),
         resolved: Arc::new(resolved),
     };

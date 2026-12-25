@@ -5,7 +5,7 @@
 use std::num::NonZeroU16;
 
 use crate::text::font_face_engine::FontFaceShaper;
-use crate::text::glyph::{GlyphBitmap, GlyphFont, GlyphID};
+use crate::text::glyph::{ColorVariant, FontPalette, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText, Shaper};
 
 const UPEM: u16 = 1000;
@@ -455,7 +455,7 @@ fn colr_v0_rasterizes_outline_less_base_glyph_with_layered_colors() {
 
     let glyph = shaper.rasterize_glyph(id);
     assert!(glyph.metrics.is_color);
-    assert!(glyph.metrics.is_double_resolution);
+    assert_eq!(glyph.metrics.texture_scale, [2.0, 2.0]);
     assert_eq!(glyph.metrics.advance, 24);
     let rgba = glyph.bitmap.as_color().expect("color RGBA bitmap");
     assert_eq!(rgba.size.width, 48);
@@ -669,4 +669,343 @@ fn rasterize_sdf_batch_keeps_color_glyphs_as_rgba_and_converts_monochrome_to_sdf
     assert!(batch[0].bitmap.as_alpha().is_some());
     assert!(batch[1].metrics.is_color);
     assert_eq!(sample_rgba(&batch[1].bitmap, 24, 24), [20, 180, 240, 255]);
+}
+
+/// Builds a `CPAL` v1 table with multiple palettes (each same length) and
+/// `paletteTypes` flags (`0x0001` = light, `0x0002` = dark).
+fn build_cpal_v1(palettes: &[&[[u8; 4]]], palette_types: &[u32]) -> Vec<u8> {
+    let entries_per = palettes[0].len() as u16;
+    let num_palettes = palettes.len() as u16;
+    let total_records = entries_per * num_palettes;
+    // CPAL v1 header: version(2) + numPaletteEntries(2) + numPalettes(2) +
+    // numColorRecords(2) + colorRecordsArrayOffset(4) + colorRecordIndices(2*N)
+    // + paletteTypesArrayOffset(4) + paletteLabelsArrayOffset(4) + paletteEntryLabelsArrayOffset(4).
+    let header_len = 12 + usize::from(num_palettes) * 2 + 12;
+    let records_offset = header_len as u32;
+    let types_offset = records_offset + u32::from(total_records) * 4;
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&1u16.to_be_bytes()); // version 1
+    buf.extend_from_slice(&entries_per.to_be_bytes());
+    buf.extend_from_slice(&num_palettes.to_be_bytes());
+    buf.extend_from_slice(&total_records.to_be_bytes());
+    buf.extend_from_slice(&records_offset.to_be_bytes());
+    for i in 0..num_palettes {
+        buf.extend_from_slice(&(i * entries_per).to_be_bytes());
+    }
+    buf.extend_from_slice(&types_offset.to_be_bytes()); // paletteTypesArrayOffset
+    buf.extend_from_slice(&0u32.to_be_bytes()); // paletteLabelsArrayOffset
+    buf.extend_from_slice(&0u32.to_be_bytes()); // paletteEntryLabelsArrayOffset
+    for palette in palettes {
+        for &[r, g, b, a] in *palette {
+            buf.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    for &ty in palette_types {
+        buf.extend_from_slice(&ty.to_be_bytes());
+    }
+    buf
+}
+
+#[test]
+fn cpal_v1_light_dark_index_palettes_and_overrides() {
+    let font = build_font(
+        &[RectGlyph { advance: 500, rect: None }, RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) }],
+        &[(u16::from(b'P'), 1)],
+        Some(build_colr_v0(&[(1, 0, 1)], &[(1, 0)])),
+        Some(build_cpal_v1(
+            &[&[[255, 0, 0, 255]], &[[0, 220, 240, 255]], &[[250, 200, 0, 255]]],
+            &[0, 0x0002, 0x0001], // 0 = neutral, 1 = dark, 2 = light
+        )),
+    );
+    let fid = GlyphFont::face(NonZeroU16::MIN);
+    let sample = |palette: FontPalette, overrides: &[(u16, [u8; 4])]| {
+        let shaper = Shaper::with_palette(fid, font.clone(), 400.0, false, palette, overrides);
+        let id = shaper.glyph_of('P').unwrap();
+        sample_rgba(&shaper.rasterize_glyph(id).bitmap, 24, 24)
+    };
+    assert_eq!(sample(FontPalette::Index(0), &[]), [255, 0, 0, 255]);
+    assert_eq!(sample(FontPalette::Dark, &[]), [0, 220, 240, 255]);
+    assert_eq!(sample(FontPalette::Light, &[]), [250, 200, 0, 255]);
+    assert_eq!(sample(FontPalette::Index(2), &[]), [250, 200, 0, 255]);
+    assert_eq!(sample(FontPalette::Dark, &[(0, [140, 20, 220, 255])]), [140, 20, 220, 255]);
+}
+
+#[test]
+fn foreground_sentinel_tints_colr_v0_and_v1_gradients_and_reports_usage() {
+    // Glyph 1: fixed palette color (does not use 0xFFFF).
+    // Glyph 2: COLRv1 linear gradient from 0xFFFF foreground to fixed blue (uses 0xFFFF).
+    let paint =
+        paint_glyph(2, &paint_linear_gradient([0, 0], [1000, 0], [0, 1000], 0, &[(0.0, 0xFFFF, 1.0), (1.0, 0, 1.0)]));
+    let font = build_font(
+        &[
+            RectGlyph { advance: 500, rect: None },
+            RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) },
+            RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) },
+        ],
+        &[(u16::from(b'A'), 1), (u16::from(b'B'), 2)],
+        Some({
+            // Combine v0 record for glyph 1 (fixed) and v1 record for glyph 2 (foreground gradient).
+            let mut v1 = build_colr_v1(2, &paint, None, &[]);
+            // Patch v0 records at the end.
+            let v0_base = v1.len() as u32;
+            v1.extend_from_slice(&1u16.to_be_bytes()); // gid 1
+            v1.extend_from_slice(&0u16.to_be_bytes()); // firstLayer
+            v1.extend_from_slice(&1u16.to_be_bytes()); // numLayers
+            let v0_layer = v1.len() as u32;
+            v1.extend_from_slice(&1u16.to_be_bytes()); // gid 1
+            v1.extend_from_slice(&0u16.to_be_bytes()); // palette 0
+            v1[2..4].copy_from_slice(&1u16.to_be_bytes());
+            v1[4..8].copy_from_slice(&v0_base.to_be_bytes());
+            v1[8..12].copy_from_slice(&v0_layer.to_be_bytes());
+            v1[12..14].copy_from_slice(&1u16.to_be_bytes());
+            v1
+        }),
+        Some(build_cpal(&[[0, 0, 255, 255]])),
+    );
+
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
+    let fixed_id = shaper.glyph_of('A').unwrap();
+    let fg_id = shaper.glyph_of('B').unwrap();
+    assert_eq!(shaper.color_glyph_info(fixed_id), Some(false));
+    assert_eq!(shaper.color_glyph_info(fg_id), Some(true));
+
+    // Tint 0xFFFF with pure red -> midpoint between red and blue in linear light is ~(188, 0, 188).
+    let red_glyph = shaper.rasterize_color_glyph(fg_id, ColorVariant::new(2, [255, 0, 0, 255]));
+    let mid_red = sample_rgba(&red_glyph.bitmap, 24, 24);
+    assert!((175..=200).contains(&mid_red[0]) && mid_red[1] < 10 && (175..=200).contains(&mid_red[2]), "{mid_red:?}");
+
+    // Tint 0xFFFF with pure green -> midpoint between green and blue is ~(0, 188, 188).
+    let green_glyph = shaper.rasterize_color_glyph(fg_id, ColorVariant::new(2, [0, 255, 0, 255]));
+    let mid_green = sample_rgba(&green_glyph.bitmap, 24, 24);
+    assert!(
+        mid_green[0] < 10 && (175..=200).contains(&mid_green[1]) && (175..=200).contains(&mid_green[2]),
+        "{mid_green:?}"
+    );
+}
+
+#[test]
+fn color_glyph_scales_across_demand_buckets_and_clamps_oversized_glyphs() {
+    let font = build_font(
+        &[
+            RectGlyph { advance: 500, rect: None },
+            RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) },
+            RectGlyph { advance: 4000, rect: Some([0, 0, 4000, 1000]) },
+        ],
+        &[(u16::from(b'S'), 1), (u16::from(b'W'), 2)],
+        Some(build_colr_v0(&[(1, 0, 1), (2, 1, 1)], &[(1, 0), (2, 0)])),
+        Some(build_cpal(&[[0, 200, 120, 255]])),
+    );
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
+    let square = shaper.glyph_of('S').unwrap();
+    for scale in [1u8, 2, 4, 8] {
+        let g = shaper.rasterize_color_glyph(square, ColorVariant::scaled(scale));
+        let expected_px = 24 * u32::from(scale);
+        assert_eq!(g.bitmap.size().width, expected_px);
+        assert_eq!(g.bitmap.size().height, expected_px);
+        assert_eq!(g.metrics.texture_scale, [f32::from(scale), f32::from(scale)]);
+        assert_eq!(g.metrics.width, 24);
+        assert_eq!(g.metrics.height, 24);
+    }
+
+    // 4-em wide glyph at scale 8 would be 768 px wide (> MAX_COLOR_DIMENSION = 512):
+    // must clamp smoothly to <= 512 px with proportional texture_scale rather than dropping.
+    let wide = shaper.glyph_of('W').unwrap();
+    let clamped = shaper.rasterize_color_glyph(wide, ColorVariant::scaled(8));
+    let rgba = clamped.bitmap.as_color().expect("clamped glyph still draws");
+    assert!(rgba.size.width <= 512 && rgba.size.width >= 500, "width={}", rgba.size.width);
+    assert!(clamped.metrics.texture_scale[0] < 8.0 && clamped.metrics.texture_scale[0] > 5.0);
+    assert_eq!(clamped.metrics.texture_scale[0], clamped.metrics.texture_scale[1]);
+}
+
+#[test]
+fn sbix_png_strikes_preserve_native_resolution_and_downsample_when_oversized() {
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::size::Size;
+
+    // Build an `sbix` table with two strikes: 48 ppem (red) and 160 ppem (green).
+    let make_png = |side: u32, rgba: [u8; 4]| {
+        crate::image::encode_png(&PremultipliedImage::from_vec(
+            Size::new(side, side),
+            rgba.repeat((side * side) as usize),
+        ))
+    };
+    let build_sbix = |strikes: &[(u16, &[u8])]| {
+        // sbix header: version(2) + flags(2) + numStrikes(4) + strikeOffsets(4*N)
+        let mut sbix = Vec::new();
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&1u16.to_be_bytes());
+        sbix.extend_from_slice(&(strikes.len() as u32).to_be_bytes());
+        let mut offset = 8u32 + strikes.len() as u32 * 4;
+        let mut strike_blobs = Vec::new();
+        for &(ppem, png) in strikes {
+            // Strike: ppem(2) + ppi(2) + glyphDataOffsets[numGlyphs+1 = 3](12) + glyph 1 record(8 + png.len())
+            let mut s = Vec::new();
+            s.extend_from_slice(&ppem.to_be_bytes());
+            s.extend_from_slice(&72u16.to_be_bytes());
+            let g0_off = 16u32;
+            let g1_off = 16u32;
+            let g2_off = g1_off + 8 + png.len() as u32;
+            s.extend_from_slice(&g0_off.to_be_bytes());
+            s.extend_from_slice(&g1_off.to_be_bytes());
+            s.extend_from_slice(&g2_off.to_be_bytes());
+            // GlyphData for glyph 1: originOffsetX(2) + originOffsetY(2) + graphicType("png ") + data
+            s.extend_from_slice(&0i16.to_be_bytes());
+            s.extend_from_slice(&0i16.to_be_bytes());
+            s.extend_from_slice(b"png ");
+            s.extend_from_slice(png);
+            sbix.extend_from_slice(&offset.to_be_bytes());
+            offset += s.len() as u32;
+            strike_blobs.push(s);
+        }
+        for blob in strike_blobs {
+            sbix.extend_from_slice(&blob);
+        }
+        sbix
+    };
+
+    let png48 = make_png(48, [220, 40, 40, 255]);
+    let png160 = make_png(160, [40, 220, 40, 255]);
+
+    // Font with both 48 ppem and 160 ppem strikes: scale 2 selects native 48 ppem losslessly.
+    let base_font = build_font(
+        &[RectGlyph { advance: 500, rect: None }, RectGlyph { advance: 1000, rect: None }],
+        &[(u16::from(b'E'), 1)],
+        None,
+        None,
+    );
+    let attach_sbix = |sbix: Vec<u8>| {
+        // Rebuild SFNT with sbix table attached.
+        let mut tables = Vec::new();
+        let num_tables = u16::from_be_bytes([base_font[4], base_font[5]]) as usize;
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            let tag = [base_font[rec], base_font[rec + 1], base_font[rec + 2], base_font[rec + 3]];
+            let off = u32::from_be_bytes(base_font[rec + 8..rec + 12].try_into().unwrap()) as usize;
+            let len = u32::from_be_bytes(base_font[rec + 12..rec + 16].try_into().unwrap()) as usize;
+            tables.push((tag, base_font[off..off + len].to_vec()));
+        }
+        tables.push((*b"sbix", sbix));
+        build_sfnt(tables)
+    };
+
+    let two_strike_font = attach_sbix(build_sbix(&[(48, &png48), (160, &png160)]));
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), two_strike_font);
+    let id = shaper.glyph_of('E').expect("outline-less sbix glyph recognized");
+    assert_eq!(shaper.color_glyph_info(id), Some(false));
+    let g2 = shaper.rasterize_color_glyph(id, ColorVariant::scaled(2));
+    assert_eq!(g2.bitmap.size(), Size::new(48, 48));
+    assert_eq!(g2.metrics.texture_scale, [2.0, 2.0]);
+    assert_eq!(sample_rgba(&g2.bitmap, 24, 24), [220, 40, 40, 255]);
+
+    // Font with ONLY a 160 ppem strike: scale 1 (target 24 ppem) downsamples to 24x24 cleanly.
+    let huge_only_font = attach_sbix(build_sbix(&[(160, &png160)]));
+    let shaper_huge = Shaper::new(GlyphFont::face(NonZeroU16::MIN), huge_only_font);
+    let id_huge = shaper_huge.glyph_of('E').unwrap();
+    let g1 = shaper_huge.rasterize_color_glyph(id_huge, ColorVariant::scaled(1));
+    assert_eq!(g1.bitmap.size(), Size::new(24, 24));
+    assert_eq!(g1.metrics.texture_scale, [1.0, 1.0]);
+    assert_eq!(sample_rgba(&g1.bitmap, 12, 12), [40, 220, 40, 255]);
+}
+
+#[test]
+fn cbdt_anisotropic_strike_preserves_independent_x_and_y_texture_scales() {
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::size::Size;
+
+    let make_png = |w: u32, h: u32, rgba: [u8; 4]| {
+        crate::image::encode_png(&PremultipliedImage::from_vec(Size::new(w, h), rgba.repeat((w * h) as usize)))
+    };
+
+    // Builds an OpenType CBLC + CBDT (format 17: SmallGlyphMetrics + PNG) pair
+    // for glyph 1 with one strike at `(ppem_x, ppem_y)`.
+    let build_cbdt = |ppem_x: u8, ppem_y: u8, w: u8, h: u8, png: &[u8]| -> (Vec<u8>, Vec<u8>) {
+        let mut cbdt = Vec::new();
+        cbdt.extend_from_slice(&3u16.to_be_bytes());
+        cbdt.extend_from_slice(&0u16.to_be_bytes());
+        let glyph_offset = cbdt.len() as u32;
+        cbdt.push(h);
+        cbdt.push(w);
+        cbdt.push(0); // bearingX
+        cbdt.push(h); // bearingY
+        cbdt.push(w); // advance
+        cbdt.extend_from_slice(&(png.len() as u32).to_be_bytes());
+        cbdt.extend_from_slice(png);
+        let glyph_len = cbdt.len() as u32 - glyph_offset;
+
+        let subtable_array_off = 8u32 + 48u32;
+        let index_tables_size = 8u32 + 8u32 + 8u32;
+        let mut cblc = Vec::new();
+        cblc.extend_from_slice(&3u16.to_be_bytes());
+        cblc.extend_from_slice(&0u16.to_be_bytes());
+        cblc.extend_from_slice(&1u32.to_be_bytes());
+        // BitmapSizeTable (48 bytes)
+        cblc.extend_from_slice(&subtable_array_off.to_be_bytes());
+        cblc.extend_from_slice(&index_tables_size.to_be_bytes());
+        cblc.extend_from_slice(&1u32.to_be_bytes());
+        cblc.extend_from_slice(&0u32.to_be_bytes());
+        cblc.extend_from_slice(&[0u8; 12]);
+        cblc.extend_from_slice(&[0u8; 12]);
+        cblc.extend_from_slice(&1u16.to_be_bytes());
+        cblc.extend_from_slice(&1u16.to_be_bytes());
+        cblc.push(ppem_x);
+        cblc.push(ppem_y);
+        cblc.push(32);
+        cblc.push(1);
+        // IndexSubTableArray[0] (8 bytes)
+        cblc.extend_from_slice(&1u16.to_be_bytes());
+        cblc.extend_from_slice(&1u16.to_be_bytes());
+        cblc.extend_from_slice(&8u32.to_be_bytes());
+        // IndexSubTable1 (16 bytes)
+        cblc.extend_from_slice(&1u16.to_be_bytes());
+        cblc.extend_from_slice(&17u16.to_be_bytes());
+        cblc.extend_from_slice(&glyph_offset.to_be_bytes());
+        cblc.extend_from_slice(&0u32.to_be_bytes());
+        cblc.extend_from_slice(&glyph_len.to_be_bytes());
+
+        (cblc, cbdt)
+    };
+
+    let base_font = build_font(
+        &[RectGlyph { advance: 500, rect: None }, RectGlyph { advance: 1000, rect: None }],
+        &[(u16::from(b'E'), 1)],
+        None,
+        None,
+    );
+    let attach_cbdt = |cblc: Vec<u8>, cbdt: Vec<u8>| {
+        let mut tables = Vec::new();
+        let num_tables = u16::from_be_bytes([base_font[4], base_font[5]]) as usize;
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            let tag = [base_font[rec], base_font[rec + 1], base_font[rec + 2], base_font[rec + 3]];
+            let off = u32::from_be_bytes(base_font[rec + 8..rec + 12].try_into().unwrap()) as usize;
+            let len = u32::from_be_bytes(base_font[rec + 12..rec + 16].try_into().unwrap()) as usize;
+            tables.push((tag, base_font[off..off + len].to_vec()));
+        }
+        tables.push((*b"CBLC", cblc));
+        tables.push((*b"CBDT", cbdt));
+        build_sfnt(tables)
+    };
+
+    // Native anisotropic strike: 48x24 pixels at ppem_x=48, ppem_y=24 -> logical 24x24.
+    let png_aniso = make_png(48, 24, [30, 120, 240, 255]);
+    let (cblc, cbdt) = build_cbdt(48, 24, 48, 24, &png_aniso);
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), attach_cbdt(cblc, cbdt));
+    let id = shaper.glyph_of('E').expect("CBDT glyph recognized");
+    let native = shaper.rasterize_color_glyph(id, ColorVariant::scaled(1));
+    assert_eq!(native.bitmap.size(), Size::new(48, 24));
+    assert_eq!(native.metrics.texture_scale, [2.0, 1.0]);
+    assert_eq!(native.metrics.width, 24);
+    assert_eq!(native.metrics.height, 24);
+
+    // Oversized anisotropic strike: 160x80 at ppem_x=160, ppem_y=80, requested at scale 1 (24 ppem)
+    // downsamples each axis to target ppem while preserving logical 24x24 dimensions.
+    let png_huge = make_png(160, 80, [30, 120, 240, 255]);
+    let (cblc_huge, cbdt_huge) = build_cbdt(160, 80, 160, 80, &png_huge);
+    let shaper_huge = Shaper::new(GlyphFont::face(NonZeroU16::MIN), attach_cbdt(cblc_huge, cbdt_huge));
+    let id_huge = shaper_huge.glyph_of('E').unwrap();
+    let downsampled = shaper_huge.rasterize_color_glyph(id_huge, ColorVariant::scaled(1));
+    assert_eq!(downsampled.bitmap.size(), Size::new(24, 24));
+    assert_eq!(downsampled.metrics.texture_scale, [1.0, 1.0]);
+    assert_eq!(downsampled.metrics.width, 24);
+    assert_eq!(downsampled.metrics.height, 24);
 }

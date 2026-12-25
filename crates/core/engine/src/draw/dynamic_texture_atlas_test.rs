@@ -62,7 +62,7 @@ impl Pages {
 
     fn glyphs(&mut self, glyphs: &GlyphMap) -> &GlyphPage {
         let empty = ImageMap::new();
-        let (page, _) = self.atlas.pack_tile(glyphs, &empty, &empty);
+        let (page, _) = self.atlas.pack_tile(glyphs, &crate::text::glyph::ColorGlyphMap::new(), &empty, &empty);
         self.glyphs.push(page);
         self.glyphs.last().unwrap()
     }
@@ -220,8 +220,9 @@ fn a_glyph_that_fits_no_page_resolves_as_missing() {
     let mut atlas = DynamicTextureAtlas::new(8);
     let a = glyph('A');
     let empty = ImageMap::new();
-    let (page, _) = atlas.pack_tile(&GlyphMap::from([(0, font(&a))]), &empty, &empty);
-    assert!(page.positions[&0][&a.id].is_none());
+    let (page, _) =
+        atlas.pack_tile(&GlyphMap::from([(0, font(&a))]), &crate::text::glyph::ColorGlyphMap::new(), &empty, &empty);
+    assert!(page.positions.glyphs[&0][&a.id].is_none());
     assert_eq!(atlas.page_size(page.lease.page()), Some(super::DUMMY_SIZE));
 }
 
@@ -235,7 +236,7 @@ fn glyphs_share_a_bin_only_when_they_are_the_same_glyph() {
     let handles = page.lease.texture_handles();
     assert_eq!(handles.len(), 2);
     assert_ne!(handles[0].rectangle(), handles[1].rectangle());
-    assert_ne!(page.positions[&0][&b.id].unwrap().rect, page.positions[&4][&a.id].unwrap().rect);
+    assert_ne!(page.positions.glyphs[&0][&b.id].unwrap().rect, page.positions.glyphs[&4][&a.id].unwrap().rect);
 
     let page = pages.glyphs(&GlyphMap::from([(1, font(&a)), (2, font(&a))]));
     let handles = page.lease.texture_handles();
@@ -260,7 +261,7 @@ fn missing_and_blank_glyphs_take_no_bin() {
     let page = pages.glyphs(&GlyphMap::from([(1, glyphs)]));
 
     assert_eq!(page.lease.texture_handles().len(), 1);
-    let positions = &page.positions[&1];
+    let positions = &page.positions.glyphs[&1];
     assert!(positions[&GlyphID::from_char('B').unwrap()].is_none());
     let blank_position = positions[&blank.id].unwrap();
     assert_eq!((blank_position.rect.w, blank_position.metrics.advance), (0, 6));
@@ -473,32 +474,54 @@ fn a_gpu_region_updates_every_live_page_and_wraps_only_pattern_edges() {
 /// color-glyph bins on the RGBA lease.
 #[test]
 fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
+    use crate::text::glyph::{ColorGlyphMap, ColorGlyphs, ColorVariant};
+
     let mut atlas = DynamicTextureAtlas::default();
     let alpha_id = GlyphID::new(u16::from(b'a'));
     let color_id = GlyphID::new(u16::from(b'b'));
     let alpha_glyph = glyph('a');
-    let color_glyph = Arc::new(Glyph {
+    let variant_2x = ColorVariant::new(2, [255, 0, 0, 255]);
+    let variant_4x = ColorVariant::new(4, [0, 0, 255, 255]);
+    let color_2x = Arc::new(Glyph {
         id: color_id,
         bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
             Size::new(12, 12),
             [255, 0, 0, 255].repeat(12 * 12),
         )),
-        metrics: GlyphMetrics { width: 6, height: 6, is_double_resolution: true, is_color: true, ..Default::default() },
+        metrics: GlyphMetrics { width: 6, height: 6, texture_scale: [2.0, 2.0], is_color: true, ..Default::default() },
+    });
+    let color_4x = Arc::new(Glyph {
+        id: color_id,
+        bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
+            Size::new(24, 24),
+            [0, 0, 255, 255].repeat(24 * 24),
+        )),
+        metrics: GlyphMetrics { width: 6, height: 6, texture_scale: [4.0, 4.0], is_color: true, ..Default::default() },
     });
     let icon = image("pin", false, Size::new(10, 10));
-    let glyphs = GlyphMap::from([(0, Glyphs::from([(alpha_id, Some(alpha_glyph)), (color_id, Some(color_glyph))]))]);
+    let glyphs = GlyphMap::from([(0, Glyphs::from([(alpha_id, Some(alpha_glyph))]))]);
+    let color_glyphs = ColorGlyphMap::from([(
+        0,
+        ColorGlyphs::from([((color_id, variant_2x), color_2x), ((color_id, variant_4x), color_4x)]),
+    )]);
     let icons = ImageMap::from([("pin".to_owned(), icon)]);
 
-    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &icons, &ImageMap::new());
+    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &color_glyphs, &icons, &ImageMap::new());
     assert_ne!(glyph_page.lease.page(), image_page.lease.page());
     assert_eq!(glyph_page.lease.texture_handles().len(), 1, "only alpha glyph on alpha page");
-    assert_eq!(image_page.lease.texture_handles().len(), 2, "icon + color glyph share the RGBA page");
-    let pos = &glyph_page.positions[&0];
-    assert!(pos[&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color));
-    assert!(pos[&color_id].is_some_and(|p| p.rect.w == 14 && p.metrics.is_color));
+    assert_eq!(image_page.lease.texture_handles().len(), 3, "icon + both color variants share the RGBA page");
+    assert!(glyph_page.positions.glyphs[&0][&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color));
+    let pos_2x = glyph_page.positions.color[&0][&(color_id, variant_2x)].expect("2x color glyph packed");
+    let pos_4x = glyph_page.positions.color[&0][&(color_id, variant_4x)].expect("4x color glyph packed");
+    assert_eq!(pos_2x.rect.w, 14);
+    assert_eq!(pos_4x.rect.w, 26);
+    assert_ne!(pos_2x.rect, pos_4x.rect);
 
-    // Retaining only the color glyph drops the icon bin on the RGBA page.
-    let kept = atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::Glyph(0, id) if *id == color_id));
+    // Retaining only one color variant drops the icon and the other variant.
+    let kept = atlas.retain(
+        &image_page.lease,
+        |bin| matches!(bin, super::BinUse::ColorGlyph(0, id, v) if *id == color_id && *v == variant_4x),
+    );
     assert_eq!(kept.texture_handles().len(), 1);
     drop(image_page);
     atlas.free_released();
@@ -507,4 +530,102 @@ fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
     drop(glyph_page);
     atlas.free_released();
     assert_eq!(atlas.page_count(), 0);
+}
+
+#[test]
+fn oversized_color_glyph_records_explicit_missing_position() {
+    use crate::text::glyph::{ColorGlyphMap, ColorGlyphs, ColorVariant};
+
+    let mut atlas = DynamicTextureAtlas::default();
+    let color_id = GlyphID::new(u16::from(b'x'));
+    let variant = ColorVariant::scaled(2);
+    let too_wide = atlas.max_side + 1;
+    let oversized = Arc::new(Glyph {
+        id: color_id,
+        bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
+            Size::new(too_wide, 4),
+            [255, 0, 0, 255].repeat((too_wide * 4) as usize),
+        )),
+        metrics: GlyphMetrics {
+            width: too_wide,
+            height: 4,
+            texture_scale: [1.0, 1.0],
+            is_color: true,
+            ..Default::default()
+        },
+    });
+    let color_glyphs = ColorGlyphMap::from([(0, ColorGlyphs::from([((color_id, variant), oversized)]))]);
+
+    let (glyph_page, _) = atlas.pack_tile(&GlyphMap::new(), &color_glyphs, &ImageMap::new(), &ImageMap::new());
+    assert_eq!(glyph_page.positions.color[&0].get(&(color_id, variant)), Some(&None));
+    assert!(glyph_page.positions.has_glyph(0, color_id, variant));
+    assert_eq!(glyph_page.positions.lookup(0, color_id, variant), None);
+    assert!(!glyph_page.overflowed, "an individually oversized glyph never fits even alone");
+}
+
+#[test]
+fn collective_rgba_overflow_sets_overflowed_flag_and_shrunk_set_succeeds() {
+    use crate::text::glyph::{ColorGlyphMap, ColorGlyphs, ColorVariant};
+
+    let mut atlas = DynamicTextureAtlas::new(16);
+    let make_color = |code: u16| {
+        Arc::new(Glyph {
+            id: GlyphID::new(code),
+            // 12x12 + 2px padding = 14x14: one fits in 16x16, two do not.
+            bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
+                Size::new(12, 12),
+                [255, 0, 0, 255].repeat(12 * 12),
+            )),
+            metrics: GlyphMetrics {
+                width: 12,
+                height: 12,
+                texture_scale: [1.0, 1.0],
+                is_color: true,
+                ..Default::default()
+            },
+        })
+    };
+    let v = ColorVariant::scaled(1);
+    let g1 = make_color(u16::from(b'a'));
+    let g2 = make_color(u16::from(b'b'));
+    let both = ColorGlyphMap::from([(0, ColorGlyphs::from([((g1.id, v), Arc::clone(&g1)), ((g2.id, v), g2)]))]);
+
+    let (overflow_page, _) = atlas.pack_tile(&GlyphMap::new(), &both, &ImageMap::new(), &ImageMap::new());
+    assert!(overflow_page.overflowed, "collective RGBA overflow must set overflowed");
+    assert_eq!(overflow_page.positions.color[&0].get(&(g1.id, v)), Some(&None));
+
+    // A shrunk dependency set containing only g1 fits cleanly without reusing
+    // the overflowed miss.
+    let single = ColorGlyphMap::from([(0, ColorGlyphs::from([((g1.id, v), Arc::clone(&g1))]))]);
+    let (shrunk_page, _) = atlas.pack_tile(&GlyphMap::new(), &single, &ImageMap::new(), &ImageMap::new());
+    assert!(!shrunk_page.overflowed);
+    assert!(shrunk_page.positions.lookup(0, g1.id, v).is_some());
+}
+
+#[test]
+fn legacy_shaper_color_glyph_in_monochrome_map_packs_onto_rgba_page() {
+    use crate::text::glyph::{ColorGlyphMap, ColorVariant};
+
+    let mut atlas = DynamicTextureAtlas::default();
+    let color_id = GlyphID::new(u16::from(b'c'));
+    let legacy_color = Arc::new(Glyph {
+        id: color_id,
+        bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
+            Size::new(8, 8),
+            [0, 255, 0, 255].repeat(64),
+        )),
+        metrics: GlyphMetrics { width: 8, height: 8, texture_scale: [1.0, 1.0], is_color: true, ..Default::default() },
+    });
+    let glyphs = GlyphMap::from([(0, Glyphs::from([(color_id, Some(legacy_color))]))]);
+
+    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &ColorGlyphMap::new(), &ImageMap::new(), &ImageMap::new());
+    assert!(!glyph_page.overflowed);
+    assert_eq!(image_page.lease.texture_handles().len(), 1, "legacy RGBA glyph packs onto RGBA page");
+    let pos = glyph_page.positions.lookup(0, color_id, ColorVariant::default()).expect("legacy RGBA glyph position");
+    assert!(pos.metrics.is_color);
+    assert_eq!(pos.rect.w, 10);
+    assert_eq!(pos.rect.h, 10);
+
+    let kept = atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::GlyphRgba(0, id) if *id == color_id));
+    assert_eq!(kept.texture_handles().len(), 1);
 }

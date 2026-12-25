@@ -514,14 +514,65 @@ fn parse_layer(
     }
 }
 
-/// Parses a font file of a font face: an object with a `url`, and with an
-/// optional `unicode-range` that limits the code points the font draws. Adds a
-/// warning for each range it can't read, and skips the range.
+/// Parses a font file of a font face: an object with a `url`, and optional
+/// `unicode-range`, `palette`, and `palette-overrides`. Adds a warning for each
+/// invalid entry and skips it.
 fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut Vec<String>) -> FontFace {
-    let mut font_face = FontFace { name: face_name.to_owned(), url: String::new(), ranges: vec![ALL_CODE_POINTS] };
+    let mut font_face = FontFace {
+        name: face_name.to_owned(),
+        url: String::new(),
+        ranges: vec![ALL_CODE_POINTS],
+        palette: crate::font_face::FontPalette::default(),
+        palette_overrides: Vec::new(),
+    };
 
     if let Some(url) = member(font_file, "url").and_then(Json::as_str) {
         font_face.url = url.to_owned();
+    }
+
+    if let Some(palette) = member(font_file, "palette") {
+        if let Some(index) = palette.as_u64().and_then(|v| u16::try_from(v).ok()) {
+            font_face.palette = crate::font_face::FontPalette::Index(index);
+        } else if let Some(name) = palette.as_str() {
+            match name {
+                "light" => font_face.palette = crate::font_face::FontPalette::Light,
+                "dark" => font_face.palette = crate::font_face::FontPalette::Dark,
+                _ => warnings.push(format!("Invalid palette in font-face: {name}")),
+            }
+        } else {
+            warnings.push("Invalid palette in font-face: must be a palette index, \"light\", or \"dark\"".to_owned());
+        }
+    }
+
+    if let Some(overrides) = member(font_file, "palette-overrides") {
+        if let Some(map) = overrides.as_object() {
+            for (key, value) in members(map) {
+                let Ok(index) = key.parse::<u16>() else {
+                    warnings.push(format!("Invalid palette-overrides index in font-face: {key}"));
+                    continue;
+                };
+                let Some(color) = value.as_str().and_then(crate::color::Color::parse) else {
+                    warnings.push(format!("Invalid palette-overrides color in font-face for index {index}"));
+                    continue;
+                };
+                font_face.palette_overrides.push((index, crate::font_face::color_to_srgba8(color)));
+            }
+            font_face.palette_overrides.sort_by_key(|&(index, _)| index);
+            // Keep the last override when an index repeats.
+            let mut deduped: Vec<(u16, [u8; 4])> = Vec::with_capacity(font_face.palette_overrides.len());
+            for entry in font_face.palette_overrides {
+                if let Some(last) = deduped.last_mut()
+                    && last.0 == entry.0
+                {
+                    last.1 = entry.1;
+                } else {
+                    deduped.push(entry);
+                }
+            }
+            font_face.palette_overrides = deduped;
+        } else {
+            warnings.push("Invalid palette-overrides in font-face: must be an object".to_owned());
+        }
     }
 
     if let Some(unicode_range) = member(font_file, "unicode-range") {
@@ -616,11 +667,24 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                     tracing::warn!(target: log_target::PARSE_STYLE, font_face = face_name, "Invalid font-face definition");
                 }
             }
+        } else if let Some(font_file) = face_value.as_object() {
+            let mut warnings = Vec::new();
+            let font_face = parse_font_file(face_name, font_file, &mut warnings);
+            for warning in warnings {
+                tracing::warn!(target: log_target::PARSE_STYLE, warning = %warning, "Font-face definition is invalid");
+            }
+            if !font_face.name.is_empty() && !font_face.url.is_empty() && !font_face.ranges.is_empty() {
+                font_faces.push(font_face);
+            } else {
+                tracing::warn!(target: log_target::PARSE_STYLE, font_face = face_name, "Invalid font-face definition");
+            }
         } else if let Some(url) = face_value.as_str() {
             font_faces.push(FontFace {
                 name: face_name.to_owned(),
                 url: url.to_owned(),
                 ranges: vec![ALL_CODE_POINTS],
+                palette: crate::font_face::FontPalette::default(),
+                palette_overrides: Vec::new(),
             });
         } else {
             tracing::warn!(target: log_target::PARSE_STYLE, "font-face must be an object or array");

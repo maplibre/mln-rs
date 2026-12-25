@@ -295,6 +295,7 @@ impl OneTile {
         crate::layer::tile_layout::LayoutParams {
             mode: self.mode,
             pixel_ratio: 1.0,
+            view_zoom: f32::from(self.id.overscaled_z),
             subdivision_granularity: mln_style::subdivision_granularity::SubdivisionGranularitySetting::none(),
             first_load: true,
         }

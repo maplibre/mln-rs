@@ -31,7 +31,7 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::GlyphID;
 #[cfg(feature = "font-face-shaper")]
-use crate::text::glyph::{FontData, Glyph, GlyphFont};
+use crate::text::glyph::{ColorVariant, FontData, FontPalette, Glyph, GlyphFont};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
 /// and how far it moves the pen. A glyph shaped top to bottom has no offset,
@@ -147,7 +147,24 @@ impl Shaper {
     /// [`Shaper::new`], with a variable font at the OpenType `weight` within
     /// its `wght` axis and italic (`ital` or `slnt`) when `italic` is set.
     pub fn at_style(font: GlyphFont, data: impl Into<FontData>, weight: f32, italic: bool) -> Self {
-        Shaper { font, face: Face::new(data, weight, italic), plans: Mutex::new(HashMap::default()) }
+        Shaper::with_palette(font, data, weight, italic, FontPalette::default(), &[])
+    }
+
+    /// [`Shaper::at_style`] with an explicit OpenType `CPAL` `palette` and
+    /// per-index sRGBA `palette_overrides`.
+    pub fn with_palette(
+        font: GlyphFont,
+        data: impl Into<FontData>,
+        weight: f32,
+        italic: bool,
+        palette: FontPalette,
+        palette_overrides: &[(u16, [u8; 4])],
+    ) -> Self {
+        Shaper {
+            font,
+            face: Face::with_palette(data, weight, italic, palette, palette_overrides),
+            plans: Mutex::new(HashMap::default()),
+        }
     }
 
     /// Whether the data is a font the shaper reads.
@@ -156,18 +173,34 @@ impl Shaper {
         self.face.is_valid()
     }
 
+    /// Returns `Some(uses_foreground)` if `glyph` is a color glyph (`COLR`,
+    /// `sbix`, or `CBDT`), or `None` if it is a monochrome outline glyph.
+    #[must_use]
+    pub fn color_glyph_info(&self, glyph: GlyphID) -> Option<bool> {
+        self.face.color_glyph_info(glyph.code)
+    }
+
     /// The glyph the font maps `c` to, unshaped: `None` unless it has one
     /// that the shaper draws, a glyph other than `.notdef` with an outline
-    /// it reads.
+    /// or color representation it reads.
     #[must_use]
     pub fn glyph_of(&self, c: char) -> Option<GlyphID> {
         Some(GlyphID::with_type(self.face.glyph_of(c)?, self.font))
     }
 
-    /// The glyph's coverage at 24 px, before the signed distance field.
+    /// The glyph's coverage at 24 px, before the signed distance field, or its
+    /// default-variant color bitmap.
     #[must_use]
     pub fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
         self.face.rasterize_glyph(glyph)
+    }
+
+    /// Rasterizes a color glyph at the requested [`ColorVariant`] (scale
+    /// bucket and `0xFFFF` foreground color), falling back to monochrome
+    /// coverage if the glyph has no color definition.
+    #[must_use]
+    pub fn rasterize_color_glyph(&self, glyph: GlyphID, variant: ColorVariant) -> Glyph {
+        self.face.rasterize_color_glyph(glyph, variant)
     }
 
     fn plan(

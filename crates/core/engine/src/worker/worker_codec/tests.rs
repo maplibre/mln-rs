@@ -109,9 +109,11 @@ fn job(style: &Arc<SourceStyle>, data: DataInput, resolved: Resolved) -> Run {
         available_images: Arc::new(VecSet::new()),
         data,
         aux_tiles: Vec::new(),
+        feature_states: None,
         params: LayoutParams {
             mode: MapMode::Static,
             pixel_ratio: 1.0,
+            view_zoom: 0.0,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
             first_load: true,
         },
@@ -153,7 +155,8 @@ fn answer(dependencies: &Dependencies) -> Resolved {
         };
     }
     let mut atlas = DynamicTextureAtlas::default();
-    let (glyph_page, image_page) = atlas.pack_tile(&glyph_map, &icon_map, &pattern_map);
+    let (glyph_page, image_page) =
+        atlas.pack_tile(&glyph_map, &crate::text::glyph::ColorGlyphMap::new(), &icon_map, &pattern_map);
     let missing_images = image_page.missing(&dependencies.images);
     Resolved {
         glyphs: glyph_page.positions,
@@ -638,7 +641,7 @@ fn answers_cross_without_pixels() {
     let dependencies = Dependencies {
         glyphs: crate::text::glyph::GlyphDependencies {
             glyphs: [(vec!["Open Sans Regular".to_owned()], ids)].into_iter().collect(),
-            shapes: mln_style::collections::VecMap::default(),
+            ..Default::default()
         },
         images: [("interstate_1".to_owned(), ImageType::Icon)].into_iter().collect(),
         unavailable_images: VecSet::new(),

@@ -25,7 +25,7 @@ use crate::image::image_store::{ImageDependencies, ImageMap, ImageType};
 use crate::image::{ImageFrame, ImageFrames};
 use crate::log_target;
 use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
-use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
+use crate::text::glyph::{ColorGlyphMap, ColorVariant, Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
 
 const EXTRA_PADDING: u16 = 1;
 const PADDING: u16 = ImagePosition::PADDING + EXTRA_PADDING;
@@ -104,8 +104,16 @@ type Release = (PageId, Vec<TextureHandle>);
 /// its bins.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BinUse {
-    /// A glyph of a font stack.
+    /// A monochrome SDF glyph of a font stack on an alpha page.
     Glyph(u64, GlyphID),
+    /// An RGBA glyph returned by a custom shaper without `color_glyph_info`,
+    /// packed onto an RGBA image page.
+    GlyphRgba(u64, GlyphID),
+    /// An RGBA color glyph variant of a font stack on an RGBA image page.
+    ColorGlyph(u64, GlyphID, ColorVariant),
+    /// A color glyph variant that fell back to a monochrome SDF outline on an
+    /// alpha page, scoped to its `(GlyphID, ColorVariant)`.
+    ColorGlyphAlpha(u64, GlyphID, ColorVariant),
     /// An image, as an icon or a pattern.
     Image(String, ImageType),
     /// The bin of a 1×1 page, for a layout with nothing on its page.
@@ -149,6 +157,10 @@ impl Drop for AtlasLease {
 pub(crate) struct GlyphPage {
     pub(crate) positions: GlyphPositions,
     pub(crate) lease: AtlasLease,
+    /// True when the tile's combined alpha or RGBA assets exceeded the atlas
+    /// page budget so collective misses should not be reused by a later layout
+    /// with fewer dependencies.
+    pub(crate) overflowed: bool,
 }
 
 /// Where a tile's icons and patterns are, on one page.
@@ -347,12 +359,13 @@ impl DynamicTextureAtlas {
         self.next_page
     }
 
-    /// Packs `glyphs`, `icons`, and `patterns` for a tile: monochrome SDF
-    /// glyphs go onto one alpha page, while icons, patterns, and RGBA color
-    /// glyphs share one RGBA page.
+    /// Packs monochrome `glyphs`, RGBA `color_glyphs`, `icons`, and `patterns`
+    /// for a tile: monochrome SDF glyphs go onto one alpha page, while icons,
+    /// patterns, and RGBA color glyphs share one RGBA page.
     pub(crate) fn pack_tile(
         &mut self,
         glyphs: &GlyphMap,
+        color_glyphs: &ColorGlyphMap,
         icons: &ImageMap,
         patterns: &ImageMap,
     ) -> (GlyphPage, ImagePage) {
@@ -367,11 +380,10 @@ impl DynamicTextureAtlas {
                 if !glyph.bitmap.valid() {
                     continue;
                 }
-                let bin_use = BinUse::Glyph(*font_stack, *id);
                 if glyph.bitmap.is_color() {
                     let size = glyph_padded_size(glyph);
                     if size.width <= self.max_side && size.height <= self.max_side {
-                        color_drawn.push((bin_use, glyph));
+                        color_drawn.push((BinUse::GlyphRgba(*font_stack, *id), glyph));
                     } else {
                         tracing::warn!(
                             target: log_target::RENDER,
@@ -382,7 +394,31 @@ impl DynamicTextureAtlas {
                         );
                     }
                 } else {
-                    alpha_drawn.push((bin_use, glyph));
+                    alpha_drawn.push((BinUse::Glyph(*font_stack, *id), glyph));
+                }
+            }
+        }
+
+        for (font_stack, font_color_glyphs) in color_glyphs {
+            for (&(id, variant), glyph) in font_color_glyphs {
+                if !glyph.bitmap.valid() {
+                    continue;
+                }
+                if glyph.bitmap.is_color() {
+                    let size = glyph_padded_size(glyph);
+                    if size.width <= self.max_side && size.height <= self.max_side {
+                        color_drawn.push((BinUse::ColorGlyph(*font_stack, id, variant), glyph));
+                    } else {
+                        tracing::warn!(
+                            target: log_target::RENDER,
+                            glyph = id.code,
+                            width = glyph.bitmap.size().width,
+                            height = glyph.bitmap.size().height,
+                            "A color glyph is too large for the atlas and isn't drawn"
+                        );
+                    }
+                } else {
+                    alpha_drawn.push((BinUse::ColorGlyphAlpha(*font_stack, id, variant), glyph));
                 }
             }
         }
@@ -422,7 +458,7 @@ impl DynamicTextureAtlas {
 
         let mut positions = GlyphPositions::new();
         for (&font_stack, font_glyphs) in glyphs {
-            let font_positions = positions.entry(font_stack).or_default();
+            let font_positions = positions.glyphs.entry(font_stack).or_default();
             for (&id, glyph) in font_glyphs {
                 let position = match glyph.as_ref() {
                     None => None,
@@ -454,7 +490,33 @@ impl DynamicTextureAtlas {
                 font_positions.insert(id, position);
             }
         }
-        (GlyphPage { positions, lease: glyph_lease }, image_page)
+        for (&font_stack, font_color_glyphs) in color_glyphs {
+            let font_positions = positions.color.entry(font_stack).or_default();
+            for (&(id, variant), glyph) in font_color_glyphs {
+                let position = if !glyph.bitmap.valid() {
+                    Some(GlyphPosition { rect: RectU16::default(), metrics: glyph.metrics })
+                } else if glyph.bitmap.is_color() {
+                    let size = glyph_padded_size(glyph);
+                    if rgba_failed || size.width > self.max_side || size.height > self.max_side {
+                        None
+                    } else {
+                        Some(GlyphPosition {
+                            rect: color_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
+                            metrics: glyph.metrics,
+                        })
+                    }
+                } else if alpha_failed {
+                    None
+                } else {
+                    Some(GlyphPosition {
+                        rect: alpha_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
+                        metrics: glyph.metrics,
+                    })
+                };
+                font_positions.insert((id, variant), position);
+            }
+        }
+        (GlyphPage { positions, lease: glyph_lease, overflowed: alpha_failed || rgba_failed }, image_page)
     }
 
     /// Packs `icons` and `patterns` into one page.

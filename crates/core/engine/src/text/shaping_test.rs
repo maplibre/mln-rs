@@ -50,7 +50,7 @@ fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
             ),
         };
         for glyph in glyphs {
-            glyph_positions.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
+            glyph_positions.glyphs.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
         }
     }
     glyph_positions
@@ -121,6 +121,7 @@ fn zero_width_spaces_break_lines_that_overflow() {
     let metrics = GlyphMetrics { width: 18, height: 18, left: 2.0, top: -8.0, advance: 21, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     glyph_positions
+        .glyphs
         .entry(font_stack_hash(&font_stack()))
         .or_default()
         .insert(GlyphID::from_char('中').unwrap(), Some(GlyphPosition { metrics, ..Default::default() }));
@@ -185,7 +186,7 @@ fn writing_mode_and_vertical_placement_decide_the_orientation_of_every_glyph() {
 fn a_missing_glyph_leaves_the_orientations_of_the_others() {
     let string = TaggedString::new(u("what 国21号"), pbf_section(1.0));
     let mut glyph_positions = stub_glyphs(&string);
-    for glyphs in glyph_positions.values_mut() {
+    for glyphs in glyph_positions.glyphs.values_mut() {
         glyphs.remove(&GlyphID::from_char('w').unwrap());
     }
     let shaping = shape_text(
@@ -345,6 +346,7 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
                 rect: RectU16::default(),
                 metrics: GlyphMetrics::default(),
                 section_index: 0,
+                foreground_glyph: None,
             }],
             line_offset: 0.0,
         }],

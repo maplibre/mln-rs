@@ -155,7 +155,7 @@ impl StoreContext {
     /// The resume of `waiting`'s job, once the stores have all it needs or
     /// know them missing: packed into the atlas.
     pub(crate) fn resolve(&mut self, waiting: &mut Waiting) -> Option<Resume> {
-        let Waiting { needs, wait, images: seen } = waiting;
+        let Waiting { needs, wait, images: seen, feature_state_version } = waiting;
         let revisions = (self.glyphs.revision(), self.images.revision(), self.layer_resources.revision());
         if wait.revisions == Some(revisions) {
             return None;
@@ -173,7 +173,8 @@ impl StoreContext {
             return None;
         };
 
-        let (glyph_page, image_page) = self.atlas.pack_tile(&glyphs.glyphs, &images.icons, &images.patterns);
+        let (glyph_page, image_page) =
+            self.atlas.pack_tile(&glyphs.glyphs, &glyphs.color_glyphs, &images.icons, &images.patterns);
         let missing_images = image_page.missing(&needs.images);
         let atlases = TileAtlases {
             glyphs: glyph_page.lease,
@@ -194,8 +195,14 @@ impl StoreContext {
             failed_glyphs: glyphs.failed,
             failed_layer_resources: layer_resources.failed,
             held_layer_resources: std::mem::take(&mut wait.layer_resources.held),
+            atlas_overflowed: glyph_page.overflowed,
         };
-        Some(Resume { known: std::mem::take(needs), answer, images: Arc::clone(seen) })
+        Some(Resume {
+            known: std::mem::take(needs),
+            answer,
+            images: Arc::clone(seen),
+            feature_state_version: *feature_state_version,
+        })
     }
 }
 

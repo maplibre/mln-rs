@@ -84,6 +84,65 @@ impl TileLayout {
         TileLayout::overscaled(registry, style, source, include, (z, x, y), z, data, load)
     }
 
+    /// Runs the discovery pass of `TileLayout::new` and returns the tile's
+    /// [`GlyphDependencies`](crate::text::glyph::GlyphDependencies).
+    pub fn discover(
+        registry: &Arc<Registry>,
+        style: &Style,
+        source: &str,
+        include: impl Fn(&str) -> bool,
+        (z, x, y): (u8, u32, u32),
+        data: &TileData,
+    ) -> Result<crate::text::glyph::GlyphDependencies, Error> {
+        if style.source(source).is_none() {
+            return Err(Error::invalid_argument(format!("the style has no source {source}")));
+        }
+        let parameters = PropertyEvaluationParameters::new(f64::from(z));
+        let mut layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = Vec::new();
+        for layer in style.layers() {
+            let base = layer.style().base();
+            if base.source != source || base.visibility == VisibilityType::None || !include(layer.style().type_name()) {
+                continue;
+            }
+            let mut render_layer = registry
+                .layer_type(layer.style().type_name())
+                .and_then(|layer_type| layer_type.create_render_layer(layer.style()))
+                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.id())))?;
+            render_layer.evaluate(&parameters);
+            layers.push(Arc::clone(&render_layer.base().evaluated_properties));
+        }
+        let layout = TileLayout {
+            id: OverscaledTileID::new(z, 0, CanonicalTileID::new(z, x, y)),
+            style: Arc::new(SourceStyle {
+                version: 0,
+                layers,
+                transforms: Arc::default(),
+                global_state: Some(Arc::clone(style.global_state())),
+                font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
+                glyph_url: style.glyph_url().to_owned(),
+                world: style.world(),
+                layer_groups: std::sync::OnceLock::new(),
+            }),
+            available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
+            params: LayoutParams {
+                mode: MapMode::Continuous,
+                pixel_ratio: 1.0,
+                view_zoom: f32::from(z),
+                subdivision_granularity: style.projection().subdivision_granularity(),
+                first_load: true,
+            },
+            resolved: Arc::default(),
+        };
+        match layout.job(data.clone()) {
+            JobResult::NeedsDeps(dependencies) => Ok(dependencies.glyphs),
+            JobResult::Laid(output) => Ok(output.deps.glyphs),
+            JobResult::Failed(error) => Err(error),
+            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
+                Err(Error::failed("a layout job answered as no layout does"))
+            }
+        }
+    }
+
     /// [`TileLayout::new`] for the tile shown at `overscaled_z`, a zoom
     /// at or above its own, as a map shows the tiles of its source's highest
     /// zoom when it zooms in further: the layers evaluated at that zoom, and
@@ -136,6 +195,7 @@ impl TileLayout {
             params: LayoutParams {
                 mode: MapMode::Continuous,
                 pixel_ratio: 1.0,
+                view_zoom: f32::from(overscaled_z),
                 subdivision_granularity: style.projection().subdivision_granularity(),
                 first_load: true,
             },
@@ -172,7 +232,7 @@ impl TileLayout {
     /// that paint again for the features that have a state.
     #[expect(clippy::unused_self, reason = "a call on the tile, as the tile's other calls")]
     pub fn set_feature_state(&self, laid_out: &mut LaidOut, states: &LayerFeatureStates) {
-        laid_out.result.set_feature_state(states);
+        let _ = laid_out.result.set_feature_state(states);
     }
 
     fn job(&self, data: TileData) -> JobResult {
@@ -188,6 +248,7 @@ impl TileLayout {
             available_images: Arc::clone(&self.available_images),
             data: DataInput::Full { key, data: Some(data) },
             aux_tiles: Vec::new(),
+            feature_states: None,
             params: self.params,
             resolved: Arc::clone(&self.resolved),
         };
@@ -517,7 +578,8 @@ fn resolve(
         .collect();
 
     let mut atlas = DynamicTextureAtlas::default();
-    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &icons, &patterns);
+    let (glyph_page, image_page) =
+        atlas.pack_tile(&glyphs, &crate::text::glyph::ColorGlyphMap::new(), &icons, &patterns);
     Ok(Resolved {
         glyphs: glyph_page.positions,
         shaping: ShapeResults::new(),
@@ -767,12 +829,12 @@ mod tests {
                 .unwrap();
         let mut laid_out = layout.run(data).unwrap();
         let mut states = LayerFeatureStates::default();
-        assert!(laid_out.result.set_feature_state(&states).is_empty(), "no state, no change");
+        assert!(laid_out.result.set_feature_state(&states).0.is_empty(), "no state, no change");
         let mut on = mln_style::feature::FeatureState::new();
         on.insert("on".to_owned(), Value::Bool(true));
         states.entry("l".to_owned()).or_default().insert("1".to_owned(), on);
         let roads = laid_out.result.layer_render_data.get("roads").unwrap().bucket.id();
-        assert_eq!(laid_out.result.set_feature_state(&states), [roads]);
+        assert_eq!(laid_out.result.set_feature_state(&states).0, [roads]);
     }
 
     #[test]

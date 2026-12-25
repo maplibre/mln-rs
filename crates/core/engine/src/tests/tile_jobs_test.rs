@@ -593,9 +593,11 @@ fn a_panicking_native_job_fails() {
         available_images: Arc::default(),
         data: DataInput::Full { key, data: Some(points()) },
         aux_tiles: Vec::new(),
+        feature_states: None,
         params: LayoutParams {
             mode: MapMode::Static,
             pixel_ratio: 1.0,
+            view_zoom: 0.0,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
             first_load: true,
         },

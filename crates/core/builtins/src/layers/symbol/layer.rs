@@ -187,7 +187,7 @@ impl SymbolVertices {
     fn new(
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
-        buffer: &Buffer,
+        (bucket, buffer): (&SymbolBucket, &Buffer),
         placed: Option<&BufferPlacementState>,
         (layer_id, is_text): (&str, bool),
         paint_props: &PaintProperties,
@@ -195,13 +195,14 @@ impl SymbolVertices {
     ) -> (SymbolVertices, Uniforms) {
         let paint = binder_attributes(res, geometry, is_text, paint_props, evaluated);
         let mut vertices = SymbolVertices { paint: paint.vertices, ..SymbolVertices::default() };
-        if let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data) {
+        let layout_attrs = if is_text { bucket.text_layout_attributes(layer_id) } else { &buffer.attribute_data };
+        if let Some(layout_data) = bucket_vertices(geometry, layout_attrs) {
             vertices.layout = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, LAYOUT));
             vertices.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
         }
         vertices.set_projected_pos(res, buffer, placed, layer_id);
         vertices.set_fade_opacity(res, buffer, placed);
-        vertices.set_elevation(res, geometry, buffer, placed);
+        vertices.set_elevation(res, geometry, layout_attrs, placed);
         (vertices, paint.uniforms)
     }
 
@@ -217,7 +218,7 @@ impl SymbolVertices {
         &mut self,
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
-        buffer: &Buffer,
+        layout_attrs: &mln_engine::layer::GeometryVec<crate::layers::symbol::bucket::SymbolLayoutVertex>,
         placed: Option<&BufferPlacementState>,
     ) -> bool {
         let elevations = placed.map_or(&[][..], BufferPlacementState::elevation_attribute_data);
@@ -227,7 +228,7 @@ impl SymbolVertices {
                 return true;
             }
         } else if self.elevation.take().is_some()
-            && let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data)
+            && let Some(layout_data) = bucket_vertices(geometry, layout_attrs)
         {
             self.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
             return true;
@@ -321,8 +322,10 @@ impl SharedVertices {
             rebound |= vertices.set_projected_pos(res, buffer, placed, cx.layer_id);
         }
         if changes.opacity {
+            let layout_attrs =
+                if is_text { cx.bucket.text_layout_attributes(cx.layer_id) } else { &buffer.attribute_data };
             rebound |= vertices.set_fade_opacity(res, buffer, placed);
-            rebound |= vertices.set_elevation(res, cx.geometry, buffer, placed);
+            rebound |= vertices.set_elevation(res, cx.geometry, layout_attrs, placed);
         }
         if changes.paint
             && let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id)
@@ -1009,7 +1012,7 @@ impl Layer for RenderSymbolLayer {
                 let (vertices, uniforms) = SymbolVertices::new(
                     &mut cx.res,
                     render_data.geometry(),
-                    buffer,
+                    (bucket, buffer),
                     placed_buf,
                     (layer_id, is_text),
                     bucket_paint_properties,

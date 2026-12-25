@@ -108,3 +108,86 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     map.settle_forced();
     assert_eq!(RED, center_pixel(&map.image()));
 }
+
+/// A feature-state paint change coalesced during an incomplete still frame
+/// (while an unrelated resource keeps `frame.loaded == false`) must retain its
+/// bucket dirty marks and appear once the frame finishes loading.
+#[test]
+fn feature_state_paint_update_survives_incomplete_still_frame() {
+    use std::sync::Arc;
+
+    use mln_rs::ResourceRequest;
+    use mln_rs::mln_engine::storage::Response;
+    use parking_lot::Mutex;
+
+    use crate::support::not_found;
+
+    let mut map = StillMap::new(StillOptions { size: SIZE, mode: MapMode::Static, ..StillOptions::default() });
+    let held: Arc<Mutex<Vec<ResourceRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let held_provider = Arc::clone(&held);
+    let wake = map.waker();
+    map.context.set_resource_provider(move |request: ResourceRequest| {
+        if request.resource().url.contains("pending-tile") {
+            held_provider.lock().push(request);
+            wake();
+        } else {
+            let _ = request.respond(not_found());
+        }
+    });
+
+    map.load_json(POINTS_STYLE);
+    assert_eq!(RED, center_pixel(&map.render()));
+
+    // Add an unrelated vector source whose tile stays pending while we also
+    // update `points`'s feature state.
+    map.map
+        .add_style_source_json(
+            "pending",
+            r#"{"type":"vector","tiles":["https://example.test/pending-tile/{z}/{x}/{y}"]}"#,
+        )
+        .unwrap();
+    map.map
+        .add_style_layer_json(r#"{"id":"pending-layer","type":"fill","source":"pending","source-layer":"none"}"#, None)
+        .unwrap();
+    map.map.set_feature_state(&point(2), selected()).unwrap();
+
+    // Start a still-image request and pump while the pending tile keeps
+    // `frame.loaded == false` (`update` coalesces feature state and returns
+    // `None` -> `FrameDisposition::NoUpdate`).
+    map.map.request_still_image().expect("request still image");
+    let mut saw_incomplete = false;
+    for _ in 0..16 {
+        map.pump();
+        let frame = map.map.render(DemandMode::IfChanged).expect("render still");
+        map.pump();
+        if frame.disposition == FrameDisposition::NoUpdate && !held.lock().is_empty() {
+            saw_incomplete = true;
+            break;
+        }
+        assert_ne!(frame.disposition, FrameDisposition::Rendered, "still frame must wait for pending tile");
+        map.wait_wake();
+    }
+    assert!(saw_incomplete, "pending tile must produce an incomplete still frame after coalescing feature state");
+    assert!(map.map.take_still_image().is_none());
+
+    // Answer the pending tile with an empty response and finish the still
+    // render: the center circle must show GREEN from the retained dirty mark.
+    for request in held.lock().drain(..) {
+        let _ = request.respond(Response::no_content());
+    }
+    let image = loop {
+        map.pump();
+        if let Some(result) = map.map.take_still_image() {
+            result.expect("still image succeeds");
+            break map.image();
+        }
+        let _ = map.map.render(DemandMode::IfChanged).expect("render still");
+        map.pump();
+        if let Some(result) = map.map.take_still_image() {
+            result.expect("still image succeeds");
+            break map.image();
+        }
+        map.wait_wake();
+    };
+    assert_eq!(GREEN, center_pixel(&image));
+}

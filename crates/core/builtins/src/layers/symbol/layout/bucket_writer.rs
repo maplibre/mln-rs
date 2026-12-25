@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use glam::Vec2;
+use mln_engine::layer::GeometryVec;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::text::atlas::ImagePositions;
-use mln_engine::text::tagged_string::Section;
+use mln_engine::text::glyph::{ColorVariant, GlyphID, GlyphPositions};
+use mln_engine::text::tagged_string::{FontStackHash, Section};
 use mln_engine::tile::TileLayer;
 use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
@@ -11,6 +13,7 @@ use mln_style::error::Error;
 use mln_style::expression::Value;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
 use mln_style::feature::{GeometryCoordinate, GeometryTileFeature};
+use mln_style::property::evaluated::Evaluated;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
@@ -58,6 +61,16 @@ fn tile_distances(line: &[GeometryCoordinate], anchor: &Anchor) -> Vec<f32> {
     distances
 }
 
+/// Records the vertex range and lookup key of a `0xFFFF` foreground glyph quad
+/// written into a shared bucket so non-leader layers can patch their atlas UVs.
+struct ForegroundQuadRef {
+    first_vertex: usize,
+    feature_index: usize,
+    stack_hash: FontStackHash,
+    glyph_id: GlyphID,
+    scale: u8,
+}
+
 /// Adds laid-out symbols' quads to a bucket's buffers, as runs.
 struct BucketWriter<'a> {
     text: &'a mut Buffer,
@@ -71,6 +84,9 @@ struct BucketWriter<'a> {
     allow_vertical_placement: bool,
     canonical: &'a CanonicalTileID,
     world: &'a WorldMapping,
+    /// Non-`None` when the bucket serves multiple layers and needs per-layer
+    /// UV patches for any `0xFFFF` foreground color glyphs.
+    foreground_quads: Option<&'a mut Vec<ForegroundQuadRef>>,
 }
 
 /// What the quads of a run share.
@@ -150,7 +166,16 @@ impl BucketWriter<'_> {
             && let Some(formatted_text) = &feature.formatted_text
         {
             let size = self.text_size.vertex_size_data(tile_feature, self.canonical);
-            let BucketWriter { text: buffer, paint_properties, canonical, world, section_overrides, .. } = self;
+            let BucketWriter {
+                text: buffer,
+                paint_properties,
+                canonical,
+                world,
+                section_overrides,
+                foreground_quads,
+                ..
+            } = self;
+            let feature_slot = laid_out.feature;
             // The text's runs share its line and the distances along it.
             let distances = tile_distances(&quads.line, &anchor);
             let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
@@ -188,7 +213,20 @@ impl BucketWriter<'_> {
                     if writing_modes == WritingMode::Vertical { vertical_sections } else { formatted_text.sections() };
                 let info = run(size, text_offset, writing_modes, line, tile_distances, false);
                 add_run(buffer, &info, run_quads, |quad, length| {
-                    if *section_overrides && let Some(current) = sections.get(quad.section_index) {
+                    let current_section = sections.get(quad.section_index);
+                    if let Some(quads) = foreground_quads.as_deref_mut()
+                        && let Some((stack_hash, glyph_id, scale)) = quad.foreground_glyph
+                        && current_section.and_then(|s| s.options()).and_then(|o| o.text_color).is_none()
+                    {
+                        quads.push(ForegroundQuadRef {
+                            first_vertex: length,
+                            feature_index: feature_slot,
+                            stack_hash,
+                            glyph_id,
+                            scale,
+                        });
+                    }
+                    if *section_overrides && let Some(current) = current_section {
                         if let Some(previous) = section
                             && !std::ptr::eq(previous, current)
                         {
@@ -293,6 +331,7 @@ impl SymbolLayout {
         first_load: bool,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
+        resolved_glyphs: Option<&GlyphPositions>,
     ) -> Result<SymbolBucket, Error> {
         let style = SymbolBucketStyle {
             layout: Arc::clone(&self.layout),
@@ -306,17 +345,26 @@ impl SymbolLayout {
             source_layer_name: Arc::clone(&self.source_layer_name),
             camera_filter: self.camera_filter.take(),
         };
+        let baked_text_colors =
+            if self.uses_foreground_color_glyphs { self.layer_text_colors.clone() } else { VecMap::new() };
+        let has_composite_text_color = baked_text_colors
+            .values()
+            .any(|tc| matches!(tc, Evaluated::PerFeature { expression, .. } if !expression.is_zoom_constant()));
         let flags = SymbolLayoutFlags {
             icons_need_linear: self.icons_need_linear,
             sort_features_by_y: self.sort_features_by_y,
             icons_in_text: self.icons_in_text,
             color_glyphs_in_text: self.color_glyphs_in_text,
+            baked_text_colors,
+            baked_view_zoom: has_composite_text_color.then_some(self.view_zoom),
             allow_vertical_placement: self.allow_vertical_placement,
             placement_modes: std::mem::take(&mut self.placement_modes),
         };
         let pools = std::mem::take(&mut self.symbol_instance_pools);
         let mut bucket = SymbolBucket::new(style, flags, Vec::new(), pools, std::mem::take(&mut self.sort_key_ranges));
         let section_overrides = bucket.has_format_section_overrides();
+        let mut foreground_quads = Vec::new();
+        let track_foreground = self.uses_foreground_color_glyphs && self.layer_text_colors.len() > 1;
         let mut writer = BucketWriter {
             text: &mut bucket.text,
             icon: &mut bucket.icon,
@@ -328,6 +376,7 @@ impl SymbolLayout {
             allow_vertical_placement: self.allow_vertical_placement,
             canonical,
             world,
+            foreground_quads: track_foreground.then_some(&mut foreground_quads),
         };
         let symbols: Vec<SymbolInstance> = std::mem::take(&mut self.symbols)
             .into_iter()
@@ -336,6 +385,39 @@ impl SymbolLayout {
                 Ok(writer.add(laid_out, feature, &source_layer.feature(feature.index)?))
             })
             .collect::<Result<_, Error>>()?;
+        if !foreground_quads.is_empty()
+            && let Some(glyph_positions) = resolved_glyphs
+        {
+            for layer_id in self.layer_text_colors.keys().skip(1) {
+                let needs_override = foreground_quads
+                    .iter()
+                    .any(|q| self.features[q.feature_index].layer_text_colors.contains_key(layer_id.as_str()));
+                if !needs_override {
+                    continue;
+                }
+                let mut verts = bucket.text.attribute_data.data().to_vec();
+                for q in &foreground_quads {
+                    let Some(&layer_color) = self.features[q.feature_index].layer_text_colors.get(layer_id.as_str())
+                    else {
+                        continue;
+                    };
+                    let variant = ColorVariant::from_color(q.scale, layer_color);
+                    let Some(pos) = glyph_positions.lookup(q.stack_hash, q.glyph_id, variant) else {
+                        continue;
+                    };
+                    let r = pos.rect;
+                    let corners = [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]];
+                    if let Some(quad_verts) = verts.get_mut(q.first_vertex..q.first_vertex + 4) {
+                        for (v, tex) in quad_verts.iter_mut().zip(corners) {
+                            v.a2[0] = tex[0];
+                            v.a2[1] = tex[1];
+                            v.a4 = [r.x, r.y];
+                        }
+                    }
+                }
+                bucket.layer_text_attributes.insert(layer_id.clone(), GeometryVec::from(verts));
+            }
+        }
         bucket.max_height_offset = max_height_offset(&symbols);
         bucket.symbol_instances = symbols;
         bucket.just_reloaded = crate::layers::symbol::bucket::JustReloaded::new(!first_load);

@@ -45,6 +45,7 @@ fn params() -> LayoutParams {
     LayoutParams {
         mode: MapMode::Static,
         pixel_ratio: 1.0,
+        view_zoom: 0.0,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         first_load: true,
     }
@@ -68,6 +69,7 @@ fn input<'a>(data: &'a TileData, groups: &'a [LayerGroup], available: &'a VecSet
         glyph_pbfs: true,
         world: &MERCATOR,
         available_images: available,
+        feature_states: None,
         params: params(),
     }
 }
@@ -102,6 +104,40 @@ fn discover_records_what_the_layouts_need() {
 }
 
 #[test]
+fn satisfied_by_checks_per_glyph_pbf_color_variants_and_missing_color_entries() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use crate::text::glyph::{ColorVariant, GlyphPosition};
+    use crate::text::tagged_string::font_stack_hash;
+
+    let stack = vec!["Test".to_owned()];
+    let stack_hash = font_stack_hash(&stack);
+    let gid_a = GlyphID::from_char('A').unwrap();
+    let gid_b = GlyphID::from_char('B').unwrap();
+    let red_1x = ColorVariant::new(1, [255, 0, 0, 255]);
+    let blue_2x = ColorVariant::new(2, [0, 0, 255, 255]);
+
+    let mut deps = Dependencies::default();
+    deps.glyphs.glyphs.insert(stack.clone(), [gid_a, gid_b].into_iter().collect());
+    deps.glyphs
+        .glyph_variants
+        .insert(stack, BTreeMap::from([(gid_a, BTreeSet::from([red_1x])), (gid_b, BTreeSet::from([blue_2x]))]));
+
+    // Only A@red_1x is resolved (and B@blue_2x is explicitly missing = None):
+    // B does not require A's red_1x variant, and explicit None satisfies B.
+    let mut resolved = Resolved::default();
+    resolved.glyphs.color.insert(
+        stack_hash,
+        BTreeMap::from([((gid_a, red_1x), Some(GlyphPosition::default())), ((gid_b, blue_2x), None)]),
+    );
+    assert!(deps.satisfied_by(&resolved));
+
+    // Removing B@blue_2x leaves B unsatisfied.
+    resolved.glyphs.color.get_mut(&stack_hash).unwrap().remove(&(gid_b, blue_2x));
+    assert!(!deps.satisfied_by(&resolved));
+}
+
+#[test]
 fn build_indexes_the_layouts_that_waited_last() {
     let layers = [
         layer(json!({"id": "patterned", "type": "fill", "paint": {"fill-pattern": "stripes"}})),
@@ -128,6 +164,7 @@ fn run(layers: &[Arc<dyn ErasedEvaluatedLayer>], available: &[&str], resolved: R
         available_images: Arc::new(available.iter().map(|id| (*id).to_owned()).collect()),
         data: DataInput::Full { key, data: Some(data()) },
         aux_tiles: Vec::new(),
+        feature_states: None,
         params: params(),
         resolved: Arc::new(resolved),
     };
@@ -203,8 +240,13 @@ fn dependencies_are_satisfied_once_each_is_answered() {
             glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
             shapes: VecMap::from([(
                 stack.clone(),
-                VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), [text.clone()].into())]),
+                VecMap::from([(
+                    (GlyphFont::SYSTEM, TextOrientation::Horizontal),
+                    BTreeMap::from([(text.clone(), std::collections::BTreeSet::new())]),
+                )]),
             )]),
+            glyph_variants: VecMap::new(),
+            ..Default::default()
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()
@@ -226,7 +268,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     .unwrap();
     let position = ImagePosition::new(RectU16::default(), &image);
     let answered = || Resolved {
-        glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+        glyphs: crate::text::glyph::GlyphPositions {
+            glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+            color: VecMap::new(),
+        },
         shaping: VecMap::from([(
             stack.clone(),
             VecMap::from([(
