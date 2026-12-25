@@ -26,13 +26,25 @@ fn a_constant_expression_becomes_a_constant() {
     assert_eq!(Some(&[1.0, 2.0]), converted.as_constant());
 }
 
-/// A number expression that evaluates to NaN takes the property's default,
-/// whether it folds to a constant or reads the feature.
+/// A number expression that evaluates to NaN or infinity takes the property's
+/// default, whether it folds to a constant or reads the feature.
 #[test]
-fn nan_takes_the_default() {
-    let feature = StubGeometryTileFeature::new(property_map(&[("x", Value::Double(-1.0))]));
+fn non_finite_takes_the_default() {
+    let feature = StubGeometryTileFeature::new(property_map(&[
+        ("x", Value::Double(-1.0)),
+        ("zero", Value::Double(0.0)),
+        ("huge", Value::Double(100.0)),
+    ]));
     let context = EvaluationContext::from_feature(Some(&feature));
-    for json in [r#"["sqrt", -1]"#, r#"["sqrt", ["get", "x"]]"#] {
+    for json in [
+        r#"["sqrt", -1]"#,
+        r#"["sqrt", ["get", "x"]]"#,
+        r#"["/", 1, 0]"#,
+        r#"["/", -1, 0]"#,
+        r#"["/", 1, ["get", "zero"]]"#,
+        r#"["^", 10, 100]"#,
+        r#"["^", 10, ["get", "huge"]]"#,
+    ] {
         let converted = convert_json::<f32>(json, true).unwrap_or_else(|error| panic!("{json}: {error}"));
         assert_eq!(converted.as_expression().expect(json).evaluate(&context, 16.0), 16.0, "{json}");
     }

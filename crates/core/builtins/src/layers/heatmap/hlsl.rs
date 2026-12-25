@@ -20,9 +20,9 @@ Varyings main(VertexInput input) {
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
-    float radius = props.radius;
+    float radius = min(props.radius, 2048.0);
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = min(unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t), 2048.0);
 #endif
 
     float2 unscaled_extrude = extrusion(input);
@@ -300,7 +300,8 @@ Varyings main(VertexInput input) {
         float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(midY);
         scale = lerp(scale, drawableVector[ubo_index].globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
 #endif
-        float sigma = max(radius, 1.0) * scale / 3.0;
+        float clampedRadius = clamp(radius, 1.0, 2048.0);
+        float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -314,7 +315,7 @@ Varyings main(VertexInput input) {
         // quarter.
         offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * len;
         output.edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
