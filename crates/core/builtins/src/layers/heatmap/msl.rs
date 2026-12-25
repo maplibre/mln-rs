@@ -367,18 +367,26 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 }
 
 #ifdef HEATMAP_POLYGON
-float mass(float2 uv, texture2d<float> table, sampler s) {
-    float2 coord = (uv * 32.0 + 0.5) / 33.0;
-    float2 packedMass = table.sample(s, coord, level(0.0)).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+float massTexel(uint2 coord, texture2d<float, access::read> table) {
+    return dot(table.read(coord).rg, float2(256.0, 1.0) / 1028.0);
 }
 
-float tail(float t, float h, float dt, float dh, texture2d<float> table, sampler s) {
+float mass(float2 uv, texture2d<float, access::read> table) {
+    float2 p = clamp(uv, 0.0f, 1.0f) * 32.0f;
+    uint2 lo = uint2(floor(p));
+    uint2 hi = min(lo + uint2(1u), uint2(32u));
+    float2 f = p - float2(lo);
+    float row0 = mix(massTexel(lo, table), massTexel(uint2(hi.x, lo.y), table), f.x);
+    float row1 = mix(massTexel(uint2(lo.x, hi.y), table), massTexel(hi, table), f.x);
+    return mix(row0, row1, f.y);
+}
+
+float tail(float t, float h, float dt, float dh, texture2d<float, access::read> table) {
     bool atEnd = abs(t) + abs(h) < 0.001 * (abs(dt) + abs(dh));
     float along = atEnd ? dt : t;
     float across = atEnd ? abs(dh) : abs(h);
     float u = abs(along) / max(abs(along) + across, 0.000001);
-    return sign(along) * mass(float2(u, h * 0.25), table, s);
+    return sign(along) * mass(float2(u, h * 0.25), table);
 }
 #else
 // Φ(t) − 1/2, the share of a unit Gaussian between 0 and t standard
@@ -405,7 +413,7 @@ half4 fragment fragmentMain(
 #ifdef HEATMAP_POLYGON
     float3 dx = dfdx(edge.xyz);
     if (in.kind > 0.5) {
-        density *= tail(edge.x, edge.z, dx.x, dx.z, integral, integral_sampler) + tail(edge.y, edge.z, dx.y, dx.z, integral, integral_sampler);
+        density *= tail(edge.x, edge.z, dx.x, dx.z, integral) + tail(edge.y, edge.z, dx.y, dx.z, integral);
     } else if (!front) {
         density = -density;
     }

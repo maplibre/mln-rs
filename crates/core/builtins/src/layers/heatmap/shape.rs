@@ -401,14 +401,17 @@ impl ShapeTemplate {
 /// Owen's T for an endpoint at tangential distance t and perpendicular
 /// distance h. Columns sample u = t / (h + t), so the shader needs no atan.
 /// Rows cover h in [0, 4] standard deviations. T is in [0, 1/4]. Store it
-/// in two channels so linear filtering preserves small differences between
-/// the two endpoints of a short edge. An RG sample decodes as
-/// (256 R + G) / 1028, since 4 × 65535 / 255 = 1028.
+/// in two channels so short edges keep 16-bit precision across their
+/// endpoints. An RG texel decodes as (256 R + G) / 1028, since
+/// 4 × 65535 / 255 = 1028. The shaders fetch the four surrounding texels
+/// directly and interpolate in float, because hardware linear filtering on
+/// 8-bit formats can quantize each channel independently across R carry
+/// boundaries.
 ///
 /// The table is 33 texels on a side, which the shaders' lookups assume.
 /// Neighboring fragments look up texels rows apart, so a larger table
-/// misses in small texture caches. Linear filtering between these texels
-/// stays within 0.0032 of T.
+/// misses in small texture caches. Bilinear interpolation between these
+/// texels stays within 0.0032 of T.
 pub(crate) fn integral_table() -> PremultipliedImage {
     const SIDE: usize = 33;
     const SUBSTEPS: usize = 8;

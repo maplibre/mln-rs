@@ -127,7 +127,7 @@ pub static HEATMAP_SHAPE: Program = Program {
         Attribute::new("radius", Float2),
         Attribute::new("ground_height", Float4).only_in(Variants::Standing),
     ],
-    textures: &[ProgramTexture::new("integral", Stages::Fragment).only_in(Variants::Defined(POLYGON_DEFINE))],
+    textures: &[ProgramTexture::texels("integral", Stages::Fragment).only_in(Variants::Defined(POLYGON_DEFINE))],
     defines: &[POLYGON_DEFINE],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_SHAPE)

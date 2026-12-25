@@ -503,7 +503,7 @@ impl RenderHeatmapLayer {
                     res.image_texture(
                         Rc::new(integral_table()),
                         SamplerState {
-                            filter: TextureFilterType::Linear,
+                            filter: TextureFilterType::Nearest,
                             wrap_u: TextureWrapType::Clamp,
                             wrap_v: TextureWrapType::Clamp,
                             ..Default::default()

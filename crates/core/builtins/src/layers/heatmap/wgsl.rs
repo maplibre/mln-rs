@@ -362,10 +362,18 @@ fn main(in: VertexInput) -> VertexOutput {
     fragment: Some(
         r"
 #ifdef HEATMAP_POLYGON
+fn massTexel(coord: vec2<u32>) -> f32 {
+    return dot(textureLoad(integral, coord, 0).rg, vec2<f32>(256.0, 1.0) / 1028.0);
+}
+
 fn mass(uv: vec2<f32>) -> f32 {
-    let coord = (uv * 32.0 + 0.5) / 33.0;
-    let packedMass = textureSampleLevel(integral, integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, vec2<f32>(256.0, 1.0) / 1028.0);
+    let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * 32.0;
+    let lo = vec2<u32>(floor(p));
+    let hi = min(lo + vec2<u32>(1u), vec2<u32>(32u));
+    let f = p - vec2<f32>(lo);
+    let row0 = mix(massTexel(lo), massTexel(vec2<u32>(hi.x, lo.y)), f.x);
+    let row1 = mix(massTexel(vec2<u32>(lo.x, hi.y)), massTexel(hi), f.x);
+    return mix(row0, row1, f.y);
 }
 
 fn tail(t: f32, h: f32, dt: f32, dh: f32) -> f32 {
