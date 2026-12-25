@@ -68,7 +68,9 @@ done
 
 rm -rf "$render" "$expression"
 mkdir -p "$(dirname "$render")" "$expression"
-cp -R "$checkout/test/integration/render" "$render"
+# Copy the tiles behind the sparse204 link. Git Bash can fail to recreate
+# the link on Windows if the target directory hasn't been copied yet.
+cp -RL "$checkout/test/integration/render" "$render"
 cp -R "$checkout/test/integration/expression/"{tests,LICENSE.txt} "$expression"
 git -C "$checkout" show FETCH_HEAD:src/reference/v8.json >"$spec"
 git -C "$checkout" rev-parse FETCH_HEAD:src/reference/v8.json >"$render/SPEC"
