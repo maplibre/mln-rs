@@ -38,6 +38,7 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 use mln_style::types::{HeatmapGeometryModeType, TranslateAnchorType};
 
+use super::MAX_HEATMAP_RADIUS;
 use super::shape::{Corner, Neighbor, OWN_THIRD, Shape, ShapeInstance, ShapeTemplate, integral_table};
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapBucket, HeatmapLayoutVertex};
@@ -409,7 +410,7 @@ impl Layer for RenderHeatmapLayer {
                 .with_canonical_tile_id(Some(&region.tile_id.canonical))
                 .with_world(Some(region.view.world()))
                 .with_global_state(region.global_state);
-        let radius = values.evaluated.paint.heatmap_radius.evaluate(&context).max(0.0);
+        let radius = values.evaluated.paint.heatmap_radius.evaluate(&context).clamp(0.0, MAX_HEATMAP_RADIUS);
         let mode = values.style.layout.heatmap_geometry_mode.as_constant().copied().unwrap_or_default();
         let kind = feature.feature_type();
 
@@ -575,7 +576,7 @@ impl RenderHeatmapLayer {
         if let Some(radius) = constant
             && mode != Some(HeatmapGeometryModeType::Polygon)
         {
-            return Some(POINT_LINE_TEXELS_PER_SIGMA / (radius.max(1.0) / 3.0));
+            return Some(POINT_LINE_TEXELS_PER_SIGMA / (radius.clamp(1.0, MAX_HEATMAP_RADIUS) / 3.0));
         }
 
         let layer_id = &cx.base.style.base().id;
@@ -598,13 +599,13 @@ impl RenderHeatmapLayer {
                 min_polygon = Some(min_polygon.map_or(radius, |current| current.min(radius)));
             }
         }
-        let pl_desired = min_point_line.map(|r| POINT_LINE_TEXELS_PER_SIGMA / (r.max(1.0) / 3.0));
-        let poly_desired = min_polygon.map(|r| POLYGON_TEXELS_PER_SIGMA / (r.max(1.0) / 3.0));
+        let pl_desired = min_point_line.map(|r| POINT_LINE_TEXELS_PER_SIGMA / (r.clamp(1.0, MAX_HEATMAP_RADIUS) / 3.0));
+        let poly_desired = min_polygon.map(|r| POLYGON_TEXELS_PER_SIGMA / (r.clamp(1.0, MAX_HEATMAP_RADIUS) / 3.0));
         pl_desired
             .into_iter()
             .chain(poly_desired)
             .reduce(f32::max)
-            .or_else(|| constant.map(|r| POLYGON_TEXELS_PER_SIGMA / (r.max(1.0) / 3.0)))
+            .or_else(|| constant.map(|r| POLYGON_TEXELS_PER_SIGMA / (r.clamp(1.0, MAX_HEATMAP_RADIUS) / 3.0)))
     }
 
     /// Pushes the tiles' draws into `target`, the group of the layer's
@@ -629,9 +630,14 @@ impl RenderHeatmapLayer {
         let evaluated = &values.evaluated.paint;
         let intensity = *evaluated.heatmap_intensity.uniform();
         let max_radius = |binders: &HeatmapBinders| {
-            binders.heatmap_radius.statistics.max().unwrap_or_else(|| {
-                evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-            })
+            binders
+                .heatmap_radius
+                .statistics
+                .max()
+                .unwrap_or_else(|| {
+                    evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
+                })
+                .min(MAX_HEATMAP_RADIUS)
         };
         let max_weight = |binders: &HeatmapBinders| {
             binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
@@ -801,7 +807,10 @@ impl RenderHeatmapLayer {
     ) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
             weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
-            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius()),
+            radius: evaluated
+                .heatmap_radius
+                .constant_or(&HeatmapPaintProperties::default_heatmap_radius())
+                .min(MAX_HEATMAP_RADIUS),
             intensity: *evaluated.heatmap_intensity.uniform(),
             density_range,
         }
