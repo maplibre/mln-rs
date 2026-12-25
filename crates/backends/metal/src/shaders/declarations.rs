@@ -128,6 +128,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
                 let word = match word {
                     VertexWord::Uint => "uint",
                     VertexWord::Float => "float",
+                    VertexWord::Float4 => "float4",
                 };
                 format!(", device const {word}* {name} [[buffer({id})]]\n")
             }
@@ -259,7 +260,7 @@ mod tests {
         let vertex = parameters(&FILL_EXTRUSION_PULLED, Stage::Vertex);
         assert!(vertex.contains(", device const uint* wallVertices [[buffer(7)]]\n"), "{vertex}");
         let paint = "#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)\n\
-                     , device const float* featureRows [[buffer(8)]]\n#endif\n";
+                     , device const float4* featureRows [[buffer(8)]]\n#endif\n";
         assert!(vertex.contains(paint), "{vertex}");
         assert_eq!(vertex_input(&FILL_EXTRUSION_PULLED), "");
     }

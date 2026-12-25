@@ -22,7 +22,7 @@ const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
 const ROW_BUFFERS: &[ProgramBuffer] = &[
     HEATMAP_BUFFERS[0],
     HEATMAP_BUFFERS[1],
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex),
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex),
 ];
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);

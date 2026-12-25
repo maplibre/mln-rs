@@ -30,7 +30,7 @@ const CIRCLE_TEXTURES: &[ProgramTexture] =
 const ROW_BUFFERS: &[ProgramBuffer] = &[
     CIRCLE_BUFFERS[0],
     CIRCLE_BUFFERS[1],
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex),
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex),
 ];
 
 const CIRCLE_PROPERTIES: &[Property] = &[

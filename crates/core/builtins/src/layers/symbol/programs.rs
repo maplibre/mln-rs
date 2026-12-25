@@ -29,7 +29,7 @@ const SYMBOL_FADE_OPACITY: Attribute = Attribute::new("fade_opacity", Float);
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
 const ROW_BUFFER: ProgramBuffer =
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex);
 const DEFINES: &[&str] = &["SOURCE_ROWS"];
 pub(crate) const SOURCE_ROWS: Define = SYMBOL_SDF.define("SOURCE_ROWS");
 

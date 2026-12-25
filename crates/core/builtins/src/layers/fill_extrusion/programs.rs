@@ -110,7 +110,7 @@ const FILL_EXTRUSION_DECIMALS_ED: Attribute = Attribute::new("decimals_ed", USho
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
 const ROW_BUFFER: ProgramBuffer =
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex);
 
 /// A wall instance's outline vertex, and the outline vertex after it.
 const FILL_EXTRUSION_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
@@ -287,7 +287,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
         FILL_EXTRUSION_BUFFERS[0],
         FILL_EXTRUSION_BUFFERS[1],
         ProgramBuffer::vertices("wallVertices", 0, VertexWord::Uint),
-        ProgramBuffer::vertices("featureRows", 1, VertexWord::Float).only_in(Variants::PerVertex),
+        ProgramBuffer::vertices("featureRows", 1, VertexWord::Float4).only_in(Variants::PerVertex),
         ProgramBuffer::vertices("wallHeights", 2, VertexWord::Float).only_in(Variants::Standing),
     ],
     paint_params: Some(Stages::Fragment),

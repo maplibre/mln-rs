@@ -246,11 +246,11 @@ pub(crate) const FILL: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 #ifdef PROJECTION_GLOBE
 MLN_LOC(2) out highp vec3 v_globe_normal;
@@ -281,11 +281,11 @@ void main() {
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(0) in highp vec4 v_color;
+MLN_LOC(0) flat in highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) in lowp float v_opacity;
+MLN_LOC(1) flat in lowp float v_opacity;
 #endif
 #ifdef PROJECTION_GLOBE
 MLN_LOC(2) in highp vec3 v_globe_normal;
@@ -324,11 +324,11 @@ pub(crate) const FILL_OUTLINE: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 
 MLN_LOC(2) out highp vec2 v_pos;
@@ -368,11 +368,11 @@ void main() {
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) in highp vec4 v_color;
+MLN_LOC(0) flat in highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) in lowp float v_opacity;
+MLN_LOC(1) flat in lowp float v_opacity;
 #endif
 
 MLN_LOC(2) in highp vec2 v_pos;
@@ -497,11 +497,11 @@ pub(crate) const FILL_OUTLINE_INSTANCED: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 
 MLN_LOC(2) out highp vec2 v_pos;
@@ -622,11 +622,11 @@ pub(crate) const FILL_OUTLINE_PULLED: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out vec4 v_color;
+MLN_LOC(0) flat out vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out float v_opacity;
+MLN_LOC(1) flat out float v_opacity;
 #endif
 
 MLN_LOC(2) out vec2 v_pos;

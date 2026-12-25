@@ -12,7 +12,7 @@ macro_rules! buffer {
     () => {
         r"
 fn row_quad(i: u32) -> vec4<f32> {
-    return vec4<f32>(featureRows[4u*i], featureRows[4u*i+1u], featureRows[4u*i+2u], featureRows[4u*i+3u]);
+    return featureRows[i];
 }
 "
     };

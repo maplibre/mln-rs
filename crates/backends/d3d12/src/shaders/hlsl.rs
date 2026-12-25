@@ -82,6 +82,7 @@ fn declare_buffers(out: &mut String, key: &ShaderKey, stage: Stage) -> Result<()
                 let word = match word {
                     VertexWord::Uint => "uint",
                     VertexWord::Float => "float",
+                    VertexWord::Float4 => "float4",
                 };
                 ('t', format!("StructuredBuffer<{word}>"))
             }
@@ -309,7 +310,7 @@ mod tests {
         let source = FILL_EXTRUSION_PULLED.sources.hlsl.expect("HLSL source");
         let vertex = compose(&key, Stage::Vertex, source).expect("vertex");
         assert!(vertex.contains("StructuredBuffer<uint> wallVertices : register(t5, space2);"));
-        assert!(vertex.contains("StructuredBuffer<float> featureRows : register(t6, space2);"));
+        assert!(vertex.contains("StructuredBuffer<float4> featureRows : register(t6, space2);"));
         assert!(vertex.contains("cbuffer DrawOffsets : register(b1, space4)"));
         assert!(!vertex.contains("struct VertexInput"), "{vertex}");
     }

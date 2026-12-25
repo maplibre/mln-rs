@@ -7,9 +7,11 @@ macro_rules! texture {
 }
 
 macro_rules! buffer {
-    () => { r"
-#define ROW_QUAD(i) vec4(featureRows.words[4u*(i)], featureRows.words[4u*(i)+1u], featureRows.words[4u*(i)+2u], featureRows.words[4u*(i)+3u])
-" };
+    () => {
+        r"
+#define ROW_QUAD(i) featureRows.words[i]
+"
+    };
 }
 
 macro_rules! fields {

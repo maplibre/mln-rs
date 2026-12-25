@@ -13,10 +13,10 @@ float4 row_quad(ROWS rows, uint i) {
 macro_rules! buffer {
     () => {
         r"
-#define ROWS device const float*
+#define ROWS device const float4*
 #define ROW_DATA featureRows
 float4 row_quad(ROWS rows, uint i) {
-    return float4(rows[4*i], rows[4*i+1], rows[4*i+2], rows[4*i+3]);
+    return rows[i];
 }
 "
     };

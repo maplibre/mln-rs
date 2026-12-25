@@ -309,7 +309,7 @@ fn buffers_are_the_renderers() {
             let resource = match buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => Resource::Uniform(block.size as u32),
                 BufferKind::Storage { stride, .. } => Resource::Storage(stride as u32),
-                BufferKind::Vertices(_) => Resource::Storage(size_of::<u32>() as u32),
+                BufferKind::Vertices(_) => Resource::Storage(buffer.min_size() as u32),
             };
             let previous = expected.insert((set.set_index(), binding), (buffer.name, resource));
             assert!(previous.is_none(), "{}: two buffers at a binding", program.name);

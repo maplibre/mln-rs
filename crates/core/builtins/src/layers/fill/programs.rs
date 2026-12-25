@@ -42,7 +42,7 @@ const FILL_PATTERN_BUFFERS: &[ProgramBuffer] = &[
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
 const ROW_BUFFER: ProgramBuffer =
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex);
 
 const DEFINES: &[&str] = &["TILE_CLIP", "SOURCE_ROWS", "ROUNDED_CORNERS"];
 pub(crate) const ROUNDED_CORNERS: Define = FILL.define("ROUNDED_CORNERS");
@@ -255,7 +255,7 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
         FILL_OUTLINE_BUFFERS[1],
         ProgramBuffer::vertices("outlineVertices", 0, VertexWord::Uint),
         ProgramBuffer::vertices("outlineEnds", 1, VertexWord::Uint),
-        ProgramBuffer::vertices("featureRows", 2, VertexWord::Float).only_in(Variants::PerVertex),
+        ProgramBuffer::vertices("featureRows", 2, VertexWord::Float4).only_in(Variants::PerVertex),
     ],
     paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,

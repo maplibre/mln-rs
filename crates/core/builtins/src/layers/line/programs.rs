@@ -83,7 +83,7 @@ const LINE_VIEWPORT_HEIGHTS: Attribute = Attribute::new("heights", Float3);
 const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
 const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
 const ROW_BUFFER: ProgramBuffer =
-    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float).only_in(Variants::PerVertex);
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex);
 pub(crate) const SOURCE_ROWS: Define = LINE.define("SOURCE_ROWS");
 
 pub static LINE: Program = Program {

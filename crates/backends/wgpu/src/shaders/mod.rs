@@ -69,7 +69,7 @@ mod tests {
         let declaration = declaration(&FILL_EXTRUSION_PULLED, &[], ProjectionVariant::Mercator);
         let vertices = "@group(0) @binding(7) var<storage, read> wallVertices: array<u32>;\n";
         assert!(declaration.declarations.contains(vertices));
-        assert!(declaration.declarations.contains("var<storage, read> featureRows: array<f32>;\n"));
+        assert!(declaration.declarations.contains("var<storage, read> featureRows: array<vec4<f32>>;\n"));
         assert!(!declaration.declarations.contains("wallHeights"));
         assert_eq!(declaration.vertex_input, "");
     }
