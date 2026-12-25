@@ -7,6 +7,7 @@ use std::time::Duration;
 use mln_engine::geo::EdgeInsets;
 use mln_style::feature::{PropertyMap, Value};
 use mln_style::geo::LatLng;
+use mln_style::size::Size;
 use serde_json::Value as Json;
 
 /// The camera fields an operation sets.
@@ -118,6 +119,8 @@ pub enum Operation {
     },
     /// Adds zoom levels to the map's zoom for picking the tiles' detail.
     SetTileLodZoomShift(f64),
+    /// Resizes the map and its render target to logical pixels.
+    Resize(Size),
 }
 
 impl Operation {
@@ -249,6 +252,7 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
             key: args.optional(1).map(|_| args.string(1)).transpose()?,
         }),
         "setTileLodZoomShift" => Ok(Operation::SetTileLodZoomShift(args.number(0)?)),
+        "resize" => Ok(Operation::Resize(Size::new(args.dimension(0)?, args.dimension(1)?))),
         _ => Err(format!("Unsupported operation: {name}")),
     }
 }
@@ -295,6 +299,16 @@ impl<'a> Args<'a> {
     fn number(&self, i: usize) -> Result<f64, String> {
         let value = self.value(i)?;
         value.as_f64().ok_or_else(|| format!("{}'s argument {} is a number, not {value}", self.name, i + 1))
+    }
+
+    fn dimension(&self, i: usize) -> Result<u32, String> {
+        let value = self.value(i)?;
+        let n = value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("{}'s argument {} is a positive integer, not {value}", self.name, i + 1))?;
+        Ok(n)
     }
 
     /// A number of milliseconds.

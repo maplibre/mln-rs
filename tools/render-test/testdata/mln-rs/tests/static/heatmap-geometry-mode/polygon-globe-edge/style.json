@@ -1,0 +1,269 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "description": "Polygons on the globe that reach to its edge, where the ground turns away from the camera: the blur spreads over pixels of the globe's ground, as GL JS draws it from its ground scale texture, so it narrows towards the edge and stops at it rather than spreading past it as the flat plane would."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1.5,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    55,
+                    -40
+                  ],
+                  [
+                    67,
+                    -40
+                  ],
+                  [
+                    67,
+                    -25
+                  ],
+                  [
+                    55,
+                    -25
+                  ],
+                  [
+                    55,
+                    -40
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    55,
+                    0
+                  ],
+                  [
+                    67,
+                    0
+                  ],
+                  [
+                    67,
+                    15
+                  ],
+                  [
+                    55,
+                    15
+                  ],
+                  [
+                    55,
+                    0
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    55,
+                    30
+                  ],
+                  [
+                    67,
+                    30
+                  ],
+                  [
+                    67,
+                    45
+                  ],
+                  [
+                    55,
+                    45
+                  ],
+                  [
+                    55,
+                    30
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    75,
+                    -40
+                  ],
+                  [
+                    87,
+                    -40
+                  ],
+                  [
+                    87,
+                    -25
+                  ],
+                  [
+                    75,
+                    -25
+                  ],
+                  [
+                    75,
+                    -40
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    75,
+                    0
+                  ],
+                  [
+                    87,
+                    0
+                  ],
+                  [
+                    87,
+                    15
+                  ],
+                  [
+                    75,
+                    15
+                  ],
+                  [
+                    75,
+                    0
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    75,
+                    30
+                  ],
+                  [
+                    87,
+                    30
+                  ],
+                  [
+                    87,
+                    45
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    75,
+                    30
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -20,
+                    -20
+                  ],
+                  [
+                    0,
+                    -20
+                  ],
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    -20,
+                    0
+                  ],
+                  [
+                    -20,
+                    -20
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 30,
+        "heatmap-intensity": 0.5
+      },
+      "layout": {
+        "heatmap-geometry-mode": "polygon"
+      }
+    }
+  ],
+  "projection": {
+    "type": "globe"
+  },
+  "sky": {
+    "atmosphere-blend": 0.0
+  }
+}

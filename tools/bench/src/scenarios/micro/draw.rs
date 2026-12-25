@@ -107,6 +107,8 @@ scenarios! {
             "layout": { "heatmap-geometry-mode": "polygon" },
             "paint": { "heatmap-radius": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 0], 0, 6, 60, 24] },
         }));
+    "micro/draw/heatmap/mixed", "What does drawing overlapping storm swaths, tracks and landfalls as a tilted polygon-mode heatmap with data-driven radii cost?",
+        heatmap_mixed => Case::heatmap_mixed();
     "micro/draw/symbol/icon", "What does drawing a city's points of interest as icons cost, those that collide hidden?",
         symbol_icon => Case::street(|_| json!({
             "id": "layer", "type": "symbol", "source": "openmaptiles", "source-layer": "poi",
@@ -235,6 +237,129 @@ impl Case {
                 (Some(source), layer)
             }),
             camera: Box::new(|_| soma(0.0)),
+            globe: false,
+        }
+    }
+
+    /// Mixed points, tracks and overlapping polygons with per-feature radii,
+    /// seen tilted at 60 degrees: 48 seeded storm tracks with landfall points
+    /// and wind-swath envelopes plus 8 large overlapping circular polygons,
+    /// exercising all three geometry kinds and heavy fill/boundary overdraw in
+    /// one `polygon`-mode heatmap layer.
+    fn heatmap_mixed() -> Case {
+        Case {
+            layer: Box::new(|_| {
+                let mut random = Random::new(0x5702_4e53);
+                let mut features = Vec::with_capacity(48 * 3 + 8);
+
+                for i in 0..48 {
+                    let category = f64::from(i % 6);
+                    let mut lon = random.range(-90.0, -52.0);
+                    let mut lat = random.range(12.0, 26.0);
+                    let mut heading = random.range(1.2, 2.3);
+                    let steps = 24;
+                    let mut track = Vec::with_capacity(steps);
+                    for _ in 0..steps {
+                        track.push([lon, lat]);
+                        heading += random.range(-0.18, 0.08);
+                        let step = random.range(0.55, 1.05);
+                        lon += step * heading.cos();
+                        lat += step * heading.sin();
+                    }
+
+                    // Landfall point midway along the track.
+                    let landfall = track[steps / 2];
+                    features.push(json!({
+                        "type": "Feature",
+                        "properties": { "category": category },
+                        "geometry": { "type": "Point", "coordinates": landfall },
+                    }));
+
+                    // Storm track as a multi-segment line.
+                    features.push(json!({
+                        "type": "Feature",
+                        "properties": { "category": category },
+                        "geometry": { "type": "LineString", "coordinates": track },
+                    }));
+
+                    // Wind swath polygon offsetting both sides of the track.
+                    let half_width = 0.6 + 0.35 * category;
+                    let mut left = Vec::with_capacity(steps);
+                    let mut right = Vec::with_capacity(steps);
+                    for k in 0..steps {
+                        let prev = track[k.saturating_sub(1)];
+                        let next = track[(k + 1).min(steps - 1)];
+                        let dx = next[0] - prev[0];
+                        let dy = next[1] - prev[1];
+                        let len = dx.hypot(dy).max(1e-6);
+                        let (nx, ny) = (-dy / len, dx / len);
+                        let taper = (std::f64::consts::PI * (k as f64 + 0.5) / steps as f64).sin().max(0.25);
+                        let w = half_width * taper;
+                        left.push([track[k][0] + nx * w, track[k][1] + ny * w]);
+                        right.push([track[k][0] - nx * w, track[k][1] - ny * w]);
+                    }
+                    let mut ring = left;
+                    ring.extend(right.into_iter().rev());
+                    if let Some(&first) = ring.first() {
+                        ring.push(first);
+                    }
+                    features.push(json!({
+                        "type": "Feature",
+                        "properties": { "category": category },
+                        "geometry": { "type": "Polygon", "coordinates": [ring] },
+                    }));
+                }
+
+                // Eight large, overlapping high-vertex circular polygons with
+                // varied radii across the basin.
+                for i in 0..8 {
+                    let cx = -86.0 + 4.0 * f64::from(i);
+                    let cy = if i % 2 == 0 { 22.0 } else { 32.0 };
+                    let r = 4.0 + 1.2 * f64::from(i);
+                    let category = 1.0 + 0.55 * f64::from(i);
+                    let ring: Vec<[f64; 2]> = (0..=360)
+                        .map(|k| {
+                            let a = std::f64::consts::TAU * f64::from(k % 360) / 360.0;
+                            [cx + r * a.cos(), cy + r * a.sin()]
+                        })
+                        .collect();
+                    features.push(json!({
+                        "type": "Feature",
+                        "properties": { "category": category },
+                        "geometry": { "type": "Polygon", "coordinates": [ring] },
+                    }));
+                }
+
+                let data = json!({ "type": "FeatureCollection", "features": features });
+                let source = json!({ "type": "geojson", "data": data });
+                let layer = json!({
+                    "id": "layer",
+                    "type": "heatmap",
+                    "source": "data",
+                    "layout": { "heatmap-geometry-mode": "polygon" },
+                    "paint": {
+                        "heatmap-radius": ["interpolate", ["linear"], ["get", "category"], 0, 7.5, 5, 36],
+                        "heatmap-intensity": 0.08,
+                        "heatmap-color": [
+                            "interpolate", ["linear"], ["heatmap-density"],
+                            0, "rgba(0, 0, 255, 0)",
+                            0.2, "royalblue",
+                            0.4, "cyan",
+                            0.6, "lime",
+                            0.8, "yellow",
+                            1, "red"
+                        ],
+                    },
+                });
+                (Some(source), layer)
+            }),
+            camera: Box::new(|_| CameraOptions {
+                center: Some(LatLng::new(27.0, -72.0).expect("a center")),
+                zoom: Some(3.5),
+                pitch: Some(60.0),
+                bearing: Some(15.0),
+                ..Default::default()
+            }),
             globe: false,
         }
     }
