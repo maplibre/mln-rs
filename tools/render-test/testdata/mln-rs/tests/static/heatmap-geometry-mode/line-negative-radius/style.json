@@ -2,6 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "description": "Negative heatmap-radius clamps to the style spec minimum of 1 px in shape mode.",
       "width": 256,
       "height": 256
     }

@@ -2,6 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "description": "A NaN heatmap-radius expression falls back to the property default (30 px), matching mln-rs's NaN-to-default rule for numeric properties.",
       "width": 256,
       "height": 256
     }
