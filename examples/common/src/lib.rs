@@ -25,7 +25,7 @@ pub const DEFAULT_OPENING_HOURS_UNIX_SECONDS: i64 = 1_704_897_000;
 
 /// Dimensions (in meters) of the registered `org.maplibre.mlnrs.plugin.planar` roof gallery.
 pub const PLANAR_WIDTH_METERS: f64 = 200.0;
-pub const PLANAR_HEIGHT_METERS: f64 = 100.0;
+pub const PLANAR_HEIGHT_METERS: f64 = 140.0;
 
 /// Host handles shared with stateful plugins registered in [`registry_with_handles`].
 #[derive(Clone, Debug)]
