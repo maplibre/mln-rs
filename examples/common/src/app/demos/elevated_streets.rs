@@ -293,7 +293,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
 
     use super::*;
-    use crate::app::{App, Control, ControlValue};
+    use crate::app::{App, ControlKind, ControlValue};
 
     fn liberty() -> String {
         let mut layers = vec![json!({"id":"building-3d","type":"fill-extrusion","source":"map","paint":{}})];
@@ -344,9 +344,7 @@ mod tests {
         let effects = app.on_fetch_result(*request_id, Ok("[]".into()), &mut map);
         assert!(effects.is_empty());
         assert!(!app.needs_tick());
-        assert_eq!(
-            app.snapshot().active.unwrap().controls,
-            [Control::stat("status", "Could not load Liberty. Reopen this scene to try again.")]
-        );
+        let controls = app.snapshot().active.unwrap().controls;
+        assert!(matches!(&controls[0].kind, ControlKind::Stat { text } if text.contains("Could not load Liberty")));
     }
 }

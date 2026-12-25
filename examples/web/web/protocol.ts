@@ -2,14 +2,12 @@
 // (map-worker.ts), the style picker's previews' (preview-worker.ts), and
 // their nested tile workers' Web Workers (tile-worker.ts).
 
-import type {
-  AppSnapshot,
-  ControlValue as AppControlValue,
-  WebRequest,
-} from "./pkg/mln_web.js";
+import type { AppSnapshot, ControlEdit, WebRequest } from "./pkg/mln_web.js";
 import type { Terrain } from "./styles.ts";
 export type {
   AppSnapshot,
+  ControlEdit,
+  Panel,
   CameraField,
   Control as AppControl,
   ControlValue as AppControlValue,
@@ -197,9 +195,7 @@ export type ToMap =
   // Showcase & Tools interactions forwarded to the shared Rust app.
   | { type: "appSelectDemo"; id: string | null }
   | { type: "appDismissStyleDemo"; nextCamera?: Camera }
-  | { type: "appControl"; visit: number; id: string; value: AppControlValue }
-  | { type: "appCameraControl"; id: string; value: AppControlValue }
-  | { type: "appLodControl"; id: string; value: AppControlValue }
+  | { type: "appControl"; edit: ControlEdit }
   | { type: "appTool"; id: string; on: boolean }
   | { type: "appClearPopup" }
   // A frame of the video that a VideoRequest opened and its time in seconds,

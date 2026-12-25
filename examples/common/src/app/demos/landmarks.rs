@@ -6,12 +6,9 @@
 //! `building-3d` footprints in place with `org.maplibre.mlnrs.plugin.clip`.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use mln_clip::{CLIP_LAYERS_MEMBER, CLIP_MODE_MEMBER, LAYER_TYPE as CLIP_LAYER_TYPE};
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_gltf::LAYER_TYPE as GLTF_LAYER_TYPE;
-use mln_style::geo::LatLng;
 use serde::Deserialize;
 
 use crate::app::{Base, Demo, DemoInfo, MapPopup, PlaceItem, QueryHit, Scene, SegmentOption, TapEvent, Ui};
@@ -400,21 +397,7 @@ impl Landmarks {
     }
 
     fn fly_to_preset(preset: &Preset, cx: &mut Scene<'_>) {
-        if let Ok(center) = LatLng::new(preset.lat, preset.lon) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Ease,
-                camera: CameraOptions {
-                    center: Some(center),
-                    zoom: Some(preset.zoom),
-                    pitch: Some(preset.pitch),
-                    bearing: Some(preset.bearing),
-                    roll: Some(0.0),
-                    ..Default::default()
-                },
-                animation: AnimationOptions::new(Duration::from_millis(750)),
-                phase: GesturePhase::None,
-            });
-        }
+        cx.ease_to(preset.lat, preset.lon, preset.zoom, preset.pitch, preset.bearing);
     }
 
     fn status_text(&self) -> String {

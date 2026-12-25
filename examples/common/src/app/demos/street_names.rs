@@ -4,9 +4,7 @@
 //! `org.maplibre.mlnrs.plugin.regex-replace` and highlighted with `org.maplibre.mlnrs.plugin.regex-match`
 //! anywhere on Earth.
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_regex::{REGEX_MATCH_EXPRESSION, REGEX_REPLACE_EXPRESSION};
-use mln_style::geo::LatLng;
 
 use crate::app::{Base, Demo, DemoInfo, HostRequest, Scene, SegmentOption, Ui};
 
@@ -208,19 +206,6 @@ impl Demo for StreetNames {
 
     fn open(&mut self, cx: &mut Scene<'_>) {
         cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
-        if let Ok(center) = LatLng::new(37.7885, -122.4085) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Jump,
-                camera: CameraOptions {
-                    center: Some(center),
-                    zoom: Some(14.5),
-                    pitch: Some(0.0),
-                    bearing: Some(0.0),
-                    ..Default::default()
-                },
-                animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
-            });
-        }
+        cx.top_down(37.7885, -122.4085, 14.5);
     }
 }

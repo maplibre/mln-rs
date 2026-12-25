@@ -32,10 +32,7 @@ use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::target::{DemandMode, FrameDisposition, Surface};
 use mln_engine::web::{pump, shaper};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, MapTarget};
-use mln_example_common::app::{
-    App, BearingLimitPreset, ControlValue, HostRequest, Inspection, LiveCamera, MapPopup, PitchLimitPreset, TapEvent,
-    set_follow,
-};
+use mln_example_common::app::{App, ControlEdit, HostRequest, Inspection, LiveCamera, MapPopup, TapEvent, set_follow};
 use mln_example_common::style::{Terrain, set_projection, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::bitmap::PremultipliedImage;
@@ -409,54 +406,14 @@ impl WebMap {
         self.gestures.step_to(&update);
     }
 
-    /// Sets the pitch limit preset (`"dynamic"`, `"fixed"`, or `"flat"`).
-    pub fn set_pitch_limit(&mut self, preset: &str, animated: bool) {
-        let Some(preset) = PitchLimitPreset::parse(preset) else {
-            return;
-        };
-        let max_pitch = match preset {
-            PitchLimitPreset::Dynamic => PitchLimit::default_with_max(MAX_PITCH),
-            PitchLimitPreset::Fixed => PitchLimit::Fixed(MAX_PITCH),
-            PitchLimitPreset::Flat => PitchLimit::Fixed(0.0),
-        };
+    /// Use fixed camera limits for deterministic render checks.
+    pub fn use_fixed_limits(&mut self) {
         sent(self.gestures.camera_mut().set_camera_settings(&CameraSettingsOptions {
-            max_pitch: Some(max_pitch),
-            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
+            max_pitch: Some(PitchLimit::Fixed(MAX_PITCH)),
+            bearing: Some(BearingLimit::Free),
+            elasticity: Some(mln_engine::camera::CameraElasticity::NONE),
             ..Default::default()
         }));
-        self.app.sync_camera_settings(&self.gestures.camera().snapshot().camera_settings);
-    }
-
-    /// Sets the bearing limit preset (`"auto"`, `"free"`, or `"locked"`).
-    pub fn set_bearing_limit(&mut self, preset: &str, animated: bool) {
-        let Some(preset) = BearingLimitPreset::parse(preset) else {
-            return;
-        };
-        let bearing = match preset {
-            BearingLimitPreset::Auto => BearingLimit::DEFAULT,
-            BearingLimitPreset::Free => BearingLimit::Free,
-            BearingLimitPreset::Locked => BearingLimit::Locked { bearing: 0.0 },
-        };
-        sent(self.gestures.camera_mut().set_camera_settings(&CameraSettingsOptions {
-            bearing: Some(bearing),
-            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(400))),
-            ..Default::default()
-        }));
-        self.app.sync_camera_settings(&self.gestures.camera().snapshot().camera_settings);
-    }
-
-    /// Enables or disables interactive elastic rubber-band camera limits.
-    pub fn set_elastic_limits(&mut self, enabled: bool) {
-        let elasticity = if enabled {
-            mln_engine::camera::CameraElasticity::DEFAULT
-        } else {
-            mln_engine::camera::CameraElasticity::NONE
-        };
-        sent(
-            self.gestures
-                .camera_mut()
-                .set_camera_settings(&CameraSettingsOptions { elasticity: Some(elasticity), ..Default::default() }),
-        );
         self.app.sync_camera_settings(&self.gestures.camera().snapshot().camera_settings);
     }
 
@@ -897,46 +854,23 @@ impl WebMap {
         self.handle_requests(effects);
     }
 
-    /// Applies one control change (JSON-encoded `ControlValue`) to the active demo.
-    pub fn app_set_control(&mut self, visit: u32, id: &str, value_json: &str) {
-        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
-            let effects = self.app.edit(visit, id, value, self.gestures.camera_mut());
-            self.handle_requests(effects);
-        }
-    }
-
-    /// Applies one change (JSON-encoded `ControlValue`) to a control of the Camera popover.
-    pub fn app_set_camera_control(&mut self, id: &str, value_json: &str) {
-        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
-            let effects = self.app.set_camera_control(id, value, self.gestures.camera_mut());
-            self.handle_requests(effects);
-        }
-    }
-
-    /// Applies one change (JSON-encoded `ControlValue`) to a control of the Level of detail popover.
-    pub fn app_set_lod_control(&mut self, id: &str, value_json: &str) {
-        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
-            let effects = self.app.set_lod_control(id, &value, self.gestures.camera_mut());
-            self.handle_requests(effects);
-        }
+    /// Routes an edit to the panel that rendered the control.
+    pub fn app_edit(&mut self, json: &str) -> Result<(), JsValue> {
+        let edit = serde_json::from_str::<ControlEdit>(json).map_err(js_error)?;
+        let effects = self.app.edit(edit, self.gestures.camera_mut());
+        self.handle_requests(effects);
+        Ok(())
     }
 
     /// Toggles one of the developer tools (`label-boxes`, `inspect`).
     pub fn app_set_tool(&mut self, id: &str, on: bool) {
-        let effects = self.app.set_tool(id, on, self.gestures.camera_mut());
-        self.handle_requests(effects);
+        self.app.set_tool(id, on, self.gestures.camera_mut());
     }
 
     /// Dismisses the anchored map popup.
     pub fn app_clear_popup(&mut self) {
         self.pointer_leave();
         self.app.clear_popup();
-    }
-
-    /// Returns whether the active demo owns the style document.
-    #[must_use]
-    pub fn app_active_owns_style(&self) -> bool {
-        self.app.active_owns_style()
     }
 
     /// Drains queued host-level App effects as a JSON array, if any.

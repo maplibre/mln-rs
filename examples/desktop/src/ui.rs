@@ -16,7 +16,8 @@ use egui::{
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_example_common::app::{
-    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlKind, ControlValue, LiveCamera, MapPopup,
+    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, LiveCamera,
+    MapPopup, Panel,
 };
 use mln_example_common::catalog::{ProjectionOverride, StyleEntry};
 use mln_example_common::theme::{self, Rgba};
@@ -41,22 +42,7 @@ pub(crate) enum Action {
     SetProjection(ProjectionOverride),
     /// Activate a showcase by ID, or `None` to stop the active showcase.
     SelectDemo(Option<String>),
-    /// Update one control of the active showcase.
-    SetDemoControl {
-        visit: u32,
-        id: String,
-        value: ControlValue,
-    },
-    /// Update one control of the Camera popover.
-    SetCameraControl {
-        id: String,
-        value: ControlValue,
-    },
-    /// Update one control of the Level of detail popover.
-    SetLodControl {
-        id: String,
-        value: ControlValue,
-    },
+    Edit(ControlEdit),
     /// Toggle a developer tool (`label-boxes`, `inspect`).
     SetTool {
         id: &'static str,
@@ -142,13 +128,13 @@ impl Default for Controls {
 }
 
 impl Controls {
-    pub(crate) fn open_lab(&mut self) {
+    pub(crate) fn open_gallery(&mut self) {
         self.sheet_open = true;
         self.tab = SheetTab::Showcases;
         self.browsing_list = false;
     }
 
-    pub(crate) fn toggle_lab(&mut self) {
+    pub(crate) fn toggle_gallery(&mut self) {
         self.sheet_open = !self.sheet_open;
     }
 
@@ -162,29 +148,6 @@ impl Controls {
         self.tools_open = false;
         self.camera_open = false;
         self.lod_open = false;
-    }
-}
-
-/// Which controls a rendered control belongs to, and so which action its
-/// changes become.
-#[derive(Clone, Copy)]
-enum ControlScope {
-    /// The active showcase, by visit.
-    Showcase(u32),
-    /// The Camera popover.
-    Camera,
-    /// The Level of detail popover.
-    Lod,
-}
-
-impl ControlScope {
-    fn action(self, id: &str, value: ControlValue) -> Action {
-        let id = id.to_owned();
-        match self {
-            ControlScope::Showcase(visit) => Action::SetDemoControl { visit, id, value },
-            ControlScope::Camera => Action::SetCameraControl { id, value },
-            ControlScope::Lod => Action::SetLodControl { id, value },
-        }
     }
 }
 
@@ -295,9 +258,9 @@ impl Controls {
                 .constrain(true)
                 .show(ctx, |ui| self.tools_popover(ui, shown, &palette, &mut actions));
         }
-        for (open, id, button, scope, controls) in [
-            (self.camera_open, "camera_popover", buttons.camera, ControlScope::Camera, &shown.app.camera),
-            (self.lod_open, "lod_popover", buttons.lod, ControlScope::Lod, &shown.app.lod),
+        for (open, id, button, panel, controls) in [
+            (self.camera_open, "camera_popover", buttons.camera, Panel::Camera, &shown.app.camera),
+            (self.lod_open, "lod_popover", buttons.lod, Panel::Lod, &shown.app.lod),
         ] {
             if open {
                 egui::Area::new(Id::unique(id))
@@ -306,7 +269,7 @@ impl Controls {
                     .order(Order::Tooltip)
                     .constrain(true)
                     .show(ctx, |ui| {
-                        Self::controls_popover(ui, scope, controls, shown.camera, &palette, &mut actions);
+                        Self::controls_popover(ui, panel, controls, shown.camera, &palette, &mut actions);
                     });
             }
         }
@@ -545,19 +508,20 @@ impl Controls {
         ui.add_space(10.0);
 
         for control in &demo.controls {
-            Self::render_control(ui, ControlScope::Showcase(demo.visit), control, camera, palette, actions);
+            Self::render_control(ui, Panel::Demo(demo.visit), control, camera, palette, actions);
             ui.add_space(12.0);
         }
     }
 
     fn render_control(
         ui: &mut Ui,
-        scope: ControlScope,
+        panel: Panel,
         control: &Control,
         camera: LiveCamera,
         palette: &Palette,
         actions: &mut Vec<Action>,
     ) {
+        let edit = |value| Action::Edit(panel.edit(&control.id, value));
         match &control.kind {
             ControlKind::Segmented { value, options, .. } => {
                 if !control.label.is_empty() {
@@ -566,7 +530,7 @@ impl Controls {
                 }
                 let pairs: Vec<(&str, &str)> = options.iter().map(|o| (o.value.as_str(), o.label.as_str())).collect();
                 if let Some(next) = segmented_bar(ui, &pairs, value, palette) {
-                    actions.push(scope.action(&control.id, ControlValue::String(next.to_owned())));
+                    actions.push(edit(ControlValue::String(next.to_owned())));
                 }
             }
             ControlKind::Slider { value, min, max, step, unit, display, live } => {
@@ -589,7 +553,7 @@ impl Controls {
                     .clamping(egui::SliderClamping::Edits)
                     .show_value(false);
                 if ui.add(slider).changed() {
-                    actions.push(scope.action(&control.id, ControlValue::Number(v)));
+                    actions.push(edit(ControlValue::Number(v)));
                 }
             }
             ControlKind::Switch { value } => {
@@ -598,7 +562,7 @@ impl Controls {
                     ui.label(RichText::new(&control.label).size(13.0).color(palette.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if pill_switch(ui, &mut checked, palette).changed() {
-                            actions.push(scope.action(&control.id, ControlValue::Bool(checked)));
+                            actions.push(edit(ControlValue::Bool(checked)));
                         }
                     });
                 });
@@ -609,12 +573,12 @@ impl Controls {
                     ui.add_space(4.0);
                 }
                 let mut buf = value.clone();
-                let edit = egui::TextEdit::singleline(&mut buf)
+                let input = egui::TextEdit::singleline(&mut buf)
                     .hint_text(placeholder)
                     .desired_width(ui.available_width())
                     .margin(Margin::symmetric(8, 6));
-                if ui.add(edit).changed() {
-                    actions.push(scope.action(&control.id, ControlValue::String(buf)));
+                if ui.add(input).changed() {
+                    actions.push(edit(ControlValue::String(buf)));
                 }
             }
             ControlKind::Places { items, active } => {
@@ -656,7 +620,7 @@ impl Controls {
                                 .interact(Sense::click())
                                 .on_hover_cursor(CursorIcon::PointingHand);
                             if resp.clicked() {
-                                actions.push(scope.action(&control.id, ControlValue::String(item.id.clone())));
+                                actions.push(edit(ControlValue::String(item.id.clone())));
                             }
                         }
                     });
@@ -673,7 +637,7 @@ impl Controls {
                     .stroke(stroke)
                     .corner_radius(CornerRadius::same(8));
                 if ui.add_sized([ui.available_width(), 34.0], btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    actions.push(scope.action(&control.id, ControlValue::Trigger));
+                    actions.push(edit(ControlValue::Trigger));
                 }
             }
             ControlKind::Stat { text } => {
@@ -864,7 +828,7 @@ impl Controls {
 
     fn controls_popover(
         ui: &mut Ui,
-        scope: ControlScope,
+        panel: Panel,
         controls: &[Control],
         camera: LiveCamera,
         palette: &Palette,
@@ -876,7 +840,7 @@ impl Controls {
                 if idx > 0 {
                     ui.add_space(12.0);
                 }
-                Self::render_control(ui, scope, control, camera, palette, actions);
+                Self::render_control(ui, panel, control, camera, palette, actions);
             }
         });
     }

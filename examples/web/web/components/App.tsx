@@ -29,7 +29,7 @@ import {
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { MapBridge } from "../map-bridge.ts";
-import type { ProjectionType } from "../protocol.ts";
+import type { AppControl, Panel, ProjectionType } from "../protocol.ts";
 import { ShowcaseControl } from "../ui/Controls.tsx";
 import { ShowcaseIcon } from "../ui/icons.tsx";
 import { DEFAULT_FOV } from "../url-state.ts";
@@ -144,6 +144,18 @@ export function App({ bridge }: { bridge: MapBridge }) {
     northDir.kind === "atPole";
   const compassLabel =
     northDir.kind === "angle" ? "Reset north" : "Reset orientation";
+
+  const controls = (panel: Panel, rows: AppControl[]) =>
+    rows.map((control) => (
+      <ShowcaseControl
+        key={
+          typeof panel === "string" ? control.id : panel.demo + "-" + control.id
+        }
+        control={control}
+        cameraFull={state.cameraFull}
+        onChange={(id, value) => bridge.actions.edit({ panel, id, value })}
+      />
+    ));
 
   const selectShowcase = (id: string) => {
     bridge.actions.selectShowcase(id);
@@ -288,20 +300,10 @@ export function App({ bridge }: { bridge: MapBridge }) {
                             </div>
 
                             <div className="space-y-4 border-t border-rule pt-3.5">
-                              {active.controls.map((control) => (
-                                <ShowcaseControl
-                                  key={active.visit + "-" + control.id}
-                                  control={control}
-                                  cameraFull={state.cameraFull}
-                                  onChange={(id, value) =>
-                                    bridge.actions.setControl(
-                                      active.visit,
-                                      id,
-                                      value,
-                                    )
-                                  }
-                                />
-                              ))}
+                              {controls(
+                                { demo: active.visit },
+                                active.controls,
+                              )}
                             </div>
                           </div>
                         ) : (
@@ -515,67 +517,34 @@ export function App({ bridge }: { bridge: MapBridge }) {
               </Popover.Portal>
             </Popover.Root>
 
-            <Popover.Root {...popoverProps("camera")}>
-              <PopoverButton
-                label="Camera"
-                icon={<CameraIcon className="size-4" strokeWidth={1.75} />}
-                badge={anyCameraAdjusted}
-              />
-              <Popover.Portal>
-                <Popover.Content
-                  side="left"
-                  align="start"
-                  sideOffset={10}
-                  onOpenAutoFocus={(e) => e.preventDefault()}
-                  onPointerDownOutside={(e) => e.preventDefault()}
-                  onFocusOutside={(e) => e.preventDefault()}
-                  onInteractOutside={(e) => e.preventDefault()}
-                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
-                >
-                  {(app?.camera ?? []).map((control) => (
-                    <ShowcaseControl
-                      key={control.id}
-                      control={control}
-                      cameraFull={state.cameraFull}
-                      onChange={(id, value) =>
-                        bridge.actions.setCameraControl(id, value)
-                      }
-                    />
-                  ))}
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
-
-            <Popover.Root {...popoverProps("lod")}>
-              <PopoverButton
-                label="Level of detail"
-                icon={<Grid2x2 className="size-4" strokeWidth={1.75} />}
-                badge={anyLodActive}
-              />
-              <Popover.Portal>
-                <Popover.Content
-                  side="left"
-                  align="start"
-                  sideOffset={10}
-                  onOpenAutoFocus={(e) => e.preventDefault()}
-                  onPointerDownOutside={(e) => e.preventDefault()}
-                  onFocusOutside={(e) => e.preventDefault()}
-                  onInteractOutside={(e) => e.preventDefault()}
-                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
-                >
-                  {(app?.lod ?? []).map((control) => (
-                    <ShowcaseControl
-                      key={control.id}
-                      control={control}
-                      cameraFull={state.cameraFull}
-                      onChange={(id, value) =>
-                        bridge.actions.setLodControl(id, value)
-                      }
-                    />
-                  ))}
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
+            {(
+              [
+                ["camera", "Camera", CameraIcon, anyCameraAdjusted],
+                ["lod", "Level of detail", Grid2x2, anyLodActive],
+              ] as const
+            ).map(([panel, label, Icon, badge]) => (
+              <Popover.Root key={panel} {...popoverProps(panel)}>
+                <PopoverButton
+                  label={label}
+                  icon={<Icon className="size-4" strokeWidth={1.75} />}
+                  badge={badge}
+                />
+                <Popover.Portal>
+                  <Popover.Content
+                    side="left"
+                    align="start"
+                    sideOffset={10}
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    onPointerDownOutside={(e) => e.preventDefault()}
+                    onFocusOutside={(e) => e.preventDefault()}
+                    onInteractOutside={(e) => e.preventDefault()}
+                    className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
+                  >
+                    {controls(panel, app?.[panel] ?? [])}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            ))}
           </div>
 
           {/* Zoom + / − and Compass */}

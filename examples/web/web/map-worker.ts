@@ -663,9 +663,7 @@ async function run({
   const checkMap: WebMap & CheckWebMap = map;
 
   if (fixedLimits) {
-    map.set_pitch_limit("fixed", false);
-    map.set_bearing_limit("free", false);
-    map.set_elastic_limits(false);
+    map.use_fixed_limits();
     syncApp();
   }
   applyStyle(map, style, terrain);
@@ -968,15 +966,7 @@ async function run({
           syncApp();
           break;
         case "appControl":
-          map.app_set_control(data.visit, data.id, JSON.stringify(data.value));
-          syncApp();
-          break;
-        case "appCameraControl":
-          map.app_set_camera_control(data.id, JSON.stringify(data.value));
-          syncApp();
-          break;
-        case "appLodControl":
-          map.app_set_lod_control(data.id, JSON.stringify(data.value));
+          map.app_edit(JSON.stringify(data.edit));
           syncApp();
           break;
         case "appTool":

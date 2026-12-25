@@ -6,7 +6,7 @@ use mln_engine::Map;
 use mln_engine::camera::TileOptions;
 use mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE;
 
-use super::schema::{Control, SegmentOption, ToolState};
+use super::{ToolState, Ui, apply_tool_overlays};
 
 /// The most zoom tolerance the slider sets, which keeps every tile of the
 /// views the demos show at the map's zoom.
@@ -31,25 +31,12 @@ enum LodPreset {
 }
 
 impl LodPreset {
-    const ALL: [LodPreset; 4] = [LodPreset::Default, LodPreset::GlJs, LodPreset::BySize, LodPreset::OneZoom];
-
-    fn id(self) -> &'static str {
-        match self {
-            LodPreset::Default => "default",
-            LodPreset::GlJs => "gl-js",
-            LodPreset::BySize => "by-size",
-            LodPreset::OneZoom => "one-zoom",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            LodPreset::Default => "Default",
-            LodPreset::GlJs => "GL JS",
-            LodPreset::BySize => "By size",
-            LodPreset::OneZoom => "One zoom",
-        }
-    }
+    const OPTIONS: [(Self, &'static str, &'static str); 4] = [
+        (Self::Default, "default", "Default"),
+        (Self::GlJs, "gl-js", "GL JS"),
+        (Self::BySize, "by-size", "By size"),
+        (Self::OneZoom, "one-zoom", "One zoom"),
+    ];
 
     /// The preset's tolerance, where it is the same for every view.
     fn fixed(self) -> Option<f64> {
@@ -93,49 +80,29 @@ impl Default for LodState {
 }
 
 impl LodState {
-    /// The controls: the presets, the sliders at these settings, and the
-    /// switches of the tile overlays in `tools`.
-    pub(super) fn controls(self, tools: ToolState) -> Vec<Control> {
-        let presets = LodPreset::ALL.map(|preset| SegmentOption::new(preset.id(), preset.label())).to_vec();
-        vec![
-            Control::segmented_compact("preset", "Preset", self.preset.map_or("", LodPreset::id), presets),
-            Control::slider("zoom-tolerance", "Zoom tolerance", self.zoom_tolerance, 0.0, MAX_ZOOM_TOLERANCE, 0.5, ""),
-            Control::slider("zoom-shift", "Zoom shift", self.zoom_shift, -3.0, 3.0, 0.5, ""),
-            Control::switch("tile-borders", "Tile borders", tools.tile_borders),
-            Control::switch("tile-colors", "Tile colors", tools.tile_colors),
-        ]
-    }
-
-    /// Sets the slider `id` to `value` on `map`. Returns whether `id` names
-    /// one of the sliders and the controls changed.
-    pub(super) fn set(&mut self, id: &str, value: f64, map: &mut Map) -> bool {
-        match id {
-            "zoom-tolerance" => {
-                // The preset whose tolerance the slider is at, if any; one
-                // that follows the view is only ever picked by name.
-                let preset = LodPreset::ALL.into_iter().find(|preset| preset.fixed() == Some(value));
-                let changed = self.preset != preset;
-                self.preset = preset;
-                self.set_zoom_tolerance(value, map) || changed
-            }
-            "zoom-shift" if self.zoom_shift != value => {
-                self.zoom_shift = value;
-                map.set_tile_options(&TileOptions { lod_zoom_shift: Some(value), ..Default::default() });
-                true
-            }
-            _ => false,
+    pub(super) fn ui(&mut self, ui: &mut Ui<'_>, tools: &mut ToolState) {
+        let choices = LodPreset::OPTIONS.map(|(preset, key, label)| (Some(preset), key, label));
+        if let Some(cx) = ui.select("preset", "Preset", &mut self.preset, &choices)
+            && let Some(preset) = self.preset
+        {
+            self.set_zoom_tolerance(preset.zoom_tolerance(cx.map), cx.map);
         }
-    }
-
-    /// Picks the preset `id` on `map`. Returns whether it names a preset
-    /// and the controls changed.
-    pub(super) fn set_preset(&mut self, id: &str, map: &mut Map) -> bool {
-        let Some(preset) = LodPreset::ALL.into_iter().find(|preset| preset.id() == id) else {
-            return false;
-        };
-        let changed = self.preset != Some(preset);
-        self.preset = Some(preset);
-        self.set_zoom_tolerance(preset.zoom_tolerance(map), map) || changed
+        if let Some(cx) =
+            ui.slider("zoom-tolerance", "Zoom tolerance", &mut self.zoom_tolerance, 0.0..=MAX_ZOOM_TOLERANCE, 0.5, "")
+        {
+            self.preset =
+                LodPreset::OPTIONS.into_iter().map(|(p, _, _)| p).find(|p| p.fixed() == Some(self.zoom_tolerance));
+            self.apply_zoom_tolerance(cx.map);
+        }
+        if let Some(cx) = ui.slider("zoom-shift", "Zoom shift", &mut self.zoom_shift, -3.0..=3.0, 0.5, "") {
+            cx.map.set_tile_options(&TileOptions { lod_zoom_shift: Some(self.zoom_shift), ..Default::default() });
+        }
+        if let Some(cx) = ui.switch("tile-borders", "Tile borders", &mut tools.tile_borders) {
+            apply_tool_overlays(cx.map, *tools);
+        }
+        if let Some(cx) = ui.switch("tile-colors", "Tile colors", &mut tools.tile_colors) {
+            apply_tool_overlays(cx.map, *tools);
+        }
     }
 
     /// Moves the tolerance to what the preset calls for in the view `map`
@@ -155,17 +122,12 @@ impl LodState {
             return false;
         }
         self.zoom_tolerance = value;
-        map.set_tile_options(&TileOptions { lod_zoom_tolerance: Some(value), ..Default::default() });
+        self.apply_zoom_tolerance(map);
         true
     }
-}
 
-/// The tool that the switch `id` toggles, if it names one of the switches.
-pub(super) fn tool(id: &str) -> Option<&'static str> {
-    match id {
-        "tile-borders" => Some("tile-borders"),
-        "tile-colors" => Some("tile-colors"),
-        _ => None,
+    fn apply_zoom_tolerance(self, map: &mut Map) {
+        map.set_tile_options(&TileOptions { lod_zoom_tolerance: Some(self.zoom_tolerance), ..Default::default() });
     }
 }
 
@@ -175,7 +137,7 @@ mod tests {
     use mln_engine::{Context, ContextOptions, MapOptions};
     use mln_style::size::Size;
 
-    use crate::app::{App, ControlKind, ControlValue};
+    use crate::app::{App, ControlKind, ControlValue, Panel};
 
     #[test]
     fn the_controls_set_the_maps_tile_settings_and_the_tile_overlays() {
@@ -197,8 +159,8 @@ mod tests {
         assert_eq!(slider(&mut app, "zoom-shift"), tile.lod_zoom_shift);
 
         let revision = app.revision();
-        app.set_lod_control("zoom-tolerance", &ControlValue::Number(0.5), &mut map);
-        app.set_lod_control("zoom-shift", &ControlValue::Number(-1.0), &mut map);
+        app.edit(Panel::Lod.edit("zoom-tolerance", ControlValue::Number(0.5)), &mut map);
+        app.edit(Panel::Lod.edit("zoom-shift", ControlValue::Number(-1.0)), &mut map);
         let tile = map.snapshot().tile;
         assert_eq!((tile.lod_zoom_tolerance, tile.lod_zoom_shift), (0.5, -1.0));
         assert_eq!((slider(&mut app, "zoom-tolerance"), slider(&mut app, "zoom-shift")), (0.5, -1.0));
@@ -213,13 +175,13 @@ mod tests {
             None => panic!("no preset control"),
         };
         assert_eq!(preset(&mut app), "");
-        app.set_lod_control("preset", &ControlValue::String("by-size".to_owned()), &mut map);
+        app.edit(Panel::Lod.edit("preset", ControlValue::String("by-size".to_owned())), &mut map);
         assert_eq!((preset(&mut app).as_str(), map.snapshot().tile.lod_zoom_tolerance), ("by-size", 0.0));
-        app.set_lod_control("preset", &ControlValue::String("one-zoom".to_owned()), &mut map);
+        app.edit(Panel::Lod.edit("preset", ControlValue::String("one-zoom".to_owned())), &mut map);
         assert_eq!((preset(&mut app).as_str(), map.snapshot().tile.lod_zoom_tolerance), ("one-zoom", 8.0));
-        app.set_lod_control("zoom-tolerance", &ControlValue::Number(1.0), &mut map);
+        app.edit(Panel::Lod.edit("zoom-tolerance", ControlValue::Number(1.0)), &mut map);
         assert_eq!(preset(&mut app), "");
-        app.set_lod_control("zoom-tolerance", &ControlValue::Number(2.5), &mut map);
+        app.edit(Panel::Lod.edit("zoom-tolerance", ControlValue::Number(2.5)), &mut map);
         assert_eq!(preset(&mut app), "default");
 
         // GL JS's preset follows the view: one zoom on a flat map up to a
@@ -229,7 +191,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        app.set_lod_control("preset", &ControlValue::String("gl-js".to_owned()), &mut map);
+        app.edit(Panel::Lod.edit("preset", ControlValue::String("gl-js".to_owned())), &mut map);
         assert_eq!((preset(&mut app).as_str(), map.snapshot().tile.lod_zoom_tolerance), ("gl-js", 8.0));
         map.jump_to(&CameraOptions { pitch: Some(70.0), ..Default::default() });
         app.sync_lod(&mut map);
@@ -240,11 +202,11 @@ mod tests {
         assert_eq!(map.snapshot().tile.lod_zoom_tolerance, 8.0);
 
         // Each overlay has its own switch.
-        app.set_lod_control("tile-borders", &ControlValue::Bool(true), &mut map);
+        app.edit(Panel::Lod.edit("tile-borders", ControlValue::Bool(true)), &mut map);
         let tools = app.snapshot().tools;
         assert!(tools.tile_borders && !tools.tile_colors);
-        app.set_lod_control("tile-colors", &ControlValue::Bool(true), &mut map);
-        app.set_lod_control("tile-borders", &ControlValue::Bool(false), &mut map);
+        app.edit(Panel::Lod.edit("tile-colors", ControlValue::Bool(true)), &mut map);
+        app.edit(Panel::Lod.edit("tile-borders", ControlValue::Bool(false)), &mut map);
         let tools = app.snapshot().tools;
         assert!(!tools.tile_borders && tools.tile_colors);
     }

@@ -47,72 +47,6 @@ impl Default for LiveCamera {
     }
 }
 
-/// Pitch-limit preset shown in the Camera popover.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PitchLimitPreset {
-    /// Zoom-curved ceiling (`0°` at orbital zoom rising smoothly to the demo's max pitch).
-    #[default]
-    Dynamic,
-    /// Constant ceiling up to the demo's max pitch at every zoom.
-    Fixed,
-    /// Flat top-down map (`0°` max pitch).
-    Flat,
-}
-
-impl PitchLimitPreset {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Dynamic => "dynamic",
-            Self::Fixed => "fixed",
-            Self::Flat => "flat",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "dynamic" => Some(Self::Dynamic),
-            "fixed" => Some(Self::Fixed),
-            "flat" => Some(Self::Flat),
-            _ => None,
-        }
-    }
-}
-
-/// Bearing-limit preset shown in the Camera popover.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BearingLimitPreset {
-    /// North-up below zoom 5.5, free above (`BearingLimit::DEFAULT`).
-    #[default]
-    Auto,
-    /// Free rotation at every zoom (`BearingLimit::Free`).
-    Free,
-    /// Always locked north-up (`BearingLimit::Locked { bearing: 0.0 }`).
-    Locked,
-}
-
-impl BearingLimitPreset {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Free => "free",
-            Self::Locked => "locked",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "auto" => Some(Self::Auto),
-            "free" => Some(Self::Free),
-            "locked" => Some(Self::Locked),
-            _ => None,
-        }
-    }
-}
-
 /// Static metadata describing one showcase.
 #[derive(Clone, Copy, Debug)]
 pub struct DemoInfo {
@@ -240,98 +174,29 @@ pub struct Control {
     pub kind: ControlKind,
 }
 
-impl Control {
-    #[must_use]
-    pub fn segmented(id: &str, label: &str, value: impl Into<String>, options: Vec<SegmentOption>) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            kind: ControlKind::Segmented { value: value.into(), options, style: SegmentStyle::Pills },
-        }
-    }
+/// The panel that rendered a control. Each new visit has a distinct identity.
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Panel {
+    Demo(u32),
+    Camera,
+    Lod,
+}
 
-    #[must_use]
-    pub fn segmented_compact(id: &str, label: &str, value: impl Into<String>, options: Vec<SegmentOption>) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            kind: ControlKind::Segmented { value: value.into(), options, style: SegmentStyle::Compact },
-        }
-    }
+/// An edit sent from either host to [`super::App::edit`].
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ControlEdit {
+    pub panel: Panel,
+    pub id: String,
+    pub value: ControlValue,
+}
 
+impl Panel {
     #[must_use]
-    pub fn slider(id: &str, label: &str, value: f64, min: f64, max: f64, step: f64, unit: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            kind: ControlKind::Slider { value, min, max, step, unit: unit.to_owned(), display: None, live: None },
-        }
-    }
-
-    #[must_use]
-    pub fn with_live(mut self, field: CameraField) -> Self {
-        if let ControlKind::Slider { live, .. } = &mut self.kind {
-            *live = Some(field);
-        }
-        self
-    }
-
-    #[must_use]
-    pub fn slider_display(
-        id: &str,
-        label: &str,
-        value: f64,
-        min: f64,
-        max: f64,
-        step: f64,
-        display: impl Into<String>,
-    ) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            kind: ControlKind::Slider {
-                value,
-                min,
-                max,
-                step,
-                unit: String::new(),
-                display: Some(display.into()),
-                live: None,
-            },
-        }
-    }
-
-    #[must_use]
-    pub fn switch(id: &str, label: &str, value: bool) -> Self {
-        Self { id: id.to_owned(), label: label.to_owned(), kind: ControlKind::Switch { value } }
-    }
-
-    #[must_use]
-    pub fn search(id: &str, label: &str, value: impl Into<String>, placeholder: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: label.to_owned(),
-            kind: ControlKind::Search { value: value.into(), placeholder: placeholder.to_owned() },
-        }
-    }
-
-    #[must_use]
-    pub fn places(id: &str, label: &str, items: Vec<PlaceItem>, active: Option<String>) -> Self {
-        Self { id: id.to_owned(), label: label.to_owned(), kind: ControlKind::Places { items, active } }
-    }
-
-    #[must_use]
-    pub fn play(id: &str, play_label: &str, pause_label: &str, playing: bool) -> Self {
-        Self {
-            id: id.to_owned(),
-            label: String::new(),
-            kind: ControlKind::Play { playing, play_label: play_label.to_owned(), pause_label: pause_label.to_owned() },
-        }
-    }
-
-    #[must_use]
-    pub fn stat(id: &str, text: impl Into<String>) -> Self {
-        Self { id: id.to_owned(), label: String::new(), kind: ControlKind::Stat { text: text.into() } }
+    pub fn edit(self, id: &str, value: ControlValue) -> ControlEdit {
+        ControlEdit { panel: self, id: id.to_owned(), value }
     }
 }
 

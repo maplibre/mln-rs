@@ -8,7 +8,7 @@ import type {
   CameraFull,
   DebugStats,
   FrameSample,
-  AppControlValue,
+  ControlEdit,
   AppSnapshot,
   MapPopup,
   NorthDirection,
@@ -65,9 +65,7 @@ export interface BridgeState {
 
 export interface BridgeActions {
   selectShowcase(id: string | null): void;
-  setControl(visit: number, id: string, value: AppControlValue): void;
-  setCameraControl(id: string, value: AppControlValue): void;
-  setLodControl(id: string, value: AppControlValue): void;
+  edit(control: ControlEdit): void;
   setTool(id: "label-boxes" | "inspect", on: boolean): void;
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;

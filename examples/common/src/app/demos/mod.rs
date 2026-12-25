@@ -51,7 +51,7 @@ mod tests {
     use mln_style::hash::HashSet;
 
     use super::*;
-    use crate::app::App;
+    use crate::app::{App, Panel};
     use crate::registry;
 
     #[test]
@@ -473,12 +473,12 @@ mod tests {
         let wind = first.controls.iter().find(|c| c.id == "wind").unwrap();
         let ControlKind::Slider { value, min, max, .. } = wind.kind else { panic!("wind slider") };
         let edit = ControlValue::Number(if value == max { min } else { max });
-        app.edit(first.visit, &wind.id, edit.clone(), &mut map);
+        app.edit(Panel::Demo(first.visit).edit(&wind.id, edit.clone()), &mut map);
         assert_ne!(app.snapshot().active.unwrap().controls, first.controls);
 
         app.select_demo(None, &mut map);
         app.select_demo(Some(&first.id), &mut map);
-        app.edit(first.visit, &wind.id, edit, &mut map);
+        app.edit(Panel::Demo(first.visit).edit(&wind.id, edit), &mut map);
         assert_eq!(app.snapshot().active.unwrap().controls, first.controls);
     }
 
@@ -493,7 +493,7 @@ mod tests {
         app.finish_style(&mut map, None, None);
         let sheet = app.snapshot().active.unwrap();
         for (input, expected) in [(23.0, 23.0), (200.0, 60.0)] {
-            app.edit(sheet.visit, "radius", ControlValue::Number(input), &mut map);
+            app.edit(Panel::Demo(sheet.visit).edit("radius", ControlValue::Number(input)), &mut map);
             let radius = map.style().layer_property_json("heat", "heatmap-radius").unwrap().unwrap();
             assert_eq!(radius.parse::<f64>().unwrap(), expected);
         }
@@ -544,7 +544,7 @@ mod tests {
         let sheet = app.snapshot().active.unwrap();
         let button = sheet.controls.iter().find(|c| matches!(c.kind, ControlKind::Play { .. })).unwrap();
         for expected in [false, true] {
-            app.edit(sheet.visit, &button.id, ControlValue::Trigger, &mut map);
+            app.edit(Panel::Demo(sheet.visit).edit(&button.id, ControlValue::Trigger), &mut map);
             let snapshot = app.snapshot().active.unwrap();
             assert!(
                 snapshot

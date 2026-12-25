@@ -9,7 +9,6 @@
 //! everywhere.
 
 use mln_camera_scale::CAMERA_SCALE_EXPRESSION;
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::MERCATOR;
 use mln_style::geo::LatLng;
@@ -181,20 +180,7 @@ impl TrueWidth {
 
     fn jump_to_city(&self, cx: &mut Scene<'_>) {
         let preset = CITIES.iter().find(|c| c.id == self.city).unwrap_or(&CITIES[0]);
-        if let Ok(center) = LatLng::new(preset.lat, preset.lng) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Jump,
-                camera: CameraOptions {
-                    center: Some(center),
-                    zoom: Some(preset.zoom),
-                    pitch: Some(0.0),
-                    bearing: Some(0.0),
-                    ..Default::default()
-                },
-                animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
-            });
-        }
+        cx.top_down(preset.lat, preset.lng, preset.zoom);
     }
 }
 

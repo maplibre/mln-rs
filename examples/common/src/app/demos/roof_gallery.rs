@@ -60,16 +60,6 @@ impl FootprintSet {
             Self::Courtyard => "Courtyard",
         }
     }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "standard" => Some(Self::Standard),
-            "l_plan" => Some(Self::LPlan),
-            "t_plan" => Some(Self::TPlan),
-            "courtyard" => Some(Self::Courtyard),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,35 +67,6 @@ enum OrientationMode {
     Along,
     Across,
     Bearing,
-}
-
-impl OrientationMode {
-    const ALL: [Self; 3] = [Self::Along, Self::Across, Self::Bearing];
-
-    const fn key(self) -> &'static str {
-        match self {
-            Self::Along => "along",
-            Self::Across => "across",
-            Self::Bearing => "bearing",
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Along => "Along",
-            Self::Across => "Across",
-            Self::Bearing => "Bearing",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "along" => Some(Self::Along),
-            "across" => Some(Self::Across),
-            "bearing" => Some(Self::Bearing),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -725,26 +686,26 @@ impl Demo for RoofGallery {
             format!("{:.1} m", self.roof_height)
         };
 
-        if let Some((v, cx)) = ui.segmented_compact(
+        if let Some(cx) = ui.select(
             "footprint",
             "Footprint",
-            self.footprint.key(),
-            FootprintSet::ALL.iter().map(|f| SegmentOption::new(f.key(), f.label())).collect(),
-        ) && let Some(set) = FootprintSet::parse(&v)
-        {
+            &mut self.footprint,
+            &FootprintSet::ALL.map(|set| (set, set.key(), set.label())),
+        ) {
             cx.set_popup(None);
-            self.footprint = set;
             cx.set_layer_property(BUILDINGS_LAYER, "filter", &self.footprint_filter().to_string());
         }
-        if let Some((v, cx)) = ui.segmented_compact(
+        if let Some(cx) = ui.select(
             "orientation",
             "Orientation",
-            self.orientation.key(),
-            OrientationMode::ALL.iter().map(|o| SegmentOption::new(o.key(), o.label())).collect(),
-        ) && let Some(mode) = OrientationMode::parse(&v)
-        {
+            &mut self.orientation,
+            &[
+                (OrientationMode::Along, "along", "Along"),
+                (OrientationMode::Across, "across", "Across"),
+                (OrientationMode::Bearing, "bearing", "Bearing"),
+            ],
+        ) {
             cx.set_popup(None);
-            self.orientation = mode;
             self.sync_orientation(cx);
         }
         if let Some((v, cx)) =

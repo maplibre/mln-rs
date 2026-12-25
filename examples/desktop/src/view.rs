@@ -230,7 +230,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     app.sync_camera_settings(&map.snapshot().camera_settings);
     let mut controls = Controls::default();
     if initial_demo.is_some() {
-        controls.open_lab();
+        controls.open_gallery();
     }
     let style_dark = style.dark;
     let app_snapshot = app.snapshot();
@@ -885,7 +885,7 @@ impl View {
             && !modifiers.alt_key()
         {
             if code == KeyCode::KeyL {
-                self.controls.toggle_lab();
+                self.controls.toggle_gallery();
             } else {
                 self.controls.toggle_perf();
             }
@@ -1039,24 +1039,13 @@ impl View {
                 self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
-            Action::SetDemoControl { visit, id, value } => {
-                let effects = self.app.edit(visit, &id, value, self.gestures.camera_mut());
-                self.handle_requests(effects);
-                self.ui_repaint_at = Some(Instant::now());
-            }
-            Action::SetCameraControl { id, value } => {
-                let effects = self.app.set_camera_control(&id, value, self.gestures.camera_mut());
-                self.handle_requests(effects);
-                self.ui_repaint_at = Some(Instant::now());
-            }
-            Action::SetLodControl { id, value } => {
-                let effects = self.app.set_lod_control(&id, &value, self.gestures.camera_mut());
+            Action::Edit(edit) => {
+                let effects = self.app.edit(edit, self.gestures.camera_mut());
                 self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetTool { id, on } => {
-                let effects = self.app.set_tool(id, on, self.gestures.camera_mut());
-                self.handle_requests(effects);
+                self.app.set_tool(id, on, self.gestures.camera_mut());
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::ClearPopup => {

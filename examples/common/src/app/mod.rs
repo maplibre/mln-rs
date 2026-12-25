@@ -19,9 +19,9 @@ use mln_style::image::StyleImage;
 pub use self::lod::LodState;
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
-    ActiveDemoSnapshot, AppSnapshot, BearingLimitPreset, CameraField, Control, ControlKind, ControlValue, DemoInfo,
-    DemoListItem, Inspection, LiveCamera, MapPopup, PitchLimitPreset, PlaceItem, QueryHit, SegmentOption, SegmentStyle,
-    TapEvent, ToolState,
+    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlEdit, ControlKind, ControlValue, DemoInfo,
+    DemoListItem, Inspection, LiveCamera, MapPopup, Panel, PlaceItem, QueryHit, SegmentOption, SegmentStyle, TapEvent,
+    ToolState,
 };
 use self::ui::Ui;
 
@@ -50,14 +50,19 @@ pub enum HostRequest {
     FetchJson { request_id: u64, url: String },
 }
 
-/// Context passed into `Demo` hooks to mutate the live map and queue [`HostRequest`]s.
+#[derive(Default)]
+struct SceneState {
+    popup: Option<MapPopup>,
+    loading: bool,
+    pending_camera: Option<CameraUpdate>,
+    next_fetch_id: u64,
+}
+
+/// Access to the map and host requests during one interaction.
 struct Scene<'a> {
     map: &'a mut Map,
     effects: &'a mut Vec<HostRequest>,
-    popup: &'a mut Option<MapPopup>,
-    loading: &'a mut bool,
-    pending_camera: &'a mut Option<CameraUpdate>,
-    next_fetch_id: &'a mut u64,
+    state: &'a mut SceneState,
 }
 
 impl Scene<'_> {
@@ -66,23 +71,38 @@ impl Scene<'_> {
             effect,
             HostRequest::LoadStyleJson { .. } | HostRequest::LoadCatalogStyle(_) | HostRequest::RestoreCatalogStyle
         ) {
-            *self.loading = true;
+            self.state.loading = true;
         }
         self.effects.push(effect);
     }
 
     fn fetch_json(&mut self, url: impl Into<String>) -> u64 {
-        let request_id = *self.next_fetch_id;
-        *self.next_fetch_id += 1;
+        let request_id = self.state.next_fetch_id;
+        self.state.next_fetch_id += 1;
         self.effects.push(HostRequest::FetchJson { request_id, url: url.into() });
         request_id
     }
 
     fn camera(&mut self, update: CameraUpdate) {
-        if *self.loading {
-            *self.pending_camera = Some(update);
+        if self.state.loading {
+            self.state.pending_camera = Some(update);
         } else {
             self.map.update_camera(&update);
+        }
+    }
+
+    fn top_down(&mut self, lat: f64, lon: f64, zoom: f64) {
+        if let Ok(center) = mln_style::geo::LatLng::new(lat, lon) {
+            self.camera(CameraUpdate {
+                camera: mln_engine::camera::CameraOptions {
+                    center: Some(center),
+                    zoom: Some(zoom),
+                    pitch: Some(0.0),
+                    bearing: Some(0.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
         }
     }
 
@@ -106,7 +126,7 @@ impl Scene<'_> {
     }
 
     fn set_popup(&mut self, popup: Option<MapPopup>) {
-        *self.popup = popup;
+        self.state.popup = popup;
     }
 
     fn add_source_json(&mut self, id: &str, json: &str) {
@@ -277,11 +297,8 @@ pub struct App {
     lod: LodState,
     camera: camera::CameraPanelState,
     live_camera: LiveCamera,
-    popup: Option<MapPopup>,
-    loading: bool,
-    pending_camera: Option<CameraUpdate>,
+    scene: SceneState,
     catalog_camera: Option<CameraUpdate>,
-    next_fetch_id: u64,
     revision: u64,
     visit: u32,
     last_frame_ms: Option<f64>,
@@ -303,11 +320,8 @@ impl App {
             lod: LodState::default(),
             camera: camera::CameraPanelState::default(),
             live_camera: LiveCamera::default(),
-            popup: None,
-            loading: false,
-            pending_camera: None,
+            scene: SceneState { next_fetch_id: 1, ..Default::default() },
             catalog_camera: None,
-            next_fetch_id: 1,
             revision: 1,
             visit: 0,
             last_frame_ms: None,
@@ -331,7 +345,7 @@ impl App {
 
     #[must_use]
     pub fn needs_tick(&self) -> bool {
-        !self.loading && self.active.as_ref().is_some_and(|v| v.demo.needs_tick())
+        !self.scene.loading && self.active.as_ref().is_some_and(|v| v.demo.needs_tick())
     }
 
     pub fn sync_camera_settings(&mut self, settings: &CameraSettings) {
@@ -349,11 +363,11 @@ impl App {
 
     #[must_use]
     pub fn can_hover(&self) -> bool {
-        self.tools.inspect && self.popup.is_none()
+        self.tools.inspect && self.scene.popup.is_none()
     }
 
     pub fn clear_popup(&mut self) {
-        if self.popup.take().is_some() {
+        if self.scene.popup.take().is_some() {
             self.revision += 1;
         }
     }
@@ -386,28 +400,25 @@ impl App {
                 owns_style: info.base == Base::Standalone,
             }
         });
+        let mut camera = Ui::describe(self.live_camera);
+        self.camera.ui(&mut camera);
+        let mut lod = Ui::describe(self.live_camera);
+        self.lod.ui(&mut lod, &mut self.tools);
         AppSnapshot {
             showcases,
             active,
-            camera: self.camera.controls(self.live_camera),
-            lod: self.lod.controls(self.tools),
+            camera: camera.rows(),
+            lod: lod.rows(),
             lod_settings: self.lod,
             tools: self.tools,
-            popup: self.popup.clone(),
+            popup: self.scene.popup.clone(),
         }
     }
 
     fn with_demo(&mut self, map: &mut Map, run: impl FnOnce(&mut dyn Demo, Scene<'_>) -> bool) -> Vec<HostRequest> {
         let Some(active) = &mut self.active else { return Vec::new() };
         let mut effects = Vec::new();
-        let scene = Scene {
-            map,
-            effects: &mut effects,
-            popup: &mut self.popup,
-            next_fetch_id: &mut self.next_fetch_id,
-            loading: &mut self.loading,
-            pending_camera: &mut self.pending_camera,
-        };
+        let scene = Scene { map, effects: &mut effects, state: &mut self.scene };
         if run(active.demo.as_mut(), scene) {
             self.revision += 1;
         }
@@ -415,8 +426,8 @@ impl App {
     }
 
     fn leave(&mut self, map: &mut Map) -> Vec<HostRequest> {
-        self.popup = None;
-        self.pending_camera = None;
+        self.scene.popup = None;
+        self.scene.pending_camera = None;
         self.last_frame_ms = None;
         self.visit = self.visit.wrapping_add(1);
         self.revision += 1;
@@ -446,23 +457,23 @@ impl App {
             });
         }
         if restore && base != Base::Standalone {
-            self.pending_camera = self.catalog_camera.take();
+            self.scene.pending_camera = self.catalog_camera.take();
         }
         self.active = next;
         match base {
             Base::Catalog(key) => {
-                self.loading = true;
+                self.scene.loading = true;
                 requests.push(HostRequest::LoadCatalogStyle(key));
             }
             Base::Current if restore => {
-                self.loading = true;
+                self.scene.loading = true;
                 requests.push(HostRequest::RestoreCatalogStyle);
             }
             _ => {}
         }
         requests.extend(self.with_demo(map, |demo, mut scene| {
             demo.open(&mut scene);
-            if !*scene.loading && base != Base::Standalone {
+            if !scene.state.loading && base != Base::Standalone {
                 demo.setup(&mut scene);
             }
             false
@@ -472,21 +483,21 @@ impl App {
 
     pub fn dismiss_style_demo(&mut self, map: &mut Map, next_camera: Option<CameraUpdate>) -> Vec<HostRequest> {
         let requests = self.leave(map);
-        self.pending_camera = next_camera.or(self.catalog_camera.take());
+        self.scene.pending_camera = next_camera.or(self.catalog_camera.take());
         requests
     }
 
     pub fn style_loading(&mut self) {
-        self.loading = true;
+        self.scene.loading = true;
     }
 
     pub fn style_failed(&mut self) {
-        self.loading = false;
-        self.pending_camera = None;
+        self.scene.loading = false;
+        self.scene.pending_camera = None;
     }
 
     pub fn override_camera(&mut self, camera: CameraUpdate) {
-        self.pending_camera = Some(camera);
+        self.scene.pending_camera = Some(camera);
     }
 
     pub fn finish_style(
@@ -512,8 +523,8 @@ impl App {
     }
 
     fn on_style_loaded(&mut self, map: &mut Map) -> Vec<HostRequest> {
-        self.loading = false;
-        if let Some(update) = self.pending_camera.take() {
+        self.scene.loading = false;
+        if let Some(update) = self.scene.pending_camera.take() {
             map.update_camera(&update);
         }
         let requests = self.with_demo(map, |demo, mut scene| {
@@ -524,53 +535,29 @@ impl App {
         requests
     }
 
-    /// Ignore input from a sheet that has since closed, even if the new
-    /// demo also has a control called "opacity".
-    pub fn edit(&mut self, visit: u32, id: &str, value: ControlValue, map: &mut Map) -> Vec<HostRequest> {
-        if self.visit != visit {
-            return Vec::new();
+    /// Only the controls currently offered by this panel accept edits.
+    pub fn edit(&mut self, edit: ControlEdit, map: &mut Map) -> Vec<HostRequest> {
+        let mut effects = Vec::new();
+        let scene = Scene { map, effects: &mut effects, state: &mut self.scene };
+        let mut ui = Ui::edit(self.live_camera, &edit.id, edit.value, scene);
+        match edit.panel {
+            Panel::Demo(visit) => {
+                let Some(active) = &mut self.active else { return effects };
+                if visit != self.visit {
+                    return effects;
+                }
+                active.demo.ui(&mut ui);
+            }
+            Panel::Camera => self.camera.ui(&mut ui),
+            Panel::Lod => self.lod.ui(&mut ui, &mut self.tools),
         }
-        self.set_control(id, value, map)
-    }
-
-    fn set_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<HostRequest> {
-        let camera = self.live_camera;
-        self.with_demo(map, |demo, scene| {
-            demo.ui(&mut Ui::edit(camera, id, value, scene));
-            true
-        })
-    }
-
-    /// Applies a change to one of the snapshot's camera popover controls.
-    pub fn set_camera_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<HostRequest> {
-        let (changed, effects) = self.camera.on_control(id, value, map);
-        if changed {
-            self.revision += 1;
-        }
+        self.revision += 1;
         effects
     }
 
-    /// Applies a change to one of the snapshot's level-of-detail controls.
-    pub fn set_lod_control(&mut self, id: &str, value: &ControlValue, map: &mut Map) -> Vec<HostRequest> {
-        match *value {
-            ControlValue::Bool(on) => {
-                if let Some(tool) = lod::tool(id) {
-                    return self.set_tool(tool, on, map);
-                }
-            }
-            ControlValue::Number(value) => {
-                if self.lod.set(id, value, map) {
-                    self.revision += 1;
-                }
-            }
-            ControlValue::String(ref preset) => {
-                if id == "preset" && self.lod.set_preset(preset, map) {
-                    self.revision += 1;
-                }
-            }
-            ControlValue::Trigger => {}
-        }
-        Vec::new()
+    #[cfg(test)]
+    fn set_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<HostRequest> {
+        self.edit(Panel::Demo(self.visit).edit(id, value), map)
     }
 
     /// Keeps a level-of-detail preset that follows the view at what `map`
@@ -581,40 +568,24 @@ impl App {
         }
     }
 
-    /// Toggles one of the developer tools (`tile-borders`, `tile-colors`,
-    /// `label-boxes`, `inspect`).
-    pub fn set_tool(&mut self, id: &str, on: bool, map: &mut Map) -> Vec<HostRequest> {
-        let changed = match id {
-            "tile-borders" if self.tools.tile_borders != on => {
-                self.tools.tile_borders = on;
-                true
-            }
-            "tile-colors" if self.tools.tile_colors != on => {
-                self.tools.tile_colors = on;
-                true
-            }
-            "label-boxes" if self.tools.label_boxes != on => {
-                self.tools.label_boxes = on;
-                true
-            }
+    /// Toggles a developer tool in the Tools popover.
+    pub fn set_tool(&mut self, id: &str, on: bool, map: &mut Map) {
+        match id {
+            "label-boxes" if self.tools.label_boxes != on => self.tools.label_boxes = on,
             "inspect" if self.tools.inspect != on => {
                 self.tools.inspect = on;
                 if !on {
-                    self.popup = None;
+                    self.scene.popup = None;
                 }
-                true
             }
-            _ => false,
-        };
-        if changed {
-            apply_tool_overlays(map, self.tools);
-            self.revision += 1;
+            _ => return,
         }
-        Vec::new()
+        apply_tool_overlays(map, self.tools);
+        self.revision += 1;
     }
 
     pub fn on_tap(&mut self, tap: TapEvent, map: &mut Map) -> Vec<HostRequest> {
-        self.popup = None;
+        self.scene.popup = None;
         self.revision += 1;
         let requests = self.with_demo(map, |demo, mut scene| {
             demo.on_tap(tap, &mut scene);
@@ -631,11 +602,11 @@ impl App {
             if let Some(active) = &self.active
                 && let Some(hit) = hits.iter().find(|h| layers.contains(&h.layer.as_str()))
             {
-                self.popup = active.demo.popup(tap, hit);
+                self.scene.popup = active.demo.popup(tap, hit);
             }
-            if self.tools.inspect && self.popup.is_none() {
+            if self.tools.inspect && self.scene.popup.is_none() {
                 let mut visible = hits.iter().filter(|h| !overlays::is_tool_overlay_layer(&h.layer));
-                self.popup = Some(schema::popup_from_hits(tap, visible.next(), visible.count()));
+                self.scene.popup = Some(schema::popup_from_hits(tap, visible.next(), visible.count()));
             }
         }
         requests

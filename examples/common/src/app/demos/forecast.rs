@@ -7,10 +7,8 @@
 //! or browser WebGPU). Cities (Natural Earth) and forecast data (Open-Meteo)
 //! are fetched at runtime when the showcase opens.
 
-use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::image::ImageFrame;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::geo::LatLng;
 use mln_style::image::{StyleImage, StyleImageSource};
 use mln_style::size::Size;
 use serde::Deserialize;
@@ -421,17 +419,7 @@ impl Demo for Forecast {
         self.cities_request = Some(cx.fetch_json(CITIES_URL));
         cx.emit(HostRequest::SetProjection(None));
         cx.emit(HostRequest::LoadStyleJson { json: Self::build_style_json(), dark: true });
-        cx.camera(CameraUpdate {
-            mode: CameraUpdateMode::Jump,
-            camera: CameraOptions {
-                center: LatLng::new(48.0, 9.0).ok(),
-                zoom: Some(3.4),
-                pitch: Some(0.0),
-                bearing: Some(0.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        cx.top_down(48.0, 9.0, 3.4);
     }
 
     fn setup(&mut self, cx: &mut Scene<'_>) {
@@ -566,8 +554,10 @@ mod tests {
     #[test]
     fn a_gpu_map_draws_the_icons_and_pattern_from_one_shared_texture() {
         use mln_engine::MapTarget;
+        use mln_engine::camera::{CameraOptions, CameraUpdate};
         use mln_engine::map::MapMode;
         use mln_engine::target::Device;
+        use mln_style::geo::LatLng;
 
         let size = Size::new(256, 256);
         let mut devices: Vec<(&str, Device)> = Vec::new();

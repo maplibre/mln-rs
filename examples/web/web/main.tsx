@@ -480,14 +480,8 @@ const bridge = new MapBridge(
       urlState.patch({ probe: id });
       toMap({ type: "appSelectDemo", id });
     },
-    setControl(visit, id, value) {
-      toMap({ type: "appControl", visit, id, value });
-    },
-    setCameraControl(id, value) {
-      toMap({ type: "appCameraControl", id, value });
-    },
-    setLodControl(id, value) {
-      toMap({ type: "appLodControl", id, value });
+    edit(edit) {
+      toMap({ type: "appControl", edit });
     },
     setTool(id, on) {
       toMap({ type: "appTool", id, on });
@@ -1054,15 +1048,15 @@ if (parsedUrl.view.projection !== null) {
 }
 if (parsedUrl.view.debug) setTelemetry(true);
 if (Math.abs(parsedUrl.view.roll) >= 0.05) {
-  toMap({
-    type: "appCameraControl",
+  bridge.actions.edit({
+    panel: "camera",
     id: "roll",
     value: { type: "number", value: parsedUrl.view.roll },
   });
 }
 if (Math.abs(parsedUrl.view.fov - DEFAULT_FOV) >= 0.05) {
-  toMap({
-    type: "appCameraControl",
+  bridge.actions.edit({
+    panel: "camera",
     id: "fov",
     value: { type: "number", value: parsedUrl.view.fov },
   });
@@ -1074,15 +1068,15 @@ if (parsedUrl.view.tools.inspect) {
   toMap({ type: "appTool", id: "inspect", on: true });
 }
 if (parsedUrl.view.tools.tile_borders) {
-  toMap({
-    type: "appLodControl",
+  bridge.actions.edit({
+    panel: "lod",
     id: "tile-borders",
     value: { type: "bool", value: true },
   });
 }
 if (parsedUrl.view.tools.tile_colors) {
-  toMap({
-    type: "appLodControl",
+  bridge.actions.edit({
+    panel: "lod",
     id: "tile-colors",
     value: { type: "bool", value: true },
   });
@@ -1091,8 +1085,8 @@ if (
   parsedUrl.view.lod.preset !== null &&
   parsedUrl.view.lod.preset !== "default"
 ) {
-  toMap({
-    type: "appLodControl",
+  bridge.actions.edit({
+    panel: "lod",
     id: "preset",
     value: { type: "string", value: parsedUrl.view.lod.preset },
   });
@@ -1100,15 +1094,15 @@ if (
   parsedUrl.view.lod.preset === null &&
   parsedUrl.view.lod.zoomTolerance !== null
 ) {
-  toMap({
-    type: "appLodControl",
+  bridge.actions.edit({
+    panel: "lod",
     id: "zoom-tolerance",
     value: { type: "number", value: parsedUrl.view.lod.zoomTolerance },
   });
 }
 if (Math.abs(parsedUrl.view.lod.zoomShift) >= 0.01) {
-  toMap({
-    type: "appLodControl",
+  bridge.actions.edit({
+    panel: "lod",
     id: "zoom-shift",
     value: { type: "number", value: parsedUrl.view.lod.zoomShift },
   });

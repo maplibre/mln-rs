@@ -2,10 +2,6 @@
 //! cast shadows, building ambient occlusion, per-layer lighting mix, and
 //! time-of-day sky/fog over hilly cities with rich OSM 3D buildings).
 
-use std::time::Duration;
-
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
-use mln_style::geo::LatLng;
 use serde_json::json;
 
 use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, SegmentOption, Ui};
@@ -477,21 +473,7 @@ impl Sunlight {
     }
 
     fn fly_to_city(city: &CityPreset, cx: &mut Scene<'_>) {
-        if let Ok(center) = LatLng::new(city.lat, city.lon) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Ease,
-                camera: CameraOptions {
-                    center: Some(center),
-                    zoom: Some(city.zoom),
-                    pitch: Some(city.pitch),
-                    bearing: Some(city.bearing),
-                    roll: Some(0.0),
-                    ..Default::default()
-                },
-                animation: AnimationOptions::new(Duration::from_millis(800)),
-                phase: GesturePhase::None,
-            });
-        }
+        cx.ease_to(city.lat, city.lon, city.zoom, city.pitch, city.bearing);
     }
 }
 

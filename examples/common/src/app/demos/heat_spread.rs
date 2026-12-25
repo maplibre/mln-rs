@@ -4,8 +4,6 @@
 //! their vertices, spread along lines, or spread over areas. Every scene
 //! has a natural mode, and switching modes shows what the others draw.
 
-use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
-use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
 use crate::app::{Base, Demo, DemoInfo, HostRequest, PlaceItem, Scene, SegmentOption, Ui};
@@ -255,27 +253,10 @@ impl HeatSpread {
         .to_string()
     }
 
-    fn jump_to_scene(&self, cx: &mut Scene<'_>) {
-        let scene = self.scene();
-        if let Ok(center) = LatLng::new(scene.lat, scene.lng) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Jump,
-                camera: CameraOptions {
-                    center: Some(center),
-                    zoom: Some(scene.zoom),
-                    pitch: Some(0.0),
-                    bearing: Some(0.0),
-                    ..Default::default()
-                },
-                animation: AnimationOptions::default(),
-                phase: GesturePhase::None,
-            });
-        }
-    }
-
     fn load(&self, cx: &mut Scene<'_>) {
         cx.emit(HostRequest::LoadStyleJson { json: self.build_style_json(), dark: false });
-        self.jump_to_scene(cx);
+        let scene = self.scene();
+        cx.top_down(scene.lat, scene.lng, scene.zoom);
     }
 }
 

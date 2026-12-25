@@ -8,7 +8,7 @@ use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUp
 use mln_opening_hours::IS_OPEN_NOW_EXPRESSION;
 use mln_style::geo::LatLng;
 
-use crate::app::{Base, Demo, DemoInfo, HostRequest, MapPopup, QueryHit, Scene, SegmentOption, TapEvent, Ui};
+use crate::app::{Base, Demo, DemoInfo, HostRequest, MapPopup, QueryHit, Scene, TapEvent, Ui};
 
 const SOURCE_ID: &str = "app-open-now-venues";
 const CIRCLE_LAYER: &str = "app-open-now-circles";
@@ -17,9 +17,15 @@ const LABEL_LAYER: &str = "app-open-now-labels";
 /// Monday 2024-01-08 00:00:00 UTC (a normal non-holiday week).
 const MONDAY_MIDNIGHT_UNIX: i64 = 1_704_672_000;
 
-const DAYS: [(&str, &str); 7] = [("0", "M"), ("1", "T"), ("2", "W"), ("3", "T"), ("4", "F"), ("5", "S"), ("6", "S")];
-
-const DAY_NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const DAYS: [(u32, &str, &str); 7] = [
+    (0, "Monday", "M"),
+    (1, "Tuesday", "T"),
+    (2, "Wednesday", "W"),
+    (3, "Thursday", "T"),
+    (4, "Friday", "F"),
+    (5, "Saturday", "S"),
+    (6, "Sunday", "S"),
+];
 
 struct Venue {
     name: &'static str,
@@ -117,7 +123,7 @@ impl OpenNow {
     }
 
     fn day_name(&self) -> &'static str {
-        DAY_NAMES.get(self.day_index as usize).copied().unwrap_or("Monday")
+        DAYS[self.day_index as usize].1
     }
 
     fn source_json() -> String {
@@ -214,14 +220,7 @@ impl Demo for OpenNow {
             VENUES.len()
         );
 
-        if let Some((v, cx)) = ui.segmented_compact(
-            "day",
-            "Day",
-            self.day_index.to_string(),
-            DAYS.iter().map(|(v, l)| SegmentOption::new(*v, *l)).collect(),
-        ) && let Ok(day) = v.parse::<u32>()
-        {
-            self.day_index = day.min(6);
+        if let Some(cx) = ui.select("day", "Day", &mut self.day_index, &DAYS) {
             self.sync_clock(cx);
         }
         if let Some((v, cx)) = ui.slider_display(

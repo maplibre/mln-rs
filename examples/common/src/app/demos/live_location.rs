@@ -168,7 +168,7 @@ impl LiveLocation {
     fn change_place(&mut self, place: String, cx: &mut Scene<'_>) {
         self.place = place;
         self.jump_to_place(cx);
-        if !*cx.loading {
+        if !cx.state.loading {
             self.attach(cx);
         }
     }
