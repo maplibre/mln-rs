@@ -1,0 +1,141 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Polygon heatmap at pitch 80, with data out to near the horizon: far features shrink toward the horizon, nothing draws above it, and near ones keep their width.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85
+    }
+  },
+  "center": [
+    0,
+    -12
+  ],
+  "zoom": 3,
+  "pitch": 80,
+  "bearing": 30,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -15,
+                    -15
+                  ],
+                  [
+                    -5,
+                    -15
+                  ],
+                  [
+                    -5,
+                    -5
+                  ],
+                  [
+                    -15,
+                    -5
+                  ],
+                  [
+                    -15,
+                    -15
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    5,
+                    -5
+                  ],
+                  [
+                    15,
+                    -5
+                  ],
+                  [
+                    15,
+                    5
+                  ],
+                  [
+                    5,
+                    5
+                  ],
+                  [
+                    5,
+                    -5
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4,
+                    0
+                  ],
+                  [
+                    4,
+                    0
+                  ],
+                  [
+                    4,
+                    70
+                  ],
+                  [
+                    -4,
+                    70
+                  ],
+                  [
+                    -4,
+                    0
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 15
+      },
+      "layout": {
+        "heatmap-geometry-mode": "polygon"
+      }
+    }
+  ]
+}

@@ -38,6 +38,8 @@ impl Layout<Heatmap> for HeatmapLayout {
         // outside its bounds. Keep the source buffer in that case.
         let clip = cx.mode() != MapMode::Tile;
         let tile = cx.canonical();
+        // Bottom-row tiles have no tile below to draw segments on y == EXTENT.
+        let south_edge = 1u64.checked_shl(u32::from(tile.z)).is_some_and(|rows| u64::from(tile.y) + 1 == rows);
         let grid = cx.subdivision_granularity();
         let line = grid.line.granularity_for_zoom_level(tile.z).max(grid.terrain);
         let fill = grid.fill.granularity_for_zoom_level(tile.z).max(grid.terrain);
@@ -72,7 +74,7 @@ impl Layout<Heatmap> for HeatmapLayout {
             } else {
                 let lines = lines.get_or_insert_with(|| ShapeBucket::new(Shape::Line, cx.binders()));
                 let prev = lines.instances.len();
-                lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip);
+                lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip, south_edge);
                 if lines.instances.len() > prev {
                     cx.populate(&mut lines.binders, i, &feature, lines.instances.len(), None, None);
                 }

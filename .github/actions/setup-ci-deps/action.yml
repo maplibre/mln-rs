@@ -220,9 +220,9 @@ runs:
         restore-keys: |
           ${{ steps.toolchain-key.outputs.prefix }}-
 
-    # The tools that .config/mise/config.toml pins, Rust from
-    # rust-toolchain.toml among them, at the versions .config/mise/mise.lock
-    # records (plus any MISE_ENV overlay).
+    # The tools that .config/mise/config.toml pins (at the versions
+    # .config/mise/mise.lock records, plus any MISE_ENV overlay) and Rust from
+    # rust-toolchain.toml.
     - name: Install mise toolchains
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       env:

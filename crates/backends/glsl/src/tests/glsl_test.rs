@@ -297,7 +297,7 @@ fn every_stage_reads_what_it_declares() {
 #[test]
 fn buffers_are_the_renderers() {
     assert_eq!(size_of::<ProjectionUBO>(), 208);
-    assert_eq!(size_of::<GlobalPaintParamsUBO>(), 144);
+    assert_eq!(size_of::<GlobalPaintParamsUBO>(), 176);
 
     let mut failures = Vec::new();
     for (program, source) in programs() {
@@ -349,7 +349,7 @@ fn buffers_are_the_renderers() {
 fn input_type(data_type: AttributeDataType) -> (ScalarKind, u32) {
     match data_type {
         AttributeDataType::Byte2 | AttributeDataType::Short2 => (ScalarKind::Sint, 2),
-        AttributeDataType::Short4 => (ScalarKind::Sint, 4),
+        AttributeDataType::Byte4 | AttributeDataType::Short4 => (ScalarKind::Sint, 4),
         AttributeDataType::UShort2 => (ScalarKind::Uint, 2),
         AttributeDataType::UByte4 | AttributeDataType::UShort4 => (ScalarKind::Uint, 4),
         AttributeDataType::Float => (ScalarKind::Float, 1),

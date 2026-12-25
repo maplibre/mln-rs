@@ -1,0 +1,39 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 192,
+      "description": "Dashes on the last leg of a long offset line include the change in length at every preceding turn."
+    }
+  },
+  "center": [2.1313476562, 2.8113711933],
+  "zoom": 5,
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [1.40625, 9.7956775828],
+          [9.84375, 9.7956775828],
+          [9.84375, 1.4061088354],
+          [1.4282226562, 1.4061088354],
+          [1.4282226562, 5.6159858192]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "route",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-width": 2,
+        "line-dasharray": [2, 2],
+        "line-offset": 1
+      }
+    }
+  ]
+}

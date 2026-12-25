@@ -24,7 +24,8 @@ use crate::layers::test_support::{TestFeature, collection, with_resources};
 fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
     let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
     let layout = LineLayoutProperties::<PossiblyEvaluated>::default();
-    let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
+    let mut bucket =
+        LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none(), false);
     for &(kind, line) in features {
         let geometry = collection(&[line]);
         add_feature(&mut bucket, &TestFeature::new(kind, &geometry));
@@ -55,7 +56,8 @@ fn a_line_bucket_with_a_clipped_line_has_progress_for_every_vertex() {
     for (clips, rows) in cases {
         let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
         let layout = LineLayoutProperties::<PossiblyEvaluated>::default();
-        let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
+        let mut bucket =
+            LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none(), false);
         for clip in clips {
             let mut feature = TestFeature::new(FeatureType::LineString, &collection(&[&[(0, 0), (100, 0)]]));
             if let Some((start, end)) = *clip {
@@ -143,7 +145,7 @@ fn a_query_reaches_the_lines_offset_farthest_either_way() {
     let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
     let layout = LineLayoutProperties::<PossiblyEvaluated>::default();
     let binders = LayerBinders::new(&[Arc::clone(&layer)], 10.0);
-    let mut bucket = LineBucket::new(layout, binders, tile, SubdivisionGranularitySetting::none());
+    let mut bucket = LineBucket::new(layout, binders, tile, SubdivisionGranularitySetting::none(), false);
     let (canonical, world, positions) =
         (CanonicalTileID::new(0, 0, 0), WorldMapping::default(), ImagePositions::default());
     for (index, offset) in [-10.0, 2.0].into_iter().enumerate() {

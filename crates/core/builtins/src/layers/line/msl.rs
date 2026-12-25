@@ -46,7 +46,7 @@ macro_rules! finish_raised_line {
     float3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting.rgb = mix(lighting.rgb, shadowed, occlusion);
 #endif
-    float4 drawn = mln_fog(lighting, in.position.w, paintParams);
+    float4 drawn = mln_fog_at(lighting, in.position.w, in.position.xy, paintParams);
 #if defined(LINE_HEIGHT)
     drawn *= props.raised_opacity;
 #endif
@@ -91,17 +91,21 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
 }
 "
     };
+    (Map, distance) => {
+        "    const float linesofar = vertx.path.x - offset * vertx.path.y * adjustedThickness / drawable.ratio;\n"
+    };
+    (Viewport, distance) => {
+        "    const float linesofar = vertx.path.x + (-v_normal.y * outset - offset) * sideways.z;\n"
+    };
     (Map, project) => {
         r"
-    float2 a_extrude = float2(vertx.data.xy) - 128.0;
-    float linesofar = (floor(float(vertx.data.z) * 0.25) + float(vertx.data.w) * 64.0) * 2.0;
-    const float farther = 0.0;
+    float2 a_extrude = float2(vertx.data.xy);
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
     const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
-    const float2 offset2 = offset * float2(vertx.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
+    const float2 offset2 = offset * float2(vertx.data.zw) * LINE_NORMAL_SCALE * v_normal.y;
 
 #if defined(PROJECTION_GLOBE)
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector[uboIndex]);
@@ -115,6 +119,7 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
 #endif
     const float4 projected_extrude = position - projected_no_extrude;
 #else
+    const float adjustedThickness = 1.0;
     device const ProjectionUBO& projection = projectionVector[uboIndex];
     const float4 projected_extrude = projection.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
 #if defined(LINE_HEIGHT)
@@ -129,7 +134,6 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
     };
     (Viewport, project) => {
         r"
-    float linesofar = float(vertx.join_data.x) * 2.0;
     const float4 center = projectTileFor3D(pos, vertx.heights.y, projectionVector[uboIndex]);
     const float4 before = projectTileFor3D(float2(vertx.neighbors.xy), vertx.heights.x, projectionVector[uboIndex]);
     const float4 after = projectTileFor3D(float2(vertx.neighbors.zw), vertx.heights.z, projectionVector[uboIndex]);
@@ -139,8 +143,6 @@ inline float3 line_right(float4 at, float4 before, float4 after, float2 units, f
     const float2 lengths = vertx.lengths;
     const float3 sideways = line_right(center, before, after, units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     const float2 right = sideways.xy;
-    // Correct the distance at a miter so dashes end across the stroke.
-    const float farther = (-v_normal.y * outset - offset) * sideways.z;
     const float2 dist = outset * (-v_normal.y * right + float2(right.y, -right.x) * (float(vertx.join_data.z) - 1.0));
     const float2 to_clip = paintParams.camera_to_center_distance / units_to_pixels;
     const float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
@@ -195,6 +197,20 @@ macro_rules! project_line {
     };
 }
 
+macro_rules! line_phase {
+    () => {
+        r"
+// Each block holds 256 * 256 tile units. Reduce between multiplies
+// to keep the fractional repeat at high zoom.
+float line_phase(float blocks, float period) {
+    if (blocks == 0.0 || period <= 0.0) { return 0.0; }
+    float part = glMod(blocks, period) * 256.0;
+    return glMod(glMod(part, period) * 256.0, period) / period;
+}
+"
+    };
+}
+
 macro_rules! line_pattern_source {
     ($kind:ident) => {
         MslSource {
@@ -202,6 +218,7 @@ macro_rules! line_pattern_source {
             fragment_main_function: r"fragmentMain",
             source: concat!(
                 line_constants!(),
+                line_phase!(),
                 line_geometry!($kind, helpers),
                 shadow_sample!(),
                 r"
@@ -220,6 +237,7 @@ struct FragmentStage {
 #endif
     float2 width2;
     float linesofar;
+    float blocks [[flat]];
     half2 normal;
     half gamma_scale;
 
@@ -272,6 +290,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
 ",
                 project_line!($kind),
+                line_geometry!($kind, distance),
                 r"
     return {
         .position     = clip_position,
@@ -288,7 +307,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .linesofar    = linesofar + farther,
+        .linesofar    = linesofar,
+        .blocks       = vertx.path.z,
 
 #if !defined(HAS_UNIFORM_u_blur)
         .blur         = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
@@ -382,14 +402,16 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     float4 color_a = float4(0.0);
     if (tileProps.fade < 1.0) {
-        const float x_a = glMod(in.linesofar / pattern_size_a.x * aspect_a, 1.0);
+        const float phase_a = line_phase(in.blocks, pattern_size_a.x / max(aspect_a, 1e-6));
+        const float x_a = glMod(in.linesofar / pattern_size_a.x * aspect_a + phase_a, 1.0);
         float2 pos_a = atlas_pos((pattern_tl_a - 1.0) * texel_size, (pattern_br_a - pattern_tl_a + 2.0) * texel_size * float2(x_a, y));
         pos_a = clamp(pos_a, (pattern_tl_a - 1.0) * texel_size + half_texel, (pattern_br_a + 1.0) * texel_size - half_texel);
         color_a = image.sample(image_sampler, pos_a);
     }
     float4 color_b = float4(0.0);
     if (tileProps.fade > 0.0) {
-        const float x_b = glMod(in.linesofar / pattern_size_b.x * aspect_b, 1.0);
+        const float phase_b = line_phase(in.blocks, pattern_size_b.x / max(aspect_b, 1e-6));
+        const float x_b = glMod(in.linesofar / pattern_size_b.x * aspect_b + phase_b, 1.0);
         float2 pos_b = atlas_pos((pattern_tl_b - 1.0) * texel_size, (pattern_br_b - pattern_tl_b + 2.0) * texel_size * float2(x_b, y));
         pos_b = clamp(pos_b, (pattern_tl_b - 1.0) * texel_size + half_texel, (pattern_br_b + 1.0) * texel_size - half_texel);
         color_b = image.sample(image_sampler, pos_b);
@@ -415,6 +437,7 @@ macro_rules! line_sdf_source {
             fragment_main_function: r"fragmentMain",
             source: concat!(
                 line_constants!(),
+                line_phase!(),
                 line_geometry!($kind, helpers),
                 shadow_sample!(),
                 r"
@@ -490,6 +513,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
 ",
                 project_line!($kind),
+                line_geometry!($kind, distance),
                 r"
 #if defined(HAS_UNIFORM_u_dasharray)
     const float2 patternscale_a = drawable.patternscale_a;
@@ -504,6 +528,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float tex_y_b = tex_y_a;
 #endif
 
+    float x_a = linesofar * patternscale_a.x / floorwidth;
+    float x_b = linesofar * patternscale_b.x / floorwidth;
+    x_a += line_phase(vertx.path.z, floorwidth / patternscale_a.x);
+    x_b += line_phase(vertx.path.z, floorwidth / patternscale_b.x);
     return {
         .position     = clip_position,
 #if defined(PROJECTION_GLOBE)
@@ -519,8 +547,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = v_normal,
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .tex_a        = float2((linesofar + farther) * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
-        .tex_b        = float2((linesofar + farther) * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
+        .tex_a        = float2(x_a, v_normal.y * patternscale_a.y + tex_y_a),
+        .tex_b        = float2(x_b, v_normal.y * patternscale_b.y + tex_y_b),
 
 #if defined(LINE_GRADIENT)
         // Along the row of the tile's color ramp that covers the clipped line.

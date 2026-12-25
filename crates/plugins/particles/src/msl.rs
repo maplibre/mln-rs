@@ -336,7 +336,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float view_height = 2.0 / max(abs(props.screen.y), 1e-6);
     out_color *= ground_visibility(float4(in.terrain_ndc * w, 0.0, w), view_height, ground_depth);
 #endif
-    out_color = mln_fog(out_color, inv_w, paintParams);
+    out_color = mln_fog_at(out_color, inv_w, in.position.xy, paintParams);
     return half4(out_color);
 }
 ";

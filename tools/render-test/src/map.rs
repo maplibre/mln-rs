@@ -624,6 +624,10 @@ impl TestMap for EngineMap {
                 self.map.set_tile_options(&TileOptions { lod_zoom_shift: Some(*shift), ..Default::default() });
                 Ok(())
             }
+            Operation::Resize(size) => {
+                let extent = LogicalExtent { size: *size, scale_factor: f64::from(self.pixel_ratio) };
+                self.map.resize(extent).map_err(map_error)
+            }
         }
     }
 

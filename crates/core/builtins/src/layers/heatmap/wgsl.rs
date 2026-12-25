@@ -33,9 +33,9 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
 #ifdef HAS_UNIFORM_u_radius
-    let radius = props.radius;
+    let radius = min(props.radius, 2048.0);
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = min(unpack_mix_float(in.radius, drawable.radius_t), 2048.0);
 #endif
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
@@ -144,6 +144,7 @@ fn main(in: VertexInput) -> VertexOutput {
     fragment: Some(concat!(
         r"
 struct FragmentInput {
+    @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
     @location(1) ray: vec3<f32>,
 };
@@ -190,7 +191,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         let closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
     }
-    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
+    return mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix), inv_w, in.position.xy);
 }
 "
     )),
@@ -319,7 +320,8 @@ fn main(in: VertexInput) -> VertexOutput {
         let radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(midY, projection);
         scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
 #endif
-        let sigma = max(radius, 1.0) * scale / 3.0;
+        let clampedRadius = clamp(radius, 1.0, 2048.0);
+        let sigma = clampedRadius * scale / 3.0;
         let isLine = corner.y >= 3.0;
         let len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -333,7 +335,7 @@ fn main(in: VertexInput) -> VertexOutput {
         // quarter.
         offset.x *= select(0.5773503, 1.1547005, abs(corner.y) < 1.5);
         if (isLine) { offset = vec2<f32>(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         let ends = max(sign(vec2<f32>(corner.x, -corner.x)), vec2<f32>(0.0, 0.0)) * len;
         out.edge = vec4<f32>(ends + vec2<f32>(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -364,8 +366,7 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HEATMAP_POLYGON
 fn mass(uv: vec2<f32>) -> f32 {
     let coord = (uv * 32.0 + 0.5) / 33.0;
-    let packedMass = textureSampleLevel(integral, integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, vec2<f32>(256.0, 1.0) / 1028.0);
+    return textureSampleLevel(integral, integral_sampler, coord, 0.0).r;
 }
 
 fn tail(t: f32, h: f32, dt: f32, dh: f32) -> f32 {

@@ -463,26 +463,26 @@ impl ValueConverter for FeatureValue {
     }
 }
 
-/// A number property takes NaN as no value, so that it falls back to its
-/// default.
+/// A number property takes non-finite values (NaN and infinity) as no value,
+/// so that it falls back to its default.
 impl ValueConverter for f32 {
     const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        f64::evaluate(expression, context).map(|n| n as f32)
+        f64::evaluate(expression, context).map(|n| n as f32).filter(|n| n.is_finite())
     }
     fn to_expression_value(&self) -> Value {
         Value::Number(f64::from(*self))
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        f64::from_expression_value(value).map(|d| d as f32)
+        f64::from_expression_value(value).map(|d| d as f32).filter(|n| n.is_finite())
     }
 }
 
-/// A number property takes NaN as no value, so that it falls back to its
-/// default.
+/// A number property takes non-finite values (NaN and infinity) as no value,
+/// so that it falls back to its default.
 impl ValueConverter for f64 {
     const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
@@ -492,13 +492,13 @@ impl ValueConverter for f64 {
         if !expression.has_type(&Type::Number) {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
-        expression.eval_num(context).ok().filter(|n| !n.is_nan())
+        expression.eval_num(context).ok().filter(|n| n.is_finite())
     }
     fn to_expression_value(&self) -> Value {
         Value::Number(*self)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        value.as_number().filter(|n| !n.is_nan())
+        value.as_number().filter(|n| n.is_finite())
     }
 }
 

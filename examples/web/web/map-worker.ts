@@ -34,14 +34,14 @@ import type {
   FromMap,
   FromTileWorker,
   Input,
-  LabSnapshot,
+  AppSnapshot,
+  Gallery,
   Loaded,
   Start,
   StyleSource,
   ToMap,
-  WebLabHostEffect,
+  WebRequest,
 } from "./protocol.ts";
-import type { Terrain } from "./styles.ts";
 
 // Every URL this worker fetched, and how many times, and how many fetches
 // are still transferring: the map's fetches look the global `fetch` up at
@@ -85,8 +85,8 @@ globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
 
 // Vite gives these files content hashes. Fetch and decode only the selected
 // showcase's images so they stay out of the Wasm loaded by every worker.
-async function styleImage(probe: string, file: string) {
-  const url = new URL(`../../common/assets/${probe}/${file}`, import.meta.url);
+async function styleImage(demo: string, file: string) {
+  const url = new URL(`../../common/assets/${demo}/${file}`, import.meta.url);
   const response = await fetch(url);
   const bytes = await response.arrayBuffer();
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
@@ -410,9 +410,8 @@ async function run({
   height,
   ratio,
   style,
-  terrain,
+  view,
   fallbackFontFaces,
-  camera,
   localIdeographs,
   capDrapeMemory,
   fixedLimits,
@@ -464,7 +463,7 @@ async function run({
               pendingClockAcks.delete(i)
             ) {
               if (pendingClockAcks.size === 0) {
-                guard(() => clockMap?.lab_clock_synced());
+                guard(() => clockMap?.app_clock_synced());
                 requestFrame();
               }
             }
@@ -480,7 +479,7 @@ async function run({
           const seq = clockSeq;
           queueMicrotask(() => {
             if (seq === clockSeq && pendingClockAcks.size === 0) {
-              guard(() => clockMap?.lab_clock_synced());
+              guard(() => clockMap?.app_clock_synced());
               requestFrame();
             }
           });
@@ -555,6 +554,7 @@ async function run({
       loadShaper,
       fallbackFontFaces,
       localIdeographs,
+      style,
       capDrapeMemory,
       videoHost,
     );
@@ -565,19 +565,19 @@ async function run({
   ready = true;
   clockMap = map;
   map.set_wake(requestFrame);
-  let publishedLabRev = -1n;
-  let syncingLab = false;
-  const syncLab = () => {
-    if (!syncingLab) return;
-    const effectsJson = map.lab_take_host_effects_json();
+  let publishedAppRev = -1n;
+  let syncingApp = false;
+  const syncApp = () => {
+    if (!syncingApp) return;
+    const effectsJson = map.app_take_host_effects_json();
     if (effectsJson !== undefined) {
-      const effects = JSON.parse(effectsJson) as WebLabHostEffect[];
+      const effects = JSON.parse(effectsJson) as WebRequest[];
       for (const effect of effects) {
         if (effect.type === "syncClock") {
           clockSeq++;
           lastClockUnixSeconds = effect.unix_seconds;
           if (liveTileWorkers.size === 0) {
-            map.lab_clock_synced();
+            map.app_clock_synced();
           } else {
             const seq = clockSeq;
             pendingClockAcks.clear();
@@ -590,13 +590,20 @@ async function run({
               });
             }
           }
+        } else if (effect.type === "styleChanged") {
+          started = performance.now();
+          loaded = null;
+          attribution = "";
+          styleName = "";
+          projectionOverridable = null;
+          post({ type: "appHostEffect", effect });
         } else if (effect.type === "loadStyleImage") {
-          const { probe, id, file } = effect;
-          styleImage(probe, file).then(
+          const { demo, id, file } = effect;
+          styleImage(demo, file).then(
             ({ width, height, data }) => {
               guard(() =>
-                map.lab_style_image(
-                  probe,
+                map.app_style_image(
+                  demo,
                   id,
                   width,
                   height,
@@ -620,32 +627,32 @@ async function run({
             .then(
               (text) => {
                 guard(() => {
-                  map.lab_fetch_result(request_id, true, text);
-                  syncLab();
+                  map.app_fetch_result(request_id, true, text);
+                  syncApp();
                 });
                 requestFrame();
               },
               (err: unknown) => {
                 guard(() => {
-                  map.lab_fetch_result(
+                  map.app_fetch_result(
                     request_id,
                     false,
                     err instanceof Error ? err.message : String(err),
                   );
-                  syncLab();
+                  syncApp();
                 });
               },
             );
         } else {
-          post({ type: "labHostEffect", effect });
+          post({ type: "appHostEffect", effect });
         }
       }
     }
-    const rev = map.lab_revision();
-    if (rev !== publishedLabRev) {
-      publishedLabRev = rev;
-      const snapshot = JSON.parse(map.lab_snapshot_json()) as LabSnapshot;
-      post({ type: "labSnapshot", snapshot });
+    const rev = map.app_revision();
+    if (rev !== publishedAppRev) {
+      publishedAppRev = rev;
+      const snapshot = JSON.parse(map.app_snapshot_json()) as AppSnapshot;
+      post({ type: "appSnapshot", snapshot });
     }
   };
   const reportCanvasSize = () => {
@@ -662,14 +669,12 @@ async function run({
   }
   const checkMap: WebMap & CheckWebMap = map;
 
-  if (fixedLimits) {
-    map.set_pitch_limit("fixed", false);
-    map.set_bearing_limit("free", false);
-    map.set_elastic_limits(false);
-    syncLab();
-  }
-  applyStyle(map, style, terrain);
-  map.jump_to(...camera);
+  if (fixedLimits) map.use_fixed_limits();
+  map.restore_view(JSON.stringify(view));
+  post({
+    type: "appGallery",
+    gallery: JSON.parse(WebMap.app_gallery_json()) as Gallery,
+  });
 
   let started = performance.now();
   let loaded: Loaded | null = null;
@@ -683,7 +688,6 @@ async function run({
   let attribution = "";
   let styleName = "";
   let projectionOverridable: boolean | null = null;
-  let styleSeq = 0;
   // Whether the page shows its debug overlay.
   let debug = false;
   // A report put off by `report`'s pace, for when its time comes.
@@ -729,12 +733,12 @@ async function run({
       const name = map.style_name();
       if (name !== styleName) {
         styleName = name;
-        post({ type: "styleName", seq: styleSeq, name });
+        post({ type: "styleName", name });
       }
       const overridable = map.projection_overridable();
       if (overridable !== projectionOverridable) {
         projectionOverridable = overridable;
-        post({ type: "projectionOverridable", seq: styleSeq, overridable });
+        post({ type: "projectionOverridable", overridable });
       }
     }
     if (debug) {
@@ -807,7 +811,7 @@ async function run({
         if (readPixels > 0) map.request_pixels();
       }
     }
-    syncLab();
+    syncApp();
     if (map.take_notch()) post({ type: "notch" });
     if (map.take_map_tap()) post({ type: "mapTap" });
     if (drew) {
@@ -901,15 +905,8 @@ async function run({
           reportCanvasSize();
           break;
         case "style":
-          applyStyle(map, data.style, data.terrain);
-          started = performance.now();
-          loaded = null;
-          styleSeq = data.seq;
-          // The page clears both for the new style, so they go again even
-          // when the new style's are the same.
-          attribution = "";
-          styleName = "";
-          projectionOverridable = null;
+          map.pick_style(data.style);
+          syncApp();
           report(true);
           break;
         case "jumpTo":
@@ -918,13 +915,9 @@ async function run({
         case "resetNorth":
           map.reset_north();
           break;
-        case "globeFreeBearing":
-          map.set_globe_free_bearing(data.on);
-          syncLab();
-          break;
         case "projection":
           map.set_projection(data.projection ?? undefined);
-          syncLab();
+          syncApp();
           break;
         case "follow":
           map.follow(...data.camera);
@@ -957,35 +950,17 @@ async function run({
           debug = data.on;
           report(true);
           break;
-        case "labSelectProbe":
-          map.lab_select_probe(data.id ?? undefined);
-          syncLab();
+        case "appSelectDemo":
+          map.app_select_demo(data.id ?? undefined);
+          syncApp();
           break;
-        case "labDismissStyleProbe":
-          map.lab_dismiss_style_probe(
-            data.nextCamera ? new Float64Array(data.nextCamera) : undefined,
-          );
-          syncLab();
+        case "appControl":
+          map.app_edit(JSON.stringify(data.edit));
+          syncApp();
           break;
-        case "labControl":
-          map.lab_set_control(data.id, JSON.stringify(data.value));
-          syncLab();
-          break;
-        case "labCameraControl":
-          map.lab_set_camera_control(data.id, JSON.stringify(data.value));
-          syncLab();
-          break;
-        case "labLodControl":
-          map.lab_set_lod_control(data.id, JSON.stringify(data.value));
-          syncLab();
-          break;
-        case "labTool":
-          map.lab_set_tool(data.id, data.on);
-          syncLab();
-          break;
-        case "labClearPopup":
-          map.lab_clear_popup();
-          syncLab();
+        case "appClearPopup":
+          map.app_clear_popup();
+          syncApp();
           break;
         case "videoFrame": {
           const video = videos.get(data.id);
@@ -1013,21 +988,9 @@ async function run({
       }
     });
   for (const data of early.splice(0)) handle(data);
-  syncingLab = true;
-  guard(syncLab);
+  syncingApp = true;
+  guard(syncApp);
   return handle;
-}
-
-// Loads `style`, to which the map adds `terrain` once it loads.
-function applyStyle(
-  map: WebMap,
-  style: StyleSource,
-  terrain: Terrain | undefined,
-) {
-  const terrainJson =
-    terrain === undefined ? undefined : JSON.stringify(terrain);
-  if ("url" in style) map.set_style_url(style.url, terrainJson);
-  else map.set_style_json(style.json, terrainJson);
 }
 
 // The frame just drawn, in the task that drew it: the canvas keeps its frame

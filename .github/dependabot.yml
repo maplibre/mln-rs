@@ -1,6 +1,8 @@
-# Keeps the actions in .github/workflows and .github/actions up to date: at
-# most one grouped pull request a week, for releases at least a week old. Rust
-# crates are updated by hand (`cargo update`).
+# Keeps GitHub Actions, the pinned Rust toolchain (rust-toolchain.toml),
+# Cargo.lock (direct and transitive crates within Cargo.toml's constraints),
+# and examples/web's pnpm packages up to date: checked weekly, for releases at
+# least a week old. Breaking Cargo.toml upgrades stay manual so coupled pins
+# (wasm-bindgen, rusqlite, wgpu, ICU4X) are bumped intentionally.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -14,5 +16,41 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
       github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    versioning-strategy: lockfile-only
+    allow:
+      - dependency-type: all
+    groups:
+      cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /examples/web
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      web:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      web-security:
         applies-to: security-updates
         patterns: ["*"]

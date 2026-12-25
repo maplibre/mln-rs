@@ -1,0 +1,98 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Line heatmap at pitch 60 and bearing 45: the kernel lies in the plane of the map, so it narrows and fades with distance and turns with the map.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    -4
+  ],
+  "zoom": 2.2,
+  "pitch": 60,
+  "bearing": 45,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -25,
+                  0
+                ],
+                [
+                  25,
+                  0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0,
+                  -25
+                ],
+                [
+                  0,
+                  25
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -20,
+                  -20
+                ],
+                [
+                  20,
+                  20
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 15
+      },
+      "layout": {
+        "heatmap-geometry-mode": "line"
+      }
+    }
+  ]
+}

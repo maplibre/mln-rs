@@ -293,11 +293,13 @@ fn operations_parse() {
         ["setFeatureState", {"source": "a", "sourceLayer": "b", "id": 7}, {"hover": true}],
         ["setTerrain"],
         ["setTileLodZoomShift", 2],
-        ["setVerticalFieldOfView", 90]
+        ["setVerticalFieldOfView", 90],
+        ["resize", 128, 64]
     ]))
     .unwrap();
     assert_eq!(operations[0], Operation::Wait(None));
     assert_eq!(operations[1], Operation::Idle);
+    assert_eq!(parse(serde_json::json!([["wait", "idle"]])).unwrap(), [Operation::Idle]);
     assert_eq!(operations[2], Operation::Wait(Some(Duration::from_millis(80))));
     let operations = &operations[1..];
     assert_eq!(operations[2], Operation::Sleep(Duration::from_millis(250)));
@@ -310,6 +312,8 @@ fn operations_parse() {
     assert_eq!((feature.source_layer.as_deref(), feature.id.as_deref()), (Some("b"), Some("7")));
     assert_eq!(operations[7], Operation::SetTerrain(serde_json::Value::Null));
     assert_eq!(operations[9], Operation::Camera(Camera { fov: Some(90.0), ..Camera::default() }));
+    assert_eq!(operations[10], Operation::Resize(Size::new(128, 64)));
+    assert!(parse(serde_json::json!([["resize", 0, 64]])).unwrap_err().contains("positive integer"));
 
     assert_eq!(parse(serde_json::json!([["frobnicate"]])).unwrap_err(), "Unsupported operation: frobnicate");
 

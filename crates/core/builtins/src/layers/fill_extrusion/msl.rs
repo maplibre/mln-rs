@@ -375,7 +375,7 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     }
 #endif
 #endif
-    return { half4(mln_fog(color, in.position.w, paintParams)) };
+    return { half4(mln_fog_at(color, in.position.w, in.position.xy, paintParams)) };
 }
 "
         )
@@ -843,7 +843,7 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     lighting = float4(lit, 1.0) * lighting.w;
 #endif
     float4 color = mix(color1, color2, props.fade) * lighting;
-    return { half4(mln_fog(color, in.position.w, paintParams)) };
+    return { half4(mln_fog_at(color, in.position.w, in.position.xy, paintParams)) };
 }
 ",
     ),
@@ -1075,7 +1075,7 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
     lighting = float4(lit, 1.0) * lighting.w;
 #endif
     float4 color = mix(color1, color2, props.fade) * lighting;
-    return { half4(mln_fog(color, in.position.w, paintParams)) };
+    return { half4(mln_fog_at(color, in.position.w, in.position.xy, paintParams)) };
 }
 ",
     ),

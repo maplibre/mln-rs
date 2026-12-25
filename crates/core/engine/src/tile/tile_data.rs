@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use geo_types::{Geometry, Polygon};
 use mln_style::feature::{
-    GeometryCollection, GeometryTileFeature, Heights, Identifier, PropertyMap, ValueRef, to_geometry_collection,
+    GeometryCollection, GeometryTileFeature, Heights, Identifier, LineDistances, PropertyMap, ValueRef,
+    to_geometry_collection,
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
 use mln_style::sources::tileset::PromoteId;
@@ -33,6 +34,9 @@ pub struct FeatureParts {
     pub whole_polygons: Vec<WholePolygon>,
     /// Heights in feature order, all in one mode, or empty for a 2D tile.
     pub heights: Vec<Arc<Heights>>,
+    /// Source distances of clipped lines in feature order. Trailing
+    /// entries without distances are omitted.
+    pub line_distances: Vec<Option<LineDistances>>,
 }
 
 /// A polygon that a tile holds a part of, whole.
@@ -76,8 +80,10 @@ impl TileData {
             TileData::Mlt(tile) => {
                 tile.layer(name).map(|layer| TileLayer::Mlt(layer, id_property(tile.promote_id(), name)))
             }
-            TileData::Features(features) => Some(TileLayer::Features(features, &[], &[])),
-            TileData::Parts(parts) => Some(TileLayer::Features(&parts.features, &parts.whole_polygons, &parts.heights)),
+            TileData::Features(features) => Some(TileLayer::Features(features, &[], &[], &[])),
+            TileData::Parts(parts) => {
+                Some(TileLayer::Features(&parts.features, &parts.whole_polygons, &parts.heights, &parts.line_distances))
+            }
             TileData::Cut(data) => data.layer(name)?.map(TileLayer::Cut),
         })
     }
@@ -188,8 +194,8 @@ fn id_property<'a>(promote_id: Option<&'a Arc<PromoteId>>, name: &str) -> Option
 pub enum TileLayer<'a> {
     Mvt(MvtLayer<'a>, Option<&'a str>),
     Mlt(MltLayer<'a>, Option<&'a str>),
-    /// Features, with their source's heights and whole polygons if present.
-    Features(&'a [GeoJsonFeature], &'a [WholePolygon], &'a [Arc<Heights>]),
+    /// Features with their source's whole polygons, heights and line distances.
+    Features(&'a [GeoJsonFeature], &'a [WholePolygon], &'a [Arc<Heights>], &'a [Option<LineDistances>]),
     /// The features of an ancestor's layer that reach a cut tile, with their
     /// geometry there.
     Cut(Arc<CutLayer>),
@@ -246,7 +252,7 @@ impl TileLayer<'_> {
             Self::Mlt(layer, _) => layer.height_mode(),
             #[cfg(not(feature = "mlt-v2"))]
             Self::Mlt(..) => None,
-            Self::Features(_, _, heights) => heights.first().map(|h| h.mode),
+            Self::Features(_, _, heights, _) => heights.first().map(|h| h.mode),
             Self::Cut(layer) => layer.features().first()?.geometry().heights().map(|h| h.mode),
             Self::Transformed(inner, _) => inner.height_mode(),
         }
@@ -313,7 +319,7 @@ impl TileLayer<'_> {
         match self {
             TileLayer::Mvt(layer, id) => layer.feature(index).map(|feature| Feature::Mvt(feature, *id)),
             TileLayer::Mlt(layer, id) => layer.feature(index).map(|feature| Feature::Mlt(feature, *id)),
-            TileLayer::Features(features, whole, heights) => match features.get(index) {
+            TileLayer::Features(features, whole, heights, distances) => match features.get(index) {
                 Some(feature) => {
                     let heights = if let Some(first) = heights.first() {
                         let Some(h) = heights.get(index).filter(|h| h.mode == first.mode) else {
@@ -326,7 +332,12 @@ impl TileLayer<'_> {
                     let start = whole.partition_point(|whole| (whole.feature as usize) < index);
                     let whole = whole.get(start..).unwrap_or_default();
                     let end = whole.partition_point(|whole| whole.feature as usize == index);
-                    Ok(Feature::Features(feature, whole.get(..end).unwrap_or_default(), heights))
+                    Ok(Feature::Features(
+                        feature,
+                        whole.get(..end).unwrap_or_default(),
+                        heights,
+                        distances.get(index).and_then(Option::as_ref),
+                    ))
                 }
                 None => Err(TileError::out_of_range(index, features.len())),
             },
@@ -407,8 +418,8 @@ impl FeatureGroups {
 pub enum Feature<'a> {
     Mvt(MvtFeature<'a>, Option<&'a str>),
     Mlt(MltFeature<'a>, Option<&'a str>),
-    /// A feature, the polygons its source cut through, and its heights.
-    Features(&'a GeoJsonFeature, &'a [WholePolygon], Option<&'a Arc<Heights>>),
+    /// A feature with its source's whole polygons, heights and line distances.
+    Features(&'a GeoJsonFeature, &'a [WholePolygon], Option<&'a Arc<Heights>>, Option<&'a LineDistances>),
     /// A feature of a cut layer, and the layer, which holds it whole.
     Cut(&'a CutFeature, &'a CutLayer),
     /// A feature from a layer with active feature transforms, carrying an
@@ -424,7 +435,7 @@ impl Feature<'_> {
         Ok(match self {
             Feature::Mvt(feature, _) => Cow::Owned(feature.geometry()?),
             Feature::Mlt(feature, _) => Cow::Owned(feature.geometry()?),
-            Feature::Features(feature, _, heights) => {
+            Feature::Features(feature, _, heights, _) => {
                 let mut geometry = to_geometry_collection(feature.geometry.as_ref());
                 if let Some(heights) = heights {
                     geometry.set_heights(Arc::clone(heights)).map_err(|e| TileError::Geometry(e.to_string()))?;
@@ -489,10 +500,18 @@ impl GeometryTileFeature for Feature<'_> {
         Ok(self.geometry()?)
     }
 
+    fn line_distances(&self) -> Option<LineDistances> {
+        match self {
+            Feature::Features(_, _, _, distances) => distances.copied(),
+            Feature::Transformed(inner, None) => inner.line_distances(),
+            _ => None,
+        }
+    }
+
     fn whole_polygons(&self) -> Option<Cow<'_, GeometryCollection>> {
         match self {
             Feature::Mvt(..) | Feature::Mlt(..) | Feature::Transformed(..) => None,
-            Feature::Features(feature, whole, _) => with_whole_polygons(feature, whole).map(Cow::Owned),
+            Feature::Features(feature, whole, ..) => with_whole_polygons(feature, whole).map(Cow::Owned),
             Feature::Cut(feature, layer) => layer.whole_polygons(feature).map(Cow::Owned),
         }
     }
@@ -540,6 +559,7 @@ impl Wire for TileData {
                 parts.features.write(w);
                 parts.whole_polygons.write(w);
                 parts.heights.write(w);
+                parts.line_distances.write(w);
             }
             TileData::Cut(data) => {
                 w.push(3);
@@ -567,7 +587,11 @@ impl Wire for TileData {
                 if !heights.is_empty() && heights.len() != features.len() {
                     return r.fail("invalid GeoJSON height count");
                 }
-                TileData::Parts(Arc::new(FeatureParts { features, whole_polygons, heights }))
+                let line_distances = Vec::read(r)?;
+                if line_distances.len() > features.len() {
+                    return r.fail("invalid GeoJSON line distance count");
+                }
+                TileData::Parts(Arc::new(FeatureParts { features, whole_polygons, heights, line_distances }))
             }
             _ => return r.fail_tag(),
         })
@@ -638,7 +662,7 @@ mod tests {
             .into_iter()
             .map(|meters| Arc::new(Heights { mode: HeightMode::Ground, meters }))
             .collect();
-        FeatureParts { features: Arc::new(features), whole_polygons: vec![whole], heights }
+        FeatureParts { features: Arc::new(features), whole_polygons: vec![whole], heights, ..Default::default() }
     }
 
     #[test]

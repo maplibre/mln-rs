@@ -1,0 +1,36 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 192,
+      "description": "The 24 px repeat stays in phase where a long diagonal crosses a tile edge."
+    }
+  },
+  "center": [0.0, 0.087890591],
+  "zoom": 11,
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "lineMetrics": true,
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [-84.375, 30.228385515],
+          [84.375, -30.076402525]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "route",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-width": 8,
+        "line-dasharray": [2, 1]
+      }
+    }
+  ]
+}

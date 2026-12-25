@@ -20,9 +20,9 @@ Varyings main(VertexInput input) {
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
-    float radius = props.radius;
+    float radius = min(props.radius, 2048.0);
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = min(unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t), 2048.0);
 #endif
 
     float2 unscaled_extrude = extrusion(input);
@@ -177,7 +177,7 @@ float4 main(Varyings input) : SV_Target {
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
     }
-    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
+    return mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix), inv_w, input.position.xy);
 }
 ",
     ],
@@ -300,7 +300,8 @@ Varyings main(VertexInput input) {
         float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(midY);
         scale = lerp(scale, drawableVector[ubo_index].globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
 #endif
-        float sigma = max(radius, 1.0) * scale / 3.0;
+        float clampedRadius = clamp(radius, 1.0, 2048.0);
+        float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -314,7 +315,7 @@ Varyings main(VertexInput input) {
         // quarter.
         offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * len;
         output.edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -343,8 +344,7 @@ Varyings main(VertexInput input) {
 #ifdef HEATMAP_POLYGON
 float mass(float2 uv) {
     float2 coord = (uv * 32.0 + 0.5) / 33.0;
-    float2 packedMass = integral_texture.SampleLevel(integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+    return integral_texture.SampleLevel(integral_sampler, coord, 0.0).r;
 }
 
 float tail(float t, float h, float dt, float dh) {

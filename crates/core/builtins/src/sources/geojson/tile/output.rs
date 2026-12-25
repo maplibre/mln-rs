@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 use mln_engine::tile::WholePolygon;
-use mln_style::feature::{Feature as TileFeature, Heights, PropertyMap, Value};
+use mln_style::feature::{Feature as TileFeature, Heights, LineDistances, PropertyMap, Value};
 
 use super::TileId;
 use super::geometry::{Feature, Geometry as VtGeometry, Line, Parts, Polygon as VtPolygon, Ring, Vertex, Whole};
@@ -15,6 +15,7 @@ use crate::sources::geojson::TileFeatures;
 pub(super) struct Tile {
     pub(super) features: TileFeatures,
     pub(super) heights: Vec<Arc<Heights>>,
+    pub(super) line_distances: Vec<Option<LineDistances>>,
     /// The polygons that the tile holds a part of, whole
     /// ([`FeatureParts::whole_polygons`](mln_engine::tile::FeatureParts::whole_polygons)).
     pub(super) whole_polygons: Vec<WholePolygon>,
@@ -92,6 +93,17 @@ impl Writer {
                         let (line, coords) = kept.swap_remove(0);
                         if self.line_metrics {
                             properties = Arc::new(with_clip_range(&feature.properties, line));
+                            // Preserve the source distances before rounding and
+                            // simplification change the length of this piece.
+                            if line.start > 0.0 || line.end < line.length {
+                                let scale = self.z2 * self.extent;
+                                out.line_distances.resize(out.features.len(), None);
+                                out.line_distances.push(Some(LineDistances {
+                                    start: line.start * scale,
+                                    end: line.end * scale,
+                                    offset: line.offset,
+                                }));
+                            }
                         }
                         Geometry::LineString(coords)
                     }

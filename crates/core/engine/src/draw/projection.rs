@@ -217,7 +217,9 @@ impl ProjectionData {
             clipping_plane: plane.as_vec4().to_array(),
             projection_transition: self.projection_transition as f32,
             depth_offset: self.depth_offset as f32,
-            translate: self.translate.as_vec2().to_array(),
+            // The sphere shader subtracts the tile midpoint. Translate
+            // into that frame so the result is relative to the anchor.
+            translate: (self.translate + self.anchor_shift).as_vec2().to_array(),
             anchor: anchor_vec,
             anchor_angles: self.sphere_anchor_angles.as_vec4().to_array(),
         }

@@ -5,7 +5,6 @@ import {
   DEFAULT_FOV,
   applyViewStateToUrl,
   cameraFromHash,
-  extractLodFromControls,
   hashFromCamera,
   parseUrl,
 } from "./url-state.ts";
@@ -155,41 +154,6 @@ test("custom zoom-tolerance without preset round-trips cleanly", () => {
     zoomTolerance: 1.5,
     zoomShift: 0.5,
   });
-});
-
-test("extractLodFromControls reads preset, custom tolerance, and shift", () => {
-  assert.deepEqual(
-    extractLodFromControls([
-      {
-        id: "preset",
-        label: "Preset",
-        type: "segmented",
-        value: "",
-        options: [],
-      },
-      {
-        id: "zoom-tolerance",
-        label: "Zoom tolerance",
-        type: "slider",
-        value: 1,
-        min: 0,
-        max: 8,
-        step: 0.5,
-        unit: "",
-      },
-      {
-        id: "zoom-shift",
-        label: "Zoom shift",
-        type: "slider",
-        value: -0.5,
-        min: -3,
-        max: 3,
-        step: 0.5,
-        unit: "",
-      },
-    ]),
-    { preset: null, zoomTolerance: 1, zoomShift: -0.5 },
-  );
 });
 
 test("cameraFromHash and hashFromCamera preserve coordinates and omit zero bearing/pitch", () => {

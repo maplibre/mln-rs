@@ -838,7 +838,24 @@ impl View {
     /// How far up the map from the viewport center the sky starts, in pixels.
     #[must_use]
     pub(crate) fn sky_horizon(&self) -> f64 {
-        self.focal_to_horizon() - self.focal_to_center_up()
+        let horizon = self.focal_to_horizon();
+        let offset = self.focal_to_center_up();
+        if self.is_globe() || !self.shows_horizon() {
+            return horizon - offset;
+        }
+
+        // Close to the ground the far plane reaches below it to leave room
+        // for low geometry. Project its intersection with the ground onto
+        // the view, keeping a pixel of sky behind the edge for rounding.
+        let (sin, cos) = self.upright_pitch_and_roll().0.sin_cos();
+        let distance = self.camera_to_center_distance();
+        let ground = self.terrain_min_elevation().unwrap_or(0.0).min(0.0).min(self.center_altitude());
+        let height = distance * cos + (self.center_altitude() - ground) / self.meters_per_pixel();
+        if sin <= 0.0 || height <= 0.0 {
+            return horizon - offset;
+        }
+        let edge = distance * (cos - height / self.far_z()) / sin;
+        horizon.max(edge - 1.0) - offset
     }
 
     #[must_use]

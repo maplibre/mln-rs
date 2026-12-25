@@ -33,9 +33,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const auto weight = unpack_mix_float(vertx.weight, drawable.weight_t);
 #endif
 #if defined(HAS_UNIFORM_u_radius)
-    const auto radius = props.radius;
+    const auto radius = min(props.radius, 2048.0f);
 #else
-    const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius = min(unpack_mix_float(vertx.radius, drawable.radius_t), 2048.0f);
 #endif
 
 "#,
@@ -193,7 +193,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)), paintParams);
     }
-    return half4(mln_fog(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, paintParams));
+    return half4(mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, in.position.xy, paintParams));
 }
 "
     ),
@@ -323,7 +323,8 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
         float radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(midY, projection);
         scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
 #endif
-        float sigma = max(radius, 1.0) * scale / 3.0;
+        float clampedRadius = clamp(radius, 1.0f, 2048.0f);
+        float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -337,7 +338,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
         // quarter.
         offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * len;
         edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -369,8 +370,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #ifdef HEATMAP_POLYGON
 float mass(float2 uv, texture2d<float> table, sampler s) {
     float2 coord = (uv * 32.0 + 0.5) / 33.0;
-    float2 packedMass = table.sample(s, coord, level(0.0)).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+    return table.sample(s, coord, level(0.0)).r;
 }
 
 float tail(float t, float h, float dt, float dh, texture2d<float> table, sampler s) {

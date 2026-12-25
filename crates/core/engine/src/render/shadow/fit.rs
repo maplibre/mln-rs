@@ -4,9 +4,7 @@
 use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_gfx::gpu::{ClipDepthRange, FramebufferOrigin};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_style::constants::EXTENT;
 use mln_style::geo::WrapMode;
-use mln_style::geometry::Point;
 use mln_style::range::Range;
 use mln_style::types::LightAnchorType;
 
@@ -520,7 +518,7 @@ impl ShadowFit {
             [0.0; 4]
         };
         let globe = if is_globe {
-            let origin = self.globe_receiver_matrix.transform_point3(tile_sphere_anchor(tile_id));
+            let origin = self.globe_receiver_matrix.transform_point3(tile_sphere_anchor(view, tile_id));
             [origin.x as f32, origin.y as f32, origin.z as f32, 0.0]
         } else {
             [0.0; 4]
@@ -544,11 +542,9 @@ impl ShadowFit {
     }
 }
 
-/// Unit-sphere center anchor of `tile_id`, matching
-/// `VerticalPerspectiveProjection::projection_data`.
-fn tile_sphere_anchor(tile_id: &UnwrappedTileID) -> DVec3 {
-    let middle = Point::new(f64::from(EXTENT) / 2.0, f64::from(EXTENT) / 2.0);
-    VerticalPerspectiveProjection::tile_coordinates_to_sphere(&middle, tile_id)
+fn tile_sphere_anchor(view: &View, tile_id: &UnwrappedTileID) -> DVec3 {
+    let anchor = VerticalPerspectiveProjection::tile_anchor(view, tile_id);
+    VerticalPerspectiveProjection::tile_coordinates_to_sphere(&anchor, tile_id)
 }
 
 /// Maps light NDC (`x, y ∈ [-1, 1]`, `z ∈ [0, 1]`) to shadow texture `(u, v, depth)`.
@@ -825,7 +821,7 @@ mod tests {
 
             if view.is_globe() {
                 let offset = glam::Vec3::new(1e-4, -2e-4, 3e-4);
-                let anchor = tile_sphere_anchor(&tile);
+                let anchor = tile_sphere_anchor(&view, &tile);
                 let full = fit.globe_receiver_matrix.transform_point3(anchor + offset.as_dvec3()).as_vec3();
                 let compact = glam::Vec3::new(tile_rx.globe[0], tile_rx.globe[1], tile_rx.globe[2])
                     + glam::Vec3::new(

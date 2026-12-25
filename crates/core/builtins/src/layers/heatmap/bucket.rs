@@ -12,6 +12,7 @@ use mln_style::layers::Heatmap;
 use mln_style::layers::heatmap_layer_properties::HeatmapPaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 
+use super::MAX_HEATMAP_RADIUS;
 use super::shape::{Shape, ShapeBucket};
 use crate::layers::segments::{SegmentBase, add_point_quads};
 
@@ -73,14 +74,14 @@ impl HeatmapBucket {
             layer.paint.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
         });
         let min = if self.shapes.is_empty() { 0.0 } else { 1.0 };
-        radius.max(min)
+        radius.clamp(min, MAX_HEATMAP_RADIUS)
     }
 
     /// The smallest radius held by populated point/line geometry and populated
     /// polygon geometry in this bucket for `layer_id`, returned as
     /// `(point_or_line, polygon)`. Uses `constant_radius` when the property is
     /// uniform, or each binder's `data_min()` when data-driven. Shape shaders
-    /// clamp radius to at least 1 pixel.
+    /// clamp radius to `[1.0, MAX_HEATMAP_RADIUS]`.
     pub(crate) fn min_radius_by_kind(
         &self,
         layer_id: &str,
@@ -88,10 +89,12 @@ impl HeatmapBucket {
     ) -> (Option<f32>, Option<f32>) {
         let mut point_or_line = (!self.vertices.is_empty())
             .then(|| {
-                constant_radius.or_else(|| {
-                    let binders = self.paint_property_binders.get(layer_id)?;
-                    binders.heatmap_radius.data_min()
-                })
+                constant_radius
+                    .or_else(|| {
+                        let binders = self.paint_property_binders.get(layer_id)?;
+                        binders.heatmap_radius.data_min()
+                    })
+                    .map(|radius| radius.min(MAX_HEATMAP_RADIUS))
             })
             .flatten();
         let mut polygon: Option<f32> = None;
@@ -104,7 +107,7 @@ impl HeatmapBucket {
                     let binders = shape.binders.get(layer_id)?;
                     binders.heatmap_radius.data_min()
                 })
-                .map(|radius| radius.max(1.0))
+                .map(|radius| radius.clamp(1.0, MAX_HEATMAP_RADIUS))
             else {
                 continue;
             };
@@ -243,6 +246,9 @@ mod tests {
         populate_radius(&mut lines.binders, 1, FeatureType::LineString, 48.0, 1);
         bucket.shapes.push(lines);
         assert_eq!(bucket.query_radius(&layer), 48.0);
+
+        populate_radius(&mut bucket.paint_property_binders, 2, FeatureType::Point, 1e9, 4);
+        assert_eq!(bucket.query_radius(&layer), super::MAX_HEATMAP_RADIUS);
     }
 
     #[test]
@@ -256,7 +262,7 @@ mod tests {
         populate_radius(&mut bucket.paint_property_binders, 0, FeatureType::Point, 24.0, bucket.vertices.len());
 
         let mut lines = ShapeBucket::new(Shape::Line, LayerBinders::new(&[Arc::clone(&layer)], 10.0));
-        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true);
+        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true, false);
         populate_radius(&mut lines.binders, 1, FeatureType::LineString, 6.0, lines.instances.len());
         bucket.shapes.push(lines);
 
@@ -289,7 +295,7 @@ mod tests {
         populate_radius(&mut bucket.paint_property_binders, 0, FeatureType::Point, 0.25, 0);
 
         let mut lines = ShapeBucket::new(Shape::Line, LayerBinders::new(&[Arc::clone(&layer)], 10.0));
-        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true);
+        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true, false);
         populate_radius(&mut lines.binders, 1, FeatureType::LineString, 0.25, lines.instances.len());
         bucket.shapes.push(lines);
 
