@@ -25,8 +25,8 @@ use mln_style::types::{AlignmentType, HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
-    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Output, Position, ViewportCorner,
-    ViewportVertex, add_line,
+    Elevation, LineAttributes, LineClip, LineLayoutVertex, LineOptions, LinePathVertex, LineProgressVertex, Output,
+    Position, ViewportCorner, ViewportVertex, add_line,
 };
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
@@ -184,8 +184,8 @@ pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(super) mesh: LineMesh,
     pub(crate) heights: Option<LineHeights>,
-    /// A vertex for each of `vertices` once a line is clipped, and none
-    /// before: zeros for the vertices of a line that isn't.
+    /// Only buckets shared by a dashed or patterned layer need path lengths.
+    pub(super) path: Option<GeometryVec<LinePathVertex>>,
     pub(crate) progress: GeometryVec<LineProgressVertex>,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
@@ -212,6 +212,7 @@ impl LineBucket {
         mut paint_property_binders: LayerBinders<LineBinders>,
         tile: OverscaledTileID,
         subdivision_granularity: SubdivisionGranularitySetting,
+        patterned: bool,
     ) -> Self {
         for binders in paint_property_binders.values_mut() {
             binders.line_dasharray.set_line_cap(&layout.line_cap);
@@ -221,6 +222,7 @@ impl LineBucket {
             mesh: LineMesh::Map { vertices: GeometryVec::default(), positions: GeometryVec::default() },
             heights: None,
             progress: GeometryVec::default(),
+            path: patterned.then(GeometryVec::default),
             clips: Vec::new(),
             max_clip_length: 0.0,
             triangles: GeometryVec::default(),
@@ -319,10 +321,10 @@ impl LineBucket {
                 line
             };
             let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip)), ..*options };
-            let progress = self.progress.get_mut();
-            if options.clip.is_some() {
-                progress.resize(self.mesh.len(), LineProgressVertex::default());
-            }
+            let attributes = LineAttributes {
+                progress: self.progress.get_mut(),
+                path: self.path.as_mut().map(GeometryVec::get_mut),
+            };
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
             let elevation = heights.zip(self.heights.as_ref()).map(|(meters, raised)| Elevation {
                 meters,
@@ -339,11 +341,8 @@ impl LineBucket {
                 }
             };
             let length =
-                add_line(output, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
+                add_line(output, attributes, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
-            if !progress.is_empty() {
-                progress.resize(self.mesh.len(), LineProgressVertex::default());
-            }
         }
     }
 
@@ -373,7 +372,12 @@ impl LineBucket {
         let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
             .with_canonical_tile_id(Some(canonical))
             .with_world(Some(world));
-        let clip = clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 });
+        let clip = clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip {
+            start,
+            end,
+            row: 0,
+            distances: feature.line_distances(),
+        });
         LineOptions { clip, ..LineOptions::for_feature(&self.layout, &context, closed, self.overscaling) }
     }
 }
@@ -441,7 +445,10 @@ impl Bucket for LineBucket {
                 up.vec(vertices);
             }
         }
-        if !self.clips.is_empty() {
+        if let Some(path) = &mut self.path {
+            up.vec(path);
+        }
+        if !self.progress.is_empty() {
             up.vec(&mut self.progress);
         }
         up.indexes(&mut self.triangles);

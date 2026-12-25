@@ -7,7 +7,7 @@ fn vertices(points: &[(f64, f64)]) -> Vec<Vertex> {
 }
 
 fn line(points: &[(f64, f64)]) -> Line {
-    Line { points: vertices(points), ..Line::default() }
+    Line { points: vertices(points).into(), ..Line::default() }
 }
 
 #[track_caller]

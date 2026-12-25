@@ -1,7 +1,7 @@
 //! The lines' programs.
 
 use mln_engine::draw::shadow::{SHADOW_MAP, SHADOWS_DEFINE};
-use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float, Float2, Float3, Float4, Short2, Short4, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte4, Float, Float2, Float3, Float4, Short2, Short4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
@@ -61,11 +61,10 @@ const LINE_SHADOW: ProgramBuffer =
 
 const LINE_POS_NORMAL: Attribute = Attribute::new("pos_normal", Short2);
 
-/// A vertex's extrusion and distance along the line.
-const LINE_DATA: Attribute = Attribute::new("data", UByte4);
+/// The extrusion and offset directions at a map vertex.
+const LINE_DATA: Attribute = Attribute::new("data", Byte4);
 
-/// The direction `line-offset` moves a vertex in.
-const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
+const LINE_PATH: Attribute = Attribute::new("path", Float3);
 
 /// A vertex's progress along its clipped line, and the row of the tile's
 /// color ramp that covers the clipped line.
@@ -109,7 +108,6 @@ pub static LINE: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
-        LINE_OFFSET_NORMAL,
         LINE_COLOR,
         LINE_PROGRESS,
         LINE_BLUR,
@@ -184,7 +182,7 @@ pub static LINE_PATTERN: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
-        LINE_OFFSET_NORMAL,
+        LINE_PATH,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,
@@ -224,6 +222,7 @@ pub static LINE_PATTERN_VIEWPORT: Program = Program {
         LINE_JOIN,
         LINE_NEIGHBORS,
         LINE_LENGTHS,
+        LINE_PATH,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,
@@ -258,9 +257,9 @@ pub static LINE_SDF: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
-        LINE_OFFSET_NORMAL,
         LINE_COLOR,
         LINE_PROGRESS,
+        LINE_PATH,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,
@@ -303,6 +302,7 @@ pub static LINE_SDF_VIEWPORT: Program = Program {
         LINE_LENGTHS,
         LINE_COLOR,
         LINE_PROGRESS,
+        LINE_PATH,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,

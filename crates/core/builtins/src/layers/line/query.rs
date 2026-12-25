@@ -13,7 +13,9 @@ use mln_style::layers::Line;
 use mln_style::types::HeightMode;
 use smallvec::SmallVec;
 
-use super::mesh::{Elevation, LineLayoutVertex, LineOptions, LineScratch, Output, Position, ViewportVertex, add_line};
+use super::mesh::{
+    Elevation, LineAttributes, LineLayoutVertex, LineOptions, LineScratch, Output, Position, ViewportVertex, add_line,
+};
 use crate::layers::tile_coverage::{Bounds, clip};
 
 #[derive(Clone, Copy)]
@@ -109,8 +111,8 @@ impl Stroke<'_> {
         let scale = self.region.projector.line_scale_at(&Point::new(center.x, center.y))
             * f64::from(self.region.pixels_to_tile_units);
         let normal = normal(vertex.a1);
-        let extrude = DVec2::from_array([vertex.a2[0], vertex.a2[1]].map(f64::from)) - 128.0;
-        let offset = DVec2::from_array(vertex.a3.map(f64::from));
+        let extrude = DVec2::from_array([vertex.a2[0], vertex.a2[1]].map(f64::from));
+        let offset = DVec2::from_array([vertex.a2[2], vertex.a2[3]].map(f64::from));
         let point = center + (extrude * self.half_width - offset * self.offset * normal.y) * (scale / 63.0);
         let (screen, distance) = self.projected(point, height);
         Vertex { position: point.extend(height), center, normal, screen, distance }
@@ -361,7 +363,15 @@ pub(crate) fn hit(
             Output::Map { vertices: &mut vertices, positions: Some(&mut positions) }
         };
         let elevation = Elevation { meters, units_per_meter, granularity };
-        add_line(output, &mut Vec::new(), None, &mut scratch, line, &options, Some(elevation));
+        add_line(
+            output,
+            LineAttributes { progress: &mut Vec::new(), path: None },
+            None,
+            &mut scratch,
+            line,
+            &options,
+            Some(elevation),
+        );
         shown.reserve(vertices.len() + facing.len());
         if bucket.mesh.viewport() {
             for corner in &corners {

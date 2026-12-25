@@ -19,6 +19,7 @@ pub mod bench;
 #[cfg(feature = "gpu-conformance")]
 pub mod conformance;
 pub mod layers;
+mod line_turn;
 mod map_ext;
 pub mod shaders;
 pub mod sources;

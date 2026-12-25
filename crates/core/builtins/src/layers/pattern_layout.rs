@@ -333,7 +333,12 @@ impl PatternLayoutSpec for LineLayoutSpec {
         )
     }
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, Line>) -> LineBucket {
-        LineBucket::new(layout.clone(), cx.binders(), cx.tile(), cx.subdivision_granularity())
+        // Both cross-faded properties trigger layout when they change.
+        let patterned = cx.layers().iter().any(|layer| {
+            let paint = &layer.style.paint;
+            !paint.line_pattern.value.is_undefined() || !paint.line_dasharray.value.is_undefined()
+        });
+        LineBucket::new(layout.clone(), cx.binders(), cx.tile(), cx.subdivision_granularity(), patterned)
     }
     fn add_feature(
         bucket: &mut LineBucket,
