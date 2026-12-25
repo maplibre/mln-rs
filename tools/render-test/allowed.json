@@ -35,6 +35,10 @@
     "allowed": 0.0006,
     "reason": "Single pixels along the roof edges. WebGPU, Metal and Vulkan differ on 68 of 131,072 pixels."
   },
+  "static/fill-extrusion-ambient-occlusion-wall/terrain": {
+    "allowed": 0.0011,
+    "reason": "At the test's 0.02 threshold, hillshade sampling and a few pixels along the building edges differ by up to 254 of 262,144 pixels. The wall shading matches."
+  },
   "static/fill-extrusion-opacity/function": {
     "allowed": 0.0003,
     "reason": "Single pixels along the extrusions' edges: 0.00026 on every GPU but Apple's, against the default 0.00025."
@@ -108,8 +112,8 @@
     "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
   },
   "static/projection/globe/terrain/vertical-perspective": {
-    "allowed": 0.0003,
-    "reason": "Hillshade sampling along the ridges varies by up to 17 of 65,536 pixels across runs on macOS."
+    "allowed": 0.0015,
+    "reason": "Hillshade sampling along the ridges varies by up to 89 of 65,536 pixels on Linux and 17 on macOS."
   },
   "static/projection/identity/tiles": {
     "allowed": 0.0006,
