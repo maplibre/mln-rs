@@ -351,8 +351,7 @@ mod tests {
             needs_repaint: true,
             repaint_after_ns: Some(16_666_667),
             reads_collision_shapes: true,
-            reads_backdrop: false,
-            blends: true,
+            blend: WireLayerBlend::PlusLighter,
             casts_shadow: true,
             placement: Some(PlacementParamsPod {
                 overlap: OverlapModePod::Cooperative,
@@ -365,9 +364,12 @@ mod tests {
                 rotate_with_map: true,
             }),
         };
-        let bytes = eval.to_bytes();
+        let mut bytes = eval.to_bytes();
         assert_eq!(bytes.len(), EvaluationResultPod::BYTE_SIZE);
         assert_eq!(EvaluationResultPod::from_bytes(&bytes).unwrap(), eval);
+
+        bytes[38] = WireLayerBlend::PlusLighter as u8 + 1;
+        assert_eq!(EvaluationResultPod::from_bytes(&bytes), Err(AbiError::InvalidValue("unknown layer blend")));
     }
 
     #[test]

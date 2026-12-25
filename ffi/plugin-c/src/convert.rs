@@ -508,8 +508,8 @@ pub(crate) const fn sampler_state_to_wire(s: SamplerState) -> WireSamplerState {
 }
 
 #[must_use]
-pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
-    let blend = match c.blend {
+const fn layer_blend_to_wire(b: LayerBlend) -> WireLayerBlend {
+    match b {
         LayerBlend::Normal => WireLayerBlend::Normal,
         LayerBlend::Multiply => WireLayerBlend::Multiply,
         LayerBlend::Screen => WireLayerBlend::Screen,
@@ -527,8 +527,12 @@ pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
         LayerBlend::Color => WireLayerBlend::Color,
         LayerBlend::Luminosity => WireLayerBlend::Luminosity,
         LayerBlend::PlusLighter => WireLayerBlend::PlusLighter,
-    };
-    WireComposite { opacity: c.opacity, blend, frame_depth: c.frame_depth }
+    }
+}
+
+#[must_use]
+pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
+    WireComposite { opacity: c.opacity, blend: layer_blend_to_wire(c.blend), frame_depth: c.frame_depth }
 }
 
 #[must_use]
@@ -637,8 +641,7 @@ pub(crate) const fn evaluation_to_pod(e: Evaluation) -> EvaluationResultPod {
         needs_repaint: e.needs_repaint,
         repaint_after_ns: e.repaint_after_ns,
         reads_collision_shapes: e.reads_collision_shapes,
-        reads_backdrop: e.reads_backdrop,
-        blends: e.blends,
+        blend: layer_blend_to_wire(e.blend),
         casts_shadow: e.casts_shadow,
         placement,
     }

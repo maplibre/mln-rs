@@ -474,10 +474,9 @@ pub struct Evaluation {
     ///
     /// [`LayerFrame::collision_shapes`]: crate::draw::draws::LayerFrame::collision_shapes
     pub reads_collision_shapes: bool,
-    /// Whether the layer's composite blend mode reads the backdrop behind it.
-    pub reads_backdrop: bool,
-    /// Whether the layer uses a non-normal composite blend mode.
-    pub blends: bool,
+    /// How the layer blends with what is drawn below it.
+    /// For a [`Layer`], the engine sets this from its style.
+    pub blend: LayerBlendType,
     /// Placement parameters for a placing dynamic layer (`None` skips
     /// placement for this frame).
     pub placement: Option<DynamicPlacementParams>,
@@ -510,8 +509,7 @@ impl Evaluation {
         draws_on_ground: false,
         repaint: Repaint::Idle,
         reads_collision_shapes: false,
-        reads_backdrop: false,
-        blends: false,
+        blend: LayerBlendType::Normal,
         placement: None,
         min_elevation: 0.0,
         max_elevation: 0.0,
@@ -1491,14 +1489,14 @@ pub trait RenderLayer {
     /// Whether the layer's blend with its values of the frame reads what is
     /// drawn beneath it, which a shared target's pass can't give it.
     fn reads_backdrop(&self) -> bool {
-        self.base().evaluation.reads_backdrop
+        crate::render::layer_composite::reads_backdrop(self.base().evaluation.blend)
     }
 
     /// Whether the layer blends with what is under it otherwise than by
     /// covering it, with its values of the frame: a layer blend
     /// ([`StyleLayerType::layer_blend`]) other than `normal`.
     fn blends(&self) -> bool {
-        self.base().evaluation.blends
+        self.base().evaluation.blend != LayerBlendType::Normal
     }
 
     /// Custom terrain surface shading for the layer's drapes
@@ -1695,9 +1693,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         let mut evaluated = self.values.evaluate(parameters, L::crossfades(&self.values));
         let mut evaluation =
             self.layer.evaluate(EvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated });
-        let layer_blend = L::Style::layer_blend(&evaluated.paint);
-        evaluation.reads_backdrop |= crate::render::layer_composite::reads_backdrop(layer_blend);
-        evaluation.blends |= layer_blend != LayerBlendType::Normal;
+        evaluation.blend = L::Style::layer_blend(&evaluated.paint);
         self.base.passes = evaluation.passes();
         self.base.evaluation = evaluation;
         self.values.set_evaluated(&mut self.base, evaluated);
