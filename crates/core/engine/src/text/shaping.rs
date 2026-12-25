@@ -508,7 +508,7 @@ impl LineShaper<'_> {
         let mut uses_foreground_color_glyphs = false;
         for (i, c) in line.chars().enumerate() {
             let (content, vertical, rect, metrics, scale, baseline_offset, advance, vertical_advance, offset);
-            let mut foreground_glyph = None;
+            let mut glyph_uses_foreground = false;
             match c.section {
                 Section::Text(section) | Section::Shaped { options: section, .. } => {
                     let Some(mut glyph) = c.glyph else { continue };
@@ -548,9 +548,7 @@ impl LineShaper<'_> {
                         continue;
                     };
                     uses_foreground_color_glyphs |= uses_foreground;
-                    if uses_foreground {
-                        foreground_glyph = Some((section.font_stack_hash, section.color_variant.scale));
-                    }
+                    glyph_uses_foreground = uses_foreground;
                     content = PositionedContent::Glyph(glyph);
                     rect = position.rect;
                     metrics = position.metrics;
@@ -614,7 +612,7 @@ impl LineShaper<'_> {
                 rect,
                 metrics,
                 section_index: c.section_index,
-                foreground_glyph,
+                uses_foreground: glyph_uses_foreground,
             });
             if vertical {
                 if vertical_advance > 0.01 {

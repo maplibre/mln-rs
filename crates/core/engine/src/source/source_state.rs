@@ -172,9 +172,11 @@ impl Drop for StatesNode {
 #[derive(Debug, Default)]
 pub(crate) struct SourceFeatureState {
     current_states: LayerFeatureStates,
-    /// Deterministic snapshot of `current_states` for layout jobs, `None` when
-    /// no feature has state set.
+    /// Deterministic snapshot of `current_states` for layout jobs, built lazily
+    /// in [`snapshot`](Self::snapshot) so frames without new layouts avoid
+    /// cloning feature state.
     snapshot: Option<Arc<LayoutFeatureStates>>,
+    snapshot_dirty: bool,
     state_changes: LayerFeatureStates,
     deleted_states: LayerFeatureStates,
     /// Goes up in each `coalesce_changes` call that has changes.
@@ -452,7 +454,8 @@ impl SourceFeatureState {
 
         if !changes.is_empty() {
             self.version += 1;
-            self.rebuild_snapshot();
+            self.snapshot = None;
+            self.snapshot_dirty = true;
         }
 
         for_each_tile(&mut |tile| {
@@ -485,7 +488,11 @@ impl SourceFeatureState {
 
     /// Deterministic snapshot of the source's current feature states for
     /// layout jobs, or `None` when no feature has state set.
-    pub(crate) fn snapshot(&self) -> Option<Arc<LayoutFeatureStates>> {
+    pub(crate) fn snapshot(&mut self) -> Option<Arc<LayoutFeatureStates>> {
+        if self.snapshot_dirty {
+            self.rebuild_snapshot();
+            self.snapshot_dirty = false;
+        }
         self.snapshot.clone()
     }
 

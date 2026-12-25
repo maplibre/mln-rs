@@ -413,17 +413,16 @@ impl Answer {
             let color_set = wanted_color.entry(stack_hash).or_default();
             let stack_variants = deps.glyphs.glyph_variants.get(font_stack);
             for &id in ids {
-                if let Some(set) = stack_variants.and_then(|map| map.get(&id))
-                    && !set.is_empty()
-                {
-                    for &v in set {
-                        color_set.insert((id, v));
-                        if v.foreground.is_some() {
-                            color_set.insert((id, v.without_foreground()));
-                        }
+                let mut record = |v: ColorVariant| {
+                    color_set.insert((id, v));
+                    if v.foreground.is_some() {
+                        color_set.insert((id, v.without_foreground()));
                     }
+                };
+                if let Some(sv) = stack_variants {
+                    sv.for_each_variant(id, &mut record);
                 } else {
-                    color_set.insert((id, ColorVariant::default()));
+                    record(ColorVariant::default());
                 }
             }
         }

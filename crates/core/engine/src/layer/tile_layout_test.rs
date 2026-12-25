@@ -105,7 +105,7 @@ fn discover_records_what_the_layouts_need() {
 
 #[test]
 fn satisfied_by_checks_per_glyph_pbf_color_variants_and_missing_color_entries() {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     use crate::text::glyph::{ColorVariant, GlyphPosition};
     use crate::text::tagged_string::font_stack_hash;
@@ -118,10 +118,8 @@ fn satisfied_by_checks_per_glyph_pbf_color_variants_and_missing_color_entries() 
     let blue_2x = ColorVariant::new(2, [0, 0, 255, 255]);
 
     let mut deps = Dependencies::default();
-    deps.glyphs.glyphs.insert(stack.clone(), [gid_a, gid_b].into_iter().collect());
-    deps.glyphs
-        .glyph_variants
-        .insert(stack, BTreeMap::from([(gid_a, BTreeSet::from([red_1x])), (gid_b, BTreeSet::from([blue_2x]))]));
+    deps.glyphs.record_pbf_glyphs(&stack, red_1x, &[], [gid_a]);
+    deps.glyphs.record_pbf_glyphs(&stack, blue_2x, &[], [gid_b]);
 
     // Only A@red_1x is resolved (and B@blue_2x is explicitly missing = None):
     // B does not require A's red_1x variant, and explicit None satisfies B.

@@ -43,7 +43,7 @@ pub struct SectionOptions {
     /// The section's font size, relative to the label's `text-size`.
     pub(crate) scale: f32,
     pub font_stack: FontStack,
-    pub(crate) font_stack_hash: FontStackHash,
+    pub font_stack_hash: FontStackHash,
     pub font: GlyphFont,
     /// Whether the section is the last of a section of the style's
     /// `format` expression, rather than one of the runs it splits into.

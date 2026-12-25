@@ -729,15 +729,7 @@ impl GlyphStore {
                 {
                     let uses_fg =
                         self.shapers.get(&face_font).and_then(|s| s.color_glyph_info(face_gid)).unwrap_or(false);
-                    let iter_default;
-                    let variants: &[ColorVariant] = match stack_variants.and_then(|map| map.get(glyph_id)) {
-                        Some(set) if !set.is_empty() => {
-                            iter_default = set.iter().copied().collect::<Vec<_>>();
-                            &iter_default
-                        }
-                        _ => &[ColorVariant::default()],
-                    };
-                    for &variant in variants {
+                    let mut record_variant = |variant: ColorVariant| {
                         let effective = if uses_fg { variant } else { variant.without_foreground() };
                         let key = (face_gid, effective);
                         if let std::collections::hash_map::Entry::Vacant(e) = resolved_color.entry(key) {
@@ -751,6 +743,11 @@ impl GlyphStore {
                             }
                         }
                         pbf_color_requests.push((stack_hash, *glyph_id, face_font, face_gid, effective));
+                    };
+                    if let Some(sv) = stack_variants {
+                        sv.for_each_variant(*glyph_id, &mut record_variant);
+                    } else {
+                        record_variant(ColorVariant::default());
                     }
                     continue;
                 }

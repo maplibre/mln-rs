@@ -401,10 +401,9 @@ pub struct PositionedGlyph {
     pub metrics: GlyphMetrics,
     /// The index of the glyph's section in its `TaggedString`.
     pub section_index: usize,
-    /// When this glyph resolved to a `0xFFFF` foreground-dependent color
-    /// glyph, its `(font_stack_hash, scale)` so shared buckets can look up
-    /// per-layer atlas rectangles for other layers in the bucket.
-    pub foreground_glyph: Option<(FontStackHash, u8)>,
+    /// Whether this glyph resolved to a `0xFFFF` foreground-dependent color
+    /// glyph whose atlas rectangle depends on the drawing layer's `text-color`.
+    pub uses_foreground: bool,
 }
 
 /// A line of a shaped label.
@@ -809,6 +808,60 @@ pub(crate) type ShapeRequests =
 pub type ShapeResults =
     VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
+/// Color variants requested for PBF/fallback glyphs of one font stack.
+///
+/// Most tiles use a single variant per font stack (`Uniform`), avoiding
+/// duplicate glyph ID sets and per-glyph allocations. When multiple variants
+/// appear on one stack (e.g. data-driven `text-color` or `text-size`), it
+/// upgrades to `PerVariant` so unrelated labels do not cross-contaminate.
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
+pub enum StackColorVariants {
+    Uniform(ColorVariant),
+    PerVariant(BTreeMap<ColorVariant, GlyphIDs>),
+}
+
+impl StackColorVariants {
+    /// Calls `f` for each requested [`ColorVariant`] of `id`, or for
+    /// [`ColorVariant::default()`] if `id` has no recorded variant.
+    pub fn for_each_variant(&self, id: GlyphID, mut f: impl FnMut(ColorVariant)) {
+        match self {
+            StackColorVariants::Uniform(v) => f(*v),
+            StackColorVariants::PerVariant(map) => {
+                let mut any = false;
+                for (&v, ids) in map {
+                    if ids.contains(&id) {
+                        f(v);
+                        any = true;
+                    }
+                }
+                if !any {
+                    f(ColorVariant::default());
+                }
+            }
+        }
+    }
+
+    /// Whether `pred` holds for every requested [`ColorVariant`] of `id`.
+    #[must_use]
+    pub fn all_variants(&self, id: GlyphID, mut pred: impl FnMut(ColorVariant) -> bool) -> bool {
+        match self {
+            StackColorVariants::Uniform(v) => pred(*v),
+            StackColorVariants::PerVariant(map) => {
+                let mut any = false;
+                for (&v, ids) in map {
+                    if ids.contains(&id) {
+                        any = true;
+                        if !pred(v) {
+                            return false;
+                        }
+                    }
+                }
+                any || pred(ColorVariant::default())
+            }
+        }
+    }
+}
+
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, the texts each font face of each
 /// font stack shapes, and the per-glyph color variants used by PBF/local
@@ -817,10 +870,62 @@ pub type ShapeResults =
 pub struct GlyphDependencies {
     pub glyphs: VecMap<FontStack, GlyphIDs>,
     pub shapes: ShapeRequests,
-    pub glyph_variants: VecMap<FontStack, BTreeMap<GlyphID, BTreeSet<ColorVariant>>>,
+    pub glyph_variants: VecMap<FontStack, StackColorVariants>,
     /// Whether any layer contributing text dependencies evaluates `text-color`
     /// with a `feature-state` expression for text without a section override.
     pub has_feature_state_foreground: bool,
+}
+
+impl GlyphDependencies {
+    /// Records PBF glyph IDs for `font_stack` along with their primary
+    /// `variant` and any `extra_variants` (from non-leader layers in a shared
+    /// bucket). Keeps the representation [`StackColorVariants::Uniform`] with
+    /// zero duplicate glyph IDs while every glyph on the stack shares one
+    /// variant.
+    pub fn record_pbf_glyphs(
+        &mut self,
+        font_stack: &[String],
+        variant: ColorVariant,
+        extra_variants: &[ColorVariant],
+        gids: impl IntoIterator<Item = GlyphID>,
+    ) {
+        let glyphs = self.glyphs.get_or_insert_with(font_stack, Default::default);
+        let uniform_only = extra_variants.is_empty();
+        let stay_uniform = uniform_only
+            && match self.glyph_variants.get(font_stack) {
+                None => true,
+                Some(StackColorVariants::Uniform(v)) => *v == variant,
+                Some(StackColorVariants::PerVariant(_)) => false,
+            };
+        if stay_uniform {
+            glyphs.extend(gids);
+            if self.glyph_variants.get(font_stack).is_none() {
+                self.glyph_variants.insert(font_stack.to_vec(), StackColorVariants::Uniform(variant));
+            }
+            return;
+        }
+        let per_variant = match self.glyph_variants.get_mut(font_stack) {
+            Some(StackColorVariants::PerVariant(map)) => map,
+            slot => {
+                let mut map = BTreeMap::new();
+                if let Some(StackColorVariants::Uniform(prev)) = slot {
+                    map.insert(*prev, glyphs.clone());
+                }
+                self.glyph_variants.insert(font_stack.to_vec(), StackColorVariants::PerVariant(map));
+                let Some(StackColorVariants::PerVariant(map)) = self.glyph_variants.get_mut(font_stack) else {
+                    return;
+                };
+                map
+            }
+        };
+        for gid in gids {
+            glyphs.insert(gid);
+            per_variant.entry(variant).or_default().insert(gid);
+            for &extra in extra_variants {
+                per_variant.entry(extra).or_default().insert(gid);
+            }
+        }
+    }
 }
 
 /// Where a glyph is in an atlas, and its metrics. A glyph without a bitmap

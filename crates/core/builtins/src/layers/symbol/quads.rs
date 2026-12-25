@@ -3,7 +3,6 @@ use mln_engine::text::PositionedIcon;
 use mln_engine::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use mln_engine::text::constants::ONE_EM;
 use mln_engine::text::glyph::{GlyphID, PositionedContent, Shaping};
-use mln_engine::text::tagged_string::FontStackHash;
 use mln_style::image::ImageStretch;
 use mln_style::math::deg2radf;
 use mln_style::types::{SymbolPlacementType, TextRotationAlignmentType};
@@ -25,13 +24,13 @@ pub(crate) struct SymbolQuad {
     /// The glyph's offset along a line it follows.
     pub(crate) glyph_offset: Vec2,
     pub(crate) is_sdf: bool,
+    /// For a `0xFFFF` foreground-tinted color glyph, its glyph ID so shared
+    /// buckets can patch per-layer atlas rects for non-leader layers (fits
+    /// inside padding next to `is_sdf`).
+    pub(crate) foreground_glyph: Option<GlyphID>,
     pub(crate) section_index: usize,
     /// The smallest scale of a stretched icon, where its fixed parts fill it.
     pub(crate) min_font_scale: Vec2,
-    /// For a `0xFFFF` foreground-tinted color glyph, its
-    /// `(font_stack_hash, glyph_id, scale)` so shared buckets can patch
-    /// per-layer atlas rects for non-leader layers.
-    pub(crate) foreground_glyph: Option<(FontStackHash, GlyphID, u8)>,
 }
 
 pub(crate) type SymbolQuads = Vec<SymbolQuad>;
@@ -331,8 +330,8 @@ pub(crate) fn glyph_quads(
             }
 
             let [tl, tr, bl, br] = corners;
-            let foreground_glyph = match (&glyph.content, glyph.foreground_glyph) {
-                (PositionedContent::Glyph(gid), Some((stack_hash, scale))) => Some((stack_hash, *gid, scale)),
+            let foreground_glyph = match (&glyph.content, glyph.uses_foreground) {
+                (PositionedContent::Glyph(gid), true) => Some(*gid),
                 _ => None,
             };
             quads.push(SymbolQuad {
@@ -345,9 +344,9 @@ pub(crate) fn glyph_quads(
                 pixel_offset_br: Vec2::ZERO,
                 glyph_offset,
                 is_sdf,
+                foreground_glyph,
                 section_index: glyph.section_index,
                 min_font_scale: Vec2::ZERO,
-                foreground_glyph,
             });
         }
     }
@@ -374,7 +373,7 @@ mod tests {
             rect,
             metrics,
             section_index: 0,
-            foreground_glyph: None,
+            uses_foreground: false,
         }
     }
 
@@ -467,7 +466,7 @@ mod tests {
             rect: RectU16 { x: 0, y: 0, w: 50, h: 26 },
             metrics,
             section_index: 0,
-            foreground_glyph: None,
+            uses_foreground: false,
         };
         let shaped = Shaping {
             lines: vec![PositionedLine { glyphs: vec![positioned], line_offset: 0.0 }],

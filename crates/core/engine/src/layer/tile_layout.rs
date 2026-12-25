@@ -114,12 +114,9 @@ impl Dependencies {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
             let stack_hash = font_stack_hash(font_stack);
             let stack_variants = self.glyphs.glyph_variants.get(font_stack);
-            ids.iter().all(|&id| {
-                let variants = stack_variants.and_then(|map| map.get(&id));
-                match variants {
-                    Some(set) if !set.is_empty() => set.iter().all(|&v| resolved.glyphs.has_glyph(stack_hash, id, v)),
-                    _ => resolved.glyphs.has_glyph(stack_hash, id, crate::text::glyph::ColorVariant::default()),
-                }
+            ids.iter().all(|&id| match stack_variants {
+                Some(sv) => sv.all_variants(id, |v| resolved.glyphs.has_glyph(stack_hash, id, v)),
+                None => resolved.glyphs.has_glyph(stack_hash, id, crate::text::glyph::ColorVariant::default()),
             })
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {

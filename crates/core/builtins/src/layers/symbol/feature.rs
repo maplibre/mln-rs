@@ -62,8 +62,8 @@ pub(crate) struct SymbolFeature {
     pub(crate) in_ancestor_units: bool,
     /// Per-layer evaluated `text-color` overrides for non-leader layers in a
     /// shared symbol bucket whose `text-color` differs from the leader's.
-    /// Empty for single-layer buckets.
-    pub(crate) layer_text_colors: VecMap<String, Color>,
+    /// `None` for single-layer buckets.
+    pub(crate) layer_text_colors: Option<Box<VecMap<String, Color>>>,
 }
 
 impl SymbolFeature {
@@ -78,7 +78,7 @@ impl SymbolFeature {
             sort_key: 0.0,
             index: 0,
             in_ancestor_units: false,
-            layer_text_colors: VecMap::new(),
+            layer_text_colors: None,
         }
     }
 

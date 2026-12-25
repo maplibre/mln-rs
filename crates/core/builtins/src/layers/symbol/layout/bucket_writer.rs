@@ -215,15 +215,16 @@ impl BucketWriter<'_> {
                 add_run(buffer, &info, run_quads, |quad, length| {
                     let current_section = sections.get(quad.section_index);
                     if let Some(quads) = foreground_quads.as_deref_mut()
-                        && let Some((stack_hash, glyph_id, scale)) = quad.foreground_glyph
-                        && current_section.and_then(|s| s.options()).and_then(|o| o.text_color).is_none()
+                        && let Some(glyph_id) = quad.foreground_glyph
+                        && let Some(options) = current_section.and_then(|s| s.options())
+                        && options.text_color.is_none()
                     {
                         quads.push(ForegroundQuadRef {
                             first_vertex: length,
                             feature_index: feature_slot,
-                            stack_hash,
+                            stack_hash: options.font_stack_hash,
                             glyph_id,
-                            scale,
+                            scale: options.color_variant.scale,
                         });
                     }
                     if *section_overrides && let Some(current) = current_section {
@@ -345,8 +346,11 @@ impl SymbolLayout {
             source_layer_name: Arc::clone(&self.source_layer_name),
             camera_filter: self.camera_filter.take(),
         };
-        let baked_text_colors =
-            if self.uses_foreground_color_glyphs { self.layer_text_colors.clone() } else { VecMap::new() };
+        let baked_text_colors = if self.uses_foreground_color_glyphs {
+            self.layer_paint_properties.iter().map(|(id, layer)| (id.clone(), layer.paint.text_color.clone())).collect()
+        } else {
+            VecMap::new()
+        };
         let has_composite_text_color = baked_text_colors
             .values()
             .any(|tc| matches!(tc, Evaluated::PerFeature { expression, .. } if !expression.is_zoom_constant()));
@@ -364,7 +368,7 @@ impl SymbolLayout {
         let mut bucket = SymbolBucket::new(style, flags, Vec::new(), pools, std::mem::take(&mut self.sort_key_ranges));
         let section_overrides = bucket.has_format_section_overrides();
         let mut foreground_quads = Vec::new();
-        let track_foreground = self.uses_foreground_color_glyphs && self.layer_text_colors.len() > 1;
+        let track_foreground = self.uses_foreground_color_glyphs && self.layer_paint_properties.len() > 1;
         let mut writer = BucketWriter {
             text: &mut bucket.text,
             icon: &mut bucket.icon,
@@ -388,16 +392,22 @@ impl SymbolLayout {
         if !foreground_quads.is_empty()
             && let Some(glyph_positions) = resolved_glyphs
         {
-            for layer_id in self.layer_text_colors.keys().skip(1) {
-                let needs_override = foreground_quads
-                    .iter()
-                    .any(|q| self.features[q.feature_index].layer_text_colors.contains_key(layer_id.as_str()));
+            for layer_id in self.layer_paint_properties.keys().skip(1) {
+                let needs_override = foreground_quads.iter().any(|q| {
+                    self.features[q.feature_index]
+                        .layer_text_colors
+                        .as_deref()
+                        .is_some_and(|map| map.contains_key(layer_id.as_str()))
+                });
                 if !needs_override {
                     continue;
                 }
                 let mut verts = bucket.text.attribute_data.data().to_vec();
                 for q in &foreground_quads {
-                    let Some(&layer_color) = self.features[q.feature_index].layer_text_colors.get(layer_id.as_str())
+                    let Some(&layer_color) = self.features[q.feature_index]
+                        .layer_text_colors
+                        .as_deref()
+                        .and_then(|map| map.get(layer_id.as_str()))
                     else {
                         continue;
                     };
