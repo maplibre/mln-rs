@@ -1,0 +1,82 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Line heatmap on the globe, across the antimeridian: the heat on each side of 180 degrees meets.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    180,
+    15
+  ],
+  "zoom": 1.5,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  160,
+                  10
+                ],
+                [
+                  200,
+                  25
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  180,
+                  -10
+                ],
+                [
+                  180,
+                  40
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 12
+      },
+      "layout": {
+        "heatmap-geometry-mode": "line"
+      }
+    }
+  ]
+}
