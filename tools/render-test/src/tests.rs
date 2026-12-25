@@ -298,6 +298,7 @@ fn operations_parse() {
     .unwrap();
     assert_eq!(operations[0], Operation::Wait(None));
     assert_eq!(operations[1], Operation::Idle);
+    assert_eq!(parse(serde_json::json!([["wait", "idle"]])).unwrap(), [Operation::Idle]);
     assert_eq!(operations[2], Operation::Wait(Some(Duration::from_millis(80))));
     let operations = &operations[1..];
     assert_eq!(operations[2], Operation::Sleep(Duration::from_millis(250)));

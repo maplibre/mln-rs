@@ -150,6 +150,7 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
     let camera = |camera: Camera| Ok(Operation::Camera(camera));
     match name {
         "idle" => Ok(Operation::Idle),
+        "wait" if args.optional(0).and_then(Json::as_str) == Some("idle") => Ok(Operation::Idle),
         "wait" => Ok(Operation::Wait(args.optional(0).map(|_| args.millis(0)).transpose()?)),
         "sleep" => {
             // GL JS's harness passes the argument to `setTimeout`, which
