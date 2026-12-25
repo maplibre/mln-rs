@@ -25,10 +25,6 @@ pub type FeatureStates = mln_style::hash::HashMap<String, mln_style::feature::Fe
 /// The state of each feature of each source layer, by source layer and
 /// feature id.
 pub type LayerFeatureStates = mln_style::hash::HashMap<String, FeatureStates>;
-/// Deterministic, wire-serializable snapshot of a source's feature states
-/// passed to tile layouts when non-empty.
-pub(crate) type LayoutFeatureStates =
-    mln_style::collections::VecMap<String, mln_style::collections::VecMap<String, mln_style::feature::FeatureState>>;
 
 /// What a layout makes of a tile for a group of layers: the vertices,
 /// indices and paint values that their draws read.
@@ -58,30 +54,6 @@ pub trait Bucket: Clone + Send + Wire + 'static {
     /// lowest data-driven content reaches for `layer_id`.
     fn min_elevation(&self, _layer_id: &str) -> f32 {
         0.0
-    }
-
-    /// Whether a paint-only update to `next` (for `layer_id` at `view_zoom`)
-    /// invalidates this bucket's baked atlas dependencies (such as a symbol
-    /// bucket with `COLR` `0xFFFF` foreground glyphs whose `text-color` or
-    /// composite zoom interpolation changed). When `pending` is `Some`, a
-    /// relayout for `pending` at `pending_view_zoom` is already active and
-    /// `next` / `view_zoom` are compared against it instead of the bucket's
-    /// baked values.
-    fn paint_update_relayouts(
-        &self,
-        _layer_id: &str,
-        _pending: Option<&dyn crate::layer::layer_type::ErasedEvaluatedLayer>,
-        _next: &dyn crate::layer::layer_type::ErasedEvaluatedLayer,
-        _pending_view_zoom: Option<f32>,
-        _view_zoom: f32,
-    ) -> bool {
-        false
-    }
-
-    /// Whether a feature-state rewrite on this bucket invalidates its baked
-    /// atlas dependencies and requires a relayout.
-    fn feature_state_relayouts(&self) -> bool {
-        false
     }
 }
 
@@ -246,19 +218,6 @@ pub trait ErasedBucket: Any + Send {
     /// [`Bucket::min_elevation`].
     fn min_elevation(&self, layer_id: &str) -> f32;
 
-    /// [`Bucket::paint_update_relayouts`].
-    fn paint_update_relayouts(
-        &self,
-        layer_id: &str,
-        pending: Option<&dyn crate::layer::layer_type::ErasedEvaluatedLayer>,
-        next: &dyn crate::layer::layer_type::ErasedEvaluatedLayer,
-        pending_view_zoom: Option<f32>,
-        view_zoom: f32,
-    ) -> bool;
-
-    /// [`Bucket::feature_state_relayouts`].
-    fn feature_state_relayouts(&self) -> bool;
-
     /// Clones the bucket for benchmark fixture replay.
     #[cfg(feature = "bench")]
     fn clone_bucket(&self) -> Box<dyn ErasedBucket>;
@@ -299,21 +258,6 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
 
     fn min_elevation(&self, layer_id: &str) -> f32 {
         self.bucket.min_elevation(layer_id)
-    }
-
-    fn paint_update_relayouts(
-        &self,
-        layer_id: &str,
-        pending: Option<&dyn crate::layer::layer_type::ErasedEvaluatedLayer>,
-        next: &dyn crate::layer::layer_type::ErasedEvaluatedLayer,
-        pending_view_zoom: Option<f32>,
-        view_zoom: f32,
-    ) -> bool {
-        self.bucket.paint_update_relayouts(layer_id, pending, next, pending_view_zoom, view_zoom)
-    }
-
-    fn feature_state_relayouts(&self) -> bool {
-        self.bucket.feature_state_relayouts()
     }
 
     #[cfg(feature = "bench")]

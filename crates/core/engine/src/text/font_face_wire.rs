@@ -37,8 +37,9 @@ impl WireGlyph {
 }
 
 /// A rasterized glyph's metrics and its bitmap's size: `[width, height,
-/// left, top, advance, texture_scale_x, texture_scale_y, color (0 or 1),
-/// bitmap width, bitmap height]` as `f64`.
+/// left, top, advance, texture_scale_x, texture_scale_y, flags, bitmap width,
+/// bitmap height]` as `f64` (where `flags` bit 0 = `is_color`, bit 1 =
+/// `tint_with_text_color`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct WireMetrics {
     pub metrics: GlyphMetrics,
@@ -52,6 +53,7 @@ impl WireMetrics {
     pub fn encode(&self) -> [f64; Self::LEN] {
         let m = &self.metrics;
         let [sx, sy] = m.texture_scale();
+        let flags = u8::from(m.is_color) | (u8::from(m.tint_with_text_color) << 1);
         [
             f64::from(m.width),
             f64::from(m.height),
@@ -60,7 +62,7 @@ impl WireMetrics {
             f64::from(m.advance),
             f64::from(sx),
             f64::from(sy),
-            f64::from(u8::from(m.is_color)),
+            f64::from(flags),
             f64::from(self.bitmap.width),
             f64::from(self.bitmap.height),
         ]
@@ -68,18 +70,9 @@ impl WireMetrics {
 
     #[must_use]
     pub fn decode(record: [f64; Self::LEN]) -> Self {
-        let [
-            width,
-            height,
-            left,
-            top,
-            advance,
-            texture_scale_x,
-            texture_scale_y,
-            is_color,
-            bitmap_width,
-            bitmap_height,
-        ] = record;
+        let [width, height, left, top, advance, texture_scale_x, texture_scale_y, flags, bitmap_width, bitmap_height] =
+            record;
+        let flags = flags as u8;
         WireMetrics {
             metrics: GlyphMetrics {
                 width: width as u32,
@@ -88,7 +81,8 @@ impl WireMetrics {
                 top: top as f32,
                 advance: advance as u32,
                 texture_scale: [texture_scale_x as f32, texture_scale_y as f32],
-                is_color: is_color != 0.0,
+                is_color: (flags & 1) != 0,
+                tint_with_text_color: (flags & 2) != 0,
             },
             bitmap: Size::new(bitmap_width as u32, bitmap_height as u32),
         }
@@ -130,10 +124,11 @@ mod tests {
                 advance: 11,
                 texture_scale: [4.0, 2.0],
                 is_color: true,
+                tint_with_text_color: true,
             },
             bitmap: Size::new(16, 20),
         };
-        assert_eq!(metrics.encode(), [10.0, 14.0, -1.5, -20.0, 11.0, 4.0, 2.0, 1.0, 16.0, 20.0]);
+        assert_eq!(metrics.encode(), [10.0, 14.0, -1.5, -20.0, 11.0, 4.0, 2.0, 3.0, 16.0, 20.0]);
         assert_eq!(WireMetrics::decode(metrics.encode()), metrics);
     }
 

@@ -14,7 +14,7 @@ use mln_engine::MapMode;
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
-use mln_engine::text::glyph::{ColorVariant, GlyphFont, GlyphID};
+use mln_engine::text::glyph::{GlyphFont, GlyphID, color_scale_bucket};
 use mln_engine::text::shaping::upright_characters;
 use mln_engine::text::tagged_string::{Section, SectionOptions};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
@@ -188,7 +188,6 @@ pub(crate) struct SymbolLayout {
     camera_filter: Option<Box<CameraFilter>>,
     overscaling: f32,
     zoom: f64,
-    view_zoom: f32,
     canonical_id: CanonicalTileID,
     /// The mapping of the map's world square, which the tile divides.
     world: WorldMapping,
@@ -202,7 +201,7 @@ pub(crate) struct SymbolLayout {
     allow_vertical_placement: bool,
     icons_in_text: bool,
     color_glyphs_in_text: bool,
-    uses_foreground_color_glyphs: bool,
+    fixed_color_glyphs_in_text: bool,
     placement_modes: Vec<TextWritingModeType>,
 
     text_size: PropertyValue<f32>,
@@ -255,7 +254,6 @@ impl SymbolLayout {
             camera_filter: None,
             overscaling,
             zoom,
-            view_zoom: cx.view_zoom(),
             canonical_id: tile_id.canonical,
             world: cx.world().clone(),
             mode: cx.mode(),
@@ -267,7 +265,7 @@ impl SymbolLayout {
             allow_vertical_placement: false,
             icons_in_text: false,
             color_glyphs_in_text: false,
-            uses_foreground_color_glyphs: false,
+            fixed_color_glyphs_in_text: false,
             placement_modes: Vec::new(),
             text_size: leader.layout.text_size.clone(),
             icon_size: leader.layout.icon_size.clone(),
@@ -335,74 +333,15 @@ impl SymbolLayout {
         let world = cx.world();
         let font_faces = cx.font_faces();
         let available_images = cx.available_images();
-        let view_zoom = this.view_zoom;
-        let has_per_feature_text_color = layers.iter().any(|l| !l.paint.text_color.is_constant());
-        let has_feature_state_text_color = layers.iter().any(|l| match &l.paint.text_color {
-            Evaluated::PerFeature { expression, .. } => {
-                expression.dependencies().intersects(mln_style::expression::Dependency::FEATURE_STATE)
-            }
-            Evaluated::Constant(_) | Evaluated::CrossFaded(_) => false,
-        });
-        let eval_text_color = |tc: &Evaluated<mln_style::color::Color>,
-                               feature: &dyn GeometryTileFeature,
-                               feature_state: Option<&mln_style::feature::FeatureState>|
-         -> mln_style::color::Color {
-            match tc {
-                Evaluated::Constant(color) => *color,
-                Evaluated::CrossFaded(faded) => faded.to,
-                Evaluated::PerFeature { expression, default } => {
-                    if expression.is_zoom_constant() {
-                        expression.evaluate(
-                            &feature_context(zoom, feature, &canonical_id, world).with_feature_state(feature_state),
-                            *default,
-                        )
-                    } else {
-                        // Match `PaintPropertyBinder::CompositeFunction`:
-                        // evaluate at `[tile_zoom, tile_zoom + 1]` and mix
-                        // premultiplied RGBA by the binder's interpolation factor.
-                        let zoom_range = mln_style::range::Range::new(zoom, zoom + 1.0);
-                        let min_color = expression.evaluate(
-                            &feature_context(zoom_range.min, feature, &canonical_id, world)
-                                .with_feature_state(feature_state),
-                            *default,
-                        );
-                        let max_color = expression.evaluate(
-                            &feature_context(zoom_range.max, feature, &canonical_id, world)
-                                .with_feature_state(feature_state),
-                            *default,
-                        );
-                        let z = if expression.use_integer_zoom() { view_zoom.floor() } else { view_zoom };
-                        let t = expression.interpolation_factor(zoom_range, f64::from(z)).clamp(0.0, 1.0);
-                        let min_pm = min_color.to_premultiplied();
-                        let max_pm = max_color.to_premultiplied();
-                        let mix = |a: f32, b: f32| a + (b - a) * t;
-                        let a = mix(min_pm[3], max_pm[3]);
-                        if a > 0.0 {
-                            mln_style::color::Color::rgba(
-                                (mix(min_pm[0], max_pm[0]) / a).clamp(0.0, 1.0),
-                                (mix(min_pm[1], max_pm[1]) / a).clamp(0.0, 1.0),
-                                (mix(min_pm[2], max_pm[2]) / a).clamp(0.0, 1.0),
-                                a.clamp(0.0, 1.0),
-                            )
-                        } else {
-                            mln_style::color::Color::rgba(0.0, 0.0, 0.0, 0.0)
-                        }
-                    }
-                }
-            }
-        };
         let unavailable_images = cx.unavailable_images();
         let uniform_text_size = if this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()) {
+            let ctx_cur =
+                EvaluationContext::new(zoom).with_canonical_tile_id(Some(&canonical_id)).with_world(Some(world));
             let ctx_next =
                 EvaluationContext::new(zoom + 1.0).with_canonical_tile_id(Some(&canonical_id)).with_world(Some(world));
-            let s = evaluate_size(&this.text_size, &ctx_next, SymbolLayoutProperties::default_text_size());
-            Some(if s > 0.0 {
-                s
-            } else {
-                let ctx_cur =
-                    EvaluationContext::new(zoom).with_canonical_tile_id(Some(&canonical_id)).with_world(Some(world));
-                evaluate_size(&this.text_size, &ctx_cur, SymbolLayoutProperties::default_text_size())
-            })
+            let s_cur = evaluate_size(&this.text_size, &ctx_cur, SymbolLayoutProperties::default_text_size());
+            let s_next = evaluate_size(&this.text_size, &ctx_next, SymbolLayoutProperties::default_text_size());
+            Some(s_cur.max(s_next))
         } else {
             None
         };
@@ -432,35 +371,20 @@ impl SymbolLayout {
                 } else {
                     Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, feature, &canonical_id, world)))
                 };
-                let feature_state = has_per_feature_text_color.then(|| cx.feature_state(&feature.id())).flatten();
-                let feature_text_color = layers.first().map_or_else(mln_style::color::Color::black, |l| {
-                    eval_text_color(&l.paint.text_color, feature, feature_state)
-                });
-                if layers.len() > 1 {
-                    for layer in layers.iter().skip(1) {
-                        let color = eval_text_color(&layer.paint.text_color, feature, feature_state);
-                        if color != feature_text_color {
-                            ft.layer_text_colors.get_or_insert_with(Box::default).insert(layer.style.id.clone(), color);
-                        }
-                    }
-                }
                 let feature_text_size = if let Some(size) = uniform_text_size {
                     size
                 } else {
-                    let layout_text_size = evaluate_size(
+                    let size_cur = evaluate_size(
+                        &this.text_size,
+                        &feature_context(zoom, feature, &canonical_id, world),
+                        SymbolLayoutProperties::default_text_size(),
+                    );
+                    let size_next = evaluate_size(
                         &this.text_size,
                         &feature_context(zoom + 1.0, feature, &canonical_id, world),
                         SymbolLayoutProperties::default_text_size(),
                     );
-                    if layout_text_size > 0.0 {
-                        layout_text_size
-                    } else {
-                        evaluate_size(
-                            &this.text_size,
-                            &feature_context(zoom, feature, &canonical_id, world),
-                            SymbolLayoutProperties::default_text_size(),
-                        )
-                    }
+                    size_cur.max(size_next)
                 };
 
                 let mut formatted_text = TaggedString::default();
@@ -500,13 +424,7 @@ impl SymbolLayout {
                     let chars: Vec<char> = text.chars().collect();
                     let section_scale = section.font_scale.unwrap_or(1.0);
                     let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
-                    let color_scale =
-                        ColorVariant::scale_bucket(feature_text_size * section_scale as f32 * this.pixel_ratio);
-                    if has_feature_state_text_color && section.text_color.is_none() && !chars.is_empty() {
-                        cx.glyphs().has_feature_state_foreground = true;
-                    }
-                    let section_color_variant =
-                        ColorVariant::from_color(color_scale, section.text_color.unwrap_or(feature_text_color));
+                    let color_scale = color_scale_bucket(feature_text_size * section_scale as f32 * this.pixel_ratio);
                     let glyph_types = glyph_type_tables.get(section_font_stack);
                     let char_types = glyph_types.assign(&chars, upright);
                     let mut sub_string: Vec<char> = Vec::new();
@@ -533,26 +451,17 @@ impl SymbolLayout {
                             );
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
-                            options.color_variant = section_color_variant;
+                            options.color_scale = color_scale;
                             formatted_text.add_text_section(sub_string, options);
                             if sub_string_type != GlyphFont::FontPBF {
-                                let requested = cx
-                                    .glyphs()
+                                *cx.glyphs()
                                     .shapes
                                     .entry(section_font_stack.to_vec())
                                     .or_default()
                                     .entry((sub_string_type, TextOrientation::Horizontal))
                                     .or_default()
                                     .entry(sub_string.clone())
-                                    .or_default();
-                                requested.insert(section_color_variant);
-                                if section.text_color.is_none()
-                                    && let Some(overrides) = ft.layer_text_colors.as_deref()
-                                {
-                                    for &layer_color in overrides.values() {
-                                        requested.insert(ColorVariant::from_color(color_scale, layer_color));
-                                    }
-                                }
+                                    .or_default() |= color_scale;
                             }
                         };
 
@@ -586,24 +495,14 @@ impl SymbolLayout {
                         if let Some(section) = formatted_text.sections()[usize::from(section_index)].options()
                             && section.font != GlyphFont::FontPBF
                         {
-                            let requested = cx
-                                .glyphs()
+                            *cx.glyphs()
                                 .shapes
                                 .entry(section.font_stack.clone())
                                 .or_default()
                                 .entry((section.font, orientation))
                                 .or_default()
                                 .entry(formatted_text.text()[range].to_vec())
-                                .or_default();
-                            requested.insert(section.color_variant);
-                            if section.text_color.is_none()
-                                && let Some(overrides) = ft.layer_text_colors.as_deref()
-                            {
-                                for &layer_color in overrides.values() {
-                                    requested
-                                        .insert(ColorVariant::from_color(section.color_variant.scale, layer_color));
-                                }
-                            }
+                                .or_default() |= section.color_scale;
                         }
                     }
                     ft.vertical_text = Some(Box::new(VerticalText::Upright(upright)));
@@ -626,22 +525,11 @@ impl SymbolLayout {
                         continue;
                     };
                     if section.font == GlyphFont::FontPBF {
-                        let extra_variants: smallvec::SmallVec<[ColorVariant; 2]> = if section.text_color.is_none()
-                            && let Some(overrides) = ft.layer_text_colors.as_deref()
-                        {
-                            overrides
-                                .values()
-                                .map(|&c| ColorVariant::from_color(section.color_variant.scale, c))
-                                .collect()
-                        } else {
-                            smallvec::SmallVec::new()
-                        };
                         let verticalize = can_verticalize_text || (this.allow_vertical_placement && allows_vertical);
                         // Glyph PBFs have no glyphs beyond the BMP.
                         cx.glyphs().record_pbf_glyphs(
                             &section.font_stack,
-                            section.color_variant,
-                            &extra_variants,
+                            section.color_scale,
                             chars.iter().flat_map(|&c| {
                                 GlyphID::from_char(c).into_iter().chain(
                                     verticalize
@@ -762,7 +650,7 @@ impl Layout<Symbol> for SymbolLayout {
             return Ok(None);
         }
         let source_layer = cx.source_layer()?;
-        let resolved_glyphs = if let Some(resolved) = cx.resolved() {
+        if let Some(resolved) = cx.resolved() {
             if self.has_font_text {
                 self.finalize_symbols(resolved.shaping());
             }
@@ -770,11 +658,8 @@ impl Layout<Symbol> for SymbolLayout {
             if self.symbols.is_empty() {
                 return Ok(None);
             }
-            Some(resolved.glyphs())
-        } else {
-            None
-        };
-        let bucket = self.build_bucket(&source_layer, cx.first_load(), cx.canonical(), cx.world(), resolved_glyphs)?;
+        }
+        let bucket = self.build_bucket(&source_layer, cx.first_load(), cx.canonical(), cx.world())?;
         Ok(bucket.has_data().then_some(bucket))
     }
 }
@@ -814,13 +699,12 @@ mod tests {
     }
 
     #[test]
-    fn symbol_layout_scopes_pbf_glyph_variants_per_glyph_including_vertical_punctuation() {
+    fn symbol_layout_scopes_pbf_glyph_scales_per_glyph_including_vertical_punctuation() {
         use std::collections::BTreeSet;
 
         use geo_types::Point;
         use mln_engine::bench::TileLayout;
         use mln_style::Style;
-        use mln_style::color::Color;
         use mln_style::feature::Value;
 
         let style_json = serde_json::json!({
@@ -836,9 +720,6 @@ mod tests {
                     "text-font": ["Test"],
                     "text-size": ["get", "size"],
                     "text-writing-mode": ["horizontal", "vertical"]
-                },
-                "paint": {
-                    "text-color": ["get", "color"]
                 }
             }]
         });
@@ -850,7 +731,6 @@ mod tests {
                 properties: Arc::new(PropertyMap::from_iter([
                     ("label".to_owned(), Value::String("A".to_owned())),
                     ("size".to_owned(), Value::Double(24.0)),
-                    ("color".to_owned(), Value::String("#ff0000".to_owned())),
                 ])),
                 id: Identifier::Uint(1),
             },
@@ -859,7 +739,6 @@ mod tests {
                 properties: Arc::new(PropertyMap::from_iter([
                     ("label".to_owned(), Value::String("中（".to_owned())),
                     ("size".to_owned(), Value::Double(48.0)),
-                    ("color".to_owned(), Value::String("#0000ff".to_owned())),
                 ])),
                 id: Identifier::Uint(2),
             },
@@ -868,9 +747,7 @@ mod tests {
         let deps = TileLayout::discover(&registry, &style, "source", |_| true, (0, 0, 0), &data).unwrap();
 
         let stack = vec!["Test".to_owned()];
-        let variants = &deps.glyph_variants[&stack];
-        let red_1x = ColorVariant::from_color(1, Color::red());
-        let blue_2x = ColorVariant::from_color(2, Color::blue());
+        let scales = &deps.glyph_scales[&stack];
         let gid_a = GlyphID::from_char('A').unwrap();
         let gid_cjk = GlyphID::from_char('中').unwrap();
         let gid_paren = GlyphID::from_char('（').unwrap();
@@ -878,18 +755,53 @@ mod tests {
 
         let collect = |gid: GlyphID| {
             let mut out = BTreeSet::new();
-            variants.for_each_variant(gid, |v| {
-                out.insert(v);
+            scales.for_each_scale(gid, |scale| {
+                out.insert(scale);
             });
             out
         };
-        assert_eq!(collect(gid_a), BTreeSet::from([red_1x]));
-        assert_eq!(collect(gid_cjk), BTreeSet::from([blue_2x]));
-        assert_eq!(collect(gid_paren), BTreeSet::from([blue_2x]));
-        assert_eq!(collect(gid_vert_paren), BTreeSet::from([blue_2x]));
-        assert!(
-            !deps.has_feature_state_foreground,
-            "non-feature-state text-color must not flag feature-state restarts"
-        );
+        assert_eq!(collect(gid_a), BTreeSet::from([1]));
+        assert_eq!(collect(gid_cjk), BTreeSet::from([2]));
+        assert_eq!(collect(gid_paren), BTreeSet::from([2]));
+        assert_eq!(collect(gid_vert_paren), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn decreasing_text_size_picks_scale_from_larger_zoom_endpoint() {
+        use std::collections::BTreeSet;
+
+        use geo_types::Point;
+        use mln_engine::bench::TileLayout;
+        use mln_style::Style;
+        use mln_style::feature::Value;
+
+        let style_json = serde_json::json!({
+            "version": 8,
+            "glyphs": "local://{fontstack}/{range}.pbf",
+            "sources": { "source": { "type": "vector", "tiles": ["tiles"] } },
+            "layers": [{
+                "id": "labels",
+                "type": "symbol",
+                "source": "source",
+                "layout": {
+                    "text-field": ["get", "label"],
+                    "text-font": ["Test"],
+                    "text-size": ["interpolate", ["linear"], ["zoom"], 9, 192, 10, 12]
+                }
+            }]
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style_json.to_string()).unwrap();
+        let data = TileData::Features(Arc::new(vec![Feature {
+            geometry: Some(Geometry::Point(Point::new(100, 100))),
+            properties: Arc::new(PropertyMap::from_iter([("label".to_owned(), Value::String("A".to_owned()))])),
+            id: Identifier::Uint(1),
+        }]));
+        let deps = TileLayout::discover(&registry, &style, "source", |_| true, (9, 0, 0), &data).unwrap();
+        let mut scales = BTreeSet::new();
+        deps.glyph_scales[&vec!["Test".to_owned()]].for_each_scale(GlyphID::from_char('A').unwrap(), |s| {
+            scales.insert(s);
+        });
+        assert_eq!(scales, BTreeSet::from([8]), "z9 tile must pick 8x for 192px even when z10 shrinks to 12px");
     }
 }

@@ -2490,7 +2490,6 @@ mod tests {
 
         let parameters = BucketParameters {
             tile_id: OverscaledTileID::new(5, 0, CanonicalTileID::new(5, 0, 0)),
-            view_zoom: 5.0,
             mode: MapMode::Continuous,
             pixel_ratio: 1.0,
             global_state: Some(Arc::clone(&global_state)),

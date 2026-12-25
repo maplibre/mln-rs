@@ -155,7 +155,7 @@ impl StoreContext {
     /// The resume of `waiting`'s job, once the stores have all it needs or
     /// know them missing: packed into the atlas.
     pub(crate) fn resolve(&mut self, waiting: &mut Waiting) -> Option<Resume> {
-        let Waiting { needs, wait, images: seen, feature_state_version } = waiting;
+        let Waiting { needs, wait, images: seen } = waiting;
         let revisions = (self.glyphs.revision(), self.images.revision(), self.layer_resources.revision());
         if wait.revisions == Some(revisions) {
             return None;
@@ -197,12 +197,7 @@ impl StoreContext {
             held_layer_resources: std::mem::take(&mut wait.layer_resources.held),
             atlas_overflowed: glyph_page.overflowed,
         };
-        Some(Resume {
-            known: std::mem::take(needs),
-            answer,
-            images: Arc::clone(seen),
-            feature_state_version: *feature_state_version,
-        })
+        Some(Resume { known: std::mem::take(needs), answer, images: Arc::clone(seen) })
     }
 }
 

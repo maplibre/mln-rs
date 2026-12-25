@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec2;
 use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
-use mln_engine::layer::{Bucket, ErasedEvaluatedLayer, EvaluatedLayer, GeometryVec, Upload};
+use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
@@ -17,7 +17,6 @@ use mln_style::filter::Filter;
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
-use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::property::value::PropertyValue;
@@ -482,8 +481,7 @@ pub(crate) struct SymbolLayoutFlags {
     pub(crate) sort_features_by_y: bool,
     pub(crate) icons_in_text: bool,
     pub(crate) color_glyphs_in_text: bool,
-    pub(crate) baked_text_colors: VecMap<String, Evaluated<Color>>,
-    pub(crate) baked_view_zoom: Option<f32>,
+    pub(crate) fixed_color_glyphs_in_text: bool,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
 }
@@ -537,15 +535,7 @@ pub(crate) struct SymbolBucket {
     pub(crate) sort_features_by_y: bool,
     pub(crate) icons_in_text: bool,
     pub(crate) color_glyphs_in_text: bool,
-    /// When this bucket contains `COLR` `0xFFFF` foreground-tinted color
-    /// glyphs, the evaluated `text-color` each layer's bitmaps were baked with.
-    pub(crate) baked_text_colors: VecMap<String, Evaluated<Color>>,
-    /// When this bucket contains `0xFFFF` foreground-tinted glyphs driven by a
-    /// composite zoom+feature `text-color`, the view zoom they were baked at.
-    pub(crate) baked_view_zoom: Option<f32>,
-    /// The tile's layout zoom, used to compute composite `text-color` zoom
-    /// stop interpolation factors consistently with `PaintPropertyBinder`.
-    pub(crate) tile_zoom: f32,
+    pub(crate) fixed_color_glyphs_in_text: bool,
 
     pub(crate) sort_key_ranges: Vec<SortKeyRange>,
 
@@ -569,9 +559,6 @@ pub(crate) struct SymbolBucket {
     pub(crate) symbol_instance_pools: SymbolInstancePools,
 
     pub(crate) text: Buffer,
-    /// Per-layer text layout vertex overrides for non-leader layers in a shared
-    /// bucket whose `COLR` `0xFFFF` glyphs resolve to different atlas rects.
-    pub(crate) layer_text_attributes: VecMap<String, GeometryVec<SymbolLayoutVertex>>,
     pub(crate) icon: Buffer,
     pub(crate) sdf_icon: Buffer,
 }
@@ -622,9 +609,7 @@ impl SymbolBucket {
             sort_features_by_y: flags.sort_features_by_y,
             icons_in_text: flags.icons_in_text,
             color_glyphs_in_text: flags.color_glyphs_in_text,
-            baked_text_colors: flags.baked_text_colors,
-            baked_view_zoom: flags.baked_view_zoom,
-            tile_zoom: zoom,
+            fixed_color_glyphs_in_text: flags.fixed_color_glyphs_in_text,
             sort_key_ranges,
             paint_properties: binders,
             text_size_binder: SymbolSizeBinder::create(
@@ -648,17 +633,9 @@ impl SymbolBucket {
             symbol_instances,
             symbol_instance_pools,
             text: Buffer::default(),
-            layer_text_attributes: VecMap::new(),
             icon: Buffer::default(),
             sdf_icon: Buffer::default(),
         }
-    }
-
-    /// The text layout vertices for `layer_id`: its per-layer override when
-    /// a shared bucket baked different `0xFFFF` glyph rects for it, or the
-    /// shared `text.attribute_data`.
-    pub(crate) fn text_layout_attributes(&self, layer_id: &str) -> &GeometryVec<SymbolLayoutVertex> {
-        self.layer_text_attributes.get(layer_id).unwrap_or(&self.text.attribute_data)
     }
 
     /// Whether the bucket has any text or icons to draw.
@@ -720,7 +697,12 @@ impl SymbolBucket {
                 (offset.x * 32.0).round() as i16,
                 ((offset.y + quad.glyph_offset.y) * 32.0).round() as i16,
             ],
-            a2: [tex[0], tex[1], (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)), pack(size.max)],
+            a2: [
+                tex[0],
+                tex[1],
+                (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)),
+                (pack(size.max) << 1).wrapping_add(u16::from(quad.tint_with_text_color)),
+            ],
             a3: [
                 (pixel_offset.x * 16.0) as i16,
                 (pixel_offset.y * 16.0) as i16,
@@ -792,9 +774,6 @@ impl Bucket for SymbolBucket {
         for buffer in [&mut self.text, &mut self.icon, &mut self.sdf_icon] {
             up.vec(&mut buffer.attribute_data);
         }
-        for attrs in self.layer_text_attributes.values_mut() {
-            up.vec(attrs);
-        }
         for (layer_id, paint) in &mut self.paint_properties {
             up.paint(layer_id, &mut paint.icon_binders);
             up.paint(layer_id, &mut paint.text_binders);
@@ -803,52 +782,6 @@ impl Bucket for SymbolBucket {
 
     fn max_elevation(&self) -> f32 {
         self.max_height_offset
-    }
-
-    fn paint_update_relayouts(
-        &self,
-        layer_id: &str,
-        pending: Option<&dyn ErasedEvaluatedLayer>,
-        next: &dyn ErasedEvaluatedLayer,
-        pending_view_zoom: Option<f32>,
-        view_zoom: f32,
-    ) -> bool {
-        let Some(baked_text_color) = self.baked_text_colors.get(layer_id) else {
-            return false;
-        };
-        let Some(next) = EvaluatedLayer::<Symbol>::recover_ref(next) else {
-            return false;
-        };
-        let reference = pending
-            .and_then(EvaluatedLayer::<Symbol>::recover_ref)
-            .map_or(baked_text_color, |pending| &pending.paint.text_color);
-        if *reference != next.paint.text_color {
-            return true;
-        }
-        if let Some(baked_zoom) = self.baked_view_zoom
-            && let Evaluated::PerFeature { expression, .. } = &next.paint.text_color
-            && !expression.is_zoom_constant()
-        {
-            let reference_zoom = pending_view_zoom.unwrap_or(baked_zoom);
-            let zoom_range = Range::new(f64::from(self.tile_zoom), f64::from(self.tile_zoom) + 1.0);
-            let factor = |z: f32| {
-                let z = if expression.use_integer_zoom() { z.floor() } else { z };
-                expression.interpolation_factor(zoom_range, f64::from(z)).clamp(0.0, 1.0)
-            };
-            if (factor(reference_zoom) - factor(view_zoom)).abs() > 1e-3 {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn feature_state_relayouts(&self) -> bool {
-        self.baked_text_colors.values().any(|tc| match tc {
-            Evaluated::PerFeature { expression, .. } => {
-                expression.dependencies().intersects(mln_style::expression::Dependency::FEATURE_STATE)
-            }
-            Evaluated::Constant(_) | Evaluated::CrossFaded(_) => false,
-        })
     }
 }
 

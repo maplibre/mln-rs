@@ -127,7 +127,6 @@ impl TileLayout {
             params: LayoutParams {
                 mode: MapMode::Continuous,
                 pixel_ratio: 1.0,
-                view_zoom: f32::from(z),
                 subdivision_granularity: style.projection().subdivision_granularity(),
                 first_load: true,
             },
@@ -195,7 +194,6 @@ impl TileLayout {
             params: LayoutParams {
                 mode: MapMode::Continuous,
                 pixel_ratio: 1.0,
-                view_zoom: f32::from(overscaled_z),
                 subdivision_granularity: style.projection().subdivision_granularity(),
                 first_load: true,
             },
@@ -248,7 +246,6 @@ impl TileLayout {
             available_images: Arc::clone(&self.available_images),
             data: DataInput::Full { key, data: Some(data) },
             aux_tiles: Vec::new(),
-            feature_states: None,
             params: self.params,
             resolved: Arc::clone(&self.resolved),
         };
@@ -829,12 +826,12 @@ mod tests {
                 .unwrap();
         let mut laid_out = layout.run(data).unwrap();
         let mut states = LayerFeatureStates::default();
-        assert!(laid_out.result.set_feature_state(&states).0.is_empty(), "no state, no change");
+        assert!(laid_out.result.set_feature_state(&states).is_empty(), "no state, no change");
         let mut on = mln_style::feature::FeatureState::new();
         on.insert("on".to_owned(), Value::Bool(true));
         states.entry("l".to_owned()).or_default().insert("1".to_owned(), on);
         let roads = laid_out.result.layer_render_data.get("roads").unwrap().bucket.id();
-        assert_eq!(laid_out.result.set_feature_state(&states).0, [roads]);
+        assert_eq!(laid_out.result.set_feature_state(&states), [roads]);
     }
 
     #[test]

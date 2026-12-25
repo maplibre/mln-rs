@@ -260,6 +260,7 @@ impl Canvas {
                 advance: (measured.width() / scale).round() as u32,
                 texture_scale: [TEXTURE_SCALE as f32, TEXTURE_SCALE as f32],
                 is_color: false,
+                tint_with_text_color: false,
             };
             placed.push((orig_idx, col, row, glyph_id, metrics));
         }

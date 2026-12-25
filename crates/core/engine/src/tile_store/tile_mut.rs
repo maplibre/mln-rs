@@ -286,12 +286,6 @@ impl<'a> TileMut<'a> {
         self.with_origin(|origin, state, tile| origin.failed(state, tile));
     }
 
-    pub(crate) fn set_view_zoom(&mut self, view_zoom: f32) {
-        if let Pipeline::Layout(layout) = &mut self.tile.pipeline {
-            layout.params.view_zoom = view_zoom;
-        }
-    }
-
     pub(crate) fn set_style(
         &mut self,
         style: &Arc<SourceStyle>,
@@ -435,19 +429,11 @@ impl<'a> TileMut<'a> {
     /// Resolves the dependencies the tile waits for, and starts its next job
     /// with the resolved external auxiliary tiles (if any).
     pub(crate) fn drive_with_aux(&mut self, aux_tiles: &[ResolvedAuxTile]) {
-        let current_fs_version = self.source.feature_state.version();
         if let Pipeline::Layout(layout) = &mut self.tile.pipeline
             && let LayoutWork::Waiting(waiting) = &mut layout.work
+            && let Some(resume) = self.store.resolve(waiting)
         {
-            if waiting.feature_state_version != current_fs_version && waiting.needs.glyphs.has_feature_state_foreground
-            {
-                if let Some(shown) = &mut self.tile.shown {
-                    shown.answer_outdated = true;
-                }
-                layout.queue(self.source.next());
-            } else if let Some(resume) = self.store.resolve(waiting) {
-                layout.work = LayoutWork::Ready(resume);
-            }
+            layout.work = LayoutWork::Ready(resume);
         }
         if self.source.synchronous {
             self.run_inline(aux_tiles);
@@ -531,20 +517,6 @@ impl<'a> TileMut<'a> {
 
     /// Shows `contents`, with the source's feature state applied.
     fn install(&mut self, contents: Option<Contents>) {
-        self.install_with_feature_state(contents, None);
-    }
-
-    /// Shows laid-out geometry `contents` whose layout ran against
-    /// `laid_fs_version`. If the source's feature state advanced in the
-    /// meantime and any bucket bakes feature state into its atlas
-    /// dependencies, schedules a fresh relayout immediately.
-    fn install_laid(&mut self, contents: Contents, laid_fs_version: u64) {
-        self.install_with_feature_state(Some(contents), Some(laid_fs_version));
-    }
-
-    fn install_with_feature_state(&mut self, contents: Option<Contents>, laid_fs_version: Option<u64>) {
-        let current_fs_version = self.source.feature_state.version();
-        let mut stale_baked_fs = false;
         let shown = contents.map(|mut contents| {
             self.store.hold_contents_resources(&mut contents);
             let mut version = 0;
@@ -552,18 +524,7 @@ impl<'a> TileMut<'a> {
                 // New buckets, which no draws copied yet.
                 let mut changed = ChangedBuckets::default();
                 geometry.set_feature_state(self.source.feature_state.current_states(), &mut changed);
-                version = current_fs_version;
-                if laid_fs_version.is_some_and(|laid| laid != current_fs_version)
-                    && geometry.deps.glyphs.has_feature_state_foreground
-                    && (geometry.answer.atlas_overflowed
-                        || geometry
-                            .result
-                            .layer_render_data
-                            .buckets()
-                            .any(crate::layer::bucket::ErasedBucket::feature_state_relayouts))
-                {
-                    stale_baked_fs = true;
-                }
+                version = self.source.feature_state.version();
             }
             Shown::new(contents, version)
         });
@@ -579,9 +540,6 @@ impl<'a> TileMut<'a> {
         self.was_active = self.tile.pipeline.is_active();
         self.installed = true;
         self.store.changed();
-        if stale_baked_fs {
-            self.relayout();
-        }
     }
 
     /// Drops the tile's data and style, and leaves it waiting for new ones.
@@ -616,7 +574,6 @@ impl<'a> TileMut<'a> {
             }
             let has_ext_aux = layout.style.as_ref().is_some_and(|style| style.transforms.has_external_aux());
             layout.queue(self.source.next());
-            self.store.changed();
             if self.source.synchronous && !has_ext_aux {
                 self.run_inline(&[]);
             }
@@ -648,42 +605,25 @@ impl<'a> TileMut<'a> {
                     return None;
                 }
                 let (lane, cached) = if inline { (Lane(0), false) } else { self.store.jobs.place(data.key, false)? };
-                let current_fs_version = self.source.feature_state.version();
                 let shown = self.tile.shown.as_ref();
-                let (known, answer, images, feature_state_version) =
-                    match std::mem::replace(&mut layout.work, LayoutWork::Queued) {
-                        LayoutWork::Ready(Resume { known, answer, images, feature_state_version }) => {
-                            if feature_state_version != current_fs_version && known.glyphs.has_feature_state_foreground
-                            {
-                                // Feature state changed since discovery: start a fresh first-try
-                                // layout instead of resuming with a mismatched snapshot and answer.
-                                layout.generation = self.source.next();
-                                (
-                                    None,
-                                    Answer::default(),
-                                    Arc::clone(self.store.images.available_images()),
-                                    current_fs_version,
-                                )
-                            } else {
-                                (Some(known), answer, images, feature_state_version)
-                            }
-                        }
-                        // A first try starts with the answer the tile shows,
-                        // unless it is outdated.
-                        LayoutWork::Idle
-                        | LayoutWork::Queued
-                        | LayoutWork::Running(_)
-                        | LayoutWork::Superseded { .. }
-                        | LayoutWork::Waiting(_) => {
-                            let answer = shown
-                                .filter(|shown| !shown.answer_outdated)
-                                .and_then(|shown| shown.contents.geometry())
-                                .filter(|contents| !contents.answer.atlas_overflowed)
-                                .map(|contents| contents.answer.clone())
-                                .unwrap_or_default();
-                            (None, answer, Arc::clone(self.store.images.available_images()), current_fs_version)
-                        }
-                    };
+                let (known, answer, images) = match std::mem::replace(&mut layout.work, LayoutWork::Queued) {
+                    LayoutWork::Ready(Resume { known, answer, images }) => (Some(known), answer, images),
+                    // A first try starts with the answer the tile shows,
+                    // unless it is outdated.
+                    LayoutWork::Idle
+                    | LayoutWork::Queued
+                    | LayoutWork::Running(_)
+                    | LayoutWork::Superseded { .. }
+                    | LayoutWork::Waiting(_) => {
+                        let answer = shown
+                            .filter(|shown| !shown.answer_outdated)
+                            .and_then(|shown| shown.contents.geometry())
+                            .filter(|contents| !contents.answer.atlas_overflowed)
+                            .map(|contents| contents.answer.clone())
+                            .unwrap_or_default();
+                        (None, answer, Arc::clone(self.store.images.available_images()))
+                    }
+                };
                 let input = if cached {
                     DataInput::Cached(data.key)
                 } else {
@@ -713,21 +653,13 @@ impl<'a> TileMut<'a> {
                     available_images: Arc::clone(&images),
                     data: input,
                     aux_tiles: job_aux_tiles,
-                    feature_states: self.source.feature_state.snapshot(),
                     params: LayoutParams { first_load: shown.is_none(), ..layout.params },
                     resolved: Arc::clone(&answer.resolved),
                 });
                 let id = JobId::Tile { tile, generation: layout.generation };
                 let superseded = Arc::new(AtomicBool::new(false));
                 let in_flight = InFlight { id, lane, superseded: Arc::clone(&superseded) };
-                layout.work = LayoutWork::Running(Running {
-                    job: in_flight,
-                    known,
-                    answer,
-                    images,
-                    feature_state_version,
-                    aux_keys,
-                });
+                layout.work = LayoutWork::Running(Running { job: in_flight, known, answer, images, aux_keys });
                 (lane, id, job, superseded)
             }
             Pipeline::Decode(decode) => {
@@ -775,7 +707,7 @@ impl<'a> TileMut<'a> {
                 };
             }
         };
-        let Running { job: _, known, answer, images, feature_state_version, aux_keys } =
+        let Running { job: _, known, answer, images, aux_keys } =
             match std::mem::replace(&mut layout.work, LayoutWork::Queued) {
                 LayoutWork::Running(running) => running,
                 work => {
@@ -810,10 +742,7 @@ impl<'a> TileMut<'a> {
                     feature_index.set_data(data);
                 }
                 result.layer_render_data.observe_heights(&mut self.source.height_ranges);
-                self.install_laid(
-                    Contents::Geometry(Box::new(GeometryContents::new(result, answer, deps))),
-                    feature_state_version,
-                );
+                self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, answer, deps)))));
             }
             JobResult::NeedsDeps(needs)
                 if known.as_ref().is_none_or(|known| {
@@ -821,27 +750,14 @@ impl<'a> TileMut<'a> {
                         || needs.unavailable_images.iter().any(|id| !known.unavailable_images.contains(id))
                 }) =>
             {
-                if feature_state_version != self.source.feature_state.version()
-                    && needs.glyphs.has_feature_state_foreground
-                {
-                    // Feature state changed while discovery ran: restart fresh
-                    // instead of resolving stale foreground variants.
-                    layout.generation = self.source.next();
-                    layout.work = LayoutWork::Queued;
-                    if let Some(shown) = &mut self.tile.shown {
-                        shown.answer_outdated = true;
-                    }
-                    self.store.changed();
-                } else {
-                    let wait = DependencyWait::default();
-                    layout.work = LayoutWork::Waiting(Waiting { needs, wait, images, feature_state_version });
-                }
+                let wait = DependencyWait::default();
+                layout.work = LayoutWork::Waiting(Waiting { needs, wait, images });
             }
             JobResult::NeedsData => {
                 // A resume keeps its answer and generation; a first try runs
                 // again with the images as they are then.
                 layout.work = match known {
-                    Some(known) => LayoutWork::Ready(Resume { known, answer, images, feature_state_version }),
+                    Some(known) => LayoutWork::Ready(Resume { known, answer, images }),
                     None => LayoutWork::Queued,
                 };
                 if let Some(data) = &layout.data {

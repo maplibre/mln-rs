@@ -177,6 +177,54 @@ fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text()
         max_red_half > 80 && max_red_half < max_red_full - 60,
         "text-opacity scales color glyphs: full={max_red_full}, half={max_red_half}"
     );
+
+    // A transparent monochrome-only text layer (no halo, no icons, no color
+    // glyphs) draws nothing and must NOT be returned by query_rendered_features,
+    // whereas the same layer with a fixed-palette COLR glyph draws and IS queried.
+    let query_opts =
+        mln_engine::query::RenderedQueryOptions { layer_ids: Some(vec!["label".to_owned()]), ..Default::default() };
+    let query_with_text = |text: &str| {
+        let mut qmap = StillMap::new(StillOptions {
+            map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
+            ..StillOptions::default()
+        });
+        let _requests = serve(&qmap.context, |_| not_found());
+        let face = FontFace::new("ColrTest", "colr-test", vec![(0x0041, 0x005A)]).with_data(COLR_MVG.to_vec().into());
+        qmap.map.set_fallback_font_face_list(vec![face]);
+        qmap.load_json(&format!(
+            r##"{{
+                "version": 8,
+                "sources": {{"point": {{"type": "geojson", "data": {{"type": "Point", "coordinates": [0, 0]}}}}}},
+                "layers": [
+                    {{"id": "bg", "type": "background", "paint": {{"background-color": "#000000"}}}},
+                    {{"id": "label", "type": "symbol", "source": "point",
+                      "layout": {{"text-field": "{text}", "text-font": ["ColrTest"], "text-size": 40}},
+                      "paint": {{
+                          "text-color": "rgba(0, 0, 0, 0)",
+                          "text-halo-color": "rgba(0, 0, 0, 0)",
+                          "text-halo-width": 0,
+                          "icon-opacity": 0,
+                          "text-opacity": 1
+                      }}}}
+                ]
+            }}"##
+        ));
+        let rendered = qmap.render();
+        qmap.query_point(f64::from(rendered.size.width) * 0.5, f64::from(rendered.size.height) * 0.5, &query_opts)
+    };
+    assert!(
+        query_with_text("M").is_empty(),
+        "transparent monochrome-only label emits no draws and must not match query_rendered_features"
+    );
+    assert!(
+        query_with_text("F").is_empty(),
+        "transparent pure-0xFFFF label tints to transparent and must not match query_rendered_features"
+    );
+    assert_eq!(
+        query_with_text("V").len(),
+        1,
+        "transparent text-color label with fixed-palette COLR glyph draws and matches query_rendered_features"
+    );
 }
 
 /// Style `font-faces` select `CPAL` v1 light/dark palettes and apply

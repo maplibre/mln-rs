@@ -76,6 +76,7 @@ void main() {
     vec2 a_tex = data.xy;
     vec2 a_size = data.zw;
     float a_size_min = floor(a_size[0] * 0.5);
+    float a_size_max = floor(a_size[1] * 0.5);
 ",
             $early_cull,
             r"
@@ -154,7 +155,7 @@ void main() {
     int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
     float size;
     if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = mix(a_size_min, a_size[1], MLN_ELEM(drawableVector).size_t) / 128.0;
+        size = mix(a_size_min, a_size_max, MLN_ELEM(drawableVector).size_t) / 128.0;
     } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
         size = a_size_min / 128.0;
     } else {
@@ -382,7 +383,8 @@ macro_rules! text_and_icon_cull {
         concat!(
             symbol_sdf_instance!(),
             r"    bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    bool is_tinted = a_size[1] - 2.0 * a_size_max != 0.0;
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
@@ -395,7 +397,9 @@ macro_rules! text_and_icon_cull {
 macro_rules! text_and_icon_branch {
     () => {
         r"    if (v_is_icon != 0) {
-        fragColor = mln_fog(mln_light(texture(u_texture_icon, uv) * opacity, v_anchor.y, props.lighting_mix), v_anchor.x);
+        lowp vec4 iconSample = texture(u_texture_icon, uv);
+        lowp vec4 shaded = (v_is_icon == 2 ? fill_color * iconSample.a : iconSample) * opacity;
+        fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
         return;
     }
 "
@@ -460,7 +464,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "is_icon ? MLN_ELEM(drawableVector).texsize_icon : MLN_ELEM(drawableVector).texsize",
-        tail: symbol_sdf_vertex_tail!("    v_is_icon = int(is_icon);\n"),
+        tail: symbol_sdf_vertex_tail!("    v_is_icon = is_icon ? (is_tinted ? 2 : 1) : 0;\n"),
     },
     fragment: symbol_sdf_fragment! {
         decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in lowp int v_is_icon;\n"),

@@ -45,7 +45,6 @@ fn params() -> LayoutParams {
     LayoutParams {
         mode: MapMode::Static,
         pixel_ratio: 1.0,
-        view_zoom: 0.0,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         first_load: true,
     }
@@ -69,7 +68,6 @@ fn input<'a>(data: &'a TileData, groups: &'a [LayerGroup], available: &'a VecSet
         glyph_pbfs: true,
         world: &MERCATOR,
         available_images: available,
-        feature_states: None,
         params: params(),
     }
 }
@@ -104,34 +102,32 @@ fn discover_records_what_the_layouts_need() {
 }
 
 #[test]
-fn satisfied_by_checks_per_glyph_pbf_color_variants_and_missing_color_entries() {
+fn satisfied_by_checks_per_glyph_pbf_color_scales_and_missing_color_entries() {
     use std::collections::BTreeMap;
 
-    use crate::text::glyph::{ColorVariant, GlyphPosition};
+    use crate::text::glyph::GlyphPosition;
     use crate::text::tagged_string::font_stack_hash;
 
     let stack = vec!["Test".to_owned()];
     let stack_hash = font_stack_hash(&stack);
     let gid_a = GlyphID::from_char('A').unwrap();
     let gid_b = GlyphID::from_char('B').unwrap();
-    let red_1x = ColorVariant::new(1, [255, 0, 0, 255]);
-    let blue_2x = ColorVariant::new(2, [0, 0, 255, 255]);
 
     let mut deps = Dependencies::default();
-    deps.glyphs.record_pbf_glyphs(&stack, red_1x, &[], [gid_a]);
-    deps.glyphs.record_pbf_glyphs(&stack, blue_2x, &[], [gid_b]);
+    deps.glyphs.record_pbf_glyphs(&stack, 1, [gid_a]);
+    deps.glyphs.record_pbf_glyphs(&stack, 2, [gid_b]);
 
-    // Only A@red_1x is resolved (and B@blue_2x is explicitly missing = None):
-    // B does not require A's red_1x variant, and explicit None satisfies B.
+    // Only A@1x is resolved (and B@2x is explicitly missing = None):
+    // B does not require A's 1x scale, and explicit None satisfies B.
     let mut resolved = Resolved::default();
-    resolved.glyphs.color.insert(
-        stack_hash,
-        BTreeMap::from([((gid_a, red_1x), Some(GlyphPosition::default())), ((gid_b, blue_2x), None)]),
-    );
+    resolved
+        .glyphs
+        .color
+        .insert(stack_hash, BTreeMap::from([((gid_a, 1), Some(GlyphPosition::default())), ((gid_b, 2), None)]));
     assert!(deps.satisfied_by(&resolved));
 
-    // Removing B@blue_2x leaves B unsatisfied.
-    resolved.glyphs.color.get_mut(&stack_hash).unwrap().remove(&(gid_b, blue_2x));
+    // Removing B@2x leaves B unsatisfied.
+    resolved.glyphs.color.get_mut(&stack_hash).unwrap().remove(&(gid_b, 2));
     assert!(!deps.satisfied_by(&resolved));
 }
 
@@ -162,7 +158,6 @@ fn run(layers: &[Arc<dyn ErasedEvaluatedLayer>], available: &[&str], resolved: R
         available_images: Arc::new(available.iter().map(|id| (*id).to_owned()).collect()),
         data: DataInput::Full { key, data: Some(data()) },
         aux_tiles: Vec::new(),
-        feature_states: None,
         params: params(),
         resolved: Arc::new(resolved),
     };
@@ -238,13 +233,9 @@ fn dependencies_are_satisfied_once_each_is_answered() {
             glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
             shapes: VecMap::from([(
                 stack.clone(),
-                VecMap::from([(
-                    (GlyphFont::SYSTEM, TextOrientation::Horizontal),
-                    BTreeMap::from([(text.clone(), std::collections::BTreeSet::new())]),
-                )]),
+                VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text.clone(), 0)]))]),
             )]),
-            glyph_variants: VecMap::new(),
-            ..Default::default()
+            glyph_scales: VecMap::new(),
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()

@@ -13,7 +13,7 @@ use wasm_bindgen_futures::JsFuture;
 use crate::log_target;
 use crate::text::font_face_engine::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
 use crate::text::font_face_wire::{WireGlyph, WireMetrics};
-use crate::text::glyph::{ColorVariant, FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText};
 
 // A panic in the shaper traps its instance, and the trap is a JavaScript
@@ -47,8 +47,8 @@ extern "C" {
     #[wasm_bindgen(method, catch, js_name = glyphOf)]
     fn glyph_of(this: &Face, c: char) -> Result<Option<u16>, JsValue>;
 
-    #[wasm_bindgen(method, catch, js_name = colorGlyphInfo)]
-    fn color_glyph_info(this: &Face, code: u16) -> Result<i8, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = isColorGlyph)]
+    fn is_color_glyph(this: &Face, code: u16) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
@@ -66,12 +66,7 @@ extern "C" {
     fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = rasterizeColorBatch)]
-    fn rasterize_color_batch(
-        this: &Face,
-        codes: &[u16],
-        scales: &[u8],
-        foregrounds: &[u8],
-    ) -> Result<js_sys::Array, JsValue>;
+    fn rasterize_color_batch(this: &Face, codes: &[u16], scales: &[u8]) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn free(this: &Face) -> Result<(), JsValue>;
@@ -265,14 +260,12 @@ impl FontFaceShaper for ShaperFace {
         }
     }
 
-    fn color_glyph_info(&self, glyph: GlyphID) -> Option<bool> {
-        match self.face.color_glyph_info(glyph.code) {
-            Ok(0) => Some(false),
-            Ok(1) => Some(true),
-            Ok(_) => None,
+    fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+        match self.face.is_color_glyph(glyph.code) {
+            Ok(is_color) => is_color,
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Querying color glyph info failed");
-                None
+                false
             }
         }
     }
@@ -382,17 +375,13 @@ impl FontFaceShaper for ShaperFace {
         out
     }
 
-    fn rasterize_color_batch(&self, requests: &[(GlyphID, ColorVariant)]) -> Vec<Glyph> {
+    fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
         if requests.is_empty() {
             return Vec::new();
         }
         let codes: Vec<u16> = requests.iter().map(|(g, _)| g.code).collect();
-        let scales: Vec<u8> = requests.iter().map(|(_, v)| v.scale).collect();
-        let mut foregrounds = Vec::with_capacity(requests.len() * 4);
-        for &(_, v) in requests {
-            foregrounds.extend_from_slice(&v.foreground_rgba());
-        }
-        let parts = match self.face.rasterize_color_batch(&codes, &scales, &foregrounds) {
+        let scales: Vec<u8> = requests.iter().map(|&(_, scale)| scale).collect();
+        let parts = match self.face.rasterize_color_batch(&codes, &scales) {
             Ok(parts) => parts,
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch rasterizing color glyphs failed");

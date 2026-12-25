@@ -51,13 +51,6 @@ impl<T: StyleLayerType> EvaluatedLayer<T> {
         any.downcast().ok()
     }
 
-    /// Borrows `layer` as a `T` layer's values, or `None` for another type's.
-    #[must_use]
-    pub fn recover_ref(layer: &dyn ErasedEvaluatedLayer) -> Option<&Self> {
-        let any: &dyn Any = layer;
-        any.downcast_ref()
-    }
-
     /// The values of the layer `style` of `layer_type`, before evaluation.
     pub(crate) fn new(style: Arc<LayerStyle<T>>, layer_type: Arc<dyn ErasedLayerType>) -> Self {
         EvaluatedLayer::with_paint(style, Default::default(), layer_type)
@@ -134,7 +127,7 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     /// paint properties still call to `refs`.
     fn collect_evaluated_host_function_refs(&self, _refs: &mut VecSet<String>) {}
 
-    /// Writes the values for their type's `ErasedLayerType::read_evaluated`.
+    /// Writes the values for their type's [`ErasedLayerType::read_evaluated`].
     fn write(&self, w: &mut Writer<'_>);
 }
 

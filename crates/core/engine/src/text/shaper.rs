@@ -31,7 +31,7 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::GlyphID;
 #[cfg(feature = "font-face-shaper")]
-use crate::text::glyph::{ColorVariant, FontData, FontPalette, Glyph, GlyphFont};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
 /// and how far it moves the pen. A glyph shaped top to bottom has no offset,
@@ -173,11 +173,10 @@ impl Shaper {
         self.face.is_valid()
     }
 
-    /// Returns `Some(uses_foreground)` if `glyph` is a color glyph (`COLR`,
-    /// `sbix`, or `CBDT`), or `None` if it is a monochrome outline glyph.
+    /// Whether `glyph` is a color glyph (`COLR`, `sbix`, or `CBDT`).
     #[must_use]
-    pub fn color_glyph_info(&self, glyph: GlyphID) -> Option<bool> {
-        self.face.color_glyph_info(glyph.code)
+    pub fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+        self.face.is_color_glyph(glyph.code)
     }
 
     /// The glyph the font maps `c` to, unshaped: `None` unless it has one
@@ -189,18 +188,18 @@ impl Shaper {
     }
 
     /// The glyph's coverage at 24 px, before the signed distance field, or its
-    /// default-variant color bitmap.
+    /// default-scale color bitmap.
     #[must_use]
     pub fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
         self.face.rasterize_glyph(glyph)
     }
 
-    /// Rasterizes a color glyph at the requested [`ColorVariant`] (scale
-    /// bucket and `0xFFFF` foreground color), falling back to monochrome
-    /// coverage if the glyph has no color definition.
+    /// Rasterizes a color glyph at the requested physical scale bucket (`1`,
+    /// `2`, `4`, or `8`), falling back to monochrome coverage if the glyph has
+    /// no color definition.
     #[must_use]
-    pub fn rasterize_color_glyph(&self, glyph: GlyphID, variant: ColorVariant) -> Glyph {
-        self.face.rasterize_color_glyph(glyph, variant)
+    pub fn rasterize_color_glyph(&self, glyph: GlyphID, scale: u8) -> Glyph {
+        self.face.rasterize_color_glyph(glyph, scale)
     }
 
     fn plan(

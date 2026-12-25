@@ -12,7 +12,7 @@
 use std::num::NonZeroU16;
 
 use mln_engine::text::font_face_wire::{WireGlyph, WireMetrics};
-use mln_engine::text::glyph::{ColorVariant, FontData, FontPalette, GlyphBitmap, GlyphFont, GlyphID};
+use mln_engine::text::glyph::{FontData, FontPalette, GlyphBitmap, GlyphFont, GlyphID};
 use mln_engine::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 use mln_engine::text::{ShapeDirection, ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
@@ -97,16 +97,11 @@ impl Face {
         self.shaper.glyph_of(c).map(|glyph| glyph.code)
     }
 
-    /// Returns `-1` if `code` is a monochrome glyph, `0` if it is a color
-    /// glyph without `0xFFFF` foreground references, or `1` if it uses `0xFFFF`.
-    #[wasm_bindgen(js_name = colorGlyphInfo)]
+    /// Returns whether `code` is a color glyph (`COLR`, `sbix`, or `CBDT`).
+    #[wasm_bindgen(js_name = isColorGlyph)]
     #[must_use]
-    pub fn color_glyph_info(&self, code: u16) -> i8 {
-        match self.shaper.color_glyph_info(GlyphID::with_type(code, self.font)) {
-            None => -1,
-            Some(false) => 0,
-            Some(true) => 1,
-        }
+    pub fn is_color_glyph(&self, code: u16) -> bool {
+        self.shaper.is_color_glyph(GlyphID::with_type(code, self.font))
     }
 
     /// Rasterizes the glyph `code` as `[metrics, bitmap]`, the metrics a
@@ -182,17 +177,16 @@ impl Face {
         js_sys::Array::of2(&metrics, &bitmaps)
     }
 
-    /// Rasterizes a batch of color glyphs at per-request scales and `0xFFFF`
-    /// sRGBA foreground colors (`4` bytes per glyph in `foregrounds`). Any
-    /// glyph that falls back to a monochrome outline is SDF-transformed.
+    /// Rasterizes a batch of color glyphs at per-request physical scale
+    /// buckets (`1`, `2`, `4`, or `8`). Any glyph that falls back to a
+    /// monochrome outline is SDF-transformed.
     #[wasm_bindgen(js_name = rasterizeColorBatch)]
-    pub fn rasterize_color_batch(&self, codes: &[u16], scales: &[u8], foregrounds: &[u8]) -> js_sys::Array {
+    pub fn rasterize_color_batch(&self, codes: &[u16], scales: &[u8]) -> js_sys::Array {
         let mut metrics = Vec::with_capacity(codes.len() * WireMetrics::LEN);
         let mut bitmaps = Vec::new();
         let mut scratch = SdfScratch::default();
-        for ((&code, &scale), &fg) in codes.iter().zip(scales).zip(foregrounds.as_chunks::<4>().0) {
-            let variant = ColorVariant::new(scale, fg);
-            let glyph = self.shaper.rasterize_color_glyph(GlyphID::with_type(code, self.font), variant);
+        for (&code, &scale) in codes.iter().zip(scales) {
+            let glyph = self.shaper.rasterize_color_glyph(GlyphID::with_type(code, self.font), scale);
             match &glyph.bitmap {
                 GlyphBitmap::Alpha(alpha) => {
                     let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);

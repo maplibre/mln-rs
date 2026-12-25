@@ -109,11 +109,9 @@ fn job(style: &Arc<SourceStyle>, data: DataInput, resolved: Resolved) -> Run {
         available_images: Arc::new(VecSet::new()),
         data,
         aux_tiles: Vec::new(),
-        feature_states: None,
         params: LayoutParams {
             mode: MapMode::Static,
             pixel_ratio: 1.0,
-            view_zoom: 0.0,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
             first_load: true,
         },

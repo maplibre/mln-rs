@@ -314,7 +314,7 @@ pub(crate) fn glyph_advances<'a>(
             if advance > 0.01 { advance * options.scale + spacing } else { 0.0 }
         }
         Section::Text(options) => {
-            match c.glyph.and_then(|glyph| glyphs.lookup(options.font_stack_hash, glyph, options.color_variant)) {
+            match c.glyph.and_then(|glyph| glyphs.lookup(options.font_stack_hash, glyph, options.color_scale)) {
                 Some(glyph) => glyph.metrics.advance as f32 * options.scale + spacing,
                 None => 0.0,
             }
@@ -488,9 +488,6 @@ struct ShapedLine {
     /// How far an inline image reaches below a line of the line's largest
     /// scale.
     image_overflow: f32,
-    /// Whether any glyph on this line resolved to a `0xFFFF` foreground color
-    /// variant.
-    uses_foreground_color_glyphs: bool,
 }
 
 impl LineShaper<'_> {
@@ -505,10 +502,8 @@ impl LineShaper<'_> {
         let mut glyphs = Vec::with_capacity(line.len());
         let mut x = 0.0;
         let mut image_overflow = 0.0_f32;
-        let mut uses_foreground_color_glyphs = false;
         for (i, c) in line.chars().enumerate() {
             let (content, vertical, rect, metrics, scale, baseline_offset, advance, vertical_advance, offset);
-            let mut glyph_uses_foreground = false;
             match c.section {
                 Section::Text(section) | Section::Shaped { options: section, .. } => {
                     let Some(mut glyph) = c.glyph else { continue };
@@ -535,20 +530,9 @@ impl LineShaper<'_> {
                         glyph = GlyphID::with_type(form, section.font);
                     }
 
-                    let Some((position, uses_foreground)) =
-                        self.glyphs.lookup_with_foreground(section.font_stack_hash, glyph, section.color_variant)
-                    else {
-                        if self.glyphs.is_missing_foreground_glyph(
-                            section.font_stack_hash,
-                            glyph,
-                            section.color_variant,
-                        ) {
-                            uses_foreground_color_glyphs = true;
-                        }
+                    let Some(position) = self.glyphs.lookup(section.font_stack_hash, glyph, section.color_scale) else {
                         continue;
                     };
-                    uses_foreground_color_glyphs |= uses_foreground;
-                    glyph_uses_foreground = uses_foreground;
                     content = PositionedContent::Glyph(glyph);
                     rect = position.rect;
                     metrics = position.metrics;
@@ -587,6 +571,7 @@ impl LineShaper<'_> {
                         advance: if vertical { pixel_height } else { pixel_width },
                         texture_scale: [1.0, 1.0],
                         is_color: false,
+                        tint_with_text_color: false,
                     };
                     content = PositionedContent::Image(id.clone());
                     rect = image.padded_rect;
@@ -612,7 +597,6 @@ impl LineShaper<'_> {
                 rect,
                 metrics,
                 section_index: c.section_index,
-                uses_foreground: glyph_uses_foreground,
             });
             if vertical {
                 if vertical_advance > 0.01 {
@@ -622,7 +606,7 @@ impl LineShaper<'_> {
                 x += advance * scale + spacing;
             }
         }
-        ShapedLine { glyphs, end_x: x, image_overflow, uses_foreground_color_glyphs }
+        ShapedLine { glyphs, end_x: x, image_overflow }
     }
 }
 
@@ -640,7 +624,6 @@ fn shape_lines(
     let mut y = Shaping::Y_OFFSET;
     let mut max_line_length = 0.0_f32;
     let mut max_line_height = 0.0_f32;
-    let mut uses_foreground_color_glyphs = false;
 
     for line in lines {
         // Whitespace at a line's ends would throw off its justification.
@@ -652,9 +635,7 @@ fn shape_lines(
         }
 
         let max_scale = line.max_scale();
-        let ShapedLine { glyphs: mut line_glyphs, end_x, image_overflow, uses_foreground_color_glyphs: line_fg } =
-            shaper.shape_line(line, y, max_scale);
-        uses_foreground_color_glyphs |= line_fg;
+        let ShapedLine { glyphs: mut line_glyphs, end_x, image_overflow } = shaper.shape_line(line, y, max_scale);
         if !line_glyphs.is_empty() {
             // Not counting the spacing after the last glyph.
             max_line_length = max_line_length.max(end_x - options.spacing);
@@ -679,12 +660,14 @@ fn shape_lines(
     let mut verticalizable = false;
     let mut icons_in_text = false;
     let mut color_glyphs_in_text = false;
+    let mut fixed_color_glyphs_in_text = false;
     for glyph in positioned_lines.iter_mut().flat_map(|line| &mut line.glyphs) {
         glyph.x += shift.x;
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
         icons_in_text |= matches!(glyph.content, PositionedContent::Image(_)) || glyph.metrics.is_color;
         color_glyphs_in_text |= glyph.metrics.is_color;
+        fixed_color_glyphs_in_text |= glyph.metrics.is_color && !glyph.metrics.tint_with_text_color;
     }
 
     let [x, y] = options.offset;
@@ -696,7 +679,7 @@ fn shape_lines(
         verticalizable,
         icons_in_text,
         color_glyphs_in_text,
-        uses_foreground_color_glyphs,
+        fixed_color_glyphs_in_text,
     }
 }
 

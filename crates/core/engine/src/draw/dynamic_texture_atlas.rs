@@ -25,7 +25,7 @@ use crate::image::image_store::{ImageDependencies, ImageMap, ImageType};
 use crate::image::{ImageFrame, ImageFrames};
 use crate::log_target;
 use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
-use crate::text::glyph::{ColorGlyphMap, ColorVariant, Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
+use crate::text::glyph::{ColorGlyphMap, Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
 
 const EXTRA_PADDING: u16 = 1;
 const PADDING: u16 = ImagePosition::PADDING + EXTRA_PADDING;
@@ -104,16 +104,13 @@ type Release = (PageId, Vec<TextureHandle>);
 /// its bins.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BinUse {
-    /// A monochrome SDF glyph of a font stack on an alpha page.
-    Glyph(u64, GlyphID),
-    /// An RGBA glyph returned by a custom shaper without `color_glyph_info`,
-    /// packed onto an RGBA image page.
-    GlyphRgba(u64, GlyphID),
-    /// An RGBA color glyph variant of a font stack on an RGBA image page.
-    ColorGlyph(u64, GlyphID, ColorVariant),
-    /// A color glyph variant that fell back to a monochrome SDF outline on an
-    /// alpha page, scoped to its `(GlyphID, ColorVariant)`.
-    ColorGlyphAlpha(u64, GlyphID, ColorVariant),
+    /// A monochrome SDF glyph on an alpha page: `scale == 0` for an ordinary
+    /// glyph in `glyphs`, or `scale > 0` for a color glyph fallback at `scale`.
+    Glyph(u64, GlyphID, u8),
+    /// An RGBA color glyph on an RGBA image page: `scale == 0` for an RGBA
+    /// glyph returned by a custom shaper without `is_color_glyph`, or
+    /// `scale > 0` for a scaled color glyph in `color_glyphs`.
+    ColorGlyph(u64, GlyphID, u8),
     /// An image, as an icon or a pattern.
     Image(String, ImageType),
     /// The bin of a 1×1 page, for a layout with nothing on its page.
@@ -383,7 +380,7 @@ impl DynamicTextureAtlas {
                 if glyph.bitmap.is_color() {
                     let size = glyph_padded_size(glyph);
                     if size.width <= self.max_side && size.height <= self.max_side {
-                        color_drawn.push((BinUse::GlyphRgba(*font_stack, *id), glyph));
+                        color_drawn.push((BinUse::ColorGlyph(*font_stack, *id, 0), glyph));
                     } else {
                         tracing::warn!(
                             target: log_target::RENDER,
@@ -394,20 +391,20 @@ impl DynamicTextureAtlas {
                         );
                     }
                 } else {
-                    alpha_drawn.push((BinUse::Glyph(*font_stack, *id), glyph));
+                    alpha_drawn.push((BinUse::Glyph(*font_stack, *id, 0), glyph));
                 }
             }
         }
 
         for (font_stack, font_color_glyphs) in color_glyphs {
-            for (&(id, variant), glyph) in font_color_glyphs {
+            for (&(id, scale), glyph) in font_color_glyphs {
                 if !glyph.bitmap.valid() {
                     continue;
                 }
                 if glyph.bitmap.is_color() {
                     let size = glyph_padded_size(glyph);
                     if size.width <= self.max_side && size.height <= self.max_side {
-                        color_drawn.push((BinUse::ColorGlyph(*font_stack, id, variant), glyph));
+                        color_drawn.push((BinUse::ColorGlyph(*font_stack, id, scale), glyph));
                     } else {
                         tracing::warn!(
                             target: log_target::RENDER,
@@ -418,7 +415,7 @@ impl DynamicTextureAtlas {
                         );
                     }
                 } else {
-                    alpha_drawn.push((BinUse::ColorGlyphAlpha(*font_stack, id, variant), glyph));
+                    alpha_drawn.push((BinUse::Glyph(*font_stack, id, scale), glyph));
                 }
             }
         }
@@ -492,7 +489,7 @@ impl DynamicTextureAtlas {
         }
         for (&font_stack, font_color_glyphs) in color_glyphs {
             let font_positions = positions.color.entry(font_stack).or_default();
-            for (&(id, variant), glyph) in font_color_glyphs {
+            for (&(id, scale), glyph) in font_color_glyphs {
                 let position = if !glyph.bitmap.valid() {
                     Some(GlyphPosition { rect: RectU16::default(), metrics: glyph.metrics })
                 } else if glyph.bitmap.is_color() {
@@ -513,7 +510,7 @@ impl DynamicTextureAtlas {
                         metrics: glyph.metrics,
                     })
                 };
-                font_positions.insert((id, variant), position);
+                font_positions.insert((id, scale), position);
             }
         }
         (GlyphPage { positions, lease: glyph_lease, overflowed: alpha_failed || rgba_failed }, image_page)

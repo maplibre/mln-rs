@@ -5,7 +5,7 @@
 #![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
 use std::cell::{RefCell, RefMut};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -369,7 +369,7 @@ fn system_text(text: &str) -> GlyphDependencies {
     let text: Vec<char> = text.chars().collect();
     let shapes = VecMap::from([(
         test_stack(),
-        VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text, BTreeSet::new())]))]),
+        VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text, 0)]))]),
     )]);
     GlyphDependencies { shapes, ..Default::default() }
 }
@@ -729,10 +729,7 @@ fn font_face_dependencies() -> GlyphDependencies {
     let ids: GlyphIDs = [GlyphID::with_type(0, font_face())].into_iter().collect();
     let shapes = VecMap::from([(
         test_stack(),
-        VecMap::from([(
-            (font_face(), TextOrientation::Horizontal),
-            BTreeMap::from([(FACE_TEXT.to_vec(), BTreeSet::new())]),
-        )]),
+        VecMap::from([((font_face(), TextOrientation::Horizontal), BTreeMap::from([(FACE_TEXT.to_vec(), 0)]))]),
     )]);
     GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), shapes, ..Default::default() }
 }
@@ -1629,9 +1626,9 @@ fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
     );
 
     let mut texts = BTreeMap::new();
-    texts.insert(FACE_TEXT.to_vec(), BTreeSet::new());
+    texts.insert(FACE_TEXT.to_vec(), 0);
     for i in 0..8200u32 {
-        texts.insert(format!("l{i}").chars().collect(), BTreeSet::new());
+        texts.insert(format!("l{i}").chars().collect(), 0);
     }
     let deps = GlyphDependencies {
         glyphs: VecMap::from([(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect())]),
@@ -1774,11 +1771,10 @@ fn changing_language_preserves_fallback_face_glyphs_and_retries_missing_local_gl
 }
 
 /// A glyph classified as color whose color rasterization falls back to a
-/// monochrome outline is SDF-transformed, keyed by its requested variant so it
+/// monochrome outline is SDF-transformed, keyed by its requested scale so it
 /// does not mask other scales, and packed onto the alpha atlas page.
 #[test]
-fn color_glyph_alpha_fallback_is_sdf_transformed_and_variant_scoped() {
-    use super::ColorVariant;
+fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
     use crate::image::image_store::ImageMap;
     use crate::text::GlyphBitmap;
@@ -1796,8 +1792,8 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_variant_scoped() {
         fn glyph_of(&self, c: char) -> Option<GlyphID> {
             Some(GlyphID::with_type(c as u16, self.font))
         }
-        fn color_glyph_info(&self, _: GlyphID) -> Option<bool> {
-            Some(false)
+        fn is_color_glyph(&self, _: GlyphID) -> bool {
+            true
         }
         fn rasterize(&self, glyph: GlyphID) -> Glyph {
             let mut g = stub_glyph(glyph);
@@ -1825,8 +1821,6 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_variant_scoped() {
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     fixture.glyphs().set_url("");
 
-    let variant_2x = ColorVariant::scaled(2);
-    let variant_4x = ColorVariant::scaled(4);
     let mut deps = GlyphDependencies::default();
     deps.glyphs.insert(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect());
     deps.shapes
@@ -1834,29 +1828,29 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_variant_scoped() {
         .or_default()
         .entry((font_face(), TextOrientation::Horizontal))
         .or_default()
-        .insert(vec!['a'], [variant_2x].into_iter().collect());
+        .insert(vec!['a'], 2);
 
     let answer = fixture.answered(deps);
     let stack_hash = font_stack_hash(&test_stack());
     let mono_id = GlyphID::with_type(u16::from(b'a'), font_face());
     assert!(
         !answer.glyphs.get(&stack_hash).is_some_and(|m| m.contains_key(&mono_id)),
-        "variant-scoped alpha fallback must not enter unqualified monochrome map"
+        "scale-scoped alpha fallback must not enter unqualified monochrome map"
     );
-    let fallback = answer.color_glyphs[&stack_hash].get(&(mono_id, variant_2x)).expect("variant-scoped fallback");
+    let fallback = answer.color_glyphs[&stack_hash].get(&(mono_id, 2)).expect("scale-scoped fallback");
     assert!(!fallback.metrics.is_color);
     assert!(fallback.bitmap.as_alpha().is_some_and(AlphaImage::valid));
 
     // Packing routes the alpha fallback to the alpha page (not RGBA) and
-    // records it only for the requested scale variant, not other scales.
+    // records it only for the requested scale, not other scales.
     let mut atlas = DynamicTextureAtlas::new(512);
     let (glyph_page, _) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
-    let pos_2x = glyph_page.positions.lookup(stack_hash, mono_id, variant_2x).expect("2x fallback packed");
+    let pos_2x = glyph_page.positions.lookup(stack_hash, mono_id, 2).expect("2x fallback packed");
     assert!(!pos_2x.metrics.is_color, "fallback must pack as an alpha SDF glyph");
     assert!(pos_2x.rect.w > 0 && pos_2x.rect.h > 0);
     assert!(
-        !glyph_page.positions.has_glyph(stack_hash, mono_id, variant_4x),
+        !glyph_page.positions.has_glyph(stack_hash, mono_id, 4),
         "fallback at 2x must not satisfy a later 4x request"
     );
 }
@@ -1865,7 +1859,7 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_variant_scoped() {
 /// in `color_sources` is cleared so the recovered PBF glyph is used instead.
 #[test]
 fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
-    use super::ColorVariant;
+    use super::DEFAULT_COLOR_SCALE;
     use crate::text::GlyphBitmap;
 
     struct ColorFallbackShaper {
@@ -1876,13 +1870,13 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
         fn glyph_of(&self, c: char) -> Option<GlyphID> {
             (c == 'a').then(|| GlyphID::with_type(c as u16, self.font))
         }
-        fn color_glyph_info(&self, _: GlyphID) -> Option<bool> {
-            Some(false)
+        fn is_color_glyph(&self, _: GlyphID) -> bool {
+            true
         }
         fn rasterize(&self, glyph: GlyphID) -> Glyph {
             stub_glyph(glyph)
         }
-        fn rasterize_color_batch(&self, requests: &[(GlyphID, ColorVariant)]) -> Vec<Glyph> {
+        fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
             requests
                 .iter()
                 .map(|&(id, _)| Glyph {
@@ -1928,7 +1922,7 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
     let first = fixture.answered(dependencies(&['a']));
     let stack_hash = font_stack_hash(&test_stack());
     assert!(
-        first.color_glyphs.get(&stack_hash).is_some_and(|m| m.contains_key(&(gid('a'), ColorVariant::default()))),
+        first.color_glyphs.get(&stack_hash).is_some_and(|m| m.contains_key(&(gid('a'), DEFAULT_COLOR_SCALE))),
         "failed PBF falls back to color stand-in"
     );
 
@@ -1946,7 +1940,7 @@ fn pbf_recovery_clears_color_stand_in_and_uses_recovered_pbf_glyph() {
 
 #[test]
 fn color_glyph_cache_evicts_least_recently_used_entries_within_byte_budget() {
-    use super::{ColorGlyphCache, ColorVariant};
+    use super::ColorGlyphCache;
     use crate::text::GlyphBitmap;
 
     let mut cache = ColorGlyphCache::new(400);
@@ -1960,9 +1954,9 @@ fn color_glyph_cache_evicts_least_recently_used_entries_within_byte_budget() {
             metrics: GlyphMetrics { is_color: true, ..Default::default() },
         })
     };
-    let k1 = (GlyphID::with_type(1, font_face()), ColorVariant::new(2, [255, 0, 0, 255]));
-    let k2 = (GlyphID::with_type(1, font_face()), ColorVariant::new(2, [0, 255, 0, 255]));
-    let k3 = (GlyphID::with_type(1, font_face()), ColorVariant::new(2, [0, 0, 255, 255]));
+    let k1 = (GlyphID::with_type(1, font_face()), 1u8);
+    let k2 = (GlyphID::with_type(1, font_face()), 2u8);
+    let k3 = (GlyphID::with_type(1, font_face()), 4u8);
 
     // Each glyph bitmap is 200 bytes (50 RGBA pixels). Budget = 400 bytes -> holds 2 entries.
     cache.insert(k1, make_glyph(1, 50));
@@ -1971,15 +1965,15 @@ fn color_glyph_cache_evicts_least_recently_used_entries_within_byte_budget() {
     assert_eq!(cache.bytes(), 400);
 
     // Touch k1 so k2 becomes the least recently used entry.
-    assert!(cache.get(&k1).is_some());
+    assert!(cache.get(k1).is_some());
 
     // Inserting k3 evicts k2 (LRU) and retains k1 + k3 within the 400-byte budget.
     cache.insert(k3, make_glyph(1, 50));
     assert_eq!(cache.len(), 2);
     assert_eq!(cache.bytes(), 400);
-    assert!(cache.contains_key(&k1));
-    assert!(!cache.contains_key(&k2));
-    assert!(cache.contains_key(&k3));
+    assert!(cache.contains_key(k1));
+    assert!(!cache.contains_key(k2));
+    assert!(cache.contains_key(k3));
 
     // Empty / small fallback entries still charge a minimum footprint so their
     // count stays bounded by the budget.
@@ -1994,21 +1988,20 @@ fn color_glyph_cache_evicts_least_recently_used_entries_within_byte_budget() {
     small_cache.insert(k3, Arc::clone(&empty_glyph));
     assert_eq!(small_cache.len(), 2, "empty entries must be charged and evicted within budget");
     assert_eq!(small_cache.bytes(), 128);
-    assert!(!small_cache.contains_key(&k1));
+    assert!(!small_cache.contains_key(k1));
 
     // Lowering the budget evicts down to a single entry.
     cache.set_budget(200);
     assert_eq!(cache.len(), 1);
     assert_eq!(cache.bytes(), 200);
-    assert!(cache.contains_key(&k3));
+    assert!(cache.contains_key(k3));
 }
 
 /// Even when a single tile's color glyph batch exceeds the LRU cache budget,
-/// every requested variant is returned in the resolve answer instead of being
+/// every requested scale is returned in the resolve answer instead of being
 /// dropped by mid-batch eviction.
 #[test]
 fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget() {
-    use super::ColorVariant;
     use crate::text::GlyphBitmap;
 
     struct LargeColorShaper {
@@ -2024,26 +2017,26 @@ fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget()
         fn glyph_of(&self, c: char) -> Option<GlyphID> {
             Some(GlyphID::with_type(c as u16, self.font))
         }
-        fn color_glyph_info(&self, _: GlyphID) -> Option<bool> {
-            Some(true)
+        fn is_color_glyph(&self, _: GlyphID) -> bool {
+            true
         }
         fn rasterize(&self, glyph: GlyphID) -> Glyph {
             stub_glyph(glyph)
         }
-        fn rasterize_color_batch(&self, requests: &[(GlyphID, ColorVariant)]) -> Vec<Glyph> {
+        fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
             requests
                 .iter()
-                .map(|&(id, variant)| Glyph {
+                .map(|&(id, scale)| Glyph {
                     id,
                     // 400 bytes per glyph (100 RGBA pixels).
                     bitmap: GlyphBitmap::Color(mln_style::bitmap::PremultipliedImage::from_vec(
                         Size::new(10, 10),
-                        variant.foreground.unwrap_or([255, 255, 255, 255]).repeat(100),
+                        [scale, 0, 0, 255].repeat(100),
                     )),
                     metrics: GlyphMetrics {
                         width: 10,
                         height: 10,
-                        texture_scale: [1.0, 1.0],
+                        texture_scale: [f32::from(scale), f32::from(scale)],
                         is_color: true,
                         ..Default::default()
                     },
@@ -2071,15 +2064,12 @@ fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget()
         .with_data(FontData::from(b"font".to_vec()));
     {
         let mut glyphs = fixture.glyphs();
-        // Budget holds at most 1 glyph (400 bytes), while the tile asks for 3.
+        // Budget holds at most 1 glyph (400 bytes), while the tile asks for 3 scales.
         glyphs.set_color_cache_budget(400);
         glyphs.set_font_faces(Some(Arc::new(vec![face])));
         glyphs.set_url("");
     }
 
-    let v_red = ColorVariant::new(1, [255, 0, 0, 255]);
-    let v_green = ColorVariant::new(1, [0, 255, 0, 255]);
-    let v_blue = ColorVariant::new(1, [0, 0, 255, 255]);
     let mut deps = GlyphDependencies::default();
     deps.glyphs.insert(test_stack(), [GlyphID::with_type(0, font_face())].into_iter().collect());
     deps.shapes
@@ -2087,26 +2077,25 @@ fn color_glyph_resolve_returns_complete_batch_even_when_exceeding_cache_budget()
         .or_default()
         .entry((font_face(), TextOrientation::Horizontal))
         .or_default()
-        .insert(vec!['a'], [v_red, v_green, v_blue].into_iter().collect());
+        .insert(vec!['a'], 1 | 2 | 4);
 
     let answer = fixture.answered(deps);
     let stack_hash = font_stack_hash(&test_stack());
     let id = GlyphID::with_type(u16::from(b'a'), font_face());
     let color_map = &answer.color_glyphs[&stack_hash];
-    for variant in [v_red, v_green, v_blue] {
+    for scale in [1u8, 2, 4] {
         assert!(
-            color_map.contains_key(&(id, variant)),
-            "variant {variant:?} must not be dropped when batch exceeds LRU budget"
+            color_map.contains_key(&(id, scale)),
+            "scale {scale} must not be dropped when batch exceeds LRU budget"
         );
     }
 }
 
 /// An existing custom `FontFaceShaper` that relies on the default
-/// `color_glyph_info() -> None` and returns `GlyphBitmap::Color` from
+/// `is_color_glyph() -> false` and returns `GlyphBitmap::Color` from
 /// `rasterize` still packs onto the RGBA page instead of being dropped.
 #[test]
 fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
-    use super::ColorVariant;
     use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
     use crate::image::image_store::ImageMap;
     use crate::text::GlyphBitmap;
@@ -2165,7 +2154,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
         .or_default()
         .entry((font_face(), TextOrientation::Horizontal))
         .or_default()
-        .insert(vec!['a'], [ColorVariant::scaled(2)].into_iter().collect());
+        .insert(vec!['a'], 2);
 
     let answer = fixture.answered(deps);
     let stack_hash = font_stack_hash(&test_stack());
@@ -2173,7 +2162,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
     let mut atlas = DynamicTextureAtlas::new(512);
     let (glyph_page, image_page) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
-    let pos = glyph_page.positions.lookup(stack_hash, id, ColorVariant::scaled(2)).expect("legacy color glyph packed");
+    let pos = glyph_page.positions.lookup(stack_hash, id, 2).expect("legacy color glyph packed");
     assert!(pos.metrics.is_color);
     assert!(pos.rect.w > 0 && pos.rect.h > 0);
     assert_eq!(image_page.lease.texture_handles().len(), 1);

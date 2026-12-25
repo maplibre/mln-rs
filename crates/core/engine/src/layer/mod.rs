@@ -135,7 +135,7 @@ pub use crate::layer::feature_transform::{
     TransformPlanner,
 };
 pub use crate::layer::layer_drawing::BucketChanges;
-pub use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
+pub use crate::layer::layer_type::EvaluatedLayer;
 pub use crate::layer::layout::{BuildCx, Layout, LayoutCx, layers_by_id};
 pub use crate::layer::render_layer::{
     DynamicPlacementParams, EvaluateCx, Evaluation, FrameQuery, GroundDepth, Layer, LayerValues, OnTerrain, PrepareCx,

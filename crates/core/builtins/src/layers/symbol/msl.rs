@@ -82,6 +82,7 @@ FragmentStage vertex vertexMain(",
     const float2 a_tex = float2(vertx.data.xy);
     const float2 a_size = float2(vertx.data.zw);
     const float a_size_min = floor(a_size[0] * 0.5);
+    const float a_size_max = floor(a_size[1] * 0.5);
 ",
             $early_cull,
             r"
@@ -150,7 +151,7 @@ FragmentStage vertex vertexMain(",
 
     float size;
     if (!drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
-        size = mix(a_size_min, a_size[1], drawable.size_t) / 128.0;
+        size = mix(a_size_min, a_size_max, drawable.size_t) / 128.0;
     } else if (drawable.is_size_zoom_constant && !drawable.is_size_feature_constant) {
         size = a_size_min / 128.0;
     } else {
@@ -374,7 +375,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    const bool is_halo = drawable.draws_halo && instance_id == 0;
     const bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    const bool is_tinted = a_size[1] - 2.0 * a_size_max != 0.0;
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         return {
             .position     = float4(c_offscreen_degenerate_triangle_location,
@@ -388,8 +390,9 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (in.is_icon) {
-        const float4 shaded = float4(texture_icon.sample(texture_icon_sampler, uv) * opacity);
+        r"    if (in.is_icon != 0u) {
+        const float4 iconSample = texture_icon.sample(texture_icon_sampler, uv);
+        const float4 shaded = (in.is_icon == 2u ? float4(fill_color) * iconSample.a : iconSample) * opacity;
 #if defined(PROJECTION_GLOBE)
         const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
 #else
@@ -459,13 +462,13 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         symbol_vertex! {
-            stage: symbol_sdf_stage!("    bool is_icon [[flat]];\n"),
+            stage: symbol_sdf_stage!("    uint is_icon [[flat]];\n"),
             params: "thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS",
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
             texsize: "is_icon ? drawable.texsize_icon : drawable.texsize",
             tail: symbol_sdf_vertex_tail!(),
-            result: symbol_sdf_result!("        .is_icon      = is_icon,\n"),
+            result: symbol_sdf_result!("        .is_icon      = is_icon ? (is_tinted ? 2u : 1u) : 0u,\n"),
         },
         symbol_sdf_fragment!(text_and_icon_branch!()),
     ),

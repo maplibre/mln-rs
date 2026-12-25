@@ -11,14 +11,14 @@ use std::cell::Cell;
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
-use skrifa::font::glyph::bitmap::{BitmapSource, Pixels};
+use skrifa::font::glyph::bitmap::{BitmapGlyph, BitmapSource, Pixels};
 use skrifa::font::glyph::color::{Brush, ColorGlyph, ColorStop, CompositeMode, Extend, PaintSink};
 use skrifa::font::glyph::outline::{DrawOptions, OutlineGlyphs, TransformSink};
 use skrifa::raw::types::{BoundingBox, Matrix};
 use skrifa::{DrawMemory, GlyphId};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{ColorVariant, Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
 use crate::text::rasterize::{Outline, Segment, flatten_cubic, flatten_quad};
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
@@ -47,9 +47,22 @@ thread_local! {
     static COLR_SCRATCH: Cell<ColrScratch> = Cell::new(ColrScratch::default());
 }
 
-/// Paint sink that inspects only palette indices to detect whether a `COLR`
-/// glyph references the `0xFFFF` foreground sentinel.
-struct ForegroundDetector(bool);
+/// Paint sink that inspects whether a `COLR` glyph consists of a single
+/// `0xFFFF`-only fill with no compositing layers, so multiplying its final
+/// alpha mask by `text-color` on the GPU is equivalent to OpenType `COLR`
+/// evaluation for both opaque and translucent foreground colors.
+struct ForegroundDetector {
+    fill_count: usize,
+    uses_other: bool,
+}
+
+impl ForegroundDetector {
+    fn record_palette_index(&mut self, palette_index: u16) {
+        if palette_index != FOREGROUND_PALETTE_INDEX {
+            self.uses_other = true;
+        }
+    }
+}
 
 impl PaintSink for ForegroundDetector {
     fn push_transform(&mut self, _transform: Matrix<f32>) {}
@@ -57,36 +70,45 @@ impl PaintSink for ForegroundDetector {
     fn push_clip_glyph(&mut self, _glyph: GlyphId) {}
     fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {}
     fn pop_clip(&mut self) {}
-    fn push_layer(&mut self, _composite_mode: CompositeMode) {}
-    fn pop_layer_with_mode(&mut self, _composite_mode: CompositeMode) {}
+
+    fn push_layer(&mut self, _composite_mode: CompositeMode) {
+        self.uses_other = true;
+    }
+
+    fn pop_layer_with_mode(&mut self, _composite_mode: CompositeMode) {
+        self.uses_other = true;
+    }
 
     fn fill(&mut self, brush: Brush<'_>) {
-        if self.0 {
+        if self.uses_other {
+            return;
+        }
+        self.fill_count += 1;
+        if self.fill_count > 1 {
+            self.uses_other = true;
             return;
         }
         match brush {
-            Brush::Solid { palette_index, .. } => {
-                if palette_index == FOREGROUND_PALETTE_INDEX {
-                    self.0 = true;
-                }
-            }
+            Brush::Solid { palette_index, .. } => self.record_palette_index(palette_index),
             Brush::LinearGradient { color_stops, .. }
             | Brush::RadialGradient { color_stops, .. }
             | Brush::SweepGradient { color_stops, .. } => {
-                if color_stops.iter().any(|s| s.palette_index == FOREGROUND_PALETTE_INDEX) {
-                    self.0 = true;
+                for stop in color_stops {
+                    self.record_palette_index(stop.palette_index);
                 }
             }
         }
     }
 }
 
-/// Returns `true` if `color_glyph`'s paint graph references the `0xFFFF`
-/// foreground color sentinel.
-pub(crate) fn uses_foreground(color_glyph: &ColorGlyph<'_>) -> bool {
-    let mut detector = ForegroundDetector(false);
+/// Returns `true` if `color_glyph` performs a single `0xFFFF`-only fill with
+/// no compositing layers, so rasterizing it with white `[255; 4]` produces an
+/// exact coverage mask for GPU-side `text-color` tinting (for both opaque and
+/// translucent foreground colors).
+pub(crate) fn is_pure_foreground(color_glyph: &ColorGlyph<'_>) -> bool {
+    let mut detector = ForegroundDetector { fill_count: 0, uses_other: false };
     let _ = color_glyph.paint(&mut detector);
-    detector.0
+    detector.fill_count == 1 && !detector.uses_other
 }
 
 /// Returns whether this target can decode the pixel format of a bitmap strike.
@@ -94,15 +116,46 @@ pub(crate) fn supports_bitmap_pixels(pixels: Pixels<'_>) -> bool {
     matches!(pixels, Pixels::Bgra(_) | Pixels::Png(_))
 }
 
+/// Selects the best supported color bitmap strike (`BGRA` or `PNG`) for
+/// `glyph` in `font` at `ppem` (`None` picks the largest strike), filtering
+/// out monochrome/grayscale mask strikes before ranking by size.
+pub(crate) fn select_color_bitmap<'a>(
+    font: &'a skrifa::Font,
+    glyph: GlyphId,
+    ppem: Option<f32>,
+) -> Option<BitmapGlyph<'a>> {
+    let strikes = font.bitmap_strikes();
+    if !matches!(strikes.source(), Some(BitmapSource::Sbix | BitmapSource::Cbdt)) {
+        return None;
+    }
+    let requested = ppem.filter(|p| *p > 0.0).unwrap_or(f32::INFINITY);
+    let mut best: Option<BitmapGlyph<'a>> = None;
+    for strike in strikes.iter() {
+        let candidate = f32::from(strike.ppem());
+        let is_better = best.as_ref().is_none_or(|b| {
+            let best_ppem = f32::from(b.ppem());
+            (requested <= candidate && candidate < best_ppem) || (requested > best_ppem && candidate > best_ppem)
+        });
+        if is_better
+            && let Some(bitmap) = strike.get(glyph)
+            && supports_bitmap_pixels(bitmap.pixels())
+        {
+            best = Some(bitmap);
+        }
+    }
+    best
+}
+
 /// Rasterizes `glyph` as a `COLRv0`/`COLRv1` premultiplied RGBA glyph at
-/// `variant.scale * 24 px/em`, tinting any `0xFFFF` foreground references with
-/// `variant.foreground` and reading colors from `face`'s resolved `CPAL`
-/// palette.
+/// `scale * 24 px/em`, reading colors from `face`'s resolved `CPAL` palette.
+/// Pure-`0xFFFF` glyphs (without an explicit `palette-overrides[65535]` entry)
+/// are rasterized with white `[255; 4]` and marked `tint_with_text_color = true`
+/// so the symbol shader tints them dynamically from `text-color`.
 ///
 /// Returns `None` if the font has no `COLR`/`CPAL` definition for `glyph` or
 /// if painting fails (for example, on a malformed paint cycle), so the caller
 /// can fall back to bitmap strikes or monochrome outlines.
-pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorVariant) -> Option<Glyph> {
+pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> Option<Glyph> {
     let font = face.font()?;
     let palette = face.resolved_palette();
     if palette.is_empty() {
@@ -119,7 +172,7 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorV
     let advance = advance_1x.round().max(0.0) as u32;
 
     let extents = color_glyph.extents().ok()?;
-    let mut texture_scale = f64::from(variant.scale.max(1));
+    let mut texture_scale = f64::from(scale.max(1));
     let mut scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
 
     let bounds = |s: f64| {
@@ -173,13 +226,16 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorV
 
     let width = width_f as usize;
     let height = height_f as usize;
+    let tint_with_text_color = face.foreground_override().is_none() && is_pure_foreground(&color_glyph);
+    let foreground =
+        if tint_with_text_color { [255, 255, 255, 255] } else { face.foreground_override().unwrap_or([0, 0, 0, 255]) };
     let painted = COLR_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
         let result = paint_to_rgba(
             &color_glyph,
             font.outline_glyphs(),
             palette,
-            variant.foreground_rgba(),
+            foreground,
             scale_f64 as f32,
             left_px as f32,
             top_px as f32,
@@ -200,6 +256,7 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorV
         advance,
         texture_scale: [scale_1x, scale_1x],
         is_color: true,
+        tint_with_text_color,
     };
 
     Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(painted), metrics })
@@ -210,17 +267,13 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, variant: ColorV
 /// needed to avoid severe minification aliasing or exceeding `MAX_DIMENSION`.
 pub(crate) fn rasterize_bitmap_glyph(face: &Face, glyph: GlyphID, scale: u8) -> Option<Glyph> {
     let font = face.font()?;
-    let strikes = font.bitmap_strikes();
-    if !matches!(strikes.source(), Some(BitmapSource::Sbix | BitmapSource::Cbdt)) {
-        return None;
-    }
     let upem = font.units_per_em();
     if upem == 0 {
         return None;
     }
     let id = GlyphId::new(u32::from(glyph.code));
     let target_ppem = (SDF_FONT_SIZE as f32) * f32::from(scale.max(1));
-    let bitmap = strikes.select_bitmap(id, Some(target_ppem))?;
+    let bitmap = select_color_bitmap(font, id, Some(target_ppem))?;
     let ppem_x = f32::from(bitmap.ppem_x());
     let ppem_y = f32::from(bitmap.ppem_y());
     if ppem_x <= 0.0 || ppem_y <= 0.0 {
@@ -302,6 +355,7 @@ pub(crate) fn rasterize_bitmap_glyph(face: &Face, glyph: GlyphID, scale: u8) -> 
         advance,
         texture_scale: [texture_scale_x, texture_scale_y],
         is_color: true,
+        tint_with_text_color: false,
     };
 
     Some(Glyph { id: glyph, bitmap: GlyphBitmap::Color(img), metrics })

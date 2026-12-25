@@ -174,7 +174,6 @@ impl CoverStorage for CoverTileStorage<'_, '_> {
             let params = LayoutParams {
                 mode: self.parameters.mode,
                 pixel_ratio: self.parameters.pixel_ratio,
-                view_zoom: self.parameters.view.zoom() as f32,
                 subdivision_granularity: self.parameters.subdivision_granularity,
                 first_load: true,
             };

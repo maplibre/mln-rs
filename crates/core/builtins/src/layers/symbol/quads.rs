@@ -2,7 +2,7 @@ use glam::Vec2;
 use mln_engine::text::PositionedIcon;
 use mln_engine::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use mln_engine::text::constants::ONE_EM;
-use mln_engine::text::glyph::{GlyphID, PositionedContent, Shaping};
+use mln_engine::text::glyph::{PositionedContent, Shaping};
 use mln_style::image::ImageStretch;
 use mln_style::math::deg2radf;
 use mln_style::types::{SymbolPlacementType, TextRotationAlignmentType};
@@ -24,10 +24,9 @@ pub(crate) struct SymbolQuad {
     /// The glyph's offset along a line it follows.
     pub(crate) glyph_offset: Vec2,
     pub(crate) is_sdf: bool,
-    /// For a `0xFFFF` foreground-tinted color glyph, its glyph ID so shared
-    /// buckets can patch per-layer atlas rects for non-leader layers (fits
-    /// inside padding next to `is_sdf`).
-    pub(crate) foreground_glyph: Option<GlyphID>,
+    /// True for pure-`0xFFFF` color glyphs rasterized as a white coverage mask
+    /// that the symbol shader tints with the layer's `text-color`.
+    pub(crate) tint_with_text_color: bool,
     pub(crate) section_index: usize,
     /// The smallest scale of a stretched icon, where its fixed parts fill it.
     pub(crate) min_font_scale: Vec2,
@@ -189,9 +188,9 @@ pub(crate) fn icon_quads(
             pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
             is_sdf: image.sdf,
+            tint_with_text_color: false,
             section_index: 0,
             min_font_scale,
-            foreground_glyph: None,
         }
     };
 
@@ -330,10 +329,7 @@ pub(crate) fn glyph_quads(
             }
 
             let [tl, tr, bl, br] = corners;
-            let foreground_glyph = match (&glyph.content, glyph.uses_foreground) {
-                (PositionedContent::Glyph(gid), true) => Some(*gid),
-                _ => None,
-            };
+            let tint_with_text_color = !is_sdf && glyph.metrics.tint_with_text_color;
             quads.push(SymbolQuad {
                 tl,
                 tr,
@@ -344,7 +340,7 @@ pub(crate) fn glyph_quads(
                 pixel_offset_br: Vec2::ZERO,
                 glyph_offset,
                 is_sdf,
-                foreground_glyph,
+                tint_with_text_color,
                 section_index: glyph.section_index,
                 min_font_scale: Vec2::ZERO,
             });
@@ -357,7 +353,7 @@ pub(crate) fn glyph_quads(
 #[cfg(test)]
 mod tests {
     use approx::assert_ulps_eq;
-    use mln_engine::text::glyph::{GlyphMetrics, PositionedGlyph, PositionedLine};
+    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
 
     use super::*;
 
@@ -373,7 +369,6 @@ mod tests {
             rect,
             metrics,
             section_index: 0,
-            uses_foreground: false,
         }
     }
 
@@ -390,6 +385,7 @@ mod tests {
             advance: 24,
             texture_scale: [1.0, 1.0],
             is_color: false,
+            tint_with_text_color: false,
         };
 
         let mut metrics2x = metrics1x;
@@ -455,6 +451,7 @@ mod tests {
             advance: 24,
             texture_scale: [2.0, 1.0],
             is_color: true,
+            tint_with_text_color: false,
         };
         // 48x24 bitmap + 1px atlas padding on each side -> 50x26 rect.
         let positioned = PositionedGlyph {
@@ -466,7 +463,6 @@ mod tests {
             rect: RectU16 { x: 0, y: 0, w: 50, h: 26 },
             metrics,
             section_index: 0,
-            uses_foreground: false,
         };
         let shaped = Shaping {
             lines: vec![PositionedLine { glyphs: vec![positioned], line_offset: 0.0 }],

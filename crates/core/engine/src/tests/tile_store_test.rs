@@ -383,23 +383,17 @@ fn queries_and_feature_state_read_the_shown_contents() {
     // A feature state edit reaches the shown contents, over their data.
     let mut state = mln_style::feature::FeatureState::new();
     state.insert("hover".to_owned(), mln_style::feature::Value::Bool(true));
-    let (source, ctx) = tile.store.source_mut(key).expect("the source");
+    let (source, _) = tile.store.source_mut(key).expect("the source");
     source.info.feature_state.update_state(None, "1", &state);
-    source.coalesce_feature_state(&mut ChangedBuckets::default(), ctx);
+    source.coalesce_feature_state(&mut ChangedBuckets::default());
     let version = source.info.feature_state.version();
     let shown_version = |tile: &OneTile| tile.tile().shown.as_ref().expect("contents").feature_state_version;
     // Not rendered, so the coalesce left it.
     assert_eq!(shown_version(&tile), 0);
     tile.with(|tile| {
         let (info, tile) = tile.parts();
-        info.feature_state.coalesce_changes(
-            |apply| {
-                if let Some(shown) = tile.shown.as_mut() {
-                    let _ = apply(shown);
-                }
-            },
-            &mut ChangedBuckets::default(),
-        );
+        info.feature_state
+            .coalesce_changes(|apply| tile.shown.as_mut().into_iter().for_each(apply), &mut ChangedBuckets::default());
     });
     assert_eq!(shown_version(&tile), version);
 

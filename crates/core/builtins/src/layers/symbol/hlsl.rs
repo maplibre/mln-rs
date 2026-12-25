@@ -60,6 +60,7 @@ Varyings main(",
     float2 a_tex = data.xy;
     float2 a_size = data.zw;
     float a_size_min = floor(a_size[0] * 0.5);
+    float a_size_max = floor(a_size[1] * 0.5);
 ",
             $early_cull,
             r"
@@ -130,7 +131,7 @@ Varyings main(",
     int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
     float size;
     if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = lerp(a_size_min, a_size[1], drawableVector[ubo_index].size_t) / 128.0;
+        size = lerp(a_size_min, a_size_max, drawableVector[ubo_index].size_t) / 128.0;
     } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
         size = a_size_min / 128.0;
     } else {
@@ -386,7 +387,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    bool is_halo = drawableVector[ubo_index].draws_halo != 0 && (instance_id + first_instance) == 0u;
     bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    bool is_tinted = a_size[1] - 2.0 * a_size_max != 0.0;
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         output.position = float4(-2.0, -2.0, -2.0, 1.0);
         return output;
@@ -398,12 +400,14 @@ macro_rules! text_and_icon_cull {
 macro_rules! text_and_icon_branch {
     () => {
         r"    if (input.is_icon != 0) {
+        float4 iconSample = texture_icon_texture.Sample(texture_icon_sampler, uv);
+        float4 shaded = (input.is_icon == 2 ? fill_color * iconSample.a : iconSample) * opacity;
 #ifdef PROJECTION_GLOBE
         float ndotl = mln_globe_ndotl(input.globe_normal);
 #else
         float ndotl = paintParams.light_ambient.w;
 #endif
-        return mln_fog_at(mln_light(texture_icon_texture.Sample(texture_icon_sampler, uv) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
     }
 "
     };
@@ -420,7 +424,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
             texsize: "is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize",
-            tail: symbol_sdf_vertex_tail!("    output.is_icon = int(is_icon);\n"),
+            tail: symbol_sdf_vertex_tail!("    output.is_icon = is_icon ? (is_tinted ? 2 : 1) : 0;\n"),
         },
     ],
     fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],

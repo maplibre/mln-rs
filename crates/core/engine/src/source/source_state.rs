@@ -9,7 +9,7 @@ use mln_style::collections::VecMap;
 use mln_style::feature::FeatureState;
 use mln_style::hash::HashMap;
 
-use crate::layer::bucket::{FeatureStates, LayerFeatureStates, LayoutFeatureStates};
+use crate::layer::bucket::{FeatureStates, LayerFeatureStates};
 use crate::layer::layer_drawing::ChangedBuckets;
 
 /// What holds a source's feature state: a tile's buckets.
@@ -17,11 +17,9 @@ pub(crate) trait FeatureStateTarget {
     /// The [`SourceFeatureState`] version the buckets hold; 0 for buckets
     /// that have none.
     fn feature_state_version(&mut self) -> &mut u64;
-    /// Brings the buckets to `states`, adds those whose vertex data that
-    /// changed to `changed`, and returns whether any updated bucket requires
-    /// a relayout (e.g. a symbol bucket with `COLR` `0xFFFF` foreground
-    /// glyphs).
-    fn set_feature_state(&mut self, states: &LayerFeatureStates, changed: &mut ChangedBuckets) -> bool;
+    /// Brings the buckets to `states`, and adds those whose vertex data that
+    /// changed to `changed`.
+    fn set_feature_state(&mut self, states: &LayerFeatureStates, changed: &mut ChangedBuckets);
 }
 
 /// The feature state of a map's sources, as the map's updates carry it: by
@@ -172,11 +170,6 @@ impl Drop for StatesNode {
 #[derive(Debug, Default)]
 pub(crate) struct SourceFeatureState {
     current_states: LayerFeatureStates,
-    /// Deterministic snapshot of `current_states` for layout jobs, built lazily
-    /// in [`snapshot`](Self::snapshot) so frames without new layouts avoid
-    /// cloning feature state.
-    snapshot: Option<Arc<LayoutFeatureStates>>,
-    snapshot_dirty: bool,
     state_changes: LayerFeatureStates,
     deleted_states: LayerFeatureStates,
     /// Goes up in each `coalesce_changes` call that has changes.
@@ -410,7 +403,7 @@ impl SourceFeatureState {
     /// it passes more than once gets nothing after the first.
     pub(crate) fn coalesce_changes<T: FeatureStateTarget>(
         &mut self,
-        for_each_tile: impl FnOnce(&mut dyn FnMut(&mut T) -> bool),
+        for_each_tile: impl FnOnce(&mut dyn FnMut(&mut T)),
         changed: &mut ChangedBuckets,
     ) {
         let mut changes: LayerFeatureStates = LayerFeatureStates::default();
@@ -454,46 +447,17 @@ impl SourceFeatureState {
 
         if !changes.is_empty() {
             self.version += 1;
-            self.snapshot = None;
-            self.snapshot_dirty = true;
         }
 
         for_each_tile(&mut |tile| {
             let tile_version = *tile.feature_state_version();
             if tile_version == self.version {
-                return false;
+                return;
             }
             let previous = !changes.is_empty() && tile_version != 0 && tile_version + 1 == self.version;
-            let relayout = tile.set_feature_state(if previous { &changes } else { &self.current_states }, changed);
+            tile.set_feature_state(if previous { &changes } else { &self.current_states }, changed);
             *tile.feature_state_version() = self.version;
-            relayout
         });
-    }
-
-    fn rebuild_snapshot(&mut self) {
-        let mut snapshot = LayoutFeatureStates::new();
-        for (source_layer, features) in &self.current_states {
-            let mut layer_map = VecMap::new();
-            for (feature_id, state) in features {
-                if !state.is_empty() {
-                    layer_map.insert(feature_id.clone(), state.clone());
-                }
-            }
-            if !layer_map.is_empty() {
-                snapshot.insert(source_layer.clone(), layer_map);
-            }
-        }
-        self.snapshot = (!snapshot.is_empty()).then(|| Arc::new(snapshot));
-    }
-
-    /// Deterministic snapshot of the source's current feature states for
-    /// layout jobs, or `None` when no feature has state set.
-    pub(crate) fn snapshot(&mut self) -> Option<Arc<LayoutFeatureStates>> {
-        if self.snapshot_dirty {
-            self.rebuild_snapshot();
-            self.snapshot_dirty = false;
-        }
-        self.snapshot.clone()
     }
 
     /// The state the source's buckets show, as of the last
@@ -647,9 +611,8 @@ mod tests {
         fn feature_state_version(&mut self) -> &mut u64 {
             &mut self.version
         }
-        fn set_feature_state(&mut self, states: &LayerFeatureStates, _changed: &mut ChangedBuckets) -> bool {
+        fn set_feature_state(&mut self, states: &LayerFeatureStates, _changed: &mut ChangedBuckets) {
             self.applied.borrow_mut().push(states.clone());
-            false
         }
     }
 
@@ -661,11 +624,7 @@ mod tests {
 
     fn render_frame(state: &mut SourceFeatureState, tiles: &mut [&mut StubTile]) {
         state.coalesce_changes::<StubTile>(
-            |apply| {
-                for tile in tiles.iter_mut() {
-                    let _ = apply(tile);
-                }
-            },
+            |apply| tiles.iter_mut().for_each(|tile| apply(tile)),
             &mut ChangedBuckets::default(),
         );
     }

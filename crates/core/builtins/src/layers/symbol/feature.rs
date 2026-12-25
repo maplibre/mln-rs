@@ -6,8 +6,6 @@ use std::borrow::Cow;
 
 use mln_engine::text::TaggedString;
 use mln_engine::tile::cut::AncestorFeature;
-use mln_style::collections::VecMap;
-use mln_style::color::Color;
 use mln_style::expression::image::Image;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef};
 use mln_style::geometry::FeatureType;
@@ -60,10 +58,6 @@ pub(crate) struct SymbolFeature {
     /// Whether [`Self::geometry`] is in an overzoomed ancestor tile's units
     /// (from [`Uncut`](mln_engine::tile::Uncut)) rather than this tile's units.
     pub(crate) in_ancestor_units: bool,
-    /// Per-layer evaluated `text-color` overrides for non-leader layers in a
-    /// shared symbol bucket whose `text-color` differs from the leader's.
-    /// `None` for single-layer buckets.
-    pub(crate) layer_text_colors: Option<Box<VecMap<String, Color>>>,
 }
 
 impl SymbolFeature {
@@ -78,7 +72,6 @@ impl SymbolFeature {
             sort_key: 0.0,
             index: 0,
             in_ancestor_units: false,
-            layer_text_colors: None,
         }
     }
 

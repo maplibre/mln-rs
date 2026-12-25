@@ -83,6 +83,7 @@ fn main(",
     let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
     let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
     let a_size_min = floor(a_size.x * 0.5);
+    let a_size_max = floor(a_size.y * 0.5);
 ",
             $early_cull,
             r"
@@ -156,7 +157,7 @@ fn main(",
     let size_feature_constant = drawable.is_size_feature_constant != 0;
     var size: f32;
     if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
+        size = mix(a_size_min, a_size_max, drawable.size_t) / 128.0;
     } else if (size_zoom_constant && !size_feature_constant) {
         size = a_size_min / 128.0;
     } else {
@@ -415,7 +416,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    let is_halo = drawable.draws_halo != 0 && instance_index == 0u;
     let is_icon = a_size.x - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    let is_tinted = a_size.y - 2.0 * a_size_max != 0.0;
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
@@ -430,12 +432,13 @@ macro_rules! text_and_icon_branch {
     () => {
         r"    if (in.is_icon != 0u) {
         let iconSample = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
+        let shaded = select(iconSample, fill_color * iconSample.a, in.is_icon == 2u) * opacity;
 #ifdef PROJECTION_GLOBE
         let ndotl = mln_globe_ndotl(in.globe_normal);
 #else
         let ndotl = paintParams.light_ambient.w;
 #endif
-        return mln_fog_at(mln_light(iconSample * opacity, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
     }
 "
     };
@@ -448,7 +451,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "select(drawable.texsize, drawable.texsize_icon, is_icon)",
-        tail: symbol_sdf_vertex_tail!("    out.is_icon = select(0u, 1u, is_icon);\n"),
+        tail: symbol_sdf_vertex_tail!("    out.is_icon = select(0u, select(1u, 2u, is_tinted), is_icon);\n"),
     }),
     fragment: Some(symbol_sdf_fragment! {
         varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),

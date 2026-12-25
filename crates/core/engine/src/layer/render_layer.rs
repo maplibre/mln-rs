@@ -877,6 +877,14 @@ pub trait Layer: Sized + 'static {
         Evaluation::TRANSLUCENT
     }
 
+    /// Additional render passes required by a tile's loaded data beyond what
+    /// [`Layer::evaluate`] could tell from the style alone (for example, a
+    /// symbol bucket containing fixed-color glyphs when `text-color` is
+    /// transparent).
+    fn tile_passes(&self, _data: TileData<'_, Self>) -> Passes {
+        Passes::EMPTY
+    }
+
     /// Custom terrain surface shading for this layer's drapes in `frame`,
     /// whose draws then put view-independent data in them while
     /// [`LayerFrame::drape_lit`] is true; `None` for a layer whose drapes
@@ -1225,7 +1233,7 @@ impl<L: Layer> Hosted<L> {
             && self.base.evaluation.repaint == Repaint::Idle
             && !self.base.evaluation.reads_collision_shapes;
 
-        if self.values.evaluated.render_passes.is_empty() {
+        if self.base.passes.is_empty() {
             if !can_retain {
                 match into {
                     DrawsFor::Map(_) => {
@@ -1726,8 +1734,9 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         };
         base.found = start..parameters.found.len();
         let prev_passes = base.passes;
+        base.passes = base.evaluation.passes();
         for data in tiles.iter().filter_map(|tile| tile.data()) {
-            base.passes |= <L::Input as Find<L::Style>>::passes(data);
+            base.passes |= <L::Input as Find<L::Style>>::passes(data) | layer.tile_passes(data);
         }
         if base.passes != prev_passes {
             *draws_dirty = true;

@@ -29,7 +29,6 @@ use parking_lot::Mutex;
 use crate::Registry;
 use crate::exec::panic;
 use crate::image::decoder;
-use crate::layer::bucket::LayoutFeatureStates;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::feature_transform::SourceTransforms;
 use crate::layer::group_by_layout::{LayerGroup, group_layers_with_transforms};
@@ -162,8 +161,6 @@ pub(crate) struct LayoutJob {
     /// Auxiliary source tiles read by feature transforms attached to this
     /// source's layers.
     pub(crate) aux_tiles: Vec<AuxTileInput>,
-    /// The source's current feature states, when non-empty.
-    pub(crate) feature_states: Option<Arc<LayoutFeatureStates>>,
     pub(crate) params: LayoutParams,
     /// Every resolved dependency the layout may use: empty on a first try,
     /// the previous layout's on a relayout, the answer to `NeedsDeps` on a
@@ -428,7 +425,7 @@ fn layout(
     mut cache: Option<&mut DataCache>,
     memo: Option<&DiscoveryMemo>,
 ) -> (JobResult, JobTimes) {
-    let LayoutJob { style, available_images, data, aux_tiles, feature_states, params, resolved } = job;
+    let LayoutJob { style, available_images, data, aux_tiles, params, resolved } = job;
     let mut times = JobTimes::default();
     let resolve_data = |input: DataInput, cache: &mut Option<&mut DataCache>| -> Option<Option<TileData>> {
         match (input, cache.as_deref_mut()) {
@@ -469,7 +466,6 @@ fn layout(
         glyph_pbfs: !style.glyph_url.is_empty(),
         world: &style.world,
         available_images: &available_images,
-        feature_states: feature_states.as_deref(),
         params,
     };
 

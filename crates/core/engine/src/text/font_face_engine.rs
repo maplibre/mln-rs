@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::text::glyph::{ColorVariant, FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 use crate::text::{ShapeDirection, ShapedText};
 
@@ -49,17 +49,16 @@ pub trait FontFaceShaper {
     /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
 
-    /// Returns `Some(uses_foreground)` if `glyph` is a color glyph (`COLR`,
-    /// `sbix`, or `CBDT`), or `None` if it is a monochrome outline glyph.
-    fn color_glyph_info(&self, _glyph: GlyphID) -> Option<bool> {
-        None
+    /// Whether `glyph` is a color glyph (`COLR`, `sbix`, or `CBDT`).
+    fn is_color_glyph(&self, _glyph: GlyphID) -> bool {
+        false
     }
 
-    /// Rasterizes a batch of color glyph requests `(glyph, variant)` into
-    /// premultiplied RGBA bitmaps at each request's scale and foreground color.
-    /// Any glyph that falls back to a monochrome outline is SDF-transformed so
-    /// the caller can route it directly to the monochrome atlas.
-    fn rasterize_color_batch(&self, requests: &[(GlyphID, ColorVariant)]) -> Vec<Glyph> {
+    /// Rasterizes a batch of color glyph requests `(glyph, scale)` into
+    /// premultiplied RGBA bitmaps at each request's physical scale bucket
+    /// (`1, 2, 4, 8`). Any glyph that falls back to a monochrome outline is
+    /// SDF-transformed so the caller can route it directly to the alpha atlas.
+    fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
         requests
             .iter()
@@ -198,7 +197,7 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
     use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
-    use crate::text::glyph::{ColorVariant, FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
+    use crate::text::glyph::{FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
     use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
@@ -278,16 +277,16 @@ mod in_process {
             self.rasterize_glyph(glyph)
         }
 
-        fn color_glyph_info(&self, glyph: GlyphID) -> Option<bool> {
-            Shaper::color_glyph_info(self, glyph)
+        fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+            Shaper::is_color_glyph(self, glyph)
         }
 
-        fn rasterize_color_batch(&self, requests: &[(GlyphID, ColorVariant)]) -> Vec<Glyph> {
+        fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
             let mut scratch = SdfScratch::default();
             requests
                 .iter()
-                .map(|&(glyph_id, variant)| {
-                    let mut glyph = self.rasterize_color_glyph(glyph_id, variant);
+                .map(|&(glyph_id, scale)| {
+                    let mut glyph = self.rasterize_color_glyph(glyph_id, scale);
                     if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
                         let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);
                         glyph.bitmap =

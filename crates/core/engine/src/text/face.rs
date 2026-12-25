@@ -2,11 +2,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use skrifa::font::glyph::bitmap::BitmapSource;
 use skrifa::font::glyph::color::PaletteType;
 use skrifa::{Font, GlyphId, HintOptions, ScalerFont};
 
-use crate::text::glyph::{ColorVariant, FontData, FontPalette, Glyph, GlyphID};
+use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontData, FontPalette, Glyph, GlyphID};
 
 /// The size glyphs are drawn and shaped at, in pixels per em.
 pub(crate) const SDF_FONT_SIZE: i32 = 24;
@@ -23,6 +22,9 @@ pub(crate) struct Face {
     /// `FontPalette` selection and any per-index overrides. Empty if the font
     /// has no `CPAL` table.
     resolved_palette: Arc<[[u8; 4]]>,
+    /// Explicit face-level override for OpenType `0xFFFF` foreground color
+    /// (`palette-overrides: { "65535": ... }`), if configured.
+    foreground_override: Option<[u8; 4]>,
     /// The outlines from CoreText, at the face's weight, of a system font
     /// whose outlines are in a format the map doesn't read.
     #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
@@ -85,10 +87,13 @@ impl Face {
         let font = font.map(|font| crate::text::weight::with_variations(font, weight, italic, variations));
         let resolved_palette =
             font.as_ref().map_or_else(|| Arc::from([]), |font| resolve_cpal_palette(font, palette, palette_overrides));
+        let foreground_override =
+            palette_overrides.iter().rev().find(|&&(index, _)| index == 0xFFFF).map(|&(_, rgba)| rgba);
         Face {
             font,
             scaler: Arc::default(),
             resolved_palette,
+            foreground_override,
             #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
             core_text_outlines,
         }
@@ -112,6 +117,12 @@ impl Face {
         &self.resolved_palette
     }
 
+    /// Face-level override for `0xFFFF` foreground color, if configured.
+    #[must_use]
+    pub(crate) fn foreground_override(&self) -> Option<[u8; 4]> {
+        self.foreground_override
+    }
+
     /// The hinted glyph loader of a valid face: the font's own hinting, or
     /// the autohinter for a font that has none.
     pub(crate) fn scaler(&self) -> Option<&ScalerFont> {
@@ -122,25 +133,18 @@ impl Face {
         )
     }
 
-    /// Returns `Some(uses_foreground)` if `index` is a color glyph (`COLRv0`,
-    /// `COLRv1`, `sbix`, or `CBDT`/`CBLC`), or `None` for a monochrome glyph.
+    /// Whether `index` is a color glyph (`COLRv0`, `COLRv1`, `sbix`, or
+    /// `CBDT`/`CBLC`).
     #[must_use]
-    pub(crate) fn color_glyph_info(&self, index: u16) -> Option<bool> {
-        let font = self.font()?;
+    pub(crate) fn is_color_glyph(&self, index: u16) -> bool {
+        let Some(font) = self.font() else {
+            return false;
+        };
         let id = GlyphId::new(u32::from(index));
-        if !self.resolved_palette.is_empty()
-            && let Some(color_glyph) = font.color_glyphs().get(id)
-        {
-            return Some(crate::text::colr::uses_foreground(&color_glyph));
+        if !self.resolved_palette.is_empty() && font.color_glyphs().get(id).is_some() {
+            return true;
         }
-        let strikes = font.bitmap_strikes();
-        if matches!(strikes.source(), Some(BitmapSource::Sbix | BitmapSource::Cbdt))
-            && let Some(bitmap) = strikes.select_bitmap(id, None)
-            && crate::text::colr::supports_bitmap_pixels(bitmap.pixels())
-        {
-            return Some(false);
-        }
-        None
+        crate::text::colr::select_color_bitmap(font, id, None).is_some()
     }
 
     /// The index of the glyph the font maps `c` to, if the map can draw it:
@@ -150,7 +154,7 @@ impl Face {
     pub(crate) fn glyph_of(&self, c: char) -> Option<u16> {
         let glyph = self.font()?.charmap().map_unicode(c)?;
         let index = u16::try_from(glyph.to_u32()).ok().filter(|&index| index != 0)?;
-        if self.color_glyph_info(index).is_some() {
+        if self.is_color_glyph(index) {
             return Some(index);
         }
         #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
@@ -169,12 +173,12 @@ impl Face {
 
     #[must_use]
     pub(crate) fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
-        crate::text::rasterize::rasterize_glyph_with_variant(self, glyph, ColorVariant::default())
+        crate::text::rasterize::rasterize_glyph_at_scale(self, glyph, DEFAULT_COLOR_SCALE)
     }
 
     #[must_use]
-    pub(crate) fn rasterize_color_glyph(&self, glyph: GlyphID, variant: ColorVariant) -> Glyph {
-        crate::text::rasterize::rasterize_glyph_with_variant(self, glyph, variant)
+    pub(crate) fn rasterize_color_glyph(&self, glyph: GlyphID, scale: u8) -> Glyph {
+        crate::text::rasterize::rasterize_glyph_at_scale(self, glyph, scale)
     }
 }
 

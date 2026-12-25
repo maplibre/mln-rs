@@ -12,9 +12,6 @@ pub struct BucketParameters {
     pub(crate) tile_id: OverscaledTileID,
     pub(crate) mode: MapMode,
     pub(crate) pixel_ratio: f32,
-    /// The map's current view zoom, used when baking zoom-dependent foreground
-    /// color glyphs (`COLR` `0xFFFF`) to match paint-time interpolation.
-    pub(crate) view_zoom: f32,
     /// The style's global state, used by "global-state" expressions.
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,

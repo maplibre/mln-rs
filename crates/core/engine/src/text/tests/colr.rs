@@ -5,7 +5,7 @@
 use std::num::NonZeroU16;
 
 use crate::text::font_face_engine::FontFaceShaper;
-use crate::text::glyph::{ColorVariant, FontPalette, GlyphBitmap, GlyphFont, GlyphID};
+use crate::text::glyph::{FontPalette, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText, Shaper};
 
 const UPEM: u16 = 1000;
@@ -467,16 +467,66 @@ fn colr_v0_rasterizes_outline_less_base_glyph_with_layered_colors() {
 }
 
 #[test]
-fn colr_v0_foreground_palette_sentinel_draws_opaque_black() {
+fn colr_v0_pure_foreground_sentinel_draws_white_tint_mask() {
     let font = build_font(
         &[RectGlyph { advance: 500, rect: None }, RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) }],
         &[(u16::from(b'F'), 1)],
         Some(build_colr_v0(&[(1, 0, 1)], &[(1, 0xFFFF)])),
         Some(build_cpal(&[[255, 0, 0, 255]])),
     );
-    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.clone());
     let glyph = shaper.rasterize_glyph(shaper.glyph_of('F').unwrap());
-    assert_eq!(sample_rgba(&glyph.bitmap, 24, 24), [0, 0, 0, 255]);
+    assert!(glyph.metrics.is_color);
+    assert!(glyph.metrics.tint_with_text_color, "pure-0xFFFF glyph marks itself for GPU text-color tinting");
+    assert_eq!(sample_rgba(&glyph.bitmap, 24, 24), [255, 255, 255, 255]);
+
+    // An explicit palette override for 0xFFFF bakes that color and disables GPU tinting.
+    let overridden = Shaper::with_palette(
+        GlyphFont::face(NonZeroU16::MIN),
+        font,
+        400.0,
+        false,
+        FontPalette::default(),
+        &[(0xFFFF, [10, 200, 80, 255])],
+    );
+    let glyph_override = overridden.rasterize_glyph(overridden.glyph_of('F').unwrap());
+    assert!(!glyph_override.metrics.tint_with_text_color);
+    assert_eq!(sample_rgba(&glyph_override.bitmap, 24, 24), [10, 200, 80, 255]);
+
+    // Two overlapping 0xFFFF layers must NOT use single-mask GPU tinting,
+    // because per-layer SrcOver compositing of translucent foreground color
+    // produces ~75% alpha in the overlap rather than 50%.
+    let two_layer_font = build_font(
+        &[
+            RectGlyph { advance: 500, rect: None },
+            RectGlyph { advance: 1000, rect: None },
+            RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) },
+            RectGlyph { advance: 1000, rect: Some([0, 0, 1000, 1000]) },
+        ],
+        &[(u16::from(b'O'), 1)],
+        Some(build_colr_v0(&[(1, 0, 2)], &[(2, 0xFFFF), (3, 0xFFFF)])),
+        Some(build_cpal(&[[255, 0, 0, 255]])),
+    );
+    let two_layer_default = Shaper::new(GlyphFont::face(NonZeroU16::MIN), two_layer_font.clone());
+    let default_overlap = two_layer_default.rasterize_glyph(two_layer_default.glyph_of('O').unwrap());
+    assert!(
+        !default_overlap.metrics.tint_with_text_color,
+        "ForegroundDetector must reject multi-fill 0xFFFF glyphs even without a palette override"
+    );
+    assert_eq!(sample_rgba(&default_overlap.bitmap, 24, 24), [0, 0, 0, 255]);
+
+    let two_layer = Shaper::with_palette(
+        GlyphFont::face(NonZeroU16::MIN),
+        two_layer_font,
+        400.0,
+        false,
+        FontPalette::default(),
+        &[(0xFFFF, [255, 0, 0, 128])],
+    );
+    let overlap_glyph = two_layer.rasterize_glyph(two_layer.glyph_of('O').unwrap());
+    assert!(!overlap_glyph.metrics.tint_with_text_color);
+    let px = sample_rgba(&overlap_glyph.bitmap, 24, 24);
+    assert!((185..=200).contains(&px[3]), "two 50%-alpha SrcOver layers must yield ~75% alpha: {px:?}");
 }
 
 #[test]
@@ -731,9 +781,9 @@ fn cpal_v1_light_dark_index_palettes_and_overrides() {
 }
 
 #[test]
-fn foreground_sentinel_tints_colr_v0_and_v1_gradients_and_reports_usage() {
-    // Glyph 1: fixed palette color (does not use 0xFFFF).
-    // Glyph 2: COLRv1 linear gradient from 0xFFFF foreground to fixed blue (uses 0xFFFF).
+fn mixed_foreground_and_fixed_palette_gradient_uses_default_or_override_foreground() {
+    // Glyph 1: fixed palette color.
+    // Glyph 2: COLRv1 linear gradient from 0xFFFF foreground to fixed blue (mixed, so not GPU-tinted).
     let paint =
         paint_glyph(2, &paint_linear_gradient([0, 0], [1000, 0], [0, 1000], 0, &[(0.0, 0xFFFF, 1.0), (1.0, 0, 1.0)]));
     let font = build_font(
@@ -744,16 +794,14 @@ fn foreground_sentinel_tints_colr_v0_and_v1_gradients_and_reports_usage() {
         ],
         &[(u16::from(b'A'), 1), (u16::from(b'B'), 2)],
         Some({
-            // Combine v0 record for glyph 1 (fixed) and v1 record for glyph 2 (foreground gradient).
             let mut v1 = build_colr_v1(2, &paint, None, &[]);
-            // Patch v0 records at the end.
             let v0_base = v1.len() as u32;
-            v1.extend_from_slice(&1u16.to_be_bytes()); // gid 1
-            v1.extend_from_slice(&0u16.to_be_bytes()); // firstLayer
-            v1.extend_from_slice(&1u16.to_be_bytes()); // numLayers
+            v1.extend_from_slice(&1u16.to_be_bytes());
+            v1.extend_from_slice(&0u16.to_be_bytes());
+            v1.extend_from_slice(&1u16.to_be_bytes());
             let v0_layer = v1.len() as u32;
-            v1.extend_from_slice(&1u16.to_be_bytes()); // gid 1
-            v1.extend_from_slice(&0u16.to_be_bytes()); // palette 0
+            v1.extend_from_slice(&1u16.to_be_bytes());
+            v1.extend_from_slice(&0u16.to_be_bytes());
             v1[2..4].copy_from_slice(&1u16.to_be_bytes());
             v1[4..8].copy_from_slice(&v0_base.to_be_bytes());
             v1[8..12].copy_from_slice(&v0_layer.to_be_bytes());
@@ -763,24 +811,31 @@ fn foreground_sentinel_tints_colr_v0_and_v1_gradients_and_reports_usage() {
         Some(build_cpal(&[[0, 0, 255, 255]])),
     );
 
-    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.clone());
     let fixed_id = shaper.glyph_of('A').unwrap();
-    let fg_id = shaper.glyph_of('B').unwrap();
-    assert_eq!(shaper.color_glyph_info(fixed_id), Some(false));
-    assert_eq!(shaper.color_glyph_info(fg_id), Some(true));
+    let mixed_id = shaper.glyph_of('B').unwrap();
+    assert!(shaper.is_color_glyph(fixed_id));
+    assert!(shaper.is_color_glyph(mixed_id));
 
-    // Tint 0xFFFF with pure red -> midpoint between red and blue in linear light is ~(188, 0, 188).
-    let red_glyph = shaper.rasterize_color_glyph(fg_id, ColorVariant::new(2, [255, 0, 0, 255]));
+    // Default 0xFFFF in mixed glyph is opaque black -> midpoint between black and blue is ~(0, 0, 188).
+    let default_glyph = shaper.rasterize_color_glyph(mixed_id, 2);
+    assert!(!default_glyph.metrics.tint_with_text_color);
+    let mid_default = sample_rgba(&default_glyph.bitmap, 24, 24);
+    assert!(mid_default[0] < 10 && mid_default[1] < 10 && (175..=200).contains(&mid_default[2]), "{mid_default:?}");
+
+    // `palette_overrides` for 0xFFFF overrides the foreground stop in mixed glyphs.
+    let red_shaper = Shaper::with_palette(
+        GlyphFont::face(NonZeroU16::MIN),
+        font,
+        400.0,
+        false,
+        FontPalette::default(),
+        &[(0xFFFF, [255, 0, 0, 255])],
+    );
+    let red_glyph = red_shaper.rasterize_color_glyph(mixed_id, 2);
+    assert!(!red_glyph.metrics.tint_with_text_color);
     let mid_red = sample_rgba(&red_glyph.bitmap, 24, 24);
     assert!((175..=200).contains(&mid_red[0]) && mid_red[1] < 10 && (175..=200).contains(&mid_red[2]), "{mid_red:?}");
-
-    // Tint 0xFFFF with pure green -> midpoint between green and blue is ~(0, 188, 188).
-    let green_glyph = shaper.rasterize_color_glyph(fg_id, ColorVariant::new(2, [0, 255, 0, 255]));
-    let mid_green = sample_rgba(&green_glyph.bitmap, 24, 24);
-    assert!(
-        mid_green[0] < 10 && (175..=200).contains(&mid_green[1]) && (175..=200).contains(&mid_green[2]),
-        "{mid_green:?}"
-    );
 }
 
 #[test]
@@ -798,7 +853,7 @@ fn color_glyph_scales_across_demand_buckets_and_clamps_oversized_glyphs() {
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font);
     let square = shaper.glyph_of('S').unwrap();
     for scale in [1u8, 2, 4, 8] {
-        let g = shaper.rasterize_color_glyph(square, ColorVariant::scaled(scale));
+        let g = shaper.rasterize_color_glyph(square, scale);
         let expected_px = 24 * u32::from(scale);
         assert_eq!(g.bitmap.size().width, expected_px);
         assert_eq!(g.bitmap.size().height, expected_px);
@@ -810,7 +865,7 @@ fn color_glyph_scales_across_demand_buckets_and_clamps_oversized_glyphs() {
     // 4-em wide glyph at scale 8 would be 768 px wide (> MAX_COLOR_DIMENSION = 512):
     // must clamp smoothly to <= 512 px with proportional texture_scale rather than dropping.
     let wide = shaper.glyph_of('W').unwrap();
-    let clamped = shaper.rasterize_color_glyph(wide, ColorVariant::scaled(8));
+    let clamped = shaper.rasterize_color_glyph(wide, 8);
     let rgba = clamped.bitmap.as_color().expect("clamped glyph still draws");
     assert!(rgba.size.width <= 512 && rgba.size.width >= 500, "width={}", rgba.size.width);
     assert!(clamped.metrics.texture_scale[0] < 8.0 && clamped.metrics.texture_scale[0] > 5.0);
@@ -891,8 +946,8 @@ fn sbix_png_strikes_preserve_native_resolution_and_downsample_when_oversized() {
     let two_strike_font = attach_sbix(build_sbix(&[(48, &png48), (160, &png160)]));
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), two_strike_font);
     let id = shaper.glyph_of('E').expect("outline-less sbix glyph recognized");
-    assert_eq!(shaper.color_glyph_info(id), Some(false));
-    let g2 = shaper.rasterize_color_glyph(id, ColorVariant::scaled(2));
+    assert!(shaper.is_color_glyph(id));
+    let g2 = shaper.rasterize_color_glyph(id, 2);
     assert_eq!(g2.bitmap.size(), Size::new(48, 48));
     assert_eq!(g2.metrics.texture_scale, [2.0, 2.0]);
     assert_eq!(sample_rgba(&g2.bitmap, 24, 24), [220, 40, 40, 255]);
@@ -901,7 +956,7 @@ fn sbix_png_strikes_preserve_native_resolution_and_downsample_when_oversized() {
     let huge_only_font = attach_sbix(build_sbix(&[(160, &png160)]));
     let shaper_huge = Shaper::new(GlyphFont::face(NonZeroU16::MIN), huge_only_font);
     let id_huge = shaper_huge.glyph_of('E').unwrap();
-    let g1 = shaper_huge.rasterize_color_glyph(id_huge, ColorVariant::scaled(1));
+    let g1 = shaper_huge.rasterize_color_glyph(id_huge, 1);
     assert_eq!(g1.bitmap.size(), Size::new(24, 24));
     assert_eq!(g1.metrics.texture_scale, [1.0, 1.0]);
     assert_eq!(sample_rgba(&g1.bitmap, 12, 12), [40, 220, 40, 255]);
@@ -991,7 +1046,7 @@ fn cbdt_anisotropic_strike_preserves_independent_x_and_y_texture_scales() {
     let (cblc, cbdt) = build_cbdt(48, 24, 48, 24, &png_aniso);
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), attach_cbdt(cblc, cbdt));
     let id = shaper.glyph_of('E').expect("CBDT glyph recognized");
-    let native = shaper.rasterize_color_glyph(id, ColorVariant::scaled(1));
+    let native = shaper.rasterize_color_glyph(id, 1);
     assert_eq!(native.bitmap.size(), Size::new(48, 24));
     assert_eq!(native.metrics.texture_scale, [2.0, 1.0]);
     assert_eq!(native.metrics.width, 24);
@@ -1003,9 +1058,66 @@ fn cbdt_anisotropic_strike_preserves_independent_x_and_y_texture_scales() {
     let (cblc_huge, cbdt_huge) = build_cbdt(160, 80, 160, 80, &png_huge);
     let shaper_huge = Shaper::new(GlyphFont::face(NonZeroU16::MIN), attach_cbdt(cblc_huge, cbdt_huge));
     let id_huge = shaper_huge.glyph_of('E').unwrap();
-    let downsampled = shaper_huge.rasterize_color_glyph(id_huge, ColorVariant::scaled(1));
+    let downsampled = shaper_huge.rasterize_color_glyph(id_huge, 1);
     assert_eq!(downsampled.bitmap.size(), Size::new(24, 24));
     assert_eq!(downsampled.metrics.texture_scale, [1.0, 1.0]);
     assert_eq!(downsampled.metrics.width, 24);
     assert_eq!(downsampled.metrics.height, 24);
+
+    // Mixed CBDT strikes: a 24 ppem 8-bit grayscale mask strike (format 1) and
+    // a 48 ppem 32-bit PNG strike (format 17). Requesting 1x (24 ppem) must
+    // skip the unsupported mask strike and rasterize the 48 ppem PNG strike.
+    let png48 = make_png(48, 48, [10, 220, 90, 255]);
+    let mut mixed_cbdt = Vec::new();
+    mixed_cbdt.extend_from_slice(&3u16.to_be_bytes());
+    mixed_cbdt.extend_from_slice(&0u16.to_be_bytes());
+    // Format 1 grayscale glyph (SmallGlyphMetrics 5 bytes + 24*24 mask bytes)
+    let mask_off = mixed_cbdt.len() as u32;
+    mixed_cbdt.extend_from_slice(&[24, 24, 0, 24, 24]);
+    mixed_cbdt.extend(std::iter::repeat_n(255u8, 24 * 24));
+    let mask_len = mixed_cbdt.len() as u32 - mask_off;
+    // Format 17 PNG glyph
+    let png_off = mixed_cbdt.len() as u32;
+    mixed_cbdt.extend_from_slice(&[48, 48, 0, 48, 48]);
+    mixed_cbdt.extend_from_slice(&(png48.len() as u32).to_be_bytes());
+    mixed_cbdt.extend_from_slice(&png48);
+    let png_len = mixed_cbdt.len() as u32 - png_off;
+
+    let mut mixed_cblc = Vec::new();
+    mixed_cblc.extend_from_slice(&3u16.to_be_bytes());
+    mixed_cblc.extend_from_slice(&0u16.to_be_bytes());
+    mixed_cblc.extend_from_slice(&2u32.to_be_bytes()); // 2 strikes
+    let sub0_off = 8u32 + 2 * 48;
+    let sub_size = 8u32 + 16;
+    let sub1_off = sub0_off + sub_size;
+    for (sub_off, ppem, bit_depth) in [(sub0_off, 24u8, 8u8), (sub1_off, 48u8, 32u8)] {
+        mixed_cblc.extend_from_slice(&sub_off.to_be_bytes());
+        mixed_cblc.extend_from_slice(&sub_size.to_be_bytes());
+        mixed_cblc.extend_from_slice(&1u32.to_be_bytes());
+        mixed_cblc.extend_from_slice(&0u32.to_be_bytes());
+        mixed_cblc.extend_from_slice(&[0u8; 24]);
+        mixed_cblc.extend_from_slice(&1u16.to_be_bytes());
+        mixed_cblc.extend_from_slice(&1u16.to_be_bytes());
+        mixed_cblc.push(ppem);
+        mixed_cblc.push(ppem);
+        mixed_cblc.push(bit_depth);
+        mixed_cblc.push(1);
+    }
+    for (image_format, data_off, data_len) in [(1u16, mask_off, mask_len), (17u16, png_off, png_len)] {
+        mixed_cblc.extend_from_slice(&1u16.to_be_bytes());
+        mixed_cblc.extend_from_slice(&1u16.to_be_bytes());
+        mixed_cblc.extend_from_slice(&8u32.to_be_bytes());
+        mixed_cblc.extend_from_slice(&1u16.to_be_bytes());
+        mixed_cblc.extend_from_slice(&image_format.to_be_bytes());
+        mixed_cblc.extend_from_slice(&data_off.to_be_bytes());
+        mixed_cblc.extend_from_slice(&0u32.to_be_bytes());
+        mixed_cblc.extend_from_slice(&data_len.to_be_bytes());
+    }
+    let shaper_mixed = Shaper::new(GlyphFont::face(NonZeroU16::MIN), attach_cbdt(mixed_cblc, mixed_cbdt));
+    let id_mixed = shaper_mixed.glyph_of('E').expect("mixed CBDT color glyph recognized");
+    assert!(shaper_mixed.is_color_glyph(id_mixed));
+    let at_1x = shaper_mixed.rasterize_color_glyph(id_mixed, 1);
+    assert!(at_1x.metrics.is_color, "1x request must skip 24 ppem grayscale mask and decode 48 ppem PNG");
+    assert_eq!(at_1x.bitmap.size(), Size::new(48, 48));
+    assert_eq!(sample_rgba(&at_1x.bitmap, 24, 24), [10, 220, 90, 255]);
 }

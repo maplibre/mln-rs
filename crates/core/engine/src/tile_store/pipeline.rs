@@ -89,8 +89,6 @@ pub(crate) struct Running {
     pub(crate) answer: Answer,
     /// The images that existed as the job started.
     pub(crate) images: Arc<VecSet<String>>,
-    /// The source's feature-state version whose snapshot this job ran with.
-    pub(crate) feature_state_version: u64,
     /// Auxiliary data keys sent with this job (forgotten on `NeedsData`).
     pub(crate) aux_keys: Vec<DataKey>,
 }
@@ -109,16 +107,12 @@ pub(crate) struct Waiting {
     pub(crate) needs: Dependencies,
     pub(crate) wait: DependencyWait,
     pub(crate) images: Arc<VecSet<String>>,
-    /// The source's feature-state version at discovery.
-    pub(crate) feature_state_version: u64,
 }
 
 pub(crate) struct Resume {
     pub(crate) known: Dependencies,
     pub(crate) answer: Answer,
     pub(crate) images: Arc<VecSet<String>>,
-    /// The source's feature-state version at discovery.
-    pub(crate) feature_state_version: u64,
 }
 
 pub(crate) struct Decode {
@@ -266,16 +260,6 @@ impl Layout {
             | LayoutWork::Ready(Resume { known, .. })
             | LayoutWork::Waiting(Waiting { needs: known, .. }) => Some(known),
             LayoutWork::Running(_) | LayoutWork::Idle | LayoutWork::Queued | LayoutWork::Superseded { .. } => None,
-        }
-    }
-
-    /// The source feature-state version that active work was started against.
-    pub(crate) fn feature_state_version(&self) -> Option<u64> {
-        match &self.work {
-            LayoutWork::Running(Running { feature_state_version, .. })
-            | LayoutWork::Waiting(Waiting { feature_state_version, .. })
-            | LayoutWork::Ready(Resume { feature_state_version, .. }) => Some(*feature_state_version),
-            LayoutWork::Idle | LayoutWork::Queued | LayoutWork::Superseded { .. } => None,
         }
     }
 }

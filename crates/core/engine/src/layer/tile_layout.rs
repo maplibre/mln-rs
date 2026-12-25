@@ -15,7 +15,6 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_wire::sorted;
 
 use crate::image::image_store::{ImageDependencies, ImageType};
-use crate::layer::bucket::LayoutFeatureStates;
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::feature_transform::{AttachedTransform, SourceTransforms, TransformedFeatures, run_transform_chain};
 use crate::layer::filter_groups::FilterGroups;
@@ -26,7 +25,7 @@ use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
+use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontFaces, GlyphDependencies, GlyphPositions, for_each_color_scale};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{LayerSource, OverscaledTileID, TileData, TileLayers};
@@ -38,8 +37,6 @@ use crate::worker::job::SourceKey;
 pub(crate) struct LayoutParams {
     pub(crate) mode: MapMode,
     pub(crate) pixel_ratio: f32,
-    /// The map's view zoom when this layout was started.
-    pub(crate) view_zoom: f32,
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,
     /// Whether the tile has had no layout yet.
     pub(crate) first_load: bool,
@@ -68,8 +65,6 @@ pub(crate) struct LayoutInput<'a> {
     pub(crate) world: &'a WorldMapping,
     /// The images that exist, which `image` expressions branch on.
     pub(crate) available_images: &'a VecSet<String>,
-    /// The source's current feature states, when non-empty.
-    pub(crate) feature_states: Option<&'a LayoutFeatureStates>,
     pub(crate) params: LayoutParams,
 }
 
@@ -79,7 +74,6 @@ impl LayoutInput<'_> {
             tile_id: self.id,
             mode: self.params.mode,
             pixel_ratio: self.params.pixel_ratio,
-            view_zoom: self.params.view_zoom,
             global_state: self.global_state.cloned(),
             subdivision_granularity: self.params.subdivision_granularity,
             world: self.world.clone(),
@@ -113,10 +107,10 @@ impl Dependencies {
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
             let stack_hash = font_stack_hash(font_stack);
-            let stack_variants = self.glyphs.glyph_variants.get(font_stack);
-            ids.iter().all(|&id| match stack_variants {
-                Some(sv) => sv.all_variants(id, |v| resolved.glyphs.has_glyph(stack_hash, id, v)),
-                None => resolved.glyphs.has_glyph(stack_hash, id, crate::text::glyph::ColorVariant::default()),
+            let stack_scales = self.glyphs.glyph_scales.get(font_stack);
+            ids.iter().all(|&id| match stack_scales {
+                Some(scales) => scales.all_scales(id, |scale| resolved.glyphs.has_glyph(stack_hash, id, scale)),
+                None => resolved.glyphs.has_glyph(stack_hash, id, DEFAULT_COLOR_SCALE),
             })
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
@@ -124,7 +118,7 @@ impl Dependencies {
             let shaped = resolved.shaping.get(font_stack);
             types.iter().all(|(key, texts)| {
                 let shaped = shaped.and_then(|shaped| shaped.get(key));
-                texts.iter().all(|(text, variants)| {
+                texts.iter().all(|(text, &scale_mask)| {
                     let Some(result) = shaped.and_then(|shaped| shaped.get(text)) else {
                         return false;
                     };
@@ -132,11 +126,11 @@ impl Dependencies {
                         if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
                             return true;
                         }
-                        if variants.is_empty() {
-                            resolved.glyphs.has_glyph(stack_hash, glyph_id, crate::text::glyph::ColorVariant::default())
-                        } else {
-                            variants.iter().all(|&v| resolved.glyphs.has_glyph(stack_hash, glyph_id, v))
-                        }
+                        let mut ok = true;
+                        for_each_color_scale(scale_mask, |scale| {
+                            ok &= resolved.glyphs.has_glyph(stack_hash, glyph_id, scale);
+                        });
+                        ok
                     })
                 })
             })
@@ -376,7 +370,6 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                     available_images: input.available_images,
                     unavailable_images: &unavailable_images,
                     filter_groups: &mut discovered.filter_groups,
-                    feature_states: input.feature_states,
                 },
             )?;
             // A type that needs resources lays out.
@@ -445,7 +438,6 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                     available_images: input.available_images,
                     unavailable_images: &UnavailableImages::new(),
                     filter_groups: &mut filter_groups,
-                    feature_states: input.feature_states,
                 },
             )?,
         };

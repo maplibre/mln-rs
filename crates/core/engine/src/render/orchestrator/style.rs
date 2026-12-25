@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 
 use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::feature_transform::SourceTransforms;
+use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer, SceneGeometry};
 use crate::map::MapMode;
 use crate::render::events::Repaint;
@@ -151,20 +152,10 @@ impl RenderOrchestrator {
     }
 
     /// Brings the feature state of the enabled sources' tiles to the
-    /// sources', recording the buckets it changes in `pending_changed_buckets`.
-    pub(super) fn coalesce_feature_states(&mut self) {
-        for render_source in self.render_sources.values() {
-            if render_source.is_enabled()
-                && let Some((tiles, ctx)) = render_source.tiles().and_then(|key| self.tile_store.source_mut(key))
-            {
-                tiles.coalesce_feature_state(&mut self.pending_changed_buckets, ctx);
-            }
-        }
-    }
-
-    /// Computes the enabled sources' tiles' matrices for the frame. A source
-    /// that a layer of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
-    pub(super) fn update_render_tiles(&mut self, frame: &mut Frame) {
+    /// sources', recording the buckets it changes in `changed_buckets`, and
+    /// computes their tiles' matrices for the frame. A source that a layer
+    /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
+    pub(super) fn update_render_tiles(&mut self, frame: &mut Frame, changed_buckets: &mut ChangedBuckets) {
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
         for &index in &frame.layers {
             let layer = &*self.layers[index as usize];
@@ -173,6 +164,14 @@ impl RenderOrchestrator {
                 && !sorted_by_y.contains(&source)
             {
                 sorted_by_y.push(source);
+            }
+        }
+
+        for render_source in self.render_sources.values() {
+            if render_source.is_enabled()
+                && let Some((tiles, _)) = render_source.tiles().and_then(|key| self.tile_store.source_mut(key))
+            {
+                tiles.coalesce_feature_state(changed_buckets);
             }
         }
 

@@ -158,86 +158,44 @@ pub fn glyph_range(glyph: GlyphID) -> GlyphRange {
     GlyphRange::new(start, start | 0xff, glyph.font)
 }
 
-/// Per-request rasterization parameters for a color glyph (`COLRv0`, `COLRv1`,
-/// or bitmap color tables), keyed alongside [`GlyphID`] so one tile can draw
-/// the same color glyph at different display sizes or `0xFFFF` foreground
-/// colors without duplicating monochrome glyphs.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, mln_wire::Wire)]
-pub struct ColorVariant {
-    /// Target rasterization scale relative to `SDF_FONT_SIZE` (24 px/em),
-    /// bucketed to power-of-2 multipliers (`1, 2, 4, 8` -> `24, 48, 96, 192`
-    /// px/em).
-    pub scale: u8,
-    /// Unpremultiplied sRGBA `[r, g, b, a]` for OpenType `CPAL` sentinel
-    /// `0xFFFF`, or `None` for foreground-independent color glyphs (so an
-    /// explicit opaque-black `Some([0, 0, 0, 255])` never collides with a
-    /// foreground-independent key).
-    pub foreground: Option<[u8; 4]>,
-}
+/// Default target rasterization scale multiplier for color glyphs (`2x` =
+/// `48 px/em`) when no label-specific size is known.
+pub const DEFAULT_COLOR_SCALE: u8 = 2;
 
-impl ColorVariant {
-    /// Default `0xFFFF` foreground color (opaque black) when a variant has no
-    /// explicit foreground color.
-    pub const DEFAULT_FOREGROUND: [u8; 4] = [0, 0, 0, 255];
+/// Power-of-2 color glyph scale buckets relative to `ONE_EM` (`24 px/em`):
+/// `1x` (24), `2x` (48), `4x` (96), `8x` (192). Because each value is a
+/// distinct power of two (`0b0001..=0b1000`), a single `u8` bitmask represents
+/// any subset of requested scales with zero heap allocation.
+pub const COLOR_SCALE_BUCKETS: [u8; 4] = [1, 2, 4, 8];
 
-    /// Creates a foreground-tinted variant with an explicit `0xFFFF` sRGBA
-    /// color.
-    #[must_use]
-    pub const fn new(scale: u8, foreground: [u8; 4]) -> Self {
-        ColorVariant { scale: if scale == 0 { 1 } else { scale }, foreground: Some(foreground) }
-    }
-
-    /// Creates a foreground-independent variant for glyphs that do not
-    /// reference `0xFFFF`.
-    #[must_use]
-    pub const fn scaled(scale: u8) -> Self {
-        ColorVariant { scale: if scale == 0 { 1 } else { scale }, foreground: None }
-    }
-
-    /// Quantizes a target physical em size (in screen pixels:
-    /// `text_size * section_scale * pixel_ratio`) into a power-of-2 scale
-    /// multiplier (`1, 2, 4, 8`) relative to `ONE_EM` (`24 px`).
-    #[must_use]
-    pub fn scale_bucket(physical_em_px: f32) -> u8 {
-        let ratio = physical_em_px / 24.0;
-        if ratio <= 1.0 {
-            1
-        } else if ratio <= 2.0 {
-            2
-        } else if ratio <= 4.0 {
-            4
-        } else {
-            8
-        }
-    }
-
-    /// Creates a variant from a target physical scale bucket and straight
-    /// [`mln_style::color::Color`].
-    #[must_use]
-    pub fn from_color(scale: u8, color: mln_style::color::Color) -> Self {
-        ColorVariant::new(scale, mln_style::font_face::color_to_srgba8(color))
-    }
-
-    /// Returns this variant with no foreground color (`foreground: None`), used
-    /// for glyphs that do not reference `0xFFFF`.
-    #[must_use]
-    pub const fn without_foreground(self) -> Self {
-        ColorVariant { scale: self.scale, foreground: None }
-    }
-
-    /// Unpremultiplied sRGBA bytes to use for `0xFFFF` painting.
-    #[must_use]
-    pub const fn foreground_rgba(self) -> [u8; 4] {
-        match self.foreground {
-            Some(rgba) => rgba,
-            None => Self::DEFAULT_FOREGROUND,
-        }
+/// Quantizes a target physical em size (in screen pixels:
+/// `text_size * section_scale * pixel_ratio`) into a power-of-2 scale
+/// multiplier (`1, 2, 4, 8`) relative to `ONE_EM` (`24 px`).
+#[must_use]
+pub fn color_scale_bucket(physical_em_px: f32) -> u8 {
+    let ratio = physical_em_px / 24.0;
+    if ratio <= 1.0 {
+        1
+    } else if ratio <= 2.0 {
+        2
+    } else if ratio <= 4.0 {
+        4
+    } else {
+        8
     }
 }
 
-impl Default for ColorVariant {
-    fn default() -> Self {
-        ColorVariant { scale: 2, foreground: None }
+/// Calls `f` for each scale bucket set in `mask`, or for
+/// [`DEFAULT_COLOR_SCALE`] when `mask == 0`.
+pub fn for_each_color_scale(mask: u8, mut f: impl FnMut(u8)) {
+    if mask == 0 {
+        f(DEFAULT_COLOR_SCALE);
+        return;
+    }
+    for scale in COLOR_SCALE_BUCKETS {
+        if mask & scale != 0 {
+            f(scale);
+        }
     }
 }
 
@@ -256,6 +214,10 @@ pub struct GlyphMetrics {
     /// True when the glyph is a premultiplied RGBA color glyph packed into
     /// the tile's RGBA image atlas rather than an SDF glyph in the alpha atlas.
     pub is_color: bool,
+    /// True when a color glyph uses only the OpenType `0xFFFF` foreground
+    /// sentinel and was rasterized as a white premultiplied coverage mask to
+    /// be tinted dynamically on the GPU with the layer's `text-color`.
+    pub tint_with_text_color: bool,
 }
 
 impl Default for GlyphMetrics {
@@ -268,6 +230,7 @@ impl Default for GlyphMetrics {
             advance: 0,
             texture_scale: [1.0, 1.0],
             is_color: false,
+            tint_with_text_color: false,
         }
     }
 }
@@ -374,7 +337,7 @@ impl Glyph {
 pub(crate) type Glyphs = BTreeMap<GlyphID, Option<Arc<Glyph>>>;
 pub type GlyphMap = VecMap<FontStackHash, Glyphs>;
 
-pub(crate) type ColorGlyphs = BTreeMap<(GlyphID, ColorVariant), Arc<Glyph>>;
+pub(crate) type ColorGlyphs = BTreeMap<(GlyphID, u8), Arc<Glyph>>;
 pub type ColorGlyphMap = VecMap<FontStackHash, ColorGlyphs>;
 
 /// What a [`PositionedGlyph`] draws.
@@ -401,9 +364,6 @@ pub struct PositionedGlyph {
     pub metrics: GlyphMetrics,
     /// The index of the glyph's section in its `TaggedString`.
     pub section_index: usize,
-    /// Whether this glyph resolved to a `0xFFFF` foreground-dependent color
-    /// glyph whose atlas rectangle depends on the drawing layer's `text-color`.
-    pub uses_foreground: bool,
 }
 
 /// A line of a shaped label.
@@ -450,9 +410,10 @@ pub struct Shaping {
     /// Whether the text holds an RGBA color glyph (requiring linear texture
     /// filtering).
     pub color_glyphs_in_text: bool,
-    /// Whether the text holds a `COLR` `0xFFFF` foreground-tinted color glyph
-    /// whose bitmap depends on the layer's `text-color`.
-    pub uses_foreground_color_glyphs: bool,
+    /// Whether the text holds an RGBA color glyph that draws independently of
+    /// `text-color` (fixed-palette `COLR`, `sbix`, or `CBDT`, i.e. not
+    /// GPU-tinted by `text-color`).
+    pub fixed_color_glyphs_in_text: bool,
 }
 
 impl Shaping {
@@ -798,65 +759,68 @@ pub enum TextOrientation {
 }
 
 /// The texts that each font face of each font stack shapes, in each
-/// orientation, along with the requested [`ColorVariant`]s for any color
-/// glyphs those strings produce.
-pub(crate) type ShapeRequests =
-    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, BTreeSet<ColorVariant>>>>;
+/// orientation, along with a bitmask of requested color scale buckets
+/// (`1 | 2 | 4 | 8`) for any color glyphs those strings produce.
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, u8>>>;
 
 /// Each font-face text of each font stack, shaped by its face in its
 /// orientation: what `ShapeRequests` resolve to.
 pub type ShapeResults =
     VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
-/// Color variants requested for PBF/fallback glyphs of one font stack.
+/// Color scale buckets requested for PBF/fallback glyphs of one font stack.
 ///
-/// Most tiles use a single variant per font stack (`Uniform`), avoiding
-/// duplicate glyph ID sets and per-glyph allocations. When multiple variants
-/// appear on one stack (e.g. data-driven `text-color` or `text-size`), it
-/// upgrades to `PerVariant` so unrelated labels do not cross-contaminate.
+/// Most tiles use a single scale per font stack (`Uniform`), avoiding
+/// duplicate glyph ID sets. When multiple scale buckets appear on one stack
+/// (e.g. data-driven `text-size`), it upgrades to `PerScale` so unrelated
+/// labels do not cross-contaminate.
 #[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
-pub enum StackColorVariants {
-    Uniform(ColorVariant),
-    PerVariant(BTreeMap<ColorVariant, GlyphIDs>),
+pub enum StackColorScales {
+    Uniform(u8),
+    PerScale(BTreeMap<u8, GlyphIDs>),
 }
 
-impl StackColorVariants {
-    /// Calls `f` for each requested [`ColorVariant`] of `id`, or for
-    /// [`ColorVariant::default()`] if `id` has no recorded variant.
-    pub fn for_each_variant(&self, id: GlyphID, mut f: impl FnMut(ColorVariant)) {
+impl StackColorScales {
+    /// Calls `f` for each requested color scale bucket of `id`, or for
+    /// [`DEFAULT_COLOR_SCALE`] if `id` has no recorded scale.
+    pub fn for_each_scale(&self, id: GlyphID, mut f: impl FnMut(u8)) {
         match self {
-            StackColorVariants::Uniform(v) => f(*v),
-            StackColorVariants::PerVariant(map) => {
+            StackColorScales::Uniform(scale) => for_each_color_scale(*scale, f),
+            StackColorScales::PerScale(map) => {
                 let mut any = false;
-                for (&v, ids) in map {
+                for (&scale, ids) in map {
                     if ids.contains(&id) {
-                        f(v);
+                        f(scale);
                         any = true;
                     }
                 }
                 if !any {
-                    f(ColorVariant::default());
+                    f(DEFAULT_COLOR_SCALE);
                 }
             }
         }
     }
 
-    /// Whether `pred` holds for every requested [`ColorVariant`] of `id`.
+    /// Whether `pred` holds for every requested color scale bucket of `id`.
     #[must_use]
-    pub fn all_variants(&self, id: GlyphID, mut pred: impl FnMut(ColorVariant) -> bool) -> bool {
+    pub fn all_scales(&self, id: GlyphID, mut pred: impl FnMut(u8) -> bool) -> bool {
         match self {
-            StackColorVariants::Uniform(v) => pred(*v),
-            StackColorVariants::PerVariant(map) => {
+            StackColorScales::Uniform(scale) => {
+                let mut ok = true;
+                for_each_color_scale(*scale, |s| ok &= pred(s));
+                ok
+            }
+            StackColorScales::PerScale(map) => {
                 let mut any = false;
-                for (&v, ids) in map {
+                for (&scale, ids) in map {
                     if ids.contains(&id) {
                         any = true;
-                        if !pred(v) {
+                        if !pred(scale) {
                             return false;
                         }
                     }
                 }
-                any || pred(ColorVariant::default())
+                any || pred(DEFAULT_COLOR_SCALE)
             }
         }
     }
@@ -864,55 +828,42 @@ impl StackColorVariants {
 
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, the texts each font face of each
-/// font stack shapes, and the per-glyph color variants used by PBF/local
+/// font stack shapes, and the per-glyph color scales used by PBF/local
 /// fallback text.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct GlyphDependencies {
     pub glyphs: VecMap<FontStack, GlyphIDs>,
     pub shapes: ShapeRequests,
-    pub glyph_variants: VecMap<FontStack, StackColorVariants>,
-    /// Whether any layer contributing text dependencies evaluates `text-color`
-    /// with a `feature-state` expression for text without a section override.
-    pub has_feature_state_foreground: bool,
+    pub glyph_scales: VecMap<FontStack, StackColorScales>,
 }
 
 impl GlyphDependencies {
-    /// Records PBF glyph IDs for `font_stack` along with their primary
-    /// `variant` and any `extra_variants` (from non-leader layers in a shared
-    /// bucket). Keeps the representation [`StackColorVariants::Uniform`] with
-    /// zero duplicate glyph IDs while every glyph on the stack shares one
-    /// variant.
-    pub fn record_pbf_glyphs(
-        &mut self,
-        font_stack: &[String],
-        variant: ColorVariant,
-        extra_variants: &[ColorVariant],
-        gids: impl IntoIterator<Item = GlyphID>,
-    ) {
+    /// Records PBF glyph IDs for `font_stack` along with their color `scale`
+    /// bucket (`1, 2, 4, 8`). Keeps [`StackColorScales::Uniform`] with zero
+    /// duplicate glyph IDs while every glyph on the stack shares one scale.
+    pub fn record_pbf_glyphs(&mut self, font_stack: &[String], scale: u8, gids: impl IntoIterator<Item = GlyphID>) {
         let glyphs = self.glyphs.get_or_insert_with(font_stack, Default::default);
-        let uniform_only = extra_variants.is_empty();
-        let stay_uniform = uniform_only
-            && match self.glyph_variants.get(font_stack) {
-                None => true,
-                Some(StackColorVariants::Uniform(v)) => *v == variant,
-                Some(StackColorVariants::PerVariant(_)) => false,
-            };
+        let stay_uniform = match self.glyph_scales.get(font_stack) {
+            None => true,
+            Some(StackColorScales::Uniform(s)) => *s == scale,
+            Some(StackColorScales::PerScale(_)) => false,
+        };
         if stay_uniform {
             glyphs.extend(gids);
-            if self.glyph_variants.get(font_stack).is_none() {
-                self.glyph_variants.insert(font_stack.to_vec(), StackColorVariants::Uniform(variant));
+            if self.glyph_scales.get(font_stack).is_none() {
+                self.glyph_scales.insert(font_stack.to_vec(), StackColorScales::Uniform(scale));
             }
             return;
         }
-        let per_variant = match self.glyph_variants.get_mut(font_stack) {
-            Some(StackColorVariants::PerVariant(map)) => map,
+        let per_scale = match self.glyph_scales.get_mut(font_stack) {
+            Some(StackColorScales::PerScale(map)) => map,
             slot => {
                 let mut map = BTreeMap::new();
-                if let Some(StackColorVariants::Uniform(prev)) = slot {
+                if let Some(StackColorScales::Uniform(prev)) = slot {
                     map.insert(*prev, glyphs.clone());
                 }
-                self.glyph_variants.insert(font_stack.to_vec(), StackColorVariants::PerVariant(map));
-                let Some(StackColorVariants::PerVariant(map)) = self.glyph_variants.get_mut(font_stack) else {
+                self.glyph_scales.insert(font_stack.to_vec(), StackColorScales::PerScale(map));
+                let Some(StackColorScales::PerScale(map)) = self.glyph_scales.get_mut(font_stack) else {
                     return;
                 };
                 map
@@ -920,10 +871,7 @@ impl GlyphDependencies {
         };
         for gid in gids {
             glyphs.insert(gid);
-            per_variant.entry(variant).or_default().insert(gid);
-            for &extra in extra_variants {
-                per_variant.entry(extra).or_default().insert(gid);
-            }
+            per_scale.entry(scale).or_default().insert(gid);
         }
     }
 }
@@ -940,11 +888,11 @@ pub struct GlyphPosition {
 /// font has, or whose range failed to load.
 pub type MonochromeGlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Option<GlyphPosition>>>;
 
-/// The RGBA color glyphs of a layout's font stacks, keyed by
-/// `(GlyphID, ColorVariant)` so the same glyph can appear at different display
-/// sizes or `0xFFFF` foreground colors within a single tile. `None` records a
-/// variant that could not be packed into the atlas.
-pub type ColorGlyphPositions = VecMap<FontStackHash, BTreeMap<(GlyphID, ColorVariant), Option<GlyphPosition>>>;
+/// The RGBA color glyphs of a layout's font stacks, keyed by `(GlyphID, scale)`
+/// so the same glyph can appear at different display sizes within a single
+/// tile. `None` records a scale variant that could not be packed into the
+/// atlas.
+pub type ColorGlyphPositions = VecMap<FontStackHash, BTreeMap<(GlyphID, u8), Option<GlyphPosition>>>;
 
 /// All atlas glyph positions for a layout: monochrome SDF glyphs on the alpha
 /// atlas page and RGBA color glyphs on the RGBA image page.
@@ -970,72 +918,23 @@ impl GlyphPositions {
         self.color.clear();
     }
 
-    /// Returns whether `glyph` (monochrome or color at `variant`) has a
-    /// resolved entry in these positions, including an explicit `None` for a
-    /// glyph that was missing or could not fit in the atlas.
+    /// Returns whether `glyph` (monochrome or color at `scale`) has a resolved
+    /// entry in these positions, including an explicit `None` for a glyph that
+    /// was missing or could not fit in the atlas.
     #[must_use]
-    pub fn has_glyph(&self, font_stack_hash: FontStackHash, glyph: GlyphID, variant: ColorVariant) -> bool {
-        if self.glyphs.get(&font_stack_hash).is_some_and(|positions| positions.contains_key(&glyph)) {
-            return true;
-        }
-        let Some(color_map) = self.color.get(&font_stack_hash) else {
-            return false;
-        };
-        if color_map.contains_key(&(glyph, variant)) {
-            return true;
-        }
-        variant.foreground.is_some() && color_map.contains_key(&(glyph, variant.without_foreground()))
+    pub fn has_glyph(&self, font_stack_hash: FontStackHash, glyph: GlyphID, scale: u8) -> bool {
+        self.glyphs.get(&font_stack_hash).is_some_and(|positions| positions.contains_key(&glyph))
+            || self.color.get(&font_stack_hash).is_some_and(|positions| positions.contains_key(&(glyph, scale)))
     }
 
-    /// Looks up `glyph` for `font_stack_hash` and `variant`, returning the
-    /// position and whether it resolved to a `0xFFFF` foreground-dependent
-    /// color glyph variant.
+    /// Looks up `glyph` for `font_stack_hash` and `scale`, checking color
+    /// positions `(glyph, scale)` first and then monochrome SDF positions.
     #[must_use]
-    pub fn lookup_with_foreground(
-        &self,
-        font_stack_hash: FontStackHash,
-        glyph: GlyphID,
-        variant: ColorVariant,
-    ) -> Option<(GlyphPosition, bool)> {
-        if let Some(color_map) = self.color.get(&font_stack_hash) {
-            if let Some(&pos) = color_map.get(&(glyph, variant)) {
-                return pos.map(|p| (p, variant.foreground.is_some() && p.metrics.is_color));
-            }
-            if variant.foreground.is_some()
-                && let Some(&pos) = color_map.get(&(glyph, variant.without_foreground()))
-            {
-                return pos.map(|p| (p, false));
-            }
+    pub fn lookup(&self, font_stack_hash: FontStackHash, glyph: GlyphID, scale: u8) -> Option<GlyphPosition> {
+        if let Some(&pos) = self.color.get(&font_stack_hash).and_then(|m| m.get(&(glyph, scale))) {
+            return pos;
         }
-        self.glyphs.get(&font_stack_hash)?.get(&glyph).copied().flatten().map(|p| (p, false))
-    }
-
-    /// Whether `(glyph, variant)` is an explicit missing `0xFFFF` foreground
-    /// color entry (e.g. its RGBA atlas pack overflowed), so callers can still
-    /// record foreground dependency for future paint/feature-state relayouts.
-    #[must_use]
-    pub fn is_missing_foreground_glyph(
-        &self,
-        font_stack_hash: FontStackHash,
-        glyph: GlyphID,
-        variant: ColorVariant,
-    ) -> bool {
-        variant.foreground.is_some()
-            && self.color.get(&font_stack_hash).and_then(|m| m.get(&(glyph, variant))) == Some(&None)
-    }
-
-    /// Looks up `glyph` for `font_stack_hash` and `variant`, checking:
-    /// 1. Exact color glyph variant `(glyph, variant)` (`0xFFFF`-tinted or matching scale),
-    /// 2. Foreground-independent color glyph `(glyph, variant.without_foreground())`,
-    /// 3. Monochrome SDF glyph `glyph`.
-    #[must_use]
-    pub fn lookup(
-        &self,
-        font_stack_hash: FontStackHash,
-        glyph: GlyphID,
-        variant: ColorVariant,
-    ) -> Option<GlyphPosition> {
-        self.lookup_with_foreground(font_stack_hash, glyph, variant).map(|(pos, _)| pos)
+        self.glyphs.get(&font_stack_hash)?.get(&glyph).copied().flatten()
     }
 }
 
@@ -1154,38 +1053,22 @@ mod tests {
     }
 
     #[test]
-    fn opaque_black_foreground_variant_does_not_collide_with_foreground_independent_key() {
-        let mut positions = GlyphPositions::new();
-        let stack = 7;
-        let gid = GlyphID::with_type(4, GlyphFont::face(NonZeroU16::MIN));
-        let black = ColorVariant::new(2, [0, 0, 0, 255]);
-        let red = ColorVariant::new(2, [255, 0, 0, 255]);
-        let fixed_key = ColorVariant::scaled(2);
-        let color_metrics = GlyphMetrics { is_color: true, ..Default::default() };
-        let black_pos = GlyphPosition { rect: RectU16 { x: 1, y: 2, w: 10, h: 10 }, metrics: color_metrics };
-        let fixed_pos = GlyphPosition { rect: RectU16 { x: 20, y: 2, w: 10, h: 10 }, metrics: color_metrics };
+    fn color_scale_buckets_and_bitmask_iteration() {
+        assert_eq!(color_scale_bucket(12.0), 1);
+        assert_eq!(color_scale_bucket(24.0), 1);
+        assert_eq!(color_scale_bucket(25.0), 2);
+        assert_eq!(color_scale_bucket(48.0), 2);
+        assert_eq!(color_scale_bucket(49.0), 4);
+        assert_eq!(color_scale_bucket(96.0), 4);
+        assert_eq!(color_scale_bucket(97.0), 8);
+        assert_eq!(color_scale_bucket(400.0), 8);
 
-        // An explicit opaque-black 0xFFFF variant must not satisfy a red request.
-        positions.color.entry(stack).or_default().insert((gid, black), Some(black_pos));
-        assert_eq!(positions.lookup_with_foreground(stack, gid, black), Some((black_pos, true)));
-        assert_eq!(positions.lookup(stack, gid, red), None);
-        assert!(!positions.has_glyph(stack, gid, red));
+        let mut out = Vec::new();
+        for_each_color_scale(0, |s| out.push(s));
+        assert_eq!(out, [DEFAULT_COLOR_SCALE]);
 
-        // A foreground-independent entry (foreground: None) satisfies any color
-        // at the same scale and reports `uses_foreground = false`.
-        let fixed_gid = GlyphID::with_type(5, GlyphFont::face(NonZeroU16::MIN));
-        positions.color.entry(stack).or_default().insert((fixed_gid, fixed_key), Some(fixed_pos));
-        assert_eq!(positions.lookup_with_foreground(stack, fixed_gid, red), Some((fixed_pos, false)));
-        assert_eq!(positions.lookup_with_foreground(stack, fixed_gid, black), Some((fixed_pos, false)));
-        assert!(positions.has_glyph(stack, fixed_gid, red));
-
-        // An explicit missing entry for a foreground variant (e.g. atlas
-        // overflow) reports missing foreground dependence while a fixed-color
-        // missing entry does not.
-        let overflow_gid = GlyphID::with_type(6, GlyphFont::face(NonZeroU16::MIN));
-        positions.color.entry(stack).or_default().insert((overflow_gid, red), None);
-        positions.color.entry(stack).or_default().insert((overflow_gid, fixed_key), None);
-        assert!(positions.is_missing_foreground_glyph(stack, overflow_gid, red));
-        assert!(!positions.is_missing_foreground_glyph(stack, overflow_gid, fixed_key));
+        out.clear();
+        for_each_color_scale(1 | 4 | 8, |s| out.push(s));
+        assert_eq!(out, [1, 4, 8]);
     }
 }

@@ -346,7 +346,6 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
                 rect: RectU16::default(),
                 metrics: GlyphMetrics::default(),
                 section_index: 0,
-                uses_foreground: false,
             }],
             line_offset: 0.0,
         }],

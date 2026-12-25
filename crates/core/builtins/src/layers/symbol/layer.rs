@@ -187,7 +187,7 @@ impl SymbolVertices {
     fn new(
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
-        (bucket, buffer): (&SymbolBucket, &Buffer),
+        buffer: &Buffer,
         placed: Option<&BufferPlacementState>,
         (layer_id, is_text): (&str, bool),
         paint_props: &PaintProperties,
@@ -195,14 +195,13 @@ impl SymbolVertices {
     ) -> (SymbolVertices, Uniforms) {
         let paint = binder_attributes(res, geometry, is_text, paint_props, evaluated);
         let mut vertices = SymbolVertices { paint: paint.vertices, ..SymbolVertices::default() };
-        let layout_attrs = if is_text { bucket.text_layout_attributes(layer_id) } else { &buffer.attribute_data };
-        if let Some(layout_data) = bucket_vertices(geometry, layout_attrs) {
+        if let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data) {
             vertices.layout = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, LAYOUT));
             vertices.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
         }
         vertices.set_projected_pos(res, buffer, placed, layer_id);
         vertices.set_fade_opacity(res, buffer, placed);
-        vertices.set_elevation(res, geometry, layout_attrs, placed);
+        vertices.set_elevation(res, geometry, buffer, placed);
         (vertices, paint.uniforms)
     }
 
@@ -218,7 +217,7 @@ impl SymbolVertices {
         &mut self,
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
-        layout_attrs: &mln_engine::layer::GeometryVec<crate::layers::symbol::bucket::SymbolLayoutVertex>,
+        buffer: &Buffer,
         placed: Option<&BufferPlacementState>,
     ) -> bool {
         let elevations = placed.map_or(&[][..], BufferPlacementState::elevation_attribute_data);
@@ -228,7 +227,7 @@ impl SymbolVertices {
                 return true;
             }
         } else if self.elevation.take().is_some()
-            && let Some(layout_data) = bucket_vertices(geometry, layout_attrs)
+            && let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data)
         {
             self.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
             return true;
@@ -322,10 +321,8 @@ impl SharedVertices {
             rebound |= vertices.set_projected_pos(res, buffer, placed, cx.layer_id);
         }
         if changes.opacity {
-            let layout_attrs =
-                if is_text { cx.bucket.text_layout_attributes(cx.layer_id) } else { &buffer.attribute_data };
             rebound |= vertices.set_fade_opacity(res, buffer, placed);
-            rebound |= vertices.set_elevation(res, cx.geometry, layout_attrs, placed);
+            rebound |= vertices.set_elevation(res, cx.geometry, buffer, placed);
         }
         if changes.paint
             && let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id)
@@ -753,8 +750,7 @@ impl Layer for RenderSymbolLayer {
             || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::default_icon_halo_color()).alpha() > 0.0;
         let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::default_text_color()).alpha()
             > 0.0
-            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0
-            || !cx.values.style.layout.text_field.is_undefined();
+            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0;
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity)
@@ -762,6 +758,14 @@ impl Layer for RenderSymbolLayer {
             Evaluation { lighting_mix: Some(*evaluated.symbol_lighting_mix.uniform()), ..Evaluation::TRANSLUCENT }
         } else {
             Evaluation::NONE
+        }
+    }
+
+    fn tile_passes(&self, data: mln_engine::layer::TileData<'_, Self>) -> Passes {
+        if data.bucket.fixed_color_glyphs_in_text && data.layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
+            Passes::only(Pass::Translucent)
+        } else {
+            Passes::EMPTY
         }
     }
 
@@ -830,7 +834,8 @@ impl Layer for RenderSymbolLayer {
         for (tile_index, tile) in render_tiles.iter().enumerate() {
             let tile_id = tile.id();
 
-            let render_data = tile.data_for_any_pass(passes);
+            let render_data =
+                tile.data().filter(|data| (data.layer.render_passes | self.tile_passes(*data)).intersects(passes));
             let Some(render_data) = render_data else {
                 if let Some(entry) = cx.tiles.entry(&tile_id) {
                     *entry.value = None;
@@ -947,7 +952,9 @@ impl Layer for RenderSymbolLayer {
                 continue;
             };
             let tile_id = tile.render_tile().id().overscale_to(group.overscaled_z);
-            let Some(render_data) = tile.data_for_any_pass(passes) else {
+            let Some(render_data) =
+                tile.data().filter(|data| (data.layer.render_passes | self.tile_passes(*data)).intersects(passes))
+            else {
                 continue;
             };
             let bucket = render_data.bucket;
@@ -985,7 +992,7 @@ impl Layer for RenderSymbolLayer {
             let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
             let text_fill =
-                evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0 || bucket.color_glyphs_in_text;
+                evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0 || bucket.fixed_color_glyphs_in_text;
 
             let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
@@ -1012,7 +1019,7 @@ impl Layer for RenderSymbolLayer {
                 let (vertices, uniforms) = SymbolVertices::new(
                     &mut cx.res,
                     render_data.geometry(),
-                    (bucket, buffer),
+                    buffer,
                     placed_buf,
                     (layer_id, is_text),
                     bucket_paint_properties,
