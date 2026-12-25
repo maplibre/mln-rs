@@ -30,15 +30,14 @@
 // the window's device without the controls; `--quit-after <seconds>` closes
 // the window.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mln_engine::camera::{
-    AnimationOptions, BearingLimit, CameraFitArea, CameraOptions, CameraSettingsOptions, CameraUpdate,
-    CameraUpdateMode, GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
+    AnimationOptions, BearingLimit, CameraOptions, CameraSettingsOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+    GlobePanMode, LogicalExtent, PitchLimit,
 };
 use mln_engine::frame_pacer::{FrameGate, FramePacer, GateReady, RefreshSource, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
@@ -46,16 +45,15 @@ use mln_engine::gestures::{
     DragAction, GestureCamera, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind,
 };
 use mln_engine::map::MapEvent;
-use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_engine::resources::CacheDatabaseOperation;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_engine::storage::network_status::{NetworkController, NetworkGuard};
 use mln_engine::storage::{FileSourceExt, OnlineFileSource, Request, Resource};
 use mln_engine::target::{DemandMode, Device, FrameDisposition};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, RenderMode};
+use mln_example_common::app::{App, AppSnapshot, HostRequest, LiveCamera, TapEvent, set_follow};
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
-use mln_example_common::lab::{Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, apply_follow_anchors};
-use mln_example_common::style::{add_terrain, style_projection_is_geographic};
+use mln_example_common::style::style_projection_is_geographic;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
@@ -227,15 +225,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         None => None,
     };
 
-    let initial_probe = args.probe.clone();
-    let mut lab = Lab::new();
-    lab.sync_camera_settings(&map.snapshot().camera_settings);
+    let initial_demo = args.demo.clone();
+    let mut app = App::new();
+    app.sync_camera_settings(&map.snapshot().camera_settings);
     let mut controls = Controls::default();
-    if initial_probe.is_some() {
+    if initial_demo.is_some() {
         controls.open_lab();
     }
     let style_dark = style.dark;
-    let lab_snapshot = lab.snapshot();
+    let app_snapshot = app.snapshot();
 
     let mut view = View {
         inbox,
@@ -271,12 +269,11 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         style,
         active_dark: style_dark,
         projection: ProjectionOverride::default(),
-        lab,
-        lab_snapshot,
-        lab_snapshot_rev: 0,
-        last_lab_tick: Instant::now(),
-        lab_http: None,
-        lab_fetches: HashMap::default(),
+        app,
+        app_snapshot,
+        app_snapshot_rev: 0,
+        app_http: None,
+        app_fetches: HashMap::default(),
         next_backend: None,
         frame_report: String::new(),
         benchmark,
@@ -301,13 +298,13 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     } else {
         let style = view.style.clone();
         view.load_style(style);
-        if let Some(probe_id) = initial_probe {
-            let mut effects = view.lab.select_probe(Some(&probe_id), view.gestures.camera_mut());
+        if let Some(demo_id) = initial_demo {
+            let effects = view.app.select_demo(Some(&demo_id), view.gestures.camera_mut());
             // A camera given on the command line outranks the showcase's opening view.
             if args.places_camera() {
-                effects.retain(|effect| !matches!(effect, LabEffect::Camera(_) | LabEffect::FitBounds { .. }));
+                view.app.override_camera(CameraUpdate { camera, ..Default::default() });
             }
-            view.run_lab_effects(effects);
+            view.handle_requests(effects);
         }
     }
 
@@ -430,17 +427,16 @@ struct View {
     style_info: StyleInfo,
     styles: Vec<StyleEntry>,
     style: StyleEntry,
-    /// Whether the currently displayed style (catalog or probe) is dark.
+    /// Whether the currently displayed style (catalog or demo) is dark.
     active_dark: bool,
-    /// The projection override picked in the Lab, applied to each style.
+    /// The projection override picked in the app, applied to each style.
     projection: ProjectionOverride,
-    lab: Lab,
-    lab_snapshot: LabSnapshot,
-    lab_snapshot_rev: u64,
-    last_lab_tick: Instant,
-    /// Lazy HTTP source and in-flight requests for `LabEffect::FetchJson`.
-    lab_http: Option<(NetworkGuard, OnlineFileSource)>,
-    lab_fetches: HashMap<u64, Request>,
+    app: App,
+    app_snapshot: AppSnapshot,
+    app_snapshot_rev: u64,
+    /// Lazy HTTP source and in-flight requests for `HostRequest::FetchJson`.
+    app_http: Option<(NetworkGuard, OnlineFileSource)>,
+    app_fetches: HashMap<u64, Request>,
     /// The backend the controls asked for, which the next frame switches to.
     next_backend: Option<Kind>,
     frame_report: String,
@@ -505,94 +501,48 @@ impl View {
         let _ = self.proxy.send_event(UserEvent::SetTitle(format!("mln-rs Lab: {name}")));
         self.active_dark = style.dark;
         self.style = style;
+        self.app.style_loading();
         self.style_loaded = false;
-    }
-
-    /// Adds the style's terrain to the style that loaded, and draws it with
-    /// the projection the Lab picked.
-    fn customize_style(&mut self) {
-        let terrain = if self.lab.active_owns_style() { None } else { self.style.terrain.clone() };
-        let projection = self.projection;
-        if terrain.is_none() && projection == ProjectionOverride::Style {
-            return;
-        }
-        let core = self.map_mut();
-        let result = (|| {
-            if let Some(terrain) = &terrain {
-                add_terrain(core, terrain)?;
-            }
-            if projection != ProjectionOverride::Style {
-                projection.apply(core)?;
-            }
-            Ok(())
-        })();
-        log_edit_failure(result);
     }
 
     fn live_camera(&self) -> LiveCamera {
         LiveCamera::from_camera(&CameraOptions::from(self.map().camera()))
     }
 
-    fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {
-        let mut queue = VecDeque::from(effects);
-        while let Some(effect) = queue.pop_front() {
+    fn handle_requests(&mut self, effects: Vec<HostRequest>) {
+        for effect in effects {
             match effect {
-                LabEffect::LoadStyleJson { json, dark } => {
+                HostRequest::LoadStyleJson { json, dark } => {
                     self.active_dark = dark;
+                    self.app.style_loading();
                     self.style_loaded = false;
                     if let Err(e) = self.map_mut().set_style_json(&json) {
                         tracing::warn!(error = %e, "Loading showcase style JSON failed");
                     }
                 }
-                LabEffect::LoadCatalogStyle(key) => {
-                    if self.style.key.as_deref() != Some(key) {
-                        let style = catalog::style_for(key);
-                        self.load_style(style);
-                    }
+                HostRequest::LoadCatalogStyle(key) => {
+                    self.load_style(catalog::style_for(key));
                 }
-                LabEffect::RestoreCatalogStyle => {
+                HostRequest::RestoreCatalogStyle => {
                     let style = self.style.clone();
                     self.load_style(style);
                 }
-                LabEffect::Camera(update) => {
-                    self.map_mut().update_camera(&update);
-                }
-                LabEffect::FitBounds { bounds, margin, mode, duration_ms } => {
-                    let update = mln_example_common::lab::fit_bounds_update(margin, mode, duration_ms);
-                    log_failure(self.map_mut().fit_camera(&CameraFitArea::Bounds(bounds), &update));
-                }
-                LabEffect::SetProjection(spec) => {
+                HostRequest::SetProjection(spec) => {
                     self.projection = spec.as_deref().map_or(ProjectionOverride::Style, ProjectionOverride::from_key);
                     let projection = self.projection;
                     log_edit_failure(projection.apply(self.map_mut()));
                 }
-                LabEffect::SetGlobeTrackball(_) => {}
-                LabEffect::SetCenterAnchoredZoom(on) => {
+                HostRequest::SetGlobeTrackball(_) => {}
+                HostRequest::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
-                    let mut options = self.gestures.options().clone();
-                    apply_follow_anchors(&mut options, on);
-                    let _ = self.gestures.set_options(options);
+                    set_follow(&mut self.gestures, on);
                 }
-                LabEffect::SyncOpeningHoursClock(unix_seconds) => {
+                HostRequest::SyncOpeningHoursClock(unix_seconds) => {
                     self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);
                     self.map_mut().invalidate_expression_functions(Some(&[IS_OPEN_NOW_EXPRESSION]));
                 }
-                LabEffect::QueryRenderedFeatures { screen, layers } => {
-                    let options = RenderedQueryOptions::new(layers, None);
-                    match self
-                        .gestures
-                        .camera_mut()
-                        .query_rendered_features(&RenderedQueryGeometry::Point(screen), &options)
-                    {
-                        Ok(features) => {
-                            let hits: Vec<QueryHit> = features.iter().map(QueryHit::from_feature).collect();
-                            queue.extend(self.lab.on_query_result(screen, &hits, self.gestures.camera_mut()));
-                        }
-                        Err(e) => tracing::debug!(error = %e.message, "rendered query failed"),
-                    }
-                }
-                LabEffect::FetchJson { request_id, url } => {
-                    let (_, online) = self.lab_http.get_or_insert_with(|| {
+                HostRequest::FetchJson { request_id, url } => {
+                    let (_, online) = self.app_http.get_or_insert_with(|| {
                         let controller = NetworkController::global();
                         let guard = controller.acquire();
                         let online = OnlineFileSource::new(Arc::clone(controller.status()));
@@ -610,7 +560,7 @@ impl View {
                         };
                         inbox.send(Message::FetchResult { request_id, result });
                     });
-                    self.lab_fetches.insert(request_id, req);
+                    self.app_fetches.insert(request_id, req);
                 }
             }
         }
@@ -639,22 +589,26 @@ impl View {
                 }
                 MapEvent::StyleLoaded => {
                     self.style_loaded = true;
-                    self.customize_style();
-                    let effects = self.lab.on_style_loaded(self.gestures.camera_mut());
-                    self.run_lab_effects(effects);
+                    let effects = self.app.finish_style(
+                        self.gestures.camera_mut(),
+                        self.style.terrain.as_ref(),
+                        self.projection.spec_type(),
+                    );
+                    self.handle_requests(effects);
                     self.refresh_style_info(true);
                 }
                 MapEvent::SourceChanged { .. } => self.refresh_style_info(false),
                 MapEvent::CameraWillChange(change) => {
-                    let prev_rev = self.lab.revision();
-                    let effects = self.lab.on_camera_change(change, self.gestures.camera_mut());
-                    self.run_lab_effects(effects);
-                    if self.lab.revision() != prev_rev {
+                    let prev_rev = self.app.revision();
+                    let effects = self.app.on_camera_change(change, self.gestures.camera_mut());
+                    self.handle_requests(effects);
+                    if self.app.revision() != prev_rev {
                         self.ui_repaint_at = Some(Instant::now());
                     }
                 }
                 MapEvent::Idle => self.idle = true,
                 MapEvent::LoadingFailed(error) => {
+                    self.app.style_failed();
                     tracing::error!(error = %error, "Failed to load the style");
                 }
                 _ => {}
@@ -698,7 +652,7 @@ impl View {
     fn frame_due(&self, now: Instant) -> bool {
         self.needs_frame()
             || self.gestures_animating
-            || self.lab.needs_tick()
+            || self.app.needs_tick()
             || !self.inbox.is_empty()
             || self.ui_input.is_some()
             || self.next_deadline().is_some_and(|at| at <= now)
@@ -731,16 +685,8 @@ impl View {
         self.answer_events();
         self.process_map_events();
 
-        if self.lab.needs_tick() {
-            let dt_ms = now.saturating_duration_since(self.last_lab_tick).as_secs_f64() * 1000.0;
-            self.last_lab_tick = now;
-            if dt_ms > 0.0 {
-                let effects = self.lab.tick(dt_ms.min(100.0), self.gestures.camera_mut());
-                self.run_lab_effects(effects);
-            }
-        } else {
-            self.last_lab_tick = now;
-        }
+        let requests = self.app.frame(ms, self.gestures.camera_mut());
+        self.handle_requests(requests);
 
         let controls_due =
             self.ui_input.is_some() || self.needs_frame() || self.ui_repaint_at.is_some_and(|at| at <= now);
@@ -847,10 +793,10 @@ impl View {
             }
             Message::Close => self.quit = true,
             Message::FetchResult { request_id, result } => {
-                self.lab_fetches.remove(&request_id);
+                self.app_fetches.remove(&request_id);
                 self.idle = false;
-                let effects = self.lab.on_fetch_result(request_id, result, self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+                let effects = self.app.on_fetch_result(request_id, result, self.gestures.camera_mut());
+                self.handle_requests(effects);
             }
         }
     }
@@ -887,7 +833,7 @@ impl View {
         };
     }
 
-    /// Primary single taps dismiss transient popovers and go to the Lab.
+    /// Primary single taps dismiss transient popovers and go to the app.
     fn answer_events(&mut self) {
         let mut taps = Vec::new();
         for event in self.gestures.take_events() {
@@ -902,8 +848,8 @@ impl View {
         }
         for screen in taps {
             let lng_lat = self.map().view_converter().lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok();
-            let effects = self.lab.on_tap(TapEvent { screen, lng_lat }, self.gestures.camera_mut());
-            self.run_lab_effects(effects);
+            let effects = self.app.on_tap(TapEvent { screen, lng_lat }, self.gestures.camera_mut());
+            self.handle_requests(effects);
         }
     }
 
@@ -996,11 +942,11 @@ impl View {
         input.time = Some(now.saturating_duration_since(self.start).as_secs_f64());
 
         let live_camera = self.live_camera();
-        self.lab.set_live_camera(live_camera);
-        self.lab.sync_lod(self.gestures.camera_mut());
-        if self.lab_snapshot_rev != self.lab.revision() {
-            self.lab_snapshot = self.lab.snapshot();
-            self.lab_snapshot_rev = self.lab.revision();
+        self.app.set_live_camera(live_camera);
+        self.app.sync_lod(self.gestures.camera_mut());
+        if self.app_snapshot_rev != self.app.revision() {
+            self.app_snapshot = self.app.snapshot();
+            self.app_snapshot_rev = self.app.revision();
         }
         let adapter = self.adapter_name();
         let north_direction = self.map().snapshot().north_direction;
@@ -1020,7 +966,7 @@ impl View {
             adapter: &adapter,
             frame_report: &self.frame_report,
             box_zoom: self.box_zoom,
-            lab: &self.lab_snapshot,
+            app: &self.app_snapshot,
         };
         let mut actions = Vec::new();
         let controls = &mut self.controls;
@@ -1071,10 +1017,10 @@ impl View {
             Action::PickStyle(index) => {
                 if let Some(style) = self.styles.get(index).cloned() {
                     let camera = style.camera;
-                    if self.lab.active_owns_style() {
+                    if self.app.active_owns_style() {
                         let deferred = camera.map(|c| CameraUpdate { camera: c.options(), ..Default::default() });
-                        let effects = self.lab.dismiss_style_probe(self.gestures.camera_mut(), deferred);
-                        self.run_lab_effects(effects);
+                        let effects = self.app.dismiss_style_demo(self.gestures.camera_mut(), deferred);
+                        self.handle_requests(effects);
                         self.load_style(style);
                     } else {
                         self.load_style(style);
@@ -1088,33 +1034,33 @@ impl View {
                 self.projection = projection;
                 log_edit_failure(projection.apply(self.map_mut()));
             }
-            Action::SelectProbe(id) => {
-                let effects = self.lab.select_probe(id.as_deref(), self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+            Action::SelectDemo(id) => {
+                let effects = self.app.select_demo(id.as_deref(), self.gestures.camera_mut());
+                self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
-            Action::SetProbeControl { id, value } => {
-                let effects = self.lab.set_control(&id, value, self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+            Action::SetDemoControl { visit, id, value } => {
+                let effects = self.app.edit(visit, &id, value, self.gestures.camera_mut());
+                self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetCameraControl { id, value } => {
-                let effects = self.lab.set_camera_control(&id, value, self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+                let effects = self.app.set_camera_control(&id, value, self.gestures.camera_mut());
+                self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetLodControl { id, value } => {
-                let effects = self.lab.set_lod_control(&id, &value, self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+                let effects = self.app.set_lod_control(&id, &value, self.gestures.camera_mut());
+                self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetTool { id, on } => {
-                let effects = self.lab.set_tool(id, on, self.gestures.camera_mut());
-                self.run_lab_effects(effects);
+                let effects = self.app.set_tool(id, on, self.gestures.camera_mut());
+                self.handle_requests(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::ClearPopup => {
-                self.lab.clear_popup();
+                self.app.clear_popup();
                 self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetNetwork(network) => {
@@ -1243,7 +1189,7 @@ impl View {
             self.run_gesture_test();
         }
 
-        if self.readback_path.is_some() && self.idle && self.style_loaded && self.lab_fetches.is_empty() {
+        if self.readback_path.is_some() && self.idle && self.style_loaded && self.app_fetches.is_empty() {
             self.read_back();
         }
 

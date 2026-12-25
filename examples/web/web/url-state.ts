@@ -6,7 +6,6 @@ import type {
   Backend,
   Camera,
   CameraFull,
-  LabControl,
   ProjectionType,
   ToolState,
 } from "./protocol.ts";
@@ -315,31 +314,6 @@ export function applyViewStateToUrl(
   }
 
   return url;
-}
-
-/** Extracts LOD URL state from `LabSnapshot.lod` controls. */
-export function extractLodFromControls(
-  controls: readonly LabControl[],
-): UrlLodState {
-  let preset: LodPreset | null = "default";
-  let zoomTolerance: number | null = null;
-  let zoomShift = 0;
-
-  for (const control of controls) {
-    if (control.id === "preset" && control.type === "segmented") {
-      preset = isLodPreset(control.value) ? control.value : null;
-    } else if (control.id === "zoom-tolerance" && control.type === "slider") {
-      zoomTolerance = control.value;
-    } else if (control.id === "zoom-shift" && control.type === "slider") {
-      zoomShift = control.value;
-    }
-  }
-
-  return {
-    preset,
-    zoomTolerance: preset === null ? zoomTolerance : null,
-    zoomShift,
-  };
 }
 
 /**

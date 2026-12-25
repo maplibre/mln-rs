@@ -15,10 +15,10 @@ use egui::{
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use mln_engine::geo::ScreenCoordinate;
-use mln_example_common::catalog::{ProjectionOverride, StyleEntry};
-use mln_example_common::lab::{
-    ActiveProbeSnapshot, CameraField, Control, ControlKind, ControlValue, LabSnapshot, LiveCamera, MapPopup,
+use mln_example_common::app::{
+    ActiveDemoSnapshot, AppSnapshot, CameraField, Control, ControlKind, ControlValue, LiveCamera, MapPopup,
 };
+use mln_example_common::catalog::{ProjectionOverride, StyleEntry};
 use mln_example_common::theme::{self, Rgba};
 
 use crate::backend::Kind;
@@ -28,7 +28,7 @@ use crate::widgets::{
     render_attributions, segmented_bar, square_text_button, tool_tile,
 };
 
-/// What the controls ask of the map, Lab, or native runtime.
+/// What the controls ask of the map, App, or native runtime.
 #[derive(Clone)]
 pub(crate) enum Action {
     ZoomIn,
@@ -40,9 +40,10 @@ pub(crate) enum Action {
     /// Override the map projection (`ProjectionOverride::Style` clears override).
     SetProjection(ProjectionOverride),
     /// Activate a showcase by ID, or `None` to stop the active showcase.
-    SelectProbe(Option<String>),
+    SelectDemo(Option<String>),
     /// Update one control of the active showcase.
-    SetProbeControl {
+    SetDemoControl {
+        visit: u32,
         id: String,
         value: ControlValue,
     },
@@ -101,7 +102,7 @@ pub(crate) struct Shown<'a> {
     /// The box a box-zoom drag draws, corner to corner in logical pixels.
     pub box_zoom: Option<[ScreenCoordinate; 2]>,
     /// Current Showcase & Tools snapshot.
-    pub lab: &'a LabSnapshot,
+    pub app: &'a AppSnapshot,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -121,8 +122,6 @@ pub(crate) struct Controls {
     lod_open: bool,
     perf_open: bool,
     attribution_open: bool,
-    /// Per-control local search buffers.
-    search_buffers: BTreeMap<String, String>,
 }
 
 impl Default for Controls {
@@ -138,7 +137,6 @@ impl Default for Controls {
             // OSM requires attribution to be visible initially without interaction;
             // users can collapse it after load.
             attribution_open: true,
-            search_buffers: BTreeMap::new(),
         }
     }
 }
@@ -170,31 +168,22 @@ impl Controls {
 /// Which controls a rendered control belongs to, and so which action its
 /// changes become.
 #[derive(Clone, Copy)]
-enum ControlScope<'a> {
-    /// The active showcase, by ID.
-    Showcase(&'a str),
+enum ControlScope {
+    /// The active showcase, by visit.
+    Showcase(u32),
     /// The Camera popover.
     Camera,
     /// The Level of detail popover.
     Lod,
 }
 
-impl<'a> ControlScope<'a> {
+impl ControlScope {
     fn action(self, id: &str, value: ControlValue) -> Action {
         let id = id.to_owned();
         match self {
-            ControlScope::Showcase(_) => Action::SetProbeControl { id, value },
+            ControlScope::Showcase(visit) => Action::SetDemoControl { visit, id, value },
             ControlScope::Camera => Action::SetCameraControl { id, value },
             ControlScope::Lod => Action::SetLodControl { id, value },
-        }
-    }
-
-    /// The prefix of the scope's controls' keys in `Controls::search_buffers`.
-    fn key(self) -> &'a str {
-        match self {
-            ControlScope::Showcase(id) => id,
-            ControlScope::Camera => "camera",
-            ControlScope::Lod => "lod",
         }
     }
 }
@@ -306,21 +295,20 @@ impl Controls {
                 .constrain(true)
                 .show(ctx, |ui| self.tools_popover(ui, shown, &palette, &mut actions));
         }
-        if self.camera_open {
-            egui::Area::new(Id::unique("camera_popover"))
-                .pivot(Align2::RIGHT_TOP)
-                .fixed_pos(popover_corner(buttons.camera))
-                .order(Order::Tooltip)
-                .constrain(true)
-                .show(ctx, |ui| self.camera_popover(ui, shown, &palette, &mut actions));
-        }
-        if self.lod_open {
-            egui::Area::new(Id::unique("lod_popover"))
-                .pivot(Align2::RIGHT_TOP)
-                .fixed_pos(popover_corner(buttons.lod))
-                .order(Order::Tooltip)
-                .constrain(true)
-                .show(ctx, |ui| self.lod_popover(ui, shown, &palette, &mut actions));
+        for (open, id, button, scope, controls) in [
+            (self.camera_open, "camera_popover", buttons.camera, ControlScope::Camera, &shown.app.camera),
+            (self.lod_open, "lod_popover", buttons.lod, ControlScope::Lod, &shown.app.lod),
+        ] {
+            if open {
+                egui::Area::new(Id::unique(id))
+                    .pivot(Align2::RIGHT_TOP)
+                    .fixed_pos(popover_corner(button))
+                    .order(Order::Tooltip)
+                    .constrain(true)
+                    .show(ctx, |ui| {
+                        Self::controls_popover(ui, scope, controls, shown.camera, &palette, &mut actions);
+                    });
+            }
         }
 
         // Bottom-left: Renderer badge + adaptive telemetry strip
@@ -340,12 +328,12 @@ impl Controls {
         }
 
         // Anchored Map Popup (tap inspect or showcase feature tap)
-        if let Some(popup) = &shown.lab.popup {
+        if let Some(popup) = &shown.app.popup {
             paint_map_popup(ctx, popup, &palette, &mut actions);
         }
 
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            if shown.lab.popup.is_some() {
+            if shown.app.popup.is_some() {
                 actions.push(Action::ClearPopup);
             } else if self.tools_open || self.camera_open || self.lod_open {
                 self.dismiss_popovers();
@@ -358,9 +346,9 @@ impl Controls {
     }
 
     fn dock_and_sheet(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        let active = shown.lab.active.as_ref();
+        let active = shown.app.active.as_ref();
         let active_title = active.map_or("Showcases", |p| p.title.as_str());
-        let style_subtitle = if shown.lab.active.as_ref().is_some_and(|p| p.owns_style) {
+        let style_subtitle = if shown.app.active.as_ref().is_some_and(|p| p.owns_style) {
             if shown.style_name.is_empty() { active_title } else { shown.style_name }
         } else if !shown.style.name.is_empty() {
             shown.style.name.as_str()
@@ -408,7 +396,7 @@ impl Controls {
                         if active.is_some()
                             && icon_chip(ui, "×", palette, false).on_hover_text("Stop showcase").clicked()
                         {
-                            actions.push(Action::SelectProbe(None));
+                            actions.push(Action::SelectDemo(None));
                             self.browsing_list = false;
                         }
                     });
@@ -451,10 +439,10 @@ impl Controls {
                         ui.set_width(SHEET_WIDTH - 24.0);
                         match self.tab {
                             SheetTab::Showcases => {
-                                if let Some(probe) = active
+                                if let Some(demo) = active
                                     && !self.browsing_list
                                 {
-                                    self.showcase_detail(ui, probe, shown.camera, palette, actions);
+                                    self.showcase_detail(ui, demo, shown.camera, palette, actions);
                                 } else {
                                     self.showcase_list(ui, shown, palette, actions);
                                 }
@@ -469,10 +457,10 @@ impl Controls {
     }
 
     fn showcase_list(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        let active_id = shown.lab.active.as_ref().map(|a| a.id.as_str());
+        let active_id = shown.app.active.as_ref().map(|a| a.id.as_str());
         ui.spacing_mut().item_spacing.y = 4.0;
         let inner_width = ui.available_width();
-        for item in &shown.lab.showcases {
+        for item in &shown.app.showcases {
             let is_running = active_id == Some(item.id.as_str());
             let mut prepared = Frame::new()
                 .fill(if is_running { palette.accent.gamma_multiply(0.14) } else { Color32::TRANSPARENT })
@@ -508,7 +496,7 @@ impl Controls {
             prepared.paint(ui);
             if resp.clicked() {
                 self.browsing_list = false;
-                actions.push(Action::SelectProbe(Some(item.id.clone())));
+                actions.push(Action::SelectDemo(Some(item.id.clone())));
             }
         }
     }
@@ -516,7 +504,7 @@ impl Controls {
     fn showcase_detail(
         &mut self,
         ui: &mut Ui,
-        probe: &ActiveProbeSnapshot,
+        demo: &ActiveDemoSnapshot,
         camera: LiveCamera,
         palette: &Palette,
         actions: &mut Vec<Action>,
@@ -542,43 +530,41 @@ impl Controls {
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if stop.clicked() {
-                    actions.push(Action::SelectProbe(None));
+                    actions.push(Action::SelectDemo(None));
                     self.browsing_list = false;
                 }
             });
         });
 
         ui.add_space(4.0);
-        ui.label(RichText::new(&probe.title).size(16.0).strong().color(palette.ink));
+        ui.label(RichText::new(&demo.title).size(16.0).strong().color(palette.ink));
         ui.add_space(2.0);
-        ui.label(RichText::new(&probe.description).size(12.0).color(palette.ink_muted));
+        ui.label(RichText::new(&demo.description).size(12.0).color(palette.ink_muted));
         ui.add_space(10.0);
         hairline(ui, palette.rule);
         ui.add_space(10.0);
 
-        for control in &probe.controls {
-            self.render_control(ui, ControlScope::Showcase(&probe.id), control, camera, palette, actions);
+        for control in &demo.controls {
+            Self::render_control(ui, ControlScope::Showcase(demo.visit), control, camera, palette, actions);
             ui.add_space(12.0);
         }
     }
 
     fn render_control(
-        &mut self,
         ui: &mut Ui,
-        scope: ControlScope<'_>,
+        scope: ControlScope,
         control: &Control,
         camera: LiveCamera,
         palette: &Palette,
         actions: &mut Vec<Action>,
     ) {
         match &control.kind {
-            ControlKind::Segmented { value, options, style } => {
+            ControlKind::Segmented { value, options, .. } => {
                 if !control.label.is_empty() {
                     ui.label(RichText::new(&control.label).size(12.0).color(palette.ink_muted));
                     ui.add_space(4.0);
                 }
                 let pairs: Vec<(&str, &str)> = options.iter().map(|o| (o.value.as_str(), o.label.as_str())).collect();
-                let _ = style;
                 if let Some(next) = segmented_bar(ui, &pairs, value, palette) {
                     actions.push(scope.action(&control.id, ControlValue::String(next.to_owned())));
                 }
@@ -617,54 +603,18 @@ impl Controls {
                     });
                 });
             }
-            ControlKind::Swatches { value, presets } => {
-                ui.label(RichText::new(&control.label).size(12.0).color(palette.ink_muted));
-                ui.add_space(4.0);
-                Frame::new().inner_margin(Margin::symmetric(4, 3)).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                        for hex in presets {
-                            let fill = Color32::from_hex(hex).unwrap_or(palette.accent);
-                            let selected = hex.eq_ignore_ascii_case(value);
-                            let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                            let p = ui.painter();
-                            p.rect_filled(rect, CornerRadius::same(6), fill);
-                            if selected {
-                                p.rect_stroke(
-                                    rect.expand(2.0),
-                                    CornerRadius::same(8),
-                                    Stroke::new(2.0, palette.accent),
-                                    StrokeKind::Outside,
-                                );
-                            } else {
-                                p.rect_stroke(
-                                    rect,
-                                    CornerRadius::same(6),
-                                    Stroke::new(1.0, Color32::from_black_alpha(45)),
-                                    StrokeKind::Inside,
-                                );
-                            }
-                            if resp.clicked() {
-                                actions.push(scope.action(&control.id, ControlValue::String(hex.clone())));
-                            }
-                        }
-                    });
-                });
-            }
             ControlKind::Search { value, placeholder } => {
                 if !control.label.is_empty() {
                     ui.label(RichText::new(&control.label).size(12.0).color(palette.ink_muted));
                     ui.add_space(4.0);
                 }
-                let key = format!("{}:{}", scope.key(), control.id);
-                let buf = self.search_buffers.entry(key).or_insert_with(|| value.clone());
-                let edit = egui::TextEdit::singleline(buf)
+                let mut buf = value.clone();
+                let edit = egui::TextEdit::singleline(&mut buf)
                     .hint_text(placeholder)
                     .desired_width(ui.available_width())
                     .margin(Margin::symmetric(8, 6));
                 if ui.add(edit).changed() {
-                    actions.push(scope.action(&control.id, ControlValue::String(buf.clone())));
+                    actions.push(scope.action(&control.id, ControlValue::String(buf)));
                 }
             }
             ControlKind::Places { items, active } => {
@@ -740,7 +690,7 @@ impl Controls {
     }
 
     fn style_list(ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        if shown.lab.active.as_ref().is_some_and(|p| p.owns_style) {
+        if shown.app.active.as_ref().is_some_and(|p| p.owns_style) {
             Frame::new()
                 .fill(palette.well)
                 .corner_radius(CornerRadius::same(8))
@@ -774,7 +724,7 @@ impl Controls {
             }
         }
 
-        let owns_style = shown.lab.active.as_ref().is_some_and(|p| p.owns_style);
+        let owns_style = shown.app.active.as_ref().is_some_and(|p| p.owns_style);
         for (heading, entries) in grouped {
             ui.label(RichText::new(heading).size(12.0).color(palette.ink_muted));
             ui.add_space(4.0);
@@ -850,7 +800,7 @@ impl Controls {
 
         // Tools, Camera and Level of detail buttons (an accent dot when any of
         // the popover's tools is on)
-        let tools = shown.lab.tools;
+        let tools = shown.app.tools;
         let any_active = tools.label_boxes
             || tools.inspect
             || self.perf_open
@@ -874,7 +824,7 @@ impl Controls {
                     (self.tools_open, self.lod_open) = (false, false);
                 }
                 hairline_width(ui, TOOL_BTN, palette.rule);
-                let overlays = shown.lab.tools.tile_borders || shown.lab.tools.tile_colors;
+                let overlays = shown.app.tools.tile_borders || shown.app.tools.tile_colors;
                 let lod = popover_button(ui, "Level of detail", self.lod_open, overlays, palette, paint_tiles_glyph);
                 if lod.clicked() {
                     self.lod_open = !self.lod_open;
@@ -912,32 +862,27 @@ impl Controls {
         buttons
     }
 
-    fn camera_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
+    fn controls_popover(
+        ui: &mut Ui,
+        scope: ControlScope,
+        controls: &[Control],
+        camera: LiveCamera,
+        palette: &Palette,
+        actions: &mut Vec<Action>,
+    ) {
         palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(256.0);
-            for (idx, control) in shown.lab.camera.iter().enumerate() {
+            for (idx, control) in controls.iter().enumerate() {
                 if idx > 0 {
                     ui.add_space(12.0);
                 }
-                self.render_control(ui, ControlScope::Camera, control, shown.camera, palette, actions);
-            }
-        });
-    }
-
-    fn lod_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
-            ui.set_width(256.0);
-            for (idx, control) in shown.lab.lod.iter().enumerate() {
-                if idx > 0 {
-                    ui.add_space(12.0);
-                }
-                self.render_control(ui, ControlScope::Lod, control, shown.camera, palette, actions);
+                Self::render_control(ui, scope, control, camera, palette, actions);
             }
         });
     }
 
     fn tools_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
-        let tools = shown.lab.tools;
+        let tools = shown.app.tools;
         palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(256.0);
             ui.spacing_mut().item_spacing.y = 10.0;
@@ -1201,8 +1146,8 @@ pub(crate) fn over_controls(ctx: &egui::Context, x: f32, y: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use egui::Pos2;
+    use mln_example_common::app::App;
     use mln_example_common::catalog::styles;
-    use mln_example_common::lab::Lab;
 
     use super::*;
 
@@ -1224,7 +1169,7 @@ mod tests {
     #[test]
     fn dock_sheet_expands_and_instruments_stay_compact_at_right_edge() {
         let styles = styles();
-        let lab = Lab::new().snapshot();
+        let app = App::new().snapshot();
         let attributions = vec!["<a href=\"https://openfreemap.org\">OpenFreeMap</a>".to_owned()];
         let mut shown = Shown {
             styles: &styles,
@@ -1242,7 +1187,7 @@ mod tests {
             adapter: "Test GPU",
             frame_report: "120 fps",
             box_zoom: None,
-            lab: &lab,
+            app: &app,
         };
 
         let ctx = egui::Context::default();
@@ -1318,21 +1263,21 @@ mod tests {
         assert!(recollapsed.height() < 80.0, "recollapsed dock should shrink back: {recollapsed:?}");
 
         // Verify a short active showcase shrinks to its content rather than leaving blank scroll area.
-        let mut short_lab = lab.clone();
-        short_lab.active = Some(ActiveProbeSnapshot {
+        let mut short_app = app.clone();
+        short_app.active = Some(ActiveDemoSnapshot {
             id: "short".to_owned(),
             title: "Short".to_owned(),
             description: "Just one switch.".to_owned(),
             icon: "sparkles".to_owned(),
             owns_style: false,
-            needs_tap: false,
+            visit: 1,
             controls: vec![Control {
                 id: "s".to_owned(),
                 label: "Toggle".to_owned(),
                 kind: ControlKind::Switch { value: true },
             }],
         });
-        let short_shown = Shown { lab: &short_lab, ..shown };
+        let short_shown = Shown { app: &short_app, ..shown };
         controls.tab = SheetTab::Showcases;
         controls.sheet_open = true;
         run_frames(&ctx, &mut controls, &short_shown, 3);
@@ -1342,7 +1287,7 @@ mod tests {
             "short showcase should shrink to fit its controls, not stay forced to scroll_max: {short_sheet:?}"
         );
 
-        // Clicking the Dock `×` button on an active showcase must emit `Action::SelectProbe(None)`
+        // Clicking the Dock `×` button on an active showcase must emit `Action::SelectDemo(None)`
         // rather than being swallowed by an outer header click handler.
         let close_pos = pos2(short_sheet.right() - 12.0 - 26.0 - 4.0 - 13.0, short_sheet.top() + 24.0);
         let mut emitted = Vec::new();
@@ -1364,8 +1309,8 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(
-            emitted.iter().any(|a| matches!(a, Action::SelectProbe(None))),
-            "clicking the Dock close button must emit Action::SelectProbe(None)"
+            emitted.iter().any(|a| matches!(a, Action::SelectDemo(None))),
+            "clicking the Dock close button must emit Action::SelectDemo(None)"
         );
     }
 }

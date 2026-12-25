@@ -32,7 +32,7 @@ import type { MapBridge } from "../map-bridge.ts";
 import type { ProjectionType } from "../protocol.ts";
 import { ShowcaseControl } from "../ui/Controls.tsx";
 import { ShowcaseIcon } from "../ui/icons.tsx";
-import { DEFAULT_FOV, extractLodFromControls } from "../url-state.ts";
+import { DEFAULT_FOV } from "../url-state.ts";
 import { StyleGallery } from "./StyleGallery.tsx";
 import { TelemetryStrip } from "./TelemetryStrip.tsx";
 
@@ -91,7 +91,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
       } else if (e.key === "d" || e.key === "D") {
         bridge.actions.setTelemetry(!bridge.getSnapshot().telemetry.enabled);
       } else if (e.key === "Escape") {
-        if (bridge.getSnapshot().lab?.popup || bridge.getSnapshot().hover) {
+        if (bridge.getSnapshot().app?.popup || bridge.getSnapshot().hover) {
           bridge.actions.clearPopup();
         } else if (popover !== null) {
           setPopover(null);
@@ -109,11 +109,11 @@ export function App({ bridge }: { bridge: MapBridge }) {
     return null;
   }
 
-  const lab = state.lab;
-  const active = lab?.active ?? null;
-  const popup = lab?.popup ?? (lab?.tools.inspect ? state.hover : null);
-  const hovering = !lab?.popup;
-  const tools = lab?.tools ?? {
+  const app = state.app;
+  const active = app?.active ?? null;
+  const popup = app?.popup ?? (app?.tools.inspect ? state.hover : null);
+  const hovering = !app?.popup;
+  const tools = app?.tools ?? {
     tile_borders: false,
     tile_colors: false,
     label_boxes: false,
@@ -130,7 +130,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
   const [, , , , , roll, fov] = state.cameraFull;
   const anyCameraAdjusted =
     Math.abs(roll) >= 0.05 || Math.abs(fov - DEFAULT_FOV) >= 0.05;
-  const lodState = lab ? extractLodFromControls(lab.lod) : null;
+  const lodState = app?.lod_settings ?? null;
   const anyLodActive =
     tools.tile_borders ||
     tools.tile_colors ||
@@ -290,11 +290,15 @@ export function App({ bridge }: { bridge: MapBridge }) {
                             <div className="space-y-4 border-t border-rule pt-3.5">
                               {active.controls.map((control) => (
                                 <ShowcaseControl
-                                  key={control.id}
+                                  key={active.visit + "-" + control.id}
                                   control={control}
                                   cameraFull={state.cameraFull}
                                   onChange={(id, value) =>
-                                    bridge.actions.setControl(id, value)
+                                    bridge.actions.setControl(
+                                      active.visit,
+                                      id,
+                                      value,
+                                    )
                                   }
                                 />
                               ))}
@@ -302,7 +306,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                           </div>
                         ) : (
                           <div className="divide-y divide-rule">
-                            {(lab?.showcases ?? []).map((item) => {
+                            {(app?.showcases ?? []).map((item) => {
                               const isRunning = active?.id === item.id;
                               return (
                                 <button
@@ -528,7 +532,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                   onInteractOutside={(e) => e.preventDefault()}
                   className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
                 >
-                  {(lab?.camera ?? []).map((control) => (
+                  {(app?.camera ?? []).map((control) => (
                     <ShowcaseControl
                       key={control.id}
                       control={control}
@@ -559,7 +563,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                   onInteractOutside={(e) => e.preventDefault()}
                   className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
                 >
-                  {(lab?.lod ?? []).map((control) => (
+                  {(app?.lod ?? []).map((control) => (
                     <ShowcaseControl
                       key={control.id}
                       control={control}

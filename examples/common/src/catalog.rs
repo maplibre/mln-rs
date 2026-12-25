@@ -1,5 +1,5 @@
 //! The shared style catalog (`examples/styles.json`) and projection overrides
-//! used by the desktop and web Lab apps.
+//! used by the desktop and web apps.
 
 use mln_engine::camera::CameraOptions;
 use mln_style::error::Error;

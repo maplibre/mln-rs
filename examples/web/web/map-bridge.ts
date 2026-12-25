@@ -8,8 +8,8 @@ import type {
   CameraFull,
   DebugStats,
   FrameSample,
-  LabControlValue,
-  LabSnapshot,
+  AppControlValue,
+  AppSnapshot,
   MapPopup,
   NorthDirection,
   ProjectionType,
@@ -52,7 +52,7 @@ export interface BridgeState {
   northDirection: NorthDirection;
   mapSize: [number, number];
   ratio: number;
-  lab: LabSnapshot | null;
+  app: AppSnapshot | null;
   hover: MapPopup | null;
   compare: boolean;
   capDrapeMemory: boolean;
@@ -65,9 +65,9 @@ export interface BridgeState {
 
 export interface BridgeActions {
   selectShowcase(id: string | null): void;
-  setControl(id: string, value: LabControlValue): void;
-  setCameraControl(id: string, value: LabControlValue): void;
-  setLodControl(id: string, value: LabControlValue): void;
+  setControl(visit: number, id: string, value: AppControlValue): void;
+  setCameraControl(id: string, value: AppControlValue): void;
+  setLodControl(id: string, value: AppControlValue): void;
   setTool(id: "label-boxes" | "inspect", on: boolean): void;
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;

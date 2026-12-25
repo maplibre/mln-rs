@@ -17,12 +17,12 @@ import {
   type CameraFull,
   type FromMap,
   type Input,
-  type LabSnapshot,
+  type AppSnapshot,
   type Loaded,
   type Pixels,
   type ProjectionType,
   type ToMap,
-  type WebLabHostEffect,
+  type WebRequest,
 } from "./protocol.ts";
 import {
   type SavedStyle,
@@ -46,7 +46,6 @@ import {
   DEFAULT_FOV,
   UrlStateController,
   cameraFromHash,
-  extractLodFromControls,
   parseUrl,
 } from "./url-state.ts";
 import { serveVideos } from "./video.ts";
@@ -437,8 +436,8 @@ let comparing = false;
 let currentProjection: ProjectionType | null = null;
 let styleName = "";
 let styleSeq = 0;
-let probeOwnsStyle = false;
-let probeStyleDark: boolean | null = null;
+let demoOwnsStyle = false;
+let demoStyleDark: boolean | null = null;
 
 const initialShowcaseId = parsedUrl.view.probe;
 
@@ -460,7 +459,7 @@ const bridge = new MapBridge(
     northDirection: { kind: "angle", degrees: -initialCamera[3] },
     mapSize: size,
     ratio,
-    lab: null,
+    app: null,
     hover: null,
     compare: false,
     capDrapeMemory,
@@ -479,28 +478,28 @@ const bridge = new MapBridge(
   {
     selectShowcase(id) {
       urlState.patch({ probe: id });
-      toMap({ type: "labSelectProbe", id });
+      toMap({ type: "appSelectDemo", id });
     },
-    setControl(id, value) {
-      toMap({ type: "labControl", id, value });
+    setControl(visit, id, value) {
+      toMap({ type: "appControl", visit, id, value });
     },
     setCameraControl(id, value) {
-      toMap({ type: "labCameraControl", id, value });
+      toMap({ type: "appCameraControl", id, value });
     },
     setLodControl(id, value) {
-      toMap({ type: "labLodControl", id, value });
+      toMap({ type: "appLodControl", id, value });
     },
     setTool(id, on) {
-      toMap({ type: "labTool", id, on });
+      toMap({ type: "appTool", id, on });
     },
     clearPopup() {
-      toMap({ type: "labClearPopup" });
+      toMap({ type: "appClearPopup" });
     },
     setProjection(projection) {
       applyProjection(projection, true);
     },
     selectStyle(next) {
-      if (probeOwnsStyle) {
+      if (demoOwnsStyle) {
         const [, , , bearing, pitch] = latestCamera;
         const nextCamera: Camera | undefined = next.camera
           ? [
@@ -511,7 +510,7 @@ const bridge = new MapBridge(
               pitch,
             ]
           : undefined;
-        toMap({ type: "labDismissStyleProbe", nextCamera });
+        toMap({ type: "appDismissStyleDemo", nextCamera });
         urlState.patch({ probe: null });
         loadCatalogStyle(next, false);
         return;
@@ -524,8 +523,8 @@ const bridge = new MapBridge(
     selectStyleUrl(url) {
       const next = customStyleFor(url, savedStyles, location.href);
       if (!next) return false;
-      if (probeOwnsStyle) {
-        toMap({ type: "labDismissStyleProbe" });
+      if (demoOwnsStyle) {
+        toMap({ type: "appDismissStyleDemo" });
         urlState.patch({ probe: null });
       }
       loadCatalogStyle(next, false);
@@ -610,12 +609,12 @@ const bridge = new MapBridge(
 document.documentElement.dataset.theme = current.dark ? "dark" : "light";
 
 function syncThemeAndStyle() {
-  const isDark = probeOwnsStyle
-    ? (probeStyleDark ?? true)
+  const isDark = demoOwnsStyle
+    ? (demoStyleDark ?? true)
     : current.key === null
       ? customStyleDark
       : Boolean(current.dark);
-  const name = probeOwnsStyle
+  const name = demoOwnsStyle
     ? styleName || current.name
     : current.key === null
       ? styleName || current.name
@@ -632,8 +631,8 @@ function syncThemeAndStyle() {
 function loadCatalogStyle(next: Style, jumpToStyleCamera: boolean) {
   current = next;
   customStyleDark = Boolean(next.dark);
-  probeOwnsStyle = false;
-  probeStyleDark = null;
+  demoOwnsStyle = false;
+  demoStyleDark = null;
   styleName = "";
   const seq = ++styleSeq;
   bridge.update({ attributions: [] });
@@ -704,35 +703,33 @@ function setTelemetry(on: boolean) {
   toMap({ type: "debug", on });
 }
 
-function applyLabSnapshot(snapshot: LabSnapshot) {
-  probeOwnsStyle = Boolean(snapshot.active?.owns_style);
-  if (!probeOwnsStyle) probeStyleDark = null;
+function applyAppSnapshot(snapshot: AppSnapshot) {
+  demoOwnsStyle = Boolean(snapshot.active?.owns_style);
+  if (!demoOwnsStyle) demoStyleDark = null;
   urlState.patch({
-    lod: extractLodFromControls(snapshot.lod),
+    lod: snapshot.lod_settings,
     tools: snapshot.tools,
   });
-  bridge.update({ lab: snapshot });
+  bridge.update({ app: snapshot });
   syncThemeAndStyle();
 }
 
-function applyLabHostEffect(effect: WebLabHostEffect) {
+function applyAppRequest(effect: WebRequest) {
   switch (effect.type) {
     case "hover":
       bridge.update({ hover: effect.popup });
       break;
     case "loadCatalogStyle": {
       const next = styleFor(effect.key, savedStyles);
-      if (probeOwnsStyle || !sameStyle(next, current)) {
-        loadCatalogStyle(next, false);
-      }
+      loadCatalogStyle(next, false);
       break;
     }
     case "restoreCatalogStyle":
       loadCatalogStyle(current, false);
       break;
-    case "probeStyleDark":
-      probeOwnsStyle = true;
-      probeStyleDark = effect.dark;
+    case "demoStyleDark":
+      demoOwnsStyle = true;
+      demoStyleDark = effect.dark;
       styleName = "";
       syncThemeAndStyle();
       break;
@@ -827,7 +824,7 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       if (data.seq !== styleSeq) break;
       styleName = data.name;
       const customUrl = currentCustomUrl();
-      if (!probeOwnsStyle && customUrl && data.name) {
+      if (!demoOwnsStyle && customUrl && data.name) {
         const updated = updateLoadedStyleName(
           savedStyles,
           customUrl,
@@ -849,11 +846,11 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
     case "videoSeek":
       videos.handle(data);
       break;
-    case "labSnapshot":
-      applyLabSnapshot(data.snapshot);
+    case "appSnapshot":
+      applyAppSnapshot(data.snapshot);
       break;
-    case "labHostEffect":
-      applyLabHostEffect(data.effect);
+    case "appHostEffect":
+      applyAppRequest(data.effect);
       break;
   }
 };
@@ -918,8 +915,8 @@ if (raw) {
 canvas.addEventListener("pointermove", (e) => {
   if (!raw || e.pointerType === "touch") move(e);
   // Move the tooltip on coalesced events even when its content hasn't changed.
-  const lab = bridge.getSnapshot().lab;
-  if (hovering(e) && lab?.tools.inspect && !lab.popup) {
+  const app = bridge.getSnapshot().app;
+  if (hovering(e) && app?.tools.inspect && !app.popup) {
     const below = e.clientY < window.innerHeight / 2;
     uiRoot.style.setProperty("--inspect-x", `${e.clientX}px`);
     uiRoot.style.setProperty(
@@ -1058,34 +1055,34 @@ if (parsedUrl.view.projection !== null) {
 if (parsedUrl.view.debug) setTelemetry(true);
 if (Math.abs(parsedUrl.view.roll) >= 0.05) {
   toMap({
-    type: "labCameraControl",
+    type: "appCameraControl",
     id: "roll",
     value: { type: "number", value: parsedUrl.view.roll },
   });
 }
 if (Math.abs(parsedUrl.view.fov - DEFAULT_FOV) >= 0.05) {
   toMap({
-    type: "labCameraControl",
+    type: "appCameraControl",
     id: "fov",
     value: { type: "number", value: parsedUrl.view.fov },
   });
 }
 if (parsedUrl.view.tools.label_boxes) {
-  toMap({ type: "labTool", id: "label-boxes", on: true });
+  toMap({ type: "appTool", id: "label-boxes", on: true });
 }
 if (parsedUrl.view.tools.inspect) {
-  toMap({ type: "labTool", id: "inspect", on: true });
+  toMap({ type: "appTool", id: "inspect", on: true });
 }
 if (parsedUrl.view.tools.tile_borders) {
   toMap({
-    type: "labLodControl",
+    type: "appLodControl",
     id: "tile-borders",
     value: { type: "bool", value: true },
   });
 }
 if (parsedUrl.view.tools.tile_colors) {
   toMap({
-    type: "labLodControl",
+    type: "appLodControl",
     id: "tile-colors",
     value: { type: "bool", value: true },
   });
@@ -1095,7 +1092,7 @@ if (
   parsedUrl.view.lod.preset !== "default"
 ) {
   toMap({
-    type: "labLodControl",
+    type: "appLodControl",
     id: "preset",
     value: { type: "string", value: parsedUrl.view.lod.preset },
   });
@@ -1104,20 +1101,20 @@ if (
   parsedUrl.view.lod.zoomTolerance !== null
 ) {
   toMap({
-    type: "labLodControl",
+    type: "appLodControl",
     id: "zoom-tolerance",
     value: { type: "number", value: parsedUrl.view.lod.zoomTolerance },
   });
 }
 if (Math.abs(parsedUrl.view.lod.zoomShift) >= 0.01) {
   toMap({
-    type: "labLodControl",
+    type: "appLodControl",
     id: "zoom-shift",
     value: { type: "number", value: parsedUrl.view.lod.zoomShift },
   });
 }
 if (initialShowcaseId) {
-  toMap({ type: "labSelectProbe", id: initialShowcaseId });
+  toMap({ type: "appSelectDemo", id: initialShowcaseId });
 }
 
 createRoot(uiRoot).render(<App bridge={bridge} />);

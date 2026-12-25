@@ -34,12 +34,12 @@ import type {
   FromMap,
   FromTileWorker,
   Input,
-  LabSnapshot,
+  AppSnapshot,
   Loaded,
   Start,
   StyleSource,
   ToMap,
-  WebLabHostEffect,
+  WebRequest,
 } from "./protocol.ts";
 import type { Terrain } from "./styles.ts";
 
@@ -85,8 +85,8 @@ globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
 
 // Vite gives these files content hashes. Fetch and decode only the selected
 // showcase's images so they stay out of the Wasm loaded by every worker.
-async function styleImage(probe: string, file: string) {
-  const url = new URL(`../../common/assets/${probe}/${file}`, import.meta.url);
+async function styleImage(demo: string, file: string) {
+  const url = new URL(`../../common/assets/${demo}/${file}`, import.meta.url);
   const response = await fetch(url);
   const bytes = await response.arrayBuffer();
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
@@ -464,7 +464,7 @@ async function run({
               pendingClockAcks.delete(i)
             ) {
               if (pendingClockAcks.size === 0) {
-                guard(() => clockMap?.lab_clock_synced());
+                guard(() => clockMap?.app_clock_synced());
                 requestFrame();
               }
             }
@@ -480,7 +480,7 @@ async function run({
           const seq = clockSeq;
           queueMicrotask(() => {
             if (seq === clockSeq && pendingClockAcks.size === 0) {
-              guard(() => clockMap?.lab_clock_synced());
+              guard(() => clockMap?.app_clock_synced());
               requestFrame();
             }
           });
@@ -565,19 +565,19 @@ async function run({
   ready = true;
   clockMap = map;
   map.set_wake(requestFrame);
-  let publishedLabRev = -1n;
-  let syncingLab = false;
-  const syncLab = () => {
-    if (!syncingLab) return;
-    const effectsJson = map.lab_take_host_effects_json();
+  let publishedAppRev = -1n;
+  let syncingApp = false;
+  const syncApp = () => {
+    if (!syncingApp) return;
+    const effectsJson = map.app_take_host_effects_json();
     if (effectsJson !== undefined) {
-      const effects = JSON.parse(effectsJson) as WebLabHostEffect[];
+      const effects = JSON.parse(effectsJson) as WebRequest[];
       for (const effect of effects) {
         if (effect.type === "syncClock") {
           clockSeq++;
           lastClockUnixSeconds = effect.unix_seconds;
           if (liveTileWorkers.size === 0) {
-            map.lab_clock_synced();
+            map.app_clock_synced();
           } else {
             const seq = clockSeq;
             pendingClockAcks.clear();
@@ -591,12 +591,12 @@ async function run({
             }
           }
         } else if (effect.type === "loadStyleImage") {
-          const { probe, id, file } = effect;
-          styleImage(probe, file).then(
+          const { demo, id, file } = effect;
+          styleImage(demo, file).then(
             ({ width, height, data }) => {
               guard(() =>
-                map.lab_style_image(
-                  probe,
+                map.app_style_image(
+                  demo,
                   id,
                   width,
                   height,
@@ -620,32 +620,32 @@ async function run({
             .then(
               (text) => {
                 guard(() => {
-                  map.lab_fetch_result(request_id, true, text);
-                  syncLab();
+                  map.app_fetch_result(request_id, true, text);
+                  syncApp();
                 });
                 requestFrame();
               },
               (err: unknown) => {
                 guard(() => {
-                  map.lab_fetch_result(
+                  map.app_fetch_result(
                     request_id,
                     false,
                     err instanceof Error ? err.message : String(err),
                   );
-                  syncLab();
+                  syncApp();
                 });
               },
             );
         } else {
-          post({ type: "labHostEffect", effect });
+          post({ type: "appHostEffect", effect });
         }
       }
     }
-    const rev = map.lab_revision();
-    if (rev !== publishedLabRev) {
-      publishedLabRev = rev;
-      const snapshot = JSON.parse(map.lab_snapshot_json()) as LabSnapshot;
-      post({ type: "labSnapshot", snapshot });
+    const rev = map.app_revision();
+    if (rev !== publishedAppRev) {
+      publishedAppRev = rev;
+      const snapshot = JSON.parse(map.app_snapshot_json()) as AppSnapshot;
+      post({ type: "appSnapshot", snapshot });
     }
   };
   const reportCanvasSize = () => {
@@ -666,7 +666,7 @@ async function run({
     map.set_pitch_limit("fixed", false);
     map.set_bearing_limit("free", false);
     map.set_elastic_limits(false);
-    syncLab();
+    syncApp();
   }
   applyStyle(map, style, terrain);
   map.jump_to(...camera);
@@ -807,7 +807,7 @@ async function run({
         if (readPixels > 0) map.request_pixels();
       }
     }
-    syncLab();
+    syncApp();
     if (map.take_notch()) post({ type: "notch" });
     if (map.take_map_tap()) post({ type: "mapTap" });
     if (drew) {
@@ -920,11 +920,11 @@ async function run({
           break;
         case "globeFreeBearing":
           map.set_globe_free_bearing(data.on);
-          syncLab();
+          syncApp();
           break;
         case "projection":
           map.set_projection(data.projection ?? undefined);
-          syncLab();
+          syncApp();
           break;
         case "follow":
           map.follow(...data.camera);
@@ -957,35 +957,35 @@ async function run({
           debug = data.on;
           report(true);
           break;
-        case "labSelectProbe":
-          map.lab_select_probe(data.id ?? undefined);
-          syncLab();
+        case "appSelectDemo":
+          map.app_select_demo(data.id ?? undefined);
+          syncApp();
           break;
-        case "labDismissStyleProbe":
-          map.lab_dismiss_style_probe(
+        case "appDismissStyleDemo":
+          map.app_dismiss_style_demo(
             data.nextCamera ? new Float64Array(data.nextCamera) : undefined,
           );
-          syncLab();
+          syncApp();
           break;
-        case "labControl":
-          map.lab_set_control(data.id, JSON.stringify(data.value));
-          syncLab();
+        case "appControl":
+          map.app_set_control(data.visit, data.id, JSON.stringify(data.value));
+          syncApp();
           break;
-        case "labCameraControl":
-          map.lab_set_camera_control(data.id, JSON.stringify(data.value));
-          syncLab();
+        case "appCameraControl":
+          map.app_set_camera_control(data.id, JSON.stringify(data.value));
+          syncApp();
           break;
-        case "labLodControl":
-          map.lab_set_lod_control(data.id, JSON.stringify(data.value));
-          syncLab();
+        case "appLodControl":
+          map.app_set_lod_control(data.id, JSON.stringify(data.value));
+          syncApp();
           break;
-        case "labTool":
-          map.lab_set_tool(data.id, data.on);
-          syncLab();
+        case "appTool":
+          map.app_set_tool(data.id, data.on);
+          syncApp();
           break;
-        case "labClearPopup":
-          map.lab_clear_popup();
-          syncLab();
+        case "appClearPopup":
+          map.app_clear_popup();
+          syncApp();
           break;
         case "videoFrame": {
           const video = videos.get(data.id);
@@ -1013,8 +1013,8 @@ async function run({
       }
     });
   for (const data of early.splice(0)) handle(data);
-  syncingLab = true;
-  guard(syncLab);
+  syncingApp = true;
+  guard(syncApp);
   return handle;
 }
 

@@ -136,7 +136,7 @@ export function StyleGallery({
     return () => clearTimeout(timer);
   }, [copiedUrl]);
 
-  const activeOwnsStyle = state.lab?.active?.owns_style === true;
+  const activeOwnsStyle = state.app?.active?.owns_style === true;
   const activeCustomUrl = !activeOwnsStyle ? state.styleUrl : null;
   const activeCustomSaved = activeCustomUrl
     ? findSavedStyle(state.savedStyles, activeCustomUrl)
