@@ -4,7 +4,7 @@
 # Cargo.toml), and dprint formats with the nightly rustfmt that
 # .config/mise/config.toml pins (MLN_NIGHTLY).
 [toolchain]
-channel = "1.99.1"
+channel = "1.101.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
 targets = ["wasm32-unknown-unknown"]
