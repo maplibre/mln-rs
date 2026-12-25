@@ -12,7 +12,7 @@
 use std::num::NonZeroU16;
 
 use mln_engine::text::font_face_wire::{WireGlyph, WireMetrics};
-use mln_engine::text::glyph::{FontData, GlyphFont, GlyphID};
+use mln_engine::text::glyph::{FontData, GlyphBitmap, GlyphFont, GlyphID};
 use mln_engine::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 use mln_engine::text::{ShapeDirection, ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
@@ -82,9 +82,9 @@ impl Face {
     /// `Uint8Array`.
     pub fn rasterize(&self, code: u16) -> js_sys::Array {
         let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
-        let metrics = WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.size }.encode();
+        let metrics = WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.size() }.encode();
         let metrics = js_sys::Float64Array::from(&metrics[..]);
-        let bitmap = js_sys::Uint8Array::from(&glyph.bitmap.data[..]);
+        let bitmap = js_sys::Uint8Array::from(glyph.bitmap.data());
         js_sys::Array::of2(&metrics, &bitmap)
     }
 
@@ -132,10 +132,18 @@ impl Face {
         let mut scratch = SdfScratch::default();
         for &code in codes {
             let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
-            let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
-            let sdf = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
-            metrics.extend(WireMetrics { metrics: glyph.metrics, bitmap: sdf.size }.encode());
-            bitmaps.extend_from_slice(&sdf.data);
+            match &glyph.bitmap {
+                GlyphBitmap::Alpha(alpha) => {
+                    let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+                    let sdf = transform_raster_to_sdf_with(alpha, radius, 0.25, &mut scratch);
+                    metrics.extend(WireMetrics { metrics: glyph.metrics, bitmap: sdf.size }.encode());
+                    bitmaps.extend_from_slice(&sdf.data);
+                }
+                GlyphBitmap::Color(rgba) => {
+                    metrics.extend(WireMetrics { metrics: glyph.metrics, bitmap: rgba.size }.encode());
+                    bitmaps.extend_from_slice(&rgba.data);
+                }
+            }
         }
         let metrics = js_sys::Float64Array::from(&metrics[..]);
         let bitmaps = js_sys::Uint8Array::from(&bitmaps[..]);

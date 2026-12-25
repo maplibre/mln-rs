@@ -862,7 +862,9 @@ impl GlyphStore {
     fn face_glyph(&self, font: GlyphFont, glyph_id: GlyphID) -> Option<Glyph> {
         let shaper = self.shaper(font)?;
         let mut glyph = shaper.rasterize(shaper.glyph_of(glyph_id.char()?)?);
-        glyph.bitmap = transform_raster_to_sdf(&glyph.bitmap, 8.0, 0.25);
+        if let crate::text::glyph::GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
+            glyph.bitmap = crate::text::glyph::GlyphBitmap::Alpha(transform_raster_to_sdf(alpha, 8.0, 0.25));
+        }
         Some(glyph)
     }
 
@@ -1431,8 +1433,11 @@ fn drawn(glyph_id: GlyphID) -> bool {
 
 /// A local glyph's coverage as a signed distance field, reusing `scratch`.
 fn to_sdf_with(mut glyph: Glyph, scratch: &mut SdfScratch) -> Glyph {
-    let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
-    glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, scratch);
+    if let crate::text::glyph::GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
+        let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+        glyph.bitmap =
+            crate::text::glyph::GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, scratch));
+    }
     glyph
 }
 

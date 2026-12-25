@@ -6,14 +6,14 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
-use mln_style::bitmap::AlphaImage;
+use mln_style::bitmap::{AlphaImage, PremultipliedImage};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::log_target;
 use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use crate::text::font_face_wire::{WireGlyph, WireMetrics};
-use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText};
 
 // A panic in the shaper traps its instance, and the trap is a JavaScript
@@ -237,10 +237,17 @@ impl FontFaceShaper for ShaperFace {
         let Some(WireMetrics { metrics, bitmap: size }) = WireMetrics::decode_one(&metrics) else {
             return empty;
         };
-        if bitmap.len() != (size.width as usize).saturating_mul(size.height as usize) {
+        let channels = if metrics.is_color { 4usize } else { 1usize };
+        let expected_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
+        if bitmap.len() != expected_len {
             return empty;
         }
-        Glyph { id: glyph, bitmap: AlphaImage::from_vec(size, bitmap), metrics }
+        let bitmap = if metrics.is_color {
+            GlyphBitmap::Color(PremultipliedImage::from_vec(size, bitmap))
+        } else {
+            GlyphBitmap::Alpha(AlphaImage::from_vec(size, bitmap))
+        };
+        Glyph { id: glyph, bitmap, metrics }
     }
 
     fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
@@ -305,11 +312,15 @@ impl FontFaceShaper for ShaperFace {
         let mut out = Vec::with_capacity(glyphs.len());
         for (&glyph_id, &record) in glyphs.iter().zip(WireMetrics::records(&metrics)) {
             let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
-            let byte_len = (size.width as usize).saturating_mul(size.height as usize);
+            let channels = if metrics.is_color { 4usize } else { 1usize };
+            let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
             let bitmap_end = bitmap_offset.saturating_add(byte_len);
             let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-                Some(slice) => AlphaImage::from_vec(size, slice.to_vec()),
-                None => AlphaImage::default(),
+                Some(slice) if metrics.is_color => {
+                    GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
+                }
+                Some(slice) => GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())),
+                None => GlyphBitmap::default(),
             };
             bitmap_offset = bitmap_end;
             out.push(Glyph { id: glyph_id, bitmap, metrics });

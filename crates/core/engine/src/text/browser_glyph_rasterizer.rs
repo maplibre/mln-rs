@@ -259,6 +259,7 @@ impl Canvas {
                 top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
                 advance: (measured.width() / scale).round() as u32,
                 is_double_resolution: true,
+                is_color: false,
             };
             placed.push((orig_idx, col, row, glyph_id, metrics));
         }
@@ -285,7 +286,10 @@ impl Canvas {
             if alpha.len() == cell_w * cell_h {
                 out[orig_idx] = Some(Glyph {
                     id: glyph_id,
-                    bitmap: AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha),
+                    bitmap: crate::text::glyph::GlyphBitmap::Alpha(AlphaImage::from_vec(
+                        Size::new(BITMAP_SIZE, BITMAP_SIZE),
+                        alpha,
+                    )),
                     metrics,
                 });
             }

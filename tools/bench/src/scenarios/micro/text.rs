@@ -212,7 +212,9 @@ fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
         bench.measure(|| {
             for &glyph in &glyphs {
                 let drawn = shaper.rasterize_glyph(glyph);
-                black_box(transform_raster_to_sdf(&drawn.bitmap, 8.0, 0.25));
+                if let Some(alpha) = drawn.bitmap.as_alpha() {
+                    black_box(transform_raster_to_sdf(alpha, 8.0, 0.25));
+                }
             }
         });
     }

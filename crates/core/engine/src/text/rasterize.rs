@@ -19,11 +19,11 @@ use mln_style::size::Size;
 use skrifa::{DrawMemory, GlyphId, PathSink};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphID};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID};
 
 /// One piece of an outline, in pixels with y up.
 #[derive(Clone, Copy)]
-enum Segment {
+pub(super) enum Segment {
     Line(Point, Point),
     Quad(Point, Point, Point),
     Cubic(Point, Point, Point, Point),
@@ -31,16 +31,16 @@ enum Segment {
 
 /// The closed contours of a drawn outline and their control box.
 #[derive(Default)]
-struct Outline {
-    segments: Vec<Segment>,
+pub(super) struct Outline {
+    pub(super) segments: Vec<Segment>,
     start: Option<Point>,
     current: Point,
     /// The control box: `[x_min, y_min, x_max, y_max]`.
-    bounds: Option<[f32; 4]>,
+    pub(super) bounds: Option<[f32; 4]>,
 }
 
 impl Outline {
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.segments.clear();
         self.start = None;
         self.current = point(0.0, 0.0);
@@ -72,7 +72,7 @@ impl Outline {
         }
     }
 
-    fn close_contour(&mut self) {
+    pub(super) fn close_contour(&mut self) {
         if let Some(start) = self.start.take()
             && start != self.current
         {
@@ -114,11 +114,10 @@ fn times(p: Point, k: f32) -> Point {
     point(p.x * k, p.y * k)
 }
 
-/// Adds a quadratic Bézier curve to `rasterizer` as lines: 2^k pieces of
-/// equal parameter steps, the fewest that keep the curve's second difference
-/// within a quarter pixel on each axis (a sixteenth of a pixel off the
-/// curve at most).
-fn draw_quad(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point) {
+/// Flattens a quadratic Bézier curve into line segments: 2^k pieces of equal
+/// parameter steps, the fewest that keep the curve's second difference within
+/// a quarter pixel on each axis (a sixteenth of a pixel off the curve at most).
+pub(super) fn flatten_quad(p0: Point, p1: Point, p2: Point, mut emit: impl FnMut(Point, Point)) {
     let a = p0 - times(p1, 2.0) + p2;
     let mut deviation = a.x.abs().max(a.y.abs());
     let mut pieces = 1u32;
@@ -131,25 +130,32 @@ fn draw_quad(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point) {
         let t = i as f32 / pieces as f32;
         let u = 1.0 - t;
         let to = if i == pieces { p2 } else { times(p0, u * u) + times(p1, 2.0 * u * t) + times(p2, t * t) };
-        rasterizer.draw_line(from, to);
+        emit(from, to);
         from = to;
     }
 }
 
-/// Adds a cubic Bézier curve to `rasterizer` as lines, halving it until
-/// both control points lie within half a pixel, on each axis, of where a
-/// straight line would put them.
-fn draw_cubic(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point, p3: Point, depth: u32) {
+/// Flattens a cubic Bézier curve into line segments, halving it until both
+/// control points lie within half a pixel, on each axis, of where a straight
+/// line would put them.
+pub(super) fn flatten_cubic(
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    p3: Point,
+    depth: u32,
+    emit: &mut impl FnMut(Point, Point),
+) {
     let off = |v: Point| v.x.abs() > 0.5 || v.y.abs() > 0.5;
     if depth < 16 && (off(times(p3, 2.0) - times(p2, 3.0) + p0) || off(p3 - times(p1, 3.0) + times(p0, 2.0))) {
         let half = |a: Point, b: Point| times(a + b, 0.5);
         let (p01, p12, p23) = (half(p0, p1), half(p1, p2), half(p2, p3));
         let (p012, p123) = (half(p01, p12), half(p12, p23));
         let mid = half(p012, p123);
-        draw_cubic(rasterizer, p0, p01, p012, mid, depth + 1);
-        draw_cubic(rasterizer, mid, p123, p23, p3, depth + 1);
+        flatten_cubic(p0, p01, p012, mid, depth + 1, emit);
+        flatten_cubic(mid, p123, p23, p3, depth + 1, emit);
     } else {
-        rasterizer.draw_line(p0, p3);
+        emit(p0, p3);
     }
 }
 
@@ -192,9 +198,13 @@ fn draw_outline(
     for segment in segments {
         match *segment {
             Segment::Line(a, b) => rasterizer.draw_line(to_bitmap(a), to_bitmap(b)),
-            Segment::Quad(a, b, c) => draw_quad(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
+            Segment::Quad(a, b, c) => {
+                flatten_quad(to_bitmap(a), to_bitmap(b), to_bitmap(c), |u, v| rasterizer.draw_line(u, v));
+            }
             Segment::Cubic(a, b, c, d) => {
-                draw_cubic(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
+                flatten_cubic(to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0, &mut |u, v| {
+                    rasterizer.draw_line(u, v);
+                });
             }
         }
     }
@@ -234,6 +244,9 @@ fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
 }
 
 pub(crate) fn rasterize_glyph(face: &Face, glyph: GlyphID) -> Glyph {
+    if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph) {
+        return color;
+    }
     RASTER_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
         let result = rasterize_glyph_with(face, glyph, &mut scratch);
@@ -292,7 +305,7 @@ fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch
             });
         }
     }
-    fixed_metrics.bitmap = bitmap;
+    fixed_metrics.bitmap = GlyphBitmap::Alpha(bitmap);
     fixed_metrics
 }
 

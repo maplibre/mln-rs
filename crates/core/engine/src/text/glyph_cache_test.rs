@@ -13,7 +13,7 @@ fn glyph(id: char, value: u8) -> Glyph {
     Glyph {
         id: GlyphID::from_char(id).unwrap(),
         metrics: GlyphMetrics { width: 4, height: 4, ..Default::default() },
-        bitmap,
+        bitmap: crate::text::glyph::GlyphBitmap::Alpha(bitmap),
     }
 }
 

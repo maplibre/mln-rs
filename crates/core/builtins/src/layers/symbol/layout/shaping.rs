@@ -406,7 +406,10 @@ impl SymbolLayout {
             }
 
             let text = shaped_text_orientations.any_horizontal();
-            self.icons_in_text |= text.is_some_and(|text| text.icons_in_text);
+            self.icons_in_text |=
+                text.is_some_and(|text| text.icons_in_text) || shaped_text_orientations.vertical.icons_in_text;
+            self.color_glyphs_in_text |= text.is_some_and(|text| text.color_glyphs_in_text)
+                || shaped_text_orientations.vertical.color_glyphs_in_text;
             if text.is_some() || shaped_icon.is_some() {
                 let shaped = ShapedFeature {
                     text: shaped_text_orientations,

@@ -32,7 +32,7 @@ fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
 
 /// The glyph's coverage: the sum of its alpha values.
 fn ink(glyph: &Glyph) -> u64 {
-    glyph.bitmap.data.iter().map(|&alpha| u64::from(alpha)).sum()
+    glyph.bitmap.data().iter().map(|&alpha| u64::from(alpha)).sum()
 }
 
 #[test]

@@ -153,8 +153,7 @@ fn answer(dependencies: &Dependencies) -> Resolved {
         };
     }
     let mut atlas = DynamicTextureAtlas::default();
-    let glyph_page = atlas.pack_glyphs(&glyph_map);
-    let image_page = atlas.pack_images(&icon_map, &pattern_map);
+    let (glyph_page, image_page) = atlas.pack_tile(&glyph_map, &icon_map, &pattern_map);
     let missing_images = image_page.missing(&dependencies.images);
     Resolved {
         glyphs: glyph_page.positions,

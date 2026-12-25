@@ -517,8 +517,7 @@ fn resolve(
         .collect();
 
     let mut atlas = DynamicTextureAtlas::default();
-    let glyph_page = atlas.pack_glyphs(&glyphs);
-    let image_page = atlas.pack_images(&icons, &patterns);
+    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &icons, &patterns);
     Ok(Resolved {
         glyphs: glyph_page.positions,
         shaping: ShapeResults::new(),

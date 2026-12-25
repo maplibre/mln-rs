@@ -241,6 +241,10 @@ pub(crate) fn glyph_quads(
                     };
                     (f32::from(ImagePosition::PADDING) / image.pixel_ratio, image.pixel_ratio, image.sdf)
                 }
+                PositionedContent::Glyph(_) if glyph.metrics.is_color => {
+                    let texture_scale = if glyph.metrics.is_double_resolution { 2.0 } else { 1.0 };
+                    (f32::from(ImagePosition::PADDING) / texture_scale, 1.0, false)
+                }
                 PositionedContent::Glyph(_) => (GLYPH_RECT_BUFFER, 1.0, true),
             };
 
@@ -366,8 +370,15 @@ mod tests {
     // keep its center aligned with the 1x quad.
     #[test]
     fn a_double_resolution_glyphs_quad_keeps_the_center_of_its_single_resolution_one() {
-        let metrics1x =
-            GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, is_double_resolution: false };
+        let metrics1x = GlyphMetrics {
+            width: 24,
+            height: 24,
+            left: 0.0,
+            top: -8.0,
+            advance: 24,
+            is_double_resolution: false,
+            is_color: false,
+        };
 
         let mut metrics2x = metrics1x;
         metrics2x.left += 0.5;

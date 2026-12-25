@@ -570,6 +570,7 @@ impl LineShaper<'_> {
                         top: -f32::from(Glyph::BORDER_SIZE),
                         advance: if vertical { pixel_height } else { pixel_width },
                         is_double_resolution: false,
+                        is_color: false,
                     };
                     content = PositionedContent::Image(id.clone());
                     rect = image.padded_rect;
@@ -657,11 +658,13 @@ fn shape_lines(
     let shift = Vec2::new((justify - alignment.x) * max_line_length, shift_y);
     let mut verticalizable = false;
     let mut icons_in_text = false;
+    let mut color_glyphs_in_text = false;
     for glyph in positioned_lines.iter_mut().flat_map(|line| &mut line.glyphs) {
         glyph.x += shift.x;
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
-        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_));
+        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_)) || glyph.metrics.is_color;
+        color_glyphs_in_text |= glyph.metrics.is_color;
     }
 
     let [x, y] = options.offset;
@@ -672,6 +675,7 @@ fn shape_lines(
         bounds: Bounds { left, top, right: left + max_line_length, bottom: top + height },
         verticalizable,
         icons_in_text,
+        color_glyphs_in_text,
     }
 }
 

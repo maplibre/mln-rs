@@ -480,6 +480,7 @@ pub(crate) struct SymbolLayoutFlags {
     pub(crate) icons_need_linear: bool,
     pub(crate) sort_features_by_y: bool,
     pub(crate) icons_in_text: bool,
+    pub(crate) color_glyphs_in_text: bool,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
 }
@@ -532,6 +533,7 @@ pub(crate) struct SymbolBucket {
     pub(crate) icons_need_linear: bool,
     pub(crate) sort_features_by_y: bool,
     pub(crate) icons_in_text: bool,
+    pub(crate) color_glyphs_in_text: bool,
 
     pub(crate) sort_key_ranges: Vec<SortKeyRange>,
 
@@ -604,6 +606,7 @@ impl SymbolBucket {
             icons_need_linear: flags.icons_need_linear || icon_size_data_driven_or_zoom,
             sort_features_by_y: flags.sort_features_by_y,
             icons_in_text: flags.icons_in_text,
+            color_glyphs_in_text: flags.color_glyphs_in_text,
             sort_key_ranges,
             paint_properties: binders,
             text_size_binder: SymbolSizeBinder::create(

@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 use crate::text::{ShapeDirection, ShapedText};
 
@@ -40,17 +40,19 @@ pub trait FontFaceShaper {
             .collect()
     }
 
-    /// Rasterizes a batch of glyphs and converts each coverage bitmap into a
-    /// signed distance field, returning one [`Glyph`] per entry in the same
-    /// order.
+    /// Rasterizes a batch of glyphs and converts each monochrome coverage
+    /// bitmap into a signed distance field, leaving color glyphs as RGBA,
+    /// returning one [`Glyph`] per entry in the same order.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
         glyphs
             .iter()
             .map(|&glyph_id| {
                 let mut glyph = self.rasterize(glyph_id);
-                let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
-                glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
+                if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
+                    let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+                    glyph.bitmap = GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, &mut scratch));
+                }
                 glyph
             })
             .collect()

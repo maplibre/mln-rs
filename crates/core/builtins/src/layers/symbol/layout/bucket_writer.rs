@@ -310,6 +310,7 @@ impl SymbolLayout {
             icons_need_linear: self.icons_need_linear,
             sort_features_by_y: self.sort_features_by_y,
             icons_in_text: self.icons_in_text,
+            color_glyphs_in_text: self.color_glyphs_in_text,
             allow_vertical_placement: self.allow_vertical_placement,
             placement_modes: std::mem::take(&mut self.placement_modes),
         };

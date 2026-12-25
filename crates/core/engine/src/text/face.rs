@@ -75,12 +75,24 @@ impl Face {
         )
     }
 
+    /// Whether the font has a `COLRv0`/`COLRv1` color glyph (and default
+    /// palette) for `index`.
+    #[must_use]
+    pub(crate) fn has_color_glyph(&self, index: u16) -> bool {
+        self.font().is_some_and(|font| {
+            !font.palettes().is_empty() && font.color_glyphs().get(GlyphId::new(u32::from(index))).is_some()
+        })
+    }
+
     /// The index of the glyph the font maps `c` to, if the map can draw it:
     /// a glyph other than `.notdef`, whose index fits a glyph ID and whose
-    /// outline the map reads, or CoreText draws.
+    /// color paint graph or outline the map reads, or CoreText draws.
     pub(crate) fn glyph_of(&self, c: char) -> Option<u16> {
         let glyph = self.font()?.charmap().map_unicode(c)?;
         let index = u16::try_from(glyph.to_u32()).ok().filter(|&index| index != 0)?;
+        if self.has_color_glyph(index) {
+            return Some(index);
+        }
         #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
         if let Some(outlines) = &self.core_text_outlines {
             return outlines.has_glyph(index).then_some(index);

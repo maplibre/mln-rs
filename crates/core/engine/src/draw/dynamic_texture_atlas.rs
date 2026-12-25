@@ -42,6 +42,13 @@ fn padded_size(image: &StyleImage) -> Size {
     Size::new(image.size().width.saturating_add(padding), image.size().height.saturating_add(padding))
 }
 
+/// The size of `glyph`'s bin, with the padding around it.
+fn glyph_padded_size(glyph: &Glyph) -> Size {
+    let padding = 2 * u32::from(PADDING);
+    let size = glyph.bitmap.size();
+    Size::new(size.width.saturating_add(padding), size.height.saturating_add(padding))
+}
+
 fn rect_without_extra_padding(rect: RectU16) -> RectU16 {
     RectU16 {
         x: rect.x + EXTRA_PADDING,
@@ -340,74 +347,128 @@ impl DynamicTextureAtlas {
         self.next_page
     }
 
-    /// Packs `glyphs` into one page. A glyph that is `None` is `None` in the
-    /// positions too, and one without a bitmap has an empty rectangle.
-    pub(crate) fn pack_glyphs(&mut self, glyphs: &GlyphMap) -> GlyphPage {
+    /// Packs `glyphs`, `icons`, and `patterns` for a tile: monochrome SDF
+    /// glyphs go onto one alpha page, while icons, patterns, and RGBA color
+    /// glyphs share one RGBA page.
+    pub(crate) fn pack_tile(
+        &mut self,
+        glyphs: &GlyphMap,
+        icons: &ImageMap,
+        patterns: &ImageMap,
+    ) -> (GlyphPage, ImagePage) {
         self.free_released();
-        let drawn: Vec<(BinUse, &Arc<Glyph>)> = glyphs
-            .iter()
-            .flat_map(|(font_stack, glyphs)| {
-                glyphs.iter().filter_map(|(id, glyph)| {
-                    glyph
-                        .as_ref()
-                        .filter(|glyph| glyph.bitmap.valid())
-                        .map(|glyph| (BinUse::Glyph(*font_stack, *id), glyph))
-                })
-            })
-            .collect();
-        let (lease, texture_handles) = if drawn.is_empty() {
-            (self.dummy_lease(TexturePixelType::Alpha), Vec::new())
-        } else {
-            let placed = self.place(TexturePixelType::Alpha, |atlas, page, handles| {
-                for (_, glyph) in &drawn {
+        let mut alpha_drawn: Vec<(BinUse, &Arc<Glyph>)> = Vec::new();
+        let mut color_drawn: Vec<(BinUse, &Arc<Glyph>)> = Vec::new();
+        for (font_stack, font_glyphs) in glyphs {
+            for (id, glyph) in font_glyphs {
+                let Some(glyph) = glyph.as_ref() else {
+                    continue;
+                };
+                if !glyph.bitmap.valid() {
+                    continue;
+                }
+                let bin_use = BinUse::Glyph(*font_stack, *id);
+                if glyph.bitmap.is_color() {
+                    let size = glyph_padded_size(glyph);
+                    if size.width <= self.max_side && size.height <= self.max_side {
+                        color_drawn.push((bin_use, glyph));
+                    } else {
+                        tracing::warn!(
+                            target: log_target::RENDER,
+                            glyph = id.code,
+                            width = glyph.bitmap.size().width,
+                            height = glyph.bitmap.size().height,
+                            "A color glyph is too large for the atlas and isn't drawn"
+                        );
+                    }
+                } else {
+                    alpha_drawn.push((bin_use, glyph));
+                }
+            }
+        }
+
+        let (glyph_lease, mut alpha_rects, alpha_failed) = if alpha_drawn.is_empty() {
+            (self.dummy_lease(TexturePixelType::Alpha), Vec::new().into_iter(), false)
+        } else if let Some((index, mut texture_handles)) =
+            self.place(TexturePixelType::Alpha, |atlas, page, handles| {
+                for (_, glyph) in &alpha_drawn {
                     let Some(handle) = atlas.reserve_glyph(page, glyph) else {
                         return false;
                     };
                     handles.push(handle);
                 }
                 true
-            });
-            let Some((index, mut texture_handles)) = placed else {
-                tracing::warn!(target: log_target::RENDER, glyphs = drawn.len(), "A layout's glyphs fit no atlas page");
-                let lease = self.dummy_lease(TexturePixelType::Alpha);
-                // An absent id would ask the worker to request the same glyphs again.
-                let positions =
-                    glyphs.iter().map(|(&stack, font)| (stack, font.keys().map(|&id| (id, None)).collect())).collect();
-                return GlyphPage { positions, lease };
-            };
+            })
+        {
             let texture = &mut self.pages[index].texture;
-            for (tex_handle, (_, glyph)) in texture_handles.iter_mut().zip(&drawn) {
+            for (tex_handle, (_, glyph)) in texture_handles.iter_mut().zip(&alpha_drawn) {
                 if tex_handle.is_upload_needed() {
                     texture.upload_glyph(Arc::clone(glyph), PADDING, tex_handle);
                 }
             }
             let rects: Vec<RectU16> = texture_handles.iter().map(|handle| *handle.rectangle()).collect();
-            let uses = drawn.into_iter().map(|(bin_use, _)| bin_use).collect();
-            (self.lease(&self.pages[index], texture_handles, uses), rects)
+            let uses = alpha_drawn.into_iter().map(|(bin_use, _)| bin_use).collect();
+            (self.lease(&self.pages[index], texture_handles, uses), rects.into_iter(), false)
+        } else {
+            tracing::warn!(
+                target: log_target::RENDER,
+                glyphs = alpha_drawn.len(),
+                "A layout's glyphs fit no atlas page"
+            );
+            (self.dummy_lease(TexturePixelType::Alpha), Vec::new().into_iter(), true)
         };
 
-        let mut rects = texture_handles.into_iter();
+        let (image_page, mut color_rects, rgba_failed) = self.pack_rgba_page(icons, patterns, color_drawn);
+
         let mut positions = GlyphPositions::new();
         for (&font_stack, font_glyphs) in glyphs {
             let font_positions = positions.entry(font_stack).or_default();
             for (&id, glyph) in font_glyphs {
-                let position = glyph.as_ref().map(|glyph| GlyphPosition {
-                    rect: if glyph.bitmap.valid() {
-                        rects.next().map_or_else(RectU16::default, rect_without_extra_padding)
-                    } else {
-                        RectU16::default()
-                    },
-                    metrics: glyph.metrics,
-                });
+                let position = match glyph.as_ref() {
+                    None => None,
+                    Some(glyph) if !glyph.bitmap.valid() => {
+                        Some(GlyphPosition { rect: RectU16::default(), metrics: glyph.metrics })
+                    }
+                    Some(glyph) if glyph.bitmap.is_color() => {
+                        let size = glyph_padded_size(glyph);
+                        if rgba_failed || size.width > self.max_side || size.height > self.max_side {
+                            None
+                        } else {
+                            Some(GlyphPosition {
+                                rect: color_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
+                                metrics: glyph.metrics,
+                            })
+                        }
+                    }
+                    Some(glyph) => {
+                        if alpha_failed {
+                            None
+                        } else {
+                            Some(GlyphPosition {
+                                rect: alpha_rects.next().map_or_else(RectU16::default, rect_without_extra_padding),
+                                metrics: glyph.metrics,
+                            })
+                        }
+                    }
+                };
                 font_positions.insert(id, position);
             }
         }
-        GlyphPage { positions, lease }
+        (GlyphPage { positions, lease: glyph_lease }, image_page)
     }
 
     /// Packs `icons` and `patterns` into one page.
     pub(crate) fn pack_images(&mut self, icons: &ImageMap, patterns: &ImageMap) -> ImagePage {
         self.free_released();
+        self.pack_rgba_page(icons, patterns, Vec::new()).0
+    }
+
+    fn pack_rgba_page(
+        &mut self,
+        icons: &ImageMap,
+        patterns: &ImageMap,
+        color_glyphs: Vec<(BinUse, &Arc<Glyph>)>,
+    ) -> (ImagePage, std::vec::IntoIter<RectU16>, bool) {
         let mut positions = (
             ImagePositions::with_capacity_and_hasher(icons.len(), RandomState::default()),
             ImagePositions::with_capacity_and_hasher(patterns.len(), RandomState::default()),
@@ -433,9 +494,9 @@ impl DynamicTextureAtlas {
                 fits
             })
             .collect();
-        if images.is_empty() {
+        if images.is_empty() && color_glyphs.is_empty() {
             let lease = self.dummy_lease(TexturePixelType::Rgba);
-            return ImagePage { icons: positions.0, patterns: positions.1, lease };
+            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, Vec::new().into_iter(), false);
         }
         let placed = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
             for (image, kind) in &images {
@@ -444,16 +505,29 @@ impl DynamicTextureAtlas {
                 };
                 handles.push(handle);
             }
+            for (_, glyph) in &color_glyphs {
+                let Some(handle) = atlas.reserve_glyph(page, glyph) else {
+                    return false;
+                };
+                handles.push(handle);
+            }
             true
         });
         let Some((index, mut texture_handles)) = placed else {
-            tracing::warn!(target: log_target::RENDER, images = images.len(), "A layout's images fit no atlas page");
+            tracing::warn!(
+                target: log_target::RENDER,
+                images = images.len(),
+                color_glyphs = color_glyphs.len(),
+                "A layout's images fit no atlas page"
+            );
             let lease = self.dummy_lease(TexturePixelType::Rgba);
-            return ImagePage { icons: positions.0, patterns: positions.1, lease };
+            return (ImagePage { icons: positions.0, patterns: positions.1, lease }, Vec::new().into_iter(), true);
         };
 
+        let image_count = images.len();
+        let (image_handles, glyph_handles) = texture_handles.split_at_mut(image_count);
         let texture = &mut self.pages[index].texture;
-        for (tex_handle, (image, kind)) in texture_handles.iter_mut().zip(&images) {
+        for (tex_handle, (image, kind)) in image_handles.iter_mut().zip(&images) {
             let rect = *tex_handle.rectangle();
             if tex_handle.is_upload_needed() {
                 match (&image.source, self.frames.get(&image.id).filter(|f| f.size() == image.size())) {
@@ -480,9 +554,20 @@ impl DynamicTextureAtlas {
                 .entry(image.id.clone())
                 .or_insert_with(|| ImagePosition::new(rect_without_extra_padding(rect), image));
         }
-        let uses = images.iter().map(|(image, kind)| BinUse::Image(image.id.clone(), *kind)).collect();
+        let mut color_rects = Vec::with_capacity(color_glyphs.len());
+        for (tex_handle, (_, glyph)) in glyph_handles.iter_mut().zip(&color_glyphs) {
+            if tex_handle.is_upload_needed() {
+                texture.upload_glyph(Arc::clone(glyph), PADDING, tex_handle);
+            }
+            color_rects.push(*tex_handle.rectangle());
+        }
+        let uses = images
+            .iter()
+            .map(|(image, kind)| BinUse::Image(image.id.clone(), *kind))
+            .chain(color_glyphs.into_iter().map(|(bin_use, _)| bin_use))
+            .collect();
         let lease = self.lease(&self.pages[index], texture_handles, uses);
-        ImagePage { icons: positions.0, patterns: positions.1, lease }
+        (ImagePage { icons: positions.0, patterns: positions.1, lease }, color_rects.into_iter(), false)
     }
 
     /// The index of the first page of `pixel_type` that `reserve` fits on,
@@ -545,10 +630,7 @@ impl DynamicTextureAtlas {
 
     fn reserve_glyph(&mut self, index: usize, glyph: &Arc<Glyph>) -> Option<TextureHandle> {
         let page = &mut self.pages[index];
-        let size = Size::new(
-            glyph.bitmap.size.width + 2 * u32::from(PADDING),
-            glyph.bitmap.size.height + 2 * u32::from(PADDING),
-        );
+        let size = glyph_padded_size(glyph);
         let key = GlyphAllocationKey { page: page.id, glyph: Arc::as_ptr(glyph) as usize };
 
         // Reuse the bin of this exact glyph; otherwise let the shelf pack

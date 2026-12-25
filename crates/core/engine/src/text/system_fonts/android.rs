@@ -350,7 +350,7 @@ mod tests {
                 let shaper =
                     crate::text::Shaper::at_weight(crate::text::glyph::GlyphFont::SYSTEM, data, f32::from(font.weight));
                 let glyph = shaper.rasterize_glyph(shaper.glyph_of('\u{1780}').unwrap());
-                glyph.bitmap.data.iter().map(|&alpha| u64::from(alpha)).sum()
+                glyph.bitmap.data().iter().map(|&alpha| u64::from(alpha)).sum()
             };
             let (regular_ink, bold_ink) = (ink(regular), ink(bold));
             println!(

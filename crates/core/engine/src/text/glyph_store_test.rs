@@ -53,7 +53,7 @@ fn stub_glyph(glyph_id: GlyphID) -> Glyph {
     Glyph {
         id: glyph_id,
         metrics: GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, ..Default::default() },
-        bitmap: AlphaImage::from_slice(Size::new(30, 30), &coverage).unwrap(),
+        bitmap: crate::text::glyph::GlyphBitmap::Alpha(AlphaImage::from_slice(Size::new(30, 30), &coverage).unwrap()),
     }
 }
 
@@ -628,7 +628,15 @@ fn local_cjk_glyphs_are_drawn_as_sdfs_without_a_request() {
         let glyph = glyph(&answer, '中').expect("the local glyph");
         assert_eq!(glyph.id, gid('中'));
         assert_eq!(glyph.metrics, raster.metrics);
-        assert_eq!(glyph.bitmap, transform_raster_to_sdf(&raster.bitmap, radius, 0.25), "radius {radius}");
+        assert_eq!(
+            glyph.bitmap,
+            crate::text::glyph::GlyphBitmap::Alpha(transform_raster_to_sdf(
+                raster.bitmap.as_alpha().unwrap(),
+                radius,
+                0.25
+            )),
+            "radius {radius}"
+        );
     }
 }
 

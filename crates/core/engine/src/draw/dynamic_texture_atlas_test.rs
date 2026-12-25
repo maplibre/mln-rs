@@ -14,7 +14,7 @@ use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphMetrics, Glyphs};
 fn glyph(code: char) -> Arc<Glyph> {
     Arc::new(Glyph {
         id: GlyphID::from_char(code).unwrap(),
-        bitmap: AlphaImage::new(Size::new(8, 8)),
+        bitmap: crate::text::glyph::GlyphBitmap::Alpha(AlphaImage::new(Size::new(8, 8))),
         metrics: GlyphMetrics { width: 8, height: 8, ..Default::default() },
     })
 }
@@ -61,7 +61,8 @@ impl Pages {
     }
 
     fn glyphs(&mut self, glyphs: &GlyphMap) -> &GlyphPage {
-        let page = self.atlas.pack_glyphs(glyphs);
+        let empty = ImageMap::new();
+        let (page, _) = self.atlas.pack_tile(glyphs, &empty, &empty);
         self.glyphs.push(page);
         self.glyphs.last().unwrap()
     }
@@ -218,7 +219,8 @@ fn a_released_revision_is_packed_again_into_a_new_bin() {
 fn a_glyph_that_fits_no_page_resolves_as_missing() {
     let mut atlas = DynamicTextureAtlas::new(8);
     let a = glyph('A');
-    let page = atlas.pack_glyphs(&GlyphMap::from([(0, font(&a))]));
+    let empty = ImageMap::new();
+    let (page, _) = atlas.pack_tile(&GlyphMap::from([(0, font(&a))]), &empty, &empty);
     assert!(page.positions[&0][&a.id].is_none());
     assert_eq!(atlas.page_size(page.lease.page()), Some(super::DUMMY_SIZE));
 }
@@ -249,7 +251,7 @@ fn missing_and_blank_glyphs_take_no_bin() {
     let drawn = glyph('A');
     let blank = Arc::new(Glyph {
         id: GlyphID::from_char(' ').unwrap(),
-        bitmap: AlphaImage::default(),
+        bitmap: crate::text::glyph::GlyphBitmap::default(),
         metrics: GlyphMetrics { advance: 6, ..Default::default() },
     });
     let mut glyphs = font(&drawn);
@@ -464,4 +466,45 @@ fn a_gpu_region_updates_every_live_page_and_wraps_only_pattern_edges() {
         assert_eq!(at(5, 1), wraps.then_some((12, 28)));
         assert_eq!(at(5, 18), wraps.then_some((12, 13)));
     }
+}
+
+/// Color glyphs pack onto the tile's RGBA image page alongside icons while
+/// monochrome SDF glyphs stay on the alpha page, and `retain` keeps or drops
+/// color-glyph bins on the RGBA lease.
+#[test]
+fn color_glyphs_pack_onto_the_rgba_image_page_and_retain_independently() {
+    let mut atlas = DynamicTextureAtlas::default();
+    let alpha_id = GlyphID::new(u16::from(b'a'));
+    let color_id = GlyphID::new(u16::from(b'b'));
+    let alpha_glyph = glyph('a');
+    let color_glyph = Arc::new(Glyph {
+        id: color_id,
+        bitmap: crate::text::glyph::GlyphBitmap::Color(PremultipliedImage::from_vec(
+            Size::new(12, 12),
+            [255, 0, 0, 255].repeat(12 * 12),
+        )),
+        metrics: GlyphMetrics { width: 6, height: 6, is_double_resolution: true, is_color: true, ..Default::default() },
+    });
+    let icon = image("pin", false, Size::new(10, 10));
+    let glyphs = GlyphMap::from([(0, Glyphs::from([(alpha_id, Some(alpha_glyph)), (color_id, Some(color_glyph))]))]);
+    let icons = ImageMap::from([("pin".to_owned(), icon)]);
+
+    let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &icons, &ImageMap::new());
+    assert_ne!(glyph_page.lease.page(), image_page.lease.page());
+    assert_eq!(glyph_page.lease.texture_handles().len(), 1, "only alpha glyph on alpha page");
+    assert_eq!(image_page.lease.texture_handles().len(), 2, "icon + color glyph share the RGBA page");
+    let pos = &glyph_page.positions[&0];
+    assert!(pos[&alpha_id].is_some_and(|p| p.rect.w == 10 && !p.metrics.is_color));
+    assert!(pos[&color_id].is_some_and(|p| p.rect.w == 14 && p.metrics.is_color));
+
+    // Retaining only the color glyph drops the icon bin on the RGBA page.
+    let kept = atlas.retain(&image_page.lease, |bin| matches!(bin, super::BinUse::Glyph(0, id) if *id == color_id));
+    assert_eq!(kept.texture_handles().len(), 1);
+    drop(image_page);
+    atlas.free_released();
+    assert!(atlas.page_count() >= 1);
+    drop(kept);
+    drop(glyph_page);
+    atlas.free_released();
+    assert_eq!(atlas.page_count(), 0);
 }

@@ -120,9 +120,12 @@ impl GlyphCache {
         metrics.top.to_bits().hash(&mut hasher);
         metrics.advance.hash(&mut hasher);
         metrics.is_double_resolution.hash(&mut hasher);
-        glyph.bitmap.size.width.hash(&mut hasher);
-        glyph.bitmap.size.height.hash(&mut hasher);
-        glyph.bitmap.data.hash(&mut hasher);
+        metrics.is_color.hash(&mut hasher);
+        glyph.bitmap.is_color().hash(&mut hasher);
+        let size = glyph.bitmap.size();
+        size.width.hash(&mut hasher);
+        size.height.hash(&mut hasher);
+        glyph.bitmap.data().hash(&mut hasher);
         hasher.finish()
     }
 

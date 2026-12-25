@@ -412,7 +412,7 @@ impl Answer {
         let image_lease = atlas.retain(&atlases.images, |bin| match bin {
             BinUse::Image(id, ImageType::Icon) => icons.contains_key(id),
             BinUse::Image(id, ImageType::Pattern) => patterns.contains_key(id),
-            BinUse::Glyph(..) => false,
+            BinUse::Glyph(font_stack, id) => glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id)),
             BinUse::Dummy => true,
         });
         let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };

@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
-use mln_style::bitmap::AlphaImage;
+use mln_style::bitmap::{AlphaImage, PremultipliedImage};
 use mln_style::collections::VecMap;
+use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::text::atlas::RectU16;
@@ -165,22 +166,95 @@ pub struct GlyphMetrics {
     pub top: f32,
     pub advance: u32,
     /// True when the glyph bitmap is rendered at 2x texture resolution
-    /// (e.g. local CJK glyphs).
+    /// (e.g. local CJK glyphs or color glyphs).
     pub is_double_resolution: bool,
+    /// True when the glyph is a premultiplied RGBA color glyph packed into
+    /// the tile's RGBA image atlas rather than an SDF glyph in the alpha atlas.
+    pub is_color: bool,
+}
+
+/// A glyph's pixel data: a single-channel coverage or SDF bitmap, or a
+/// premultiplied RGBA color bitmap.
+#[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
+pub enum GlyphBitmap {
+    /// Coverage before SDF conversion, or a signed distance field with border
+    /// (`Glyph::BORDER_SIZE`).
+    Alpha(AlphaImage),
+    /// Premultiplied RGBA pixels of a color glyph (`COLRv0`/`COLRv1`).
+    Color(PremultipliedImage),
+}
+
+impl Default for GlyphBitmap {
+    fn default() -> Self {
+        GlyphBitmap::Alpha(AlphaImage::default())
+    }
+}
+
+impl GlyphBitmap {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        match self {
+            GlyphBitmap::Alpha(image) => image.valid(),
+            GlyphBitmap::Color(image) => image.valid(),
+        }
+    }
+
+    #[must_use]
+    pub fn size(&self) -> Size {
+        match self {
+            GlyphBitmap::Alpha(image) => image.size,
+            GlyphBitmap::Color(image) => image.size,
+        }
+    }
+
+    #[must_use]
+    pub fn data(&self) -> &[u8] {
+        match self {
+            GlyphBitmap::Alpha(image) => &image.data,
+            GlyphBitmap::Color(image) => &image.data,
+        }
+    }
+
+    #[must_use]
+    pub fn is_color(&self) -> bool {
+        matches!(self, GlyphBitmap::Color(_))
+    }
+
+    #[must_use]
+    pub fn as_alpha(&self) -> Option<&AlphaImage> {
+        match self {
+            GlyphBitmap::Alpha(image) => Some(image),
+            GlyphBitmap::Color(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_color(&self) -> Option<&PremultipliedImage> {
+        match self {
+            GlyphBitmap::Alpha(_) => None,
+            GlyphBitmap::Color(image) => Some(image),
+        }
+    }
 }
 
 /// A glyph's bitmap and metrics.
 #[derive(Clone, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct Glyph {
     pub id: GlyphID,
-    /// A signed distance field of the glyph with a border (see `BORDER_SIZE`).
-    pub bitmap: AlphaImage,
+    /// A signed distance field of the glyph with a border (`BORDER_SIZE`), or
+    /// premultiplied RGBA pixels for a color glyph.
+    pub bitmap: GlyphBitmap,
     pub metrics: GlyphMetrics,
 }
 
 impl Glyph {
-    /// Largest width or height of a glyph in pixels, excluding the SDF border.
+    /// Largest width or height of a monochrome glyph in pixels, excluding the
+    /// SDF border.
     pub(crate) const MAX_DIMENSION: u32 = 255;
+
+    /// Largest width or height of a color glyph bitmap in pixels.
+    #[cfg(feature = "font-face-shaper")]
+    pub(crate) const MAX_COLOR_DIMENSION: u32 = 512;
 
     /// The SDF border around each glyph bitmap. We're using this value
     /// throughout the Mapbox GL ecosystem. If this is different, the glyphs
@@ -256,8 +330,11 @@ pub struct Shaping {
     pub bounds: Bounds,
     /// Whether a glyph stands upright, as in vertical text.
     pub verticalizable: bool,
-    /// Whether the text holds an inline image.
+    /// Whether the text holds an inline image or color glyph.
     pub icons_in_text: bool,
+    /// Whether the text holds an RGBA color glyph (rasterized at 2x, requiring
+    /// linear texture filtering).
+    pub color_glyphs_in_text: bool,
 }
 
 impl Shaping {

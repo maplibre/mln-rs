@@ -23,6 +23,10 @@ const KHMER_LABEL: &str = r#"{
 /// A font with "б" and the form it draws for Serbian.
 const SERBIAN_FORMS: &[u8] = include_bytes!("../crates/core/engine/tests/fixtures/serbian-forms.ttf");
 
+/// A minimal font with monochrome `'M'`, `COLRv0` red/blue `'V'` (outline-less
+/// base), and `COLRv1` yellow-to-cyan linear-gradient `'G'`.
+const COLR_MVG: &[u8] = include_bytes!("../crates/core/engine/tests/fixtures/colr-mvg.ttf");
+
 /// A map whose one fallback font face is a Khmer font loads it and draws a
 /// Khmer label with it, in a style without glyph PBFs, on a map that draws
 /// nothing from the system's fonts.
@@ -97,4 +101,79 @@ fn a_map_draws_its_text_languages_forms() {
     assert!(default.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 200), "the label draws");
     assert_eq!(russian, default, "Russian draws the font's default form");
     assert_ne!(serbian, default, "Serbian draws its own form");
+}
+
+/// A map renders `COLRv0` and `COLRv1` color glyphs inline alongside monochrome SDF
+/// glyphs from the same font face, preserving each glyph's palette/gradient
+/// colors and respecting `text-opacity` even when `text-color` is transparent.
+#[test]
+fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text() {
+    let render = |text_color: &str, halo_color: &str, halo_width: f32, icon_opacity: f32, text_opacity: f32| {
+        let mut map = StillMap::new(StillOptions {
+            map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
+            ..StillOptions::default()
+        });
+        let _requests = serve(&map.context, |_| not_found());
+        let face = FontFace::new("ColrTest", "colr-test", vec![(0x0041, 0x005A)]).with_data(COLR_MVG.to_vec().into());
+        map.map.set_fallback_font_face_list(vec![face]);
+        map.load_json(&format!(
+            r##"{{
+                "version": 8,
+                "sources": {{"point": {{"type": "geojson", "data": {{"type": "Point", "coordinates": [0, 0]}}}}}},
+                "layers": [
+                    {{"id": "bg", "type": "background", "paint": {{"background-color": "#000000"}}}},
+                    {{"id": "label", "type": "symbol", "source": "point",
+                      "layout": {{"text-field": "MVG", "text-font": ["ColrTest"], "text-size": 40}},
+                      "paint": {{
+                          "text-color": "{text_color}",
+                          "text-halo-color": "{halo_color}",
+                          "text-halo-width": {halo_width},
+                          "icon-opacity": {icon_opacity},
+                          "text-opacity": {text_opacity}
+                      }}}}
+                ]
+            }}"##
+        ));
+        map.render()
+    };
+
+    let full = render("#00ff00", "#ffffff", 2.0, 1.0, 1.0);
+    let pixels = full.data.as_chunks::<4>().0;
+    let has_green = pixels.iter().any(|&[r, g, b, _]| g > 200 && r < 40 && b < 40);
+    let has_red = pixels.iter().any(|&[r, g, b, _]| r > 200 && g < 40 && b < 40);
+    let has_blue = pixels.iter().any(|&[r, g, b, _]| b > 200 && r < 40 && g < 40);
+    let has_yellow = pixels.iter().any(|&[r, g, b, _]| r > 180 && g > 180 && b < 60);
+    let has_cyan = pixels.iter().any(|&[r, g, b, _]| g > 180 && b > 180 && r < 60);
+    assert!(has_green, "monochrome 'M' draws in text-color green");
+    assert!(has_red && has_blue, "COLRv0 'V' draws both red and blue layers");
+    assert!(has_yellow && has_cyan, "COLRv1 'G' draws both yellow and cyan gradient ends");
+
+    // Color glyphs still render when text-color is transparent, halo is disabled,
+    // and icon-opacity is 0 (exercising RenderSymbolLayer::evaluate's early gate).
+    let transparent_text = render("rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", 0.0, 0.0, 1.0);
+    let t_pixels = transparent_text.data.as_chunks::<4>().0;
+    assert!(
+        t_pixels.iter().any(|&[r, g, b, _]| r > 200 && g < 40 && b < 40),
+        "COLRv0 renders with transparent text-color and no halo/icons"
+    );
+    assert!(
+        t_pixels.iter().any(|&[r, g, b, _]| b > 200 && r < 40 && g < 40),
+        "COLRv0 blue renders with transparent text-color and no halo/icons"
+    );
+
+    let half_opacity = render("#00ff00", "#ffffff", 2.0, 1.0, 0.5);
+    let max_red_full = pixels.iter().filter(|&&[r, g, b, _]| r > g && r > b).map(|p| p[0]).max().unwrap_or(0);
+    let max_red_half = half_opacity
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|&&[r, g, b, _]| r > g && r > b)
+        .map(|p| p[0])
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_red_half > 80 && max_red_half < max_red_full - 60,
+        "text-opacity scales color glyphs: full={max_red_full}, half={max_red_half}"
+    );
 }

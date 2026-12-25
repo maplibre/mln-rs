@@ -200,6 +200,7 @@ pub(crate) struct SymbolLayout {
     sort_features_by_key: bool,
     allow_vertical_placement: bool,
     icons_in_text: bool,
+    color_glyphs_in_text: bool,
     placement_modes: Vec<TextWritingModeType>,
 
     text_size: PropertyValue<f32>,
@@ -262,6 +263,7 @@ impl SymbolLayout {
             sort_features_by_key: false,
             allow_vertical_placement: false,
             icons_in_text: false,
+            color_glyphs_in_text: false,
             placement_modes: Vec::new(),
             text_size: leader.layout.text_size.clone(),
             icon_size: leader.layout.icon_size.clone(),
