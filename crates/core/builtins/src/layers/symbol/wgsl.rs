@@ -286,7 +286,8 @@ macro_rules! symbol_sdf_fragment {
     ) => {
         concat!(
             r"
-struct FragmentInput {",
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,",
             $varyings,
             r"};
 
@@ -340,7 +341,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let ndotl = paintParams.light_ambient.w;
 #endif
 
-    return mln_fog(mln_light(vec4<f32>(color.rgb * coverage, outAlpha), ndotl, props.lighting_mix), in.anchor_inv_w);
+    return mln_fog_at(mln_light(vec4<f32>(color.rgb * coverage, outAlpha), ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
 }
 "
         )
@@ -358,7 +359,8 @@ pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
     }),
     fragment: Some(concat!(
         r"
-struct FragmentInput {",
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,",
         symbol_varyings!(icon),
         r"};
 
@@ -376,7 +378,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
+    return mln_fog_at(mln_light(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
 }
 ",
     )),
@@ -433,7 +435,7 @@ macro_rules! text_and_icon_branch {
 #else
         let ndotl = paintParams.light_ambient.w;
 #endif
-        return mln_fog(mln_light(iconSample * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
+        return mln_fog_at(mln_light(iconSample * opacity, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
     }
 "
     };

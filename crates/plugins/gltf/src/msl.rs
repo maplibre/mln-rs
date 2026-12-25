@@ -321,7 +321,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]], bool front_facing [[f
     }
 
     const float3 out_srgb = gltf_linear_to_srgb(lit_lin);
-    return half4(mln_fog(float4(out_srgb * final_alpha, final_alpha), in.position.w, paintParams));
+    return half4(mln_fog_at(float4(out_srgb * final_alpha, final_alpha), in.position.w, in.position.xy, paintParams));
 #endif
 }
 ";

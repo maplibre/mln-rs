@@ -307,6 +307,23 @@ highp vec4 mln_fog(highp vec4 color, highp float inv_w) {
     highp float horizon_blend = paintParams.fog_horizon_blend;
     highp float horizon = smoothstep(0.0, 1.0, (depth - horizon_blend) / max(1.0 - horizon_blend, 1e-6));
     highp vec4 tint = mix(paintParams.fog_color, paintParams.fog_horizon_color, horizon);
+    highp vec4 sky = paintParams.fog_sky_gradient;
+    if (sky.w > 0.0 && inv_w <= sky.w) {
+#ifdef MLN_GL
+        highp vec2 pixel = vec2(gl_FragCoord.x, paintParams.world_size.y - gl_FragCoord.y);
+#else
+        highp vec2 pixel = gl_FragCoord.xy;
+#endif
+        highp vec2 delta = (pixel - paintParams.world_size * 0.5) / paintParams.pixel_ratio;
+        highp float above = dot(delta, sky.xy) - sky.z;
+        if (above > 0.0) {
+            // Match the sky pass's premultiplied sRGB ramp, then fog in linear light.
+            highp float weight = max(1.0 - above, 0.0);
+            highp vec3 encoded = pow(tint.rgb / max(tint.a, 1e-6), vec3(1.0 / 2.2));
+            highp vec4 ramp = mix(paintParams.fog_sky_color, vec4(encoded * tint.a, tint.a), weight * weight);
+            tint = vec4(pow(ramp.rgb / max(ramp.a, 1e-6), vec3(2.2)) * ramp.a, ramp.a);
+        }
+    }
     highp float along = (depth - paintParams.fog_ground_blend) / (1.0 - paintParams.fog_ground_blend);
     highp float strength = along * along;
     highp vec3 surface = pow(max(color.rgb / color.a, vec3(0.0)), vec3(2.2));

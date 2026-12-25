@@ -275,7 +275,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (tileProps.num_lights == 0) {
-        return half4(mln_fog(float4(pixel), in.position.w, paintParams));
+        return half4(mln_fog_at(float4(pixel), in.position.w, in.position.xy, paintParams));
     }
 
     // The ground's frame, blended across the tile from its corners, turns
@@ -307,7 +307,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(hillshade_color(deriv, tileProps, props)), ndotl, tileProps.lighting_mix, paintParams), in.position.w, paintParams));
+    return half4(mln_fog_at(mln_light(float4(hillshade_color(deriv, tileProps, props)), ndotl, tileProps.lighting_mix, paintParams), in.position.w, in.position.xy, paintParams));
 }
 "
     ),

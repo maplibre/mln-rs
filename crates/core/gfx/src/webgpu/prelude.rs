@@ -308,7 +308,7 @@ fn atlas_pos(origin: vec2<f32>, offset: vec2<f32>) -> vec2<f32> {
 /// Mix a premultiplied color with the sky fog in linear light, preserving
 /// coverage. Perspective depth is affine in the fragment's reciprocal clip w.
 pub(crate) const FOG: &str = r"
-fn mln_fog(color: vec4<f32>, inv_w: f32) -> vec4<f32> {
+fn mln_fog_at(color: vec4<f32>, inv_w: f32, pixel: vec2<f32>) -> vec4<f32> {
     let near = paintParams.fog_depth_range.x;
     let far = paintParams.fog_depth_range.y;
     if (paintParams.fog_ground_blend >= 1.0 || far <= near || color.a == 0.0) {
@@ -320,13 +320,29 @@ fn mln_fog(color: vec4<f32>, inv_w: f32) -> vec4<f32> {
     }
     let horizon_blend = paintParams.fog_horizon_blend;
     let horizon = smoothstep(0.0, 1.0, (depth - horizon_blend) / max(1.0 - horizon_blend, 1e-6));
-    let tint = mix(paintParams.fog_color, paintParams.fog_horizon_color, horizon);
+    var tint = mix(paintParams.fog_color, paintParams.fog_horizon_color, horizon);
+    let sky = paintParams.fog_sky_gradient;
+    if (sky.w > 0.0 && inv_w <= sky.w) {
+        let delta = (pixel - paintParams.world_size * 0.5) / paintParams.pixel_ratio;
+        let above = dot(delta, sky.xy) - sky.z;
+        if (above > 0.0) {
+            // Match the sky pass's premultiplied sRGB ramp, then fog in linear light.
+            let weight = max(1.0 - above, 0.0);
+            let encoded = pow(tint.rgb / max(tint.a, 1e-6), vec3<f32>(1.0 / 2.2));
+            let ramp = mix(paintParams.fog_sky_color, vec4<f32>(encoded * tint.a, tint.a), weight * weight);
+            tint = vec4<f32>(pow(ramp.rgb / max(ramp.a, 1e-6), vec3<f32>(2.2)) * ramp.a, ramp.a);
+        }
+    }
     let along = (depth - paintParams.fog_ground_blend) / (1.0 - paintParams.fog_ground_blend);
     let strength = along * along;
     let gamma = vec3<f32>(2.2);
     let surface = pow(max(color.rgb / color.a, vec3<f32>(0.0)), gamma);
     let mixed = surface * (1.0 - strength * tint.a) + tint.rgb * strength;
     return vec4<f32>(pow(mixed, 1.0 / gamma) * color.a, color.a);
+}
+
+fn mln_fog(color: vec4<f32>, inv_w: f32) -> vec4<f32> {
+    return mln_fog_at(color, inv_w, paintParams.world_size * 0.5);
 }
 
 fn mln_globe_ndotl(globe_normal: vec3<f32>) -> f32 {

@@ -177,7 +177,7 @@ float4 main(Varyings input) : SV_Target {
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
     }
-    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
+    return mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix), inv_w, input.position.xy);
 }
 ",
     ],

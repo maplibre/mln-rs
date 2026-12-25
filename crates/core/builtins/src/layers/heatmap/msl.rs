@@ -193,7 +193,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)), paintParams);
     }
-    return half4(mln_fog(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, paintParams));
+    return half4(mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, in.position.xy, paintParams));
 }
 "
     ),

@@ -46,7 +46,7 @@ macro_rules! finish_raised_line {
     float3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting.rgb = mix(lighting.rgb, shadowed, occlusion);
 #endif
-    float4 drawn = mln_fog(lighting, in.position.w, paintParams);
+    float4 drawn = mln_fog_at(lighting, in.position.w, in.position.xy, paintParams);
 #if defined(LINE_HEIGHT)
     drawn *= props.raised_opacity;
 #endif

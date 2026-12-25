@@ -337,7 +337,7 @@ fn main(in: FragmentInput, @builtin(front_facing) front_facing: bool) -> @locati
     }
 
     let out_srgb = gltf_linear_to_srgb(lit_lin);
-    return mln_fog(vec4<f32>(out_srgb * final_alpha, final_alpha), in.position.w);
+    return mln_fog_at(vec4<f32>(out_srgb * final_alpha, final_alpha), in.position.w, in.position.xy);
 }
 #endif
 ";

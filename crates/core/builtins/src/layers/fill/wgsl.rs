@@ -266,7 +266,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(out_color, ndotl, props.lighting_mix), in.position.w);
+    return mln_fog_at(mln_light(out_color, ndotl, props.lighting_mix), in.position.w, in.position.xy);
 }
 ",
             )),
@@ -397,7 +397,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {",
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * alpha * opacity, ndotl, props.lighting_mix), in.position.w);
+    return mln_fog_at(mln_light(color * alpha * opacity, ndotl, props.lighting_mix), in.position.w, in.position.xy);
 }
 ",
     )),
@@ -497,7 +497,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {",
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * opacity, ndotl, props.lighting_mix), in.position.w);
+    return mln_fog_at(mln_light(color * opacity, ndotl, props.lighting_mix), in.position.w, in.position.xy);
 }
 ",
     )),
