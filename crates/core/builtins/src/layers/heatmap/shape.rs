@@ -140,7 +140,14 @@ impl ShapeBucket {
         super::bucket::upload_paint(up, &mut self.binders);
     }
 
-    pub(crate) fn add_lines(&mut self, geometry: &GeometryCollection, close: bool, granularity: u32, clip: bool) {
+    pub(crate) fn add_lines(
+        &mut self,
+        geometry: &GeometryCollection,
+        close: bool,
+        granularity: u32,
+        clip: bool,
+        include_bottom: bool,
+    ) {
         for line in geometry.iter() {
             // Close the original ring before clipping. Closing a clipped
             // ring would draw a hot line down every tile boundary.
@@ -154,7 +161,9 @@ impl ShapeBucket {
             for pair in line.windows(2) {
                 let segment = [pair[0], pair[1]];
                 let [a, b] = if clip {
-                    let Some(clipped) = clip_to_box(segment, 0, 0, EXTENT as i16, EXTENT as i16) else { continue };
+                    let Some(clipped) = clip_to_box(segment, 0, 0, EXTENT as i16, EXTENT as i16, include_bottom) else {
+                        continue;
+                    };
                     clipped
                 } else {
                     segment

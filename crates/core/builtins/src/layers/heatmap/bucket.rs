@@ -256,7 +256,7 @@ mod tests {
         populate_radius(&mut bucket.paint_property_binders, 0, FeatureType::Point, 24.0, bucket.vertices.len());
 
         let mut lines = ShapeBucket::new(Shape::Line, LayerBinders::new(&[Arc::clone(&layer)], 10.0));
-        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true);
+        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true, false);
         populate_radius(&mut lines.binders, 1, FeatureType::LineString, 6.0, lines.instances.len());
         bucket.shapes.push(lines);
 
@@ -289,7 +289,7 @@ mod tests {
         populate_radius(&mut bucket.paint_property_binders, 0, FeatureType::Point, 0.25, 0);
 
         let mut lines = ShapeBucket::new(Shape::Line, LayerBinders::new(&[Arc::clone(&layer)], 10.0));
-        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true);
+        lines.add_lines(&collection(&[&[(100, 100), (200, 200)]]), false, 1, true, false);
         populate_radius(&mut lines.binders, 1, FeatureType::LineString, 0.25, lines.instances.len());
         bucket.shapes.push(lines);
 
