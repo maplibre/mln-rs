@@ -20,8 +20,7 @@ fn is_supported_script_accepts_scripts_that_font_faces_cover() {
         name: "Noto Sans Regular".to_owned(),
         url: "myanmar.ttf".to_owned(),
         ranges: vec![(0x1000, 0x109F)],
-        palette: crate::font_face::FontPalette::default(),
-        palette_overrides: Vec::new(),
+        ..FontFace::default()
     }];
 
     assert!(!evaluate("မြန်မာ", None));

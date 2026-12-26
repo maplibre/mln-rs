@@ -1237,7 +1237,7 @@ impl GlyphStore {
         let inbox = inbox.clone();
         let callback_font_stack = font_stack.clone();
         let pbf_pool = (range.font == GlyphFont::FontPBF).then(|| (self.pool.clone(), Arc::clone(&self.glyph_cache)));
-        let font_pool = (range.font != GlyphFont::FontPBF && self.engine.supports_background_load()).then(|| {
+        let mut font_pool = (range.font != GlyphFont::FontPBF && self.engine.supports_background_load()).then(|| {
             let options = self.load_options(range.font);
             (self.pool.clone(), Arc::clone(&self.engine), options)
         });
@@ -1250,7 +1250,7 @@ impl GlyphStore {
             }
             let font_stack = callback_font_stack.clone();
             let inbox = inbox.clone();
-            match (font_data(response), &pbf_pool, &font_pool) {
+            match (font_data(response), &pbf_pool, font_pool.take()) {
                 (Ok(Some(data)), Some((pool, cache)), _) => {
                     let cache = Arc::clone(cache);
                     pool.spawn(move || {
@@ -1259,8 +1259,6 @@ impl GlyphStore {
                     });
                 }
                 (Ok(Some(data)), _, Some((pool, engine, options))) => {
-                    let engine = Arc::clone(engine);
-                    let options = options.clone();
                     pool.spawn(move || {
                         let shaper = engine.load_background_with_options(range.font, data, &options);
                         inbox.send(TileEvent::Glyphs {
@@ -1486,12 +1484,7 @@ impl GlyphStore {
     }
 
     fn load_options(&self, font: GlyphFont) -> FontFaceLoadOptions {
-        self.face(font).map_or_else(FontFaceLoadOptions::default, |face| FontFaceLoadOptions {
-            weight: face.weight,
-            italic: face.italic,
-            palette: face.palette,
-            palette_overrides: face.palette_overrides.clone(),
-        })
+        self.face(font).map(|face| face.options.clone()).unwrap_or_default()
     }
 
     /// The style's or app's face of `font`, else the device's.

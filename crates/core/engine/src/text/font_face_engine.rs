@@ -16,10 +16,11 @@ use crate::text::{ShapeDirection, ShapedText};
 
 /// Variable-font style and OpenType `CPAL` palette options passed when opening
 /// a font face.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub struct FontFaceLoadOptions {
     pub weight: u16,
     pub italic: bool,
+    pub variations: Vec<mln_style::font_face::FontVariation>,
     pub palette: FontPalette,
     pub palette_overrides: Vec<(u16, [u8; 4])>,
 }
@@ -29,6 +30,7 @@ impl Default for FontFaceLoadOptions {
         FontFaceLoadOptions {
             weight: crate::text::weight::REGULAR_WEIGHT as u16,
             italic: false,
+            variations: Vec::new(),
             palette: FontPalette::default(),
             palette_overrides: Vec::new(),
         }
@@ -192,14 +194,7 @@ mod in_process {
     pub(super) struct ShaperEngine;
 
     fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
-        let shaper = Shaper::with_palette(
-            font,
-            data,
-            f32::from(options.weight),
-            options.italic,
-            options.palette,
-            &options.palette_overrides,
-        );
+        let shaper = Shaper::with_options(font, data, options);
         shaper.valid().then_some(shaper)
     }
 

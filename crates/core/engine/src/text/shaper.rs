@@ -6,8 +6,7 @@
 //   shape only through `morx`;
 // - the glyph extents of the face's outlines, which a font without mark
 //   positioning of its own stacks its marks around their bases with.
-// A variable font shapes at its weight (regular unless made
-// `Shaper::at_weight`), with its GSUB/GPOS feature variations.
+// Shaping and drawing use the same variable font instance.
 
 #[cfg(feature = "font-face-shaper")]
 use std::cell::Cell;
@@ -29,6 +28,8 @@ use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 #[cfg(feature = "font-face-shaper")]
 use crate::text::face::{Face, SDF_FONT_SIZE};
+#[cfg(feature = "font-face-shaper")]
+use crate::text::font_face_engine::FontFaceLoadOptions;
 use crate::text::glyph::GlyphID;
 #[cfg(feature = "font-face-shaper")]
 use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont};
@@ -148,6 +149,22 @@ impl Shaper {
     /// its `wght` axis and italic (`ital` or `slnt`) when `italic` is set.
     pub fn at_style(font: GlyphFont, data: impl Into<FontData>, weight: f32, italic: bool) -> Self {
         Shaper::with_palette(font, data, weight, italic, FontPalette::default(), &[])
+    }
+
+    /// Opens the same font instance for shaping and rasterization.
+    #[must_use]
+    pub fn with_options(font: GlyphFont, mut data: FontData, options: &FontFaceLoadOptions) -> Self {
+        if !options.variations.is_empty() {
+            data = data.with_variations(options.variations.clone());
+        }
+        Self::with_palette(
+            font,
+            data,
+            f32::from(options.weight),
+            options.italic,
+            options.palette,
+            &options.palette_overrides,
+        )
     }
 
     /// [`Shaper::at_style`] with an explicit OpenType `CPAL` `palette` and

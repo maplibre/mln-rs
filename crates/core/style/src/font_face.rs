@@ -6,6 +6,39 @@ use crate::color::Color;
 /// The first and last code points of a range that a font face draws.
 pub type FontFaceRange = (u32, u32);
 
+/// A finite value on an OpenType variation axis, such as `wght` or `FILL`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontVariation {
+    pub tag: [u8; 4],
+    value: f32,
+}
+
+// Construction and wire decoding both exclude NaN.
+impl Eq for FontVariation {}
+
+impl FontVariation {
+    #[must_use]
+    pub fn new(tag: [u8; 4], value: f32) -> Option<Self> {
+        (value.is_finite() && tag.iter().all(|b| (b' '..=b'~').contains(b))).then_some(Self { tag, value })
+    }
+
+    #[must_use]
+    pub fn value(self) -> f32 {
+        self.value
+    }
+}
+
+impl mln_wire::Wire for FontVariation {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        self.tag.write(w);
+        self.value.write(w);
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        Self::new(<[u8; 4]>::read(r)?, f32::read(r)?).or_else(|| r.fail("invalid font variation"))
+    }
+}
+
 /// Which OpenType `CPAL` palette a font face draws color glyphs with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
 pub enum FontPalette {
@@ -50,13 +83,15 @@ fn color_to_srgba8(color: Color) -> [u8; 4] {
 /// A font file that draws a `text-font` name's characters in `ranges`, from
 /// a style's `font-faces` or an app's fallback faces. A fallback face has no
 /// name: every font stack uses it after the faces that name one of its fonts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontFace {
     /// The `text-font` name it draws, or "" for a fallback.
     pub name: String,
     pub url: String,
     /// The code points it draws.
     pub ranges: Vec<FontFaceRange>,
+    /// Explicit variation coordinates, sorted by axis tag.
+    pub variations: Vec<FontVariation>,
     /// Which `CPAL` palette to select for color glyphs.
     pub palette: FontPalette,
     /// Per-index `CPAL` color overrides in unpremultiplied sRGBA `[r, g, b, a]`,
