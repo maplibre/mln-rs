@@ -905,7 +905,7 @@ impl SourceTiles {
                 if entry.is_held() && !layer_properties.entry().fades_tiles() {
                     continue;
                 }
-                let updated = tile.layer_properties_updated(layer_properties, Some(&place));
+                let updated = tile.layer_properties_updated(layer_properties, &place);
                 entry.needs_rendering |= updated.draws;
                 if updated.relayout {
                     relayout.push(entry.key);

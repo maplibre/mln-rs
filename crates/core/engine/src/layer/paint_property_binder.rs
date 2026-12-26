@@ -1039,15 +1039,14 @@ impl RowFeatures {
         self.indexes.push(cx.index as u32);
     }
 
-    /// Re-evaluate the rows in geometry order. A bucket built without row
-    /// indices needs a layout before it can start reading rows.
-    pub fn rebuild<P: PaintBinders>(&self, mut next: P, tile: &RepaintTile<'_>) -> Option<P> {
+    /// Visit the original features in geometry order without rebuilding the index.
+    pub fn visit(&self, tile: &RepaintTile<'_>, mut write: impl FnMut(&PopulateContext<'_>)) -> Option<()> {
         let positions = ImagePositions::default();
         let mut sections = self.sections.iter().peekable();
         for (row, &index) in self.indexes.iter().enumerate() {
             let section = sections.next_if(|(at, _)| *at as usize == row).map_or(&Value::Null, |(_, v)| v);
             let feature = tile.layer.feature(index as usize).ok()?;
-            next.populate(&PopulateContext {
+            write(&PopulateContext {
                 feature: &feature,
                 length: row + 1,
                 index: index as usize,
@@ -1058,12 +1057,7 @@ impl RowFeatures {
                 formatted_section: section,
             });
         }
-        if let Some(states) = tile.states
-            && next.depends_on_feature_state()
-        {
-            next.feature_state(states, tile.layer);
-        }
-        Some(next)
+        Some(())
     }
 }
 
@@ -1099,6 +1093,11 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// resources needed to evaluate them.
     fn repaint(&self, _paint: &Self::Paint, _tile: &RepaintTile<'_>) -> Option<Self> {
         None
+    }
+
+    /// Install the new values, retaining the geometry's row index.
+    fn replace_rows(&mut self, next: Self) {
+        *self = next;
     }
 
     /// Visits every paint vertex buffer owned by these binders, paired with
@@ -1247,13 +1246,22 @@ macro_rules! paint_property_binders {
 
             fn repaint(&self, paint: &$props, tile: &$crate::layer::binders::RepaintTile<'_>) -> Option<Self> {
                 use $crate::layer::binders::PaintPropertyBinderBase as _;
-                let next = Self::new(paint, tile.zoom);
+                let mut next = Self::new(paint, tile.zoom);
                 if self.interleaved_vertex_buffer.stride == 0 && next.interleaved_vertex_buffer.stride != 0
                     && self.interleaved_vertex_buffer.vertex_count == 0 {
                     return None;
                 }
                 if false $(|| !next.$field.repopulates())+ { return None; }
-                self.features.rebuild(next, tile)
+                self.features.visit(tile, |cx| next.write_row(cx))?;
+                if let Some(states) = tile.states && next.depends_on_feature_state() {
+                    next.feature_state(states, tile.layer);
+                }
+                Some(next)
+            }
+
+            fn replace_rows(&mut self, mut next: Self) {
+                next.features = std::mem::take(&mut self.features);
+                *self = next;
             }
 
             fn vertices_mut(&mut self) -> &mut $crate::layer::binders::InterleavedVertexBuffer {
@@ -1261,21 +1269,8 @@ macro_rules! paint_property_binders {
             }
 
             fn populate(&mut self, cx: &$crate::layer::binders::PopulateContext<'_>) {
-                let buffer = &mut self.interleaved_vertex_buffer;
                 self.features.record(cx);
-                let added = (cx.length - buffer.vertex_count) * buffer.stride;
-                let data = buffer.shared_vertex_vector.get_mut();
-                data.resize(data.len() + added, 0);
-
-                $($crate::layer::binders::PaintPropertyBinderBase::populate(
-                    &mut self.$field,
-                    &mut self.interleaved_vertex_buffer,
-                    cx,
-                );)+
-
-                let buffer = &mut self.interleaved_vertex_buffer;
-                buffer.vertex_count += cx.length - buffer.vertex_count;
-                // The render thread copies the vector when it builds draws.
+                self.write_row(cx);
             }
 
             fn feature_state(
@@ -1299,6 +1294,23 @@ macro_rules! paint_property_binders {
         }
 
         impl $name {
+            fn write_row(&mut self, cx: &$crate::layer::binders::PopulateContext<'_>) {
+                let buffer = &mut self.interleaved_vertex_buffer;
+                let added = (cx.length - buffer.vertex_count) * buffer.stride;
+                let data = buffer.shared_vertex_vector.get_mut();
+                data.resize(data.len() + added, 0);
+
+                $($crate::layer::binders::PaintPropertyBinderBase::populate(
+                    &mut self.$field,
+                    &mut self.interleaved_vertex_buffer,
+                    cx,
+                );)+
+
+                let buffer = &mut self.interleaved_vertex_buffer;
+                buffer.vertex_count += cx.length - buffer.vertex_count;
+                // The render thread copies the vector when it builds draws.
+            }
+
             $crate::paint_property_binders!(@methods $props, [$($field),+] $(, $format)?);
 
             /// The properties of `evaluated` that a program reads from

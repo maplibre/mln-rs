@@ -470,7 +470,7 @@ impl Bucket for LineBucket {
         self.heights.as_ref().map(|h| h.range)
     }
 
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         let fixed = up.caps().is_some()
             && self
                 .heights

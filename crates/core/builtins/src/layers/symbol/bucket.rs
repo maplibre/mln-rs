@@ -840,7 +840,7 @@ pub(crate) fn symbols_by_viewport_y_into(symbol_instances: &[SymbolInstance], an
 }
 
 impl Bucket for SymbolBucket {
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         for buffer in [&mut self.text, &mut self.icon, &mut self.sdf_icon] {
             up.vec(&mut buffer.attribute_data);
             if !buffer.features.is_empty() {

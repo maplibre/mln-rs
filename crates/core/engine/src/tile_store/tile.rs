@@ -186,7 +186,7 @@ impl Tile {
     pub(crate) fn layer_properties_updated(
         &mut self,
         layer_properties: &Arc<dyn crate::layer::layer_type::ErasedEvaluatedLayer>,
-        place: Option<&crate::tile_store::contents::RepaintPlace<'_>>,
+        place: &crate::tile_store::contents::RepaintPlace<'_>,
     ) -> crate::tile_store::contents::LayerUpdate {
         self.shown
             .as_mut()

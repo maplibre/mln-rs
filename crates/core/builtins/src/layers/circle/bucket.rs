@@ -86,7 +86,7 @@ fn radius_or_width(evaluated_constant: Option<f32>, default_value: f32, statisti
 }
 
 impl Bucket for CircleBucket {
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         if up.caps().is_some() && !self.vertices.is_moved() {
             self.centers = self.vertices.data().iter().map(|vertex| vertex.pos).collect();
         }

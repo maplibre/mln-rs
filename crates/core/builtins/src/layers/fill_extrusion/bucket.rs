@@ -700,7 +700,7 @@ impl FillExtrusionBucket {
 }
 
 impl Bucket for FillExtrusionBucket {
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         // Walls that aren't instances of the static quad are quads of their
         // own, made of the vertices before those move.
         let indexed = !self.row_vertices.is_empty();

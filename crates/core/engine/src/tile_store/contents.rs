@@ -691,7 +691,7 @@ impl Contents {
     pub(crate) fn layer_properties_updated(
         &mut self,
         layer_properties: &Arc<dyn ErasedEvaluatedLayer>,
-        place: Option<&RepaintPlace<'_>>,
+        place: &RepaintPlace<'_>,
     ) -> LayerUpdate {
         let Contents::Geometry(contents) = self else {
             return LayerUpdate { draws: !matches!(self, Contents::Empty), ..LayerUpdate::default() };
@@ -705,7 +705,7 @@ impl GeometryContents {
     fn layer_properties_updated(
         &mut self,
         layer_properties: &Arc<dyn ErasedEvaluatedLayer>,
-        place: Option<&RepaintPlace<'_>>,
+        place: &RepaintPlace<'_>,
     ) -> LayerUpdate {
         let layer_impl = layer_properties.style();
         let Some(index) = self.result.layer_render_data.find(&layer_impl.base().id) else {
@@ -733,7 +733,7 @@ impl GeometryContents {
             if self.relayout_asked {
                 return update;
             }
-            if !place.is_some_and(|place| self.repaint(index, layer_properties, place)) {
+            if !self.repaint(index, layer_properties, place) {
                 self.relayout_asked = true;
                 update.relayout = true;
                 return update;
