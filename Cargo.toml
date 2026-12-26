@@ -96,8 +96,6 @@ render_test = { package = "mln-rs-render-test", path = "tools/render-test" }
 
 # Third-party crates, for both builds (Cargo.lock pins their versions).
 #
-# The coverage of the font-face glyphs' outlines (mln_engine's text/rasterize.rs).
-ab_glyph_rasterizer = { version = "0.1.10" }
 # tools/image-diff's comparison: pixelmatch's YIQ distance and antialiasing
 # detection. Without its default features, which add image codecs and a CLI.
 blazediff = { version = "8.0.0", default-features = false }
@@ -239,7 +237,7 @@ serde_json_borrow = { version = "0.9.0" }
 # Checksums of the benchmark fixtures and Vulkan shader sources.
 sha2 = { version = "0.11.1" }
 skrifa = { version = "0.49.0" }
-# Coverage masks for OpenType color glyphs.
+# Coverage masks for monochrome and color glyph outlines.
 vello_common = { version = "0.2.0", default-features = false, features = [
   "std",
 ] }

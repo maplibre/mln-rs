@@ -2882,7 +2882,6 @@ dependencies = [
 name = "mln-rs-engine"
 version = "0.0.28"
 dependencies = [
- "ab_glyph_rasterizer",
  "approx",
  "block2 0.6.2",
  "buffa",

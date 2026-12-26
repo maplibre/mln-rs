@@ -2,25 +2,18 @@
 //! bitmaps (sbix and CBDT). Skrifa visits the paint graph, Vello rasterizes
 //! the clips, and the painter blends in premultiplied linear RGB.
 
-use std::cell::Cell;
-
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use skrifa::font::glyph::bitmap::{BitmapGlyph, BitmapSource, Pixels};
 use skrifa::font::glyph::color::{Brush, ColorGlyph, ColorStop, CompositeMode, Extend, PaintSink};
 use skrifa::font::glyph::outline::{DrawOptions, OutlineGlyphs, TransformSink};
 use skrifa::raw::types::{BoundingBox, Matrix};
-use skrifa::{DrawMemory, GlyphId, PathSink};
-use vello_common::fearless_simd::Level;
-use vello_common::geometry::RectU16;
-use vello_common::kurbo::{Affine, BezPath};
-use vello_common::peniko::Fill;
-use vello_common::strip::visit_strip_fill_segments;
-use vello_common::strip_generator::{StripGenerator, StripStorage};
-use vello_common::tile::Tile;
+use skrifa::{DrawMemory, GlyphId};
+use vello_common::kurbo::Affine;
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics, GlyphPaint};
+use crate::text::rasterize::Rasterizer;
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
 const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
@@ -31,49 +24,8 @@ const MAX_DIMENSION: u32 = Glyph::MAX_COLOR_DIMENSION;
 /// Premultiplied linear-light RGBA pixel in `[0.0, 1.0]`.
 type Rgba = [f32; 4];
 
-/// Reuse the path and the rasterizer's allocations across glyphs.
-struct ColrScratch {
-    path: BezPath,
-    rasterizer: StripGenerator,
-    coverage: StripStorage,
-}
-
-impl Default for ColrScratch {
-    fn default() -> Self {
-        Self {
-            path: BezPath::new(),
-            rasterizer: StripGenerator::new(0, 0, Level::new()),
-            coverage: StripStorage::default(),
-        }
-    }
-}
-
-impl PathSink for ColrScratch {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.path.move_to((x, y));
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.path.line_to((x, y));
-    }
-
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.path.quad_to((cx, cy), (x, y));
-    }
-
-    fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
-        self.path.curve_to((cx, cy), (dx, dy), (x, y));
-    }
-
-    fn close(&mut self) {
-        self.path.close_path();
-    }
-}
-
-impl ColrScratch {
+impl Rasterizer {
     fn mask(&mut self, width: usize, height: usize) -> Clip {
-        const SAMPLES: usize = Tile::WIDTH as usize * Tile::HEIGHT as usize;
-
         if self.path.is_empty() || !self.path.is_finite() {
             return Clip::empty();
         }
@@ -86,48 +38,13 @@ impl ColrScratch {
             return Clip::empty();
         }
 
-        // One Vello tile per output pixel. Averaging its samples prevents
-        // adjacent contours with opposite windings cancelling at the seam.
         let w = x1 - x0;
         let h = y1 - y0;
-        let scale = Affine::scale_non_uniform(f64::from(Tile::WIDTH), f64::from(Tile::HEIGHT));
-        let transform = scale * Affine::translate((-(x0 as f64), -(y0 as f64)));
-        self.rasterizer.reset(w as u16 * Tile::WIDTH, h as u16 * Tile::HEIGHT);
-        self.coverage.clear();
-        self.rasterizer.generate_filled_path(
-            self.path.iter(),
-            Fill::NonZero,
-            transform,
-            None,
-            &mut self.coverage,
-            None,
-        );
-
         let mut alpha = vec![0.0; w * h];
-        visit_strip_fill_segments(
-            &self.coverage.strips,
-            RectU16::new(0, 0, w as u16, h as u16),
-            &mut alpha,
-            |pixels, strip| {
-                let row = usize::from(strip.tile_y) * w;
-                let pixels = &mut pixels[row + usize::from(strip.tile_x0)..row + usize::from(strip.tile_x1)];
-                let samples = self.coverage.alphas[strip.alpha_idx as usize..].as_chunks::<SAMPLES>().0;
-                for (pixel, values) in pixels.iter_mut().zip(samples) {
-                    let sum: u32 = values.iter().copied().map(u32::from).sum();
-                    *pixel = sum as f32 / (255 * SAMPLES) as f32;
-                }
-            },
-            |pixels, strip| {
-                let row = usize::from(strip.tile_y) * w;
-                pixels[row + usize::from(strip.tile_x0)..row + usize::from(strip.tile_x1)].fill(1.0);
-            },
-        );
+        let transform = Affine::translate((-(x0 as f64), -(y0 as f64)));
+        self.fill(w, h, transform, |x, y, value| alpha[y * w + x] = value);
         Clip::Mask { x0, y0, x1, y1, alpha }
     }
-}
-
-thread_local! {
-    static COLR_SCRATCH: Cell<Option<ColrScratch>> = const { Cell::new(None) };
 }
 
 // A strip of equal-sized planes shares one atlas bin and one symbol quad.
@@ -262,7 +179,12 @@ pub(crate) fn select_color_bitmap<'a>(
 /// Returns `None` if the font has no `COLR`/`CPAL` definition for `glyph` or
 /// if painting fails (for example, on a malformed paint cycle), so the caller
 /// can fall back to bitmap strikes or monochrome outlines.
-pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> Option<Glyph> {
+pub(super) fn rasterize_color_glyph(
+    face: &Face,
+    glyph: GlyphID,
+    scale: u8,
+    rasterizer: &mut Rasterizer,
+) -> Option<Glyph> {
     let font = face.font()?;
     let palette = face.resolved_palette();
     if palette.is_empty() {
@@ -316,21 +238,17 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
     }
 
     let [left_px, _, _, top_px] = edges;
-    let painted = COLR_SCRATCH.with(|cell| {
-        let mut scratch = cell.take().unwrap_or_default();
-        let mut painter = SoftwarePainter::new(
-            font.outline_glyphs(),
-            palette,
-            &plan,
-            font_scale as f32,
-            [left_px as f32, top_px as f32],
-            [width as usize, height as usize],
-            &mut scratch,
-        );
-        let result = color_glyph.paint(&mut painter).ok().map(|()| painter.finish());
-        cell.set(Some(scratch));
-        result
-    })?;
+    let mut painter = SoftwarePainter::new(
+        font.outline_glyphs(),
+        palette,
+        &plan,
+        font_scale as f32,
+        [left_px as f32, top_px as f32],
+        [width as usize, height as usize],
+        rasterizer,
+    );
+    color_glyph.paint(&mut painter).ok()?;
+    let painted = painter.finish();
 
     let scale_1x = texture_scale as f32;
     let metrics = GlyphMetrics {
@@ -606,7 +524,7 @@ struct SoftwarePainter<'a> {
     /// into its parent instead of compounding on every inner fill.
     clip_stacks: Vec<Vec<Clip>>,
     layers: Vec<Vec<Rgba>>,
-    scratch: &'a mut ColrScratch,
+    rasterizer: &'a mut Rasterizer,
 }
 
 impl<'a> SoftwarePainter<'a> {
@@ -617,7 +535,7 @@ impl<'a> SoftwarePainter<'a> {
         scale: f32,
         [left_px, top_px]: [f32; 2],
         [width, height]: [usize; 2],
-        scratch: &'a mut ColrScratch,
+        rasterizer: &'a mut Rasterizer,
     ) -> Self {
         SoftwarePainter {
             outlines,
@@ -634,7 +552,7 @@ impl<'a> SoftwarePainter<'a> {
             transforms: vec![Matrix::IDENTITY],
             clip_stacks: vec![vec![Clip::Full]],
             layers: vec![vec![[0.0; 4]; width * height]],
-            scratch,
+            rasterizer,
         }
     }
 
@@ -840,12 +758,12 @@ impl PaintSink for SoftwarePainter<'_> {
     }
 
     fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        self.scratch.path.truncate(0);
+        self.rasterizer.path.truncate(0);
         let transform = self.bitmap_transform();
-        let mut sink = TransformSink::new(&mut *self.scratch, transform);
+        let mut sink = TransformSink::new(&mut *self.rasterizer, transform);
         let mask = match self.outlines.get(glyph) {
             Some(outline) if outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut sink).is_ok() => {
-                self.scratch.mask(self.width, self.height)
+                self.rasterizer.mask(self.width, self.height)
             }
             _ => Clip::empty(),
         };
@@ -854,14 +772,14 @@ impl PaintSink for SoftwarePainter<'_> {
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
         let transform = self.bitmap_transform();
-        let path = &mut self.scratch.path;
+        let path = &mut self.rasterizer.path;
         path.truncate(0);
         path.move_to(transform.transform(clip_box.x_min, clip_box.y_min));
         path.line_to(transform.transform(clip_box.x_max, clip_box.y_min));
         path.line_to(transform.transform(clip_box.x_max, clip_box.y_max));
         path.line_to(transform.transform(clip_box.x_min, clip_box.y_max));
         path.close_path();
-        let mask = self.scratch.mask(self.width, self.height);
+        let mask = self.rasterizer.mask(self.width, self.height);
         self.push_clip(mask);
     }
 

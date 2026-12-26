@@ -1,319 +1,189 @@
-//! A font face's glyph bitmaps: the glyph's hinted outline at
-//! `SDF_FONT_SIZE` from skrifa, or its outline from CoreText for a system
-//! font whose outlines skrifa doesn't read, filled by `ab_glyph_rasterizer`.
-//!
-//! The bitmap covers the outline's control box, points and control points
-//! alike, rounded out to whole pixels. A glyph whose outline flags
-//! overlapping contours is drawn at four times the size in both directions
-//! and averaged down, since adding up the contours' coverage would darken
-//! the pixels on the edges where they overlap.
-//!
-//! A glyph without an outline, such as a color emoji font's bitmap glyph,
-//! gives an empty glyph.
+//! Vello coverage masks for hinted monochrome outlines and color glyph clips.
 
 use std::cell::Cell;
+use std::iter::once;
 
-use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
 use skrifa::{DrawMemory, GlyphId, PathSink};
+use vello_common::fearless_simd::Level;
+use vello_common::geometry::RectU16;
+use vello_common::kurbo::{Affine, BezPath, ParamCurve, PathEl, Point, QuadBez, Rect};
+use vello_common::peniko::Fill;
+use vello_common::strip::visit_strip_fill_segments;
+use vello_common::strip_generator::{StripGenerator, StripStorage};
+use vello_common::tile::Tile;
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics};
 
-/// One piece of an outline, in pixels with y up.
-#[derive(Clone, Copy)]
-enum Segment {
-    Line(Point, Point),
-    Quad(Point, Point, Point),
-    Cubic(Point, Point, Point, Point),
+/// Reuse the path and the rasterizer's allocations across glyphs.
+pub(super) struct Rasterizer {
+    pub(super) path: BezPath,
+    strips: StripGenerator,
+    coverage: StripStorage,
 }
 
-/// The closed contours of a drawn outline and their control box.
-#[derive(Default)]
-struct Outline {
-    segments: Vec<Segment>,
-    start: Option<Point>,
-    current: Point,
-    /// The control box: `[x_min, y_min, x_max, y_max]`.
-    bounds: Option<[f32; 4]>,
-}
-
-impl Outline {
-    fn clear(&mut self) {
-        self.segments.clear();
-        self.start = None;
-        self.current = point(0.0, 0.0);
-        self.bounds = None;
-    }
-
-    fn add_point(&mut self, x: f32, y: f32) -> Point {
-        self.bounds = Some(match self.bounds {
-            Some([x_min, y_min, x_max, y_max]) => [x_min.min(x), y_min.min(y), x_max.max(x), y_max.max(y)],
-            None => [x, y, x, y],
-        });
-        point(x, y)
-    }
-
-    /// Left, top, width and height rounded out to whole pixels. An
-    /// oversized glyph keeps its advance but has an empty bitmap.
-    fn bitmap_box(&self) -> (i32, i32, u32, u32) {
-        let [x_min, y_min, x_max, y_max] = self.bounds.unwrap_or_default().map(f64::from);
-        let (left, bottom, right, top) = (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
-        let (width, height) = (right - left, top - bottom);
-        // Overlapping contours need a raster four times as large on each axis.
-        if width <= f64::from(Glyph::MAX_DIMENSION)
-            && height <= f64::from(Glyph::MAX_DIMENSION)
-            && [left, bottom, right, top].iter().all(|v| (-32768.0..=32767.0).contains(v))
-        {
-            (left as i32, top as i32, width as u32, height as u32)
-        } else {
-            (0, 0, 0, 0)
-        }
-    }
-
-    fn close_contour(&mut self) {
-        if let Some(start) = self.start.take()
-            && start != self.current
-        {
-            self.segments.push(Segment::Line(self.current, start));
-        }
-    }
-}
-
-impl PathSink for Outline {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.close_contour();
-        self.current = self.add_point(x, y);
-        self.start = Some(self.current);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let to = self.add_point(x, y);
-        self.segments.push(Segment::Line(self.current, to));
-        self.current = to;
-    }
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        let c = self.add_point(cx0, cy0);
-        let to = self.add_point(x, y);
-        self.segments.push(Segment::Quad(self.current, c, to));
-        self.current = to;
-    }
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        let c0 = self.add_point(cx0, cy0);
-        let c1 = self.add_point(cx1, cy1);
-        let to = self.add_point(x, y);
-        self.segments.push(Segment::Cubic(self.current, c0, c1, to));
-        self.current = to;
-    }
-    fn close(&mut self) {
-        self.close_contour();
-    }
-}
-
-fn times(p: Point, k: f32) -> Point {
-    point(p.x * k, p.y * k)
-}
-
-/// Adds a quadratic Bézier curve to `rasterizer` as lines: 2^k pieces of
-/// equal parameter steps, the fewest that keep the curve's second difference
-/// within a quarter pixel on each axis (a sixteenth of a pixel off the
-/// curve at most).
-fn draw_quad(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point) {
-    let a = p0 - times(p1, 2.0) + p2;
-    let mut deviation = a.x.abs().max(a.y.abs());
-    let mut pieces = 1u32;
-    while deviation > 0.25 && pieces < 1 << 16 {
-        deviation /= 4.0;
-        pieces *= 2;
-    }
-    let mut from = p0;
-    for i in 1..=pieces {
-        let t = i as f32 / pieces as f32;
-        let u = 1.0 - t;
-        let to = if i == pieces { p2 } else { times(p0, u * u) + times(p1, 2.0 * u * t) + times(p2, t * t) };
-        rasterizer.draw_line(from, to);
-        from = to;
-    }
-}
-
-/// Adds a cubic Bézier curve to `rasterizer` as lines, halving it until
-/// both control points lie within half a pixel, on each axis, of where a
-/// straight line would put them.
-fn draw_cubic(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point, p3: Point, depth: u32) {
-    let off = |v: Point| v.x.abs() > 0.5 || v.y.abs() > 0.5;
-    if depth < 16 && (off(times(p3, 2.0) - times(p2, 3.0) + p0) || off(p3 - times(p1, 3.0) + times(p0, 2.0))) {
-        let half = |a: Point, b: Point| times(a + b, 0.5);
-        let (p01, p12, p23) = (half(p0, p1), half(p1, p2), half(p2, p3));
-        let (p012, p123) = (half(p01, p12), half(p12, p23));
-        let mid = half(p012, p123);
-        draw_cubic(rasterizer, p0, p01, p012, mid, depth + 1);
-        draw_cubic(rasterizer, mid, p123, p23, p3, depth + 1);
-    } else {
-        rasterizer.draw_line(p0, p3);
-    }
-}
-
-/// The coverage of `segments` in a bitmap of `width` x `rows` whose top left
-/// corner is at (`left`, `top`), top row first. With `oversample`, each
-/// pixel averages a 4 x 4 grid of samples.
-///
-/// The curves' flattening and the coverage values follow FreeType's smooth
-/// rasterizer, which drew the render tests' expected images: a pixel's
-/// coverage in 256ths, rounded down and kept to 255, and an oversampled
-/// pixel's average rounded to nearest.
-struct RasterScratch {
-    outline: Outline,
-    rasterizer: Rasterizer,
-    coverage: Vec<f32>,
-}
-
-impl Default for RasterScratch {
+impl Default for Rasterizer {
     fn default() -> Self {
-        RasterScratch { outline: Outline::default(), rasterizer: Rasterizer::new(0, 0), coverage: Vec::new() }
+        Self {
+            path: BezPath::new(),
+            strips: StripGenerator::new(0, 0, Level::new()),
+            coverage: StripStorage::default(),
+        }
+    }
+}
+
+impl PathSink for Rasterizer {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to((x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to((x, y));
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.path.quad_to((cx, cy), (x, y));
+    }
+
+    fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
+        self.path.curve_to((cx, cy), (dx, dy), (x, y));
+    }
+
+    fn close(&mut self) {
+        self.path.close_path();
+    }
+}
+
+impl Rasterizer {
+    /// Visit the covered pixels of the transformed outline.
+    ///
+    /// Average one 4×4 tile per pixel. This keeps Vello's quarter-pixel
+    /// curve tolerance down to 1/16 px and avoids seams where contours meet.
+    pub(super) fn fill(&mut self, w: usize, h: usize, transform: Affine, mut pixel: impl FnMut(usize, usize, f32)) {
+        const SAMPLES: usize = Tile::WIDTH as usize * Tile::HEIGHT as usize;
+        let scale = Affine::scale_non_uniform(f64::from(Tile::WIDTH), f64::from(Tile::HEIGHT));
+        self.strips.reset(w as u16 * Tile::WIDTH, h as u16 * Tile::HEIGHT);
+        self.coverage.clear();
+        // Splitting quadratics once keeps small, tight curves from losing
+        // too much area when Vello turns them into straight lines.
+        let mut from = Point::ZERO;
+        let path = self.path.iter().flat_map(|el| {
+            let (first, second) = match el {
+                PathEl::QuadTo(control, end) => {
+                    let (a, b) = QuadBez::new(from, control, end).subdivide();
+                    (PathEl::QuadTo(a.p1, a.p2), Some(PathEl::QuadTo(b.p1, b.p2)))
+                }
+                _ => (el, None),
+            };
+            from = el.end_point().unwrap_or_default();
+            once(first).chain(second)
+        });
+        self.strips.generate_filled_path(path, Fill::NonZero, scale * transform, None, &mut self.coverage, None);
+
+        visit_strip_fill_segments(
+            &self.coverage.strips,
+            RectU16::new(0, 0, w as u16, h as u16),
+            &mut pixel,
+            |pixel, strip| {
+                let samples = self.coverage.alphas[strip.alpha_idx as usize..].as_chunks::<SAMPLES>().0;
+                for (x, values) in (strip.tile_x0..strip.tile_x1).zip(samples) {
+                    let sum: u32 = values.iter().copied().map(u32::from).sum();
+                    pixel(usize::from(x), usize::from(strip.tile_y), sum as f32 / (255 * SAMPLES) as f32);
+                }
+            },
+            |pixel, strip| {
+                for x in strip.tile_x0..strip.tile_x1 {
+                    pixel(usize::from(x), usize::from(strip.tile_y), 1.0);
+                }
+            },
+        );
     }
 }
 
 thread_local! {
-    static RASTER_SCRATCH: Cell<RasterScratch> = Cell::new(RasterScratch::default());
+    static RASTERIZER: Cell<Option<Rasterizer>> = const { Cell::new(None) };
 }
 
-/// Feeds `segments` into `rasterizer` sized to `width * scale` x `rows * scale`.
-fn draw_outline(
-    rasterizer: &mut Rasterizer,
-    segments: &[Segment],
-    left: f32,
-    top: f32,
-    width: usize,
-    rows: usize,
-    scale: usize,
-) {
-    let to_bitmap = |p: Point| point((p.x - left) * scale as f32, (top - p.y) * scale as f32);
-    rasterizer.reset(width * scale, rows * scale);
-    for segment in segments {
-        match *segment {
-            Segment::Line(a, b) => rasterizer.draw_line(to_bitmap(a), to_bitmap(b)),
-            Segment::Quad(a, b, c) => draw_quad(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
-            Segment::Cubic(a, b, c, d) => {
-                draw_cubic(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
-            }
-        }
+/// An oversized glyph keeps its advance but has an empty bitmap.
+fn bitmap_box(bounds: Rect) -> (i32, i32, u32, u32) {
+    let (left, bottom) = (bounds.x0.floor(), bounds.y0.floor());
+    let (right, top) = (bounds.x1.ceil(), bounds.y1.ceil());
+    let (width, height) = (right - left, top - bottom);
+    if width <= f64::from(Glyph::MAX_DIMENSION)
+        && height <= f64::from(Glyph::MAX_DIMENSION)
+        && [left, bottom, right, top].iter().all(|v| (-32768.0..=32767.0).contains(v))
+    {
+        (left as i32, top as i32, width as u32, height as u32)
+    } else {
+        (0, 0, 0, 0)
     }
 }
 
-#[cfg(test)]
-fn render(segments: &[Segment], left: f32, top: f32, width: usize, rows: usize, oversample: bool) -> Vec<u8> {
-    let scale = if oversample { 4 } else { 1 };
-    let mut rasterizer = Rasterizer::new(0, 0);
-    draw_outline(&mut rasterizer, segments, left, top, width, rows, scale);
-    let mut coverage = vec![0.0f32; width * rows];
-    rasterizer.for_each_pixel_2d(|x, y, alpha| {
-        coverage[y as usize / scale * width + x as usize / scale] += alpha.min(1.0);
-    });
-    let samples = if oversample { 16.0 } else { 1.0 };
-    let rounding = if oversample { 0.5 } else { 1.0 / 64.0 };
-    coverage.into_iter().map(|c| (c / samples * 256.0 + rounding).min(255.0) as u8).collect()
-}
-
-/// Draws `glyph`'s outline into `outline`, and returns its advance and
-/// whether its contours can overlap; `None` when the face can't draw it.
-fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
+/// Returns the advance if the face can draw this outline.
+fn draw(face: &Face, glyph: u16, outline: &mut Rasterizer) -> Option<f32> {
     let id = GlyphId::new(u32::from(glyph));
     #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
     if let Some(outlines) = face.core_text_outlines() {
         if !outlines.draw(glyph, outline) {
             return None;
         }
-        // The font's own advance, which shaping uses too, rather than
-        // CoreText's, which can differ. An `hvgl` glyph is built of parts,
-        // whose contours can overlap.
-        return Some((face.scaler()?.linear_glyph_metrics().h_advance(id), true));
+        // The font's own advance, which shaping uses too.
+        return Some(face.scaler()?.linear_glyph_metrics().h_advance(id));
     }
     let scaled = face.scaler()?.outline(id)?;
     let metrics = scaled.draw(DrawMemory::Scratch, outline).ok()?;
-    Some((metrics.h_advance.unwrap_or(0.0), metrics.has_overlaps))
+    Some(metrics.h_advance.unwrap_or(0.0))
 }
 
 pub(crate) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8) -> Glyph {
-    if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale) {
-        return color;
-    }
-    if let Some(bitmap) = crate::text::colr::rasterize_bitmap_glyph(face, glyph, scale) {
-        return bitmap;
-    }
-    RASTER_SCRATCH.with(|cell| {
-        let mut scratch = cell.take();
-        let result = rasterize_glyph_with(face, glyph, &mut scratch);
-        cell.set(scratch);
+    RASTERIZER.with(|cell| {
+        let mut rasterizer = cell.take().unwrap_or_default();
+        let result = crate::text::colr::rasterize_color_glyph(face, glyph, scale, &mut rasterizer)
+            .or_else(|| crate::text::colr::rasterize_bitmap_glyph(face, glyph, scale))
+            .unwrap_or_else(|| rasterizer.monochrome(face, glyph));
+        cell.set(Some(rasterizer));
         result
     })
 }
 
-fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch) -> Glyph {
-    let border = u32::from(Glyph::BORDER_SIZE);
-    let mut fixed_metrics = Glyph { id: glyph, ..Glyph::default() };
-
-    scratch.outline.clear();
-    let (advance, overlap) = if let Some((advance, overlap)) = draw(face, glyph.code, &mut scratch.outline) {
-        scratch.outline.close_contour();
-        (advance.round(), overlap)
-    } else {
-        scratch.outline.clear();
-        (0.0, false)
-    };
-
-    let (left, top, width, rows) = scratch.outline.bitmap_box();
-    let size = Size::new(width + border * 2, rows + border * 2);
-    fixed_metrics.metrics.width = size.width;
-    fixed_metrics.metrics.height = size.height;
-    fixed_metrics.metrics.left = left as f32;
-    fixed_metrics.metrics.top = (top - SDF_FONT_SIZE - border as i32) as f32;
-    fixed_metrics.metrics.advance = advance as u32;
-
-    let mut bitmap = AlphaImage::new(size);
-    if !scratch.outline.segments.is_empty() && width > 0 && rows > 0 {
-        let (w, r) = (width as usize, rows as usize);
-        let border = border as usize;
-        let stride = size.width as usize;
-        if overlap {
-            draw_outline(&mut scratch.rasterizer, &scratch.outline.segments, left as f32, top as f32, w, r, 4);
-            scratch.coverage.clear();
-            scratch.coverage.resize(w * r, 0.0);
-            scratch.rasterizer.for_each_pixel_2d(|x, y, alpha| {
-                scratch.coverage[y as usize / 4 * w + x as usize / 4] += alpha.min(1.0);
-            });
-            let scale = 256.0 / 16.0f32;
-            for h in 0..r {
-                let dst = stride * (h + border) + border;
-                let src = w * h;
-                for (pixel, &cov) in bitmap.data[dst..dst + w].iter_mut().zip(&scratch.coverage[src..src + w]) {
-                    *pixel = (cov * scale + 0.5f32).min(255.0) as u8;
-                }
-            }
-        } else {
-            draw_outline(&mut scratch.rasterizer, &scratch.outline.segments, left as f32, top as f32, w, r, 1);
-            // The float sums can fall a little short of a whole 256th.
-            scratch.rasterizer.for_each_pixel_2d(|x, y, alpha| {
-                let dst = stride * (y as usize + border) + border + x as usize;
-                bitmap.data[dst] = (alpha.min(1.0) * 256.0 + 1.0 / 64.0).min(255.0) as u8;
+impl Rasterizer {
+    fn monochrome(&mut self, face: &Face, glyph: GlyphID) -> Glyph {
+        let border = u32::from(Glyph::BORDER_SIZE);
+        self.path.truncate(0);
+        let advance = draw(face, glyph.code, self);
+        let (left, top, width, rows) =
+            if advance.is_some() && self.path.is_finite() { bitmap_box(self.path.control_box()) } else { (0, 0, 0, 0) };
+        let size = Size::new(width + border * 2, rows + border * 2);
+        let metrics = GlyphMetrics {
+            width: size.width,
+            height: size.height,
+            left: left as f32,
+            top: (top - SDF_FONT_SIZE - border as i32) as f32,
+            advance: advance.unwrap_or_default().round() as u32,
+            ..Default::default()
+        };
+        let mut bitmap = AlphaImage::new(size);
+        if width > 0 && rows > 0 {
+            let transform = Affine::translate((-f64::from(left), f64::from(top))) * Affine::FLIP_Y;
+            let border = border as usize;
+            self.fill(width as usize, rows as usize, transform, |x, y, alpha| {
+                // Round coverage down to 256ths, saturating opaque pixels at 255.
+                bitmap.data[(y + border) * size.width as usize + x + border] = (alpha * 256.0) as u8;
             });
         }
+        Glyph { id: glyph, metrics, bitmap: GlyphBitmap::Alpha(bitmap) }
     }
-    fixed_metrics.bitmap = GlyphBitmap::Alpha(bitmap);
-    fixed_metrics
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Segment> {
-        let (a, b, c, d) = (point(x0, y0), point(x0, y1), point(x1, y1), point(x1, y0));
-        vec![Segment::Line(a, b), Segment::Line(b, c), Segment::Line(c, d), Segment::Line(d, a)]
-    }
-
     #[test]
     fn glyph_dimensions_are_bounded_after_rounding_outwards() {
-        let bounds = |x, y| Outline { bounds: Some([-0.5, -0.5, x, y]), ..Outline::default() }.bitmap_box();
+        let bounds = |x, y| bitmap_box(Rect::new(-0.5, -0.5, x, y));
         assert_eq!(bounds(254.0, 254.0), (-1, 254, 255, 255));
         assert_eq!(bounds(254.5, 10.0), (0, 0, 0, 0));
         assert_eq!(bounds(10.0, 254.5), (0, 0, 0, 0));
@@ -321,43 +191,50 @@ mod tests {
     }
 
     #[test]
-    fn full_pixels() {
-        let bitmap = render(&square(1.0, 1.0, 3.0, 3.0), 0.0, 4.0, 4, 4, false);
-        assert_eq!(bitmap, [0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn half_a_pixel() {
-        assert_eq!(render(&square(0.0, 0.0, 0.5, 1.0), 0.0, 1.0, 1, 1, false), [128]);
-    }
-
-    /// The area a bitmap covers, in pixels.
-    fn area(bitmap: &[u8]) -> f32 {
-        bitmap.iter().map(|&c| f32::from(c)).sum::<f32>() / 256.0
-    }
-
-    /// Curves, flattened into lines inside them, cover all but a few
-    /// percent of their area.
-    #[test]
     fn curves_cover_their_area() {
-        let (a, b) = (point(0.0, 0.0), point(4.0, 0.0));
-        // A parabolic segment 4 px wide and 2 px high: 16/3 px².
-        let quad = [Segment::Quad(a, point(2.0, 4.0), b), Segment::Line(b, a)];
-        let covered = area(&render(&quad, 0.0, 2.0, 4, 2, false)) / (16.0 / 3.0);
-        assert!((0.97..=1.0).contains(&covered), "{covered}");
-        // Under the cubic (0,0) (0,4) (4,4) (4,0): 9.6 px².
-        let cubic = [Segment::Cubic(a, point(0.0, 4.0), point(4.0, 4.0), b), Segment::Line(b, a)];
-        let covered = area(&render(&cubic, 0.0, 3.0, 4, 3, false)) / 9.6;
-        assert!((0.96..=1.0).contains(&covered), "{covered}");
+        let mut rasterizer = Rasterizer::default();
+        rasterizer.move_to(0.0, 0.0);
+        rasterizer.quad_to(2.0, 4.0, 4.0, 0.0);
+        rasterizer.close();
+        let mut area = 0.0;
+        rasterizer.fill(4, 2, Affine::IDENTITY, |_, _, alpha| area += alpha);
+        // A parabolic segment 4 px wide and 2 px high covers 16/3 px².
+        assert!((0.97..=1.0).contains(&(area / (16.0 / 3.0))), "{area}");
+
+        rasterizer.path.truncate(0);
+        rasterizer.move_to(0.0, 0.0);
+        rasterizer.curve_to(0.0, 4.0, 4.0, 4.0, 4.0, 0.0);
+        rasterizer.close();
+        area = 0.0;
+        rasterizer.fill(4, 3, Affine::IDENTITY, |_, _, alpha| area += alpha);
+        assert!((0.96..=1.0).contains(&(area / 9.6)), "{area}");
     }
 
     #[test]
-    fn oversampling_counts_overlapping_contours_once() {
-        // Two halves of one pixel, overlapping on its second quarter: three
-        // quarters of it covered.
-        let mut segments = square(0.0, 0.0, 0.5, 1.0);
-        segments.extend(square(0.25, 0.0, 0.75, 1.0));
-        assert_eq!(render(&segments, 0.0, 1.0, 1, 1, true), [192]);
-        assert_eq!(render(&segments, 0.0, 1.0, 1, 1, false), [255]);
+    fn full_and_partial_pixels() {
+        let mut rasterizer = Rasterizer::default();
+        rasterizer.move_to(1.0, 0.0);
+        rasterizer.line_to(1.0, 1.0);
+        rasterizer.line_to(2.5, 1.0);
+        rasterizer.line_to(2.5, 0.0);
+        rasterizer.close();
+        let mut coverage = [0.0; 4];
+        rasterizer.fill(4, 1, Affine::IDENTITY, |x, _, alpha| coverage[x] = alpha);
+        assert_eq!(coverage, [0.0, 1.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn overlapping_contours_count_once() {
+        let mut rasterizer = Rasterizer::default();
+        for x in [0.0, 0.25] {
+            rasterizer.move_to(x, 0.0);
+            rasterizer.line_to(x, 1.0);
+            rasterizer.line_to(x + 0.5, 1.0);
+            rasterizer.line_to(x + 0.5, 0.0);
+            rasterizer.close();
+        }
+        let mut coverage = 0.0;
+        rasterizer.fill(1, 1, Affine::IDENTITY, |_, _, alpha| coverage = alpha);
+        assert_eq!(coverage, 0.75);
     }
 }

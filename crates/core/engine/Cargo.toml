@@ -42,7 +42,6 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 # off: HarfRust, skrifa and the glyph rasterizer go into its second module,
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = [
-  "dep:ab_glyph_rasterizer",
   "dep:harfrust",
   "dep:png",
   "dep:skrifa",
@@ -99,7 +98,6 @@ system-fonts = [
 stub-file-source = []
 
 [dependencies]
-ab_glyph_rasterizer = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 buffa.workspace = true
 bytes.workspace = true
