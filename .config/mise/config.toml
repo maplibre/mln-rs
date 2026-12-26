@@ -3,7 +3,7 @@
 # the tasks and `mise run <task>` runs one. The tasks of more than a few lines
 # are scripts in .config/mise/tasks/.
 
-min_version = "2026.12.8"
+min_version = "2026.12.17"
 
 [settings]
 experimental = true
@@ -38,28 +38,30 @@ all_compile = false
 
 [tools]
 # The test runner, which ends a test that hangs (.config/nextest.toml).
-"github:nextest-rs/nextest" = { version = "0.9.151", version_prefix = "cargo-nextest-" }
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
 # Cargo subcommands: the tests' coverage, the packages' licenses
 # (.cargo/deny.toml) and unused dependencies.
-"aqua:taiki-e/cargo-llvm-cov" = "0.9.1"
-"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 "github:est31/cargo-udeps" = "0.1.61"
 # The browser build: wasm-bindgen must match the wasm-bindgen crate in
 # Cargo.lock, and binaryen's wasm-opt shrinks the release build.
 # wasm-bindgen publishes no build for Windows on Arm, which runs the x64 one.
-"github:wasm-bindgen/wasm-bindgen" = { version = "0.2.130", platforms = { windows-arm64 = { asset_pattern = "wasm-bindgen-*-x86_64-pc-windows-msvc.tar.gz" } } }
-"aqua:WebAssembly/binaryen" = "133"
+"github:wasm-bindgen/wasm-bindgen" = { version = "0.2.131", platforms = { windows-arm64 = { asset_pattern = "wasm-bindgen-*-x86_64-pc-windows-msvc.tar.gz" } } }
+# Aqua's 134.a package omits linux-arm64; the GitHub release still ships it.
+# version_prefix: mise would otherwise strip the leading "v" of "version_".
+"github:WebAssembly/binaryen" = { version = "134.a", version_prefix = "version_" }
 # The browser build's page (examples/web) and its check.
-"core:node" = "24.22.2"
-"aqua:pnpm/pnpm" = "12.18.0"
+"core:node" = "26.15.1"
+"aqua:pnpm/pnpm" = "12.31.0"
 # The jq that reads Cargo's JSON output.
 "aqua:jqlang/jq" = "1.8.2"
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.
-"aqua:jdx/hk" = "2.12.0"
-"aqua:dprint/dprint" = "0.64.3"
-"aqua:jdx/jactionlint" = "2.6.0"
+"aqua:jdx/hk" = "2.18.0"
+"aqua:dprint/dprint" = "0.67.2"
+"aqua:jdx/jactionlint" = "2.7.2"
 "aqua:koalaman/shellcheck" = "0.11.0"
 
 [bootstrap.packages]
@@ -76,7 +78,7 @@ all_compile = false
 "brew:spirv-tools" = { version = "latest", os = "macos" }
 "apt:glslc" = { version = "latest", os = "linux" }
 "apt:spirv-tools" = { version = "latest", os = "linux" }
-"winget:KhronosGroup.VulkanSDK" = { version = "1.4.363.0", os = "windows" }
+"winget:KhronosGroup.VulkanSDK" = { version = "1.4.370.0", os = "windows" }
 
 # The browser demo's packages (examples/web/package.json). A CACHEDIR.TAG keeps
 # devices-cli from copying node_modules to a device with the root package's
@@ -201,7 +203,7 @@ RUST_BACKTRACE = "{% if get_env(name='RUST_BACKTRACE', default='') != '' %}{{ ge
 # Web releases and sanitizer tests rebuild std with this nightly. It also
 # runs udeps and provides rustfmt's unstable import options for dprint.
 # Bump it together with the pin in .config/dprint.jsonc, then run `mise run fix`.
-MLN_NIGHTLY = "nightly-2026-11-04"
+MLN_NIGHTLY = "nightly-2026-12-24"
 
 [tasks.check]
 description = "Check every file with the formatters and linters (.config/hk.pkl)"
@@ -299,4 +301,3 @@ run = "gh workflow run release.yml --repo maplibre/mln-rs --ref main"
 [tasks.udeps]
 description = "Find unused dependencies"
 run = "cargo +{{env.MLN_NIGHTLY}} udeps --workspace --all-targets"
-
