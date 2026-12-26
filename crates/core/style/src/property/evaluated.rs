@@ -35,14 +35,28 @@ pub enum Evaluated<T> {
     /// Different for each feature: the expression evaluates for each, with
     /// `default` where it gives no value.
     PerFeature { expression: PropertyExpression<T>, default: T },
+    /// A per-feature transition whose endpoints are evaluated in each tile.
+    Transition(Box<Transition<T>>),
+}
+
+/// A transition between two values of a property, at least one of which
+/// differs by feature: the share of the way from `from` to `to`, eased.
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
+pub struct Transition<T> {
+    pub from: Evaluated<T>,
+    pub to: Evaluated<T>,
+    pub progress: f32,
+    /// Camera zoom at which feature expressions contribute to this frame.
+    pub zoom: f64,
 }
 
 // Written out with `#[inline(never)]` so property sets don't duplicate the
-// 3-variant match across every field.
+// match across every field.
 impl<T: Clone> Clone for Evaluated<T> {
     #[inline(never)]
     fn clone(&self) -> Self {
         match self {
+            Evaluated::Transition(t) => Evaluated::Transition(t.clone()),
             Evaluated::Constant(v) => Evaluated::Constant(v.clone()),
             Evaluated::CrossFaded(f) => Evaluated::CrossFaded(f.clone()),
             Evaluated::PerFeature { expression, default } => {
@@ -56,6 +70,7 @@ impl<T: PartialEq> PartialEq for Evaluated<T> {
     #[inline(never)]
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Evaluated::Transition(a), Evaluated::Transition(b)) => a == b,
             (Evaluated::Constant(a), Evaluated::Constant(b)) => a == b,
             (Evaluated::CrossFaded(a), Evaluated::CrossFaded(b)) => a == b,
             (
@@ -71,6 +86,10 @@ impl<T: mln_wire::Wire> mln_wire::Wire for Evaluated<T> {
     #[inline(never)]
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
         match self {
+            Evaluated::Transition(t) => {
+                mln_wire::write_tag(w, 3);
+                t.write(w);
+            }
             Evaluated::Constant(v) => {
                 mln_wire::write_tag(w, 0);
                 v.write(w);
@@ -91,6 +110,7 @@ impl<T: mln_wire::Wire> mln_wire::Wire for Evaluated<T> {
     #[inline(never)]
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
         match r.tag()? {
+            3 => Some(Evaluated::Transition(Box::new(Transition::read(r)?))),
             0 => Some(Evaluated::Constant(T::read(r)?)),
             1 => Some(Evaluated::CrossFaded(Faded { from: T::read(r)?, to: T::read(r)? })),
             2 => Some(Evaluated::PerFeature { expression: PropertyExpression::read(r)?, default: T::read(r)? }),
@@ -245,17 +265,40 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
 impl<T> Evaluated<T> {
     #[must_use]
     pub fn is_constant(&self) -> bool {
-        !matches!(self, Evaluated::PerFeature { .. })
+        !matches!(self, Evaluated::PerFeature { .. } | Evaluated::Transition(_))
+    }
+
+    /// The value, or of a transition, the value it goes to: for what can't
+    /// mix each feature's values, such as plugin layers' draws.
+    #[must_use]
+    pub fn settled(self) -> Self {
+        match self {
+            Evaluated::Transition(transition) => transition.to,
+            value => value,
+        }
+    }
+
+    /// The share of the way a transition between values that differ by
+    /// feature has come; `None` for any other value.
+    #[must_use]
+    pub fn transition_progress(&self) -> Option<f32> {
+        match self {
+            Evaluated::Transition(transition) => Some(transition.progress),
+            _ => None,
+        }
     }
 
     /// The value for every feature: the constant, the faded-to value, or for
-    /// a value that differs by feature, the default.
+    /// a value that differs by feature, the default. A transition's is the
+    /// value it comes from, which the draws of buckets laid out before it
+    /// began show until their tiles are laid out again.
     #[must_use]
     pub fn uniform(&self) -> &T {
         match self {
             Evaluated::Constant(value) => value,
             Evaluated::CrossFaded(faded) => &faded.to,
             Evaluated::PerFeature { default, .. } => default,
+            Evaluated::Transition(transition) => transition.from.uniform(),
         }
     }
 
@@ -267,7 +310,7 @@ impl<T> Evaluated<T> {
     {
         match self {
             Evaluated::Constant(value) => Some(value.clone()),
-            Evaluated::CrossFaded(_) | Evaluated::PerFeature { .. } => None,
+            Evaluated::CrossFaded(_) | Evaluated::PerFeature { .. } | Evaluated::Transition(_) => None,
         }
     }
 
@@ -291,21 +334,47 @@ impl<T> Evaluated<T> {
                 Faded { from: value, to: value }
             }
             Evaluated::CrossFaded(faded) => Faded { from: &faded.from, to: &faded.to },
+            Evaluated::Transition(transition) => transition.to.faded(),
         }
     }
 
-    /// The expression of a value that differs by feature.
+    /// Collect the keys of both endpoints, including interrupted transitions.
+    pub fn collect_global_state_refs(&self, refs: &mut VecSet<String>) {
+        if let Self::Transition(t) = self {
+            t.from.collect_global_state_refs(refs);
+            t.to.collect_global_state_refs(refs);
+        } else if let Some(keys) = self.global_state_refs() {
+            refs.extend(keys.iter().cloned());
+        }
+    }
+
+    /// Collect host dependencies for every endpoint still contributing.
+    pub fn collect_host_function_refs(&self, refs: &mut VecSet<String>) {
+        if let Self::Transition(t) = self {
+            t.from.collect_host_function_refs(refs);
+            t.to.collect_host_function_refs(refs);
+        } else if let Some(names) = self.host_function_refs() {
+            refs.extend(names.iter().cloned());
+        }
+    }
+
+    /// The expression of a value that differs by feature; of a transition,
+    /// the expression it goes to.
     #[must_use]
     pub fn expression(&self) -> Option<&PropertyExpression<T>> {
         match self {
             Evaluated::PerFeature { expression, .. } => Some(expression),
             Evaluated::Constant(_) | Evaluated::CrossFaded(_) => None,
+            Evaluated::Transition(transition) => transition.to.expression(),
         }
     }
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        self.expression().map_or(Dependency::NONE, |expression| expression.dependencies())
+        match self {
+            Evaluated::Transition(transition) => transition.from.dependencies() | transition.to.dependencies(),
+            _ => self.expression().map_or(Dependency::NONE, |expression| expression.dependencies()),
+        }
     }
 
     #[must_use]
@@ -321,6 +390,31 @@ impl<T> Evaluated<T> {
     }
 }
 
+impl<T: Clone + ValueConverter + Interpolate> Evaluated<T> {
+    /// Evaluate a transition endpoint at its own zoom precision.
+    pub fn evaluate_endpoint(&self, context: &EvaluationContext<'_>) -> T {
+        if self.expression().is_some_and(|expr| expr.use_integer_zoom()) {
+            self.evaluate(&EvaluationContext { zoom: context.zoom.map(f64::floor), ..*context })
+        } else {
+            self.evaluate(context)
+        }
+    }
+
+    /// The value for the feature in `context` as the draws show it: of a
+    /// transition, the way from its first end's to its second's that it has
+    /// come.
+    #[must_use]
+    pub fn evaluate_shown(&self, context: &EvaluationContext<'_>) -> T {
+        match self {
+            Evaluated::Transition(transition) => transition
+                .from
+                .evaluate_shown(context)
+                .interpolate(&transition.to.evaluate_shown(context), f64::from(transition.progress)),
+            value => value.evaluate_endpoint(context),
+        }
+    }
+}
+
 impl<T: Clone + ValueConverter> Evaluated<T> {
     /// The value for the feature in `context`.
     #[must_use]
@@ -329,6 +423,9 @@ impl<T: Clone + ValueConverter> Evaluated<T> {
             Evaluated::Constant(value) => value.clone(),
             Evaluated::CrossFaded(faded) => faded.to.clone(),
             Evaluated::PerFeature { expression, default } => expression.evaluate(context, default.clone()),
+            // What reads one value takes the value the transition goes to;
+            // a query reads the one the draws show (`evaluate_shown`).
+            Evaluated::Transition(transition) => transition.to.evaluate(context),
         }
     }
 
@@ -353,6 +450,7 @@ impl<T: Clone + ValueConverter> Evaluated<T> {
                     Faded { from, to }
                 }
             }
+            Evaluated::Transition(transition) => transition.to.evaluate_faded(context),
         }
     }
 }
@@ -364,6 +462,25 @@ impl<T: Clone + Interpolate> Interpolate for Evaluated<T> {
         match (self, to) {
             (Evaluated::Constant(a), Evaluated::Constant(b)) => Evaluated::Constant(a.interpolate(b, t)),
             _ => self.clone(),
+        }
+    }
+}
+
+impl<T: Clone + Interpolate + PartialEq> Evaluated<T> {
+    /// An interrupted transition contributes its current value until it ends.
+    pub(crate) fn transition_to(self, to: Self, t: f64, zoom: f64) -> Self {
+        match (&self, &to) {
+            (Self::Constant(_), Self::Constant(_)) => self.interpolate(&to, t),
+            (Self::CrossFaded(_), _) | (_, Self::CrossFaded(_)) => self,
+            _ if self == to => to,
+            (Self::Transition(previous), _) if previous.to == to => self,
+            _ if T::FEATURE_TRANSITION
+                && !(self.dependencies() | to.dependencies()).intersects(Dependency::ELEVATION) =>
+            {
+                Self::Transition(Box::new(Transition { from: self, to, progress: t as f32, zoom }))
+            }
+            (_, Self::PerFeature { .. }) => to,
+            _ => self,
         }
     }
 }

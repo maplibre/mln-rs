@@ -17,7 +17,7 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::resources::Resources;
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryUpload, GeometryVec};
 use crate::layer::dynamic::DynamicBucket;
-use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, RepaintTile};
+use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, PaintStep, RepaintTile};
 use crate::tile::TileLayer;
 
 /// The state of each feature of a source layer, by the feature's id.
@@ -67,12 +67,27 @@ type ReplaceRows<'a> = Box<dyn FnOnce(&mut BucketGeometry) + 'a>;
 enum Kind<'a> {
     /// Moves the data into the context's stores.
     Geometry(GeometryUpload<'a>),
+    Step {
+        layer_id: &'a str,
+        paint: &'a dyn Any,
+        step: PaintStep,
+    },
     /// Prepare all streams before changing any of them. Icon and text rows,
     /// for instance, can require different layout resources.
-    Repaint { layer_id: &'a str, paint: &'a dyn Any, tile: &'a RepaintTile<'a>, rows: Option<Vec<ReplaceRows<'a>>> },
+    Repaint {
+        layer_id: &'a str,
+        paint: &'a dyn Any,
+        tile: &'a RepaintTile<'a>,
+        rows: Option<Vec<ReplaceRows<'a>>>,
+    },
     /// Rewrites the binders of the layer `layer_id` for `states`, the
     /// states of `layer`'s features, and records whether any read them.
-    FeatureState { states: &'a FeatureStates, layer: &'a TileLayer<'a>, layer_id: &'a str, rewrote: bool },
+    FeatureState {
+        states: &'a FeatureStates,
+        layer: &'a TileLayer<'a>,
+        layer_id: &'a str,
+        rewrote: bool,
+    },
 }
 
 impl<'a> Upload<'a> {
@@ -91,7 +106,7 @@ impl<'a> Upload<'a> {
     pub fn caps(&self) -> Option<&Caps> {
         match &self.kind {
             Kind::Geometry(geometry) => Some(geometry.caps()),
-            Kind::FeatureState { .. } | Kind::Repaint { .. } => None,
+            Kind::Step { .. } | Kind::FeatureState { .. } | Kind::Repaint { .. } => None,
         }
     }
 
@@ -133,7 +148,7 @@ impl<'a> Upload<'a> {
 
     /// Names `binders`, whose values the bucket's draws read
     /// ([`paint_vertices`](crate::layer::bucket_geometry::paint_vertices)).
-    /// Values that feature state rewrites stay with the bucket.
+    /// Dynamic values stay with the bucket.
     pub fn binders<P: PaintBinders>(&mut self, binders: &mut LayerBinders<P>) {
         for (layer_id, binders) in binders.iter_mut() {
             self.paint(layer_id, binders);
@@ -151,8 +166,8 @@ impl<'a> Upload<'a> {
     pub fn paint_rows<P: PaintBinders>(&mut self, layer_id: &str, binders: &'a mut P) {
         match &mut self.kind {
             Kind::Geometry(geometry) if !geometry.caps().binds_vertex_buffers => {
-                let depends = binders.depends_on_feature_state();
-                geometry.move_rows(binders.vertices_mut(), depends);
+                let dynamic = binders.is_dynamic();
+                geometry.move_rows(binders.vertices_mut(), dynamic);
             }
             Kind::Repaint { layer_id: changed, paint, tile, rows } => {
                 if layer_id == *changed
@@ -177,14 +192,20 @@ impl<'a> Upload<'a> {
     /// names each layer's, for a bucket that keeps a layer's binders its own
     /// way.
     pub fn paint<P: PaintBinders>(&mut self, layer_id: &str, binders: &mut P) {
-        let depends_on_feature_state = binders.depends_on_feature_state();
         match &mut self.kind {
             Kind::Geometry(geometry) => {
                 binders.visit_vertices_mut(|buffer, depends| geometry.move_paint(buffer, depends));
             }
             Kind::Repaint { .. } => {}
+            Kind::Step { layer_id: changed, paint, step } => {
+                if layer_id == *changed
+                    && let Some(paint) = paint.downcast_ref::<P::Paint>()
+                {
+                    *step = (*step).max(binders.step(paint));
+                }
+            }
             Kind::FeatureState { states, layer, layer_id: changed, rewrote } => {
-                if layer_id == *changed && depends_on_feature_state {
+                if layer_id == *changed && binders.depends_on_feature_state() {
                     binders.feature_state(states, layer);
                     *rewrote = true;
                 }
@@ -246,6 +267,9 @@ pub trait ErasedBucket: Any + Send {
     /// bucket has any.
     fn set_feature_state(&mut self, states: &FeatureStates, layer: &TileLayer<'_>, layer_id: &str) -> bool;
 
+    /// Advances transitions that use the current rows.
+    fn step(&mut self, layer_id: &str, paint: &dyn Any) -> PaintStep;
+
     /// Rebuilds the layer’s paint from its indexed features if possible.
     fn repaint(
         &mut self,
@@ -292,6 +316,13 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         let mut upload = Upload { kind: Kind::FeatureState { states, layer, layer_id, rewrote: false } };
         self.bucket.upload(&mut upload);
         matches!(upload.kind, Kind::FeatureState { rewrote: true, .. })
+    }
+
+    fn step(&mut self, layer_id: &str, paint: &dyn Any) -> PaintStep {
+        let mut upload = Upload { kind: Kind::Step { layer_id, paint, step: PaintStep::Unchanged } };
+        self.bucket.upload(&mut upload);
+        let Kind::Step { step, .. } = upload.kind else { return PaintStep::Unchanged };
+        step
     }
 
     fn repaint(

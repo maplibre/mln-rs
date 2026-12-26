@@ -2,7 +2,6 @@ use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
 use mln_engine::draw::rows::{FeatureRowVertex, FeatureRows};
 use mln_engine::draw::{Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Textures, VertexBinding};
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_vertices,
@@ -17,7 +16,6 @@ use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
 use mln_style::layers::Circle;
-use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
 use crate::layers::circle::bucket::{CircleBinders, CircleLayoutVertex};
@@ -223,12 +221,7 @@ impl Layer for RenderCircleLayer {
         let mut bindings = vec![VertexBinding::of::<CircleLayoutVertex>(&vertices)];
         let rows = if shader.includes(Variants::PerVertex) {
             bindings.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
-            Some(FeatureRows::upload(
-                res,
-                geometry,
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )?)
+            Some(FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)?)
         } else {
             None
         };
@@ -297,7 +290,6 @@ impl Layer for RenderCircleLayer {
             };
             let res = &mut cx.res;
             if changes.paint
-                && binders.depends_on_feature_state()
                 && let Some(rows) = &draw.rows
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);
@@ -309,12 +301,13 @@ impl Layer for RenderCircleLayer {
                 draw.mesh.set_paint(res, &height_binding(&buffer, "ground_height"));
             }
             let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, draw.row_layout, cx.frame);
-            let max_radius = binders.circle_radius.statistics.max().unwrap_or_else(|| {
-                evaluated.circle_radius.constant_or(&CirclePaintProperties::default_circle_radius())
-            });
-            let max_stroke = binders.circle_stroke_width.statistics.max().unwrap_or_else(|| {
-                evaluated.circle_stroke_width.constant_or(&CirclePaintProperties::default_circle_stroke_width())
-            });
+            let max_radius =
+                binders.circle_radius.statistics.max().unwrap_or_else(|| *evaluated.circle_radius.uniform());
+            let max_stroke = binders
+                .circle_stroke_width
+                .statistics
+                .max()
+                .unwrap_or_else(|| *evaluated.circle_stroke_width.uniform());
             let use_grid = is_globe
                 && pitch_with_map
                 && !bucket.segments.is_empty()
@@ -382,12 +375,12 @@ impl Layer for RenderCircleLayer {
         let translated_query_geometry = translated.as_ref().unwrap_or(query_geometry);
 
         // Evaluate functions
-        let radius = evaluated.circle_radius.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let radius = evaluated.circle_radius.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
         ));
-        let stroke = evaluated.circle_stroke_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let stroke = evaluated.circle_stroke_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),

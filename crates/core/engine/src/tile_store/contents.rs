@@ -23,7 +23,7 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::tile_render_data::TileAtlasTextures;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageType;
-use crate::layer::binders::RepaintTile;
+use crate::layer::binders::{PaintStep, RepaintTile};
 use crate::layer::bucket::{ErasedBucket, LayerFeatureStates, dynamic_bucket, dynamic_bucket_mut};
 use crate::layer::bucket_geometry::BucketGeometry;
 use crate::layer::dynamic::{DynamicEvaluatedLayer, DynamicLayerType};
@@ -467,6 +467,7 @@ pub(crate) struct RepaintPlace<'a> {
 pub(crate) struct LayerUpdate {
     /// Whether the tile draws the layer.
     pub(crate) draws: bool,
+    pub(crate) animated: Option<SimpleIdentity>,
     /// Whether the tile needs laying out again for them.
     pub(crate) relayout: bool,
 }
@@ -729,7 +730,21 @@ impl GeometryContents {
             // The source already requested a new layout.
             return update;
         }
-        if old_style.repaints_rows() && (!same_mask || (!same_style && old_style.layout_difference(layer_impl))) {
+        let step = if !old_style.repaints_rows() {
+            PaintStep::Unchanged
+        } else if !same_mask || (!same_style && old_style.layout_difference(layer_impl)) {
+            PaintStep::Rebuild
+        } else if !previous.has_feature_transition() && !layer_properties.has_feature_transition() {
+            PaintStep::Unchanged
+        } else {
+            let bucket = &mut self.result.layer_render_data.buckets[laid.bucket];
+            let step = bucket.step(&layer_impl.base().id, layer_properties.paint());
+            if step == PaintStep::Updated {
+                update.animated = Some(bucket.id());
+            }
+            step
+        };
+        if step == PaintStep::Rebuild {
             if self.relayout_asked {
                 return update;
             }

@@ -52,26 +52,21 @@ pub enum FeatureRows {
 }
 
 impl FeatureRows {
-    /// Reuses the bucket's upload for static paint. State-dependent paint
+    /// Reuses the bucket's upload for static paint. Animated and state-dependent paint
     /// stays in the bucket for the next edit.
-    pub fn upload(
-        res: &mut Resources<'_>,
-        geometry: &BucketGeometry,
-        rows: &InterleavedVertexBuffer,
-        depends_on_feature_state: bool,
-    ) -> Option<Self> {
-        if rows.stride == 0 {
+    pub fn upload(res: &mut Resources<'_>, geometry: &BucketGeometry, rows: &InterleavedVertexBuffer) -> Option<Self> {
+        if rows.stride == 0 || rows.vertex_count == 0 {
             return None;
         }
+        let values = &rows.shared_vertex_vector;
         if res.caps().binds_vertex_buffers {
-            let values = &rows.shared_vertex_vector;
-            return if depends_on_feature_state {
-                Some(Self::Buffer(res.dynamic_vertices(&values.data())))
-            } else {
+            return if values.is_moved() {
                 bucket_vertices(geometry, values).map(Self::Buffer)
+            } else {
+                Some(Self::Buffer(res.dynamic_vertices(&values.data())))
             };
         }
-        if !depends_on_feature_state {
+        if values.is_moved() {
             return row_texture(geometry, rows).map(Self::Texture);
         }
         let texture = Self::Texture(res.texture(TextureFormat::Rgba32Float, ROW_SAMPLER));
@@ -79,15 +74,18 @@ impl FeatureRows {
         Some(texture)
     }
 
-    /// Updates state-dependent rows without replacing the resource shared
+    /// Updates dynamic rows without replacing the resource shared
     /// by the tile's meshes. The buffer upload compares the old values and
     /// writes only the changed span.
     pub fn update(&self, res: &mut Resources<'_>, rows: &InterleavedVertexBuffer) {
+        if rows.shared_vertex_vector.is_moved() {
+            return;
+        }
         let values = rows.shared_vertex_vector.data();
         match self {
             Self::Buffer(buffer) => {
                 if !res.update_vertices(buffer, &values) {
-                    res.fail("Feature state changed the number of paint rows".into());
+                    res.fail("An update changed the number of paint rows".into());
                 }
             }
             Self::Texture(texture) => {

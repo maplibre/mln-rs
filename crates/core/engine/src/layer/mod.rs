@@ -105,8 +105,9 @@ pub mod layer_resource;
 pub mod binders {
     pub use crate::layer::paint_property_binder::{
         BinderValue, CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders,
-        PaintAttributes, PaintBinders, PaintPropertyBinder, PaintPropertyBinderBase, PatternDependency,
-        PatternLayerMap, PopulateContext, RepaintTile, RowFeatures, bind_paint_property, paint_attributes,
+        PaintAttributes, PaintBinders, PaintPropertyBinder, PaintPropertyBinderBase, PaintStep, PaintTransition,
+        PatternDependency, PatternLayerMap, PopulateContext, RepaintTile, RowFeatures, bind_paint_property,
+        paint_attributes,
     };
 }
 pub(crate) mod bucket_geometry;

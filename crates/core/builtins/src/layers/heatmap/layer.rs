@@ -15,7 +15,6 @@ use mln_engine::draw::{
 use mln_engine::geo::intersection_tests::{
     polygon_contains_point, polygon_intersects_buffered_line, polygon_intersects_buffered_point,
 };
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     Bucket, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer,
     LayerValues, OnTerrain, PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, TileMask, Upload, bucket_vertices,
@@ -431,7 +430,7 @@ impl Layer for RenderHeatmapLayer {
                 .with_canonical_tile_id(Some(&region.tile_id.canonical))
                 .with_world(Some(region.view.world()))
                 .with_global_state(region.global_state);
-        let radius = values.evaluated.paint.heatmap_radius.evaluate(&context).clamp(0.0, MAX_HEATMAP_RADIUS);
+        let radius = values.evaluated.paint.heatmap_radius.evaluate_shown(&context).clamp(0.0, MAX_HEATMAP_RADIUS);
         let mode = values.style.layout.heatmap_geometry_mode.as_constant().copied().unwrap_or_default();
         let kind = feature.feature_type();
 
@@ -509,12 +508,7 @@ impl RenderHeatmapLayer {
         let buffers = res.caps().binds_vertex_buffers;
         let mut draws = Meshes { shapes: Vec::with_capacity(bucket.shapes.len()), ..Default::default() };
         let upload = |res: &mut Resources<'_>, binders: &HeatmapBinders| {
-            FeatureRows::upload(
-                res,
-                source.geometry(),
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )
+            FeatureRows::upload(res, source.geometry(), &binders.interleaved_vertex_buffer)
         };
         for (index, shapes) in bucket.shapes.iter().enumerate() {
             // Shared interior strips of a terrain mesh cancel on flat
@@ -695,15 +689,11 @@ impl RenderHeatmapLayer {
                 .heatmap_radius
                 .statistics
                 .max()
-                .unwrap_or_else(|| {
-                    evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-                })
+                .unwrap_or_else(|| *evaluated.heatmap_radius.uniform())
                 .min(MAX_HEATMAP_RADIUS)
         };
         let max_weight = |binders: &HeatmapBinders| {
-            binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
-                evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
-            })
+            binders.heatmap_weight.statistics.max().unwrap_or_else(|| *evaluated.heatmap_weight.uniform())
         };
         // All tiles share the density target. On unsigned targets reserve
         // room for overlapping fills and their edges before cancellation.
@@ -751,7 +741,6 @@ impl RenderHeatmapLayer {
                 ] {
                     if let Some(rows) = rows
                         && let Some(binders) = group.get(&base.style.base().id)
-                        && binders.depends_on_feature_state()
                     {
                         rows.update(res, &binders.interleaved_vertex_buffer);
                     }
@@ -888,11 +877,8 @@ impl RenderHeatmapLayer {
         density_range: f32,
     ) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
-            radius: evaluated
-                .heatmap_radius
-                .constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-                .min(MAX_HEATMAP_RADIUS),
+            weight: *evaluated.heatmap_weight.uniform(),
+            radius: evaluated.heatmap_radius.uniform().min(MAX_HEATMAP_RADIUS),
             intensity: *evaluated.heatmap_intensity.uniform(),
             density_range,
         }

@@ -347,20 +347,18 @@ impl<'a> GeometryUpload<'a> {
     }
 
     /// Moves the values of `buffer`, a layer's data-driven paint values,
-    /// into the store, unless they `depend_on_feature_state`: those stay in
-    /// the bucket, where feature state rewrites them.
-    pub(crate) fn move_paint(&mut self, buffer: &mut InterleavedVertexBuffer, depends_on_feature_state: bool) {
-        if !depends_on_feature_state {
+    /// into the store, unless they can change in place.
+    pub(crate) fn move_paint(&mut self, buffer: &mut InterleavedVertexBuffer, dynamic: bool) {
+        if !dynamic {
             self.move_vertices(&mut buffer.shared_vertex_vector);
         }
     }
 
     /// Moves `rows`, a layer's feature rows, into a texture of the store
-    /// ([`row_texture`]), unless they `depend_on_feature_state`: those stay
-    /// in the bucket, where feature state rewrites them.
-    pub(crate) fn move_rows(&mut self, rows: &mut InterleavedVertexBuffer, depends_on_feature_state: bool) {
+    /// ([`row_texture`]), unless they can change in place.
+    pub(crate) fn move_rows(&mut self, rows: &mut InterleavedVertexBuffer, dynamic: bool) {
         let vec = &rows.shared_vertex_vector;
-        if depends_on_feature_state || vec.is_moved() || vec.is_empty() {
+        if dynamic || vec.is_moved() || vec.is_empty() {
             return;
         }
         let key = vec.key;
@@ -438,9 +436,9 @@ pub fn paint_vertices(
     res: &mut Resources<'_>,
     geometry: &BucketGeometry,
     buffer: &InterleavedVertexBuffer,
-    depends_on_feature_state: bool,
+    dynamic: bool,
 ) -> Option<VertexBuffer> {
-    if depends_on_feature_state {
+    if dynamic {
         Some(res.vertices(&buffer.shared_vertex_vector.data()))
     } else {
         bucket_vertices(geometry, &buffer.shared_vertex_vector)

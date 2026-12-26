@@ -1,0 +1,151 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "lines",
+          "line-color",
+          [
+            "get",
+            "other"
+          ]
+        ],
+        [
+          "wait",
+          250
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": 1
+          },
+          {
+            "color": "#0000ff"
+          }
+        ],
+        [
+          "wait",
+          250
+        ]
+      ],
+      "description": "A feature-state edit during a fade updates the first line’s starting color. The other lines continue unchanged."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#ff0000",
+              "other": "#00ff00"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  0.00030000000000000003
+                ]
+              ]
+            },
+            "id": 1
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#00ff00",
+              "other": "#ffff00"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.0
+                ],
+                [
+                  0.0008,
+                  0.0
+                ]
+              ]
+            },
+            "id": 2
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#ffff00",
+              "other": "#0000ff"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  -0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  -0.00030000000000000003
+                ]
+              ]
+            },
+            "id": 3
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "lines",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-width": 6,
+        "line-color": [
+          "coalesce",
+          [
+            "feature-state",
+            "color"
+          ],
+          [
+            "get",
+            "color"
+          ]
+        ],
+        "line-color-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

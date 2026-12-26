@@ -2,6 +2,7 @@
 
 mod aerial_video;
 mod city_flights;
+mod data_driven;
 mod drone_flight;
 mod elevated_streets;
 mod forecast;
@@ -36,6 +37,7 @@ pub(super) fn gallery() -> Vec<Entry> {
         Entry::of::<weather::Weather>(),
         Entry::of::<starfield::Starfield>(),
         Entry::of::<image_effects::ImageEffects>(),
+        Entry::of::<data_driven::DataDriven>(),
         Entry::of::<true_width::TrueWidth>(),
         Entry::of::<street_names::StreetNames>(),
         Entry::of::<open_now::OpenNow>(),
@@ -125,6 +127,9 @@ mod tests {
         Style::from_json(style_reg, &gallery.build_style_json()).expect("roof-gallery style parses");
 
         Style::from_json(style_reg, &forecast::Forecast::build_style_json()).expect("forecast style parses");
+
+        let data_driven = data_driven::DataDriven::default();
+        Style::from_json(style_reg, &data_driven.build_style_json()).expect("data-driven style parses");
 
         let true_width = true_width::TrueWidth::default();
         Style::from_json(style_reg, &true_width.build_style_json()).expect("true-width style parses");
@@ -496,6 +501,33 @@ mod tests {
         app.select_demo(Some(&first.id), &mut map);
         app.edit(Panel::Demo(first.visit).edit(&wind.id, edit), &mut map);
         assert_eq!(app.snapshot().active.unwrap().controls, first.controls);
+    }
+
+    #[test]
+    fn changing_a_palette_keeps_the_other_controls_and_duration() {
+        use crate::app::ControlValue;
+        let mut app = App::new();
+        let mut map = loaded_map_with_players(std::sync::Arc::default());
+        let requests = app.select_demo(Some("data-driven"), &mut map);
+        finish_load(&mut app, &mut map, requests);
+        let _ = app.set_control("duration", ControlValue::Number(1700.0), &mut map);
+        for (key, value) in [("roads", "class"), ("width", "minor"), ("buildings", "height"), ("roads", "surface")] {
+            let _ = app.set_control(key, ControlValue::String(value.to_owned()), &mut map);
+        }
+        let read = |id, name| {
+            let json = map.style().layer_property_json(id, name).unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()
+        };
+        assert_eq!(read("dd-roads", "line-color")[1][1], "surface");
+        assert_eq!(read("dd-roads", "line-width")[0], "interpolate");
+        assert_eq!(read("dd-buildings", "fill-extrusion-color")[0], "interpolate");
+        for (layer, property) in [
+            ("dd-roads", "line-width-transition"),
+            ("dd-roads", "line-color-transition"),
+            ("dd-buildings", "fill-extrusion-color-transition"),
+        ] {
+            assert_eq!(read(layer, property)["duration"].as_f64(), Some(1700.0));
+        }
     }
 
     #[test]

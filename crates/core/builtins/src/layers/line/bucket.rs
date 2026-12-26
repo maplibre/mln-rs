@@ -93,6 +93,8 @@ impl LineBinders {
     }
 }
 
+impl mln_engine::layer::binders::PaintTransition<Vec<f32>> for DashArrayBinder {}
+
 impl DashArrayBinder {
     fn is_interpolated(&self) -> bool {
         matches!(self, Self::PerFeature(dashes) if !dashes.expression.is_zoom_constant())
@@ -105,6 +107,7 @@ impl DashArrayBinder {
     #[must_use]
     pub(crate) fn create(value: &Evaluated<Vec<f32>>, zoom: f32) -> Self {
         match value {
+            Evaluated::Transition(t) => Self::create(&t.to, zoom),
             Evaluated::Constant(_) | Evaluated::CrossFaded(_) => DashArrayBinder::Constant,
             Evaluated::PerFeature { expression, default } => DashArrayBinder::PerFeature(Box::new(PerFeatureDashes {
                 expression: expression.clone(),

@@ -187,6 +187,7 @@ pub(crate) struct SourceTiles {
     tiles: VecMap<DataTileID, Slot>,
     /// Stamps the tiles that enter the cache.
     cache_clock: u64,
+    animated: Vec<crate::draw::identity::SimpleIdentity>,
     cache_size: usize,
     /// Number of tiles currently in `Place::Cached`.
     cached_count: usize,
@@ -227,6 +228,7 @@ impl SourceTiles {
             info,
             tiles: VecMap::default(),
             cache_clock: 0,
+            animated: Vec::new(),
             cache_size: 0,
             cached_count: 0,
             world_wraps: true,
@@ -907,6 +909,7 @@ impl SourceTiles {
                 }
                 let updated = tile.layer_properties_updated(layer_properties, &place);
                 entry.needs_rendering |= updated.draws;
+                self.animated.extend(updated.animated);
                 if updated.relayout {
                     relayout.push(entry.key);
                 }
@@ -1183,6 +1186,9 @@ impl SourceTiles {
     /// `changed`.
     pub(crate) fn coalesce_feature_state(&mut self, changed: &mut ChangedBuckets) {
         let SourceTiles { info, tiles, rendered, .. } = self;
+        for id in self.animated.drain(..) {
+            changed.mark(id, crate::layer::layer_drawing::BucketChanges { paint: true, ..Default::default() });
+        }
         info.feature_state.coalesce_changes(
             |apply| {
                 for entry in rendered.values() {

@@ -4,7 +4,6 @@ use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     SubLayer, Uniforms, VertexAttribute, VertexBinding,
 };
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices,
@@ -384,12 +383,7 @@ impl TileBuilder<'_> {
         let fill_rows = fill_shader.includes(Variants::PerVertex);
         let outline_rows = outline_shader.as_ref().is_some_and(|key| key.includes(Variants::PerVertex));
         let rows = if fill_rows || outline_rows {
-            Some(FeatureRows::upload(
-                res,
-                geometry,
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )?)
+            Some(FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)?)
         } else {
             None
         };
@@ -658,12 +652,9 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>, frame: &LayerFrame<'_>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaintProperties::default_fill_color()).to_premultiplied(),
-            outline_color: evaluated
-                .fill_outline_color
-                .constant_or(&FillPaintProperties::default_fill_outline_color())
-                .to_premultiplied(),
-            opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::default_fill_opacity()),
+            color: evaluated.fill_color.uniform().to_premultiplied(),
+            outline_color: evaluated.fill_outline_color.uniform().to_premultiplied(),
+            opacity: *evaluated.fill_opacity.uniform(),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,
@@ -829,7 +820,6 @@ impl Layer for RenderFillLayer {
             // when the mesh reads color and opacity from uniforms.
             cached.update_opaque(res, &layer.paint);
             if changes.paint
-                && binders.depends_on_feature_state()
                 && let Some(rows) = &cached.rows
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);

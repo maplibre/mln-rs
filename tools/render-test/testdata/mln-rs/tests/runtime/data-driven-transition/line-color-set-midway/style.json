@@ -1,0 +1,143 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "lines",
+          "line-color",
+          [
+            "get",
+            "other"
+          ]
+        ],
+        [
+          "wait",
+          500
+        ],
+        [
+          "setPaintProperty",
+          "lines",
+          "line-color",
+          [
+            "get",
+            "third"
+          ]
+        ],
+        [
+          "wait",
+          250
+        ]
+      ],
+      "description": "Lines transition each from one color of their own to a second over 1000 ms; a third set at 500 ms transitions from where the first transition has come, which keeps running: 250 ms on, the lines mix the third with the first two."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#0000ff",
+              "other": "#00ff00",
+              "third": "#ff0000"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  0.00030000000000000003
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#00ff00",
+              "other": "#ffff00",
+              "third": "#000000"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.0
+                ],
+                [
+                  0.0008,
+                  0.0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#ffff00",
+              "other": "#0000ff",
+              "third": "#ff00ff"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  -0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  -0.00030000000000000003
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "lines",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-width": 6,
+        "line-color": [
+          "get",
+          "color"
+        ],
+        "line-color-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

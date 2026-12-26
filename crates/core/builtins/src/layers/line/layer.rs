@@ -9,7 +9,6 @@ use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     Uniforms, VertexBinding,
 };
-use mln_engine::layer::binders::PaintBinders;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, ShadersCx, TileCx, TileData, TileMask, UpdateCx, bucket_indexes, bucket_vertices, derived_vertices,
@@ -355,12 +354,12 @@ impl RenderLineLayer {
         zoom: f64,
         feature_state: &mln_style::feature::FeatureState,
     ) -> f32 {
-        let line_width = evaluated.line_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let line_width = evaluated.line_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
         ));
-        let gap_width = evaluated.line_gap_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let gap_width = evaluated.line_gap_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
@@ -586,7 +585,6 @@ impl Layer for RenderLineLayer {
             }
             cached.receive(res, map);
             if changes.paint
-                && binders.depends_on_feature_state()
                 && let Some(rows) = &cached.rows
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);
@@ -713,7 +711,7 @@ impl Layer for RenderLineLayer {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
         let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
-        let offset = evaluated.line_offset.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let offset = evaluated.line_offset.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
@@ -921,12 +919,7 @@ impl RenderLineLayer {
             .collect();
         let rows = if shader.includes(Variants::PerVertex) {
             vertices.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
-            Some(FeatureRows::upload(
-                res,
-                geometry,
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )?)
+            Some(FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)?)
         } else {
             None
         };
@@ -1166,13 +1159,13 @@ impl RenderLineLayer {
     ) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
-            color: evaluated.line_color.constant_or(&LinePaintProperties::default_line_color()).to_premultiplied(),
-            blur: evaluated.line_blur.constant_or(&LinePaintProperties::default_line_blur()),
-            opacity: evaluated.line_opacity.constant_or(&LinePaintProperties::default_line_opacity()),
-            gapwidth: evaluated.line_gap_width.constant_or(&LinePaintProperties::default_line_gap_width()),
-            offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
-            width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
-            floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
+            color: evaluated.line_color.uniform().to_premultiplied(),
+            blur: *evaluated.line_blur.uniform(),
+            opacity: *evaluated.line_opacity.uniform(),
+            gapwidth: *evaluated.line_gap_width.uniform(),
+            offset: *evaluated.line_offset.uniform(),
+            width: *evaluated.line_width.uniform(),
+            floorwidth: *evaluated.line_floor_width.uniform(),
             lighting_mix: if raised {
                 frame.light.resolved_ground_lighting_mix(*evaluated.line_lighting_mix.uniform())
             } else {

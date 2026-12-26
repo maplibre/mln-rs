@@ -152,3 +152,29 @@ fn a_line_shows_the_dashes_of_its_zoom_on_a_kept_tile() {
 
     assert!(zoomed.data == fresh.data, "the zoomed map draws other dashes than a map that starts at its zoom");
 }
+
+/// The first data-driven paint on a line needs a new layout to index its
+/// features. The old geometry still draws while that layout is pending.
+#[test]
+fn the_first_frame_of_a_data_driven_fade_keeps_the_previous_line_color() {
+    let mut map = StillMap::continuous();
+    let style = json!({
+        "version": 8,
+        "sources": {"roads": {"type": "geojson", "data": {
+            "type": "Feature", "properties": {"color": "blue"},
+            "geometry": {"type": "LineString", "coordinates": [[-10, 0], [10, 0]]}
+        }}},
+        "layers": [{"id": "road", "type": "line", "source": "roads", "paint": {
+            "line-width": 8, "line-color": "red", "line-color-transition": {"duration": 1000}
+        }}],
+    });
+    map.load_json(&style.to_string());
+    map.settle();
+    assert_eq!(center_pixel(&map.image()), [255, 0, 0, 255]);
+
+    map.map.set_style_layer_property("road", "line-color", r#"["get","color"]"#).unwrap();
+    map.frame();
+    assert_eq!(center_pixel(&map.image()), [255, 0, 0, 255]);
+    map.settle_forced();
+    assert_eq!(center_pixel(&map.image()), [0, 0, 255, 255]);
+}
