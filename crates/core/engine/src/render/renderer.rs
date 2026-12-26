@@ -290,7 +290,7 @@ impl Renderer {
 
     /// Drains the events buffered while no [`RendererEvents`] queue is attached.
     pub(crate) fn take_events(&mut self) -> Vec<RendererEvent> {
-        self.pending_events.as_mut().map(std::mem::take).unwrap_or_default()
+        self.pending_events.as_mut().map_or_default(std::mem::take)
     }
 
     /// Brings the renderer's state to `update_parameters`: its style,

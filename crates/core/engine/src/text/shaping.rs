@@ -280,7 +280,7 @@ impl<'a> Line<'a> {
             let section = &self.sections[section_index];
             if i == 0 || self.styles[i - 1] != self.styles[i] {
                 section_start = i;
-                positions = section.options().map(|opts| glyphs.for_stack(opts.font_stack_hash)).unwrap_or_default();
+                positions = section.options().map_or_default(|opts| glyphs.for_stack(opts.font_stack_hash));
             }
             let c = self.text[i];
             let (glyph, adjust) = match section {

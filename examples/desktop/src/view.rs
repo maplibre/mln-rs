@@ -469,10 +469,7 @@ impl View {
     }
 
     fn adapter_name(&self) -> String {
-        self.map()
-            .device()
-            .map(|device| backend::adapter_name(self.kind, device, &self.paint.borrow()))
-            .unwrap_or_default()
+        self.map().device().map_or_default(|device| backend::adapter_name(self.kind, device, &self.paint.borrow()))
     }
 
     /// Milliseconds on the gesture recognizer's clock.

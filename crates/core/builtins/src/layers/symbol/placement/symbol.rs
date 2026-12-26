@@ -95,7 +95,7 @@ impl Placer<'_> {
 
         let text = symbol.text.as_ref().and_then(|text| self.place_text(id, symbol, text, ctx));
         let icon = symbol.icon.as_ref().map(|icon| self.place_icon(id, icon, text, ctx));
-        let text_result = text.map(|text| text.result).unwrap_or_default();
+        let text_result = text.map_or_default(|text| text.result);
         let icon_result = icon.unwrap_or_default();
         let offscreen = text.is_none_or(|text| text.result.offscreen) && icon.is_none_or(|icon| icon.offscreen);
 

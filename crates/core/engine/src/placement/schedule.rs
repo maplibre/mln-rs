@@ -236,8 +236,8 @@ impl PlacementState {
     ) -> Self {
         PlacementState {
             collision_index,
-            transition: inputs.as_ref().map(|inputs| inputs.transition).unwrap_or_default(),
-            host_transition: inputs.as_ref().map(|inputs| inputs.host_transition).unwrap_or_default(),
+            transition: inputs.as_ref().map_or_default(|inputs| inputs.transition),
+            host_transition: inputs.as_ref().map_or_default(|inputs| inputs.host_transition),
             fade_start_time: None,
             commit_time: None,
             placement_zoom: inputs.as_ref().map_or(0.0, |inputs| inputs.view.zoom() as f32),

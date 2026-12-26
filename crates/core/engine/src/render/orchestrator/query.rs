@@ -281,7 +281,7 @@ impl RenderOrchestrator {
         // 3D layers' features go nearest the camera first: at each 3D layer's
         // place go those of it and the 3D layers above it, nearest first, until
         // the nearest left is of a 3D layer below it.
-        let layers = self.style.as_ref().map(|style| Arc::clone(style.layer_list())).unwrap_or_default();
+        let layers = self.style.as_ref().map_or_default(|style| Arc::clone(style.layer_list()));
         let is_volume = |id: &str| {
             groups[QueryMode::FlatVolume as usize].layers.contains_key(id)
                 || groups[QueryMode::DrapedVolume as usize].layers.contains_key(id)

@@ -82,9 +82,8 @@ impl<P: Placement> ErasedPlacement for P {
             debug_assert!(false, "a layer of another type than its participant's");
             return false;
         };
-        let tiles = tiles
-            .map(|tiles| tiles.at::<P::Layer>(tiles.found(base.found()), &base.style.base().id))
-            .unwrap_or_default();
+        let tiles =
+            tiles.map_or_default(|tiles| tiles.at::<P::Layer>(tiles.found(base.found()), &base.style.base().id));
         Placement::collect(self, &CollectCx { key, values, source }, &tiles)
     }
 

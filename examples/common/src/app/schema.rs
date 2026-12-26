@@ -375,10 +375,9 @@ pub(super) fn popup_from_hits(tap: TapEvent, first: Option<&QueryHit>, more: usi
         }
         MapPopup { screen_x: tap.screen.x, screen_y: tap.screen.y, title, subtitle, rows }
     } else {
-        let rows = tap
-            .lng_lat
-            .map(|pos| vec![("Location".to_owned(), format!("{:.5}, {:.5}", pos.latitude(), pos.longitude()))])
-            .unwrap_or_default();
+        let rows = tap.lng_lat.map_or_default(|pos| {
+            vec![("Location".to_owned(), format!("{:.5}, {:.5}", pos.latitude(), pos.longitude()))]
+        });
         MapPopup {
             screen_x: tap.screen.x,
             screen_y: tap.screen.y,

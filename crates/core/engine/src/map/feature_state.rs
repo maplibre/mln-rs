@@ -259,7 +259,7 @@ mod tests {
             for layer in ["", "roads"] {
                 for id in 0..40 {
                     let id = id.to_string();
-                    let published = shared.get("s").map(|s| s.get(layer, &id)).unwrap_or_default();
+                    let published = shared.get("s").map_or_default(|s| s.get(layer, &id));
                     assert_eq!(store.get("s", layer, &id), published, "{layer}/{id}");
                 }
             }

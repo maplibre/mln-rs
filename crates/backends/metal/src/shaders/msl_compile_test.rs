@@ -237,7 +237,7 @@ fn pipelines_build_with_the_programs_attributes() {
             let vertex = function(source.vertex_main_function);
             let fragment = function(source.fragment_main_function);
             // A vertex function without `[[stage_in]]` has no attributes.
-            let attributes = vertex.vertexAttributes().map(|attributes| attributes.to_vec()).unwrap_or_default();
+            let attributes = vertex.vertexAttributes().map_or_default(|attributes| attributes.to_vec());
             for attribute in attributes.iter().filter(|attribute| attribute.isActive()) {
                 if program.attribute_at(attribute.attributeIndex()).is_none() {
                     failures.push(format!(

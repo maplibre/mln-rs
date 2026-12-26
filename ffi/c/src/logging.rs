@@ -213,7 +213,7 @@ fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) ->
     };
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or_default();
-    let code = code.map(|code| format!("({code})")).unwrap_or_default();
+    let code = code.map_or_default(|code| format!("({code})"));
     let separator = if message.is_empty() { "" } else { ": " };
     format!("[{severity}] {{{thread}}}[{event}]{code}{separator}{message}")
 }

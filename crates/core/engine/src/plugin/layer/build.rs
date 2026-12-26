@@ -379,7 +379,7 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         let val =
             self.eval_layout_value(layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
-                    let s = variants.get(*default as usize).map(AsRef::as_ref).unwrap_or_default();
+                    let s = variants.get(*default as usize).map_or_default(AsRef::as_ref);
                     Some((pv, s.to_owned()))
                 }
                 _ => None,

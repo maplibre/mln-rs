@@ -1052,7 +1052,7 @@ impl RenderLineLayer {
             }),
             LineType::Pattern => {
                 let texture_size =
-                    cached.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
+                    cached.mesh.texture(res, IMAGE_SLOT).map_or_default(|texture| res.texture_size(texture));
                 let drawable = LinePatternDrawableUBO {
                     tile_part: [0.0; 4],
                     shadow_flat: receiver.flat,

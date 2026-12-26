@@ -161,8 +161,7 @@ impl EvaluatedLayerBackend for AbiEvaluatedLayer {
         self.id.get_or_init(|| {
             self.host
                 .call_wire_no_req::<StringReply>(HostOp::EvaluatedLayerId, self.handle)
-                .map(|(reply, _)| reply.value)
-                .unwrap_or_default()
+                .map_or_default(|(reply, _)| reply.value)
         })
     }
 
@@ -592,8 +591,7 @@ impl AbiFrame {
         self.collision_shapes.get_or_init(|| {
             self.host
                 .call_wire_no_req::<Vec<WireCollisionShape>>(HostOp::FrameCollisionShapes, self.handle)
-                .map(|(list, _)| list.into_iter().map(collision_shape_from_wire).collect())
-                .unwrap_or_default()
+                .map_or_default(|(list, _)| list.into_iter().map(collision_shape_from_wire).collect())
         })
     }
 }
@@ -904,8 +902,7 @@ impl TileBackend for AbiTile {
         let states = self
             .host
             .call_wire_no_req::<Vec<WirePlacementItemState>>(HostOp::TilePlacementStates, self.handle)
-            .map(|(list, _)| list.into_iter().map(placement_item_state_from_wire).collect())
-            .unwrap_or_default();
+            .map_or_default(|(list, _)| list.into_iter().map(placement_item_state_from_wire).collect());
         Cow::Owned(states)
     }
 }

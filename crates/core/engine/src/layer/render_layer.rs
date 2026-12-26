@@ -1795,7 +1795,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             self.shaders_added = None;
             self.base.raised = range.is_some();
         }
-        self.base.elevation_bounds = range.map(|r| (r.min, r.max)).unwrap_or_default();
+        self.base.elevation_bounds = range.map_or_default(|r| (r.min, r.max));
     }
 
     fn terrain(&self) -> OnTerrain {

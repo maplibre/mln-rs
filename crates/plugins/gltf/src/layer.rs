@@ -214,8 +214,7 @@ impl GltfInstance {
                     .ok_or_else(|| Error::invalid_state("decoded glTF missing index buffer"))?;
 
                 let primitives = decode_primitives(prim_bytes);
-                let material_names =
-                    loaded.buffer(BUFFER_MATERIAL_NAMES).map(decode_material_names).unwrap_or_default();
+                let material_names = loaded.buffer(BUFFER_MATERIAL_NAMES).map_or_default(decode_material_names);
                 let vertex_stride = size_of::<ModelVertex>() as u32;
                 let vertex_count = vert_bytes.len() / size_of::<ModelVertex>();
                 let indices_vec = decode_indices(idx_bytes);

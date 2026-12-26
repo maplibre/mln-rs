@@ -80,7 +80,7 @@ pub(crate) fn device_name(device: &mln_vulkan::Device) -> String {
     // device, and the query reads only the physical device's properties.
     let properties =
         unsafe { ash::Instance::load(&entry, raw.instance).get_physical_device_properties(raw.physical_device) };
-    properties.device_name_as_c_str().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+    properties.device_name_as_c_str().map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 impl Overlay for VulkanOverlay {
