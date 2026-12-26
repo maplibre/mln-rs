@@ -84,7 +84,7 @@ unsafe fn stream_time(api: &Api, sample: *mut c_void, buffer: *mut c_void) -> Op
             return None;
         }
         let time = (api.segment_to_stream_time)(segment, ffi::FORMAT_TIME, pts);
-        (time != ffi::CLOCK_TIME_NONE).then(|| time as f64 / 1e9)
+        (time != ffi::CLOCK_TIME_NONE).then_some(time as f64 / 1e9)
     }
 }
 

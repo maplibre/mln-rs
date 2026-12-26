@@ -621,7 +621,7 @@ fn extrusion_draw(
     let in_color = color_mode.is_some();
     let color_mode = color_mode.unwrap_or_else(ColorMode::disabled);
     let atlases = textures.atlases;
-    let mut bound = atlases.map(|atlases| atlases.textures(shader)).unwrap_or_default();
+    let mut bound = atlases.map_or_default(|atlases| atlases.textures(shader));
     if let Some(elevation_colors) = textures.elevation_colors {
         bound[ELEVATION_COLORS_SLOT] = Some(elevation_colors.clone());
     }
@@ -1557,7 +1557,7 @@ impl ExtrusionTileUniforms {
     }
 
     fn tile_props(&self, mesh: &Mesh, res: &Resources<'_>) -> FillExtrusionTilePropsUBO {
-        let texture_size = mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
+        let texture_size = mesh.texture(res, IMAGE_SLOT).map_or_default(|texture| res.texture_size(texture));
         FillExtrusionTilePropsUBO {
             pattern_from: self.pattern_from,
             pattern_to: self.pattern_to,

@@ -753,20 +753,20 @@ impl OnlineFileSource {
 
     /// Whether a thread, or the caller, runs the source's core.
     fn is_running(&self) -> bool {
-        if self.queue.is_closed() {
-            return false;
-        }
-        #[cfg(all(any(test, feature = "bench"), not(target_family = "wasm")))]
-        if self.driven {
-            return true;
+        #[cfg(target_family = "wasm")]
+        {
+            !self.queue.is_closed()
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            if self.queue.is_closed() {
+                return false;
+            }
+            #[cfg(any(test, feature = "bench"))]
+            if self.driven {
+                return true;
+            }
             self.thread.lock().is_some()
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            true
         }
     }
 

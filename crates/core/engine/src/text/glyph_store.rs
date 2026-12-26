@@ -1224,7 +1224,7 @@ impl GlyphStore {
         let resource = if range.font == GlyphFont::FontPBF {
             Resource::glyphs(&self.glyph_url, font_stack, (range.first, range.second))
         } else {
-            let url = self.face(range.font).map(|face| face.url.as_str()).unwrap_or_default();
+            let url = self.face(range.font).map_or_default(|face| face.url.as_str());
             if url.is_empty() {
                 // The request of an empty URL fails, as the glyphs do.
                 tracing::error!(target: log_target::STYLE, font_face = range.font.id(), "A font face has no URL");
@@ -1484,7 +1484,7 @@ impl GlyphStore {
     }
 
     fn load_options(&self, font: GlyphFont) -> FontFaceLoadOptions {
-        self.face(font).map(|face| face.options.clone()).unwrap_or_default()
+        self.face(font).map_or_default(|face| face.options.clone())
     }
 
     /// The style's or app's face of `font`, else the device's.

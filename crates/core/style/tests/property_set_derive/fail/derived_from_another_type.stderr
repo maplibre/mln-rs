@@ -14,6 +14,8 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/property/set.rs
    |
+   | impl<V: StyleValue> TransitionableValue<V> {
+...
    |     pub fn transition(&self, params: &TransitionParameters, mut prior: TransitioningValue<V>) -> TransitioningValue<V> {
    |            ^^^^^^^^^^
 
@@ -40,5 +42,7 @@ error[E0308]: mismatched types
 note: associated function defined here
  --> src/property/set.rs
   |
+  | impl<V: StyleValue> TransitioningValue<V> {
+  |     #[must_use]
   |     pub fn new(value: V) -> Self {
   |            ^^^

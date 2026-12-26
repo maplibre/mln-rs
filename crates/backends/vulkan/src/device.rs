@@ -195,8 +195,7 @@ unsafe extern "system" fn debug_utils_callback(
             callback_data
                 .as_ref()
                 .and_then(|data| data.message_as_c_str())
-                .map(|message| message.to_string_lossy().into_owned())
-                .unwrap_or_default()
+                .map_or_default(|message| message.to_string_lossy().into_owned())
         };
         let is_error = severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR);
         if is_error && !user_data.is_null() {
@@ -822,7 +821,7 @@ impl Device {
             (device.get_device_queue(queue_family_index, 0), instance.get_physical_device_properties(physical_device))
         };
         let driver = driver_id(&instance, physical_device, &properties, Some(library.api_version));
-        let name = properties.device_name_as_c_str().map(CStr::to_string_lossy).unwrap_or_default();
+        let name = properties.device_name_as_c_str().map_or_default(CStr::to_string_lossy);
         tracing::info!(target: log_target::RENDER, device = %name, "graphics device uses a Vulkan physical device");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;

@@ -633,7 +633,7 @@ fn parse_assets_channel(body: &str, catalogue_attribution: &str) -> Result<Loade
         }
         let height_m = raw.bounds_blender_m.map_or(0, |[min, max]| (max[2] - min[2]).max(0.0).round() as u32);
         let footprint_src = raw.bridge_replacement.and_then(|br| br.building_footprint).or(raw.replacement_footprint);
-        let footprints = footprint_src.map(clean_footprint_polygons).unwrap_or_default();
+        let footprints = footprint_src.map_or_default(clean_footprint_polygons);
         assets.push(LandmarkAsset {
             id: raw.id,
             name: raw.name,

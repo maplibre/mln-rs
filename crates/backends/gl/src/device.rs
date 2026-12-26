@@ -242,7 +242,7 @@ impl EglDisplay {
     fn open() -> Result<EglDisplay, String> {
         let egl = library()?;
         let client_extensions =
-            egl.query_string(None, egl::EXTENSIONS).ok().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            egl.query_string(None, egl::EXTENSIONS).ok().map_or_default(|s| s.to_string_lossy().into_owned());
         let surfaceless = client_extensions.split(' ').any(|e| e == "EGL_MESA_platform_surfaceless");
         #[cfg(target_os = "macos")]
         let angle_metal = client_extensions.split(' ').any(|e| e == "EGL_ANGLE_platform_angle_metal");
@@ -291,10 +291,8 @@ impl EglDisplay {
         if api == Api::Gl && !DESKTOP_GL_PLATFORM {
             return Err("this platform's EGL renders OpenGL ES only, not desktop OpenGL".to_owned());
         }
-        let client_apis = egl
-            .query_string(Some(display), egl::CLIENT_APIS)
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let client_apis =
+            egl.query_string(Some(display), egl::CLIENT_APIS).map_or_default(|s| s.to_string_lossy().into_owned());
         if !client_apis.split(' ').any(|name| name == api.client_api_name()) {
             return Err(format!("the EGL display renders no {}", api.name()));
         }
@@ -695,10 +693,8 @@ impl Device {
             let pbuffers = egl
                 .get_config_attrib(display, config, egl::SURFACE_TYPE)
                 .is_ok_and(|types| types & egl::PBUFFER_BIT != 0);
-            let extensions = egl
-                .query_string(Some(display), egl::EXTENSIONS)
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let extensions =
+                egl.query_string(Some(display), egl::EXTENSIONS).map_or_default(|s| s.to_string_lossy().into_owned());
             let surfaceless = !pbuffers && extensions.split(' ').any(|e| e == "EGL_KHR_surfaceless_context");
             Ok(Device::of(Kind::Host(HostGroup { egl, get_proc_address, display, config, root, api, surfaceless })))
         }

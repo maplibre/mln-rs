@@ -421,7 +421,7 @@ impl TileOrigin for Tilesets {
             VectorTileEncoding::Mvt
         };
         let dem_encoding =
-            (self.tiles == Tiles::Dem).then(|| tileset.raster_encoding.unwrap_or(RasterEncoding::Mapbox));
+            (self.tiles == Tiles::Dem).then_some(tileset.raster_encoding.unwrap_or(RasterEncoding::Mapbox));
         let file_source = update.map().file_source.clone();
         let promote_id = options.promote_id.clone();
         if self.data.as_ref().is_some_and(|current| current.promote_id != promote_id) {

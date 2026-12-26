@@ -194,7 +194,7 @@ impl<'a> Resources<'a> {
     /// The size of `texture`, empty before it has one.
     #[must_use]
     pub fn texture_size(&self, texture: &Texture) -> Size {
-        self.context.texture(texture).map(Texture2D::size).unwrap_or_default()
+        self.context.texture(texture).map_or_default(Texture2D::size)
     }
 
     /// The key of the variant of `program` that reads its properties of

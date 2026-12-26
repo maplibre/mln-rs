@@ -28,13 +28,8 @@ fn dynamic_lib_filename(name: &str) -> String {
 
 fn locate_or_build_dynamic_test_plugin() -> PathBuf {
     let filename = dynamic_lib_filename("dynamic_test_plugin");
-    let exe = std::env::current_exe().expect("current_exe");
-    let deps_dir = exe.parent().expect("test binary parent dir");
-    let profile_dir = deps_dir.parent().expect("profile dir");
-
-    let candidate = profile_dir.join("examples").join(&filename);
-    if candidate.is_file() {
-        return candidate;
+    if let Some(path) = find_compiled_plugin(&filename) {
+        return path;
     }
 
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -43,20 +38,38 @@ fn locate_or_build_dynamic_test_plugin() -> PathBuf {
     if !cfg!(debug_assertions) {
         cmd.arg("--release");
     }
-    if let Some(target_dir) = profile_dir.parent() {
-        // Only pass --target-dir if we're in a standard `<target>/<profile>/deps` layout;
-        // if a target triple directory is present (`<target>/<triple>/<profile>/deps`),
-        // `CARGO_TARGET_DIR` (if set) already routes the build properly.
-        if let Some(name) = target_dir.file_name()
-            && name == "target"
-        {
-            cmd.env("CARGO_TARGET_DIR", target_dir);
-        }
-    }
+    // Inherit `CARGO_TARGET_DIR` when the test runner set one (llvm-cov, nextest).
+    // Do not infer `--target-dir` from this binary's parent: Cargo may nest
+    // the test under `<profile>/build/<pkg>/<hash>/deps/` rather than
+    // `<profile>/deps/`.
     let status = cmd.status().expect("spawn cargo build for dynamic_test_plugin");
     assert!(status.success(), "cargo build --example dynamic_test_plugin failed: {status}");
-    assert!(candidate.is_file(), "expected compiled plugin at {}", candidate.display());
-    candidate
+    find_compiled_plugin(&filename).unwrap_or_else(|| panic!("expected compiled plugin {filename}"))
+}
+
+/// The example cdylib next to this test's Cargo profile directory, whether the
+/// binary lives in `<profile>/deps/` or `<profile>/build/<pkg>/<hash>/deps/`.
+fn find_compiled_plugin(filename: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    for dir in exe.ancestors() {
+        let candidate = dir.join("examples").join(filename);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let target_dir = PathBuf::from(std::env::var_os("CARGO_TARGET_DIR")?);
+    let direct = target_dir.join(profile).join("examples").join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let Ok(entries) = std::fs::read_dir(&target_dir) else {
+        return None;
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path().join(profile).join("examples").join(filename))
+        .find(|path| path.is_file())
 }
 
 fn dynamic_layer_style() -> &'static str {

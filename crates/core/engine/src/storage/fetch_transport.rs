@@ -180,7 +180,7 @@ async fn stored_copy(
         return None;
     }
     let cache_control = response.headers().get("Cache-Control").ok().flatten();
-    let cache_control = cache_control.as_deref().map(CacheControl::parse).unwrap_or_default();
+    let cache_control = cache_control.as_deref().map_or_default(CacheControl::parse);
     (!cache_control.must_revalidate && !cache_control.no_cache).then_some(response)
 }
 

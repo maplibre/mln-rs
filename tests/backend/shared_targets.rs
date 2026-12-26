@@ -280,7 +280,7 @@ const TOP: &str = r##"{"id":"top","type":"fill","source":"shapes","filter":["=="
 /// A style of `layers` over the shapes, which declares the targets
 /// `targets`, a JSON array, unless it is `None`.
 fn style(targets: Option<&str>, layers: &[String]) -> String {
-    let targets = targets.map(|targets| format!(r#""org.maplibre.mlnrs:targets":{targets},"#)).unwrap_or_default();
+    let targets = targets.map_or_default(|targets| format!(r#""org.maplibre.mlnrs:targets":{targets},"#));
     format!(r#"{{"version":8,"zoom":0.5,{targets}"sources":{{{SHAPES}}},"layers":[{}]}}"#, layers.join(","))
 }
 

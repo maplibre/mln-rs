@@ -185,8 +185,7 @@ impl StyleRegistry {
         projection
             .plain_name()
             .and_then(|name| self.projection(name))
-            .map(|projection| projection.world().clone())
-            .unwrap_or_default()
+            .map_or_default(|projection| projection.world().clone())
     }
 
     /// The extension member `name` at `place`, if the registry has it.

@@ -198,7 +198,7 @@ impl FillDraw {
         geometry: FillGeometry,
         atlases: Option<&AtlasBinding>,
     ) -> FillDraw {
-        let textures = atlases.map(|atlases| atlases.textures(&shader)).unwrap_or_default();
+        let textures = atlases.map_or_default(|atlases| atlases.textures(&shader));
         let FillGeometry { vertices, vertex_count, instances, mode, indexes, ranges } = geometry;
         let mesh = res.mesh(MeshDesc {
             shader,
@@ -618,8 +618,7 @@ impl<'t> FillTileUniforms<'t> {
     /// while the tile has no atlas.
     fn blocks(&self, draw: &FillDraw, outline: bool, res: &Resources<'_>) -> Option<FillBlocks> {
         if let Some((drawable, mut tile_props)) = self.pattern {
-            let texture_size =
-                draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
+            let texture_size = draw.mesh.texture(res, IMAGE_SLOT).map_or_default(|texture| res.texture_size(texture));
             // A pattern has nothing to sample before its tile has an atlas, and
             // the shaders divide by the atlas size.
             if texture_size.width == 0 || texture_size.height == 0 {

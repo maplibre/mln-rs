@@ -539,7 +539,7 @@ impl TargetSession {
 
     /// Drains buffered events from the attached renderer.
     pub fn take_events(&mut self) -> Vec<RendererEvent> {
-        self.local.renderer_mut().map(Renderer::take_events).unwrap_or_default()
+        self.local.renderer_mut().map_or_default(Renderer::take_events)
     }
 
     /// Queries rendered features intersecting `geometry`, clipped to
