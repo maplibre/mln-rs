@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run the ABI suite against the C library"
-#MISE tools={"aqua:Kitware/CMake"="4.5.1"}
+#MISE tools={"aqua:Kitware/CMake"="4.5.2"}
 #USAGE arg "[args]..." var=#true help="Arguments to tools/c-abi-test's runner, such as `--jobs`"
 # Configures and builds tools/c-abi-test in target/c-abi-test-<backend>,
 # against ffi/c's shared library, then runs it with

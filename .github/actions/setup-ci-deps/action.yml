@@ -228,6 +228,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       with:
+        version: 2026.12.17
         cache: false
 
     # Vulkan shader compiler tools (`glslc`, `spirv-opt`, `spirv-val`) for

@@ -236,22 +236,17 @@ Varyings main(VertexInput input) {
 #endif
     output.edge = float4(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
-#if defined(TERRAIN) || defined(PROJECTION_GLOBE)
 #ifdef TERRAIN
         float3 eles = input.a_ground_height.xyz;
-#else
-        float3 eles = float3(0.0, 0.0, 0.0);
-#endif
         float4 pa = projectTileWithElevation(startPos, eles.x);
         float4 pb = projectTileWithElevation(endPos, eles.y);
         float4 pc = projectTileWithElevation(float2(input.a_third_pos), eles.z);
         output.edge.w = dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0 ? density : -density;
 #else
-        // Flat fills are emitted clockwise on screen (SV_IsFrontFace == false).
         output.edge.w = -density;
 #endif
     }

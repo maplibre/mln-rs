@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Link the C library against glibc 2.17, the oldest that Rust supports on Linux"
-#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.25.1"}
 #USAGE flag "--release" help="Build the release profile (also used to measure stripped native library size in CI)"
 # cargo-zigbuild links with Zig's stubs of glibc 2.17 for this machine's
 # architecture. A shared library may leave symbols undefined, so `-z defs`

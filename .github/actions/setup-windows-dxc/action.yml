@@ -14,10 +14,10 @@ runs:
 
         # Matches the DirectXShaderCompiler pin in
         # .config/mise/config.target-windows.toml.
-        $dxcVersion = "1.9.2609"
-        $archiveName = "dxc_2026_09_29.zip"
+        $dxcVersion = "1.10.2611"
+        $archiveName = "dxc_2026_11_26.zip"
         $dxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v$dxcVersion/$archiveName"
-        $expectedHash = "AD31B1FC8443175D204F77A611FDB3EF2EC42759BDC2F1167368DE24A4A7E7F1"
+        $expectedHash = "C3A3A2AE487B80907671EB2B141749A875FE316F50DE228D1BF20EB96374F113"
 
         $dxcArchive = Join-Path $env:RUNNER_TEMP $archiveName
         $dxcRoot = Join-Path $env:RUNNER_TEMP "dxc-$dxcVersion"

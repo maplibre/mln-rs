@@ -8,20 +8,20 @@
 # devices-cli gives this checkout its own emulator and runs each test on it,
 # or on a device assigned with `devices-cli assign`. The go backend builds it
 # with this Go.
-"core:go" = "1.27.3"
+"core:go" = "1.27.5"
 "go:github.com/sargunv/devices-cli" = "v0.0.0-20261214211339-b6c17de10ea7"
 # Google's SDK installer, which needs no JDK: setup:target-android installs the
 # NDK with it, and devices-cli the emulator and its system images.
-android-cli = "1.1.16919734"
+android-cli = "1.1.17205650"
 # The JDK that builds the test host (tools/android-test-host).
-"core:java" = "temurin-21.0.13+9.0.LTS"
+"core:java" = "temurin-25.0.5.1+2.0.LTS"
 
 [env]
 # The SDK that Android Studio and devices-cli share: ANDROID_HOME, else the
 # platform's usual place, where setup:target-android installs the NDK beside
 # any others.
 ANDROID_HOME = "{% if get_env(name='ANDROID_HOME', default='') != '' %}{{ get_env(name='ANDROID_HOME') }}{% elif os() == 'macos' %}{{ env.HOME }}/Library/Android/sdk{% else %}{{ env.HOME }}/Android/Sdk{% endif %}"
-MLN_ANDROID_NDK = "29.0.14206865"
+MLN_ANDROID_NDK = "30.0.16248370"
 # The build-tools whose d8 builds the test host (tools/android-test-host).
 MLN_ANDROID_BUILD_TOOLS = "37.0.0"
 ANDROID_NDK_HOME = "{{ env.ANDROID_HOME }}/ndk/{{ env.MLN_ANDROID_NDK }}"
