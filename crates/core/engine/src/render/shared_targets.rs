@@ -37,6 +37,7 @@ use crate::draw::store::Texture;
 use crate::draw::target::Target;
 use crate::layer::render_layer::RenderLayer;
 use crate::log_target;
+use crate::render::layer_composite::LayerComposite;
 use crate::render::paint_parameters::OpenPass;
 
 /// Computes a shared target's pixel size from the frame's device pixel
@@ -243,6 +244,9 @@ pub struct SharedTargets {
     /// Depth and stencil attachments cached by target pixel size, pruned each
     /// frame to active target sizes so mixed-scale targets don't thrash.
     depth_stencils: Vec<(Size, GpuTexture)>,
+    /// Per-size layer composites for scaled shared targets whose dimensions
+    /// differ from the main frame, pruned alongside `depth_stencils`.
+    layer_composites: Vec<(Size, LayerComposite)>,
     warnings: Warnings,
     /// Whether the frame has targets or routes; without, the frame orders
     /// nothing.
@@ -299,6 +303,7 @@ impl SharedTargets {
             entry.target.set_size(res, target_size);
         }
         self.depth_stencils.retain(|(ds_size, _)| self.targets.iter().any(|entry| entry.size == *ds_size));
+        self.layer_composites.retain(|(cs_size, _)| self.targets.iter().any(|entry| entry.size == *cs_size));
     }
 
     /// Whether the frame has targets or routes.
@@ -311,6 +316,18 @@ impl SharedTargets {
     pub(crate) fn lose(&mut self) {
         self.targets.clear();
         self.depth_stencils.clear();
+        self.layer_composites.clear();
+    }
+
+    /// A [`LayerComposite`] sized for a scaled shared target of `size`.
+    pub(crate) fn layer_composite(&mut self, size: Size) -> &mut LayerComposite {
+        let index = if let Some(index) = self.layer_composites.iter().position(|(made, _)| *made == size) {
+            index
+        } else {
+            self.layer_composites.push((size, LayerComposite::default()));
+            self.layer_composites.len() - 1
+        };
+        &mut self.layer_composites[index].1
     }
 
     /// The resolved pixel dimensions of the shared target at `target`.
@@ -652,5 +669,43 @@ mod tests {
         shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(600, 300), 3.0);
         assert_eq!(shared.depth_stencils.len(), 1);
         assert_eq!(shared.depth_stencils[0].0, Size::new(200, 100));
+    }
+
+    #[test]
+    fn scaled_target_layer_composites_match_target_size_and_prune_stale_sizes() {
+        use mln_style::types::LayerBlendType;
+
+        use crate::draw::identity::SimpleIdentity;
+        use crate::render::layer_composite::Composite;
+
+        let mut gpu = crate::tests::fake_gpu::FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mut shared = SharedTargets::default();
+        let routing = Routing {
+            targets: vec![
+                (Arc::from("half"), TextureChannelDataType::UnsignedByte, Some(0.5)),
+                (Arc::from("logical"), TextureChannelDataType::UnsignedByte, Some(1.0)),
+            ],
+            routes: Vec::new(),
+        };
+        shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &routing, Size::new(600, 300), 3.0);
+        let group = SimpleIdentity::new();
+        let composite = Composite::of(0.5, LayerBlendType::Normal).unwrap();
+        for i in 0..2 {
+            let pass = shared.pass(&mut gpu, &mut context, i).unwrap();
+            let lc = shared.layer_composite(pass.size);
+            lc.update(&mut gpu, &mut context, pass.size, None, false, &[(group, composite)]);
+            let composite_pass = lc.pass(group, &pass).unwrap();
+            assert_eq!(composite_pass.size, pass.size);
+        }
+        assert_eq!(shared.layer_composites.len(), 2);
+
+        let smaller = Routing {
+            targets: vec![(Arc::from("logical"), TextureChannelDataType::UnsignedByte, Some(1.0))],
+            routes: Vec::new(),
+        };
+        shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(600, 300), 3.0);
+        assert_eq!(shared.layer_composites.len(), 1);
+        assert_eq!(shared.layer_composites[0].0, Size::new(200, 100));
     }
 }
