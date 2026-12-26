@@ -251,9 +251,6 @@ impl Shaper {
             script: [u8; 4],
         }
 
-        // No script, for a part that holds no letters yet.
-        const INVALID: [u8; 4] = [0; 4];
-
         if text.is_empty() {
             return;
         }
@@ -263,44 +260,28 @@ impl Shaper {
         };
 
         let is_neutral = |script: &[u8; 4]| matches!(script, b"Zyyy" | b"Zinh" | b"Zzzz");
-        let rtl = direction == ShapeDirection::RightToLeft;
-
+        // Keep punctuation, digits and marks with the preceding script, or
+        // the first script for leading neutrals. A ligature can span them.
         let mut text_parts: SmallVec<[TextPart; 4]> = SmallVec::new();
-        if rtl {
-            // A right-to-left run may hold more than one script, such as
-            // Hebrew and Arabic. Each script is shaped on its own, so the
-            // font applies that script's rules, such as Arabic joining.
-            // Spaces, punctuation, and marks belong to the letters before
-            // them, or to the first letters.
-            for (idx, &ch) in text.iter().enumerate() {
-                let script = unicode_script(ch);
-                let part_script = if is_neutral(&script) { INVALID } else { script };
-                match text_parts.last_mut() {
-                    Some(last) if part_script == INVALID || last.script == script || last.script == INVALID => {
-                        if last.script == INVALID {
-                            last.script = part_script;
-                        }
-                        last.range.end = idx + 1;
-                    }
-                    _ => text_parts.push(TextPart { range: idx..idx + 1, script: part_script }),
+        for (idx, &ch) in text.iter().enumerate() {
+            let script = unicode_script(ch);
+            match text_parts.last_mut() {
+                Some(last) if last.script == script || is_neutral(&script) => last.range.end = idx + 1,
+                Some(last) if is_neutral(&last.script) => {
+                    last.script = script;
+                    last.range.end = idx + 1;
                 }
+                _ => text_parts.push(TextPart { range: idx..idx + 1, script }),
             }
-            for text_part in &mut text_parts {
-                if text_part.script == INVALID {
-                    text_part.script = *b"Arab";
-                }
+        }
+        if direction == ShapeDirection::RightToLeft {
+            if let [part] = text_parts.as_mut_slice()
+                && is_neutral(&part.script)
+            {
+                part.script = *b"Arab";
             }
-            // HarfRust returns each part's glyphs in visual order, and the
-            // run's later parts lie to the left of its earlier ones.
+            // HarfRust returns each part in visual order. The last part is leftmost.
             text_parts.reverse();
-        } else {
-            for (idx, &ch) in text.iter().enumerate() {
-                let script = unicode_script(ch);
-                match text_parts.last_mut() {
-                    Some(last) if last.script == script || script == *b"Zinh" => last.range.end = idx + 1,
-                    _ => text_parts.push(TextPart { range: idx..idx + 1, script }),
-                }
-            }
         }
 
         let language = language.and_then(Language::new);

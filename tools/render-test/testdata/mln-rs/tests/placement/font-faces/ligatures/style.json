@@ -1,0 +1,32 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 160,
+      "height": 84,
+      "pixelRatio": 2,
+      "description": "Noto Serif combines m/s and km2 into one glyph each, across the slash and the digit."
+    }
+  },
+  "font-faces": {
+    "Units": [{
+      "url": "local://font/NotoSerifCJKjp-Regular.woff2",
+      "org.maplibre.mlnrs:font-feature-settings": {"dlig": 1}
+    }]
+  },
+  "sources": {"point": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#f1f5fa"}},
+    {
+      "id": "units",
+      "type": "symbol",
+      "source": "point",
+      "layout": {
+        "text-field": ["format", "m/s", {}, "km2", {"text-color": "#1768ba"}],
+        "text-font": ["Units"],
+        "text-size": 42
+      },
+      "paint": {"text-color": "#183452"}
+    }
+  ]
+}
