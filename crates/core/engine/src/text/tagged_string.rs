@@ -7,7 +7,7 @@ use mln_style::types::VerticalAlign;
 
 use crate::log_target;
 use crate::text::font_stack::FontStack;
-use crate::text::glyph::GlyphFont;
+use crate::text::glyph::{DEFAULT_COLOR_SCALE, GlyphFont};
 use crate::text::shaper::{ShapeDirection, ShapedText};
 
 /// The index of a section of a [`TaggedString`]. A label in the device's
@@ -26,7 +26,7 @@ pub struct StyledText {
 /// OBJECT REPLACEMENT CHARACTER.
 pub(crate) const SHAPED_GLYPH: char = '\u{FFFC}';
 
-pub(crate) type FontStackHash = u64;
+pub type FontStackHash = u64;
 
 /// A key for a font stack in the glyph maps: [`std::hash`] of its font
 /// names. Every thread and worker of one build computes the same key.
@@ -43,7 +43,7 @@ pub struct SectionOptions {
     /// The section's font size, relative to the label's `text-size`.
     pub(crate) scale: f32,
     pub font_stack: FontStack,
-    pub(crate) font_stack_hash: FontStackHash,
+    pub font_stack_hash: FontStackHash,
     pub font: GlyphFont,
     /// Whether the section is the last of a section of the style's
     /// `format` expression, rather than one of the runs it splits into.
@@ -51,6 +51,9 @@ pub struct SectionOptions {
     pub text_color: Option<Color>,
     /// Where the section sits in a horizontal line that's taller than it.
     pub vertical_align: VerticalAlign,
+    /// Target physical scale bucket (`1`, `2`, `4`, or `8`) for any color
+    /// glyphs in this section.
+    pub color_scale: u8,
 }
 
 impl SectionOptions {
@@ -66,6 +69,7 @@ impl SectionOptions {
             key_section: true,
             text_color,
             vertical_align: VerticalAlign::Bottom,
+            color_scale: DEFAULT_COLOR_SCALE,
         }
     }
 }

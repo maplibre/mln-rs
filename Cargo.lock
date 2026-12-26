@@ -2945,6 +2945,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-properties",
  "ureq",
+ "vello_common",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

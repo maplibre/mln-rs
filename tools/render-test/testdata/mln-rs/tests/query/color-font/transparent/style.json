@@ -1,0 +1,40 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 96,
+      "description": "Of three labels with transparent text only the fixed palette colors remain visible and queryable.",
+      "queryGeometry": [48, 48]
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {
+    "outline": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}},
+    "foreground": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}},
+    "palette": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}
+  },
+  "layers": [
+    {
+      "id": "outline",
+      "type": "symbol",
+      "source": "outline",
+      "layout": {"text-field": "M", "text-font": ["Color"], "text-size": 48, "text-allow-overlap": true},
+      "paint": {"text-color": "transparent", "icon-opacity": 0}
+    },
+    {
+      "id": "foreground",
+      "type": "symbol",
+      "source": "foreground",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48, "text-allow-overlap": true},
+      "paint": {"text-color": "transparent", "icon-opacity": 0}
+    },
+    {
+      "id": "palette",
+      "type": "symbol",
+      "source": "palette",
+      "layout": {"text-field": "V", "text-font": ["Color"], "text-size": 48, "text-allow-overlap": true},
+      "paint": {"text-color": "transparent", "icon-opacity": 0}
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 //! tile data, the resolved glyphs and images, and the leases on their atlas
 //! bins), so queries and feature state read what is drawn.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ use crate::render::orchestrator::drop_on_workers;
 use crate::render::tile::ViewPlace;
 use crate::source::source_state::SourceFeatureState;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{GlyphID, GlyphPositions};
+use crate::text::glyph::{GlyphID, GlyphPositions, color_scales};
 use crate::text::glyph_store::{GlyphRanges, ShapeResults};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::feature::Feature;
@@ -318,6 +318,10 @@ pub(crate) struct Answer {
     /// while the installed tile is shown, so sibling tiles share the cached
     /// decode without re-fetching.
     pub(crate) held_layer_resources: VecMap<LayoutResourceKey, Arc<LayerResource>>,
+    /// True when the atlas ran out of space packing this answer's combined
+    /// dependencies, so a later layout with fewer dependencies re-packs
+    /// instead of reusing overflow-induced `None` entries.
+    pub(crate) atlas_overflowed: bool,
 }
 
 impl Answer {
@@ -329,40 +333,43 @@ impl Answer {
         let atlases = self.atlases.as_ref()?;
 
         let mut shaping = ShapeResults::new();
+        let mut glyphs = GlyphPositions::new();
+        let mut keep = |stack, id: GlyphID, mask| {
+            if let Some(&pos) = resolved.glyphs.glyphs.get(&stack).and_then(|map| map.get(&id)) {
+                glyphs.glyphs.entry(stack).or_default().insert(id, pos);
+            } else if let Some(positions) = resolved.glyphs.color.get(&stack) {
+                for scale in color_scales(mask) {
+                    if let Some(&pos) = positions.get(&(id, scale)) {
+                        glyphs.color.entry(stack).or_default().insert((id, scale), pos);
+                    }
+                }
+            }
+        };
+        for (font_stack, ids) in &deps.glyphs.glyphs {
+            let stack = font_stack_hash(font_stack);
+            for (&id, &mask) in ids {
+                keep(stack, id, mask);
+            }
+        }
         for (font_stack, types) in &deps.glyphs.shapes {
             let Some(shaped) = resolved.shaping.get(font_stack) else {
                 continue;
             };
+            let stack_hash = font_stack_hash(font_stack);
             for (key, texts) in types {
                 let Some(shaped) = shaped.get(key) else {
                     continue;
                 };
-                for text in texts {
+                for (text, &scale_mask) in texts {
                     if let Some(result) = shaped.get(text) {
                         let kept = shaping.entry(font_stack.clone()).or_default().entry(*key).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
+                        for &gid in &result.glyphs {
+                            keep(stack_hash, gid, scale_mask);
+                        }
                     }
                 }
             }
-        }
-        // The glyphs the layout names, and those its shaped text came out as.
-        let mut wanted: VecMap<u64, BTreeSet<GlyphID>> = VecMap::new();
-        for (font_stack, ids) in &deps.glyphs.glyphs {
-            wanted.entry(font_stack_hash(font_stack)).or_default().extend(ids.iter().copied());
-        }
-        for (font_stack, types) in &shaping {
-            let ids = wanted.entry(font_stack_hash(font_stack)).or_default();
-            for texts in types.values() {
-                ids.extend(texts.values().flat_map(|shaped| shaped.glyphs.iter().copied()));
-            }
-        }
-        let mut glyphs = GlyphPositions::new();
-        for (font_stack, ids) in &wanted {
-            let Some(positions) = resolved.glyphs.get(font_stack) else {
-                continue;
-            };
-            let kept = glyphs.entry(*font_stack).or_default();
-            kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
         }
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
             positions
@@ -390,7 +397,10 @@ impl Answer {
             .map(|(key, value)| (key.clone(), Arc::clone(value)))
             .collect();
 
-        let glyph_count = |positions: &GlyphPositions| positions.values().map(BTreeMap::len).sum::<usize>();
+        let glyph_count = |positions: &GlyphPositions| {
+            positions.glyphs.values().map(BTreeMap::len).sum::<usize>()
+                + positions.color.values().map(BTreeMap::len).sum::<usize>()
+        };
         let shaping_count = |shaping: &ShapeResults| {
             shaping.values().flat_map(|types| types.values()).map(BTreeMap::len).sum::<usize>()
         };
@@ -404,17 +414,17 @@ impl Answer {
             return None;
         }
 
-        let glyph_lease = atlas.retain(&atlases.glyphs, |bin| match bin {
-            BinUse::Glyph(font_stack, id) => glyphs.get(font_stack).is_some_and(|positions| positions.contains_key(id)),
-            BinUse::Image(..) => false,
-            BinUse::Dummy => true,
-        });
-        let image_lease = atlas.retain(&atlases.images, |bin| match bin {
+        let keep_bin = |bin: &BinUse| match bin {
             BinUse::Image(id, ImageType::Icon) => icons.contains_key(id),
             BinUse::Image(id, ImageType::Pattern) => patterns.contains_key(id),
-            BinUse::Glyph(..) => false,
+            BinUse::Glyph(stack, id, 0) => glyphs.glyphs.get(stack).is_some_and(|map| map.contains_key(id)),
+            BinUse::Glyph(stack, id, scale) => {
+                glyphs.color.get(stack).is_some_and(|map| map.contains_key(&(*id, *scale)))
+            }
             BinUse::Dummy => true,
-        });
+        };
+        let glyph_lease = atlas.retain(&atlases.glyphs, keep_bin);
+        let image_lease = atlas.retain(&atlases.images, keep_bin);
         let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
         let atlases = TileAtlases { glyphs: glyph_lease, images: image_lease, pattern_positions: patterns };
         Some(Answer {
@@ -423,6 +433,7 @@ impl Answer {
             failed_glyphs: self.failed_glyphs.clone(),
             failed_layer_resources,
             held_layer_resources,
+            atlas_overflowed: self.atlas_overflowed,
         })
     }
 }

@@ -44,7 +44,9 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 font-face-shaper = [
   "dep:ab_glyph_rasterizer",
   "dep:harfrust",
+  "dep:png",
   "dep:skrifa",
+  "dep:vello_common",
   "dep:wuff",
 ]
 # MapLibre Tiles (MLT), decoded with mlt-core. Without it, MLT sources draw
@@ -126,6 +128,7 @@ mlt-core = { workspace = true, optional = true }
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true
+png = { workspace = true, optional = true }
 serde_json.workspace = true
 skrifa = { workspace = true, optional = true }
 smallvec.workspace = true
@@ -133,6 +136,7 @@ thiserror.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 unicode-properties.workspace = true
+vello_common = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
 
 # Apple's platforms come with SQLite, and an app that links its own copy uses

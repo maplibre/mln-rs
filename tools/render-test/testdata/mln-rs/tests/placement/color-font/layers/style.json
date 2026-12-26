@@ -1,0 +1,21 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 240,
+      "height": 96,
+      "description": "Half-transparent green between red and blue, two overlapping green fills, and a green-to-blue gradient."
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {"points": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "XYZ", "text-font": ["Color"], "text-size": 60},
+      "paint": {"text-color": "rgba(0,255,0,0.5)"}
+    }
+  ]
+}

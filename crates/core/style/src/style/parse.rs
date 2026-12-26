@@ -221,7 +221,7 @@ impl Parser {
         if let Some(faces) = member(object, "font-faces")
             && let Some(faces) = faces.as_object()
         {
-            self.font_faces = Some(Arc::new(parse_font_faces(faces)));
+            self.font_faces = Some(Arc::new(parse_font_faces(faces, self.registry.experimental_style())));
         }
 
         for (name, value) in members(object) {
@@ -514,14 +514,68 @@ fn parse_layer(
     }
 }
 
-/// Parses a font file of a font face: an object with a `url`, and with an
-/// optional `unicode-range` that limits the code points the font draws. Adds a
-/// warning for each range it can't read, and skips the range.
-fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut Vec<String>) -> FontFace {
-    let mut font_face = FontFace { name: face_name.to_owned(), url: String::new(), ranges: vec![ALL_CODE_POINTS] };
+/// Parses one file, skipping invalid or disabled options with a warning.
+fn parse_font_file(
+    face_name: &str,
+    font_file: &JsonObject<'_>,
+    experimental: bool,
+    warnings: &mut Vec<String>,
+) -> FontFace {
+    let mut font_face = FontFace {
+        name: face_name.to_owned(),
+        url: String::new(),
+        ranges: vec![ALL_CODE_POINTS],
+        palette: crate::font_face::FontPalette::default(),
+        palette_overrides: Vec::new(),
+    };
 
     if let Some(url) = member(font_file, "url").and_then(Json::as_str) {
         font_face.url = url.to_owned();
+    }
+
+    let mut option = |name: &str| {
+        let value = member(font_file, name)?;
+        if experimental {
+            Some(value)
+        } else {
+            warnings.push(format!("enable experimental style features to use '{name}'"));
+            None
+        }
+    };
+    let palette = option("org.maplibre.mlnrs:palette");
+    let overrides = option("org.maplibre.mlnrs:palette-overrides");
+    if let Some(palette) = palette {
+        if let Some(index) = palette.as_u64().and_then(|v| u16::try_from(v).ok()) {
+            font_face.palette = crate::font_face::FontPalette::Index(index);
+        } else if let Some(name) = palette.as_str() {
+            match name {
+                "light" => font_face.palette = crate::font_face::FontPalette::Light,
+                "dark" => font_face.palette = crate::font_face::FontPalette::Dark,
+                _ => warnings.push(format!("Invalid palette in font-face: {name}")),
+            }
+        } else {
+            warnings.push("Invalid palette in font-face: must be a palette index, \"light\", or \"dark\"".to_owned());
+        }
+    }
+
+    if let Some(overrides) = overrides {
+        if let Some(map) = overrides.as_object() {
+            let mut colors = Vec::new();
+            for (key, value) in members(map) {
+                let Ok(index @ 0..=65534) = key.parse::<u16>() else {
+                    warnings.push(format!("Invalid palette-overrides index in font-face: {key}"));
+                    continue;
+                };
+                let Some(color) = value.as_str().and_then(crate::color::Color::parse) else {
+                    warnings.push(format!("Invalid palette-overrides color in font-face for index {index}"));
+                    continue;
+                };
+                colors.push((index, color));
+            }
+            font_face.palette_overrides = crate::font_face::palette_overrides(colors);
+        } else {
+            warnings.push("Invalid palette-overrides in font-face: must be an object".to_owned());
+        }
     }
 
     if let Some(unicode_range) = member(font_file, "unicode-range") {
@@ -578,7 +632,7 @@ pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::
             return Err(crate::error::Error::invalid_argument("each fallback font face must be an object"));
         };
         let mut warnings = Vec::new();
-        let font_face = parse_font_file("", font_file, &mut warnings);
+        let font_face = parse_font_file("", font_file, false, &mut warnings);
         if let Some(warning) = warnings.into_iter().next() {
             return Err(crate::error::Error::invalid_argument(warning));
         }
@@ -594,7 +648,7 @@ pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::
 }
 
 /// The "font-faces" block of `Parser::parse` (`MLN_TEXT_SHAPING_HARFBUZZ`).
-fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
+fn parse_font_faces(faces: &JsonObject<'_>, experimental: bool) -> FontFaces {
     let mut font_faces = FontFaces::new();
     for (face_name, face_value) in members(faces) {
         if let Some(files) = face_value.as_array() {
@@ -605,7 +659,7 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                     continue;
                 };
                 let mut warnings = Vec::new();
-                let font_face = parse_font_file(face_name, font_file, &mut warnings);
+                let font_face = parse_font_file(face_name, font_file, experimental, &mut warnings);
                 for warning in warnings {
                     tracing::warn!(target: log_target::PARSE_STYLE, warning = %warning, "Font-face definition is invalid");
                 }
@@ -621,9 +675,11 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                 name: face_name.to_owned(),
                 url: url.to_owned(),
                 ranges: vec![ALL_CODE_POINTS],
+                palette: crate::font_face::FontPalette::default(),
+                palette_overrides: Vec::new(),
             });
         } else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "font-face must be an object or array");
+            tracing::warn!(target: log_target::PARSE_STYLE, "font-face must be a URL or an array");
         }
     }
     font_faces

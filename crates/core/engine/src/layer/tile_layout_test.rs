@@ -92,13 +92,55 @@ fn discover_records_what_the_layouts_need() {
     let glyphs = &discovered.dependencies.glyphs.glyphs;
     assert_eq!(glyphs.keys().collect::<Vec<_>>(), [&vec!["Test".to_owned()]]);
     assert_eq!(
-        glyphs[&vec!["Test".to_owned()]].iter().copied().collect::<Vec<_>>(),
+        glyphs[&vec!["Test".to_owned()]].keys().copied().collect::<Vec<_>>(),
         [GlyphID::from(u16::from(b'a')), GlyphID::from(u16::from(b'b'))]
     );
     let mut images: Vec<(&str, ImageType)> =
         discovered.dependencies.images.iter().map(|(id, kind)| (id.as_str(), *kind)).collect();
     images.sort_by_key(|(id, _)| *id);
     assert_eq!(images, [("marker", ImageType::Icon), ("missing", ImageType::Icon), ("stripes", ImageType::Pattern)]);
+}
+
+#[test]
+fn satisfied_by_checks_per_glyph_pbf_color_scales_and_missing_color_entries() {
+    use std::collections::BTreeMap;
+
+    use crate::text::glyph::GlyphPosition;
+    use crate::text::tagged_string::font_stack_hash;
+
+    let stack = vec!["Test".to_owned()];
+    let stack_hash = font_stack_hash(&stack);
+    let gid_a = GlyphID::from_char('A').unwrap();
+    let gid_b = GlyphID::from_char('B').unwrap();
+
+    let mut deps = Dependencies::default();
+    deps.glyphs.record_pbf_glyphs(&stack, 1, [gid_a]);
+    deps.glyphs.record_pbf_glyphs(&stack, 2, [gid_b]);
+
+    // Only A@1x is resolved (and B@2x is explicitly missing = None):
+    // B does not require A's 1x scale, and explicit None satisfies B.
+    let mut resolved = Resolved::default();
+    resolved
+        .glyphs
+        .color
+        .insert(stack_hash, BTreeMap::from([((gid_a, 1), Some(GlyphPosition::default())), ((gid_b, 2), None)]));
+    assert!(deps.satisfied_by(&resolved));
+
+    // A also needs 2x. A different glyph at that scale cannot answer it.
+    deps.glyphs.record_pbf_glyphs(&stack, 2, [gid_a]);
+    assert!(!deps.satisfied_by(&resolved));
+    resolved.glyphs.color.get_mut(&stack_hash).unwrap().insert((gid_a, 2), None);
+    assert!(deps.satisfied_by(&resolved));
+
+    // One size-independent glyph answers both scales.
+    let gid_c = GlyphID::from_char('C').unwrap();
+    deps.glyphs.record_pbf_glyphs(&stack, 1, [gid_c]);
+    deps.glyphs.record_pbf_glyphs(&stack, 4, [gid_c]);
+    resolved.glyphs.glyphs.entry(stack_hash).or_default().insert(gid_c, Some(GlyphPosition::default()));
+    assert!(deps.satisfied_by(&resolved));
+
+    resolved.glyphs.color.get_mut(&stack_hash).unwrap().remove(&(gid_b, 2));
+    assert!(!deps.satisfied_by(&resolved));
 }
 
 #[test]
@@ -200,10 +242,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     );
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {
-            glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
+            glyphs: VecMap::from([(stack.clone(), BTreeMap::from([(a, 0)]))]),
             shapes: VecMap::from([(
                 stack.clone(),
-                VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), [text.clone()].into())]),
+                VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text.clone(), 0)]))]),
             )]),
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
@@ -226,7 +268,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     .unwrap();
     let position = ImagePosition::new(RectU16::default(), &image);
     let answered = || Resolved {
-        glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+        glyphs: crate::text::glyph::GlyphPositions {
+            glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+            color: VecMap::new(),
+        },
         shaping: VecMap::from([(
             stack.clone(),
             VecMap::from([(

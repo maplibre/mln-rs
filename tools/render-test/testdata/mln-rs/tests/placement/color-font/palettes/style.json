@@ -1,0 +1,61 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 224,
+      "height": 80,
+      "description": "The left label uses the dark palette and feature color. The right overrides the first light color and sets a formatted text color.",
+      "pixelRatio": 2
+    }
+  },
+  "font-faces": {
+    "Dark": [
+      {"url": "local://glyphs/color.ttf", "org.maplibre.mlnrs:palette": "dark"}
+    ],
+    "Custom": [
+      {
+        "url": "local://glyphs/color.ttf",
+        "org.maplibre.mlnrs:palette": "light",
+        "org.maplibre.mlnrs:palette-overrides": {"0": "#ff8800"}
+      }
+    ]
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"font": "Dark", "ink": "#4466ff"},
+            "geometry": {"type": "Point", "coordinates": [-36, 0]}
+          },
+          {
+            "type": "Feature",
+            "properties": {"font": "Custom", "ink": "#ff0000"},
+            "geometry": {"type": "Point", "coordinates": [36, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": [
+          "case",
+          ["==", ["get", "font"], "Dark"],
+          "VF",
+          ["format", "V", {}, "F", {"text-color": "#00ff44"}]
+        ],
+        "text-font": ["match", ["get", "font"], "Dark", ["literal", ["Dark"]], ["literal", ["Custom"]]],
+        "text-size": 40
+      },
+      "paint": {"text-color": ["get", "ink"]}
+    }
+  ]
+}

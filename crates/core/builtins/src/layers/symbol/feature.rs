@@ -48,6 +48,9 @@ pub(crate) struct SymbolFeature {
     feature_type: FeatureType,
     /// The geometry to lay out, which `merge_lines` merges.
     geometry: GeometryCollection,
+    /// Text sizes at the tile zoom and one zoom higher, shared by color
+    /// glyph selection and label shaping.
+    pub(crate) text_sizes: [f32; 2],
     pub(crate) formatted_text: Option<TaggedString>,
     /// What laying out `formatted_text` vertically takes, for a label that
     /// font faces shape and that may be laid out vertically.
@@ -66,6 +69,7 @@ impl SymbolFeature {
         SymbolFeature {
             feature_type,
             geometry,
+            text_sizes: [0.0; 2],
             formatted_text: None,
             vertical_text: None,
             icon: None,

@@ -20,6 +20,7 @@ use mln_style::layer::{PaintSet, StyleLayerType};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
+use crate::draw::Passes;
 use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_parameters::BucketParameters;
@@ -47,6 +48,12 @@ pub trait Layout<T: StyleLayerType>: Send + Sized + 'static {
     /// once they are, after every other.
     fn needs_resources(_group: &[Arc<EvaluatedLayer<T>>]) -> bool {
         false
+    }
+
+    /// The passes a layer draws this bucket in. A bucket can reveal
+    /// visible content that the style alone could not predict.
+    fn render_passes(layer: &EvaluatedLayer<T>, _bucket: &Self::Bucket) -> Passes {
+        layer.render_passes
     }
 
     /// Selects the features of the tile that the bucket draws.

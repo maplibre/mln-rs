@@ -10,8 +10,8 @@ use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    Bounds, GlyphFont, GlyphID, GlyphMetrics, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
-    PositionedLine, Shaping, face_type,
+    Bounds, GlyphFont, GlyphID, GlyphLayout, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
+    PositionedLine, Shaping, TextImages, face_type,
 };
 use crate::text::shaper::{GlyphAdjust, ShapedText};
 use crate::text::shaping::{PositionedIcon, ShapingOptions, shape_text};
@@ -32,7 +32,7 @@ fn pbf_section(scale: f32) -> SectionOptions {
 /// Glyphs that advance 12 for every character of `string`, its vertical
 /// punctuation and its shaped sections' glyphs.
 fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
-    let metrics = GlyphMetrics { width: 10, height: 18, left: 1.0, top: -8.0, advance: 12, ..Default::default() };
+    let metrics = GlyphLayout { left: 1.0, top: -8.0, advance: 12, ..Default::default() };
     let position = GlyphPosition { metrics, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     for i in 0..string.len() {
@@ -50,7 +50,7 @@ fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
             ),
         };
         for glyph in glyphs {
-            glyph_positions.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
+            glyph_positions.glyphs.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
         }
     }
     glyph_positions
@@ -118,9 +118,10 @@ fn zero_width_spaces_break_lines_that_overflow() {
         ("\u{200b}\u{200b}\u{200b}\u{200b}\u{200b}", 1.0, 1),
     ];
     // Only 中 has a glyph, 21 wide.
-    let metrics = GlyphMetrics { width: 18, height: 18, left: 2.0, top: -8.0, advance: 21, ..Default::default() };
+    let metrics = GlyphLayout { left: 2.0, top: -8.0, advance: 21, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     glyph_positions
+        .glyphs
         .entry(font_stack_hash(&font_stack()))
         .or_default()
         .insert(GlyphID::from_char('中').unwrap(), Some(GlyphPosition { metrics, ..Default::default() }));
@@ -185,7 +186,7 @@ fn writing_mode_and_vertical_placement_decide_the_orientation_of_every_glyph() {
 fn a_missing_glyph_leaves_the_orientations_of_the_others() {
     let string = TaggedString::new(u("what 国21号"), pbf_section(1.0));
     let mut glyph_positions = stub_glyphs(&string);
-    for glyphs in glyph_positions.values_mut() {
+    for glyphs in glyph_positions.glyphs.values_mut() {
         glyphs.remove(&GlyphID::from_char('w').unwrap());
     }
     let shaping = shape_text(
@@ -228,7 +229,7 @@ fn sections_of_another_kind_end_an_upright_run() {
     let shaping = shape(&with_image, &options(TextWritingModeType::Vertical, false, 4096.0), &image_positions);
     assert_eq!(orientations(&shaping), "UU-UU");
     assert_eq!(shaping.lines[0].glyphs[2].content, PositionedContent::Image("image".into()));
-    assert!(shaping.icons_in_text);
+    assert_eq!(shaping.images, TextImages::Inline);
 
     // So does a section of a font face, whose glyphs turn.
     let face = face_type("shaping-test-native", "font-stack", &[(0, 0xffff)]);
@@ -343,7 +344,7 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
                 vertical: false,
                 scale: 1.0,
                 rect: RectU16::default(),
-                metrics: GlyphMetrics::default(),
+                metrics: GlyphLayout::default(),
                 section_index: 0,
             }],
             line_offset: 0.0,

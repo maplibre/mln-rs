@@ -24,6 +24,8 @@ pub(crate) struct SymbolQuad {
     /// The glyph's offset along a line it follows.
     pub(crate) glyph_offset: Vec2,
     pub(crate) is_sdf: bool,
+    /// The glyph's ordered color planes, or zero for a single image.
+    pub(crate) color_planes: u32,
     pub(crate) section_index: usize,
     /// The smallest scale of a stretched icon, where its fixed parts fill it.
     pub(crate) min_font_scale: Vec2,
@@ -185,6 +187,7 @@ pub(crate) fn icon_quads(
             pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
             is_sdf: image.sdf,
+            color_planes: 0,
             section_index: 0,
             min_font_scale,
         }
@@ -229,19 +232,28 @@ pub(crate) fn glyph_quads(
 
     for line in &shaped_text.lines {
         for glyph in &line.glyphs {
-            let rect = glyph.rect;
+            let mut rect = glyph.rect;
+            if glyph.metrics.paint.planes() > 2 {
+                rect.h /= glyph.metrics.paint.plane_count();
+            }
             if rect.w == 0 || rect.h == 0 {
                 continue;
             }
 
-            let (rect_buffer, pixel_ratio, is_sdf) = match &glyph.content {
+            let [scale_x, scale_y] = glyph.metrics.texture_scale;
+            let (rect_buffer, pixel_ratio, is_sdf, image_width) = match &glyph.content {
                 PositionedContent::Image(image_id) => {
-                    let Some(image) = icons.get(image_id) else {
+                    let Some(image) = icons.get(image_id.as_ref()) else {
                         continue;
                     };
-                    (f32::from(ImagePosition::PADDING) / image.pixel_ratio, image.pixel_ratio, image.sdf)
+                    let buf = f32::from(ImagePosition::PADDING) / image.pixel_ratio;
+                    ([buf, buf], image.pixel_ratio, image.sdf, Some(image.display_size()[0] as u32))
                 }
-                PositionedContent::Glyph(_) => (GLYPH_RECT_BUFFER, 1.0, true),
+                PositionedContent::Glyph(_) if glyph.metrics.paint.is_color() => {
+                    let padding = f32::from(ImagePosition::PADDING);
+                    ([padding / scale_x, padding / scale_y], 1.0, false, None)
+                }
+                PositionedContent::Glyph(_) => ([GLYPH_RECT_BUFFER, GLYPH_RECT_BUFFER], 1.0, true, None),
             };
 
             let rotate_vertical_glyph = (along_line || allow_vertical_placement) && glyph.vertical;
@@ -249,13 +261,10 @@ pub(crate) fn glyph_quads(
 
             // Align images and scaled glyphs in the middle of a vertical line.
             let line_offset = if allow_vertical_placement && shaped_text.verticalizable {
-                let scaled_glyph_offset = (glyph.scale - 1.0) * ONE_EM;
-                let image_offset = (ONE_EM - glyph.metrics.width as f32 * glyph.scale) / 2.0;
                 line.line_offset / 2.0
-                    - if matches!(glyph.content, PositionedContent::Image(_)) {
-                        -image_offset
-                    } else {
-                        scaled_glyph_offset
+                    + match image_width {
+                        Some(width) => (ONE_EM - width as f32 * glyph.scale) / 2.0,
+                        None => (1.0 - glyph.scale) * ONE_EM,
                     }
             } else {
                 0.0
@@ -273,13 +282,12 @@ pub(crate) fn glyph_quads(
                 if rotate_vertical_glyph { (Vec2::ZERO, label_offset) } else { (label_offset, Vec2::ZERO) };
 
             // The rect buffer is in 1x logical units; only rect.w/h carry the
-            // texture scale. Fractional left/top metrics keep 2x glyphs
-            // centered.
-            let texture_scale: f32 = if glyph.metrics.is_double_resolution { 2.0 } else { 1.0 };
-            let x1 = (glyph.metrics.left - rect_buffer) * glyph.scale - half_advance + built_in_offset.x;
-            let y1 = (-glyph.metrics.top - rect_buffer) * glyph.scale + built_in_offset.y;
-            let x2 = x1 + f32::from(rect.w) / texture_scale * glyph.scale / pixel_ratio;
-            let y2 = y1 + f32::from(rect.h) / texture_scale * glyph.scale / pixel_ratio;
+            // per-axis texture scale. Fractional left/top metrics keep scaled
+            // glyphs centered.
+            let x1 = (glyph.metrics.left - rect_buffer[0]) * glyph.scale - half_advance + built_in_offset.x;
+            let y1 = (-glyph.metrics.top - rect_buffer[1]) * glyph.scale + built_in_offset.y;
+            let x2 = x1 + f32::from(rect.w) / scale_x * glyph.scale / pixel_ratio;
+            let y2 = y1 + f32::from(rect.h) / scale_y * glyph.scale / pixel_ratio;
             let mut corners = [Vec2::new(x1, y1), Vec2::new(x2, y1), Vec2::new(x1, y2), Vec2::new(x2, y2)];
 
             if rotate_vertical_glyph {
@@ -330,6 +338,7 @@ pub(crate) fn glyph_quads(
                 pixel_offset_br: Vec2::ZERO,
                 glyph_offset,
                 is_sdf,
+                color_planes: glyph.metrics.paint.planes(),
                 section_index: glyph.section_index,
                 min_font_scale: Vec2::ZERO,
             });
@@ -342,12 +351,12 @@ pub(crate) fn glyph_quads(
 #[cfg(test)]
 mod tests {
     use approx::assert_ulps_eq;
-    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
+    use mln_engine::text::glyph::{GlyphID, GlyphLayout, GlyphPaint, PositionedGlyph, PositionedLine};
 
     use super::*;
 
     /// The glyph `A` at the rectangle `size` × `size` in the atlas.
-    fn glyph(size: u16, metrics: GlyphMetrics) -> PositionedGlyph {
+    fn glyph(size: u16, metrics: GlyphLayout) -> PositionedGlyph {
         let rect = RectU16 { x: 0, y: 0, w: size, h: size };
         PositionedGlyph {
             content: PositionedContent::Glyph(GlyphID::new(u16::from(b'A'))),
@@ -367,12 +376,12 @@ mod tests {
     #[test]
     fn a_double_resolution_glyphs_quad_keeps_the_center_of_its_single_resolution_one() {
         let metrics1x =
-            GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, is_double_resolution: false };
+            GlyphLayout { left: 0.0, top: -8.0, advance: 24, texture_scale: [1.0, 1.0], paint: GlyphPaint::SDF };
 
         let mut metrics2x = metrics1x;
         metrics2x.left += 0.5;
         metrics2x.top -= 0.5;
-        metrics2x.is_double_resolution = true;
+        metrics2x.texture_scale = [2.0, 2.0];
 
         // The glyphs' rectangles in the atlas, their bitmaps padded by a
         // pixel each side: 30 px at 1x, 60 px at 2x.
@@ -420,5 +429,38 @@ mod tests {
         assert_ulps_eq!(quads2x[0].br.x - quads2x[0].tl.x, 31.0);
         assert_ulps_eq!(quads1x[0].br.y - quads1x[0].tl.y, 32.0);
         assert_ulps_eq!(quads2x[0].br.y - quads2x[0].tl.y, 31.0);
+    }
+
+    #[test]
+    fn an_anisotropic_color_glyph_quad_scales_x_and_y_independently() {
+        let metrics =
+            GlyphLayout { left: 0.0, top: -8.0, advance: 24, texture_scale: [2.0, 1.0], paint: GlyphPaint::FIXED };
+        // 48x24 bitmap + 1px atlas padding on each side -> 50x26 rect.
+        let positioned = PositionedGlyph {
+            content: PositionedContent::Glyph(GlyphID::new(0x45)),
+            x: 0.0,
+            y: 0.0,
+            vertical: false,
+            scale: 1.0,
+            rect: RectU16 { x: 0, y: 0, w: 50, h: 26 },
+            metrics,
+            section_index: 0,
+        };
+        let shaped = Shaping {
+            lines: vec![PositionedLine { glyphs: vec![positioned], line_offset: 0.0 }],
+            ..Default::default()
+        };
+        let quads = glyph_quads(
+            &shaped,
+            [0.0, 0.0],
+            0.0,
+            TextRotationAlignmentType::Auto,
+            SymbolPlacementType::Point,
+            &ImagePositions::default(),
+            false,
+        );
+        let q = &quads[0];
+        assert_ulps_eq!(q.tr.x - q.tl.x, 25.0);
+        assert_ulps_eq!(q.bl.y - q.tl.y, 26.0);
     }
 }

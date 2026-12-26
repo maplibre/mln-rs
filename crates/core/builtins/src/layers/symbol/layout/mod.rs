@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use mln_engine::MapMode;
+use mln_engine::draw::{Pass, Passes};
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
-use mln_engine::text::glyph::{GlyphFont, GlyphID};
+use mln_engine::text::glyph::{GlyphFont, GlyphID, TextImages, color_scale_bucket};
 use mln_engine::text::shaping::upright_characters;
 use mln_engine::text::tagged_string::{Section, SectionOptions};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
@@ -199,7 +200,7 @@ pub(crate) struct SymbolLayout {
     sort_features_by_y: bool,
     sort_features_by_key: bool,
     allow_vertical_placement: bool,
-    icons_in_text: bool,
+    text_images: TextImages,
     placement_modes: Vec<TextWritingModeType>,
 
     text_size: PropertyValue<f32>,
@@ -261,7 +262,7 @@ impl SymbolLayout {
             sort_features_by_y: false,
             sort_features_by_key: false,
             allow_vertical_placement: false,
-            icons_in_text: false,
+            text_images: TextImages::None,
             placement_modes: Vec::new(),
             text_size: leader.layout.text_size.clone(),
             icon_size: leader.layout.icon_size.clone(),
@@ -324,14 +325,22 @@ impl SymbolLayout {
         }
 
         this.layer_paint_properties = layers_by_id(layers);
-
-        // Determine glyph dependencies
         let geometry_layer = cx.source_layer()?;
         let canonical_id = this.canonical_id;
         let world = cx.world();
         let font_faces = cx.font_faces();
         let available_images = cx.available_images();
         let unavailable_images = cx.unavailable_images();
+        let text_sizes = |feature: Option<&dyn GeometryTileFeature>| {
+            [zoom, zoom + 1.0].map(|z| {
+                let context = EvaluationContext::with_zoom_feature(z, feature)
+                    .with_canonical_tile_id(Some(&canonical_id))
+                    .with_world(Some(world));
+                evaluate_size(&this.text_size, &context, SymbolLayoutProperties::default_text_size())
+            })
+        };
+        let uniform_text_sizes =
+            this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()).then(|| text_sizes(None));
         let context = cx.filter_context().with_font_faces(font_faces.map(|faces| &**faces));
         let selection = cx.select(&geometry_layer, context);
         let mut glyph_type_tables = GlyphTypeTables::new(font_faces.cloned(), cx.has_glyphs());
@@ -342,6 +351,7 @@ impl SymbolLayout {
         // lines don't reach it, so it takes none of its symbols.
         let mut joining = Vec::new();
         let mut add = |mut ft: SymbolFeature, feature: &dyn GeometryTileFeature, joins: bool| {
+            ft.text_sizes = uniform_text_sizes.unwrap_or_else(|| text_sizes(Some(feature)));
             if has_text {
                 let formatted = layout.text_field.evaluate(
                     &EvaluationContext::with_zoom_feature(zoom, Some(feature))
@@ -358,6 +368,8 @@ impl SymbolLayout {
                 } else {
                     Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, feature, &canonical_id, world)))
                 };
+                let [current, next] = ft.text_sizes;
+                let feature_text_size = current.max(next);
 
                 let mut formatted_text = TaggedString::default();
                 // Vertical layout reads the runs of a label that stands
@@ -396,6 +408,7 @@ impl SymbolLayout {
                     let chars: Vec<char> = text.chars().collect();
                     let section_scale = section.font_scale.unwrap_or(1.0);
                     let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
+                    let color_scale = color_scale_bucket(feature_text_size * section_scale as f32 * this.pixel_ratio);
                     let glyph_types = glyph_type_tables.get(section_font_stack);
                     let char_types = glyph_types.assign(&chars, upright);
                     let mut sub_string: Vec<char> = Vec::new();
@@ -422,15 +435,17 @@ impl SymbolLayout {
                             );
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
+                            options.color_scale = color_scale;
                             formatted_text.add_text_section(sub_string, options);
                             if sub_string_type != GlyphFont::FontPBF {
-                                cx.glyphs()
+                                *cx.glyphs()
                                     .shapes
                                     .entry(section_font_stack.to_vec())
                                     .or_default()
                                     .entry((sub_string_type, TextOrientation::Horizontal))
                                     .or_default()
-                                    .insert(sub_string.clone());
+                                    .entry(sub_string.clone())
+                                    .or_default() |= color_scale;
                             }
                         };
 
@@ -464,13 +479,14 @@ impl SymbolLayout {
                         if let Some(section) = formatted_text.sections()[usize::from(section_index)].options()
                             && section.font != GlyphFont::FontPBF
                         {
-                            cx.glyphs()
+                            *cx.glyphs()
                                 .shapes
                                 .entry(section.font_stack.clone())
                                 .or_default()
                                 .entry((section.font, orientation))
                                 .or_default()
-                                .insert(formatted_text.text()[range].to_vec());
+                                .entry(formatted_text.text()[range].to_vec())
+                                .or_default() |= section.color_scale;
                         }
                     }
                     ft.vertical_text = Some(Box::new(VerticalText::Upright(upright)));
@@ -492,20 +508,26 @@ impl SymbolLayout {
                     let Some(section) = formatted_text.sections()[usize::from(run[0])].options() else {
                         continue;
                     };
-                    let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
                     if section.font == GlyphFont::FontPBF {
+                        let verticalize = can_verticalize_text || (this.allow_vertical_placement && allows_vertical);
                         // Glyph PBFs have no glyphs beyond the BMP.
-                        for &c in chars {
-                            dependencies.extend(GlyphID::from_char(c));
-                            if can_verticalize_text || (this.allow_vertical_placement && allows_vertical) {
-                                dependencies.extend(i18n::verticalize_punctuation(c).and_then(GlyphID::from_char));
-                            }
-                        }
+                        cx.glyphs().record_pbf_glyphs(
+                            &section.font_stack,
+                            section.color_scale,
+                            chars.iter().flat_map(|&c| {
+                                GlyphID::from_char(c).into_iter().chain(
+                                    verticalize
+                                        .then(|| i18n::verticalize_punctuation(c).and_then(GlyphID::from_char))
+                                        .flatten(),
+                                )
+                            }),
+                        );
                     } else {
+                        let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
                         // A face's glyph 0 stands for its font file; the
                         // device's fonts have none to load.
                         if section.font != GlyphFont::SYSTEM {
-                            dependencies.insert(GlyphID::with_type(0, section.font));
+                            dependencies.insert(GlyphID::with_type(0, section.font), 0);
                         }
                         this.has_font_text = true;
                     }
@@ -596,6 +618,15 @@ impl SymbolLayout {
 impl Layout<Symbol> for SymbolLayout {
     type Bucket = SymbolBucket;
 
+    fn render_passes(layer: &EvaluatedLayer<Symbol>, bucket: &SymbolBucket) -> Passes {
+        // A font's own colors remain visible even with transparent text-color.
+        if bucket.text_images == TextImages::FixedColor && layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
+            layer.render_passes | Passes::only(Pass::Translucent)
+        } else {
+            layer.render_passes
+        }
+    }
+
     /// A symbol layout always waits for its glyphs and images.
     fn needs_resources(_group: &[Arc<EvaluatedLayer<Symbol>>]) -> bool {
         true
@@ -658,5 +689,98 @@ mod tests {
         let joining: Vec<_> =
             joinable(layer.uncut().unwrap(), layer.len(), |_| true).map(GeometryTileFeature::id).collect();
         assert_eq!(joining, [Identifier::Uint(1)]);
+    }
+
+    #[test]
+    fn symbol_layout_scopes_pbf_glyph_scales_per_glyph_including_vertical_punctuation() {
+        use geo_types::Point;
+        use mln_engine::bench::TileLayout;
+        use mln_style::Style;
+        use mln_style::feature::Value;
+
+        let style_json = serde_json::json!({
+            "version": 8,
+            "glyphs": "local://{fontstack}/{range}.pbf",
+            "sources": { "source": { "type": "vector", "tiles": ["tiles"] } },
+            "layers": [{
+                "id": "labels",
+                "type": "symbol",
+                "source": "source",
+                "layout": {
+                    "text-field": ["get", "label"],
+                    "text-font": ["Test"],
+                    "text-size": ["get", "size"],
+                    "text-writing-mode": ["horizontal", "vertical"]
+                }
+            }]
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style_json.to_string()).unwrap();
+        let features = vec![
+            Feature {
+                geometry: Some(Geometry::Point(Point::new(100, 100))),
+                properties: Arc::new(PropertyMap::from_iter([
+                    ("label".to_owned(), Value::String("A".to_owned())),
+                    ("size".to_owned(), Value::Double(24.0)),
+                ])),
+                id: Identifier::Uint(1),
+            },
+            Feature {
+                geometry: Some(Geometry::Point(Point::new(200, 200))),
+                properties: Arc::new(PropertyMap::from_iter([
+                    ("label".to_owned(), Value::String("中（".to_owned())),
+                    ("size".to_owned(), Value::Double(48.0)),
+                ])),
+                id: Identifier::Uint(2),
+            },
+        ];
+        let data = TileData::Features(Arc::new(features));
+        let deps = TileLayout::discover(&registry, &style, "source", |_| true, (0, 0, 0), &data).unwrap();
+
+        let stack = vec!["Test".to_owned()];
+        let scales = &deps.glyphs[&stack];
+        let gid_a = GlyphID::from_char('A').unwrap();
+        let gid_cjk = GlyphID::from_char('中').unwrap();
+        let gid_paren = GlyphID::from_char('（').unwrap();
+        let gid_vert_paren = i18n::verticalize_punctuation('（').and_then(GlyphID::from_char).unwrap();
+
+        assert_eq!(scales[&gid_a], 1);
+        assert_eq!(scales[&gid_cjk], 2);
+        assert_eq!(scales[&gid_paren], 2);
+        assert_eq!(scales[&gid_vert_paren], 2);
+    }
+
+    #[test]
+    fn decreasing_text_size_picks_scale_from_larger_zoom_endpoint() {
+        use geo_types::Point;
+        use mln_engine::bench::TileLayout;
+        use mln_style::Style;
+        use mln_style::feature::Value;
+
+        let style_json = serde_json::json!({
+            "version": 8,
+            "glyphs": "local://{fontstack}/{range}.pbf",
+            "sources": { "source": { "type": "vector", "tiles": ["tiles"] } },
+            "layers": [{
+                "id": "labels",
+                "type": "symbol",
+                "source": "source",
+                "layout": {
+                    "text-field": ["get", "label"],
+                    "text-font": ["Test"],
+                    "text-size": ["interpolate", ["linear"], ["zoom"], 9, 192, 10, 12]
+                }
+            }]
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style_json.to_string()).unwrap();
+        let data = TileData::Features(Arc::new(vec![Feature {
+            geometry: Some(Geometry::Point(Point::new(100, 100))),
+            properties: Arc::new(PropertyMap::from_iter([("label".to_owned(), Value::String("A".to_owned()))])),
+            id: Identifier::Uint(1),
+        }]));
+        let deps = TileLayout::discover(&registry, &style, "source", |_| true, (9, 0, 0), &data).unwrap();
+        let scales = &deps.glyphs[&vec!["Test".to_owned()]];
+        assert_eq!(scales[&GlyphID::from_char('A').unwrap()], 8);
     }
 }

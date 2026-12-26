@@ -6,14 +6,14 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
-use mln_style::bitmap::AlphaImage;
+use mln_style::bitmap::{AlphaImage, PremultipliedImage};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::log_target;
-use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
+use crate::text::font_face_engine::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
 use crate::text::font_face_wire::{WireGlyph, WireMetrics};
-use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText};
 
 // A panic in the shaper traps its instance, and the trap is a JavaScript
@@ -32,6 +32,10 @@ extern "C" {
         face_index: u32,
         weight: u16,
         italic: bool,
+        palette_kind: u8,
+        palette_index: u16,
+        override_indices: &[u16],
+        override_colors: &[u8],
     ) -> Result<Option<Face>, JsValue>;
 
     /// A font file it opened.
@@ -42,6 +46,12 @@ extern "C" {
 
     #[wasm_bindgen(method, catch, js_name = glyphOf)]
     fn glyph_of(this: &Face, c: char) -> Result<Option<u16>, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = colorGlyphs)]
+    fn color_glyphs(this: &Face, codes: &[u16]) -> Result<Vec<u16>, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = isColorGlyph)]
+    fn is_color_glyph(this: &Face, code: u16) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
@@ -57,6 +67,9 @@ extern "C" {
 
     #[wasm_bindgen(method, catch, js_name = rasterizeSdfBatch)]
     fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = rasterizeColorBatch)]
+    fn rasterize_color_batch(this: &Face, codes: &[u16], scales: &[u8]) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn free(this: &Face) -> Result<(), JsValue>;
@@ -175,10 +188,37 @@ impl FontFaceEngine for ShaperModuleEngine {
     }
 
     fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
+        self.load_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..FontFaceLoadOptions::default() })
+    }
+
+    fn load_with_options(
+        &self,
+        font: GlyphFont,
+        data: FontData,
+        options: &FontFaceLoadOptions,
+    ) -> Option<Box<dyn FontFaceShaper>> {
+        let (palette_kind, palette_index) = match options.palette {
+            FontPalette::Index(idx) => (0u8, idx),
+            FontPalette::Light => (1u8, 0),
+            FontPalette::Dark => (2u8, 0),
+        };
+        let override_indices: Vec<u16> = options.palette_overrides.iter().map(|&(idx, _)| idx).collect();
+        let mut override_colors = Vec::with_capacity(options.palette_overrides.len() * 4);
+        for &(_, rgba) in &options.palette_overrides {
+            override_colors.extend_from_slice(&rgba);
+        }
         let opened = MODULE.with(|module| match &*module.borrow() {
-            Some(Module::Loaded(module)) => {
-                module.open_face(font.id(), data.as_bytes(), data.face_index(), weight, italic)
-            }
+            Some(Module::Loaded(module)) => module.open_face(
+                font.id(),
+                data.as_bytes(),
+                data.face_index(),
+                options.weight,
+                options.italic,
+                palette_kind,
+                palette_index,
+                &override_indices,
+                &override_colors,
+            ),
             _ => Err(JsValue::from_str("the shaper module isn't loaded")),
         });
         match opened {
@@ -223,6 +263,27 @@ impl FontFaceShaper for ShaperFace {
         }
     }
 
+    fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+        match self.face.is_color_glyph(glyph.code) {
+            Ok(is_color) => is_color,
+            Err(error) => {
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Querying color glyph info failed");
+                false
+            }
+        }
+    }
+
+    fn color_glyphs(&self, ids: &[GlyphID]) -> Vec<GlyphID> {
+        let codes: Vec<_> = ids.iter().map(|id| id.code).collect();
+        match self.face.color_glyphs(&codes) {
+            Ok(colors) => colors.into_iter().map(|code| GlyphID::with_type(code, self.font)).collect(),
+            Err(error) => {
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Querying color glyphs failed");
+                Vec::new()
+            }
+        }
+    }
+
     fn rasterize(&self, glyph: GlyphID) -> Glyph {
         let empty = Glyph { id: glyph, ..Glyph::default() };
         let parts = match self.face.rasterize(glyph.code) {
@@ -237,10 +298,17 @@ impl FontFaceShaper for ShaperFace {
         let Some(WireMetrics { metrics, bitmap: size }) = WireMetrics::decode_one(&metrics) else {
             return empty;
         };
-        if bitmap.len() != (size.width as usize).saturating_mul(size.height as usize) {
+        let channels = if metrics.paint.is_color() { 4usize } else { 1usize };
+        let expected_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
+        if bitmap.len() != expected_len {
             return empty;
         }
-        Glyph { id: glyph, bitmap: AlphaImage::from_vec(size, bitmap), metrics }
+        let bitmap = if metrics.paint.is_color() {
+            GlyphBitmap::Color(PremultipliedImage::from_vec(size, bitmap))
+        } else {
+            GlyphBitmap::Alpha(AlphaImage::from_vec(size, bitmap))
+        };
+        Glyph { id: glyph, bitmap, metrics }
     }
 
     fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
@@ -292,30 +360,47 @@ impl FontFaceShaper for ShaperFace {
             return Vec::new();
         }
         let codes: Vec<u16> = glyphs.iter().map(|g| g.code).collect();
-        let parts = match self.face.rasterize_sdf_batch(&codes) {
-            Ok(parts) => parts,
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch rasterizing font face glyphs failed");
-                return glyphs.iter().map(|&id| Glyph { id, ..Glyph::default() }).collect();
-            }
-        };
-        let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
-        let bitmaps = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
-        let mut bitmap_offset = 0usize;
-        let mut out = Vec::with_capacity(glyphs.len());
-        for (&glyph_id, &record) in glyphs.iter().zip(WireMetrics::records(&metrics)) {
-            let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
-            let byte_len = (size.width as usize).saturating_mul(size.height as usize);
-            let bitmap_end = bitmap_offset.saturating_add(byte_len);
-            let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-                Some(slice) => AlphaImage::from_vec(size, slice.to_vec()),
-                None => AlphaImage::default(),
-            };
-            bitmap_offset = bitmap_end;
-            out.push(Glyph { id: glyph_id, bitmap, metrics });
-        }
-        out
+        decode_batch(glyphs.iter().copied(), self.face.rasterize_sdf_batch(&codes))
     }
+
+    fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
+        if requests.is_empty() {
+            return Vec::new();
+        }
+        let codes: Vec<u16> = requests.iter().map(|(g, _)| g.code).collect();
+        let scales: Vec<u8> = requests.iter().map(|&(_, scale)| scale).collect();
+        decode_batch(requests.iter().map(|&(id, _)| id), self.face.rasterize_color_batch(&codes, &scales))
+    }
+}
+
+fn decode_batch(ids: impl ExactSizeIterator<Item = GlyphID>, parts: Result<js_sys::Array, JsValue>) -> Vec<Glyph> {
+    let parts = match parts {
+        Ok(parts) => parts,
+        Err(error) => {
+            tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch rasterizing font face glyphs failed");
+            return ids.map(|id| Glyph { id, ..Glyph::default() }).collect();
+        }
+    };
+    let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
+    let bitmaps = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
+    let mut bitmap_offset = 0usize;
+    let mut out = Vec::with_capacity(ids.len());
+    for (glyph_id, &record) in ids.zip(WireMetrics::records(&metrics)) {
+        let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
+        let channels = if metrics.paint.is_color() { 4usize } else { 1usize };
+        let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
+        let bitmap_end = bitmap_offset.saturating_add(byte_len);
+        let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
+            Some(slice) if metrics.paint.is_color() => {
+                GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
+            }
+            Some(slice) => GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())),
+            None => GlyphBitmap::default(),
+        };
+        bitmap_offset = bitmap_end;
+        out.push(Glyph { id: glyph_id, bitmap, metrics });
+    }
+    out
 }
 
 impl Drop for ShaperFace {

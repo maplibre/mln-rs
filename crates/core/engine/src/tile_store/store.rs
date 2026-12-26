@@ -173,8 +173,8 @@ impl StoreContext {
             return None;
         };
 
-        let glyph_page = self.atlas.pack_glyphs(&glyphs.glyphs);
-        let image_page = self.atlas.pack_images(&images.icons, &images.patterns);
+        let (glyph_page, image_page) =
+            self.atlas.pack_tile(&glyphs.glyphs, &glyphs.color_glyphs, &images.icons, &images.patterns);
         let missing_images = image_page.missing(&needs.images);
         let atlases = TileAtlases {
             glyphs: glyph_page.lease,
@@ -195,6 +195,7 @@ impl StoreContext {
             failed_glyphs: glyphs.failed,
             failed_layer_resources: layer_resources.failed,
             held_layer_resources: std::mem::take(&mut wait.layer_resources.held),
+            atlas_overflowed: glyph_page.overflowed,
         };
         Some(Resume { known: std::mem::take(needs), answer, images: Arc::clone(seen) })
     }

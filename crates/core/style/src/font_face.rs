@@ -1,8 +1,51 @@
 //! The font faces of a style's `font-faces`, as the style describes them.
 //! A map's text engine turns them into faces it can draw with.
 
+use crate::color::Color;
+
 /// The first and last code points of a range that a font face draws.
 pub type FontFaceRange = (u32, u32);
+
+/// Which OpenType `CPAL` palette a font face draws color glyphs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
+pub enum FontPalette {
+    /// Explicit 0-based `CPAL` palette index (default: `0`).
+    Index(u16),
+    /// First `CPAL` v1 palette marked usable on light backgrounds, else `0`.
+    Light,
+    /// First `CPAL` v1 palette marked usable on dark backgrounds, else `0`.
+    Dark,
+}
+
+impl Default for FontPalette {
+    fn default() -> Self {
+        FontPalette::Index(0)
+    }
+}
+
+/// Sort overrides by palette index, keeping the last color for each index.
+/// The foreground index belongs to the style's text color.
+#[must_use]
+pub fn palette_overrides(colors: Vec<(u16, Color)>) -> Vec<(u16, [u8; 4])> {
+    let mut overrides: Vec<_> = colors
+        .into_iter()
+        .rev()
+        .filter(|(index, _)| *index != u16::MAX)
+        .map(|(index, color)| (index, color_to_srgba8(color)))
+        .collect();
+    overrides.sort_by_key(|&(index, _)| index);
+    overrides.dedup_by_key(|entry| entry.0);
+    overrides
+}
+
+/// Converts a straight extended-sRGB [`Color`] into unpremultiplied 8-bit
+/// sRGBA `[r, g, b, a]`.
+#[must_use]
+fn color_to_srgba8(color: Color) -> [u8; 4] {
+    let [r, g, b, a] = color.to_srgb();
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    [to_u8(r), to_u8(g), to_u8(b), to_u8(a)]
+}
 
 /// A font file that draws a `text-font` name's characters in `ranges`, from
 /// a style's `font-faces` or an app's fallback faces. A fallback face has no
@@ -14,6 +57,11 @@ pub struct FontFace {
     pub url: String,
     /// The code points it draws.
     pub ranges: Vec<FontFaceRange>,
+    /// Which `CPAL` palette to select for color glyphs.
+    pub palette: FontPalette,
+    /// Per-index `CPAL` color overrides in unpremultiplied sRGBA `[r, g, b, a]`,
+    /// sorted by palette entry index.
+    pub palette_overrides: Vec<(u16, [u8; 4])>,
 }
 
 pub type FontFaces = Vec<FontFace>;

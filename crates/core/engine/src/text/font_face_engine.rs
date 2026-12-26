@@ -10,9 +10,30 @@
 
 use std::sync::Arc;
 
-use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
-use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
+use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont, GlyphID};
+use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
 use crate::text::{ShapeDirection, ShapedText};
+
+/// Variable-font style and OpenType `CPAL` palette options passed when opening
+/// a font face.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontFaceLoadOptions {
+    pub weight: u16,
+    pub italic: bool,
+    pub palette: FontPalette,
+    pub palette_overrides: Vec<(u16, [u8; 4])>,
+}
+
+impl Default for FontFaceLoadOptions {
+    fn default() -> Self {
+        FontFaceLoadOptions {
+            weight: crate::text::weight::REGULAR_WEIGHT as u16,
+            italic: false,
+            palette: FontPalette::default(),
+            palette_overrides: Vec::new(),
+        }
+    }
+}
 
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
@@ -28,6 +49,25 @@ pub trait FontFaceShaper {
     /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
 
+    /// Whether `glyph` is a color glyph (`COLR`, `sbix`, or `CBDT`).
+    fn is_color_glyph(&self, _glyph: GlyphID) -> bool {
+        false
+    }
+
+    /// The subset of newly encountered glyphs that need scale-specific bitmaps.
+    fn color_glyphs(&self, ids: &[GlyphID]) -> Vec<GlyphID> {
+        ids.iter().copied().filter(|&id| self.is_color_glyph(id)).collect()
+    }
+
+    /// Rasterizes a batch of color glyph requests `(glyph, scale)` into
+    /// premultiplied RGBA bitmaps at each request's physical scale bucket
+    /// (`1, 2, 4, 8`). Any glyph that falls back to a monochrome outline is
+    /// SDF-transformed so the caller can route it directly to the alpha atlas.
+    fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
+        let mut scratch = SdfScratch::default();
+        requests.iter().map(|&(glyph_id, _)| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
+    }
+
     /// Shapes a batch of `(text, direction)` runs in `language` in one call,
     /// returning one [`ShapedText`] per run in the same order.
     fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
@@ -40,20 +80,12 @@ pub trait FontFaceShaper {
             .collect()
     }
 
-    /// Rasterizes a batch of glyphs and converts each coverage bitmap into a
-    /// signed distance field, returning one [`Glyph`] per entry in the same
-    /// order.
+    /// Rasterizes a batch of glyphs and converts each monochrome coverage
+    /// bitmap into a signed distance field, leaving color glyphs as RGBA,
+    /// returning one [`Glyph`] per entry in the same order.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
-        glyphs
-            .iter()
-            .map(|&glyph_id| {
-                let mut glyph = self.rasterize(glyph_id);
-                let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
-                glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
-                glyph
-            })
-            .collect()
+        glyphs.iter().map(|&glyph_id| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
     }
 }
 
@@ -69,6 +101,17 @@ pub trait FontFaceEngine: Send + Sync {
     /// isn't a font the engine can read. The shaper may keep `data` (the
     /// response's bytes) instead of copying it.
     fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>>;
+
+    /// Loads a font with style and `CPAL` palette options. Defaults to
+    /// [`load`](Self::load).
+    fn load_with_options(
+        &self,
+        font: GlyphFont,
+        data: FontData,
+        options: &FontFaceLoadOptions,
+    ) -> Option<Box<dyn FontFaceShaper>> {
+        self.load(font, data, options.weight, options.italic)
+    }
 
     /// Whether [`load_background`](Self::load_background) can decode and open
     /// font files on a worker thread off the render thread.
@@ -86,6 +129,17 @@ pub trait FontFaceEngine: Send + Sync {
         _italic: bool,
     ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
         None
+    }
+
+    /// Decodes and opens a font file on a worker thread with style and `CPAL`
+    /// palette options. Defaults to [`load_background`](Self::load_background).
+    fn load_background_with_options(
+        &self,
+        font: GlyphFont,
+        data: FontData,
+        options: &FontFaceLoadOptions,
+    ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+        self.load_background(font, data, options.weight, options.italic)
     }
 }
 
@@ -127,12 +181,27 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
-    use super::{FontFaceEngine, FontFaceShaper};
+    use std::sync::Arc;
+
+    use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
     use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+    use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.
     pub(super) struct ShaperEngine;
+
+    fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
+        let shaper = Shaper::with_palette(
+            font,
+            data,
+            f32::from(options.weight),
+            options.italic,
+            options.palette,
+            &options.palette_overrides,
+        );
+        shaper.valid().then_some(shaper)
+    }
 
     impl FontFaceEngine for ShaperEngine {
         fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
@@ -140,8 +209,16 @@ mod in_process {
         }
 
         fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
-            let shaper = Shaper::at_style(font, data, f32::from(weight), italic);
-            shaper.valid().then(|| -> Box<dyn FontFaceShaper> { Box::new(shaper) })
+            self.load_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })
+        }
+
+        fn load_with_options(
+            &self,
+            font: GlyphFont,
+            data: FontData,
+            options: &FontFaceLoadOptions,
+        ) -> Option<Box<dyn FontFaceShaper>> {
+            Some(Box::new(open(font, data, options)?))
         }
 
         fn supports_background_load(&self) -> bool {
@@ -154,9 +231,17 @@ mod in_process {
             data: FontData,
             weight: u16,
             italic: bool,
-        ) -> Option<std::sync::Arc<dyn FontFaceShaper + Send + Sync>> {
-            let shaper = Shaper::at_style(font, data, f32::from(weight), italic);
-            shaper.valid().then(|| -> std::sync::Arc<dyn FontFaceShaper + Send + Sync> { std::sync::Arc::new(shaper) })
+        ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+            self.load_background_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })
+        }
+
+        fn load_background_with_options(
+            &self,
+            font: GlyphFont,
+            data: FontData,
+            options: &FontFaceLoadOptions,
+        ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+            Some(Arc::new(open(font, data, options)?))
         }
     }
 
@@ -171,6 +256,18 @@ mod in_process {
 
         fn rasterize(&self, glyph: GlyphID) -> Glyph {
             self.rasterize_glyph(glyph)
+        }
+
+        fn is_color_glyph(&self, glyph: GlyphID) -> bool {
+            Shaper::is_color_glyph(self, glyph)
+        }
+
+        fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
+            let mut scratch = SdfScratch::default();
+            requests
+                .iter()
+                .map(|&(glyph_id, scale)| to_sdf_with(self.rasterize_color_glyph(glyph_id, scale), &mut scratch))
+                .collect()
         }
     }
 }

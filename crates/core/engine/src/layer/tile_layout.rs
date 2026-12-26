@@ -106,16 +106,25 @@ impl Dependencies {
     /// settled.
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
-            resolved
-                .glyphs
-                .get(&font_stack_hash(font_stack))
-                .is_some_and(|positions| ids.iter().all(|id| positions.contains_key(id)))
+            let positions = resolved.glyphs.for_stack(font_stack_hash(font_stack));
+            ids.iter().all(|(&id, &mask)| positions.has_glyph(id, mask))
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
+            let positions = resolved.glyphs.for_stack(font_stack_hash(font_stack));
             let shaped = resolved.shaping.get(font_stack);
             types.iter().all(|(key, texts)| {
                 let shaped = shaped.and_then(|shaped| shaped.get(key));
-                texts.iter().all(|text| shaped.is_some_and(|shaped| shaped.contains_key(text)))
+                texts.iter().all(|(text, &scale_mask)| {
+                    let Some(result) = shaped.and_then(|shaped| shaped.get(text)) else {
+                        return false;
+                    };
+                    result.glyphs.iter().all(|&glyph_id| {
+                        if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
+                            return true;
+                        }
+                        positions.has_glyph(glyph_id, scale_mask)
+                    })
+                })
             })
         });
         let images = self.images.iter().all(|(id, kind)| {

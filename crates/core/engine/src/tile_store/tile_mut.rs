@@ -618,6 +618,7 @@ impl<'a> TileMut<'a> {
                         let answer = shown
                             .filter(|shown| !shown.answer_outdated)
                             .and_then(|shown| shown.contents.geometry())
+                            .filter(|contents| !contents.answer.atlas_overflowed)
                             .map(|contents| contents.answer.clone())
                             .unwrap_or_default();
                         (None, answer, Arc::clone(self.store.images.available_images()))

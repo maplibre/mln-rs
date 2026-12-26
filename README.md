@@ -48,6 +48,11 @@ independent of this setting.
 With the default registry, loading a style warns and skips experimental
 properties. Adding a layer or setting a property explicitly returns an error.
 
+- In a `font-faces` file entry, `org.maplibre.mlnrs:palette` selects a color
+  font's palette by zero-based index, or by background (`"light"` or `"dark"`).
+  The first palette is the default. `org.maplibre.mlnrs:palette-overrides`
+  replaces individual colors by entry index, for example `{"0": "#ff8800"}`. The
+  font's foreground uses `text-color`.
 - `org.maplibre.mlnrs:line-pitch-alignment` in a line layer's layout controls
   the width direction of lines with GeoJSON or MLT heights. The default `"map"`
   keeps the width in the map plane. Use `"viewport"` to face the screen, for

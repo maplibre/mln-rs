@@ -36,7 +36,7 @@ fn woff_and_woff2_shape_and_rasterize_as_the_ttf() {
     let ttf = shape(TTF);
     // Shaping reorders and substitutes: not one glyph per code point.
     assert_ne!(ttf.0.len(), KHMER.chars().count());
-    assert!(ttf.2.iter().any(|glyph| glyph.bitmap.size.width > 0));
+    assert!(ttf.2.iter().any(|glyph| glyph.bitmap.size().width > 0));
     assert_eq!(shape(WOFF), ttf);
     assert_eq!(shape(WOFF2), ttf);
 }

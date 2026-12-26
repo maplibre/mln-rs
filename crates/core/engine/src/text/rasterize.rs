@@ -19,7 +19,7 @@ use mln_style::size::Size;
 use skrifa::{DrawMemory, GlyphId, PathSink};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphID};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID};
 
 /// One piece of an outline, in pixels with y up.
 #[derive(Clone, Copy)]
@@ -233,7 +233,13 @@ fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
     Some((metrics.h_advance.unwrap_or(0.0), metrics.has_overlaps))
 }
 
-pub(crate) fn rasterize_glyph(face: &Face, glyph: GlyphID) -> Glyph {
+pub(crate) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8) -> Glyph {
+    if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale) {
+        return color;
+    }
+    if let Some(bitmap) = crate::text::colr::rasterize_bitmap_glyph(face, glyph, scale) {
+        return bitmap;
+    }
     RASTER_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
         let result = rasterize_glyph_with(face, glyph, &mut scratch);
@@ -292,7 +298,7 @@ fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch
             });
         }
     }
-    fixed_metrics.bitmap = bitmap;
+    fixed_metrics.bitmap = GlyphBitmap::Alpha(bitmap);
     fixed_metrics
 }
 

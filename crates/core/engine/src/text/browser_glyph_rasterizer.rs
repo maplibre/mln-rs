@@ -16,7 +16,7 @@ use web_sys::{OffscreenCanvas, OffscreenCanvasRenderingContext2d};
 use crate::log_target;
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
-use crate::text::glyph::{Glyph, GlyphID, GlyphMetrics};
+use crate::text::glyph::{Glyph, GlyphID, GlyphMetrics, GlyphPaint};
 use crate::text::local_fonts::LocalGlyphRasterizer;
 
 // 2x bitmap with 1x logical metrics.
@@ -258,7 +258,8 @@ impl Canvas {
                 left: f32::from(Glyph::BORDER_SIZE) + 0.5,
                 top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
                 advance: (measured.width() / scale).round() as u32,
-                is_double_resolution: true,
+                texture_scale: [TEXTURE_SCALE as f32, TEXTURE_SCALE as f32],
+                paint: GlyphPaint::SDF,
             };
             placed.push((orig_idx, col, row, glyph_id, metrics));
         }
@@ -285,7 +286,10 @@ impl Canvas {
             if alpha.len() == cell_w * cell_h {
                 out[orig_idx] = Some(Glyph {
                     id: glyph_id,
-                    bitmap: AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha),
+                    bitmap: crate::text::glyph::GlyphBitmap::Alpha(AlphaImage::from_vec(
+                        Size::new(BITMAP_SIZE, BITMAP_SIZE),
+                        alpha,
+                    )),
                     metrics,
                 });
             }

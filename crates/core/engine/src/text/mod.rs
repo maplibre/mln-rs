@@ -17,6 +17,8 @@ mod bidi;
 mod bidi_mirroring;
 #[cfg(target_family = "wasm")]
 pub mod browser_glyph_rasterizer;
+#[cfg(feature = "font-face-shaper")]
+mod colr;
 pub mod constants;
 #[cfg(feature = "font-face-shaper")]
 mod face;
@@ -50,8 +52,8 @@ pub use bidi::{BiDiRun, starts_right_to_left, visual_runs};
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 pub(crate) use face::FontFile;
 pub use glyph::{
-    Bounds, Glyph, GlyphFont, GlyphID, GlyphMap, GlyphMetrics, GlyphPosition, GlyphPositions, GlyphRange,
-    PositionedContent, PositionedGlyph, PositionedLine, ShapeResults, Shaping, TextOrientation,
+    Bounds, Glyph, GlyphBitmap, GlyphFont, GlyphID, GlyphLayout, GlyphMap, GlyphMetrics, GlyphPosition, GlyphPositions,
+    GlyphRange, PositionedContent, PositionedGlyph, PositionedLine, ShapeResults, Shaping, TextOrientation,
 };
 pub use glyph_cache::GlyphCache;
 #[cfg(feature = "font-face-shaper")]
