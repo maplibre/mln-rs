@@ -607,10 +607,10 @@ impl LendFramePod {
         write_f64(buf, 16, self.zoom);
         write_f64(buf, 24, self.bearing_deg);
         write_f64(buf, 32, self.pitch_deg);
-        for col in 0..4 {
-            for row in 0..4 {
+        for (col, column) in self.projection_matrix.iter().enumerate() {
+            for (row, &cell) in column.iter().enumerate() {
                 let idx = col * 4 + row;
-                write_f64(buf, 40 + idx * 8, self.projection_matrix[col][row]);
+                write_f64(buf, 40 + idx * 8, cell);
             }
         }
         write_f64(buf, 168, self.near_distance);

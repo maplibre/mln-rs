@@ -168,7 +168,7 @@ impl Planes {
     /// The roof of `shape` over `frame`.
     fn new(shape: FillExtrusionRoofShapeType, frame: &Frame) -> Planes {
         use FillExtrusionRoofShapeType::{Cone, Dome, Onion};
-        let profile = matches!(shape, Cone | Dome | Onion).then(|| radial::profile(shape));
+        let profile = matches!(shape, Cone | Dome | Onion).then_some(radial::profile(shape));
         // From the frame's axes to the polygon's.
         let mut planes = shape_planes(shape, frame.half_u, frame.half_v);
         for plane in &mut planes {

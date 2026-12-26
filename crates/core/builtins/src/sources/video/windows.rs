@@ -657,7 +657,7 @@ impl Player<'_> {
         let (mut width, mut height) = (0, 0);
         // SAFETY: a plain query.
         unsafe { self.engine.GetNativeVideoSize(Some(&raw mut width), Some(&raw mut height)) }.ok()?;
-        (width > 0 && height > 0).then(|| Size::new(width, height))
+        (width > 0 && height > 0).then_some(Size::new(width, height))
     }
 
     /// The frame in a texture of its own, shared through a new NT handle.

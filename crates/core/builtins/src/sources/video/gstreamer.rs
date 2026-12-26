@@ -808,7 +808,7 @@ impl Decoding {
         if let Some(media_type) = media_type {
             return Some(format!("GStreamer has no decoder for {media_type} installed"));
         }
-        self.no_video.load(Ordering::Relaxed).then(|| "it has no video".to_owned())
+        self.no_video.load(Ordering::Relaxed).then_some("it has no video".to_owned())
     }
 }
 

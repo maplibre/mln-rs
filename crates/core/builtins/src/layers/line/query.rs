@@ -79,7 +79,7 @@ impl Vertex {
         }
         let half = (chord2 / length2).sqrt();
         let (a, b) = ((t - half).max(0.0), (t + half).min(1.0));
-        (a <= b).then(|| [self.lerp(end, a), self.lerp(end, b)])
+        (a <= b).then_some([self.lerp(end, a), self.lerp(end, b)])
     }
 }
 

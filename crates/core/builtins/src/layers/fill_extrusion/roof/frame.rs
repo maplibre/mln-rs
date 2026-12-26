@@ -51,7 +51,7 @@ impl Frame {
         // Not of an empty ring, whose extent isn't a number.
         let has_area = half.x > MIN_HALF_EXTENT && half.y > MIN_HALF_EXTENT && half.is_finite();
         let middle = (min + max) / 2.0;
-        has_area.then(|| Frame { center: u * middle.x + v * middle.y, u, v, half_u: half.x, half_v: half.y })
+        has_area.then_some(Frame { center: u * middle.x + v * middle.y, u, v, half_u: half.x, half_v: half.y })
     }
 
     /// The shorter of the frame's half sides.
