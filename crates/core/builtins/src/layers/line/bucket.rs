@@ -105,6 +105,7 @@ impl DashArrayBinder {
     #[must_use]
     pub(crate) fn create(value: &Evaluated<Vec<f32>>, zoom: f32) -> Self {
         match value {
+            Evaluated::Transition(t) => Self::create(&t.to, zoom),
             Evaluated::Constant(_) | Evaluated::CrossFaded(_) => DashArrayBinder::Constant,
             Evaluated::PerFeature { expression, default } => DashArrayBinder::PerFeature(Box::new(PerFeatureDashes {
                 expression: expression.clone(),

@@ -109,6 +109,10 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     /// every feature.
     fn constants_mask(&self) -> u64;
 
+    fn has_feature_transition(&self) -> bool {
+        false
+    }
+
     /// The evaluated paint set for a bucket's row binders.
     fn paint(&self) -> &dyn Any {
         &()
@@ -151,6 +155,10 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
 
     fn paint(&self) -> &dyn Any {
         &self.paint
+    }
+
+    fn has_feature_transition(&self) -> bool {
+        T::PaintProperties::has_feature_transition(&self.paint)
     }
 
     fn constants_mask(&self) -> u64 {

@@ -350,6 +350,16 @@ impl FillExtrusionColorBinder {
 }
 
 impl PaintPropertyBinderBase for FillExtrusionColorBinder {
+    fn step(
+        &mut self,
+        value: &dyn std::any::Any,
+        buffer: &mut InterleavedVertexBuffer,
+    ) -> mln_engine::layer::binders::PaintStep {
+        match self {
+            Self::Plain(binder) => binder.step(value, buffer),
+            Self::Elevation(_) => mln_engine::layer::binders::PaintStep::Unchanged,
+        }
+    }
     fn repopulates(&self) -> bool {
         matches!(self, Self::Plain(_))
     }

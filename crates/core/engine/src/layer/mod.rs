@@ -105,7 +105,7 @@ pub mod layer_resource;
 pub mod binders {
     pub use crate::layer::paint_property_binder::{
         BinderValue, CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders,
-        PaintAttributes, PaintBinders, PaintPropertyBinder, PaintPropertyBinderBase, PatternDependency,
+        PaintAttributes, PaintBinders, PaintPropertyBinder, PaintPropertyBinderBase, PaintStep, PatternDependency,
         PatternLayerMap, PopulateContext, RepaintTile, RowFeatures, bind_paint_property, paint_attributes,
     };
 }

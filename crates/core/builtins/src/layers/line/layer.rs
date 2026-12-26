@@ -355,12 +355,12 @@ impl RenderLineLayer {
         zoom: f64,
         feature_state: &mln_style::feature::FeatureState,
     ) -> f32 {
-        let line_width = evaluated.line_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let line_width = evaluated.line_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
         ));
-        let gap_width = evaluated.line_gap_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let gap_width = evaluated.line_gap_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
@@ -713,7 +713,7 @@ impl Layer for RenderLineLayer {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
         let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
-        let offset = evaluated.line_offset.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let offset = evaluated.line_offset.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),

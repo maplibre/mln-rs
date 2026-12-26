@@ -382,12 +382,12 @@ impl Layer for RenderCircleLayer {
         let translated_query_geometry = translated.as_ref().unwrap_or(query_geometry);
 
         // Evaluate functions
-        let radius = evaluated.circle_radius.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let radius = evaluated.circle_radius.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
         ));
-        let stroke = evaluated.circle_stroke_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let stroke = evaluated.circle_stroke_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),

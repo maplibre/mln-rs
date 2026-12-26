@@ -154,8 +154,7 @@ impl<V: StyleValue> TransitioningValue<V> {
 
     /// The value at `parameters.now`, as `evaluation` says, with `default`
     /// for an undefined value. A transition drops the value it came from
-    /// once it has ended, when it ends in a data-driven value, and when it
-    /// starts to run with nothing to ease.
+    /// when it ends or starts with nothing to ease.
     ///
     /// Not inlined: the property sets call these once
     /// per property, so inlining copies them into every call.
@@ -174,15 +173,15 @@ impl<V: StyleValue> TransitioningValue<V> {
             return final_value;
         };
         let stage = prior.timing.stage(parameters.now);
-        if matches!(stage, Stage::Ended) || self.value.is_data_driven() {
-            // Transitions to data-driven properties are not supported: snap
-            // to the data-driven value, so that layout sees the expression
-            // and populates vertex buffers from it.
+        if matches!(stage, Stage::Ended) || (self.value.is_data_driven() && !V::Type::FEATURE_TRANSITION) {
             self.prior = None;
             return final_value;
         }
         let prior_value = prior.value.evaluate(evaluation, parameters, default);
         let Stage::Running(t) = stage else {
+            if !prior_value.is_constant() || !final_value.is_constant() {
+                return prior_value.interpolate(&final_value, 0.0).at_zoom(parameters.z);
+            }
             return prior_value;
         };
         if !prior.eases {
@@ -200,7 +199,7 @@ impl<V: StyleValue> TransitioningValue<V> {
             }
             prior.eases = true;
         }
-        prior_value.interpolate(&final_value, prior.timing.solve(t))
+        prior_value.interpolate(&final_value, prior.timing.solve(t)).at_zoom(parameters.z)
     }
 
     pub fn has_transition(&self) -> bool {

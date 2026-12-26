@@ -14,6 +14,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::expression::{Dependency, EvaluationContext, Image, Value, ValueConverter};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::hash::HashMap;
+use mln_style::interpolate::Interpolate;
 use mln_style::property::evaluated::{Evaluated, Faded};
 use mln_style::property::expression::PropertyExpression;
 use mln_style::range::Range;
@@ -116,7 +117,9 @@ impl InterleavedVertexBuffer {
 /// The value types of data-driven paint properties with a single attribute
 /// (`float` and `Color` in circle, fill and line): the attribute's value of
 /// a value ([`attribute_value`](Self::attribute_value)), and its type.
-pub trait BinderValue: Clone + Default + ValueConverter + StatisticValue + std::fmt::Debug {
+pub trait BinderValue:
+    'static + Interpolate + PartialEq + Clone + Default + ValueConverter + StatisticValue + std::fmt::Debug
+{
     /// The number of floats `attribute_value` uses.
     const DIMENSIONS: usize;
     /// The attribute's type for a value that doesn't change with the zoom.
@@ -227,9 +230,96 @@ fn zoom_stop_values<T: BinderValue>(min: &T, max: &T) -> [f32; 4] {
     T::zoom_stop_values(min, max)
 }
 
+/// The active endpoints of one field, in order from oldest to newest.
+/// Interrupting a transition adds one more column until the earlier one
+/// finishes. Store typed values so color interpolation happens before packing.
+#[derive(Clone, Debug, mln_wire::Wire)]
+pub(crate) struct Animation<T> {
+    columns: Vec<Column<T>>,
+    zoom: f64,
+    feature_map: Option<Box<FeatureVertexRanges>>,
+}
+
+#[derive(Clone, Debug, mln_wire::Wire)]
+struct Column<T> {
+    endpoint: Evaluated<T>,
+    progress: f32,
+    values: Vec<T>,
+}
+
+impl<T: BinderValue> Animation<T> {
+    fn new(value: &Evaluated<T>, zoom: f64) -> Self {
+        let mut columns = Vec::new();
+        let mut current = value;
+        while let Evaluated::Transition(t) = current {
+            columns.push(Column { endpoint: t.to.clone(), progress: t.progress, values: Vec::new() });
+            current = &t.from;
+        }
+        columns.push(Column { endpoint: current.clone(), progress: 0.0, values: Vec::new() });
+        columns.reverse();
+        Self { columns, zoom, feature_map: None }
+    }
+
+    /// Progress is the only input that normally changes between frames.
+    /// A zoom-dependent expression or a newly settled endpoint can require
+    /// a fresh evaluation of the features instead.
+    fn advance(&mut self, value: &Evaluated<T>) -> bool {
+        let Evaluated::Transition(t) = value else {
+            return false;
+        };
+        if t.zoom != self.zoom && value.dependencies().intersects(Dependency::ZOOM) {
+            return false;
+        }
+        let mut current = value;
+        for (i, col) in self.columns.iter_mut().enumerate().rev() {
+            match current {
+                Evaluated::Transition(t) if t.to == col.endpoint => {
+                    col.progress = t.progress;
+                    current = &t.from;
+                }
+                _ => return i == 0 && current == &col.endpoint,
+            }
+        }
+        false
+    }
+
+    fn cache(columns: &mut [Column<T>], zoom: f64, context: &EvaluationContext<'_>, row: usize) {
+        for col in columns {
+            let value = col.endpoint.evaluate_endpoint(&EvaluationContext { zoom: Some(zoom), ..*context });
+            if let Some(slot) = col.values.get_mut(row) {
+                *slot = value;
+            } else {
+                col.values.push(value);
+            }
+        }
+    }
+
+    fn mix(columns: &[Column<T>], row: usize) -> Option<T> {
+        let (first, rest) = columns.split_first()?;
+        let mut value = first.values.get(row)?.clone();
+        for col in rest {
+            value = value.interpolate(col.values.get(row)?, f64::from(col.progress));
+        }
+        Some(value)
+    }
+}
+
+/// The result of advancing a layer's paint to the current frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PaintStep {
+    #[default]
+    Unchanged,
+    Updated,
+    Rebuild,
+}
+
 /// The data of a `PaintPropertyBinder` subclass.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub(crate) enum PaintPropertyBinderKind<T> {
+    Animated {
+        animation: Box<Animation<T>>,
+        vertex_data: InterleavedVertexData,
+    },
     Constant {
         constant: T,
     },
@@ -271,9 +361,9 @@ impl<T> PaintPropertyBinderKind<T> {
     fn vertex_offset(&self) -> Option<usize> {
         match self {
             Self::Constant { .. } => None,
-            Self::SourceFunction { vertex_data, .. } | Self::CompositeFunction { vertex_data, .. } => {
-                vertex_data.offset()
-            }
+            Self::Animated { vertex_data, .. }
+            | Self::SourceFunction { vertex_data, .. }
+            | Self::CompositeFunction { vertex_data, .. } => vertex_data.offset(),
         }
     }
 }
@@ -288,7 +378,7 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
         mut write: impl FnMut(std::ops::Range<usize>, T, Option<T>),
     ) {
         let (expression, default_value, feature_map, zoom) = match self {
-            Self::Constant { .. } => return,
+            Self::Constant { .. } | Self::Animated { .. } => return,
             Self::SourceFunction { expression, default_value, feature_map, .. } => {
                 (expression, default_value, feature_map, None)
             }
@@ -297,19 +387,32 @@ impl<T: Clone + ValueConverter> PaintPropertyBinderKind<T> {
             }
         };
         let Some(map) = feature_map else { return };
+        map.visit(states, layer, |range, inputs| {
+            let evaluate = |zoom| expression.evaluate(&EvaluationContext { zoom, ..*inputs }, default_value.clone());
+            let min = evaluate(zoom.map(|range| f64::from(range.min)));
+            let max = zoom.map(|range| evaluate(Some(f64::from(range.max))));
+            write(range, min, max);
+        });
+    }
+}
+
+impl FeatureVertexRanges {
+    fn visit(
+        &self,
+        states: &crate::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+        mut f: impl FnMut(std::ops::Range<usize>, &EvaluationContext<'_>),
+    ) {
         for (id, state) in states {
-            let Some(positions) = map.ranges.get(id) else { continue };
+            let Some(positions) = self.ranges.get(id) else { continue };
             for pos in positions {
                 let Ok(feature) = layer.feature(pos.feature_index) else { continue };
                 let inputs = EvaluationContext::from_feature(Some(&feature))
                     .with_feature_state(Some(state))
                     .with_formatted_section(pos.section.as_deref())
-                    .with_canonical_tile_id(Some(&map.canonical))
-                    .with_world(Some(&map.world));
-                let evaluate = |zoom| expression.evaluate(&EvaluationContext { zoom, ..inputs }, default_value.clone());
-                let min = evaluate(zoom.map(|range| f64::from(range.min)));
-                let max = zoom.map(|range| evaluate(Some(f64::from(range.max))));
-                write(pos.start..pos.end, min, max);
+                    .with_canonical_tile_id(Some(&self.canonical))
+                    .with_world(Some(&self.world));
+                f(pos.start..pos.end, &inputs);
             }
         }
     }
@@ -329,6 +432,10 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// The binder of `value`, a property evaluated for a tile at `zoom`.
     pub fn create(value: &Evaluated<T>, zoom: f32) -> Self {
         let kind = match value {
+            Evaluated::Transition(t) => PaintPropertyBinderKind::Animated {
+                animation: Box::new(Animation::new(value, t.zoom)),
+                vertex_data: InterleavedVertexData::Uninitialized,
+            },
             Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
                 PaintPropertyBinderKind::Constant { constant: constant.clone() }
             }
@@ -374,7 +481,8 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     pub fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, source_only: bool) {
         let (vertex_data, stops) = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => {
+            PaintPropertyBinderKind::Animated { vertex_data, .. }
+            | PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => {
                 (vertex_data, if source_only { 1 } else { 2 })
             }
             PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (vertex_data, 2),
@@ -417,6 +525,22 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         let elements = self.vertex_count(buffer);
         let (expression, feature_map) = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::Animated { animation, .. } => {
+                let inputs = EvaluationContext { feature: Some(feature), ..inputs };
+                Animation::cache(&mut animation.columns, animation.zoom, &inputs, elements);
+                if let Some(value) = Animation::mix(&animation.columns, elements) {
+                    self.statistics.add(&value);
+                    buffer.fill(
+                        elements..length,
+                        vertex_offset,
+                        bytemuck::cast_slice(&value.attribute_value()[..T::DIMENSIONS]),
+                    );
+                }
+                if animation.columns.iter().any(|c| c.endpoint.dependencies().intersects(Dependency::FEATURE_STATE)) {
+                    FeatureVertexRanges::record(&mut animation.feature_map, cx, elements);
+                }
+                return;
+            }
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
                 let evaluated =
                     expression.evaluate(&EvaluationContext { feature: Some(feature), ..inputs }, default_value.clone());
@@ -452,9 +576,9 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     pub fn max(&self) -> Option<f32> {
         match &self.kind {
             PaintPropertyBinderKind::Constant { constant } => constant.statistic(),
-            PaintPropertyBinderKind::SourceFunction { .. } | PaintPropertyBinderKind::CompositeFunction { .. } => {
-                self.statistics.max()
-            }
+            PaintPropertyBinderKind::Animated { .. }
+            | PaintPropertyBinderKind::SourceFunction { .. }
+            | PaintPropertyBinderKind::CompositeFunction { .. } => self.statistics.max(),
         }
     }
 
@@ -466,9 +590,9 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     pub fn data_min(&self) -> Option<f32> {
         match &self.kind {
             PaintPropertyBinderKind::Constant { .. } => None,
-            PaintPropertyBinderKind::SourceFunction { .. } | PaintPropertyBinderKind::CompositeFunction { .. } => {
-                self.statistics.min()
-            }
+            PaintPropertyBinderKind::Animated { .. }
+            | PaintPropertyBinderKind::SourceFunction { .. }
+            | PaintPropertyBinderKind::CompositeFunction { .. } => self.statistics.min(),
         }
     }
 
@@ -476,7 +600,9 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// unless the binder is a composite function.
     pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {
         match &self.kind {
-            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
+            PaintPropertyBinderKind::Animated { .. }
+            | PaintPropertyBinderKind::Constant { .. }
+            | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
             PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
                 let possibly_rounded_zoom =
                     if expression.use_integer_zoom() { current_zoom.floor() } else { current_zoom };
@@ -517,6 +643,7 @@ impl EnumPaintPropertyBinder {
     #[must_use]
     pub fn create<S: AsRef<str>>(value: &Evaluated<String>, zoom: f32, variants: &[S], default_index: u32) -> Self {
         let kind = match value {
+            Evaluated::Transition(t) => return Self::create(&t.to, zoom, variants, default_index),
             Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
                 PaintPropertyBinderKind::Constant { constant: constant.clone() }
             }
@@ -550,7 +677,9 @@ impl EnumPaintPropertyBinder {
     #[must_use]
     pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {
         match &self.kind {
-            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
+            PaintPropertyBinderKind::Animated { .. }
+            | PaintPropertyBinderKind::Constant { .. }
+            | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
             PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
                 let possibly_rounded_zoom =
                     if expression.use_integer_zoom() { current_zoom.floor() } else { current_zoom };
@@ -565,7 +694,7 @@ impl EnumPaintPropertyBinder {
 impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         let (size, vertex_data) = match &mut self.kind {
-            PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::Animated { .. } => return,
             PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => (size_of::<f32>(), vertex_data),
             PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (2 * size_of::<f32>(), vertex_data),
         };
@@ -586,7 +715,7 @@ impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
         let resolve =
             |label: &str| variants.iter().position(|v| v == label).map_or(*default_index, |i| i as u32) as f32;
         let (expression, feature_map) = match kind {
-            PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::Animated { .. } => return,
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
                 let evaluated = expression
                     .evaluate(&EvaluationContext { feature: Some(cx.feature), ..inputs }, default_value.clone());
@@ -630,7 +759,7 @@ impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
 
     fn depends_on_feature_state(&self) -> bool {
         match &self.kind {
-            PaintPropertyBinderKind::Constant { .. } => false,
+            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::Animated { .. } => false,
             PaintPropertyBinderKind::SourceFunction { expression, .. }
             | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
                 expression.expression().has(Dependency::FEATURE_STATE)
@@ -715,6 +844,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
     #[must_use]
     pub fn create(value: &Evaluated<Image>, zoom: f32) -> Self {
         let kind = match value {
+            Evaluated::Transition(t) => return Self::create(&t.to, zoom),
             Evaluated::Constant(constant) => CrossFadedPaintPropertyBinderKind::Constant {
                 constant: Faded { from: constant.clone(), to: constant.clone() },
             },
@@ -845,6 +975,11 @@ pub struct PopulateContext<'a> {
 /// What a layer's set of binders and [`bind_paint_property`] do
 /// with either binder enum.
 pub trait PaintPropertyBinderBase {
+    /// Advances the active values of one field in the existing row layout.
+    fn step(&mut self, _value: &dyn std::any::Any, _buffer: &mut InterleavedVertexBuffer) -> PaintStep {
+        PaintStep::Unchanged
+    }
+
     /// Whether the binder needs only the source feature to populate a row.
     fn repopulates(&self) -> bool {
         true
@@ -877,6 +1012,29 @@ pub trait PaintPropertyBinderBase {
 }
 
 impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
+    fn step(&mut self, value: &dyn std::any::Any, buffer: &mut InterleavedVertexBuffer) -> PaintStep {
+        let Some(value) = value.downcast_ref::<Evaluated<T>>() else {
+            return PaintStep::Unchanged;
+        };
+        let PaintPropertyBinderKind::Animated { animation, vertex_data } = &mut self.kind else {
+            return if matches!(value, Evaluated::Transition(_)) { PaintStep::Rebuild } else { PaintStep::Unchanged };
+        };
+        let Some(offset) = vertex_data.offset() else {
+            return PaintStep::Rebuild;
+        };
+        if !animation.advance(value) {
+            return PaintStep::Rebuild;
+        }
+        self.statistics = PaintPropertyStatistics::default();
+        for row in 0..buffer.vertex_count {
+            if let Some(value) = Animation::mix(&animation.columns, row) {
+                self.statistics.add(&value);
+                buffer.fill(row..row + 1, offset, bytemuck::cast_slice(&value.attribute_value()[..T::DIMENSIONS]));
+            }
+        }
+        PaintStep::Updated
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         self.set_interleaved_buffer(buffer);
     }
@@ -892,6 +1050,18 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
         layer: &TileLayer<'_>,
     ) {
         let Some(offset) = self.kind.vertex_offset() else { return };
+        if let PaintPropertyBinderKind::Animated { animation, .. } = &mut self.kind {
+            if let Some(map) = &animation.feature_map {
+                map.visit(states, layer, |range, context| {
+                    Animation::cache(&mut animation.columns, animation.zoom, context, range.start);
+                    if let Some(value) = Animation::mix(&animation.columns, range.start) {
+                        self.statistics.add(&value);
+                        buffer.fill(range, offset, bytemuck::cast_slice(&value.attribute_value()[..T::DIMENSIONS]));
+                    }
+                });
+            }
+            return;
+        }
         self.kind.update(states, layer, |range, min, max| {
             self.statistics.add(&min);
             if let Some(max) = max {
@@ -906,6 +1076,7 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
     }
     fn depends_on_feature_state(&self) -> bool {
         match &self.kind {
+            PaintPropertyBinderKind::Animated { .. } => true,
             PaintPropertyBinderKind::Constant { .. } => false,
             PaintPropertyBinderKind::SourceFunction { expression, .. }
             | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
@@ -1089,6 +1260,11 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// Whether a feature state change rewrites any of the binder's values.
     fn depends_on_feature_state(&self) -> bool;
 
+    /// Advances all active transitions without changing the row layout.
+    fn step(&mut self, _paint: &Self::Paint) -> PaintStep {
+        PaintStep::Unchanged
+    }
+
     /// Replacement values for existing rows, or `None` when layout owns
     /// resources needed to evaluate them.
     fn repaint(&self, _paint: &Self::Paint, _tile: &RepaintTile<'_>) -> Option<Self> {
@@ -1212,7 +1388,7 @@ macro_rules! paint_property_binders {
         }
 
         pub(crate) fn source_rows_for(paint: &$props) -> bool {
-            $(paint.$field.expression().is_none_or(|expression| expression.is_zoom_constant())) && +
+            $( (paint.$field.transition_progress().is_some() || paint.$field.expression().is_none_or(|expression| expression.is_zoom_constant())) ) && +
         }
     };
     (
@@ -1242,6 +1418,13 @@ macro_rules! paint_property_binders {
                 };
                 $crate::paint_property_binders!(@layout result, properties, [$($field),+] $(, $format)?);
                 result
+            }
+
+            fn step(&mut self, paint: &$props) -> $crate::layer::binders::PaintStep {
+                let mut step = $crate::layer::binders::PaintStep::Unchanged;
+                $(step = step.max($crate::layer::binders::PaintPropertyBinderBase::step(
+                    &mut self.$field, &paint.$field, &mut self.interleaved_vertex_buffer));)+
+                step
             }
 
             fn repaint(&self, paint: &$props, tile: &$crate::layer::binders::RepaintTile<'_>) -> Option<Self> {

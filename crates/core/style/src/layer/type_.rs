@@ -137,6 +137,11 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
     /// the same for every feature.
     fn constants_mask(evaluated: &Self::PossiblyEvaluated) -> u64;
 
+    /// Whether any field currently interpolates per-feature values.
+    fn has_feature_transition(_evaluated: &Self::PossiblyEvaluated) -> bool {
+        false
+    }
+
     /// Adds the global-state keys that the values in `evaluated` still read
     /// to `refs`.
     fn collect_evaluated_global_state_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut VecSet<String>);

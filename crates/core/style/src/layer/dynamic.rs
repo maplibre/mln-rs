@@ -1393,13 +1393,13 @@ impl DynamicTransitioning {
     ) -> DynamicEvaluated {
         match (self, default, previous) {
             (Self::Float(u), DynamicDefault::Float(d), DynamicEvaluated::Float(p)) => {
-                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Bool(u), DynamicDefault::Bool(d), DynamicEvaluated::Bool(p)) => {
                 DynamicEvaluated::Bool(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
             }
             (Self::Color(u), DynamicDefault::Color(d), DynamicEvaluated::Color(p)) => {
-                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Vec2(u), DynamicDefault::Vec2(d), DynamicEvaluated::Vec2(p)) => {
                 DynamicEvaluated::Vec2(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
