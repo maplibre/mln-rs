@@ -9,7 +9,6 @@ use mln_engine::draw::{
     Composite, Depth, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     Uniforms, VertexBinding,
 };
-use mln_engine::layer::binders::PaintBinders;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, ShadersCx, TileCx, TileData, TileMask, UpdateCx, bucket_indexes, bucket_vertices, derived_vertices,
@@ -586,7 +585,6 @@ impl Layer for RenderLineLayer {
             }
             cached.receive(res, map);
             if changes.paint
-                && binders.depends_on_feature_state()
                 && let Some(rows) = &cached.rows
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);
@@ -921,12 +919,7 @@ impl RenderLineLayer {
             .collect();
         let rows = if shader.includes(Variants::PerVertex) {
             vertices.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
-            Some(FeatureRows::upload(
-                res,
-                geometry,
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )?)
+            Some(FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)?)
         } else {
             None
         };

@@ -74,10 +74,20 @@ enum Kind<'a> {
     },
     /// Prepare all streams before changing any of them. Icon and text rows,
     /// for instance, can require different layout resources.
-    Repaint { layer_id: &'a str, paint: &'a dyn Any, tile: &'a RepaintTile<'a>, rows: Option<Vec<ReplaceRows<'a>>> },
+    Repaint {
+        layer_id: &'a str,
+        paint: &'a dyn Any,
+        tile: &'a RepaintTile<'a>,
+        rows: Option<Vec<ReplaceRows<'a>>>,
+    },
     /// Rewrites the binders of the layer `layer_id` for `states`, the
     /// states of `layer`'s features, and records whether any read them.
-    FeatureState { states: &'a FeatureStates, layer: &'a TileLayer<'a>, layer_id: &'a str, rewrote: bool },
+    FeatureState {
+        states: &'a FeatureStates,
+        layer: &'a TileLayer<'a>,
+        layer_id: &'a str,
+        rewrote: bool,
+    },
 }
 
 impl<'a> Upload<'a> {
@@ -138,7 +148,7 @@ impl<'a> Upload<'a> {
 
     /// Names `binders`, whose values the bucket's draws read
     /// ([`paint_vertices`](crate::layer::bucket_geometry::paint_vertices)).
-    /// Values that feature state rewrites stay with the bucket.
+    /// Dynamic values stay with the bucket.
     pub fn binders<P: PaintBinders>(&mut self, binders: &mut LayerBinders<P>) {
         for (layer_id, binders) in binders.iter_mut() {
             self.paint(layer_id, binders);
@@ -156,8 +166,8 @@ impl<'a> Upload<'a> {
     pub fn paint_rows<P: PaintBinders>(&mut self, layer_id: &str, binders: &'a mut P) {
         match &mut self.kind {
             Kind::Geometry(geometry) if !geometry.caps().binds_vertex_buffers => {
-                let depends = binders.depends_on_feature_state();
-                geometry.move_rows(binders.vertices_mut(), depends);
+                let dynamic = binders.is_dynamic();
+                geometry.move_rows(binders.vertices_mut(), dynamic);
             }
             Kind::Repaint { layer_id: changed, paint, tile, rows } => {
                 if layer_id == *changed
@@ -182,7 +192,6 @@ impl<'a> Upload<'a> {
     /// names each layer's, for a bucket that keeps a layer's binders its own
     /// way.
     pub fn paint<P: PaintBinders>(&mut self, layer_id: &str, binders: &mut P) {
-        let depends_on_feature_state = binders.depends_on_feature_state();
         match &mut self.kind {
             Kind::Geometry(geometry) => {
                 binders.visit_vertices_mut(|buffer, depends| geometry.move_paint(buffer, depends));
@@ -196,7 +205,7 @@ impl<'a> Upload<'a> {
                 }
             }
             Kind::FeatureState { states, layer, layer_id: changed, rewrote } => {
-                if layer_id == *changed && depends_on_feature_state {
+                if layer_id == *changed && binders.depends_on_feature_state() {
                     binders.feature_state(states, layer);
                     *rewrote = true;
                 }

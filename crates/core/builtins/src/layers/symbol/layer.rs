@@ -15,7 +15,6 @@ use mln_engine::draw::{
     Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources,
     VertexAttribute, VertexBinding, VertexBuffer,
 };
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     BucketChanges, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Layer,
     LayerValues, OnTerrain, PrepareCx, ShadersCx, TileOrder, bucket_vertices,
@@ -461,14 +460,10 @@ impl SymbolTile {
         if cx.refresh.paint
             && let Some(paint) = cx.bucket.paint_properties.get(cx.layer_id)
         {
-            if let Some(rows) = &self.text_rows
-                && paint.text_binders.depends_on_feature_state()
-            {
+            if let Some(rows) = &self.text_rows {
                 rows.update(res, &paint.text_binders.interleaved_vertex_buffer);
             }
-            if let Some(rows) = &self.icon_rows
-                && paint.icon_binders.depends_on_feature_state()
-            {
+            if let Some(rows) = &self.icon_rows {
                 rows.update(res, &paint.icon_binders.interleaved_vertex_buffer);
             }
         }
@@ -1037,30 +1032,18 @@ impl Layer for RenderSymbolLayer {
             } else {
                 let program =
                     group.kind.program(bucket.text_images != TextImages::None, cx.res.caps().binds_vertex_buffers);
-                let (uniforms, source_only, row_layout, values, depends) = if is_text {
+                let (uniforms, source_only, row_layout, values) = if is_text {
                     let b = &bucket_paint_properties.text_binders;
-                    (
-                        b.row_uniforms(evaluated),
-                        b.source_rows(),
-                        b.row_layout(),
-                        &b.interleaved_vertex_buffer,
-                        b.depends_on_feature_state(),
-                    )
+                    (b.row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
                 } else {
                     let b = &bucket_paint_properties.icon_binders;
-                    (
-                        b.row_uniforms(evaluated),
-                        b.source_rows(),
-                        b.row_layout(),
-                        &b.interleaved_vertex_buffer,
-                        b.depends_on_feature_state(),
-                    )
+                    (b.row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
                 };
                 let shader = row_shader(cx.res.shader_key(program, uniforms, projection), source_only);
                 let indexed = shader.includes(Variants::PerVertex);
                 let geometry = render_data.geometry();
                 if indexed && rows.is_none() {
-                    *rows = FeatureRows::upload(&mut cx.res, geometry, values, depends);
+                    *rows = FeatureRows::upload(&mut cx.res, geometry, values);
                     if rows.is_none() {
                         continue;
                     }

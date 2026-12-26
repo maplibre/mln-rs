@@ -15,7 +15,6 @@ use mln_engine::draw::{
 use mln_engine::geo::intersection_tests::{
     polygon_contains_point, polygon_intersects_buffered_line, polygon_intersects_buffered_point,
 };
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     Bucket, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer,
     LayerValues, OnTerrain, PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, TileMask, Upload, bucket_vertices,
@@ -509,12 +508,7 @@ impl RenderHeatmapLayer {
         let buffers = res.caps().binds_vertex_buffers;
         let mut draws = Meshes { shapes: Vec::with_capacity(bucket.shapes.len()), ..Default::default() };
         let upload = |res: &mut Resources<'_>, binders: &HeatmapBinders| {
-            FeatureRows::upload(
-                res,
-                source.geometry(),
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )
+            FeatureRows::upload(res, source.geometry(), &binders.interleaved_vertex_buffer)
         };
         for (index, shapes) in bucket.shapes.iter().enumerate() {
             // Shared interior strips of a terrain mesh cancel on flat
@@ -751,7 +745,6 @@ impl RenderHeatmapLayer {
                 ] {
                     if let Some(rows) = rows
                         && let Some(binders) = group.get(&base.style.base().id)
-                        && binders.depends_on_feature_state()
                     {
                         rows.update(res, &binders.interleaved_vertex_buffer);
                     }

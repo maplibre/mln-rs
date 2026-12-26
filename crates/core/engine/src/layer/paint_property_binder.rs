@@ -247,6 +247,12 @@ struct Column<T> {
     values: Vec<T>,
 }
 
+impl<T> Column<T> {
+    fn value(&self, row: usize) -> Option<&T> {
+        if self.endpoint.is_constant() { Some(self.endpoint.uniform()) } else { self.values.get(row) }
+    }
+}
+
 impl<T: BinderValue> Animation<T> {
     fn new(value: &Evaluated<T>, zoom: f64) -> Self {
         let mut columns = Vec::new();
@@ -285,6 +291,9 @@ impl<T: BinderValue> Animation<T> {
 
     fn cache(columns: &mut [Column<T>], zoom: f64, context: &EvaluationContext<'_>, row: usize) {
         for col in columns {
+            if col.endpoint.is_constant() {
+                continue;
+            }
             let value = col.endpoint.evaluate_endpoint(&EvaluationContext { zoom: Some(zoom), ..*context });
             if let Some(slot) = col.values.get_mut(row) {
                 *slot = value;
@@ -296,9 +305,9 @@ impl<T: BinderValue> Animation<T> {
 
     fn mix(columns: &[Column<T>], row: usize) -> Option<T> {
         let (first, rest) = columns.split_first()?;
-        let mut value = first.values.get(row)?.clone();
+        let mut value = first.value(row)?.clone();
         for col in rest {
-            value = value.interpolate(col.values.get(row)?, f64::from(col.progress));
+            value = value.interpolate(col.value(row)?, f64::from(col.progress));
         }
         Some(value)
     }
@@ -426,6 +435,48 @@ impl FeatureVertexRanges {
 pub struct PaintPropertyBinder<T> {
     pub(crate) kind: PaintPropertyBinderKind<T>,
     pub statistics: PaintPropertyStatistics<T>,
+}
+
+/// How a row field responds to the animation clock. Patterns and dash
+/// arrays have no intermediate values to write.
+pub trait PaintTransition<T>: PaintPropertyBinderBase {
+    /// Whether time or feature state can change this field in place.
+    fn is_dynamic(&self) -> bool {
+        self.depends_on_feature_state()
+    }
+
+    /// Advances an active field in its existing row layout.
+    fn step(&mut self, _: &Evaluated<T>, _: &mut InterleavedVertexBuffer) -> PaintStep {
+        PaintStep::Unchanged
+    }
+}
+
+impl PaintTransition<Image> for CrossFadedPaintPropertyBinder<Image> {}
+
+impl<T: BinderValue> PaintTransition<T> for PaintPropertyBinder<T> {
+    fn is_dynamic(&self) -> bool {
+        matches!(self.kind, PaintPropertyBinderKind::Animated { .. }) || self.depends_on_feature_state()
+    }
+
+    fn step(&mut self, value: &Evaluated<T>, buffer: &mut InterleavedVertexBuffer) -> PaintStep {
+        let PaintPropertyBinderKind::Animated { animation, vertex_data } = &mut self.kind else {
+            return if matches!(value, Evaluated::Transition(_)) { PaintStep::Rebuild } else { PaintStep::Unchanged };
+        };
+        let Some(offset) = vertex_data.offset() else {
+            return PaintStep::Rebuild;
+        };
+        if !animation.advance(value) {
+            return PaintStep::Rebuild;
+        }
+        self.statistics = PaintPropertyStatistics::default();
+        for row in 0..buffer.vertex_count {
+            if let Some(value) = Animation::mix(&animation.columns, row) {
+                self.statistics.add(&value);
+                buffer.fill(row..row + 1, offset, bytemuck::cast_slice(&value.attribute_value()[..T::DIMENSIONS]));
+            }
+        }
+        PaintStep::Updated
+    }
 }
 
 impl<T: BinderValue> PaintPropertyBinder<T> {
@@ -975,11 +1026,6 @@ pub struct PopulateContext<'a> {
 /// What a layer's set of binders and [`bind_paint_property`] do
 /// with either binder enum.
 pub trait PaintPropertyBinderBase {
-    /// Advances the active values of one field in the existing row layout.
-    fn step(&mut self, _value: &dyn std::any::Any, _buffer: &mut InterleavedVertexBuffer) -> PaintStep {
-        PaintStep::Unchanged
-    }
-
     /// Whether the binder needs only the source feature to populate a row.
     fn repopulates(&self) -> bool {
         true
@@ -1012,29 +1058,6 @@ pub trait PaintPropertyBinderBase {
 }
 
 impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
-    fn step(&mut self, value: &dyn std::any::Any, buffer: &mut InterleavedVertexBuffer) -> PaintStep {
-        let Some(value) = value.downcast_ref::<Evaluated<T>>() else {
-            return PaintStep::Unchanged;
-        };
-        let PaintPropertyBinderKind::Animated { animation, vertex_data } = &mut self.kind else {
-            return if matches!(value, Evaluated::Transition(_)) { PaintStep::Rebuild } else { PaintStep::Unchanged };
-        };
-        let Some(offset) = vertex_data.offset() else {
-            return PaintStep::Rebuild;
-        };
-        if !animation.advance(value) {
-            return PaintStep::Rebuild;
-        }
-        self.statistics = PaintPropertyStatistics::default();
-        for row in 0..buffer.vertex_count {
-            if let Some(value) = Animation::mix(&animation.columns, row) {
-                self.statistics.add(&value);
-                buffer.fill(row..row + 1, offset, bytemuck::cast_slice(&value.attribute_value()[..T::DIMENSIONS]));
-            }
-        }
-        PaintStep::Updated
-    }
-
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         self.set_interleaved_buffer(buffer);
     }
@@ -1076,7 +1099,7 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
     }
     fn depends_on_feature_state(&self) -> bool {
         match &self.kind {
-            PaintPropertyBinderKind::Animated { .. } => true,
+            PaintPropertyBinderKind::Animated { animation, .. } => animation.feature_map.is_some(),
             PaintPropertyBinderKind::Constant { .. } => false,
             PaintPropertyBinderKind::SourceFunction { expression, .. }
             | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
@@ -1260,6 +1283,11 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// Whether a feature state change rewrites any of the binder's values.
     fn depends_on_feature_state(&self) -> bool;
 
+    /// Whether the bucket must keep the values for later edits.
+    fn is_dynamic(&self) -> bool {
+        self.depends_on_feature_state()
+    }
+
     /// Advances all active transitions without changing the row layout.
     fn step(&mut self, _paint: &Self::Paint) -> PaintStep {
         PaintStep::Unchanged
@@ -1277,10 +1305,10 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     }
 
     /// Visits every paint vertex buffer owned by these binders, paired with
-    /// whether that stream depends on feature state.
+    /// whether that stream can change in place.
     fn visit_vertices_mut(&mut self, mut f: impl FnMut(&mut InterleavedVertexBuffer, bool)) {
-        let depends = self.depends_on_feature_state();
-        f(self.vertices_mut(), depends);
+        let dynamic = self.is_dynamic();
+        f(self.vertices_mut(), dynamic);
     }
 }
 
@@ -1420,9 +1448,13 @@ macro_rules! paint_property_binders {
                 result
             }
 
+            fn is_dynamic(&self) -> bool {
+                false $(|| $crate::layer::binders::PaintTransition::is_dynamic(&self.$field))+
+            }
+
             fn step(&mut self, paint: &$props) -> $crate::layer::binders::PaintStep {
                 let mut step = $crate::layer::binders::PaintStep::Unchanged;
-                $(step = step.max($crate::layer::binders::PaintPropertyBinderBase::step(
+                $(step = step.max($crate::layer::binders::PaintTransition::step(
                     &mut self.$field, &paint.$field, &mut self.interleaved_vertex_buffer));)+
                 step
             }

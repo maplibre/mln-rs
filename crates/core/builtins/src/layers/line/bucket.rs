@@ -93,6 +93,8 @@ impl LineBinders {
     }
 }
 
+impl mln_engine::layer::binders::PaintTransition<Vec<f32>> for DashArrayBinder {}
+
 impl DashArrayBinder {
     fn is_interpolated(&self) -> bool {
         matches!(self, Self::PerFeature(dashes) if !dashes.expression.is_zoom_constant())

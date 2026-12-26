@@ -15,7 +15,8 @@ use std::rc::Rc;
 
 use mln_engine::draw::{Resources, Texture};
 use mln_engine::layer::binders::{
-    InterleavedVertexBuffer, InterleavedVertexData, PaintPropertyBinder, PaintPropertyBinderBase,
+    InterleavedVertexBuffer, InterleavedVertexData, PaintPropertyBinder, PaintPropertyBinderBase, PaintStep,
+    PaintTransition,
 };
 use mln_engine::layer::{BuildCx, EvaluatedLayer};
 use mln_engine::tile::TileLayer;
@@ -296,6 +297,19 @@ pub(crate) fn reads_elevation(value: &Evaluated<Color>) -> bool {
     matches!(value, Evaluated::PerFeature { expression, .. } if expression.expression().has(Dependency::ELEVATION))
 }
 
+impl PaintTransition<Color> for FillExtrusionColorBinder {
+    fn is_dynamic(&self) -> bool {
+        matches!(self, Self::Plain(binder) if binder.is_dynamic())
+    }
+
+    fn step(&mut self, value: &Evaluated<Color>, buffer: &mut InterleavedVertexBuffer) -> PaintStep {
+        match self {
+            Self::Plain(binder) => binder.step(value, buffer),
+            Self::Elevation(_) => PaintStep::Unchanged,
+        }
+    }
+}
+
 impl FillExtrusionColorBinder {
     /// The binder of `value`, of a tile at `zoom`.
     pub(crate) fn create(value: &Evaluated<Color>, zoom: f32) -> Self {
@@ -350,16 +364,6 @@ impl FillExtrusionColorBinder {
 }
 
 impl PaintPropertyBinderBase for FillExtrusionColorBinder {
-    fn step(
-        &mut self,
-        value: &dyn std::any::Any,
-        buffer: &mut InterleavedVertexBuffer,
-    ) -> mln_engine::layer::binders::PaintStep {
-        match self {
-            Self::Plain(binder) => binder.step(value, buffer),
-            Self::Elevation(_) => mln_engine::layer::binders::PaintStep::Unchanged,
-        }
-    }
     fn repopulates(&self) -> bool {
         matches!(self, Self::Plain(_))
     }

@@ -77,7 +77,6 @@ use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     Target, Texture, Textures, Uniforms, VertexAttribute, VertexBinding, VertexBuffer,
 };
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, TileMask, bucket_indexes, bucket_vertices, derived_vertices,
@@ -1340,7 +1339,7 @@ impl TileBuilder<'_> {
         let roof_rows = shader.includes(Variants::PerVertex);
         let wall_rows = wall_shader.includes(Variants::PerVertex);
         let rows = if roof_rows || wall_rows {
-            FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer, binders.depends_on_feature_state())
+            FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)
         } else {
             None
         };

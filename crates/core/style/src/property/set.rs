@@ -180,7 +180,7 @@ impl<V: StyleValue> TransitioningValue<V> {
         let prior_value = prior.value.evaluate(evaluation, parameters, default);
         let Stage::Running(t) = stage else {
             if !prior_value.is_constant() || !final_value.is_constant() {
-                return prior_value.interpolate(&final_value, 0.0).at_zoom(parameters.z);
+                return prior_value.transition_to(final_value, 0.0, parameters.z);
             }
             return prior_value;
         };
@@ -199,7 +199,7 @@ impl<V: StyleValue> TransitioningValue<V> {
             }
             prior.eases = true;
         }
-        prior_value.interpolate(&final_value, prior.timing.solve(t)).at_zoom(parameters.z)
+        prior_value.transition_to(final_value, prior.timing.solve(t), parameters.z)
     }
 
     pub fn has_transition(&self) -> bool {

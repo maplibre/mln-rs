@@ -268,13 +268,6 @@ impl<T> Evaluated<T> {
         !matches!(self, Evaluated::PerFeature { .. } | Evaluated::Transition(_))
     }
 
-    pub(crate) fn at_zoom(mut self, zoom: f64) -> Self {
-        if let Self::Transition(t) = &mut self {
-            t.zoom = zoom;
-        }
-        self
-    }
-
     /// The value, or of a transition, the value it goes to: for what can't
     /// mix each feature's values, such as plugin layers' draws.
     #[must_use]
@@ -462,27 +455,32 @@ impl<T: Clone + ValueConverter> Evaluated<T> {
     }
 }
 
-/// A new target can interrupt a running transition. Keep the running
-/// value as an endpoint until it finishes, just as for uniform paint.
-impl<T: Clone + Interpolate + PartialEq> Interpolate for Evaluated<T> {
+/// Interpolates two constants. Anything else, including a cross-fade, keeps
+/// the value transitioned from until the transition ends.
+impl<T: Clone + Interpolate> Interpolate for Evaluated<T> {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         match (self, to) {
             (Evaluated::Constant(a), Evaluated::Constant(b)) => Evaluated::Constant(a.interpolate(b, t)),
-            (Evaluated::CrossFaded(_), _) | (_, Evaluated::CrossFaded(_)) => self.clone(),
-            _ if self == to => to.clone(),
-            (Evaluated::Transition(previous), _) if previous.to == *to => self.clone(),
+            _ => self.clone(),
+        }
+    }
+}
+
+impl<T: Clone + Interpolate + PartialEq> Evaluated<T> {
+    /// An interrupted transition contributes its current value until it ends.
+    pub(crate) fn transition_to(self, to: Self, t: f64, zoom: f64) -> Self {
+        match (&self, &to) {
+            (Self::Constant(_), Self::Constant(_)) => self.interpolate(&to, t),
+            (Self::CrossFaded(_), _) | (_, Self::CrossFaded(_)) => self,
+            _ if self == to => to,
+            (Self::Transition(previous), _) if previous.to == to => self,
             _ if T::FEATURE_TRANSITION
                 && !(self.dependencies() | to.dependencies()).intersects(Dependency::ELEVATION) =>
             {
-                Evaluated::Transition(Box::new(Transition {
-                    from: self.clone(),
-                    to: to.clone(),
-                    progress: t as f32,
-                    zoom: 0.0,
-                }))
+                Self::Transition(Box::new(Transition { from: self, to, progress: t as f32, zoom }))
             }
-            (_, Evaluated::PerFeature { .. }) => to.clone(),
-            _ => self.clone(),
+            (_, Self::PerFeature { .. }) => to,
+            _ => self,
         }
     }
 }

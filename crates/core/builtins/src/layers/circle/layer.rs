@@ -2,7 +2,6 @@ use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
 use mln_engine::draw::rows::{FeatureRowVertex, FeatureRows};
 use mln_engine::draw::{Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Textures, VertexBinding};
-use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_vertices,
@@ -223,12 +222,7 @@ impl Layer for RenderCircleLayer {
         let mut bindings = vec![VertexBinding::of::<CircleLayoutVertex>(&vertices)];
         let rows = if shader.includes(Variants::PerVertex) {
             bindings.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
-            Some(FeatureRows::upload(
-                res,
-                geometry,
-                &binders.interleaved_vertex_buffer,
-                binders.depends_on_feature_state(),
-            )?)
+            Some(FeatureRows::upload(res, geometry, &binders.interleaved_vertex_buffer)?)
         } else {
             None
         };
@@ -297,7 +291,6 @@ impl Layer for RenderCircleLayer {
             };
             let res = &mut cx.res;
             if changes.paint
-                && binders.depends_on_feature_state()
                 && let Some(rows) = &draw.rows
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);

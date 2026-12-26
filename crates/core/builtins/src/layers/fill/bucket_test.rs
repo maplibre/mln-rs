@@ -109,7 +109,7 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
         let binders = bucket.paint_property_binders.get("fill").unwrap();
         assert!(!binders.depends_on_feature_state());
         let buffer = &binders.interleaved_vertex_buffer;
-        assert!(FeatureRows::upload(res, &geometry, buffer, false).is_some());
+        assert!(FeatureRows::upload(res, &geometry, buffer).is_some());
         assert_eq!(buffer.shared_vertex_vector.len(), 16);
         assert!(buffer.shared_vertex_vector.is_moved() && buffer.shared_vertex_vector.data().is_empty());
     });
@@ -162,7 +162,7 @@ fn a_fill_bucket_keeps_the_paint_data_that_feature_state_rewrites() {
         let binders = bucket.paint_property_binders.get("fill").unwrap();
         assert!(binders.depends_on_feature_state());
         let buffer = &binders.interleaved_vertex_buffer;
-        assert!(FeatureRows::upload(res, &geometry, buffer, true).is_some());
+        assert!(FeatureRows::upload(res, &geometry, buffer).is_some());
         assert!(!buffer.shared_vertex_vector.is_moved());
         assert_eq!(buffer.shared_vertex_vector.data().len(), 16);
     });
