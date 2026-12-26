@@ -689,15 +689,11 @@ impl RenderHeatmapLayer {
                 .heatmap_radius
                 .statistics
                 .max()
-                .unwrap_or_else(|| {
-                    evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-                })
+                .unwrap_or_else(|| *evaluated.heatmap_radius.uniform())
                 .min(MAX_HEATMAP_RADIUS)
         };
         let max_weight = |binders: &HeatmapBinders| {
-            binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
-                evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
-            })
+            binders.heatmap_weight.statistics.max().unwrap_or_else(|| *evaluated.heatmap_weight.uniform())
         };
         // All tiles share the density target. On unsigned targets reserve
         // room for overlapping fills and their edges before cancellation.
@@ -881,11 +877,8 @@ impl RenderHeatmapLayer {
         density_range: f32,
     ) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
-            radius: evaluated
-                .heatmap_radius
-                .constant_or(&HeatmapPaintProperties::default_heatmap_radius())
-                .min(MAX_HEATMAP_RADIUS),
+            weight: *evaluated.heatmap_weight.uniform(),
+            radius: evaluated.heatmap_radius.uniform().min(MAX_HEATMAP_RADIUS),
             intensity: *evaluated.heatmap_intensity.uniform(),
             density_range,
         }

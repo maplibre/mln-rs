@@ -1159,13 +1159,13 @@ impl RenderLineLayer {
     ) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
-            color: evaluated.line_color.constant_or(&LinePaintProperties::default_line_color()).to_premultiplied(),
-            blur: evaluated.line_blur.constant_or(&LinePaintProperties::default_line_blur()),
-            opacity: evaluated.line_opacity.constant_or(&LinePaintProperties::default_line_opacity()),
-            gapwidth: evaluated.line_gap_width.constant_or(&LinePaintProperties::default_line_gap_width()),
-            offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
-            width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
-            floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
+            color: evaluated.line_color.uniform().to_premultiplied(),
+            blur: *evaluated.line_blur.uniform(),
+            opacity: *evaluated.line_opacity.uniform(),
+            gapwidth: *evaluated.line_gap_width.uniform(),
+            offset: *evaluated.line_offset.uniform(),
+            width: *evaluated.line_width.uniform(),
+            floorwidth: *evaluated.line_floor_width.uniform(),
             lighting_mix: if raised {
                 frame.light.resolved_ground_lighting_mix(*evaluated.line_lighting_mix.uniform())
             } else {

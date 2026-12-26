@@ -16,7 +16,6 @@ use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
 use mln_style::layers::Circle;
-use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
 use crate::layers::circle::bucket::{CircleBinders, CircleLayoutVertex};
@@ -302,12 +301,13 @@ impl Layer for RenderCircleLayer {
                 draw.mesh.set_paint(res, &height_binding(&buffer, "ground_height"));
             }
             let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, draw.row_layout, cx.frame);
-            let max_radius = binders.circle_radius.statistics.max().unwrap_or_else(|| {
-                evaluated.circle_radius.constant_or(&CirclePaintProperties::default_circle_radius())
-            });
-            let max_stroke = binders.circle_stroke_width.statistics.max().unwrap_or_else(|| {
-                evaluated.circle_stroke_width.constant_or(&CirclePaintProperties::default_circle_stroke_width())
-            });
+            let max_radius =
+                binders.circle_radius.statistics.max().unwrap_or_else(|| *evaluated.circle_radius.uniform());
+            let max_stroke = binders
+                .circle_stroke_width
+                .statistics
+                .max()
+                .unwrap_or_else(|| *evaluated.circle_stroke_width.uniform());
             let use_grid = is_globe
                 && pitch_with_map
                 && !bucket.segments.is_empty()

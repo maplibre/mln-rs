@@ -1659,17 +1659,12 @@ impl RenderFillExtrusionLayer {
         let crossfade = layer.crossfade;
         let occlusion = Occlusion::of(layer);
         // The one color of every roof, where the layer has one.
-        let roof_color = evaluated.fill_extrusion_roof_color.constant().filter(|color| *color != Color::NONE);
+        let roof_color = *evaluated.fill_extrusion_roof_color.uniform();
         let frame_rx = shadow.map_or_default(FrameShadow::frame_receiver);
         FillExtrusionPropsUBO {
-            color: evaluated
-                .fill_extrusion_color
-                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_color())
-                .to_premultiplied(),
-            roof_color: roof_color.map_or([-1.0; 4], Color::to_premultiplied),
-            roof_height: evaluated
-                .fill_extrusion_roof_height
-                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_roof_height()),
+            color: evaluated.fill_extrusion_color.uniform().to_premultiplied(),
+            roof_color: if roof_color == Color::NONE { [-1.0; 4] } else { roof_color.to_premultiplied() },
+            roof_height: *evaluated.fill_extrusion_roof_height.uniform(),
             ambient_light: light.ambient().map_or([0.0; 4], |(color, intensity)| {
                 let [r, g, b, _] = color.to_premultiplied();
                 [r * intensity, g * intensity, b * intensity, 1.0]
@@ -1677,12 +1672,8 @@ impl RenderFillExtrusionLayer {
             light_color: FillExtrusionBucket::light_color(light),
             wall_occlusion_intensity: occlusion.wall_intensity,
             light_position: light_position(light, state),
-            base: evaluated
-                .fill_extrusion_base
-                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_base()),
-            height: evaluated
-                .fill_extrusion_height
-                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_height()),
+            base: *evaluated.fill_extrusion_base.uniform(),
+            height: *evaluated.fill_extrusion_height.uniform(),
             light_intensity: FillExtrusionBucket::light_intensity(light),
             vertical_gradient: if *evaluated.fill_extrusion_vertical_gradient.uniform() { 1.0 } else { 0.0 },
             opacity,
