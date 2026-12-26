@@ -17,7 +17,7 @@ use crate::text::bidi;
 use crate::text::constants::ONE_EM;
 use crate::text::glyph::{
     Bounds, Glyph, GlyphFont, GlyphID, GlyphLayout, GlyphPaint, GlyphPositions, PositionedContent, PositionedGlyph,
-    PositionedLine, Shaping, pbf_code,
+    PositionedLine, Shaping, StackGlyphs, pbf_code,
 };
 use crate::text::line_breaks::determine_line_breaks;
 use crate::text::shaper::{GlyphAdjust, ShapeDirection};
@@ -225,6 +225,7 @@ struct LineChar<'a> {
     c: char,
     section_index: usize,
     section: &'a Section,
+    positions: StackGlyphs<'a>,
     /// The glyph that draws it: its glyph PBF glyph, or its glyph of a
     /// section that a font face shaped. `None` for an image, a character
     /// beyond the BMP, or past the glyphs of its shaping.
@@ -270,20 +271,17 @@ impl<'a> Line<'a> {
         self.slice(start..end)
     }
 
-    /// The largest scale of a section of the line's characters.
-    fn max_scale(&self) -> f32 {
-        self.styles.iter().map(|&style| self.sections[usize::from(style)].scale()).fold(0.0, f32::max)
-    }
-
-    fn chars(self) -> impl Iterator<Item = LineChar<'a>> {
+    fn chars(self, glyphs: &'a GlyphPositions) -> impl Iterator<Item = LineChar<'a>> {
         // A shaped section's glyphs are contiguous, from its first character.
         let mut section_start = 0;
+        let mut positions = StackGlyphs::default();
         (0..self.len()).map(move |i| {
             let section_index = usize::from(self.styles[i]);
-            if i > 0 && self.styles[i - 1] != self.styles[i] {
-                section_start = i;
-            }
             let section = &self.sections[section_index];
+            if i == 0 || self.styles[i - 1] != self.styles[i] {
+                section_start = i;
+                positions = section.options().map(|opts| glyphs.for_stack(opts.font_stack_hash)).unwrap_or_default();
+            }
             let c = self.text[i];
             let (glyph, adjust) = match section {
                 Section::Shaped { shaped, .. } => {
@@ -293,7 +291,7 @@ impl<'a> Line<'a> {
                 Section::Text(_) => (GlyphID::from_char(c), None),
                 Section::Image { .. } => (None, None),
             };
-            LineChar { c, section_index, section, glyph, adjust }
+            LineChar { c, section_index, section, positions, glyph, adjust }
         })
     }
 }
@@ -307,18 +305,16 @@ pub(crate) fn glyph_advances<'a>(
     images: &'a ImagePositions,
     text_size: f32,
 ) -> impl Iterator<Item = f32> + 'a {
-    Line::new(text.styled_text(), text.sections()).chars().map(move |c| match c.section {
+    Line::new(text.styled_text(), text.sections()).chars(glyphs).map(move |c| match c.section {
         Section::Shaped { options, .. } => {
             // A glyph without an advance takes no spacing either.
             let advance = c.adjust.map_or(0.0, |adjust| adjust.advance);
             if advance > 0.01 { advance * options.scale + spacing } else { 0.0 }
         }
-        Section::Text(options) => {
-            match c.glyph.and_then(|glyph| glyphs.lookup(options.font_stack_hash, glyph, options.color_scale)) {
-                Some(glyph) => glyph.metrics.advance as f32 * options.scale + spacing,
-                None => 0.0,
-            }
-        }
+        Section::Text(options) => match c.glyph.and_then(|glyph| c.positions.lookup(glyph, options.color_scale)) {
+            Some(glyph) => glyph.metrics.advance as f32 * options.scale + spacing,
+            None => 0.0,
+        },
         Section::Image { id, .. } => {
             images.get(id).map_or(0.0, |image| image.display_size()[0] * ONE_EM / text_size + spacing)
         }
@@ -328,6 +324,8 @@ pub(crate) fn glyph_advances<'a>(
 /// The room a line's content takes across the line: its largest glyph or
 /// image.
 struct LineContentSize {
+    /// The largest section scale on the line.
+    max_scale: f32,
     /// The height of a horizontal line.
     horizontal_height: f32,
     /// The width of a vertical line.
@@ -335,12 +333,14 @@ struct LineContentSize {
 }
 
 impl LineContentSize {
-    fn new(line: Line<'_>, images: &ImagePositions, text_size: f32, max_scale: f32) -> Self {
-        let max_glyph_size = max_scale * ONE_EM;
+    fn new(line: Line<'_>, images: &ImagePositions, text_size: f32) -> Self {
+        let mut max_scale = 0.0_f32;
         let image_scale = ONE_EM / text_size;
         let (mut max_width, mut max_height) = (0.0_f32, 0.0_f32);
-        for i in 0..line.len() {
-            if let Section::Image { id, .. } = line.section(i)
+        for run in line.styles.chunk_by(|a, b| a == b) {
+            let section = &line.sections[usize::from(run[0])];
+            max_scale = max_scale.max(section.scale());
+            if let Section::Image { id, .. } = section
                 && let Some(image) = images.get(id)
             {
                 let [width, height] = image.display_size();
@@ -348,7 +348,9 @@ impl LineContentSize {
                 max_height = max_height.max(height);
             }
         }
+        let max_glyph_size = max_scale * ONE_EM;
         LineContentSize {
+            max_scale,
             horizontal_height: max_glyph_size.max(max_height * image_scale),
             vertical_width: max_glyph_size.max(max_width * image_scale),
         }
@@ -492,17 +494,16 @@ struct ShapedLine {
 
 impl LineShaper<'_> {
     /// Places the glyphs of `line`, which isn't empty, on a line at `y`.
-    fn shape_line(&self, line: Line<'_>, y: f32, max_scale: f32) -> ShapedLine {
+    fn shape_line(&self, line: Line<'_>, y: f32, content_size: &LineContentSize) -> ShapedLine {
         let options = self.options;
         let spacing = options.spacing;
-        let content_size = LineContentSize::new(line, self.images, options.text_size_at_bucket_zoom, max_scale);
         let vertical_text = options.writing_mode == TextWritingModeType::Vertical;
         let upright = (vertical_text && !options.allow_vertical_placement).then(|| upright_line_characters(line));
 
         let mut glyphs = Vec::with_capacity(line.len());
         let mut x = 0.0;
         let mut image_overflow = 0.0_f32;
-        for (i, c) in line.chars().enumerate() {
+        for (i, c) in line.chars(self.glyphs).enumerate() {
             let (content, vertical, rect, metrics, scale, baseline_offset, advance, vertical_advance, offset);
             match c.section {
                 Section::Text(section) | Section::Shaped { options: section, .. } => {
@@ -530,7 +531,7 @@ impl LineShaper<'_> {
                         glyph = GlyphID::with_type(form, section.font);
                     }
 
-                    let Some(position) = self.glyphs.lookup(section.font_stack_hash, glyph, section.color_scale) else {
+                    let Some(position) = c.positions.lookup(glyph, section.color_scale) else {
                         continue;
                     };
                     content = PositionedContent::Glyph(glyph);
@@ -579,8 +580,8 @@ impl LineShaper<'_> {
                     offset = Vec2::ZERO;
                     // An image taller than an em at the line's largest scale
                     // pushes the line down.
-                    image_overflow =
-                        image_overflow.max((if vertical { width } else { height }) * scale - ONE_EM * max_scale);
+                    image_overflow = image_overflow
+                        .max((if vertical { width } else { height }) * scale - ONE_EM * content_size.max_scale);
                 }
             }
 
@@ -631,8 +632,9 @@ fn shape_lines(
             continue;
         }
 
-        let max_scale = line.max_scale();
-        let ShapedLine { glyphs: mut line_glyphs, end_x, image_overflow } = shaper.shape_line(line, y, max_scale);
+        let content_size = LineContentSize::new(line, images, options.text_size_at_bucket_zoom);
+        let max_scale = content_size.max_scale;
+        let ShapedLine { glyphs: mut line_glyphs, end_x, image_overflow } = shaper.shape_line(line, y, &content_size);
         if !line_glyphs.is_empty() {
             // Not counting the spacing after the last glyph.
             max_line_length = max_line_length.max(end_x - options.spacing);

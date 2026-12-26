@@ -877,25 +877,31 @@ impl GlyphPositions {
         self.color.clear();
     }
 
-    /// Returns whether `glyph` (monochrome or color at `scale`) has a resolved
-    /// entry in these positions, including an explicit `None` for a glyph that
-    /// was missing or could not fit in the atlas.
-    #[must_use]
-    pub fn has_glyph(&self, font_stack_hash: FontStackHash, glyph: GlyphID, scale: u8) -> bool {
-        self.glyphs.get(&font_stack_hash).is_some_and(|positions| positions.contains_key(&glyph))
-            || self.color.get(&font_stack_hash).is_some_and(|positions| positions.contains_key(&(glyph, scale)))
+    pub(crate) fn for_stack(&self, stack: FontStackHash) -> StackGlyphs<'_> {
+        StackGlyphs { glyphs: self.glyphs.get(&stack), color: self.color.get(&stack) }
+    }
+}
+
+/// A section's font stack, resolved once for all its characters.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StackGlyphs<'a> {
+    glyphs: Option<&'a BTreeMap<GlyphID, Option<GlyphPosition>>>,
+    color: Option<&'a BTreeMap<(GlyphID, u8), Option<GlyphPosition>>>,
+}
+
+impl<'a> StackGlyphs<'a> {
+    /// A monochrome entry answers every scale. An explicit `None` also
+    /// answers the request: the glyph was missing or did not fit.
+    pub(crate) fn has_glyph(self, glyph: GlyphID, scales: u8) -> bool {
+        self.glyphs.is_some_and(|map| map.contains_key(&glyph))
+            || self.color.is_some_and(|map| color_scales(scales).all(|scale| map.contains_key(&(glyph, scale))))
     }
 
-    /// Looks up `glyph` for `font_stack_hash` and `scale`, checking color
-    /// positions `(glyph, scale)` first and then monochrome SDF positions.
-    #[must_use]
-    pub fn lookup(&self, font_stack_hash: FontStackHash, glyph: GlyphID, scale: u8) -> Option<&GlyphPosition> {
-        if !self.color.is_empty()
-            && let Some(pos) = self.color.get(&font_stack_hash).and_then(|m| m.get(&(glyph, scale)))
-        {
+    pub(crate) fn lookup(self, glyph: GlyphID, scale: u8) -> Option<&'a GlyphPosition> {
+        if let Some(pos) = self.color.and_then(|map| map.get(&(glyph, scale))) {
             return pos.as_ref();
         }
-        self.glyphs.get(&font_stack_hash)?.get(&glyph)?.as_ref()
+        self.glyphs?.get(&glyph)?.as_ref()
     }
 }
 

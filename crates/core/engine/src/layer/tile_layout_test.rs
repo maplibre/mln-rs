@@ -126,7 +126,19 @@ fn satisfied_by_checks_per_glyph_pbf_color_scales_and_missing_color_entries() {
         .insert(stack_hash, BTreeMap::from([((gid_a, 1), Some(GlyphPosition::default())), ((gid_b, 2), None)]));
     assert!(deps.satisfied_by(&resolved));
 
-    // Removing B@2x leaves B unsatisfied.
+    // A also needs 2x. A different glyph at that scale cannot answer it.
+    deps.glyphs.record_pbf_glyphs(&stack, 2, [gid_a]);
+    assert!(!deps.satisfied_by(&resolved));
+    resolved.glyphs.color.get_mut(&stack_hash).unwrap().insert((gid_a, 2), None);
+    assert!(deps.satisfied_by(&resolved));
+
+    // One size-independent glyph answers both scales.
+    let gid_c = GlyphID::from_char('C').unwrap();
+    deps.glyphs.record_pbf_glyphs(&stack, 1, [gid_c]);
+    deps.glyphs.record_pbf_glyphs(&stack, 4, [gid_c]);
+    resolved.glyphs.glyphs.entry(stack_hash).or_default().insert(gid_c, Some(GlyphPosition::default()));
+    assert!(deps.satisfied_by(&resolved));
+
     resolved.glyphs.color.get_mut(&stack_hash).unwrap().remove(&(gid_b, 2));
     assert!(!deps.satisfied_by(&resolved));
 }

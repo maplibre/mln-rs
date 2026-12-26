@@ -562,8 +562,8 @@ fn oversized_color_glyph_records_explicit_missing_position() {
 
     let (glyph_page, _) = atlas.pack_tile(&GlyphMap::new(), &color_glyphs, &ImageMap::new(), &ImageMap::new());
     assert_eq!(glyph_page.positions.color[&0].get(&(color_id, 2)), Some(&None));
-    assert!(glyph_page.positions.has_glyph(0, color_id, 2));
-    assert_eq!(glyph_page.positions.lookup(0, color_id, 2), None);
+    assert!(glyph_page.positions.for_stack(0).has_glyph(color_id, 2));
+    assert_eq!(glyph_page.positions.for_stack(0).lookup(color_id, 2), None);
     assert!(!glyph_page.overflowed, "an individually oversized glyph never fits even alone");
 }
 
@@ -604,7 +604,7 @@ fn collective_rgba_overflow_sets_overflowed_flag_and_shrunk_set_succeeds() {
     let single = ColorGlyphMap::from([(0, ColorGlyphs::from([((g1.id, 1), Arc::clone(&g1))]))]);
     let (shrunk_page, _) = atlas.pack_tile(&GlyphMap::new(), &single, &ImageMap::new(), &ImageMap::new());
     assert!(!shrunk_page.overflowed);
-    assert!(shrunk_page.positions.lookup(0, g1.id, 1).is_some());
+    assert!(shrunk_page.positions.for_stack(0).lookup(g1.id, 1).is_some());
 }
 
 #[test]
@@ -632,7 +632,8 @@ fn legacy_shaper_color_glyph_in_monochrome_map_packs_onto_rgba_page() {
     let (glyph_page, image_page) = atlas.pack_tile(&glyphs, &ColorGlyphMap::new(), &ImageMap::new(), &ImageMap::new());
     assert!(!glyph_page.overflowed);
     assert_eq!(image_page.lease.texture_handles().len(), 1, "legacy RGBA glyph packs onto RGBA page");
-    let pos = glyph_page.positions.lookup(0, color_id, DEFAULT_COLOR_SCALE).expect("legacy RGBA glyph position");
+    let pos =
+        glyph_page.positions.for_stack(0).lookup(color_id, DEFAULT_COLOR_SCALE).expect("legacy RGBA glyph position");
     assert!(pos.metrics.paint.is_color());
     assert_eq!(pos.rect.w, 10);
     assert_eq!(pos.rect.h, 10);

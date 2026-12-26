@@ -214,28 +214,14 @@ impl SymbolLayout {
             let mut text_offset = [0.0_f32, 0.0_f32];
             let mut icon_offset = [0.0_f32, 0.0_f32];
             let mut variable_anchors = None;
-            let layout_text_size = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
-            let layout_text_size_at_bucket_zoom_level = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
+            let [bucket_size, layout_size] = layout_feature.text_sizes;
             let layout_icon_size = evaluate_size(
                 &self.icon_size,
                 &feature_context(zoom + 1.0, feature, &canonical, &world),
                 SymbolLayoutProperties::default_icon_size(),
             );
-            let shaping_text_size =
-                if layout_text_size > 0.0 { layout_text_size } else { layout_text_size_at_bucket_zoom_level };
-            let shaping_bucket_text_size = if layout_text_size_at_bucket_zoom_level > 0.0 {
-                layout_text_size_at_bucket_zoom_level
-            } else {
-                shaping_text_size
-            };
+            let shaping_text_size = if layout_size > 0.0 { layout_size } else { bucket_size };
+            let shaping_bucket_text_size = if bucket_size > 0.0 { bucket_size } else { shaping_text_size };
 
             if let Some(text) = layout_feature.formatted_text.as_ref()
                 && shaping_text_size > 0.0

@@ -334,17 +334,16 @@ impl SymbolLayout {
         let font_faces = cx.font_faces();
         let available_images = cx.available_images();
         let unavailable_images = cx.unavailable_images();
-        let uniform_text_size = if this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()) {
-            let ctx_cur =
-                EvaluationContext::new(zoom).with_canonical_tile_id(Some(&canonical_id)).with_world(Some(world));
-            let ctx_next =
-                EvaluationContext::new(zoom + 1.0).with_canonical_tile_id(Some(&canonical_id)).with_world(Some(world));
-            let s_cur = evaluate_size(&this.text_size, &ctx_cur, SymbolLayoutProperties::default_text_size());
-            let s_next = evaluate_size(&this.text_size, &ctx_next, SymbolLayoutProperties::default_text_size());
-            Some(s_cur.max(s_next))
-        } else {
-            None
+        let text_sizes = |feature: Option<&dyn GeometryTileFeature>| {
+            [zoom, zoom + 1.0].map(|z| {
+                let context = EvaluationContext::with_zoom_feature(z, feature)
+                    .with_canonical_tile_id(Some(&canonical_id))
+                    .with_world(Some(world));
+                evaluate_size(&this.text_size, &context, SymbolLayoutProperties::default_text_size())
+            })
         };
+        let uniform_text_sizes =
+            this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()).then(|| text_sizes(None));
         let context = cx.filter_context().with_font_faces(font_faces.map(|faces| &**faces));
         let selection = cx.select(&geometry_layer, context);
         let mut glyph_type_tables = GlyphTypeTables::new(font_faces.cloned(), cx.has_glyphs());
@@ -355,6 +354,7 @@ impl SymbolLayout {
         // lines don't reach it, so it takes none of its symbols.
         let mut joining = Vec::new();
         let mut add = |mut ft: SymbolFeature, feature: &dyn GeometryTileFeature, joins: bool| {
+            ft.text_sizes = uniform_text_sizes.unwrap_or_else(|| text_sizes(Some(feature)));
             if has_text {
                 let formatted = layout.text_field.evaluate(
                     &EvaluationContext::with_zoom_feature(zoom, Some(feature))
@@ -371,21 +371,8 @@ impl SymbolLayout {
                 } else {
                     Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, feature, &canonical_id, world)))
                 };
-                let feature_text_size = if let Some(size) = uniform_text_size {
-                    size
-                } else {
-                    let size_cur = evaluate_size(
-                        &this.text_size,
-                        &feature_context(zoom, feature, &canonical_id, world),
-                        SymbolLayoutProperties::default_text_size(),
-                    );
-                    let size_next = evaluate_size(
-                        &this.text_size,
-                        &feature_context(zoom + 1.0, feature, &canonical_id, world),
-                        SymbolLayoutProperties::default_text_size(),
-                    );
-                    size_cur.max(size_next)
-                };
+                let [current, next] = ft.text_sizes;
+                let feature_text_size = current.max(next);
 
                 let mut formatted_text = TaggedString::default();
                 // Vertical layout reads the runs of a label that stands

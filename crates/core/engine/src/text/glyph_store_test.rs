@@ -1845,11 +1845,11 @@ fn color_glyph_alpha_fallback_is_sdf_transformed_and_scale_scoped() {
     let mut atlas = DynamicTextureAtlas::new(512);
     let (glyph_page, _) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
-    let pos_2x = glyph_page.positions.lookup(stack_hash, mono_id, 2).expect("2x fallback packed");
+    let pos_2x = glyph_page.positions.for_stack(stack_hash).lookup(mono_id, 2).expect("2x fallback packed");
     assert!(!pos_2x.metrics.paint.is_color(), "fallback must pack as an alpha SDF glyph");
     assert!(pos_2x.rect.w > 0 && pos_2x.rect.h > 0);
     assert!(
-        !glyph_page.positions.has_glyph(stack_hash, mono_id, 4),
+        !glyph_page.positions.for_stack(stack_hash).has_glyph(mono_id, 4),
         "fallback at 2x must not satisfy a later 4x request"
     );
 }
@@ -1872,7 +1872,8 @@ fn tiles_share_the_atlas_bin_of_a_local_color_fallback() {
         let answer = fixture.answered(dependencies(&['V']));
         let (glyphs, images) =
             atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::new(), &ImageMap::new());
-        let pos = glyphs.positions.lookup(font_stack_hash(&test_stack()), gid('V'), DEFAULT_COLOR_SCALE).unwrap();
+        let pos =
+            glyphs.positions.for_stack(font_stack_hash(&test_stack())).lookup(gid('V'), DEFAULT_COLOR_SCALE).unwrap();
         assert!(pos.metrics.paint.is_color());
         (images.lease, pos.rect)
     };
@@ -2189,7 +2190,7 @@ fn legacy_shaper_returning_color_bitmap_from_rasterize_packs_onto_rgba_page() {
     let mut atlas = DynamicTextureAtlas::new(512);
     let (glyph_page, image_page) =
         atlas.pack_tile(&answer.glyphs, &answer.color_glyphs, &ImageMap::default(), &ImageMap::default());
-    let pos = glyph_page.positions.lookup(stack_hash, id, 2).expect("legacy color glyph packed");
+    let pos = glyph_page.positions.for_stack(stack_hash).lookup(id, 2).expect("legacy color glyph packed");
     assert!(pos.metrics.paint.is_color());
     assert!(pos.rect.w > 0 && pos.rect.h > 0);
     assert_eq!(image_page.lease.texture_handles().len(), 1);

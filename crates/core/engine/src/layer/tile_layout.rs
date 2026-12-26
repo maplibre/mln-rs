@@ -25,7 +25,7 @@ use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
-use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions, color_scales};
+use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{LayerSource, OverscaledTileID, TileData, TileLayers};
@@ -106,12 +106,11 @@ impl Dependencies {
     /// settled.
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
-            let stack_hash = font_stack_hash(font_stack);
-            ids.iter()
-                .all(|(&id, &mask)| color_scales(mask).all(|scale| resolved.glyphs.has_glyph(stack_hash, id, scale)))
+            let positions = resolved.glyphs.for_stack(font_stack_hash(font_stack));
+            ids.iter().all(|(&id, &mask)| positions.has_glyph(id, mask))
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
-            let stack_hash = font_stack_hash(font_stack);
+            let positions = resolved.glyphs.for_stack(font_stack_hash(font_stack));
             let shaped = resolved.shaping.get(font_stack);
             types.iter().all(|(key, texts)| {
                 let shaped = shaped.and_then(|shaped| shaped.get(key));
@@ -123,7 +122,7 @@ impl Dependencies {
                         if glyph_id.code == 0 && glyph_id.font != crate::text::glyph::GlyphFont::FontPBF {
                             return true;
                         }
-                        color_scales(scale_mask).all(|scale| resolved.glyphs.has_glyph(stack_hash, glyph_id, scale))
+                        positions.has_glyph(glyph_id, scale_mask)
                     })
                 })
             })
