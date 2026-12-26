@@ -13,9 +13,8 @@ pub trait Window: HasWindowHandle + HasDisplayHandle + Send + Sync {}
 impl<T: HasWindowHandle + HasDisplayHandle + Send + Sync + ?Sized> Window for T {}
 
 /// `window` with its Win32 module instance (`GWLP_HINSTANCE`) filled in when
-/// it hands out a Win32 handle without one: `wgpu`'s Vulkan backend requires
-/// `hinstance` to create a Win32 surface even though `raw-window-handle`
-/// leaves it optional.
+/// it hands out a Win32 handle without one: Vulkan's Win32 surface requires
+/// `hinstance` even though `raw-window-handle` leaves it optional.
 #[must_use]
 pub fn with_win32_hinstance(window: Arc<dyn Window>) -> Arc<dyn Window> {
     #[cfg(windows)]
