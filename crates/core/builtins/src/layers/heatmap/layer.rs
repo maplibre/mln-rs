@@ -480,21 +480,6 @@ impl Layer for RenderHeatmapLayer {
     }
 }
 
-/// While siblings load, use the whole parent once. Sparse parents can
-/// persist, so use their uncovered parts alongside the loaded children.
-fn density_mask<'a>(
-    tile: &FrameTile<'a, RenderHeatmapLayer>,
-    sparse: bool,
-    min_zoom: u8,
-    loaded: impl Fn(&OverscaledTileID) -> bool,
-) -> &'a TileMask {
-    if sparse {
-        return tile.mask();
-    }
-    let id = tile.id();
-    if (min_zoom..id.canonical.z).rev().any(|z| loaded(&id.scaled_to(z))) { &TileMask::Empty } else { &TileMask::Whole }
-}
-
 impl RenderHeatmapLayer {
     fn meshes(
         &mut self,
@@ -635,15 +620,13 @@ impl RenderHeatmapLayer {
         }
 
         let layer_id = &cx.base.style.base().id;
-        let min_zoom = render_tiles.iter().map(|tile| tile.id().canonical.z).min().unwrap_or(0);
         let mut min_point_line: Option<f32> = None;
         let mut min_polygon: Option<f32> = None;
         for tile in render_tiles {
             let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
                 continue;
             };
-            let mask = density_mask(tile, render_data.geometry().sparse(), min_zoom, |id| cx.tiles.get(id).is_some());
-            if mask.is_empty() {
+            if tile.mask().is_empty() {
                 continue;
             }
             let (pl, poly) = render_data.bucket.min_radius_by_kind(layer_id, constant);
@@ -698,14 +681,13 @@ impl RenderHeatmapLayer {
         // All tiles share the density target. On unsigned targets reserve
         // room for overlapping fills and their edges before cancellation.
         let mut density_range = if split_density { 4.0_f32 } else { 0.0 };
-        let min_zoom = render_tiles.iter().map(|tile| tile.id().canonical.z).min().unwrap_or(0);
         for tile in render_tiles {
             let tile_id = tile.id();
 
             let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
                 continue;
             };
-            let mask = density_mask(tile, render_data.geometry().sparse(), min_zoom, |id| tiles.get(id).is_some());
+            let mask = tile.mask();
             if mask.is_empty() {
                 continue;
             }

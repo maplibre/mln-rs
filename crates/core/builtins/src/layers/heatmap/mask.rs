@@ -1,6 +1,7 @@
 //! Cut a fallback tile's input to the parts that its descendants leave it.
 //! A kernel can still spread past the cut, including into an empty tile.
 
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::TileMask;
 use mln_engine::tile::cut::clip_ring;
 use mln_style::constants::EXTENT;
@@ -10,6 +11,36 @@ use super::bucket::{HeatmapBucket, HeatmapLayoutVertex};
 use super::shape::{Shape, ShapeBucket};
 use crate::layers::clip_lines::clip_to_box;
 use crate::layers::segments::add_point_quads;
+
+/// Clipped pieces read the original feature's paint. The GPU owns the
+/// per-vertex indices, so keep only the end of each feature's run on the CPU.
+fn rows(ends: &[u32]) -> impl Iterator<Item = FeatureRowVertex> {
+    let mut start = 0;
+    ends.iter().enumerate().flat_map(move |(row, &end)| {
+        let range = start..end;
+        start = end;
+        range.map(move |_| FeatureRowVertex { row: row as u32 })
+    })
+}
+
+/// The uncovered rectangles are disjoint. Most segments fit entirely
+/// in one of them, so stop as soon as one keeps the whole segment.
+fn clip_segment(lines: &mut ShapeBucket, a: [i16; 2], b: [i16; 2], bounds: &[[i16; 4]]) {
+    let segment = [a, b].map(|[x, y]| Point::new(x, y));
+    let [min_x, min_y] = [a[0].min(b[0]), a[1].min(b[1])];
+    let [max_x, max_y] = [a[0].max(b[0]), a[1].max(b[1])];
+    for &[left, top, right, bottom] in bounds {
+        if max_x < left || min_x >= right || max_y < top || min_y > bottom {
+            continue;
+        }
+        if let Some(clipped) = clip_to_box(segment, left, top, right, bottom, bottom == EXTENT as i16) {
+            lines.segment(clipped);
+            if clipped == segment {
+                break;
+            }
+        }
+    }
+}
 
 /// The intersection of a triangle with a box is convex. The internal
 /// edges of its triangle fan cancel in the density.
@@ -46,13 +77,14 @@ impl HeatmapBucket {
             })
             .collect();
         if !self.centers.is_empty() {
-            let features = self.features.data();
-            let points = self.centers.iter().enumerate().filter_map(|(i, &[x, y])| {
+            let mut features = rows(&self.row_ends);
+            let points = self.centers.iter().filter_map(|&[x, y]| {
+                let row = features.next();
                 if !bounds.iter().any(|&[l, t, r, b]| (l..r).contains(&x) && (t..b).contains(&y)) {
                     return None;
                 }
-                if let Some(row) = features.get(i * 4) {
-                    result.features.get_mut().extend([*row; 4]);
+                if let Some(row) = row {
+                    result.features.get_mut().extend([row; 4]);
                 }
                 Some(Point::new(x, y))
             });
@@ -64,23 +96,20 @@ impl HeatmapBucket {
             if matches!(shape.shape, Shape::Boundary | Shape::Fold) {
                 continue;
             }
-            let features = shape.features.data();
+            let mut features = rows(&shape.row_ends);
             let mut pieces = ShapeBucket::new(shape.shape);
             let mut edges = ShapeBucket::new(Shape::Boundary);
-            for (i, &[a, b, c]) in shape.positions.as_chunks::<3>().0.iter().enumerate() {
-                for &rect @ [left, top, right, bottom] in &bounds {
-                    if matches!(shape.shape, Shape::Line) {
-                        let segment = [a, b].map(|[x, y]| Point::new(x, y));
-                        if let Some(clipped) = clip_to_box(segment, left, top, right, bottom, bottom == EXTENT as i16) {
-                            pieces.segment(clipped);
-                        }
-                    } else {
+            for &[a, b, c] in shape.positions.as_chunks::<3>().0 {
+                if matches!(shape.shape, Shape::Line) {
+                    clip_segment(&mut pieces, a, b, &bounds);
+                } else {
+                    for &rect in &bounds {
                         clip_triangle(&mut pieces, &mut edges, [a, b, c], rect);
                     }
                 }
-                if let Some(row) = features.get(i) {
-                    pieces.features.get_mut().resize(pieces.instances.len(), *row);
-                    edges.features.get_mut().resize(edges.instances.len(), *row);
+                if let Some(row) = features.next() {
+                    pieces.features.get_mut().resize(pieces.instances.len(), row);
+                    edges.features.get_mut().resize(edges.instances.len(), row);
                 }
             }
             for group in [pieces, edges] {

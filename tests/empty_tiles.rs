@@ -14,40 +14,12 @@ use mln_rs::mln_style::size::Size;
 use mln_rs::{FeatureState, FeatureStateSelector, PitchLimit};
 use rstest::rstest;
 
-use crate::support::mvt::{bytes_field, varint, varint_field};
+use crate::support::mvt::{full_tile_with_id, tile_with_features};
 use crate::support::{StillMap, pixel, serve};
 
 /// A tile whose layer "l" has one polygon over the whole tile and its buffer.
 fn full_tile() -> Vec<u8> {
     full_tile_with_id(1)
-}
-
-fn full_tile_with_id(id: u64) -> Vec<u8> {
-    // MoveTo(-64, -64); LineTo(+4224, 0), (0, +4224), (-4224, 0); ClosePath
-    // (zigzag-encoded deltas).
-    tile_with_features(&[(id, 3, &[9, 127, 127, 26, 8448, 0, 0, 8448, 8447, 0, 15])])
-}
-
-/// Each feature gives its id, MVT type and geometry commands.
-fn tile_with_features(features: &[(u64, u64, &[u64])]) -> Vec<u8> {
-    let mut layer = Vec::new();
-    varint_field(&mut layer, 15, 2); // version
-    bytes_field(&mut layer, 1, b"l");
-    for &(id, kind, commands) in features {
-        let mut geometry = Vec::new();
-        for &value in commands {
-            varint(&mut geometry, value);
-        }
-        let mut feature = Vec::new();
-        varint_field(&mut feature, 1, id);
-        varint_field(&mut feature, 3, kind);
-        bytes_field(&mut feature, 4, &geometry);
-        bytes_field(&mut layer, 2, &feature);
-    }
-    varint_field(&mut layer, 5, 4096); // extent
-    let mut tile = Vec::new();
-    bytes_field(&mut tile, 3, &layer);
-    tile
 }
 
 /// How tile 1/0/0 answers.
