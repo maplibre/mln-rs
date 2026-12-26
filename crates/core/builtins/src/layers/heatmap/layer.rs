@@ -430,7 +430,7 @@ impl Layer for RenderHeatmapLayer {
                 .with_canonical_tile_id(Some(&region.tile_id.canonical))
                 .with_world(Some(region.view.world()))
                 .with_global_state(region.global_state);
-        let radius = values.evaluated.paint.heatmap_radius.evaluate(&context).clamp(0.0, MAX_HEATMAP_RADIUS);
+        let radius = values.evaluated.paint.heatmap_radius.evaluate_shown(&context).clamp(0.0, MAX_HEATMAP_RADIUS);
         let mode = values.style.layout.heatmap_geometry_mode.as_constant().copied().unwrap_or_default();
         let kind = feature.feature_type();
 

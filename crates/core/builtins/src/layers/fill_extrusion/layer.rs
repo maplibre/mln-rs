@@ -1065,9 +1065,9 @@ impl Layer for RenderFillExtrusionLayer {
             Some(feature),
             Some(feature_state),
         );
-        let base = f64::from(evaluated.fill_extrusion_base.evaluate(&context));
-        let height = f64::from(evaluated.fill_extrusion_height.evaluate(&context)).max(base);
-        let roof_height = f64::from(evaluated.fill_extrusion_roof_height.evaluate(&context));
+        let base = f64::from(evaluated.fill_extrusion_base.evaluate_shown(&context));
+        let height = f64::from(evaluated.fill_extrusion_height.evaluate_shown(&context)).max(base);
+        let roof_height = f64::from(evaluated.fill_extrusion_roof_height.evaluate_shown(&context));
         let mut offset = glam::Vec2::from(*evaluated.fill_extrusion_translate.uniform()) * region.pixels_to_tile_units;
         if *evaluated.fill_extrusion_translate_anchor.uniform() == TranslateAnchorType::Viewport {
             offset = glam::Vec2::from_angle(region.view.bearing_rad() as f32).rotate(offset);
