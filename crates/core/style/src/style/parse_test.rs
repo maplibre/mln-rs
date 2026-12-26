@@ -223,12 +223,16 @@ fn font_options_require_the_experimental_registry_and_prefix() {
         "font-faces": {
             "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "light"}],
             "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "dark",
+                      "org.maplibre.mlnrs:font-feature-settings": {
+                          "zero": 1, "cv01": 2, "liga": 0, "bad": 1, "a\tbz": 1, "frac": -1, "tnum": 0.5, "smcp": 4294967296
+                      },
                       "org.maplibre.mlnrs:font-variation-settings": {
                           "wght": 550, "slnt": -7.5, "FILL": 1, "longer": 1, "a\tbz": 1, "GRAD": "2", "opsz": 1e50
                       },
                       "org.maplibre.mlnrs:override-colors": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
             "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": 3}],
-            "Plain": [{"url": "a.ttf", "font-variation-settings": {"wght": 700}, "base-palette": 1, "override-colors": {"0": "red"}}],
+            "Plain": [{"url": "a.ttf", "font-variation-settings": {"wght": 700}, "font-feature-settings": {"zero": 1},
+                       "base-palette": 1, "override-colors": {"0": "red"}}],
             "Invalid": {"url": "a.ttf"}
         }
     }"##;
@@ -240,6 +244,7 @@ fn font_options_require_the_experimental_registry_and_prefix() {
         assert_eq!(face.palette, FontPalette::Index(0));
         assert_eq!(face.palette_overrides, []);
         assert_eq!(face.variations, []);
+        assert_eq!(face.features, []);
     }
 
     let mut parser = Parser::new(&StyleRegistry::experimental_builtins());
@@ -254,6 +259,8 @@ fn font_options_require_the_experimental_registry_and_prefix() {
     assert_eq!(by_name("Plain").palette, FontPalette::Index(0));
     assert_eq!(by_name("Plain").palette_overrides, []);
     assert_eq!(by_name("Plain").variations, []);
+    assert_eq!(by_name("Plain").features, []);
+    assert_eq!(by_name("Dark").features, [(*b"cv01", 2), (*b"liga", 0), (*b"zero", 1)]);
     assert_eq!(
         by_name("Dark").variations,
         [

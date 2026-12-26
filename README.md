@@ -48,6 +48,10 @@ independent of this setting.
 With the default registry, loading a style warns and skips experimental
 properties. Adding a layer or setting a property explicitly returns an error.
 
+- In a `font-faces` file entry, `org.maplibre.mlnrs:font-feature-settings` sets
+  OpenType features by case-sensitive four-character tag. For example,
+  `{"tnum": 1, "zero": 1}` requests equal-width digits and a slashed zero. Use
+  `0` to disable a feature. Omitted features keep their defaults.
 - In a `font-faces` file entry, `org.maplibre.mlnrs:font-variation-settings`
   sets a variable font's axes, for example `{"wght": 550, "FILL": 1}`. Axis tags
   are case-sensitive. The renderer ignores unsupported axes and clamps values to

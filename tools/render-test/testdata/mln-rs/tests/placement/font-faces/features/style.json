@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 320,
+      "height": 84,
+      "pixelRatio": 2,
+      "description": "The same font draws fine twice. On the right the fi ligature is off and all four characters are full width."
+    }
+  },
+  "font-faces": {
+    "Default": "local://font/NotoSerifCJKjp-Regular.woff2",
+    "Wide": [{
+      "url": "local://font/NotoSerifCJKjp-Regular.woff2",
+      "org.maplibre.mlnrs:font-feature-settings": {"liga": 0, "fwid": 1}
+    }]
+  },
+  "sources": {"point": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#f1f5fa"}},
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "point",
+      "layout": {
+        "text-field": ["format", "fine", {}, "fine", {"text-color": "#1768ba", "text-font": ["literal", ["Wide"]]}],
+        "text-font": ["Default"],
+        "text-size": 40
+      },
+      "paint": {"text-color": "#183452"}
+    }
+  ]
+}
