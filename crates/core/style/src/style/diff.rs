@@ -396,7 +396,7 @@ impl StyleDiff {
         let sources = match old {
             Some(old) if Arc::ptr_eq(old.sources(), new.sources()) => ItemChanges::default(),
             _ => ItemChanges::between(
-                &old.map(|old| sources_by_id(old.sources())).unwrap_or_default(),
+                &old.map_or_default(|old| sources_by_id(old.sources())),
                 &sources_by_id(new.sources()),
                 Source::id,
                 |before, after| before.info().name == after.info().name,
