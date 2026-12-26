@@ -46,6 +46,7 @@ font-face-shaper = [
   "dep:harfrust",
   "dep:png",
   "dep:skrifa",
+  "dep:vello_common",
   "dep:wuff",
 ]
 # MapLibre Tiles (MLT), decoded with mlt-core. Without it, MLT sources draw
@@ -135,6 +136,7 @@ thiserror.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 unicode-properties.workspace = true
+vello_common = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
 
 # Apple's platforms come with SQLite, and an app that links its own copy uses

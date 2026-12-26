@@ -1,25 +1,26 @@
-//! Software rasterizer for OpenType color glyphs:
-//! - `COLRv0` and `COLRv1` (with `CPAL` palettes, overrides, and `0xFFFF`
-//!   foreground tinting) via `skrifa`'s paint graph traversal and
-//!   `ab_glyph_rasterizer`, rasterized at the requested demand-scaled ppem
-//!   bucket (`24, 48, 96, 192 px/em`) in premultiplied linear-light RGB;
-//! - `sbix` and `CBDT`/`CBLC` embedded color bitmap strikes, decoded natively
-//!   and downsampled only when significantly larger than the target ppem.
+//! Color glyphs from OpenType outlines (COLR with CPAL palettes) and embedded
+//! bitmaps (sbix and CBDT). Skrifa visits the paint graph, Vello rasterizes
+//! the clips, and the painter blends in premultiplied linear RGB.
 
 use std::cell::Cell;
 
-use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use skrifa::font::glyph::bitmap::{BitmapGlyph, BitmapSource, Pixels};
 use skrifa::font::glyph::color::{Brush, ColorGlyph, ColorStop, CompositeMode, Extend, PaintSink};
 use skrifa::font::glyph::outline::{DrawOptions, OutlineGlyphs, TransformSink};
 use skrifa::raw::types::{BoundingBox, Matrix};
-use skrifa::{DrawMemory, GlyphId};
+use skrifa::{DrawMemory, GlyphId, PathSink};
+use vello_common::fearless_simd::Level;
+use vello_common::geometry::RectU16;
+use vello_common::kurbo::{Affine, BezPath};
+use vello_common::peniko::Fill;
+use vello_common::strip::visit_strip_fill_segments;
+use vello_common::strip_generator::{StripGenerator, StripStorage};
+use vello_common::tile::Tile;
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphMetrics, GlyphPaint};
-use crate::text::rasterize::{Outline, Segment, flatten_cubic, flatten_quad};
 
 /// OpenType `CPAL` sentinel index meaning the application foreground color.
 const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
@@ -30,16 +31,98 @@ const MAX_DIMENSION: u32 = Glyph::MAX_COLOR_DIMENSION;
 /// Premultiplied linear-light RGBA pixel in `[0.0, 1.0]`.
 type Rgba = [f32; 4];
 
-/// Reusable scratch buffers for rasterizing color glyph masks.
+/// Reuse the path and the rasterizer's allocations across glyphs.
 struct ColrScratch {
-    outline: Outline,
-    rasterizer: Rasterizer,
-    coverage: Vec<f32>,
+    path: BezPath,
+    rasterizer: StripGenerator,
+    coverage: StripStorage,
 }
 
 impl Default for ColrScratch {
     fn default() -> Self {
-        ColrScratch { outline: Outline::default(), rasterizer: Rasterizer::new(0, 0), coverage: Vec::new() }
+        Self {
+            path: BezPath::new(),
+            rasterizer: StripGenerator::new(0, 0, Level::new()),
+            coverage: StripStorage::default(),
+        }
+    }
+}
+
+impl PathSink for ColrScratch {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to((x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to((x, y));
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.path.quad_to((cx, cy), (x, y));
+    }
+
+    fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
+        self.path.curve_to((cx, cy), (dx, dy), (x, y));
+    }
+
+    fn close(&mut self) {
+        self.path.close_path();
+    }
+}
+
+impl ColrScratch {
+    fn mask(&mut self, width: usize, height: usize) -> Clip {
+        const SAMPLES: usize = Tile::WIDTH as usize * Tile::HEIGHT as usize;
+
+        if self.path.is_empty() || !self.path.is_finite() {
+            return Clip::empty();
+        }
+        let bounds = self.path.control_box();
+        let x0 = (bounds.x0.floor() as usize).min(width);
+        let y0 = (bounds.y0.floor() as usize).min(height);
+        let x1 = (bounds.x1.ceil() as usize).min(width);
+        let y1 = (bounds.y1.ceil() as usize).min(height);
+        if x0 >= x1 || y0 >= y1 {
+            return Clip::empty();
+        }
+
+        // One Vello tile per output pixel. Averaging its samples prevents
+        // adjacent contours with opposite windings cancelling at the seam.
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let scale = Affine::scale_non_uniform(f64::from(Tile::WIDTH), f64::from(Tile::HEIGHT));
+        let transform = scale * Affine::translate((-(x0 as f64), -(y0 as f64)));
+        self.rasterizer.reset(w as u16 * Tile::WIDTH, h as u16 * Tile::HEIGHT);
+        self.coverage.clear();
+        self.rasterizer.generate_filled_path(
+            self.path.iter(),
+            Fill::NonZero,
+            transform,
+            None,
+            &mut self.coverage,
+            None,
+        );
+
+        let mut alpha = vec![0.0; w * h];
+        visit_strip_fill_segments(
+            &self.coverage.strips,
+            RectU16::new(0, 0, w as u16, h as u16),
+            &mut alpha,
+            |pixels, strip| {
+                let row = usize::from(strip.tile_y) * w;
+                let pixels = &mut pixels[row + usize::from(strip.tile_x0)..row + usize::from(strip.tile_x1)];
+                let samples = self.coverage.alphas[strip.alpha_idx as usize..].as_chunks::<SAMPLES>().0;
+                for (pixel, values) in pixels.iter_mut().zip(samples) {
+                    let sum: u32 = values.iter().copied().map(u32::from).sum();
+                    *pixel = sum as f32 / (255 * SAMPLES) as f32;
+                }
+            },
+            |pixels, strip| {
+                let row = usize::from(strip.tile_y) * w;
+                pixels[row + usize::from(strip.tile_x0)..row + usize::from(strip.tile_x1)].fill(1.0);
+            },
+        );
+        Clip::Mask { x0, y0, x1, y1, alpha }
     }
 }
 
@@ -601,68 +684,10 @@ impl<'a> SoftwarePainter<'a> {
             .collect()
     }
 
-    /// Rasterizes `segments` (in root font units, y-up) into a tight bitmap
-    /// coverage mask clipped to `(0..width, 0..height)`.
-    fn rasterize_segments(&mut self, segments: &[Segment], bounds: Option<[f32; 4]>, oversample: bool) -> Clip {
-        let Some([fx_min, fy_min, fx_max, fy_max]) = bounds else {
-            return Clip::empty();
-        };
-        if segments.is_empty() {
-            return Clip::empty();
-        }
-        // Convert font-unit bounds (y-up) to bitmap pixel bounds (y-down).
-        let bx_min = fx_min * self.scale - self.left_px;
-        let bx_max = fx_max * self.scale - self.left_px;
-        let by_min = self.top_px - fy_max * self.scale;
-        let by_max = self.top_px - fy_min * self.scale;
-
-        let x0 = (bx_min.floor().max(0.0) as usize).min(self.width);
-        let y0 = (by_min.floor().max(0.0) as usize).min(self.height);
-        let x1 = (bx_max.ceil().max(0.0) as usize).min(self.width);
-        let y1 = (by_max.ceil().max(0.0) as usize).min(self.height);
-        if x0 >= x1 || y0 >= y1 {
-            return Clip::empty();
-        }
-
-        let w = x1 - x0;
-        let h = y1 - y0;
-        let pixel_left = self.left_px + x0 as f32;
-        let pixel_top = self.top_px - y0 as f32;
-        let font_scale = self.scale;
-
-        let mut alpha = vec![0.0f32; w * h];
-        if oversample {
-            let stride = w * 4 + 1;
-            draw_clipped_outline(&mut self.scratch.rasterizer, segments, font_scale, pixel_left, pixel_top, w, h, 4);
-            self.scratch.coverage.clear();
-            self.scratch.coverage.resize(w * h, 0.0);
-            self.scratch.rasterizer.for_each_pixel(|idx, cov| {
-                let x = idx % stride;
-                if x < w * 4 {
-                    let y = idx / stride;
-                    let dst_idx = (y / 4) * w + (x / 4);
-                    if let Some(dst) = self.scratch.coverage.get_mut(dst_idx) {
-                        *dst += cov.clamp(0.0, 1.0);
-                    }
-                }
-            });
-            for (dst, &cov) in alpha.iter_mut().zip(&self.scratch.coverage) {
-                *dst = (cov / 16.0).clamp(0.0, 1.0);
-            }
-        } else {
-            let stride = w + 1;
-            draw_clipped_outline(&mut self.scratch.rasterizer, segments, font_scale, pixel_left, pixel_top, w, h, 1);
-            self.scratch.rasterizer.for_each_pixel(|idx, cov| {
-                let x = idx % stride;
-                if x < w {
-                    let y = idx / stride;
-                    if let Some(dst) = alpha.get_mut(y * w + x) {
-                        *dst = cov.clamp(0.0, 1.0);
-                    }
-                }
-            });
-        }
-        Clip::Mask { x0, y0, x1, y1, alpha }
+    /// Font coordinates have their origin at the baseline and y pointing up.
+    fn bitmap_transform(&self) -> Matrix<f32> {
+        Matrix::from_elements([self.scale, 0.0, 0.0, -self.scale, -self.left_px, self.top_px])
+            * self.current_transform()
     }
 
     /// Evaluates `sample(bx, by)` in inverse-transformed brush space for each
@@ -815,46 +840,28 @@ impl PaintSink for SoftwarePainter<'_> {
     }
 
     fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        let transform = self.current_transform();
-        self.scratch.outline.clear();
-        if let Some(outline_glyph) = self.outlines.get(glyph) {
-            let mut sink = TransformSink::new(&mut self.scratch.outline, transform);
-            if outline_glyph.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut sink).is_ok() {
-                self.scratch.outline.close_contour();
-            } else {
-                self.scratch.outline.clear();
+        self.scratch.path.truncate(0);
+        let transform = self.bitmap_transform();
+        let mut sink = TransformSink::new(&mut *self.scratch, transform);
+        let mask = match self.outlines.get(glyph) {
+            Some(outline) if outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut sink).is_ok() => {
+                self.scratch.mask(self.width, self.height)
             }
-        }
-        let segments = std::mem::take(&mut self.scratch.outline.segments);
-        let bounds = self.scratch.outline.bounds;
-        // Always 4x4 oversample color clip outlines: composite sub-glyphs built
-        // from flipped components can abut with opposite winding without setting
-        // `has_overlaps`, which cancels coverage across a shared 1x pixel row.
-        let mask = self.rasterize_segments(&segments, bounds, true);
-        self.scratch.outline.segments = segments;
+            _ => Clip::empty(),
+        };
         self.push_clip(mask);
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
-        let transform = self.current_transform();
-        let corners = [
-            transform.transform(clip_box.x_min, clip_box.y_min),
-            transform.transform(clip_box.x_max, clip_box.y_min),
-            transform.transform(clip_box.x_max, clip_box.y_max),
-            transform.transform(clip_box.x_min, clip_box.y_max),
-        ];
-        let pts = corners.map(|(x, y)| point(x, y));
-        let segments = [
-            Segment::Line(pts[0], pts[1]),
-            Segment::Line(pts[1], pts[2]),
-            Segment::Line(pts[2], pts[3]),
-            Segment::Line(pts[3], pts[0]),
-        ];
-        let x_min = pts.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-        let y_min = pts.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-        let x_max = pts.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
-        let y_max = pts.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
-        let mask = self.rasterize_segments(&segments, Some([x_min, y_min, x_max, y_max]), false);
+        let transform = self.bitmap_transform();
+        let path = &mut self.scratch.path;
+        path.truncate(0);
+        path.move_to(transform.transform(clip_box.x_min, clip_box.y_min));
+        path.line_to(transform.transform(clip_box.x_max, clip_box.y_min));
+        path.line_to(transform.transform(clip_box.x_max, clip_box.y_max));
+        path.line_to(transform.transform(clip_box.x_min, clip_box.y_max));
+        path.close_path();
+        let mask = self.scratch.mask(self.width, self.height);
         self.push_clip(mask);
     }
 
@@ -955,99 +962,6 @@ fn linear_to_srgb(c: f32) -> f32 {
 
 fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
-
-/// Feeds font-unit `segments` into `rasterizer` sized to `(width * scale + 1)`
-/// x `(rows * scale)`, clipping every line to `[0, width * scale]` x
-/// `[0, rows * scale]` so sub-glyphs extending outside a `ClipBox` preserve
-/// exact scanline winding without bleeding across rows.
-#[expect(clippy::too_many_arguments, reason = "internal clipped outline helper")]
-fn draw_clipped_outline(
-    rasterizer: &mut Rasterizer,
-    segments: &[Segment],
-    font_scale: f32,
-    left: f32,
-    top: f32,
-    width: usize,
-    rows: usize,
-    scale: usize,
-) {
-    let rw = (width * scale) as f32;
-    let rh = (rows * scale) as f32;
-    let sub = scale as f32;
-    let to_bitmap = |p: Point| point((p.x * font_scale - left) * sub, (top - p.y * font_scale) * sub);
-    rasterizer.reset(width * scale + 1, rows * scale);
-    let mut emit = |a, b| draw_clipped_line(rasterizer, a, b, rw, rh);
-    for segment in segments {
-        match *segment {
-            Segment::Line(a, b) => emit(to_bitmap(a), to_bitmap(b)),
-            Segment::Quad(a, b, c) => flatten_quad(to_bitmap(a), to_bitmap(b), to_bitmap(c), &mut emit),
-            Segment::Cubic(a, b, c, d) => {
-                flatten_cubic(to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0, &mut emit);
-            }
-        }
-    }
-}
-
-/// Clips `(p0, p1)` vertically to `[0, rh]` and horizontally to `[0, rw]`,
-/// projecting out-of-range x spans onto `x = 0` or `x = rw` (the sentinel
-/// column) so scanline winding stays exact.
-fn draw_clipped_line(rasterizer: &mut Rasterizer, mut p0: Point, mut p1: Point, rw: f32, rh: f32) {
-    if (p0.y - p1.y).abs() <= f32::EPSILON {
-        return;
-    }
-    // Clip y to [0, rh].
-    if (p0.y <= 0.0 && p1.y <= 0.0) || (p0.y >= rh && p1.y >= rh) {
-        return;
-    }
-    let clip_y = |a: Point, b: Point, y: f32| -> Point {
-        let t = (y - a.y) / (b.y - a.y);
-        point(a.x + (b.x - a.x) * t, y)
-    };
-    if p0.y < 0.0 {
-        p0 = clip_y(p0, p1, 0.0);
-    } else if p0.y > rh {
-        p0 = clip_y(p0, p1, rh);
-    }
-    if p1.y < 0.0 {
-        p1 = clip_y(p0, p1, 0.0);
-    } else if p1.y > rh {
-        p1 = clip_y(p0, p1, rh);
-    }
-
-    // Split at x = 0 and x = rw, projecting spans outside [0, rw] onto the
-    // vertical boundaries so winding is preserved without out-of-bounds writes.
-    let mut pts = [p0, p1, p1, p1];
-    let mut count = 2usize;
-    let dx = p1.x - p0.x;
-    if dx.abs() > f32::EPSILON {
-        let mut ts = [0.0f32; 2];
-        let mut tc = 0usize;
-        for bound in [0.0f32, rw] {
-            let t = (bound - p0.x) / dx;
-            if t > 0.0 && t < 1.0 {
-                ts[tc] = t;
-                tc += 1;
-            }
-        }
-        if tc == 2 && ts[0] > ts[1] {
-            ts.swap(0, 1);
-        }
-        count = 1;
-        for &t in &ts[..tc] {
-            pts[count] = point(p0.x + dx * t, p0.y + (p1.y - p0.y) * t);
-            count += 1;
-        }
-        pts[count] = p1;
-        count += 1;
-    }
-    for pair in pts[..count].windows(2) {
-        let a = point(pair[0].x.clamp(0.0, rw), pair[0].y);
-        let b = point(pair[1].x.clamp(0.0, rw), pair[1].y);
-        if (a.y - b.y).abs() > f32::EPSILON {
-            rasterizer.draw_line(a, b);
-        }
-    }
 }
 
 fn scale_rgba(c: Rgba, s: f32) -> Rgba {
