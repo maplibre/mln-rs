@@ -183,4 +183,3 @@ mln_runtime = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
-

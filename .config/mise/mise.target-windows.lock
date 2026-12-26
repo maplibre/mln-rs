@@ -2,27 +2,75 @@
 
 lockfile_version = 4
 
+[[tools."aqua:Kitware/CMake"]]
+version = "4.5.2"
+backend = "aqua:Kitware/CMake"
+specifiers = ["4.5.2"]
+
+[tools."aqua:Kitware/CMake"."platforms.linux-arm64"]
+checksum = "sha256:293b43e1be5c99147cdbe5eac3b217991df9da70657f45f04bf017d809faf553"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-aarch64.tar.gz"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/902422456"
+
+[tools."aqua:Kitware/CMake"."platforms.linux-x64"]
+checksum = "sha256:0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/902424429"
+
+[tools."aqua:Kitware/CMake"."platforms.macos-arm64"]
+checksum = "sha256:55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-macos-universal.tar.gz"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/902427045"
+
+[tools."aqua:Kitware/CMake"."platforms.windows-arm64"]
+checksum = "sha256:696fd67ef8458fa2884e2f04062045d042be4cd6eff7340bb1103dda5cdeca81"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-arm64.zip"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/902435064"
+
+[tools."aqua:Kitware/CMake"."platforms.windows-x64"]
+checksum = "sha256:146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/902438106"
+
 [[tools."github:HansKristian-Work/vkd3d-proton"]]
-version = "3.1"
+version = "3.2"
 backend = "github:HansKristian-Work/vkd3d-proton"
-specifiers = ["3.1"]
+specifiers = ["3.2"]
 
 [tools."github:HansKristian-Work/vkd3d-proton"."platforms.linux-arm64"]
-checksum = "sha256:b85ea8219b71093a3924913dd7aae6172333dc0c069983ed510816d67f02120b"
+checksum = "sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b"
 checksum_source = "mise-versions"
-url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst"
-url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/684603038"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst"
+url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/832664876"
 
 [tools."github:HansKristian-Work/vkd3d-proton"."platforms.linux-x64"]
-checksum = "sha256:b85ea8219b71093a3924913dd7aae6172333dc0c069983ed510816d67f02120b"
-url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst"
-url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/684603038"
+checksum = "sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b"
+checksum_source = "mise-versions"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst"
+url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/832664876"
 
 [tools."github:HansKristian-Work/vkd3d-proton"."platforms.macos-arm64"]
-checksum = "sha256:b85ea8219b71093a3924913dd7aae6172333dc0c069983ed510816d67f02120b"
+checksum = "sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b"
 checksum_source = "mise-versions"
-url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst"
-url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/684603038"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst"
+url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/832664876"
+
+[tools."github:HansKristian-Work/vkd3d-proton"."platforms.windows-arm64"]
+checksum = "sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b"
+checksum_source = "mise-versions"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst"
+url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/832664876"
+
+[tools."github:HansKristian-Work/vkd3d-proton"."platforms.windows-x64"]
+checksum = "sha256:48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b"
+checksum_source = "mise-versions"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst"
+url_api = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/assets/832664876"
 
 [[tools."github:Kron4ek/Wine-Builds"]]
 version = "11.22"
@@ -38,112 +86,223 @@ url = "https://github.com/Kron4ek/Wine-Builds/releases/download/11.22/wine-11.22
 url_api = "https://api.github.com/repos/Kron4ek/Wine-Builds/releases/assets/747892769"
 
 [[tools."github:microsoft/DirectXShaderCompiler"]]
-version = "1.9.2609"
+version = "1.10.2611"
 backend = "github:microsoft/DirectXShaderCompiler"
-specifiers = ["1.9.2609"]
+specifiers = ["1.10.2611"]
 
 [tools."github:microsoft/DirectXShaderCompiler".options]
 asset_pattern = "dxc_*.zip"
 
 [tools."github:microsoft/DirectXShaderCompiler"."platforms.linux-arm64"]
-checksum = "sha256:ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1"
-url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
-url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/596913261"
+checksum = "sha256:c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/814053732"
 provenance = "github-attestations"
 
 [tools."github:microsoft/DirectXShaderCompiler"."platforms.linux-x64"]
-checksum = "sha256:ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1"
-url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
-url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/596913261"
+checksum = "sha256:c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/814053732"
 provenance = "github-attestations"
 
 [tools."github:microsoft/DirectXShaderCompiler"."platforms.macos-arm64"]
-checksum = "sha256:ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1"
-url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
-url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/596913261"
+checksum = "sha256:c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/814053732"
+provenance = "github-attestations"
+
+[tools."github:microsoft/DirectXShaderCompiler"."platforms.windows-arm64"]
+checksum = "sha256:c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/814053732"
+provenance = "github-attestations"
+
+[tools."github:microsoft/DirectXShaderCompiler"."platforms.windows-x64"]
+checksum = "sha256:c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+url_api = "https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/assets/814053732"
 provenance = "github-attestations"
 
 [[tools."github:mstorsjo/llvm-mingw"]]
-version = "20261104"
+version = "20261215"
 backend = "github:mstorsjo/llvm-mingw"
-specifiers = ["20261104"]
-
-[tools."github:mstorsjo/llvm-mingw".options]
-asset_pattern = "llvm-mingw-*-ucrt-macos-universal.tar.xz"
-
-[tools."github:mstorsjo/llvm-mingw"."platforms.macos-arm64"]
-checksum = "sha256:66cbd5178c4a71b0d473e68ede172f8eb7d15d023e67f39201d0a69e21f6bf3c"
-url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-macos-universal.tar.xz"
-url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/710266817"
-
-[[tools."github:mstorsjo/llvm-mingw"]]
-version = "20261104"
-backend = "github:mstorsjo/llvm-mingw"
-specifiers = ["20261104"]
+specifiers = ["20261215"]
 
 [tools."github:mstorsjo/llvm-mingw".options]
 asset_pattern = "llvm-mingw-*-ucrt-ubuntu-22.04-aarch64.tar.xz"
 
 [tools."github:mstorsjo/llvm-mingw"."platforms.linux-arm64"]
-checksum = "sha256:595e95bdffabfc62559fe26e30bdfbccf277cbaed4902793555015ee47306b94"
+checksum = "sha256:8285046ceb5fb848bcdb8db2bdaef075725453b128ab339f8d4498140dd62eb5"
 checksum_source = "mise-versions"
-url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-ubuntu-22.04-aarch64.tar.xz"
-url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/710266755"
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-aarch64.tar.xz"
+url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/887228852"
 
 [[tools."github:mstorsjo/llvm-mingw"]]
-version = "20261104"
+version = "20261215"
 backend = "github:mstorsjo/llvm-mingw"
-specifiers = ["20261104"]
+specifiers = ["20261215"]
 
 [tools."github:mstorsjo/llvm-mingw".options]
 asset_pattern = "llvm-mingw-*-ucrt-ubuntu-22.04-x86_64.tar.xz"
 
 [tools."github:mstorsjo/llvm-mingw"."platforms.linux-x64"]
-checksum = "sha256:919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926"
+checksum = "sha256:7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be"
 checksum_source = "mise-versions"
-url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-ubuntu-22.04-x86_64.tar.xz"
-url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/710266760"
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz"
+url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/887228856"
+
+[[tools."github:mstorsjo/llvm-mingw"]]
+version = "20261215"
+backend = "github:mstorsjo/llvm-mingw"
+specifiers = ["20261215"]
+
+[tools."github:mstorsjo/llvm-mingw".options]
+asset_pattern = "llvm-mingw-*-ucrt-macos-universal.tar.xz"
+
+[tools."github:mstorsjo/llvm-mingw"."platforms.macos-arm64"]
+checksum = "sha256:b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c"
+checksum_source = "mise-versions"
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-macos-universal.tar.xz"
+url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/887228851"
+
+[[tools."github:mstorsjo/llvm-mingw"]]
+version = "20261215"
+backend = "github:mstorsjo/llvm-mingw"
+specifiers = ["20261215"]
+
+[tools."github:mstorsjo/llvm-mingw"."platforms.windows-arm64"]
+checksum = "sha256:229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6"
+checksum_source = "mise-versions"
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-aarch64.zip"
+url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/887228853"
+
+[tools."github:mstorsjo/llvm-mingw"."platforms.windows-x64"]
+checksum = "sha256:3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+checksum_source = "mise-versions"
+url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip"
+url_api = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/assets/887229221"
 
 [[tools."github:rust-cross/cargo-xwin"]]
-version = "0.23.1"
+version = "0.25.0"
 backend = "github:rust-cross/cargo-xwin"
-specifiers = ["0.23.1"]
+specifiers = ["0.25.0"]
+unsupported_platforms = ["windows-arm64"]
 
 [tools."github:rust-cross/cargo-xwin"."platforms.linux-arm64"]
-checksum = "sha256:dc0a0fb28fdd90405f69e7365bce91d2504ea7491eb4d79d5655ffa106358925"
+checksum = "sha256:879a31f9ca6b6384a2ceb5f041265487d1e26bf73beb482e9b756ff52a8fe706"
 checksum_source = "mise-versions"
-url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/512900816"
+url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/873217468"
 
 [tools."github:rust-cross/cargo-xwin"."platforms.linux-x64"]
-checksum = "sha256:c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360"
+checksum = "sha256:0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85"
 checksum_source = "mise-versions"
-url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/512900063"
+url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/873214312"
 
 [tools."github:rust-cross/cargo-xwin"."platforms.macos-arm64"]
-checksum = "sha256:1d74345d23ec744728124a0244696e9f21340fbb4b8a59cc1e39ba4ab18d8113"
-url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.universal2-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/512896327"
+checksum = "sha256:55daad8f5c26263a94a08202784bc959d6001f361fc6a9a915ffaf2be44572cb"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.universal2-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/873224698"
+
+[tools."github:rust-cross/cargo-xwin"."platforms.windows-x64"]
+checksum = "sha256:3e449f97253bbb17f5436a6d565f7c73ca4e08d42a9b9168724605b6a521fe81"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.windows-x64.zip"
+url_api = "https://api.github.com/repos/rust-cross/cargo-xwin/releases/assets/873221725"
+
+[[tools."github:rust-cross/cargo-zigbuild"]]
+version = "0.25.1"
+backend = "github:rust-cross/cargo-zigbuild"
+specifiers = ["0.25.1"]
+
+[tools."github:rust-cross/cargo-zigbuild"."platforms.linux-arm64"]
+checksum = "sha256:87ebabb438bd71cc31c1a8602dd9e1d7c227f84aa120f85d57b3477d3bab9c38"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-aarch64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-zigbuild/releases/assets/903770429"
+
+[tools."github:rust-cross/cargo-zigbuild"."platforms.linux-x64"]
+checksum = "sha256:58b40e7992d49d967f0f024577d608524ef10dc125ea6edc5aa9ab5828c80ecd"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-zigbuild/releases/assets/903770529"
+
+[tools."github:rust-cross/cargo-zigbuild"."platforms.macos-arm64"]
+checksum = "sha256:3d4840346b8dbb613e8aebc1acaac98ce5f34925d305d3f46f1305e19ad7e3e0"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-aarch64-apple-darwin.tar.xz"
+url_api = "https://api.github.com/repos/rust-cross/cargo-zigbuild/releases/assets/903770392"
+
+[tools."github:rust-cross/cargo-zigbuild"."platforms.windows-arm64"]
+checksum = "sha256:04080a71a56b186b5951a674263b5870bd46d31eeeb305906668aa6ec44c50fb"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-aarch64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/rust-cross/cargo-zigbuild/releases/assets/903770391"
+
+[tools."github:rust-cross/cargo-zigbuild"."platforms.windows-x64"]
+checksum = "sha256:41f3d0b3c155c14d601e2c7a599b588de9e5b7a7ba57021a789d6b5164ba255a"
+checksum_source = "mise-versions"
+url = "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/rust-cross/cargo-zigbuild/releases/assets/903770506"
 
 [[tools.go]]
-version = "1.27.3"
+version = "1.27.5"
 backend = "core:go"
-specifiers = ["1.27.3"]
+specifiers = ["1.27.5"]
 
 [tools.go."platforms.linux-arm64"]
-checksum = "sha256:a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"
-url = "https://dl.google.com/go/go1.27.3.linux-arm64.tar.gz"
+checksum = "sha256:6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+url = "https://dl.google.com/go/go1.27.5.linux-arm64.tar.gz"
 
 [tools.go."platforms.linux-x64"]
-checksum = "sha256:65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
-url = "https://dl.google.com/go/go1.27.3.linux-amd64.tar.gz"
+checksum = "sha256:174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+url = "https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz"
 
 [tools.go."platforms.macos-arm64"]
-checksum = "sha256:dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
-url = "https://dl.google.com/go/go1.27.3.darwin-arm64.tar.gz"
+checksum = "sha256:fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
+url = "https://dl.google.com/go/go1.27.5.darwin-arm64.tar.gz"
+
+[tools.go."platforms.windows-arm64"]
+checksum = "sha256:b7e41817ec8dac63a69df507c489b0ea4d958e7fd14fd16e2cf3656b14abf2ef"
+url = "https://dl.google.com/go/go1.27.5.windows-arm64.zip"
+
+[tools.go."platforms.windows-x64"]
+checksum = "sha256:d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847"
+url = "https://dl.google.com/go/go1.27.5.windows-amd64.zip"
 
 [[tools."go:github.com/sargunv/devices-cli"]]
 version = "0.0.0-20261214211339-b6c17de10ea7"
 backend = "go:github.com/sargunv/devices-cli"
 specifiers = ["v0.0.0-20261214211339-b6c17de10ea7"]
+
+[[tools.zig]]
+version = "0.17.1"
+backend = "core:zig"
+specifiers = ["0.17.1"]
+
+[tools.zig."platforms.linux-arm64"]
+checksum = "sha256:a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"
+url = "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz"
+provenance = "minisign"
+
+[tools.zig."platforms.linux-x64"]
+checksum = "sha256:3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+url = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
+provenance = "minisign"
+
+[tools.zig."platforms.macos-arm64"]
+checksum = "sha256:75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
+url = "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz"
+provenance = "minisign"
+
+[tools.zig."platforms.windows-arm64"]
+checksum = "sha256:4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15"
+url = "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip"
+provenance = "minisign"
+
+[tools.zig."platforms.windows-x64"]
+checksum = "sha256:b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+url = "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip"
+provenance = "minisign"

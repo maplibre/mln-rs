@@ -13,10 +13,10 @@
 # backend builds it with this Go. anyvm, a Python script that this Python runs,
 # installs on every host so that ANYVM resolves, though only x64 Linux with KVM
 # runs the machine.
-"core:go" = "1.27.3"
-"core:python" = "3.15.2"
+"core:go" = "1.27.5"
+"core:python" = "3.15.3"
 "go:github.com/sargunv/devices-cli" = "v0.0.0-20261214211339-b6c17de10ea7"
-"http:anyvm" = { version = "0.7.5", url = "https://github.com/anyvm-org/anyvm/releases/download/v{{ version }}/anyvm.py", checksum = "sha256:c192b299b9bf1b9f07b1d5e5b3977b518f8f24a9af9c20da259cdca22271d9f5" }
+"http:anyvm" = { version = "0.7.9", url = "https://github.com/anyvm-org/anyvm/releases/download/v{{ version }}/anyvm.py", checksum = "sha256:19568a5cb63f1231e37b15c565712d12980910d8e8174424c69bc5a2b00d2c92" }
 
 [env]
 # The libraries of FreeBSD's base system, of the virtual machine's release,
