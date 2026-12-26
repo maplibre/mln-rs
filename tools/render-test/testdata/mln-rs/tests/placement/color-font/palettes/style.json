@@ -10,13 +10,13 @@
   },
   "font-faces": {
     "Dark": [
-      {"url": "local://glyphs/color.ttf", "org.maplibre.mlnrs:palette": "dark"}
+      {"url": "local://glyphs/color.ttf", "org.maplibre.mlnrs:base-palette": "dark"}
     ],
     "Custom": [
       {
         "url": "local://glyphs/color.ttf",
-        "org.maplibre.mlnrs:palette": "light",
-        "org.maplibre.mlnrs:palette-overrides": {"0": "#ff8800"}
+        "org.maplibre.mlnrs:base-palette": "light",
+        "org.maplibre.mlnrs:override-colors": {"0": "#ff8800"}
       }
     ]
   },

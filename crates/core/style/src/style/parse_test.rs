@@ -221,11 +221,11 @@ fn palette_options_require_the_experimental_registry_and_prefix() {
     let json = r##"{
         "version": 8,
         "font-faces": {
-            "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": "light"}],
-            "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": "dark",
-                      "org.maplibre.mlnrs:palette-overrides": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
-            "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:palette": 3}],
-            "Plain": [{"url": "a.ttf", "palette": 1, "palette-overrides": {"0": "red"}}],
+            "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "light"}],
+            "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "dark",
+                      "org.maplibre.mlnrs:override-colors": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
+            "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": 3}],
+            "Plain": [{"url": "a.ttf", "base-palette": 1, "override-colors": {"0": "red"}}],
             "Invalid": {"url": "a.ttf"}
         }
     }"##;

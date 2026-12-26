@@ -542,8 +542,8 @@ fn parse_font_file(
             None
         }
     };
-    let palette = option("org.maplibre.mlnrs:palette");
-    let overrides = option("org.maplibre.mlnrs:palette-overrides");
+    let palette = option("org.maplibre.mlnrs:base-palette");
+    let overrides = option("org.maplibre.mlnrs:override-colors");
     if let Some(palette) = palette {
         if let Some(index) = palette.as_u64().and_then(|v| u16::try_from(v).ok()) {
             font_face.palette = crate::font_face::FontPalette::Index(index);
@@ -551,10 +551,11 @@ fn parse_font_file(
             match name {
                 "light" => font_face.palette = crate::font_face::FontPalette::Light,
                 "dark" => font_face.palette = crate::font_face::FontPalette::Dark,
-                _ => warnings.push(format!("Invalid palette in font-face: {name}")),
+                _ => warnings.push(format!("Invalid base-palette in font-face: {name}")),
             }
         } else {
-            warnings.push("Invalid palette in font-face: must be a palette index, \"light\", or \"dark\"".to_owned());
+            warnings
+                .push("Invalid base-palette in font-face: must be a palette index, \"light\", or \"dark\"".to_owned());
         }
     }
 
@@ -563,18 +564,18 @@ fn parse_font_file(
             let mut colors = Vec::new();
             for (key, value) in members(map) {
                 let Ok(index @ 0..=65534) = key.parse::<u16>() else {
-                    warnings.push(format!("Invalid palette-overrides index in font-face: {key}"));
+                    warnings.push(format!("Invalid override-colors index in font-face: {key}"));
                     continue;
                 };
                 let Some(color) = value.as_str().and_then(crate::color::Color::parse) else {
-                    warnings.push(format!("Invalid palette-overrides color in font-face for index {index}"));
+                    warnings.push(format!("Invalid override-colors color in font-face for index {index}"));
                     continue;
                 };
                 colors.push((index, color));
             }
             font_face.palette_overrides = crate::font_face::palette_overrides(colors);
         } else {
-            warnings.push("Invalid palette-overrides in font-face: must be an object".to_owned());
+            warnings.push("Invalid override-colors in font-face: must be an object".to_owned());
         }
     }
 
