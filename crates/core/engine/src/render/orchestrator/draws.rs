@@ -370,7 +370,7 @@ impl RenderOrchestrator {
         if scaled_composited.is_empty() {
             run(gpu, parameters);
         } else {
-            let composite = shared.layer_composite(target_size);
+            let composite = shared.layer_composite(target);
             composite.update(gpu, parameters.context, target_size, None, false, &scaled_composited);
             let mut target_params = parameters.with_layer_composite(composite);
             run(gpu, &mut target_params);

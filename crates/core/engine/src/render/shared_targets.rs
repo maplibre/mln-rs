@@ -232,6 +232,10 @@ struct SharedTargetEntry {
     max_scale: Option<f32>,
     size: Size,
     target: Target,
+    /// Composite state owned by this target when its dimensions differ from
+    /// the main frame, so same-size shared targets keep separate per-frame
+    /// composite uniforms.
+    layer_composite: Option<LayerComposite>,
 }
 
 /// The renderer's shared targets, and the routes and reads of the frame's
@@ -244,9 +248,6 @@ pub struct SharedTargets {
     /// Depth and stencil attachments cached by target pixel size, pruned each
     /// frame to active target sizes so mixed-scale targets don't thrash.
     depth_stencils: Vec<(Size, GpuTexture)>,
-    /// Per-size layer composites for scaled shared targets whose dimensions
-    /// differ from the main frame, pruned alongside `depth_stencils`.
-    layer_composites: Vec<(Size, LayerComposite)>,
     warnings: Warnings,
     /// Whether the frame has targets or routes; without, the frame orders
     /// nothing.
@@ -284,16 +285,21 @@ impl SharedTargets {
             let mut kept = std::mem::take(&mut self.targets);
             for (name, kind, max_scale) in &routing.targets {
                 let target_size = resolve_target_size(size, pixel_ratio, *max_scale);
-                let target = match kept.iter().position(|entry| (&entry.name, entry.kind) == (name, *kind)) {
-                    Some(index) => kept.swap_remove(index).target,
-                    None => res.target(target_size, *kind, Rgba::TRANSPARENT),
-                };
+                let (target, layer_composite) =
+                    match kept.iter().position(|entry| (&entry.name, entry.kind) == (name, *kind)) {
+                        Some(index) => {
+                            let existing = kept.swap_remove(index);
+                            (existing.target, existing.layer_composite)
+                        }
+                        None => (res.target(target_size, *kind, Rgba::TRANSPARENT), None),
+                    };
                 self.targets.push(SharedTargetEntry {
                     name: Arc::clone(name),
                     kind: *kind,
                     max_scale: *max_scale,
                     size: target_size,
                     target,
+                    layer_composite,
                 });
             }
         }
@@ -301,9 +307,11 @@ impl SharedTargets {
             let target_size = resolve_target_size(size, pixel_ratio, entry.max_scale);
             entry.size = target_size;
             entry.target.set_size(res, target_size);
+            if target_size == size {
+                entry.layer_composite = None;
+            }
         }
         self.depth_stencils.retain(|(ds_size, _)| self.targets.iter().any(|entry| entry.size == *ds_size));
-        self.layer_composites.retain(|(cs_size, _)| self.targets.iter().any(|entry| entry.size == *cs_size));
     }
 
     /// Whether the frame has targets or routes.
@@ -316,18 +324,11 @@ impl SharedTargets {
     pub(crate) fn lose(&mut self) {
         self.targets.clear();
         self.depth_stencils.clear();
-        self.layer_composites.clear();
     }
 
-    /// A [`LayerComposite`] sized for a scaled shared target of `size`.
-    pub(crate) fn layer_composite(&mut self, size: Size) -> &mut LayerComposite {
-        let index = if let Some(index) = self.layer_composites.iter().position(|(made, _)| *made == size) {
-            index
-        } else {
-            self.layer_composites.push((size, LayerComposite::default()));
-            self.layer_composites.len() - 1
-        };
-        &mut self.layer_composites[index].1
+    /// A [`LayerComposite`] owned by the shared target at `target`.
+    pub(crate) fn layer_composite(&mut self, target: usize) -> &mut LayerComposite {
+        self.targets[target].layer_composite.get_or_insert_with(LayerComposite::default)
     }
 
     /// The resolved pixel dimensions of the shared target at `target`.
@@ -533,6 +534,7 @@ mod tests {
                 max_scale: None,
                 size,
                 target: Target::new(context, size, kind, Rgba::TRANSPARENT),
+                layer_composite: None,
             })
             .collect();
         SharedTargets { targets, active: true, ..SharedTargets::default() }
@@ -672,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn scaled_target_layer_composites_match_target_size_and_prune_stale_sizes() {
+    fn scaled_target_layer_composites_match_target_size_and_stay_isolated_per_target() {
         use mln_style::types::LayerBlendType;
 
         use crate::draw::identity::SimpleIdentity;
@@ -683,29 +685,43 @@ mod tests {
         let mut shared = SharedTargets::default();
         let routing = Routing {
             targets: vec![
-                (Arc::from("half"), TextureChannelDataType::UnsignedByte, Some(0.5)),
+                (Arc::from("half_a"), TextureChannelDataType::UnsignedByte, Some(0.5)),
+                (Arc::from("half_b"), TextureChannelDataType::UnsignedByte, Some(0.5)),
                 (Arc::from("logical"), TextureChannelDataType::UnsignedByte, Some(1.0)),
             ],
             routes: Vec::new(),
         };
         shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &routing, Size::new(600, 300), 3.0);
-        let group = SimpleIdentity::new();
-        let composite = Composite::of(0.5, LayerBlendType::Normal).unwrap();
-        for i in 0..2 {
+        let group_a = SimpleIdentity::new();
+        let group_b = SimpleIdentity::new();
+        let group_c = SimpleIdentity::new();
+        let cases = [
+            (0, group_a, Composite::of(0.25, LayerBlendType::Normal).unwrap()),
+            (1, group_b, Composite::of(0.75, LayerBlendType::Normal).unwrap()),
+            (2, group_c, Composite::of(0.5, LayerBlendType::Normal).unwrap()),
+        ];
+        for (i, group, composite) in cases {
             let pass = shared.pass(&mut gpu, &mut context, i).unwrap();
-            let lc = shared.layer_composite(pass.size);
+            let lc = shared.layer_composite(i);
             lc.update(&mut gpu, &mut context, pass.size, None, false, &[(group, composite)]);
             let composite_pass = lc.pass(group, &pass).unwrap();
             assert_eq!(composite_pass.size, pass.size);
         }
-        assert_eq!(shared.layer_composites.len(), 2);
+        // Same-size scaled targets own distinct LayerComposite instances so their
+        // per-frame uniform buffers don't overwrite each other.
+        let lc_a_ptr = shared.targets[0].layer_composite.as_ref().map(std::ptr::from_ref);
+        let lc_b_ptr = shared.targets[1].layer_composite.as_ref().map(std::ptr::from_ref);
+        assert!(lc_a_ptr.is_some() && lc_b_ptr.is_some() && lc_a_ptr != lc_b_ptr);
 
+        // Removing a target drops its composite; growing back to frame size clears it too.
         let smaller = Routing {
             targets: vec![(Arc::from("logical"), TextureChannelDataType::UnsignedByte, Some(1.0))],
             routes: Vec::new(),
         };
         shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(600, 300), 3.0);
-        assert_eq!(shared.layer_composites.len(), 1);
-        assert_eq!(shared.layer_composites[0].0, Size::new(200, 100));
+        assert_eq!(shared.targets.len(), 1);
+        assert!(shared.targets[0].layer_composite.is_some());
+        shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(200, 100), 1.0);
+        assert!(shared.targets[0].layer_composite.is_none());
     }
 }
