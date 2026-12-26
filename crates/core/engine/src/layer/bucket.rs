@@ -17,7 +17,7 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::resources::Resources;
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryUpload, GeometryVec};
 use crate::layer::dynamic::DynamicBucket;
-use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
+use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, RepaintTile};
 use crate::tile::TileLayer;
 
 /// The state of each feature of a source layer, by the feature's id.
@@ -65,9 +65,27 @@ pub struct Upload<'a> {
 enum Kind<'a> {
     /// Moves the data into the context's stores.
     Geometry(GeometryUpload<'a>),
+    /// Prepare all streams before changing any of them. Icon and text rows,
+    /// for instance, can require different layout resources.
+    Prepare {
+        layer_id: &'a str,
+        paint: &'a dyn Any,
+        tile: &'a RepaintTile<'a>,
+        rows: Option<Vec<Box<dyn Any>>>,
+    },
+    Replace {
+        layer_id: &'a str,
+        rows: std::vec::IntoIter<Box<dyn Any>>,
+        geometry: &'a mut BucketGeometry,
+    },
     /// Rewrites the binders of the layer `layer_id` for `states`, the
     /// states of `layer`'s features, and records whether any read them.
-    FeatureState { states: &'a FeatureStates, layer: &'a TileLayer<'a>, layer_id: &'a str, rewrote: bool },
+    FeatureState {
+        states: &'a FeatureStates,
+        layer: &'a TileLayer<'a>,
+        layer_id: &'a str,
+        rewrote: bool,
+    },
 }
 
 impl<'a> Upload<'a> {
@@ -88,7 +106,7 @@ impl Upload<'_> {
     pub fn caps(&self) -> Option<&Caps> {
         match &self.kind {
             Kind::Geometry(geometry) => Some(geometry.caps()),
-            Kind::FeatureState { .. } => None,
+            Kind::FeatureState { .. } | Kind::Prepare { .. } | Kind::Replace { .. } => None,
         }
     }
 
@@ -165,6 +183,26 @@ impl Upload<'_> {
             Kind::Geometry(geometry) => {
                 binders.visit_vertices_mut(|buffer, depends| geometry.move_paint(buffer, depends));
             }
+            Kind::Prepare { layer_id: changed, paint, tile, rows } => {
+                if layer_id == *changed
+                    && let Some(prepared) = rows
+                {
+                    if let Some(next) = paint.downcast_ref::<P::Paint>().and_then(|paint| binders.repaint(paint, tile))
+                    {
+                        prepared.push(Box::new(next));
+                    } else {
+                        *rows = None;
+                    }
+                }
+            }
+            Kind::Replace { layer_id: changed, rows, geometry } => {
+                if layer_id == *changed
+                    && let Some(next) = rows.next().and_then(|row| row.downcast::<P>().ok())
+                {
+                    geometry.release_paint(binders.vertices_mut());
+                    *binders = *next;
+                }
+            }
             Kind::FeatureState { states, layer, layer_id: changed, rewrote } => {
                 if layer_id == *changed && depends_on_feature_state {
                     binders.feature_state(states, layer);
@@ -228,6 +266,15 @@ pub trait ErasedBucket: Any + Send {
     /// bucket has any.
     fn set_feature_state(&mut self, states: &FeatureStates, layer: &TileLayer<'_>, layer_id: &str) -> bool;
 
+    /// Rebuilds the layer’s paint from its indexed features if possible.
+    fn repaint(
+        &mut self,
+        layer_id: &str,
+        paint: &dyn Any,
+        tile: &RepaintTile<'_>,
+        geometry: &mut BucketGeometry,
+    ) -> bool;
+
     /// [`Bucket::height_range`].
     fn height_range(&self) -> Option<Range<f32>>;
 
@@ -265,6 +312,26 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         let mut upload = Upload { kind: Kind::FeatureState { states, layer, layer_id, rewrote: false } };
         self.bucket.upload(&mut upload);
         matches!(upload.kind, Kind::FeatureState { rewrote: true, .. })
+    }
+
+    fn repaint(
+        &mut self,
+        layer_id: &str,
+        paint: &dyn Any,
+        tile: &RepaintTile<'_>,
+        geometry: &mut BucketGeometry,
+    ) -> bool {
+        let mut upload = Upload { kind: Kind::Prepare { layer_id, paint, tile, rows: Some(Vec::new()) } };
+        self.bucket.upload(&mut upload);
+        let Kind::Prepare { rows: Some(rows), .. } = upload.kind else { return false };
+        if rows.is_empty() {
+            return false;
+        }
+        let kind = Kind::Replace { layer_id, rows: rows.into_iter(), geometry };
+        self.bucket.upload(&mut Upload { kind });
+        self.id = SimpleIdentity::new();
+        self.uploaded = false;
+        true
     }
 
     fn height_range(&self) -> Option<Range<f32>> {

@@ -109,6 +109,11 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     /// every feature.
     fn constants_mask(&self) -> u64;
 
+    /// The evaluated paint set for a bucket's row binders.
+    fn paint(&self) -> &dyn Any {
+        &()
+    }
+
     /// Whether `self` and `other` have the same constant vs. per-feature paint
     /// properties, including per-key constancy for dynamic map properties.
     fn has_same_constants(&self, other: &dyn ErasedEvaluatedLayer) -> bool {
@@ -142,6 +147,10 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
 
     fn shared_style(&self) -> Arc<dyn ErasedLayerStyle> {
         Arc::<LayerStyle<T>>::clone(&self.style)
+    }
+
+    fn paint(&self) -> &dyn Any {
+        &self.paint
     }
 
     fn constants_mask(&self) -> u64 {

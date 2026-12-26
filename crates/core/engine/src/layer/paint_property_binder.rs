@@ -845,6 +845,11 @@ pub struct PopulateContext<'a> {
 /// What a layer's set of binders and [`bind_paint_property`] do
 /// with either binder enum.
 pub trait PaintPropertyBinderBase {
+    /// Whether the binder needs only the source feature to populate a row.
+    fn repopulates(&self) -> bool {
+        true
+    }
+
     /// Places the binder's values in `buffer`'s interleaved vertex.
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer);
     /// Writes the values of `cx.feature`, the feature at `cx.index`, into
@@ -917,6 +922,10 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
 }
 
 impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
+    fn repopulates(&self) -> bool {
+        matches!(self.kind, CrossFadedPaintPropertyBinderKind::Constant { .. })
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         self.set_interleaved_buffer(buffer);
     }
@@ -1002,6 +1011,62 @@ pub fn paint_attributes(
     PaintAttributes { vertices, extra_vertices: Vec::new(), uniforms }
 }
 
+/// Where a tile's binders write their values again: the tile's zoom, id,
+/// world square, the layer of its data their features are in, and the
+/// features' states.
+pub struct RepaintTile<'a> {
+    pub zoom: f32,
+    pub canonical: &'a CanonicalTileID,
+    pub world: &'a WorldMapping,
+    pub layer: &'a TileLayer<'a>,
+    pub states: Option<&'a crate::layer::bucket::FeatureStates>,
+}
+
+/// The source feature of each indexed row, including formatted text overrides.
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+pub struct RowFeatures {
+    indexes: Vec<u32>,
+    sections: Vec<(u32, Value)>,
+}
+
+impl RowFeatures {
+    pub fn record(&mut self, cx: &PopulateContext<'_>) {
+        if !matches!(cx.formatted_section, Value::Null)
+            && !matches!(cx.formatted_section, Value::Object(obj) if obj.is_empty())
+        {
+            self.sections.push((self.indexes.len() as u32, cx.formatted_section.clone()));
+        }
+        self.indexes.push(cx.index as u32);
+    }
+
+    /// Re-evaluate the rows in geometry order. A bucket built without row
+    /// indices needs a layout before it can start reading rows.
+    pub fn rebuild<P: PaintBinders>(&self, mut next: P, tile: &RepaintTile<'_>) -> Option<P> {
+        let positions = ImagePositions::default();
+        let mut sections = self.sections.iter().peekable();
+        for (row, &index) in self.indexes.iter().enumerate() {
+            let section = sections.next_if(|(at, _)| *at as usize == row).map_or(&Value::Null, |(_, v)| v);
+            let feature = tile.layer.feature(index as usize).ok()?;
+            next.populate(&PopulateContext {
+                feature: &feature,
+                length: row + 1,
+                index: index as usize,
+                pattern_positions: &positions,
+                pattern_dependencies: None,
+                canonical: tile.canonical,
+                world: tile.world,
+                formatted_section: section,
+            });
+        }
+        if let Some(states) = tile.states
+            && next.depends_on_feature_state()
+        {
+            next.feature_state(states, tile.layer);
+        }
+        Some(next)
+    }
+}
+
 /// A layer type's binders of its data-driven paint properties, one per
 /// property, sharing one [`InterleavedVertexBuffer`]: what
 /// `paint_property_binders!` declares.
@@ -1029,6 +1094,12 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
 
     /// Whether a feature state change rewrites any of the binder's values.
     fn depends_on_feature_state(&self) -> bool;
+
+    /// Replacement values for existing rows, or `None` when layout owns
+    /// resources needed to evaluate them.
+    fn repaint(&self, _paint: &Self::Paint, _tile: &RepaintTile<'_>) -> Option<Self> {
+        None
+    }
 
     /// Visits every paint vertex buffer owned by these binders, paired with
     /// whether that stream depends on feature state.
@@ -1156,6 +1227,7 @@ macro_rules! paint_property_binders {
         #[derive(Clone, Debug, $crate::__private::mln_wire::Wire)]
         #[wire(crate = $crate::__private::mln_wire)]
         pub(crate) struct $name {
+            features: $crate::layer::binders::RowFeatures,
             pub interleaved_vertex_buffer: $crate::layer::binders::InterleavedVertexBuffer,
             $(pub $field: $binder,)+
         }
@@ -1165,11 +1237,23 @@ macro_rules! paint_property_binders {
 
             fn new(properties: &$props, z: f32) -> Self {
                 let mut result = $name {
+                    features: Default::default(),
                     interleaved_vertex_buffer: Default::default(),
                     $($field: <$binder>::create(&properties.$field, z),)+
                 };
                 $crate::paint_property_binders!(@layout result, properties, [$($field),+] $(, $format)?);
                 result
+            }
+
+            fn repaint(&self, paint: &$props, tile: &$crate::layer::binders::RepaintTile<'_>) -> Option<Self> {
+                use $crate::layer::binders::PaintPropertyBinderBase as _;
+                let next = Self::new(paint, tile.zoom);
+                if self.interleaved_vertex_buffer.stride == 0 && next.interleaved_vertex_buffer.stride != 0
+                    && self.interleaved_vertex_buffer.vertex_count == 0 {
+                    return None;
+                }
+                if false $(|| !next.$field.repopulates())+ { return None; }
+                self.features.rebuild(next, tile)
             }
 
             fn vertices_mut(&mut self) -> &mut $crate::layer::binders::InterleavedVertexBuffer {
@@ -1178,6 +1262,7 @@ macro_rules! paint_property_binders {
 
             fn populate(&mut self, cx: &$crate::layer::binders::PopulateContext<'_>) {
                 let buffer = &mut self.interleaved_vertex_buffer;
+                self.features.record(cx);
                 let added = (cx.length - buffer.vertex_count) * buffer.stride;
                 let data = buffer.shared_vertex_vector.get_mut();
                 data.resize(data.len() + added, 0);

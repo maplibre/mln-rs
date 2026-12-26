@@ -142,6 +142,10 @@ impl DashArrayBinder {
 }
 
 impl PaintPropertyBinderBase for DashArrayBinder {
+    fn repopulates(&self) -> bool {
+        matches!(self, Self::Constant)
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         let DashArrayBinder::PerFeature(dashes) = self else {
             return;

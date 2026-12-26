@@ -243,6 +243,12 @@ impl BucketGeometry {
         self.vertices.get(vec.key)
     }
 
+    pub(crate) fn release_paint(&mut self, buffer: &InterleavedVertexBuffer) {
+        let key = buffer.shared_vertex_vector.key;
+        self.vertices.0.retain(|(id, _)| *id != key);
+        self.row_textures.0.retain(|(id, _)| *id != key);
+    }
+
     /// Frees the room that the entries' lists keep for more, where it is
     /// over a quarter of what they keep, once a tile's buckets uploaded.
     pub(crate) fn shrink(&mut self) {

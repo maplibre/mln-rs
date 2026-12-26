@@ -206,8 +206,9 @@ fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
             tiles.with_at(id, |tile| tile.set_style(&style, 1.0, SubdivisionGranularitySetting::none()));
         }
         tiles.settle(&ids);
-        let shows_layout =
-            |tiles: &mut OneTile, id| tiles.with_at(id, |tile| tile.parts().1.layer_properties_updated(&layer));
+        let shows_layout = |tiles: &mut OneTile, id| {
+            tiles.with_at(id, |tile| tile.parts().1.layer_properties_updated(&layer, None).draws)
+        };
         for id in &ids {
             assert!(tiles.tile_at(id).is_renderable(), "on {on}");
             assert!(shows_layout(&mut tiles, id), "on {on}");

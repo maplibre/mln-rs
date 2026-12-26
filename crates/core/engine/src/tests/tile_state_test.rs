@@ -71,7 +71,7 @@ fn circle_layer() -> Arc<dyn ErasedEvaluatedLayer> {
 /// Whether `tiles`' tile shows what it laid out or decoded.
 fn shows_data(tiles: &mut OneTile, kind: SourceKind, layer: &Arc<dyn ErasedEvaluatedLayer>) -> bool {
     match kind {
-        SourceKind::Geometry => tiles.with(|tile| tile.parts().1.layer_properties_updated(layer)),
+        SourceKind::Geometry => tiles.with(|tile| tile.parts().1.layer_properties_updated(layer, None).draws),
         _ => matches!(tiles.tile().contents(), Some(Contents::Raster(_) | Contents::Dem(_))),
     }
 }
