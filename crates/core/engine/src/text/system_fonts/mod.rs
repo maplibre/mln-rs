@@ -287,7 +287,7 @@ mod tests {
             let font = skrifa::FontRef::from_index(data.as_bytes(), data.face_index()).unwrap();
             let nominal: Vec<u16> =
                 sample.chars().map(|c| font.charmap().map(c).map_or(0, |glyph| glyph.to_u32() as u16)).collect();
-            let shaper = Shaper::at_style(face.font, data, f32::from(face.weight), face.italic);
+            let shaper = Shaper::with_options(face.font, data, &face.options);
             let mut shaped = ShapedText::default();
             shaper.shape(
                 &sample.chars().collect::<Vec<_>>(),
@@ -313,9 +313,9 @@ mod tests {
             let Some(face) = SystemFonts.choose(&vec!["Open Sans Bold".to_owned()], &[c]) else { continue };
             let data = face.data.expect("a device face holds its file");
             let font = skrifa::FontRef::from_index(data.as_bytes(), data.face_index()).unwrap();
-            println!("{c}: {} at {}", face.url, face.weight);
+            println!("{c}: {} at {}", face.url, face.options.weight);
             assert!(font.charmap().map(c).is_some(), "{c} in {}", face.url);
-            assert_eq!(face.weight, 700);
+            assert_eq!(face.options.weight, 700);
         }
     }
 }

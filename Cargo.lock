@@ -3465,6 +3465,7 @@ version = "0.0.28"
 dependencies = [
  "js-sys",
  "mln-rs-engine",
+ "mln-rs-wire",
  "wasm-bindgen",
 ]
 

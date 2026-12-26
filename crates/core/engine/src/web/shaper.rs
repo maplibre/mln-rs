@@ -13,7 +13,7 @@ use wasm_bindgen_futures::JsFuture;
 use crate::log_target;
 use crate::text::font_face_engine::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
 use crate::text::font_face_wire::{WireGlyph, WireMetrics};
-use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphBitmap, GlyphFont, GlyphID};
+use crate::text::glyph::{FontData, Glyph, GlyphBitmap, GlyphFont, GlyphID};
 use crate::text::{ShapeDirection, ShapedText};
 
 // A panic in the shaper traps its instance, and the trap is a JavaScript
@@ -30,12 +30,7 @@ extern "C" {
         font: u16,
         data: &[u8],
         face_index: u32,
-        weight: u16,
-        italic: bool,
-        palette_kind: u8,
-        palette_index: u16,
-        override_indices: &[u16],
-        override_colors: &[u8],
+        options: &[u8],
     ) -> Result<Option<Face>, JsValue>;
 
     /// A font file it opened.
@@ -197,28 +192,9 @@ impl FontFaceEngine for ShaperModuleEngine {
         data: FontData,
         options: &FontFaceLoadOptions,
     ) -> Option<Box<dyn FontFaceShaper>> {
-        let (palette_kind, palette_index) = match options.palette {
-            FontPalette::Index(idx) => (0u8, idx),
-            FontPalette::Light => (1u8, 0),
-            FontPalette::Dark => (2u8, 0),
-        };
-        let override_indices: Vec<u16> = options.palette_overrides.iter().map(|&(idx, _)| idx).collect();
-        let mut override_colors = Vec::with_capacity(options.palette_overrides.len() * 4);
-        for &(_, rgba) in &options.palette_overrides {
-            override_colors.extend_from_slice(&rgba);
-        }
+        let options = mln_wire::to_vec(options).ok()?;
         let opened = MODULE.with(|module| match &*module.borrow() {
-            Some(Module::Loaded(module)) => module.open_face(
-                font.id(),
-                data.as_bytes(),
-                data.face_index(),
-                options.weight,
-                options.italic,
-                palette_kind,
-                palette_index,
-                &override_indices,
-                &override_colors,
-            ),
+            Some(Module::Loaded(module)) => module.open_face(font.id(), data.as_bytes(), data.face_index(), &options),
             _ => Err(JsValue::from_str("the shaper module isn't loaded")),
         });
         match opened {

@@ -215,17 +215,20 @@ fn fallback_font_faces_need_a_url_and_valid_ranges() {
 }
 
 #[test]
-fn palette_options_require_the_experimental_registry_and_prefix() {
-    use crate::font_face::FontPalette;
+fn font_options_require_the_experimental_registry_and_prefix() {
+    use crate::font_face::{FontPalette, FontVariation};
 
     let json = r##"{
         "version": 8,
         "font-faces": {
             "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "light"}],
             "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "dark",
+                      "org.maplibre.mlnrs:font-variation-settings": {
+                          "wght": 550, "slnt": -7.5, "FILL": 1, "longer": 1, "a\tbz": 1, "GRAD": "2", "opsz": 1e50
+                      },
                       "org.maplibre.mlnrs:override-colors": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
             "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": 3}],
-            "Plain": [{"url": "a.ttf", "base-palette": 1, "override-colors": {"0": "red"}}],
+            "Plain": [{"url": "a.ttf", "font-variation-settings": {"wght": 700}, "base-palette": 1, "override-colors": {"0": "red"}}],
             "Invalid": {"url": "a.ttf"}
         }
     }"##;
@@ -236,6 +239,7 @@ fn palette_options_require_the_experimental_registry_and_prefix() {
     for face in faces.iter() {
         assert_eq!(face.palette, FontPalette::Index(0));
         assert_eq!(face.palette_overrides, []);
+        assert_eq!(face.variations, []);
     }
 
     let mut parser = Parser::new(&StyleRegistry::experimental_builtins());
@@ -249,6 +253,15 @@ fn palette_options_require_the_experimental_registry_and_prefix() {
     assert_eq!(by_name("Index").palette, FontPalette::Index(3));
     assert_eq!(by_name("Plain").palette, FontPalette::Index(0));
     assert_eq!(by_name("Plain").palette_overrides, []);
+    assert_eq!(by_name("Plain").variations, []);
+    assert_eq!(
+        by_name("Dark").variations,
+        [
+            FontVariation::new(*b"FILL", 1.0).unwrap(),
+            FontVariation::new(*b"slnt", -7.5).unwrap(),
+            FontVariation::new(*b"wght", 550.0).unwrap(),
+        ]
+    );
 }
 
 /// A document nested past 127 levels is refused, however deep, without

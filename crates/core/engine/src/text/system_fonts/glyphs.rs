@@ -193,10 +193,8 @@ mod tests {
     // Which fonts the system has depends on the machine, so the tests check
     // the fonts it finds, and pass with none; `--nocapture` lists them.
 
-    use std::num::NonZeroU16;
-
     use super::{SystemFonts, class, first_with, named_fonts, picked_fonts};
-    use crate::text::glyph::{Glyph, GlyphFont};
+    use crate::text::glyph::Glyph;
     use crate::text::local_fonts::FontChooser;
     #[cfg(not(target_vendor = "apple"))]
     use crate::text::system_fonts::font_list::{Alias, Family, Font, FontList, SystemFont};
@@ -223,7 +221,7 @@ mod tests {
     fn chosen_glyph(font_stack: &[&str], c: char) -> Option<Glyph> {
         let face = SystemFonts.choose(&stack(font_stack), &[c])?;
         let data = face.data.expect("a device face holds its file");
-        let shaper = Shaper::at_style(GlyphFont::face(NonZeroU16::MIN), data, f32::from(face.weight), face.italic);
+        let shaper = Shaper::with_options(face.font, data, &face.options);
         let id = shaper.glyph_of(c).unwrap_or_else(|| panic!("no glyph for {c} in {}", face.url));
         Some(shaper.rasterize_glyph(id))
     }

@@ -8,11 +8,12 @@ use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::text::atlas::RectU16;
+use crate::text::font_face_engine::FontFaceLoadOptions;
 use crate::text::font_stack::FontStack;
 use crate::text::tagged_string::FontStackHash;
 
 /// Where a glyph comes from: glyph PBFs, or a font file that shapes text,
-/// numbered at runtime (`face_type`).
+/// numbered at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, mln_wire::Wire)]
 pub enum GlyphFont {
     #[default]
@@ -502,7 +503,7 @@ pub use mln_style::font_face::FontPalette;
 pub struct FontData {
     bytes: Arc<dyn AsRef<[u8]> + Send + Sync>,
     face_index: u32,
-    /// Variation coordinates supplied by the platform's font configuration,
+    /// Explicit variation coordinates for this font instance,
     /// applied instead of clamping a CSS weight onto `wght` when they set
     /// `wght`.
     #[cfg(feature = "font-face-shaper")]
@@ -526,14 +527,14 @@ impl FontData {
         }
     }
 
-    /// The font, with explicit variation coordinates from the platform.
+    /// The font with explicit variation coordinates.
     #[cfg(feature = "font-face-shaper")]
     #[must_use]
     pub(crate) fn with_variations(self, variations: Vec<crate::text::weight::Variation>) -> Self {
         FontData { variations, ..self }
     }
 
-    /// Explicit variation coordinates from the platform, if any.
+    /// The explicit variation coordinates, if any.
     #[cfg(feature = "font-face-shaper")]
     pub(crate) fn variations(&self) -> &[crate::text::weight::Variation] {
         &self.variations
@@ -633,27 +634,9 @@ pub struct FontFace {
     /// font files.
     #[wire(skip)]
     pub(crate) data: Option<FontData>,
-    /// The OpenType weight a variable font loads at: regular (400) unless
-    /// made at another. Left out of the faces that workers get, like `data`.
-    #[wire(skip, default = "regular_weight")]
-    pub(crate) weight: u16,
-    /// Whether a variable font loads at its italic instance. Left out of the
-    /// faces that workers get, like `data`.
+    /// Only the shaper opens the file. Tile workers use the resulting glyph type.
     #[wire(skip)]
-    pub(crate) italic: bool,
-    /// Which `CPAL` palette to use for color glyphs. Left out of the faces
-    /// that workers get, like `data`.
-    #[wire(skip)]
-    pub(crate) palette: FontPalette,
-    /// Per-index `CPAL` overrides in unpremultiplied sRGBA `[r, g, b, a]`,
-    /// sorted by palette entry index. Left out of the faces that workers get.
-    #[wire(skip)]
-    pub(crate) palette_overrides: Vec<(u16, [u8; 4])>,
-}
-
-/// [`REGULAR_WEIGHT`](crate::text::weight::REGULAR_WEIGHT) as an OpenType weight.
-fn regular_weight() -> u16 {
-    crate::text::weight::REGULAR_WEIGHT as u16
+    pub(crate) options: FontFaceLoadOptions,
 }
 
 impl FontFace {
@@ -661,7 +644,7 @@ impl FontFace {
     /// Only applies to labels whose `text-font` includes `name`.
     #[must_use]
     pub fn new(name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
-        FontFace::with_type(face_type(url, name, &ranges), name, url, ranges)
+        Self::with_options(name, url, ranges, FontFaceLoadOptions::default())
     }
 
     /// Like [`new`](Self::new), but works as a fallback for any `text-font`.
@@ -670,24 +653,15 @@ impl FontFace {
         FontFace::new("", url, ranges)
     }
 
-    fn with_type(font: GlyphFont, name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
-        FontFace {
-            font,
-            name: name.to_owned(),
-            url: url.to_owned(),
-            ranges,
-            data: None,
-            weight: regular_weight(),
-            italic: false,
-            palette: FontPalette::default(),
-            palette_overrides: Vec::new(),
-        }
+    fn with_options(name: &str, url: &str, ranges: Vec<FontFaceRange>, options: FontFaceLoadOptions) -> Self {
+        let font = face_type_with_options(url, name, &ranges, &options);
+        Self { font, name: name.to_owned(), url: url.to_owned(), ranges, data: None, options }
     }
 
     /// Selects the OpenType `CPAL` palette used to render color glyphs.
     #[must_use]
     pub fn with_palette(mut self, palette: FontPalette) -> Self {
-        self.palette = palette;
+        self.options.palette = palette;
         self.refresh_font_type();
         self
     }
@@ -696,22 +670,14 @@ impl FontFace {
     /// The reserved foreground index 65535 is ignored.
     #[must_use]
     pub fn with_palette_overrides(mut self, overrides: Vec<(u16, mln_style::color::Color)>) -> Self {
-        self.palette_overrides = mln_style::font_face::palette_overrides(overrides);
+        self.options.palette_overrides = mln_style::font_face::palette_overrides(overrides);
         self.refresh_font_type();
         self
     }
 
     fn refresh_font_type(&mut self) {
         if self.font != GlyphFont::FontPBF && self.font != GlyphFont::SYSTEM {
-            self.font = face_type_with_palette(
-                &self.url,
-                &self.name,
-                &self.ranges,
-                self.palette,
-                &self.palette_overrides,
-                self.weight,
-                self.italic,
-            );
+            self.font = face_type_with_options(&self.url, &self.name, &self.ranges, &self.options);
         }
     }
 
@@ -723,7 +689,14 @@ impl FontFace {
     /// that draws it.
     #[must_use]
     pub fn system(ranges: Vec<FontFaceRange>) -> Self {
-        FontFace::with_type(GlyphFont::SYSTEM, "", "", ranges)
+        Self {
+            font: GlyphFont::SYSTEM,
+            name: String::new(),
+            url: String::new(),
+            ranges,
+            data: None,
+            options: FontFaceLoadOptions::default(),
+        }
     }
 
     /// One of the device's fonts, which a
@@ -735,8 +708,8 @@ impl FontFace {
     /// the process.
     #[must_use]
     pub fn device(url: &str, weight: u16, italic: bool, data: FontData) -> Self {
-        let font = face_type_with_palette(url, "", &[], FontPalette::default(), &[], weight, italic);
-        FontFace { weight, italic, ..FontFace::with_type(font, "", url, Vec::new()).with_data(data) }
+        let options = FontFaceLoadOptions { weight, italic, ..Default::default() };
+        Self::with_options("", url, Vec::new(), options).with_data(data)
     }
 
     /// Uses `data` as the font file instead of downloading it.
@@ -753,20 +726,13 @@ impl FontFace {
 /// type.
 impl From<&mln_style::font_face::FontFace> for FontFace {
     fn from(face: &mln_style::font_face::FontFace) -> Self {
-        let font = face_type_with_palette(
-            &face.url,
-            &face.name,
-            &face.ranges,
-            face.palette,
-            &face.palette_overrides,
-            regular_weight(),
-            false,
-        );
-        Self {
+        let options = FontFaceLoadOptions {
             palette: face.palette,
             palette_overrides: face.palette_overrides.clone(),
-            ..Self::with_type(font, &face.name, &face.url, face.ranges.clone())
-        }
+            variations: face.variations.clone(),
+            ..Default::default()
+        };
+        Self::with_options(&face.name, &face.url, face.ranges.clone(), options)
     }
 }
 
@@ -913,16 +879,12 @@ impl<'a> StackGlyphs<'a> {
     }
 }
 
-/// The font file, font, ranges, and color palette configuration a glyph type
-/// was handed out for.
+/// Everything that distinguishes one face's cached glyphs from another's.
 struct FaceKey {
     url: String,
     name: String,
     ranges: Vec<FontFaceRange>,
-    palette: FontPalette,
-    overrides: Vec<(u16, [u8; 4])>,
-    weight: u16,
-    italic: bool,
+    options: FontFaceLoadOptions,
 }
 
 /// The glyph types handed out, a few for each style: by what they were for,
@@ -934,48 +896,24 @@ struct FaceTypes {
 
 static FACE_TYPES: Mutex<FaceTypes> = Mutex::new(FaceTypes { last: 0, types: Vec::new() });
 
-/// The glyph type of the face of the font file at `url` that draws `font`'s
-/// `ranges` with the default palette.
+#[cfg(test)]
 pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> GlyphFont {
-    face_type_with_palette(url, font, ranges, FontPalette::default(), &[], regular_weight(), false)
+    face_type_with_options(url, font, ranges, &FontFaceLoadOptions::default())
 }
 
-/// The glyph type of the face of `url`/`font`/`ranges` with explicit `CPAL`
-/// `palette` and `palette_overrides`.
-fn face_type_with_palette(
-    url: &str,
-    font: &str,
-    ranges: &[FontFaceRange],
-    palette: FontPalette,
-    palette_overrides: &[(u16, [u8; 4])],
-    weight: u16,
-    italic: bool,
-) -> GlyphFont {
+fn face_type_with_options(url: &str, font: &str, ranges: &[FontFaceRange], options: &FontFaceLoadOptions) -> GlyphFont {
     let mut types = FACE_TYPES.lock();
-    let found = types.types.iter().find(|(key, _)| {
-        key.url == url
-            && key.name == font
-            && key.ranges == ranges
-            && key.palette == palette
-            && key.overrides == palette_overrides
-            && key.weight == weight
-            && key.italic == italic
-    });
+    let found = types
+        .types
+        .iter()
+        .find(|(key, _)| key.url == url && key.name == font && key.ranges == ranges && &key.options == options);
     if let Some(&(_, id)) = found {
         return GlyphFont::Face(id);
     }
     // Neither 0 (`FontPBF`) nor `u16::MAX` (`SYSTEM`).
     types.last = if types.last >= u16::MAX - 1 { 1 } else { types.last + 1 };
     let id = NonZeroU16::new(types.last).unwrap_or(NonZeroU16::MIN);
-    let key = FaceKey {
-        url: url.to_owned(),
-        name: font.to_owned(),
-        ranges: ranges.to_vec(),
-        palette,
-        overrides: palette_overrides.to_vec(),
-        weight,
-        italic,
-    };
+    let key = FaceKey { url: url.to_owned(), name: font.to_owned(), ranges: ranges.to_vec(), options: options.clone() };
     types.types.push((key, id));
     GlyphFont::Face(id)
 }
@@ -983,6 +921,15 @@ fn face_type_with_palette(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_axes_on_the_same_face_selects_different_cached_glyphs() {
+        let mut face =
+            mln_style::font_face::FontFace { name: "Pin".into(), url: "pin.ttf".into(), ..Default::default() };
+        let outline = FontFace::from(&face).font;
+        face.variations.push(mln_style::font_face::FontVariation::new(*b"FILL", 1.0).unwrap());
+        assert_ne!(outline, FontFace::from(&face).font);
+    }
 
     #[test]
     fn device_face_palette_keeps_weight_and_italic_identity() {
@@ -1045,8 +992,7 @@ mod tests {
             name: "Noto Sans Regular".to_owned(),
             url: "local://a.ttf".to_owned(),
             ranges: vec![(0x1000, 0x109F)],
-            palette: FontPalette::default(),
-            palette_overrides: Vec::new(),
+            ..Default::default()
         };
         let fallback = vec![FontFace::system(vec![(0x0900, 0x097F)])];
 

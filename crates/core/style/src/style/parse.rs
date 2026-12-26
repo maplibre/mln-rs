@@ -10,7 +10,7 @@ use crate::constants::DEFAULT_TRANSITION_DURATION;
 use crate::conversion::borrowed::{Json, JsonObject, borrowed_json_to_value, member, members};
 use crate::conversion::{Convertible, Error, convert};
 use crate::expression::GlobalStateMap;
-use crate::font_face::{FontFace, FontFaceRange, FontFaces};
+use crate::font_face::{FontFace, FontFaceRange, FontFaces, FontVariation};
 use crate::geo::LatLng;
 use crate::hash::{HashMap, HashSet};
 use crate::layer::{FontStack, InvalidProperty, Layer, convert_layer_with, set_paint_properties};
@@ -514,6 +514,30 @@ fn parse_layer(
     }
 }
 
+fn parse_font_variations(settings: &Json<'_>, warnings: &mut Vec<String>) -> Vec<FontVariation> {
+    let Some(map) = settings.as_object() else {
+        warnings.push("Invalid font-variation-settings in font-face: must be an object".to_owned());
+        return Vec::new();
+    };
+    let mut variations = Vec::new();
+    for (key, value) in members(map) {
+        let axis = key
+            .as_bytes()
+            .try_into()
+            .ok()
+            .zip(value.as_f64())
+            .and_then(|(tag, value)| FontVariation::new(tag, value as f32));
+        if let Some(axis) = axis {
+            variations.push(axis);
+        } else {
+            warnings.push(format!("Invalid font-variation-settings entry: {key}"));
+        }
+    }
+    // Object order doesn't affect the font's identity.
+    variations.sort_unstable_by_key(|axis| axis.tag);
+    variations
+}
+
 /// Parses one file, skipping invalid or disabled options with a warning.
 fn parse_font_file(
     face_name: &str,
@@ -521,13 +545,7 @@ fn parse_font_file(
     experimental: bool,
     warnings: &mut Vec<String>,
 ) -> FontFace {
-    let mut font_face = FontFace {
-        name: face_name.to_owned(),
-        url: String::new(),
-        ranges: vec![ALL_CODE_POINTS],
-        palette: crate::font_face::FontPalette::default(),
-        palette_overrides: Vec::new(),
-    };
+    let mut font_face = FontFace { name: face_name.to_owned(), ranges: vec![ALL_CODE_POINTS], ..FontFace::default() };
 
     if let Some(url) = member(font_file, "url").and_then(Json::as_str) {
         font_face.url = url.to_owned();
@@ -544,6 +562,10 @@ fn parse_font_file(
     };
     let palette = option("org.maplibre.mlnrs:base-palette");
     let overrides = option("org.maplibre.mlnrs:override-colors");
+    let variations = option("org.maplibre.mlnrs:font-variation-settings");
+    if let Some(settings) = variations {
+        font_face.variations = parse_font_variations(settings, warnings);
+    }
     if let Some(palette) = palette {
         if let Some(index) = palette.as_u64().and_then(|v| u16::try_from(v).ok()) {
             font_face.palette = crate::font_face::FontPalette::Index(index);
@@ -676,8 +698,7 @@ fn parse_font_faces(faces: &JsonObject<'_>, experimental: bool) -> FontFaces {
                 name: face_name.to_owned(),
                 url: url.to_owned(),
                 ranges: vec![ALL_CODE_POINTS],
-                palette: crate::font_face::FontPalette::default(),
-                palette_overrides: Vec::new(),
+                ..FontFace::default()
             });
         } else {
             tracing::warn!(target: log_target::PARSE_STYLE, "font-face must be a URL or an array");
