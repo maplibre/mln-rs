@@ -20,6 +20,7 @@ use mln_engine::layer::{
     BucketChanges, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Layer,
     LayerValues, OnTerrain, PrepareCx, ShadersCx, TileOrder, bucket_vertices,
 };
+use mln_engine::text::glyph::TextImages;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -761,14 +762,6 @@ impl Layer for RenderSymbolLayer {
         }
     }
 
-    fn tile_passes(&self, data: mln_engine::layer::TileData<'_, Self>) -> Passes {
-        if data.bucket.fixed_color_glyphs_in_text && data.layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
-            Passes::only(Pass::Translucent)
-        } else {
-            Passes::EMPTY
-        }
-    }
-
     /// The text's shader and the icons', where the layer has them, of the
     /// variants that read the constant paint values from uniforms; the
     /// icons' of SDF icons too where the layer colors its icons. Not the
@@ -834,8 +827,7 @@ impl Layer for RenderSymbolLayer {
         for (tile_index, tile) in render_tiles.iter().enumerate() {
             let tile_id = tile.id();
 
-            let render_data =
-                tile.data().filter(|data| (data.layer.render_passes | self.tile_passes(*data)).intersects(passes));
+            let render_data = tile.data_for_any_pass(passes);
             let Some(render_data) = render_data else {
                 if let Some(entry) = cx.tiles.entry(&tile_id) {
                     *entry.value = None;
@@ -952,9 +944,7 @@ impl Layer for RenderSymbolLayer {
                 continue;
             };
             let tile_id = tile.render_tile().id().overscale_to(group.overscaled_z);
-            let Some(render_data) =
-                tile.data().filter(|data| (data.layer.render_passes | self.tile_passes(*data)).intersects(passes))
-            else {
+            let Some(render_data) = tile.data_for_any_pass(passes) else {
                 continue;
             };
             let bucket = render_data.bucket;
@@ -991,8 +981,8 @@ impl Layer for RenderSymbolLayer {
 
             let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
-            let text_fill =
-                evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0 || bucket.fixed_color_glyphs_in_text;
+            let text_fill = evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0
+                || bucket.text_images == TextImages::FixedColor;
 
             let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
@@ -1000,8 +990,11 @@ impl Layer for RenderSymbolLayer {
 
             // The program, and whether it draws the halos and the fills.
             let (program, halo, fill) = if is_text {
-                let program =
-                    if bucket.icons_in_text { &programs::SYMBOL_TEXT_AND_ICON } else { &programs::SYMBOL_SDF };
+                let program = if bucket.text_images == TextImages::None {
+                    &programs::SYMBOL_SDF
+                } else {
+                    &programs::SYMBOL_TEXT_AND_ICON
+                };
                 (program, text_halo, text_fill)
             } else if sdf_icons {
                 (&programs::SYMBOL_SDF, icon_halo, icon_fill)
@@ -1032,7 +1025,7 @@ impl Layer for RenderSymbolLayer {
             let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
             let draw_atlases = if is_text {
                 tile_atlases.text.get_or_insert_with(|| {
-                    let text_size_is_zoom_constant = !bucket.color_glyphs_in_text
+                    let text_size_is_zoom_constant = bucket.text_images < TextImages::Foreground
                         && bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
                     AtlasBinding::text(
                         atlases,

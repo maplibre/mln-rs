@@ -454,6 +454,20 @@ impl Bounds {
     }
 }
 
+/// What text needs from the image atlas. Each variant needs everything
+/// the preceding ones do, so the maximum covers a whole group of labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, mln_wire::Wire)]
+pub enum TextImages {
+    #[default]
+    None,
+    /// Inline images use the image atlas alongside the glyph atlas.
+    Inline,
+    /// Color glyphs also need linear filtering at a constant text size.
+    Foreground,
+    /// A glyph with its own colors can draw even with transparent text-color.
+    FixedColor,
+}
+
 /// A label's text, broken into lines and placed glyph by glyph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shaping {
@@ -462,13 +476,7 @@ pub struct Shaping {
     pub bounds: Bounds,
     /// Whether a glyph stands upright, as in vertical text.
     pub verticalizable: bool,
-    /// Whether the text holds an inline image or color glyph.
-    pub icons_in_text: bool,
-    /// Whether the text holds an RGBA color glyph (requiring linear texture
-    /// filtering).
-    pub color_glyphs_in_text: bool,
-    /// Whether any part of a color glyph can draw with transparent `text-color`.
-    pub fixed_color_glyphs_in_text: bool,
+    pub images: TextImages,
 }
 
 impl Shaping {

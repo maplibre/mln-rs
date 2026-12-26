@@ -17,7 +17,7 @@ use crate::text::bidi;
 use crate::text::constants::ONE_EM;
 use crate::text::glyph::{
     Bounds, Glyph, GlyphFont, GlyphID, GlyphLayout, GlyphPaint, GlyphPositions, PositionedContent, PositionedGlyph,
-    PositionedLine, Shaping, StackGlyphs, pbf_code,
+    PositionedLine, Shaping, StackGlyphs, TextImages, pbf_code,
 };
 use crate::text::line_breaks::determine_line_breaks;
 use crate::text::shaper::{GlyphAdjust, ShapeDirection};
@@ -657,17 +657,16 @@ fn shape_lines(
     };
     let shift = Vec2::new((justify - alignment.x) * max_line_length, shift_y);
     let mut verticalizable = false;
-    let mut icons_in_text = false;
-    let mut color_glyphs_in_text = false;
-    let mut fixed_color_glyphs_in_text = false;
+    let mut images = TextImages::None;
     for glyph in positioned_lines.iter_mut().flat_map(|line| &mut line.glyphs) {
         glyph.x += shift.x;
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
-        icons_in_text |= matches!(glyph.content, PositionedContent::Image(_));
-        if glyph.metrics.paint.is_color() {
-            color_glyphs_in_text = true;
-            fixed_color_glyphs_in_text |= glyph.metrics.paint.has_fixed_color();
+        let paint = glyph.metrics.paint;
+        if paint.is_color() {
+            images = images.max(if paint.has_fixed_color() { TextImages::FixedColor } else { TextImages::Foreground });
+        } else if matches!(glyph.content, PositionedContent::Image(_)) {
+            images = images.max(TextImages::Inline);
         }
     }
 
@@ -678,9 +677,7 @@ fn shape_lines(
         lines: positioned_lines,
         bounds: Bounds { left, top, right: left + max_line_length, bottom: top + height },
         verticalizable,
-        icons_in_text: icons_in_text || color_glyphs_in_text,
-        color_glyphs_in_text,
-        fixed_color_glyphs_in_text,
+        images,
     }
 }
 

@@ -10,8 +10,8 @@
 // so that its bytes don't wait for the next update and its parsing stays off
 // the render thread. Its glyphs go through the `GlyphCache` the store is
 // given there (thread-safe, so renderers on other threads can share it), and
-// each range keeps its glyphs in one shared map; `Entry::glyphs` holds only
-// the local and font-face glyphs.
+// each range keeps its glyphs in one shared map. `Entry::local` holds the
+// glyphs supplied by local fonts.
 //
 // A character that glyph PBFs can draw takes its glyph from the first
 // source that has it, in the order `pbf_first` gives: the stack's glyph PBF,
@@ -55,7 +55,6 @@
 // it is full.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use hashlink::LinkedHashMap;
@@ -83,44 +82,6 @@ use crate::text::tagged_string::font_stack_hash;
 use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
 use crate::text::{BiDiRun, ShapeDirection, ShapedText, visual_runs};
 use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
-
-/// Adapts a thread-safe `Arc<dyn FontFaceShaper + Send + Sync>` returned from
-/// background loading so it fits in `Rc<dyn FontFaceShaper>`.
-struct SharedShaper(Arc<dyn FontFaceShaper + Send + Sync>);
-
-impl FontFaceShaper for SharedShaper {
-    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
-        self.0.shape(text, direction, language, shaped);
-    }
-
-    fn glyph_of(&self, c: char) -> Option<GlyphID> {
-        self.0.glyph_of(c)
-    }
-
-    fn rasterize(&self, glyph: GlyphID) -> Glyph {
-        self.0.rasterize(glyph)
-    }
-
-    fn is_color_glyph(&self, glyph: GlyphID) -> bool {
-        self.0.is_color_glyph(glyph)
-    }
-
-    fn color_glyphs(&self, ids: &[GlyphID]) -> Vec<GlyphID> {
-        self.0.color_glyphs(ids)
-    }
-
-    fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
-        self.0.rasterize_color_batch(requests)
-    }
-
-    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
-        self.0.shape_batch(runs, language)
-    }
-
-    fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
-        self.0.rasterize_sdf_batch(glyphs)
-    }
-}
 
 /// What a glyph range's response brought.
 pub(crate) enum GlyphData {
@@ -165,24 +126,27 @@ struct ColorRequest {
     mask: u8,
 }
 
+/// What draws a code point when a glyph PBF does not.
+enum LocalSource {
+    /// The local rasterizer's answer depends on the current language.
+    Rasterized(Arc<Glyph>),
+    Face(Arc<Glyph>),
+    /// The face's glyph ID, drawn at each requested scale.
+    Color(GlyphID),
+}
+
+struct LocalGlyph {
+    source: LocalSource,
+    /// A preferred source failed. Retry it before reusing this glyph.
+    stand_in: bool,
+}
+
 #[derive(Default)]
 struct Entry {
     ranges: VecMap<GlyphRange, RangeState>,
-    /// Local glyphs and the glyphs of font files. PBF glyphs are in the
-    /// ranges.
-    glyphs: BTreeMap<GlyphID, Arc<Glyph>>,
-    /// The PBF glyph IDs in `glyphs` produced by [`LocalGlyphs::rasterizer`],
-    /// invalidated when the store's language changes without dropping
-    /// fallback-face or device-font glyphs.
-    rasterized: BTreeSet<GlyphID>,
+    local: BTreeMap<GlyphID, LocalGlyph>,
     /// The PBF glyph IDs that no local font has, of the faces that loaded.
     no_local: BTreeSet<GlyphID>,
-    /// The local glyphs in `glyphs` drawn because a source before theirs
-    /// failed. They go once a failed range of the stack loads, so that the
-    /// next resolve draws them from the first source again.
-    stand_ins: BTreeSet<GlyphID>,
-    /// A PBF code point can name a different glyph in the selected color face.
-    color_sources: BTreeMap<GlyphID, GlyphID>,
     /// The device fonts of the characters asked about.
     device: HashMap<Vec<char>, DeviceFont>,
 }
@@ -197,13 +161,7 @@ enum DeviceFont {
 }
 
 impl Entry {
-    fn find_glyph(&self, glyph_id: GlyphID) -> Option<Arc<Glyph>> {
-        if let Some(glyph) = self.glyphs.get(&glyph_id) {
-            return Some(Arc::clone(glyph));
-        }
-        if glyph_id.font != GlyphFont::FontPBF {
-            return None;
-        }
+    fn pbf(&self, glyph_id: GlyphID) -> Option<Arc<Glyph>> {
         match self.ranges.get(&glyph_range(glyph_id))? {
             RangeState::Loaded(Some(glyphs)) => glyphs.get(&glyph_id).cloned(),
             _ => None,
@@ -212,7 +170,7 @@ impl Entry {
 }
 
 /// The loaded shapers, shared across all font stacks by font face type.
-type Shapers = VecMap<GlyphFont, Rc<dyn FontFaceShaper>>;
+type Shapers = VecMap<GlyphFont, Arc<dyn FontFaceShaper>>;
 
 /// The most texts `ShapeCache` keeps.
 const SHAPE_CACHE_TEXTS: usize = 8192;
@@ -329,9 +287,7 @@ impl ColorGlyphCache {
     }
 
     fn get(&mut self, key: (GlyphID, u8)) -> Option<Arc<Glyph>> {
-        let entry = Arc::clone(self.map.get(&key)?);
-        self.map.to_back(&key);
-        Some(entry)
+        Some(Arc::clone(self.map.to_back(&key)?))
     }
 
     fn insert(&mut self, key: (GlyphID, u8), glyph: Arc<Glyph>) {
@@ -725,17 +681,20 @@ impl GlyphStore {
             let entry = self.entries.entry(font_stack.clone()).or_default();
             let font_glyphs = glyphs.entry(stack).or_default();
             for (&id, &mask) in glyph_ids {
-                if let Some(&face_id) = entry.color_sources.get(&id) {
-                    colors.push(ColorRequest { stack, id, face_id, mask });
-                    continue;
-                }
                 // A font face's glyph 0 only marks its file as a dependency.
                 let glyph = if !drawn(id) {
                     None
-                } else if id.font == GlyphFont::FontPBF {
-                    entry.find_glyph(id)
-                } else {
+                } else if id.font != GlyphFont::FontPBF {
                     self.face_glyphs.get(&id).cloned().flatten()
+                } else {
+                    match entry.local.get(&id).map(|glyph| &glyph.source) {
+                        Some(LocalSource::Color(face_id)) => {
+                            colors.push(ColorRequest { stack, id, face_id: *face_id, mask });
+                            continue;
+                        }
+                        Some(LocalSource::Face(glyph) | LocalSource::Rasterized(glyph)) => Some(Arc::clone(glyph)),
+                        None => entry.pbf(id),
+                    }
                 };
                 font_glyphs.insert(id, glyph);
             }
@@ -782,13 +741,11 @@ impl GlyphStore {
             for (item, maybe_glyph) in items.into_iter().zip(rasterized) {
                 if let Some(glyph) = maybe_glyph {
                     let sdf = to_sdf_with(glyph, &mut sdf_scratch);
-                    entry.glyphs.insert(item.id, Arc::new(Glyph { id: item.id, ..sdf }));
-                    entry.rasterized.insert(item.id);
-                    if item.had_failed {
-                        entry.stand_ins.insert(item.id);
-                    } else {
-                        entry.stand_ins.remove(&item.id);
-                    }
+                    let glyph = Arc::new(Glyph { id: item.id, ..sdf });
+                    entry.local.insert(
+                        item.id,
+                        LocalGlyph { source: LocalSource::Rasterized(glyph), stand_in: item.had_failed },
+                    );
                 } else {
                     if item.had_failed {
                         wait_no_local.insert((font_stack.clone(), item.id));
@@ -827,12 +784,11 @@ impl GlyphStore {
                 Source::Lacks { failed: lacked } => failed.extend(lacked),
                 Source::Has { failed: lacked } => {
                     failed.extend(lacked);
-                    if !pbf && let Some(entry) = self.entries.get_mut(font_stack) {
-                        if failed.is_empty() {
-                            entry.stand_ins.remove(&glyph_id);
-                        } else {
-                            entry.stand_ins.insert(glyph_id);
-                        }
+                    if !pbf
+                        && let Some(local) =
+                            self.entries.get_mut(font_stack).and_then(|entry| entry.local.get_mut(&glyph_id))
+                    {
+                        local.stand_in = !failed.is_empty();
                     }
                     return Source::Has { failed };
                 }
@@ -882,9 +838,7 @@ impl GlyphStore {
         if let Some(entry) = self.entries.get(font_stack) {
             // A stand-in's sources are looked at again, so that a failed
             // face is requested again.
-            if !entry.stand_ins.contains(&glyph_id)
-                && (entry.glyphs.contains_key(&glyph_id) || entry.color_sources.contains_key(&glyph_id))
-            {
+            if entry.local.get(&glyph_id).is_some_and(|glyph| !glyph.stand_in) {
                 return Source::Has { failed: Vec::new() };
             }
             if entry.no_local.contains(&glyph_id) {
@@ -927,12 +881,9 @@ impl GlyphStore {
                 DeviceFont::Chosen(None) => {}
             }
         }
-        if found_face.is_none()
-            && self.entries.get(font_stack).is_some_and(|entry| {
-                entry.glyphs.contains_key(&glyph_id) || entry.color_sources.contains_key(&glyph_id)
-            })
+        if found_face.is_none() && self.entries.get(font_stack).is_some_and(|entry| entry.local.contains_key(&glyph_id))
         {
-            // The stand-in the rasterizer drew.
+            // A stand-in can still draw while the preferred source is unavailable.
             return Source::Has { failed };
         }
         if found_face.is_none()
@@ -943,34 +894,19 @@ impl GlyphStore {
             // all local glyphs for this font stack rasterize in one batch.
             return Source::Rasterize { failed, fallback_to_pbf: false };
         }
-        if let Some((font, face_gid)) = found_face {
-            let is_color = self.shaper(font).is_some_and(|s| s.is_color_glyph(face_gid));
-            if is_color {
-                let entry = self.entries.entry(font_stack.clone()).or_default();
-                entry.color_sources.insert(glyph_id, face_gid);
-                entry.glyphs.remove(&glyph_id);
-                entry.rasterized.remove(&glyph_id);
-                if failed.is_empty() {
-                    entry.stand_ins.remove(&glyph_id);
-                } else {
-                    entry.stand_ins.insert(glyph_id);
-                }
-                return Source::Has { failed };
-            }
-            if let Some(glyph) = self.face_monochrome_glyph(font, face_gid) {
-                let entry = self.entries.entry(font_stack.clone()).or_default();
-                entry.color_sources.remove(&glyph_id);
-                entry.glyphs.insert(glyph_id, Arc::new(Glyph { id: glyph_id, ..glyph }));
-                entry.rasterized.remove(&glyph_id);
-                if failed.is_empty() {
-                    entry.stand_ins.remove(&glyph_id);
-                } else {
-                    entry.stand_ins.insert(glyph_id);
-                }
-                return Source::Has { failed };
-            }
-        }
         let entry = self.entries.entry(font_stack.clone()).or_default();
+        if let Some((font, face_gid)) = found_face
+            && let Some(shaper) = self.shapers.get(&font)
+        {
+            let source = if shaper.is_color_glyph(face_gid) {
+                LocalSource::Color(face_gid)
+            } else {
+                let glyph = to_sdf_with(shaper.rasterize(face_gid), &mut SdfScratch::default());
+                LocalSource::Face(Arc::new(Glyph { id: glyph_id, ..glyph }))
+            };
+            entry.local.insert(glyph_id, LocalGlyph { source, stand_in: false });
+            return Source::Has { failed };
+        }
         // A face that failed may have the glyph: a later wait requests
         // its file again.
         if failed.is_empty() {
@@ -992,28 +928,18 @@ impl GlyphStore {
         since: u64,
         failed: &mut Vec<GlyphRange>,
     ) -> Result<Option<GlyphID>, GlyphRange> {
-        let lookup = || {
-            let c = glyph_id.char()?;
-            self.shaper(font)?.glyph_of(c)
-        };
-        if self.shapers.contains_key(&font) {
-            return Ok(lookup());
+        if let Some(shaper) = self.shapers.get(&font) {
+            return Ok(glyph_id.char().and_then(|c| shaper.glyph_of(c)));
         }
         let range = glyph_range(GlyphID::with_type(0, font));
         match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)) {
-            Some(RangeState::Loaded(_)) => Ok(lookup()),
+            Some(RangeState::Loaded(_)) => Ok(None),
             Some(RangeState::Failed { at }) if *at > since => {
                 failed.push(range);
                 Ok(None)
             }
             _ => Err(range),
         }
-    }
-
-    /// Rasterizes a monochrome glyph from `font` into an SDF, as a PBF draws it.
-    fn face_monochrome_glyph(&self, font: GlyphFont, face_gid: GlyphID) -> Option<Glyph> {
-        let shaper = self.shaper(font)?;
-        Some(to_sdf_with(shaper.rasterize(face_gid), &mut SdfScratch::default()))
     }
 
     /// Pin each physical bitmap through the batch, even if inserting another
@@ -1034,7 +960,7 @@ impl GlyphStore {
             }
         }
         for (font, keys) in missing {
-            if let Some(shaper) = self.shaper(font) {
+            if let Some(shaper) = self.shapers.get(&font) {
                 for (key, glyph) in keys.iter().copied().zip(shaper.rasterize_color_batch(&keys)) {
                     let glyph = Arc::new(glyph);
                     self.color_glyphs.insert(key, Arc::clone(&glyph));
@@ -1104,7 +1030,7 @@ impl GlyphStore {
                         };
                         resolved_texts.push((str_, scale_mask, shaped));
                     }
-                } else if let Some(shaper) = self.shaper(font) {
+                } else if let Some(shaper) = self.shapers.get(&font) {
                     // Snapshot cache hits before inserting new entries so a
                     // mid-batch cache clear at `SHAPE_CACHE_TEXTS` never drops
                     // results from this batch.
@@ -1183,7 +1109,7 @@ impl GlyphStore {
             }
         }
         for (font, ids) in missing {
-            if let Some(shaper) = self.shaper(font) {
+            if let Some(shaper) = self.shapers.get(&font) {
                 let mut ids: Vec<_> = ids.into_iter().collect();
                 for id in shaper.color_glyphs(&ids) {
                     self.face_glyphs.insert(id, None);
@@ -1235,7 +1161,7 @@ impl GlyphStore {
             pieces.reverse();
         }
         for (font, piece) in pieces {
-            if let Some(shaper) = self.shaper(font) {
+            if let Some(shaper) = self.shapers.get(&font) {
                 shaper.shape(&piece, direction, self.language.as_deref(), shaped);
             }
         }
@@ -1381,17 +1307,10 @@ impl GlyphStore {
                 if self.defer_until_engine_ready(&data, font_stack, range, id) {
                     return;
                 }
-                if self.load_shaper(range.font, data) {
-                    let id = GlyphID::with_type(0, range.font);
-                    let entry = self.entries.entry(font_stack.clone()).or_default();
-                    entry.glyphs.insert(id, Arc::new(Glyph { id, ..Glyph::default() }));
-                }
+                self.load_shaper(range.font, data);
             }
             Some(GlyphData::Shaper(Some(shaper))) => {
-                self.shapers.insert(range.font, Rc::new(SharedShaper(shaper)));
-                let id = GlyphID::with_type(0, range.font);
-                let entry = self.entries.entry(font_stack.clone()).or_default();
-                entry.glyphs.insert(id, Arc::new(Glyph { id, ..Glyph::default() }));
+                self.shapers.insert(range.font, shaper);
             }
             Some(GlyphData::Shaper(None)) | None => {}
         }
@@ -1426,11 +1345,7 @@ impl GlyphStore {
                 if self.has_failed(font_stack, range) {
                     self.recovered.insert((font_stack.clone(), range));
                     if let Some(entry) = self.entries.get_mut(font_stack) {
-                        for glyph_id in std::mem::take(&mut entry.stand_ins) {
-                            entry.glyphs.remove(&glyph_id);
-                            entry.rasterized.remove(&glyph_id);
-                            entry.color_sources.remove(&glyph_id);
-                        }
+                        entry.local.retain(|_, glyph| !glyph.stand_in);
                     }
                 }
             } else {
@@ -1444,11 +1359,7 @@ impl GlyphStore {
                     );
                     if failed_before {
                         self.recovered.insert((stack.clone(), range));
-                        for glyph_id in std::mem::take(&mut entry.stand_ins) {
-                            entry.glyphs.remove(&glyph_id);
-                            entry.rasterized.remove(&glyph_id);
-                            entry.color_sources.remove(&glyph_id);
-                        }
+                        entry.local.retain(|_, glyph| !glyph.stand_in);
                         if stack != font_stack {
                             entry.ranges.insert(range, RangeState::Loaded(None));
                         }
@@ -1478,8 +1389,12 @@ impl GlyphStore {
         }
         self.entries
             .get(font_stack)
-            .and_then(|entry| entry.find_glyph(glyph_id))
-            .unwrap_or_else(|| Arc::new(Glyph::default()))
+            .and_then(|entry| match entry.local.get(&glyph_id).map(|glyph| &glyph.source) {
+                Some(LocalSource::Face(glyph) | LocalSource::Rasterized(glyph)) => Some(Arc::clone(glyph)),
+                Some(LocalSource::Color(_)) => None,
+                None => entry.pbf(glyph_id),
+            })
+            .unwrap_or_default()
     }
 
     /// Shapes text from font files and rasterizes local glyphs in `language`,
@@ -1490,14 +1405,9 @@ impl GlyphStore {
             self.revision += 1;
             self.shaping_revision += 1;
             self.shape_cache.clear(self.shaping_revision);
-            let has_rasterizer = self.local.rasterizer.is_some();
-            for entry in self.entries.values_mut() {
-                for glyph_id in std::mem::take(&mut entry.rasterized) {
-                    entry.glyphs.remove(&glyph_id);
-                    entry.stand_ins.remove(&glyph_id);
-                    entry.color_sources.remove(&glyph_id);
-                }
-                if has_rasterizer {
+            if self.local.rasterizer.is_some() {
+                for entry in self.entries.values_mut() {
+                    entry.local.retain(|_, glyph| !matches!(glyph.source, LocalSource::Rasterized(_)));
                     entry.no_local.clear();
                 }
             }
@@ -1566,26 +1476,13 @@ impl GlyphStore {
         true
     }
 
-    /// The loaded shaper of the face `font`, shared across font stacks.
-    fn shaper(&self, font: GlyphFont) -> Option<Rc<dyn FontFaceShaper>> {
-        self.shapers.get(&font).cloned()
-    }
-
-    /// Loads the font face `data`; false, as for an invalid font, when the
-    /// engine failed to get ready.
-    fn load_shaper(&mut self, font: GlyphFont, data: FontData) -> bool {
-        if self.shapers.contains_key(&font) {
-            return true;
+    fn load_shaper(&mut self, font: GlyphFont, data: FontData) {
+        if self.shapers.contains_key(&font) || !matches!(self.engine_readiness.lock().result, Some(Ok(()))) {
+            return;
         }
-        if !matches!(self.engine_readiness.lock().result, Some(Ok(()))) {
-            return false;
+        if let Some(shaper) = self.engine.load_with_options(font, data, &self.load_options(font)) {
+            self.shapers.insert(font, Arc::from(shaper));
         }
-        let options = self.load_options(font);
-        let Some(shaper) = self.engine.load_with_options(font, data, &options) else {
-            return false;
-        };
-        self.shapers.insert(font, Rc::from(shaper));
-        true
     }
 
     fn load_options(&self, font: GlyphFont) -> FontFaceLoadOptions {

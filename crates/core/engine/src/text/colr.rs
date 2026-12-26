@@ -44,7 +44,7 @@ impl Default for ColrScratch {
 }
 
 thread_local! {
-    static COLR_SCRATCH: Cell<ColrScratch> = Cell::new(ColrScratch::default());
+    static COLR_SCRATCH: Cell<Option<ColrScratch>> = const { Cell::new(None) };
 }
 
 // A strip of equal-sized planes shares one atlas bin and one symbol quad.
@@ -197,77 +197,55 @@ pub(crate) fn rasterize_color_glyph(face: &Face, glyph: GlyphID, scale: u8) -> O
 
     let plan = PaintPlan::for_glyph(&color_glyph)?;
     let extents = color_glyph.extents().ok()?;
-    let mut texture_scale = f64::from(scale.max(1));
-    let mut scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
-
-    let bounds = |s: f64| {
-        let x_min = f64::from(extents.x_bearing) * s;
-        let x_max = f64::from(extents.x_bearing + extents.width) * s;
-        let y_max = f64::from(extents.y_bearing) * s;
-        let y_min = f64::from(extents.y_bearing - extents.height) * s;
-        (x_min, y_min, x_max, y_max)
+    let bounds = |texture_scale: f64| {
+        let s = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
+        let left = (f64::from(extents.x_bearing) * s).floor();
+        let right = (f64::from(extents.x_bearing + extents.width) * s).ceil();
+        let top = (f64::from(extents.y_bearing) * s).ceil();
+        let bottom = (f64::from(extents.y_bearing - extents.height) * s).floor();
+        (s, [left, bottom, right, top], right - left, top - bottom)
     };
-    let (mut x_min, mut y_min, mut x_max, mut y_max) = bounds(scale_f64);
-    if ![x_min, x_max, y_min, y_max].iter().all(|v| v.is_finite()) {
+    let mut texture_scale = f64::from(scale.max(1));
+    let mut pixels = bounds(texture_scale);
+    let (_, edges, width, height) = pixels;
+    if !edges.iter().all(|v| v.is_finite()) {
         return None;
     }
 
-    let (mut left_px, mut bottom_px, mut right_px, mut top_px) =
-        (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
-    let (mut width_f, mut height_f) = (right_px - left_px, top_px - bottom_px);
-
-    if width_f <= 0.0 || height_f <= 0.0 {
-        return Some(Glyph {
-            id: glyph,
-            bitmap: GlyphBitmap::default(),
-            metrics: GlyphMetrics { advance, ..Default::default() },
-        });
-    }
-
-    // Clamp oversized glyphs smoothly to MAX_DIMENSION by reducing texture_scale
-    // rather than dropping the glyph when a wide shield is requested at 4x/8x.
-    let max_dim = f64::from(MAX_DIMENSION);
-    // Fit the strip, including its guards, on a 2048-texel atlas page.
+    // Fit every plane and its padding on a 2048-pixel page. Leave two
+    // pixels for rounding the scaled edges outwards.
+    let max_width = f64::from(MAX_DIMENSION);
     let max_height = f64::from(MAX_DIMENSION.min(2046 / plan.count - 2));
-    if width_f > max_dim || height_f > max_height {
-        let shrink = ((max_dim - 2.0) / width_f).min((max_height - 2.0) / height_f);
-        texture_scale *= shrink;
-        scale_f64 = f64::from(SDF_FONT_SIZE) * texture_scale / f64::from(upem);
-        (x_min, y_min, x_max, y_max) = bounds(scale_f64);
-        (left_px, bottom_px, right_px, top_px) = (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
-        (width_f, height_f) = (right_px - left_px, top_px - bottom_px);
+    if width > 0.0 && height > 0.0 && (width > max_width || height > max_height) {
+        texture_scale *= ((max_width - 2.0) / width).min((max_height - 2.0) / height);
+        pixels = bounds(texture_scale);
     }
-
-    if width_f <= 0.0
-        || height_f <= 0.0
-        || width_f > max_dim
-        || height_f > max_height
-        || ![left_px, bottom_px, right_px, top_px].iter().all(|v| (-32768.0..=32767.0).contains(v))
+    let (font_scale, edges, width, height) = pixels;
+    if !(1.0..=max_width).contains(&width)
+        || !(1.0..=max_height).contains(&height)
+        || !edges.iter().all(|v| (-32768.0..=32767.0).contains(v))
     {
         return Some(Glyph {
             id: glyph,
-            bitmap: GlyphBitmap::default(),
             metrics: GlyphMetrics { advance, ..Default::default() },
+            ..Default::default()
         });
     }
 
-    let width = width_f as usize;
-    let height = height_f as usize;
+    let [left_px, _, _, top_px] = edges;
     let painted = COLR_SCRATCH.with(|cell| {
-        let mut scratch = cell.take();
-        let result = paint_to_rgba(
-            &color_glyph,
+        let mut scratch = cell.take().unwrap_or_default();
+        let mut painter = SoftwarePainter::new(
             font.outline_glyphs(),
             palette,
             &plan,
-            scale_f64 as f32,
-            left_px as f32,
-            top_px as f32,
-            width,
-            height,
+            font_scale as f32,
+            [left_px as f32, top_px as f32],
+            [width as usize, height as usize],
             &mut scratch,
         );
-        cell.set(scratch);
+        let result = color_glyph.paint(&mut painter).ok().map(|()| painter.finish());
+        cell.set(Some(scratch));
         result
     })?;
 
@@ -446,24 +424,6 @@ fn downsample_premul_rgba(src: &PremultipliedImage, dst_w: u32, dst_h: u32) -> P
     PremultipliedImage::from_vec(Size::new(dst_w, dst_h), out)
 }
 
-#[expect(clippy::too_many_arguments, reason = "internal helper passing raster dimensions and scratch buffers")]
-fn paint_to_rgba(
-    color_glyph: &ColorGlyph<'_>,
-    outlines: OutlineGlyphs<'_>,
-    palette: &[[u8; 4]],
-    plan: &PaintPlan,
-    scale: f32,
-    left_px: f32,
-    top_px: f32,
-    width: usize,
-    height: usize,
-    scratch: &mut ColrScratch,
-) -> Option<PremultipliedImage> {
-    let mut painter = SoftwarePainter::new(outlines, palette, plan, scale, left_px, top_px, width, height, scratch);
-    color_glyph.paint(&mut painter).ok()?;
-    Some(painter.finish())
-}
-
 /// Active clip region in bitmap pixel coordinates.
 #[derive(Clone)]
 enum Clip {
@@ -567,16 +527,13 @@ struct SoftwarePainter<'a> {
 }
 
 impl<'a> SoftwarePainter<'a> {
-    #[expect(clippy::too_many_arguments, reason = "internal painter state constructor")]
     fn new(
         outlines: OutlineGlyphs<'a>,
         palette: &'a [[u8; 4]],
         plan: &PaintPlan,
         scale: f32,
-        left_px: f32,
-        top_px: f32,
-        width: usize,
-        height: usize,
+        [left_px, top_px]: [f32; 2],
+        [width, height]: [usize; 2],
         scratch: &'a mut ColrScratch,
     ) -> Self {
         SoftwarePainter {

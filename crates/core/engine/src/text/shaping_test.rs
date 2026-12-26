@@ -11,7 +11,7 @@ use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
     Bounds, GlyphFont, GlyphID, GlyphLayout, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
-    PositionedLine, Shaping, face_type,
+    PositionedLine, Shaping, TextImages, face_type,
 };
 use crate::text::shaper::{GlyphAdjust, ShapedText};
 use crate::text::shaping::{PositionedIcon, ShapingOptions, shape_text};
@@ -229,7 +229,7 @@ fn sections_of_another_kind_end_an_upright_run() {
     let shaping = shape(&with_image, &options(TextWritingModeType::Vertical, false, 4096.0), &image_positions);
     assert_eq!(orientations(&shaping), "UU-UU");
     assert_eq!(shaping.lines[0].glyphs[2].content, PositionedContent::Image("image".into()));
-    assert!(shaping.icons_in_text);
+    assert_eq!(shaping.images, TextImages::Inline);
 
     // So does a section of a font face, whose glyphs turn.
     let face = face_type("shaping-test-native", "font-stack", &[(0, 0xffff)]);

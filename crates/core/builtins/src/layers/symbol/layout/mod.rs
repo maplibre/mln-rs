@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use mln_engine::MapMode;
+use mln_engine::draw::{Pass, Passes};
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
-use mln_engine::text::glyph::{GlyphFont, GlyphID, color_scale_bucket};
+use mln_engine::text::glyph::{GlyphFont, GlyphID, TextImages, color_scale_bucket};
 use mln_engine::text::shaping::upright_characters;
 use mln_engine::text::tagged_string::{Section, SectionOptions};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
@@ -199,9 +200,7 @@ pub(crate) struct SymbolLayout {
     sort_features_by_y: bool,
     sort_features_by_key: bool,
     allow_vertical_placement: bool,
-    icons_in_text: bool,
-    color_glyphs_in_text: bool,
-    fixed_color_glyphs_in_text: bool,
+    text_images: TextImages,
     placement_modes: Vec<TextWritingModeType>,
 
     text_size: PropertyValue<f32>,
@@ -263,9 +262,7 @@ impl SymbolLayout {
             sort_features_by_y: false,
             sort_features_by_key: false,
             allow_vertical_placement: false,
-            icons_in_text: false,
-            color_glyphs_in_text: false,
-            fixed_color_glyphs_in_text: false,
+            text_images: TextImages::None,
             placement_modes: Vec::new(),
             text_size: leader.layout.text_size.clone(),
             icon_size: leader.layout.icon_size.clone(),
@@ -620,6 +617,15 @@ impl SymbolLayout {
 
 impl Layout<Symbol> for SymbolLayout {
     type Bucket = SymbolBucket;
+
+    fn render_passes(layer: &EvaluatedLayer<Symbol>, bucket: &SymbolBucket) -> Passes {
+        // A font's own colors remain visible even with transparent text-color.
+        if bucket.text_images == TextImages::FixedColor && layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
+            layer.render_passes | Passes::only(Pass::Translucent)
+        } else {
+            layer.render_passes
+        }
+    }
 
     /// A symbol layout always waits for its glyphs and images.
     fn needs_resources(_group: &[Arc<EvaluatedLayer<Symbol>>]) -> bool {

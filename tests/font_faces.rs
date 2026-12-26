@@ -105,41 +105,40 @@ fn a_map_draws_its_text_languages_forms() {
     assert_ne!(serbian, default, "Serbian draws its own form");
 }
 
-/// A map renders `COLRv0` and `COLRv1` color glyphs inline alongside monochrome SDF
-/// glyphs from the same font face, preserving each glyph's palette/gradient
-/// colors and respecting `text-opacity` even when `text-color` is transparent.
+fn color_label(text: &str, paint: &str) -> StillMap {
+    let mut map = StillMap::new(StillOptions {
+        map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
+        ..StillOptions::default()
+    });
+    serve(&map.context, |_| not_found());
+    let face = FontFace::new("ColrTest", "colr-test", vec![(0x0041, 0x005A)]).with_data(COLR_MVG.to_vec().into());
+    map.map.set_fallback_font_face_list(vec![face]);
+    map.load_json(&format!(
+        r##"{{
+            "version": 8,
+            "sources": {{"point": {{"type": "geojson", "data": {{"type": "Point", "coordinates": [0, 0]}}}}}},
+            "layers": [
+                {{"id": "bg", "type": "background", "paint": {{"background-color": "#000000"}}}},
+                {{"id": "label", "type": "symbol", "source": "point",
+                  "layout": {{"text-field": "{text}", "text-font": ["ColrTest"], "text-size": 40}},
+                  "paint": {paint}}}
+            ]
+        }}"##
+    ));
+    map
+}
+
+const TRANSPARENT_TEXT: &str = r#"{"text-color": "rgba(0, 0, 0, 0)", "icon-opacity": 0}"#;
+
 #[test]
 fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text() {
-    let render = |text_color: &str, halo_color: &str, halo_width: f32, icon_opacity: f32, text_opacity: f32| {
-        let mut map = StillMap::new(StillOptions {
-            map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
-            ..StillOptions::default()
-        });
-        let _requests = serve(&map.context, |_| not_found());
-        let face = FontFace::new("ColrTest", "colr-test", vec![(0x0041, 0x005A)]).with_data(COLR_MVG.to_vec().into());
-        map.map.set_fallback_font_face_list(vec![face]);
-        map.load_json(&format!(
-            r##"{{
-                "version": 8,
-                "sources": {{"point": {{"type": "geojson", "data": {{"type": "Point", "coordinates": [0, 0]}}}}}},
-                "layers": [
-                    {{"id": "bg", "type": "background", "paint": {{"background-color": "#000000"}}}},
-                    {{"id": "label", "type": "symbol", "source": "point",
-                      "layout": {{"text-field": "MVG", "text-font": ["ColrTest"], "text-size": 40}},
-                      "paint": {{
-                          "text-color": "{text_color}",
-                          "text-halo-color": "{halo_color}",
-                          "text-halo-width": {halo_width},
-                          "icon-opacity": {icon_opacity},
-                          "text-opacity": {text_opacity}
-                      }}}}
-                ]
-            }}"##
-        ));
-        map.render()
+    let render = |opacity: f32| {
+        let paint = format!(
+            r##"{{"text-color":"#00ff00","text-halo-color":"#ffffff","text-halo-width":2,"text-opacity":{opacity}}}"##
+        );
+        color_label("MVG", &paint).render()
     };
-
-    let full = render("#00ff00", "#ffffff", 2.0, 1.0, 1.0);
+    let full = render(1.0);
     let pixels = full.data.as_chunks::<4>().0;
     let has_green = pixels.iter().any(|&[r, g, b, _]| g > 200 && r < 40 && b < 40);
     let has_red = pixels.iter().any(|&[r, g, b, _]| r > 200 && g < 40 && b < 40);
@@ -150,9 +149,7 @@ fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text()
     assert!(has_red && has_blue, "COLRv0 'V' draws both red and blue layers");
     assert!(has_yellow && has_cyan, "COLRv1 'G' draws both yellow and cyan gradient ends");
 
-    // Color glyphs still render when text-color is transparent, halo is disabled,
-    // and icon-opacity is 0 (exercising RenderSymbolLayer::evaluate's early gate).
-    let transparent_text = render("rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", 0.0, 0.0, 1.0);
+    let transparent_text = color_label("MVG", TRANSPARENT_TEXT).render();
     let t_pixels = transparent_text.data.as_chunks::<4>().0;
     assert!(
         t_pixels.iter().any(|&[r, g, b, _]| r > 200 && g < 40 && b < 40),
@@ -163,7 +160,7 @@ fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text()
         "COLRv0 blue renders with transparent text-color and no halo/icons"
     );
 
-    let half_opacity = render("#00ff00", "#ffffff", 2.0, 1.0, 0.5);
+    let half_opacity = render(0.5);
     let max_red_full = pixels.iter().filter(|&&[r, g, b, _]| r > g && r > b).map(|p| p[0]).max().unwrap_or(0);
     let max_red_half = half_opacity
         .data
@@ -178,54 +175,20 @@ fn a_font_face_renders_colr_v0_and_v1_color_glyphs_inline_with_monochrome_text()
         max_red_half > 80 && max_red_half < max_red_full - 60,
         "text-opacity scales color glyphs: full={max_red_full}, half={max_red_half}"
     );
+}
 
-    // A transparent monochrome-only text layer (no halo, no icons, no color
-    // glyphs) draws nothing and must NOT be returned by query_rendered_features,
-    // whereas the same layer with a fixed-palette COLR glyph draws and IS queried.
+#[test]
+fn with_transparent_text_color_only_labels_with_fixed_colors_are_queryable() {
     let query_opts =
         mln_engine::query::RenderedQueryOptions { layer_ids: Some(vec!["label".to_owned()]), ..Default::default() };
-    let query_with_text = |text: &str| {
-        let mut qmap = StillMap::new(StillOptions {
-            map: MapOptions { system_fonts: false, local_ideographs: false, ..MapOptions::default() },
-            ..StillOptions::default()
-        });
-        let _requests = serve(&qmap.context, |_| not_found());
-        let face = FontFace::new("ColrTest", "colr-test", vec![(0x0041, 0x005A)]).with_data(COLR_MVG.to_vec().into());
-        qmap.map.set_fallback_font_face_list(vec![face]);
-        qmap.load_json(&format!(
-            r##"{{
-                "version": 8,
-                "sources": {{"point": {{"type": "geojson", "data": {{"type": "Point", "coordinates": [0, 0]}}}}}},
-                "layers": [
-                    {{"id": "bg", "type": "background", "paint": {{"background-color": "#000000"}}}},
-                    {{"id": "label", "type": "symbol", "source": "point",
-                      "layout": {{"text-field": "{text}", "text-font": ["ColrTest"], "text-size": 40}},
-                      "paint": {{
-                          "text-color": "rgba(0, 0, 0, 0)",
-                          "text-halo-color": "rgba(0, 0, 0, 0)",
-                          "text-halo-width": 0,
-                          "icon-opacity": 0,
-                          "text-opacity": 1
-                      }}}}
-                ]
-            }}"##
-        ));
-        let rendered = qmap.render();
-        qmap.query_point(f64::from(rendered.size.width) * 0.5, f64::from(rendered.size.height) * 0.5, &query_opts)
+    let hits = |text: &str| {
+        let mut map = color_label(text, TRANSPARENT_TEXT);
+        let size = map.render().size;
+        map.query_point(f64::from(size.width) * 0.5, f64::from(size.height) * 0.5, &query_opts).len()
     };
-    assert!(
-        query_with_text("M").is_empty(),
-        "transparent monochrome-only label emits no draws and must not match query_rendered_features"
-    );
-    assert!(
-        query_with_text("F").is_empty(),
-        "transparent pure-0xFFFF label tints to transparent and must not match query_rendered_features"
-    );
-    assert_eq!(
-        query_with_text("V").len(),
-        1,
-        "transparent text-color label with fixed-palette COLR glyph draws and matches query_rendered_features"
-    );
+    assert_eq!(hits("M"), 0, "monochrome");
+    assert_eq!(hits("F"), 0, "foreground only");
+    assert_eq!(hits("V"), 1, "fixed palette");
 }
 
 /// Style `font-faces` select `CPAL` v1 light/dark palettes and apply

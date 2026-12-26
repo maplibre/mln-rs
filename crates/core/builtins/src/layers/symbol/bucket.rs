@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use glam::Vec2;
 use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
+use mln_engine::text::glyph::TextImages;
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
@@ -479,9 +480,7 @@ pub(crate) struct SymbolBucketStyle<'a> {
 pub(crate) struct SymbolLayoutFlags {
     pub(crate) icons_need_linear: bool,
     pub(crate) sort_features_by_y: bool,
-    pub(crate) icons_in_text: bool,
-    pub(crate) color_glyphs_in_text: bool,
-    pub(crate) fixed_color_glyphs_in_text: bool,
+    pub(crate) text_images: TextImages,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
 }
@@ -533,9 +532,7 @@ pub(crate) struct SymbolBucket {
     // Flags
     pub(crate) icons_need_linear: bool,
     pub(crate) sort_features_by_y: bool,
-    pub(crate) icons_in_text: bool,
-    pub(crate) color_glyphs_in_text: bool,
-    pub(crate) fixed_color_glyphs_in_text: bool,
+    pub(crate) text_images: TextImages,
 
     pub(crate) sort_key_ranges: Vec<SortKeyRange>,
 
@@ -607,9 +604,7 @@ impl SymbolBucket {
             source_layer_name,
             icons_need_linear: flags.icons_need_linear || icon_size_data_driven_or_zoom,
             sort_features_by_y: flags.sort_features_by_y,
-            icons_in_text: flags.icons_in_text,
-            color_glyphs_in_text: flags.color_glyphs_in_text,
-            fixed_color_glyphs_in_text: flags.fixed_color_glyphs_in_text,
+            text_images: flags.text_images,
             sort_key_ranges,
             paint_properties: binders,
             text_size_binder: SymbolSizeBinder::create(

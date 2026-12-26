@@ -181,6 +181,8 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
+    use std::sync::Arc;
+
     use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
     use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
     use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
@@ -189,14 +191,25 @@ mod in_process {
     /// `Shaper` in this thread.
     pub(super) struct ShaperEngine;
 
+    fn open(font: GlyphFont, data: FontData, options: &FontFaceLoadOptions) -> Option<Shaper> {
+        let shaper = Shaper::with_palette(
+            font,
+            data,
+            f32::from(options.weight),
+            options.italic,
+            options.palette,
+            &options.palette_overrides,
+        );
+        shaper.valid().then_some(shaper)
+    }
+
     impl FontFaceEngine for ShaperEngine {
         fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
             ready(Ok(()));
         }
 
         fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
-            let shaper = Shaper::at_style(font, data, f32::from(weight), italic);
-            shaper.valid().then(|| -> Box<dyn FontFaceShaper> { Box::new(shaper) })
+            self.load_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })
         }
 
         fn load_with_options(
@@ -205,15 +218,7 @@ mod in_process {
             data: FontData,
             options: &FontFaceLoadOptions,
         ) -> Option<Box<dyn FontFaceShaper>> {
-            let shaper = Shaper::with_palette(
-                font,
-                data,
-                f32::from(options.weight),
-                options.italic,
-                options.palette,
-                &options.palette_overrides,
-            );
-            shaper.valid().then(|| -> Box<dyn FontFaceShaper> { Box::new(shaper) })
+            Some(Box::new(open(font, data, options)?))
         }
 
         fn supports_background_load(&self) -> bool {
@@ -226,9 +231,8 @@ mod in_process {
             data: FontData,
             weight: u16,
             italic: bool,
-        ) -> Option<std::sync::Arc<dyn FontFaceShaper + Send + Sync>> {
-            let shaper = Shaper::at_style(font, data, f32::from(weight), italic);
-            shaper.valid().then(|| -> std::sync::Arc<dyn FontFaceShaper + Send + Sync> { std::sync::Arc::new(shaper) })
+        ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+            self.load_background_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })
         }
 
         fn load_background_with_options(
@@ -236,16 +240,8 @@ mod in_process {
             font: GlyphFont,
             data: FontData,
             options: &FontFaceLoadOptions,
-        ) -> Option<std::sync::Arc<dyn FontFaceShaper + Send + Sync>> {
-            let shaper = Shaper::with_palette(
-                font,
-                data,
-                f32::from(options.weight),
-                options.italic,
-                options.palette,
-                &options.palette_overrides,
-            );
-            shaper.valid().then(|| -> std::sync::Arc<dyn FontFaceShaper + Send + Sync> { std::sync::Arc::new(shaper) })
+        ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+            Some(Arc::new(open(font, data, options)?))
         }
     }
 
