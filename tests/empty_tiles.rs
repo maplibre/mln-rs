@@ -411,3 +411,12 @@ fn a_sparse_globe_heatmap_keeps_the_parent_point_and_line_in_place() {
     assert_eq!(pixel(&image, 128, 128), GREEN, "point at the center");
     assert_eq!(pixel(&image, 128, 160), GREEN, "line south of the center");
 }
+
+/// The missing 3/5/3 needs the parent. The point is in 3/4/3, five pixels
+/// west of the viewport, but the edge of its kernel is on screen.
+#[test]
+fn heat_from_an_offscreen_part_of_a_fallback_reaches_the_viewport() {
+    let parent = tile_with_features(&[(1, 1, &[9, 5118, 3168])]); // (2559, 1584)
+    let image = fallback_heatmap(r#""center":[56.6015625,37.71859]"#, parent);
+    assert_eq!(pixel(&image, 0, 128), GREEN);
+}
