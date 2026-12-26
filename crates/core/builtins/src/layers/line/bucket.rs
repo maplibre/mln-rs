@@ -1,5 +1,6 @@
 use std::sync::Once;
 
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
     PaintPropertyBinderBase, PopulateContext,
@@ -35,21 +36,23 @@ use crate::layers::tile_units_per_ground_meter;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct LineBinders for LinePaintProperties<PossiblyEvaluated> {
-        line_blur: PaintPropertyBinder<f32> => ["blur"],
+        // The dash entry occupies the first texel whenever it varies by feature.
+        line_dasharray: DashArrayBinder => ["dasharray"],
         line_color: PaintPropertyBinder<Color> => ["color"],
-        line_floor_width: PaintPropertyBinder<f32> => ["floorwidth"],
+        line_blur: PaintPropertyBinder<f32> => ["blur"],
+        line_opacity: PaintPropertyBinder<f32> => ["opacity"],
         line_gap_width: PaintPropertyBinder<f32> => ["gapwidth"],
         line_offset: PaintPropertyBinder<f32> => ["offset"],
-        line_opacity: PaintPropertyBinder<f32> => ["opacity"],
-        line_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
         line_width: PaintPropertyBinder<f32> => ["width"],
-        line_dasharray: DashArrayBinder => ["dasharray"],
+        line_floor_width: PaintPropertyBinder<f32> => ["floorwidth"],
+        line_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
     }
 );
 
 /// The binder of `line-dasharray`. Where the dash array differs by feature,
-/// each feature's vertices hold its pattern's [`DashEntry`] in the bucket's
+/// each feature's row holds its pattern's [`DashEntry`] in the bucket's
 /// [`DashAtlas`], as four floats with the last unused.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub(crate) enum DashArrayBinder {
@@ -71,7 +74,34 @@ pub(crate) struct PerFeatureDashes {
 /// The size of a dash vertex: four floats.
 const DASH_VERTEX_SIZE: usize = 16;
 
+impl LineBinders {
+    pub(crate) fn row_layout(&self, pattern: bool) -> u32 {
+        let material: &dyn PaintPropertyBinderBase = if pattern { &self.line_pattern } else { &self.line_color };
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.line_blur, 0),
+                (&self.line_opacity, 0),
+                (&self.line_gap_width, 0),
+                (&self.line_offset, 0),
+                (&self.line_width, 0),
+                (&self.line_floor_width, 0),
+                (material, 0),
+            ],
+        )
+    }
+}
+
 impl DashArrayBinder {
+    fn is_interpolated(&self) -> bool {
+        matches!(self, Self::PerFeature(dashes) if !dashes.expression.is_zoom_constant())
+    }
+
+    fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, _source_only: bool) {
+        self.set_interleaved(buffer);
+    }
+
     #[must_use]
     pub(crate) fn create(value: &Evaluated<Vec<f32>>, zoom: f32) -> Self {
         match value {
@@ -186,6 +216,9 @@ pub(crate) struct LineBucket {
     pub(crate) heights: Option<LineHeights>,
     /// Only buckets shared by a dashed or patterned layer need path lengths.
     pub(super) path: Option<GeometryVec<LinePathVertex>>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
+    #[wire(skip)]
+    next_row: Option<u32>,
     pub(crate) progress: GeometryVec<LineProgressVertex>,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
@@ -217,10 +250,13 @@ impl LineBucket {
         for binders in paint_property_binders.values_mut() {
             binders.line_dasharray.set_line_cap(&layout.line_cap);
         }
+        let next_row = paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0).then_some(0);
         LineBucket {
             layout,
             mesh: LineMesh::Map { vertices: GeometryVec::default(), positions: GeometryVec::default() },
             heights: None,
+            features: GeometryVec::default(),
+            next_row,
             progress: GeometryVec::default(),
             path: patterned.then(GeometryVec::default),
             clips: Vec::new(),
@@ -232,6 +268,17 @@ impl LineBucket {
             overscaling: tile.overscale_factor(),
             subdivision_granularity,
         }
+    }
+
+    /// All parts of a multiline share a row, even across segment boundaries.
+    pub(crate) fn finish_feature(&mut self) -> Option<usize> {
+        let row = self.next_row.as_mut()?;
+        if self.mesh.len() == self.features.len() {
+            return None;
+        }
+        self.features.get_mut().resize(self.mesh.len(), FeatureRowVertex { row: *row });
+        *row += 1;
+        Some(*row as usize)
     }
 
     /// How far outside a feature a query for `layer` still hits it, from
@@ -265,10 +312,6 @@ impl LineBucket {
         }
 
         line_width / 2.0 + offset.abs() + (translate[0] * translate[0] + translate[1] * translate[1]).sqrt()
-    }
-
-    pub(crate) fn vertex_count(&self) -> usize {
-        self.mesh.len()
     }
 
     /// Whether the bucket has anything to draw.
@@ -452,7 +495,10 @@ impl Bucket for LineBucket {
             up.vec(&mut self.progress);
         }
         up.indexes(&mut self.triangles);
-        up.binders(&mut self.paint_property_binders);
+        if !self.features.is_empty() {
+            up.vec(&mut self.features);
+        }
+        up.rows(&mut self.paint_property_binders);
     }
 }
 

@@ -55,11 +55,13 @@ pub fn plugin_program(
 pub fn pack(program: &'static Program, keys: &[ShaderKey]) -> Result<Vec<u8>, String> {
     let mut ids = std::collections::BTreeSet::new();
     if keys.is_empty()
-        || keys
-            .iter()
-            .any(|key| key.program() != program || key.uniform_mask() != 0 || !ids.insert(spirv::variant(key)))
+        || keys.iter().any(|key| {
+            key.program() != program
+                || (key.uniform_mask() != 0 && spirv::specializes_paint(key))
+                || !ids.insert(spirv::variant(key))
+        })
     {
-        return Err("expected distinct shader variants of one program with paint supplied by specialization".into());
+        return Err("expected distinct module variants of one program".into());
     }
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut modules = BTreeMap::new();
@@ -140,7 +142,7 @@ fn compile(key: &ShaderKey, stage: Stage, temp: &Path) -> Result<Vec<u8>, String
     };
     let source = program.sources.glsl.ok_or("missing GLSL")?;
     let mut header = format!("#extension GL_EXT_samplerless_texture_functions : require\n{defines}");
-    if !program.properties.is_empty() {
+    if spirv::specializes_paint(key) {
         header.push_str("layout(constant_id = 0) const uint mln_uniforms = 0u;\n");
     }
     if stage == Stage::Vertex {
@@ -149,7 +151,7 @@ fn compile(key: &ShaderKey, stage: Stage, temp: &Path) -> Result<Vec<u8>, String
         header.push_str("out gl_PerVertex { vec4 gl_Position; };\n#define main mln_main\n");
     }
     let mut text = vulkan::compose(source, program, stage, &header)?;
-    if !program.properties.is_empty() {
+    if spirv::specializes_paint(key) {
         text = specialize(program, &text)?;
     }
     // Vulkan's Y axis points down. The wrapper also flips early returns.

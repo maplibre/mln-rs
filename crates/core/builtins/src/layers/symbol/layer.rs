@@ -1,29 +1,31 @@
 // A tile's draws read the bucket's layout vertices and copies of what
 // placement lays out, which the draws of each of the bucket's buffers share,
 // however many segments they draw apart. When placement, sorting or feature
-// state change the bucket (the changes the tile's entry in the layer's
-// `TileMap` collects), the draw update copies just those attributes
-// (opacity, dynamic positions, binders) once for the draws of each buffer,
-// and replaces the triangle indices of the tile's draws.
+// state change the bucket, the draw update copies just the affected
+// attributes, triangle indices or paint rows. Both kinds of icon share
+// their paint, including when only one is visible.
 
 use std::cmp::Ordering;
 
 use glam::DMat4;
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::rows::{FeatureRowVertex, FeatureRows};
 use mln_engine::draw::{
-    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources, Uniforms,
+    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources,
     VertexAttribute, VertexBinding, VertexBuffer,
 };
-use mln_engine::layer::binders::PaintAttributes;
+use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     BucketChanges, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Layer,
     LayerValues, OnTerrain, PrepareCx, ShadersCx, TileOrder, bucket_vertices,
 };
 use mln_engine::text::glyph::TextImages;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::gpu::ShaderKey;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_gfx::shaders::program::{Program, Variants};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
@@ -40,8 +42,7 @@ use crate::layers::compare_sort_keys;
 use crate::layers::segments::SegmentBase;
 use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{
-    Buffer, PaintProperties, SymbolBucket, SymbolDynamicLayoutVertex, SymbolIconBinders, SymbolOpacityVertex,
-    SymbolTextBinders,
+    Buffer, SymbolBucket, SymbolDynamicLayoutVertex, SymbolIconBinders, SymbolOpacityVertex, SymbolTextBinders,
 };
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::placement::SymbolPlacement;
@@ -51,6 +52,8 @@ use crate::layers::symbol::projection::{gl_coord_matrix, label_plane_matrix};
 use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 
 /// The slots of the programs' textures that the draws bind.
+const ROW_TEXTURE: TextureSlot = programs::SYMBOL_SDF.texture_slot("feature_rows");
+const ROW_BUFFER: VerticesBinding = programs::SYMBOL_SDF_BUFFER.vertices_binding("featureRows");
 const GROUND_DEPTH_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("ground_depth");
 const TEXTURE_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("texture");
 const TEXTURE_ICON_SLOT: TextureSlot = programs::SYMBOL_TEXT_AND_ICON.texture_slot("texture_icon");
@@ -63,6 +66,17 @@ pub(crate) enum SymbolType {
 }
 
 impl SymbolType {
+    fn program(self, has_text_images: bool, buffer: bool) -> &'static Program {
+        match (self, has_text_images, buffer) {
+            (Self::Text, true, true) => &programs::SYMBOL_TEXT_AND_ICON_BUFFER,
+            (Self::Text, true, false) => &programs::SYMBOL_TEXT_AND_ICON,
+            (Self::IconRGBA, _, true) => &programs::SYMBOL_ICON_BUFFER,
+            (Self::IconRGBA, _, false) => &programs::SYMBOL_ICON,
+            (_, _, true) => &programs::SYMBOL_SDF_BUFFER,
+            (_, _, false) => &programs::SYMBOL_SDF,
+        }
+    }
+
     /// The bucket's buffer of the symbols of this type.
     fn buffer(self, bucket: &SymbolBucket) -> &Buffer {
         match self {
@@ -98,6 +112,7 @@ struct SymbolDrawData {
     /// Whether the draw draws the symbols' fills.
     fill: bool,
     bucket_variable_placement: bool,
+    row_layout: u32,
     symbol_type: SymbolType,
     alignment: LabelAlignment,
     along_line: bool,
@@ -116,9 +131,13 @@ impl SymbolDrawData {
     /// triangles once for the halos, where the draw draws them, then once
     /// for the fills, as instances in that order, so the fills cover the
     /// halos.
-    fn ranges(&self, segments: &[SegmentBase]) -> Vec<DrawRange> {
+    fn ranges(&self, ranges: &[DrawRange]) -> Vec<DrawRange> {
+        let ranges = match self.segment {
+            Some(i) => ranges.get(i..=i).unwrap_or_default(),
+            None => ranges,
+        };
         let instance_count = u32::from(self.halo) + u32::from(self.fill);
-        segments.iter().map(|segment| DrawRange { instance_count, ..segment.range() }).collect()
+        ranges.iter().filter(|r| r.index_count != 0).map(|r| DrawRange { instance_count, ..*r }).collect()
     }
 }
 
@@ -166,13 +185,11 @@ const FADE_OPACITY: &[VertexAttribute] =
 /// The size of a layout vertex.
 const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVertex>() as u32;
 
-/// The vertices a draw of a tile reads: of the bucket's paint values and
-/// layout vertices, and those that placement lays out, of the symbols'
-/// positions along lines or at variable anchors, of their opacities and of
-/// their heights.
+/// Layout vertices and optional feature indices, with the positions,
+/// opacities and heights supplied by placement.
 #[derive(Default)]
 struct SymbolVertices {
-    paint: Option<VertexBinding>,
+    features: Option<VertexBinding>,
     layout: Option<VertexBinding>,
     /// The heights: the layout vertices', or `elevation`'s.
     height: Option<VertexBinding>,
@@ -183,19 +200,20 @@ struct SymbolVertices {
 }
 
 impl SymbolVertices {
-    /// The vertices of `buffer`'s symbols, through `res`, with the uniforms of
-    /// the paint properties the program reads from them.
+    /// The vertices of `buffer`'s symbols, including row indices for data-driven paint.
     fn new(
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
         buffer: &Buffer,
         placed: Option<&BufferPlacementState>,
-        (layer_id, is_text): (&str, bool),
-        paint_props: &PaintProperties,
-        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
-    ) -> (SymbolVertices, Uniforms) {
-        let paint = binder_attributes(res, geometry, is_text, paint_props, evaluated);
-        let mut vertices = SymbolVertices { paint: paint.vertices, ..SymbolVertices::default() };
+        layer_id: &str,
+        indexed: bool,
+    ) -> Option<Self> {
+        let mut vertices = Self::default();
+        if indexed {
+            vertices.features =
+                Some(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &buffer.features)?));
+        }
         if let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data) {
             vertices.layout = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, LAYOUT));
             vertices.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
@@ -203,12 +221,12 @@ impl SymbolVertices {
         vertices.set_projected_pos(res, buffer, placed, layer_id);
         vertices.set_fade_opacity(res, buffer, placed);
         vertices.set_elevation(res, geometry, buffer, placed);
-        (vertices, paint.uniforms)
+        Some(vertices)
     }
 
     /// What the draws bind of the vertices.
     fn bindings(&self) -> impl Iterator<Item = &VertexBinding> {
-        [&self.paint, &self.layout, &self.height, &self.projected, &self.opacity].into_iter().flatten()
+        [&self.features, &self.layout, &self.height, &self.projected, &self.opacity].into_iter().flatten()
     }
 
     /// Sets the symbols' heights to the heights placement gave them over the
@@ -292,14 +310,13 @@ impl SymbolVertices {
 /// What the draws of one of a tile's bucket's buffers share, however many
 /// segments they draw apart: the vertices they read, which a refresh copies
 /// what placement changed into once for all of them, the indices of their
-/// triangles, and the paint properties their program reads from uniforms.
+/// triangles, and the shader that reads their paint.
 struct SharedVertices {
     vertices: SymbolVertices,
-    uniforms: Uniforms,
-    /// The indices of the triangles of the icons that don't turn with the
-    /// map, or of the text, and of the icons that do, in the triangles'
-    /// order since they last changed it, once a draw needs them.
-    indexes: [Option<IndexBuffer>; 2],
+    shader: ShaderKey,
+    row_layout: u32,
+    /// Visible triangles in draw order, separately for each alignment.
+    indexes: [Option<SymbolIndexes>; 2],
     /// Counts the changes to what `vertices` bind, which a draw binds again
     /// when it draws next.
     revision: u32,
@@ -313,7 +330,6 @@ impl SharedVertices {
         cx: &RefreshCx<'_>,
         buffer: &Buffer,
         placed: Option<&BufferPlacementState>,
-        is_text: bool,
         changes: BucketChanges,
     ) {
         let vertices = &mut self.vertices;
@@ -325,13 +341,6 @@ impl SharedVertices {
             rebound |= vertices.set_fade_opacity(res, buffer, placed);
             rebound |= vertices.set_elevation(res, cx.geometry, buffer, placed);
         }
-        if changes.paint
-            && let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id)
-            && let Some(paint) = binder_attributes(res, cx.geometry, is_text, paint_props, cx.evaluated).vertices
-        {
-            vertices.paint = Some(paint);
-            rebound = true;
-        }
         if rebound {
             self.revision = self.revision.wrapping_add(1);
         }
@@ -339,10 +348,30 @@ impl SharedVertices {
 
     /// The indices of the triangles of `buffer` that turn with the map or
     /// not (`map_aligned`), which the draws share.
-    fn indexes(&mut self, res: &mut Resources<'_>, indexes_slice: &[u16], map_aligned: bool) -> IndexBuffer {
-        let indexes = &mut self.indexes[usize::from(map_aligned)];
-        indexes.get_or_insert_with(|| res.indexes(indexes_slice)).clone()
+    fn indexes(
+        &mut self,
+        res: &mut Resources<'_>,
+        buffer: &Buffer,
+        placed: Option<&BufferPlacementState>,
+        draw: &SymbolDrawData,
+    ) -> (IndexBuffer, Vec<DrawRange>) {
+        let slot = &mut self.indexes[usize::from(draw.map_aligned)];
+        let indexes = slot.get_or_insert_with(|| {
+            let triangles = buffer.triangles(draw.map_aligned);
+            let source = placed.map_or(&triangles.indexes[..], |p| p.indexes(buffer, draw.map_aligned));
+            let opacity = placed.map_or(&[][..], BufferPlacementState::opacity_attribute_data);
+            let (visible, ranges) = triangles.visible_indexes(source, opacity);
+            SymbolIndexes { buffer: res.indexes(&visible), ranges }
+        });
+        (indexes.buffer.clone(), draw.ranges(&indexes.ranges))
     }
+}
+
+/// The visible quads, with a range per original segment so sorted draws
+/// and both halo and fill passes can share the same index buffer.
+struct SymbolIndexes {
+    buffer: IndexBuffer,
+    ranges: Vec<DrawRange>,
 }
 
 /// Puts a copy of `vertices`, which placement updates, into `placed`, the
@@ -362,19 +391,8 @@ fn place<V: bytemuck::Pod>(
     Some(buffer)
 }
 
-/// The attributes of the data-driven paint properties.
-fn binder_attributes(
-    res: &mut Resources<'_>,
-    geometry: &BucketGeometry,
-    is_text: bool,
-    paint_props: &PaintProperties,
-    evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
-) -> PaintAttributes {
-    if is_text {
-        paint_props.text_binders.bind_paint(res, geometry, evaluated)
-    } else {
-        paint_props.icon_binders.bind_paint(res, geometry, evaluated)
-    }
+fn row_shader(key: ShaderKey, source_only: bool) -> ShaderKey {
+    if source_only && key.includes(Variants::PerVertex) { key.with_define(programs::SOURCE_ROWS) } else { key }
 }
 
 /// A draw the layer keeps of a tile: the halo or the fill of the text or the
@@ -400,6 +418,8 @@ struct SymbolDraw {
 /// tile's bucket, and what the draws of each of its buffers share.
 #[derive(Default)]
 pub(crate) struct SymbolTile {
+    text_rows: Option<FeatureRows>,
+    icon_rows: Option<FeatureRows>,
     draws: Vec<SymbolDraw>,
     /// What the draws of the text, the icons and the SDF icons share, by
     /// [`SymbolType`].
@@ -414,13 +434,12 @@ fn texture_size(res: &Resources<'_>, mesh: &Mesh, slot: TextureSlot) -> [f32; 2]
     })
 }
 
-/// The tile bucket, layer paint values and dirty flags for refreshing draws.
+/// The tile bucket and dirty flags for refreshing draws.
 struct RefreshCx<'a> {
     geometry: &'a BucketGeometry,
     bucket: &'a SymbolBucket,
     placed: Option<&'a SymbolPlacementState>,
     layer_id: &'a str,
-    evaluated: &'a SymbolPaintProperties<PossiblyEvaluated>,
     refresh: BucketChanges,
 }
 
@@ -439,7 +458,22 @@ impl SymbolTile {
             return;
         }
 
-        // The triangles' order changed for the draws that show no symbols
+        if cx.refresh.paint
+            && let Some(paint) = cx.bucket.paint_properties.get(cx.layer_id)
+        {
+            if let Some(rows) = &self.text_rows
+                && paint.text_binders.depends_on_feature_state()
+            {
+                rows.update(res, &paint.text_binders.interleaved_vertex_buffer);
+            }
+            if let Some(rows) = &self.icon_rows
+                && paint.icon_binders.depends_on_feature_state()
+            {
+                rows.update(res, &paint.icon_binders.interleaved_vertex_buffer);
+            }
+        }
+
+        // The triangles changed for the draws that show no symbols
         // too, which take the new indices once they show some.
         if cx.refresh.sort {
             for shared in self.shared.iter_mut().flatten() {
@@ -470,14 +504,7 @@ impl SymbolTile {
             [SymbolType::Text, SymbolType::IconRGBA, SymbolType::IconSDF].into_iter().zip(&mut self.shared)
         {
             if let Some(shared) = shared.as_mut().filter(|_| changes[kind as usize].any()) {
-                shared.refresh(
-                    res,
-                    cx,
-                    kind.buffer(cx.bucket),
-                    kind.placed_buffer(cx.placed),
-                    kind == SymbolType::Text,
-                    changes[kind as usize],
-                );
+                shared.refresh(res, cx, kind.buffer(cx.bucket), kind.placed_buffer(cx.placed), changes[kind as usize]);
             }
         }
 
@@ -493,15 +520,8 @@ impl SymbolTile {
             }
             let buffer = kind.buffer(cx.bucket);
             let placed_buf = kind.placed_buffer(cx.placed);
-            let triangles = buffer.triangles(draw.data.map_aligned);
-            let indexes_slice = placed_buf.map_or(&triangles.indexes[..], |p| p.indexes(buffer, draw.data.map_aligned));
-            if draw_changes.sort && !indexes_slice.is_empty() {
-                let segments = match draw.data.segment {
-                    Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
-                    None => &triangles.segments,
-                };
-                let ranges = draw.data.ranges(segments);
-                let indexes = shared.indexes(res, indexes_slice, draw.data.map_aligned);
+            if draw_changes.sort {
+                let (indexes, ranges) = shared.indexes(res, buffer, placed_buf, &draw.data);
                 draw.mesh.replace_indexes(res, indexes, ranges);
             }
         }
@@ -629,8 +649,14 @@ impl RenderSymbolLayer {
             is_text_prop: i32::from(is_text),
             rotate_symbol: i32::from(rotate_in_shader),
             pitch_with_map: i32::from(alignment.pitch == Alignment::Map),
-            is_size_zoom_constant: i32::from(size.kind.is_zoom_constant()),
-            is_size_feature_constant: i32::from(size.kind.is_feature_constant()),
+            size_stops: if size.kind.is_feature_constant() {
+                0
+            } else if size.kind.is_zoom_constant() {
+                1
+            } else {
+                2
+            },
+            row_layout: data.row_layout,
             is_offset: i32::from(data.is_offset),
             size_t: size.size_t,
             size: size.size,
@@ -771,18 +797,22 @@ impl Layer for RenderSymbolLayer {
         let has_icon = !cx.values.style.layout.icon_image.is_undefined();
         let sdf_icon = !cx.values.transitioning.icon_color.is_undefined()
             || !cx.values.transitioning.icon_halo_color.is_undefined();
-        let text_uniforms = has_text.then(|| SymbolTextBinders::uniforms(&cx.values.evaluated.paint));
-        let icon_uniforms = has_icon.then(|| SymbolIconBinders::uniforms(&cx.values.evaluated.paint));
-        if let Some(uniforms) = text_uniforms {
-            let key = cx.res.shader_key(&programs::SYMBOL_SDF, uniforms, cx.projection);
-            cx.add(key);
+        let projection = cx.projection;
+        let paint = &cx.values.evaluated.paint;
+        let buffer = cx.res.caps().binds_vertex_buffers;
+        if has_text {
+            let program = SymbolType::Text.program(false, buffer);
+            let key = cx.res.shader_key(program, SymbolTextBinders::uniforms(paint), projection);
+            cx.add(row_shader(key, SymbolTextBinders::source_rows_for(paint)));
         }
-        if let Some(uniforms) = icon_uniforms {
-            let key = cx.res.shader_key(&programs::SYMBOL_ICON, uniforms, cx.projection);
-            cx.add(key);
+        if has_icon {
+            let uniforms = SymbolIconBinders::uniforms(paint);
+            let source_only = SymbolIconBinders::source_rows_for(paint);
+            let key = cx.res.shader_key(SymbolType::IconRGBA.program(false, buffer), uniforms, projection);
+            cx.add(row_shader(key, source_only));
             if sdf_icon {
-                let key = cx.res.shader_key(&programs::SYMBOL_SDF, uniforms, cx.projection);
-                cx.add(key);
+                let key = cx.res.shader_key(SymbolType::IconSDF.program(false, buffer), uniforms, projection);
+                cx.add(row_shader(key, source_only));
             }
         }
     }
@@ -855,15 +885,12 @@ impl Layer for RenderSymbolLayer {
                 continue;
             }
 
-            let evaluated = &render_data.layer.paint;
-
             // A tile the layer keeps draws of refreshes them.
             if has_cached {
                 let placed =
                     cx.placement::<SymbolPlacement>().and_then(|p| p.bucket_state(render_data.id(), tile_id.wrap));
                 if let Some(cached) = cx.tiles.get_mut(&tile_id) {
-                    let refresh_cx =
-                        RefreshCx { geometry: render_data.geometry(), bucket, placed, layer_id, evaluated, refresh };
+                    let refresh_cx = RefreshCx { geometry: render_data.geometry(), bucket, placed, layer_id, refresh };
                     cached.refresh(&mut cx.res, &refresh_cx);
                 }
                 continue;
@@ -988,18 +1015,12 @@ impl Layer for RenderSymbolLayer {
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
             let icon_fill = evaluated.icon_color.constant_or(&Color::black()).alpha() > 0.0;
 
-            // The program, and whether it draws the halos and the fills.
-            let (program, halo, fill) = if is_text {
-                let program = if bucket.text_images == TextImages::None {
-                    &programs::SYMBOL_SDF
-                } else {
-                    &programs::SYMBOL_TEXT_AND_ICON
-                };
-                (program, text_halo, text_fill)
+            let (halo, fill) = if is_text {
+                (text_halo, text_fill)
             } else if sdf_icons {
-                (&programs::SYMBOL_SDF, icon_halo, icon_fill)
+                (icon_halo, icon_fill)
             } else {
-                (&programs::SYMBOL_ICON, false, true)
+                (false, true)
             };
             if !halo && !fill {
                 continue;
@@ -1007,19 +1028,49 @@ impl Layer for RenderSymbolLayer {
             let Some(entry) = cx.tiles.entry(&tile_id) else {
                 continue;
             };
-            let SymbolTile { draws, shared } = entry.value.get_or_insert_with(SymbolTile::default);
-            let shared = shared[group.kind as usize].get_or_insert_with(|| {
-                let (vertices, uniforms) = SymbolVertices::new(
-                    &mut cx.res,
-                    render_data.geometry(),
-                    buffer,
-                    placed_buf,
-                    (layer_id, is_text),
-                    bucket_paint_properties,
-                    evaluated,
-                );
-                SharedVertices { vertices, uniforms, indexes: [None, None], revision: 0 }
-            });
+            let SymbolTile { draws, shared, text_rows, icon_rows } =
+                entry.value.get_or_insert_with(SymbolTile::default);
+            let rows = if is_text { text_rows } else { icon_rows };
+            let slot = &mut shared[group.kind as usize];
+            let shared = if let Some(shared) = slot {
+                shared
+            } else {
+                let program =
+                    group.kind.program(bucket.text_images != TextImages::None, cx.res.caps().binds_vertex_buffers);
+                let (uniforms, source_only, row_layout, values, depends) = if is_text {
+                    let b = &bucket_paint_properties.text_binders;
+                    (
+                        b.row_uniforms(evaluated),
+                        b.source_rows(),
+                        b.row_layout(),
+                        &b.interleaved_vertex_buffer,
+                        b.depends_on_feature_state(),
+                    )
+                } else {
+                    let b = &bucket_paint_properties.icon_binders;
+                    (
+                        b.row_uniforms(evaluated),
+                        b.source_rows(),
+                        b.row_layout(),
+                        &b.interleaved_vertex_buffer,
+                        b.depends_on_feature_state(),
+                    )
+                };
+                let shader = row_shader(cx.res.shader_key(program, uniforms, projection), source_only);
+                let indexed = shader.includes(Variants::PerVertex);
+                let geometry = render_data.geometry();
+                if indexed && rows.is_none() {
+                    *rows = FeatureRows::upload(&mut cx.res, geometry, values, depends);
+                    if rows.is_none() {
+                        continue;
+                    }
+                }
+                let Some(vertices) = SymbolVertices::new(&mut cx.res, geometry, buffer, placed_buf, layer_id, indexed)
+                else {
+                    continue;
+                };
+                slot.insert(SharedVertices { vertices, shader, row_layout, indexes: [None, None], revision: 0 })
+            };
 
             // The draws of a tile share the atlases' textures.
             let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
@@ -1063,6 +1114,7 @@ impl Layer for RenderSymbolLayer {
                     halo,
                     fill,
                     bucket_variable_placement: has_variable_placement,
+                    row_layout: shared.row_layout,
                     symbol_type: group.kind,
                     alignment: values.alignment,
                     along_line: values.along_line,
@@ -1072,9 +1124,9 @@ impl Layer for RenderSymbolLayer {
                     segment: group.segment,
                 };
                 let res = &mut cx.res;
-                let shader = res.shader_key(program, shared.uniforms, projection);
+                let shader = shared.shader.clone();
                 let textures = draw_atlases.textures(&shader);
-                let indexes = shared.indexes(res, indexes_slice, group.map_aligned);
+                let (indexes, ranges) = shared.indexes(res, buffer, placed_buf, &data);
                 let mesh = res.mesh(MeshDesc {
                     shader,
                     color_mode,
@@ -1084,9 +1136,14 @@ impl Layer for RenderSymbolLayer {
                     vertex_count: buffer.attribute_data.len(),
                     instances: None,
                     indexes,
-                    ranges: data.ranges(segments),
+                    ranges,
                     textures,
                 });
+                if shared.shader.includes(Variants::PerVertex)
+                    && let Some(rows) = rows.as_ref()
+                {
+                    rows.bind(res, &mesh, ROW_BUFFER, ROW_TEXTURE);
+                }
                 let atlases = draw_atlases.clone();
                 let bound = shared.revision;
                 draws.push(SymbolDraw { mesh, atlases, data, visible, bound, changes: BucketChanges::default() });

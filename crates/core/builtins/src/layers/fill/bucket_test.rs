@@ -2,10 +2,10 @@ use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use mln_engine::draw::Resources;
+use mln_engine::draw::rows::FeatureRows;
 use mln_engine::layer::binders::{LayerBinders, PaintBinders as _};
 use mln_engine::layer::{
     Bucket as _, BucketGeometry, EvaluatedLayer, Upload, bucket_indexes, bucket_vertices, derived_vertices,
-    paint_vertices,
 };
 use mln_engine::text::atlas::ImagePositions;
 use mln_style::conversion::{Convertible, Error as ConversionError};
@@ -54,8 +54,8 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     let mut feature = TestFeature::new(FeatureType::Polygon, &polygon);
     feature.properties.insert("c".to_owned(), Value::String("red".to_owned()));
     let canonical = CanonicalTileID::new(0, 0, 0);
-    bucket.add_geometry(&polygon, &canonical, &mut Tessellator::default());
-    let length = bucket.vertices.len();
+    let length = bucket.add_geometry(&polygon, &canonical, &mut Tessellator::default()).unwrap();
+    bucket.finish();
     let positions = ImagePositions::default();
     let world = WorldMapping::default();
     bucket.paint_property_binders.populate(
@@ -82,7 +82,7 @@ fn upload(bucket: &mut FillBucket, geometry: &mut BucketGeometry, res: &mut Reso
 #[test]
 fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
     let mut bucket = data_driven_fill_bucket(&serde_json::json!(["to-color", ["get", "c"]]));
-    let vertex_count = bucket.vertices.len();
+    let vertex_count = bucket.row_vertices.len();
     let index_count = bucket.triangles.len();
     assert!(vertex_count > 0 && index_count > 0);
 
@@ -91,9 +91,9 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
         // the CPU vectors on the bucket while preserving counts.
         let mut geometry = BucketGeometry::default();
         upload(&mut bucket, &mut geometry, res);
-        let vertices = bucket_vertices(&geometry, &bucket.vertices).expect("moved");
-        assert!(bucket.vertices.is_moved() && bucket.vertices.data().is_empty());
-        assert_eq!(bucket.vertices.len(), vertex_count);
+        let vertices = bucket_vertices(&geometry, &bucket.row_vertices).expect("moved");
+        assert!(bucket.row_vertices.is_moved() && bucket.row_vertices.data().is_empty());
+        assert_eq!(bucket.row_vertices.len(), vertex_count);
         assert_eq!(vertices.count(), vertex_count);
 
         let triangles = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
@@ -102,15 +102,15 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
 
         // A second draw over the same bucket shares the stored handles without
         // reading the freed bucket vectors.
-        assert_eq!(bucket_vertices(&geometry, &bucket.vertices), Some(vertices));
+        assert_eq!(bucket_vertices(&geometry, &bucket.row_vertices), Some(vertices));
         assert_eq!(bucket_indexes(&geometry, &bucket.triangles), Some(triangles));
 
         // Data-driven paint values are freed too when nothing can rewrite them.
         let binders = bucket.paint_property_binders.get("fill").unwrap();
         assert!(!binders.depends_on_feature_state());
         let buffer = &binders.interleaved_vertex_buffer;
-        let paint = paint_vertices(res, &geometry, buffer, false).expect("moved");
-        assert!(paint.count() > 0);
+        assert!(FeatureRows::upload(res, &geometry, buffer, false).is_some());
+        assert_eq!(buffer.shared_vertex_vector.len(), 16);
         assert!(buffer.shared_vertex_vector.is_moved() && buffer.shared_vertex_vector.data().is_empty());
     });
 }
@@ -132,7 +132,7 @@ fn a_fill_bucket_frees_its_outlines_and_stores_the_kind_it_draws() {
         assert!(bucket.basic_lines.data().is_empty());
         assert_eq!(bucket.basic_line_segments.len(), segments);
         if quads {
-            assert!(derived_vertices(&geometry, &bucket.vertices).is_some());
+            assert!(derived_vertices(&geometry, &bucket.row_vertices).is_some());
         } else {
             assert!(bucket_indexes(&geometry, &bucket.basic_lines).is_some());
         }
@@ -162,10 +162,9 @@ fn a_fill_bucket_keeps_the_paint_data_that_feature_state_rewrites() {
         let binders = bucket.paint_property_binders.get("fill").unwrap();
         assert!(binders.depends_on_feature_state());
         let buffer = &binders.interleaved_vertex_buffer;
-        let paint = paint_vertices(res, &geometry, buffer, true).expect("a copy");
-        assert!(paint.count() > 0);
+        assert!(FeatureRows::upload(res, &geometry, buffer, true).is_some());
         assert!(!buffer.shared_vertex_vector.is_moved());
-        assert_eq!(buffer.shared_vertex_vector.data().len(), paint.count());
+        assert_eq!(buffer.shared_vertex_vector.data().len(), 16);
     });
 }
 

@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec2;
+use mln_engine::draw::DrawRange;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::text::glyph::TextImages;
@@ -32,24 +34,58 @@ use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct SymbolIconBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_color: PaintPropertyBinder<Color> => ["fill_color"],
         icon_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         icon_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
 );
 
+impl SymbolIconBinders {
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.icon_color, 0),
+                (&self.icon_halo_color, 0),
+                (&self.icon_opacity, 0),
+                (&self.icon_halo_width, 0),
+                (&self.icon_halo_blur, 0),
+            ],
+        )
+    }
+}
+
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct SymbolTextBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_color: PaintPropertyBinder<Color> => ["fill_color"],
         text_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         text_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
 );
+
+impl SymbolTextBinders {
+    pub(crate) fn row_layout(&self) -> u32 {
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.text_color, 0),
+                (&self.text_halo_color, 0),
+                (&self.text_opacity, 0),
+                (&self.text_halo_width, 0),
+                (&self.text_halo_blur, 0),
+            ],
+        )
+    }
+}
 
 /// The layout attributes of a symbol quad's vertex, and the quad's atlas
 /// origin.
@@ -82,6 +118,14 @@ pub(crate) struct SymbolDynamicLayoutVertex {
 #[repr(C)]
 pub(crate) struct SymbolOpacityVertex {
     pub(crate) a1: [f32; 1],
+}
+
+impl SymbolOpacityVertex {
+    /// Zero is an unplaced symbol at zero opacity. A placed symbol whose
+    /// fade-in starts at zero, and one still fading out, are not zero.
+    pub(crate) fn visible(self) -> bool {
+        self.a1[0] != 0.0
+    }
 }
 
 /// A corner of a quad: its offset from the anchor, its texture coordinate
@@ -339,6 +383,7 @@ pub(crate) struct PlacedSymbol {
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
 pub(crate) struct Buffer {
     pub(crate) attribute_data: GeometryVec<SymbolLayoutVertex>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
     /// The triangles of the quads, but those of icons that rotate with the
     /// map.
     pub(crate) triangles: Triangles,
@@ -356,6 +401,37 @@ pub(crate) struct Triangles {
     #[wire(with = "pod")]
     pub(crate) indexes: Vec<u16>,
     pub(crate) segments: Vec<SegmentBase>,
+}
+
+impl Triangles {
+    /// Keep the order placement chose and one range per segment, even for
+    /// empty segments, so a draw can still select its segment by number.
+    pub(crate) fn visible_indexes(
+        &self,
+        indexes: &[u16],
+        opacity: &[SymbolOpacityVertex],
+    ) -> (Vec<u16>, Vec<DrawRange>) {
+        let mut visible = Vec::new();
+        let mut ranges = Vec::with_capacity(self.segments.len());
+        for segment in &self.segments {
+            let first = visible.len();
+            let start = segment.index_offset.min(indexes.len());
+            let end = start.saturating_add(segment.index_length).min(indexes.len());
+            for quad @ [index, ..] in indexes[start..end].as_chunks::<6>().0 {
+                // All four vertices of a quad share the same fade.
+                let vertex = segment.vertex_offset.saturating_add(usize::from(*index));
+                if opacity.get(vertex).copied().is_none_or(SymbolOpacityVertex::visible) {
+                    visible.extend_from_slice(quad);
+                }
+            }
+            ranges.push(DrawRange {
+                first_index: first as u32,
+                index_count: (visible.len() - first) as u32,
+                ..segment.range()
+            });
+        }
+        (visible, ranges)
+    }
 }
 
 /// The geometry of a buffer's placed symbols, which they hold ranges of.
@@ -388,9 +464,7 @@ pub(crate) fn has_visible_vertices(opacities: &[SymbolOpacityVertex], offset: us
     let Some(range) = offset.checked_add(count).and_then(|end| opacities.get(offset..end)) else {
         return true;
     };
-    // Zero is an unplaced symbol at zero opacity. A placed symbol whose
-    // fade-in starts at zero, and one still fading out, are not zero.
-    range.iter().any(|vertex| vertex.a1[0] != 0.0)
+    range.iter().copied().any(SymbolOpacityVertex::visible)
 }
 
 impl Buffer {
@@ -769,10 +843,13 @@ impl Bucket for SymbolBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         for buffer in [&mut self.text, &mut self.icon, &mut self.sdf_icon] {
             up.vec(&mut buffer.attribute_data);
+            if !buffer.features.is_empty() {
+                up.vec(&mut buffer.features);
+            }
         }
         for (layer_id, paint) in &mut self.paint_properties {
-            up.paint(layer_id, &mut paint.icon_binders);
-            up.paint(layer_id, &mut paint.text_binders);
+            up.paint_rows(layer_id, &mut paint.icon_binders);
+            up.paint_rows(layer_id, &mut paint.text_binders);
         }
     }
 
@@ -814,6 +891,25 @@ mod tests {
         assert!(has_visible_vertices(&opacities, 0, 4)); // Mixed visibility in one segment.
         assert!(has_visible_vertices(&opacities, 4, 1)); // Not placed yet.
         assert!(has_visible_vertices(&opacities, usize::MAX, 2));
+    }
+
+    #[test]
+    fn hidden_quads_leave_fading_quads_in_draw_order_across_segments() {
+        let triangles = Triangles {
+            segments: vec![SegmentBase::with_lengths(0, 0, 4, 6), SegmentBase::with_lengths(4, 6, 12, 18)],
+            ..Default::default()
+        };
+        let hidden = SymbolBucket::opacity_attributes(false, 0.0);
+        let entering = SymbolBucket::opacity_attributes(true, 0.0);
+        let leaving = SymbolBucket::opacity_attributes(false, 0.5);
+        let opacity = [[hidden; 4], [entering; 4], [hidden; 4], [leaving; 4]];
+        let a = [0, 1, 2, 1, 2, 3];
+        let b = [4, 5, 6, 5, 6, 7];
+        let c = [8, 9, 10, 9, 10, 11];
+        let (indexes, ranges) = triangles.visible_indexes([a, c, b, a].as_flattened(), opacity.as_flattened());
+        assert_eq!(indexes, [c, a].as_flattened());
+        assert_eq!(ranges[0].index_count, 0);
+        assert_eq!((ranges[1].first_index, ranges[1].index_count, ranges[1].base_vertex), (0, 12, 4));
     }
 
     #[test]

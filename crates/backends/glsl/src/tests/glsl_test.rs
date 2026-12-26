@@ -16,9 +16,9 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{BufferBinding, MAX_ATTRIBUTES, PAINT_PARAMS_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::layout::{
-    self, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_SAMPLER_START,
-    IMAGE_TEXTURE_COUNT, LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, buffer_binding,
-    image_sampler_binding, image_texture_binding,
+    self, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_TEXTURE_COUNT,
+    LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, buffer_binding, image_sampler_binding,
+    image_texture_binding,
 };
 use mln_gfx::shaders::program::{Attribute, BufferKind, Program, Variants};
 use mln_gfx::shaders::source::GlslSource;
@@ -162,8 +162,8 @@ fn check_layout(set: u32, binding: u32, resource: Resource) -> Result<(), String
         (2, Resource::Storage(_)) => {
             (DRAWABLE_UNIFORM_COUNT..DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT).contains(&binding)
         }
-        (3, Resource::Texture) => binding < IMAGE_TEXTURE_COUNT,
-        (3, Resource::Sampler) => (IMAGE_SAMPLER_START..IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT).contains(&binding),
+        (3, Resource::Texture) => TextureSlot::all().any(|slot| image_texture_binding(slot) as usize == binding),
+        (3, Resource::Sampler) => TextureSlot::all().any(|slot| image_sampler_binding(slot) as usize == binding),
         _ => false,
     };
     if in_layout { Ok(()) } else { Err(format!("set {set} binding {binding}: no {resource:?} in the layout")) }
@@ -224,10 +224,10 @@ fn resources_are_in_the_descriptor_set_layouts() {
                 if !textures.is_subset(&table) {
                     fail(format!("textures at {textures:?}, the table has {table:?}"));
                 }
-                let sampled: BTreeSet<u32> = textures
-                    .iter()
-                    .filter(|&&binding| program.textures[binding as usize].sampled())
-                    .map(|&binding| image_sampler_binding(TextureSlot::try_from(binding).unwrap()))
+                let sampled: BTreeSet<u32> = TextureSlot::all()
+                    .zip(program.textures)
+                    .filter(|(slot, texture)| textures.contains(&image_texture_binding(*slot)) && texture.sampled())
+                    .map(|(slot, _)| image_sampler_binding(slot))
                     .collect();
                 if samplers != sampled {
                     fail(format!("samplers at {samplers:?}, not {sampled:?}"));
@@ -247,7 +247,8 @@ fn resources_are_in_the_descriptor_set_layouts() {
                 .filter(|(_, texture)| match texture.variants {
                     Variants::Standing => variant.projection.stands(),
                     Variants::Defined(define) => variant.defines.contains(&format!("#define {define}\n")),
-                    Variants::All | Variants::PerVertex => true,
+                    Variants::PerVertex => program.properties.is_empty() || variant.per_vertex,
+                    Variants::All => true,
                 })
                 .map(|(slot, _)| image_texture_binding(slot))
                 .filter(|binding| table.contains(binding))
@@ -308,7 +309,7 @@ fn buffers_are_the_renderers() {
             let resource = match buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => Resource::Uniform(block.size as u32),
                 BufferKind::Storage { stride, .. } => Resource::Storage(stride as u32),
-                BufferKind::Vertices(_) => Resource::Storage(size_of::<u32>() as u32),
+                BufferKind::Vertices(_) => Resource::Storage(buffer.min_size() as u32),
             };
             let previous = expected.insert((set.set_index(), binding), (buffer.name, resource));
             assert!(previous.is_none(), "{}: two buffers at a binding", program.name);
@@ -350,6 +351,7 @@ fn input_type(data_type: AttributeDataType) -> (ScalarKind, u32) {
     match data_type {
         AttributeDataType::Byte2 | AttributeDataType::Short2 => (ScalarKind::Sint, 2),
         AttributeDataType::Byte4 | AttributeDataType::Short4 => (ScalarKind::Sint, 4),
+        AttributeDataType::UInt => (ScalarKind::Uint, 1),
         AttributeDataType::UShort2 => (ScalarKind::Uint, 2),
         AttributeDataType::UByte4 | AttributeDataType::UShort4 => (ScalarKind::Uint, 4),
         AttributeDataType::Float => (ScalarKind::Float, 1),
@@ -459,7 +461,7 @@ fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
     let instanced: Vec<_> = programs()
         .filter(|(program, _)| program.name.starts_with("FillExtrusion") && !program.instance_attributes.is_empty())
         .collect();
-    assert_eq!(instanced.len(), 3);
+    assert_eq!(instanced.len(), 6);
     for (program, _) in instanced {
         let format = |name: &str| {
             let mut found = program.instance_attributes.iter().filter(|attr| attr.name == name);
@@ -467,7 +469,7 @@ fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
             assert!(found.next().is_none());
             Some(attr.format)
         };
-        let ground = program.name == "FillExtrusionGroundOcclusionShader";
+        let ground = program.name.starts_with("FillExtrusionGroundOcclusion");
         for (name, next) in [("outline_pos", "next_outline_pos"), ("decimals_ed", "next_decimals_ed")] {
             if ground && next == "next_decimals_ed" {
                 continue;
@@ -532,13 +534,21 @@ fn descriptor_slots_resolve_to_the_packed_ids() {
         );
     }
     assert_eq!(layout::resource(4, 0), None);
-    assert_eq!(layout::resource(3, (IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT) as u32), None);
+    assert_eq!(layout::resource(3, (2 * IMAGE_TEXTURE_COUNT) as u32), None);
 }
 
 // No program has more attributes and textures than a shader can have. Only
 // circles, the fill extrusion walls, the ground occlusion around them, the
 // instanced fill outlines, and the instanced heatmap programs have instance
 // attributes.
+#[test]
+fn compiled_plugins_keep_their_original_texture_and_sampler_bindings() {
+    for (index, slot) in TextureSlot::all().take(3).enumerate() {
+        assert_eq!(image_texture_binding(slot), index as u32);
+        assert_eq!(image_sampler_binding(slot), index as u32 + 3);
+    }
+}
+
 #[test]
 fn the_programs_fit_a_shader() {
     for (program, _) in programs() {
@@ -547,23 +557,30 @@ fn the_programs_fit_a_shader() {
         let instanced = matches!(
             program.name,
             "CircleShader"
+                | "CircleBufferShader"
                 | "HeatmapGridShader"
+                | "HeatmapGridBufferShader"
                 | "HeatmapShapeShader"
+                | "HeatmapShapeBufferShader"
                 | "FillExtrusionGroundOcclusionShader"
+                | "FillExtrusionGroundOcclusionBufferShader"
                 | "FillExtrusionInstancedShader"
+                | "FillExtrusionInstancedBufferShader"
                 | "FillExtrusionPatternInstancedShader"
+                | "FillExtrusionPatternInstancedBufferShader"
                 | "FillOutlineInstancedShader"
+                | "FillOutlineInstancedBufferShader"
                 | "FillOutlinePatternInstancedShader"
+                | "FillOutlinePatternInstancedBufferShader"
         );
         assert_eq!(!program.instance_attributes.is_empty(), instanced, "{}", program.name);
     }
 }
 
-// A program's attributes and textures have names of their own, and each of
-// its properties has an attribute of its name, which a layer binds its values
-// to, unless the program has no attributes and reads the values itself.
+// A property comes from a named attribute, a shared feature index into
+// paint rows, or a program that pulls all its inputs from storage.
 #[test]
-fn every_property_binds_an_attribute_of_its_name() {
+fn properties_have_a_source_and_binding_names_are_unique() {
     for (program, _) in programs() {
         let attributes: Vec<&str> = program.locations().map(|(_, _, attribute)| attribute.name).collect();
         let distinct: BTreeSet<&str> = attributes.iter().copied().collect();
@@ -572,7 +589,13 @@ fn every_property_binds_an_attribute_of_its_name() {
             program.textures.iter().filter(|texture| !texture.is_unused()).map(|texture| texture.name).collect();
         let distinct: BTreeSet<&str> = textures.iter().copied().collect();
         assert_eq!(distinct.len(), textures.len(), "{}: two textures have a name", program.name);
-        if !attributes.is_empty() {
+        if attributes.contains(&"feature") {
+            assert!(
+                textures.contains(&"feature_rows") || program.buffers.iter().any(|b| b.name == "featureRows"),
+                "{}: no feature rows",
+                program.name
+            );
+        } else if !attributes.is_empty() {
             for property in program.properties {
                 assert!(attributes.contains(&property.name), "{}: no attribute {}", program.name, property.name);
             }

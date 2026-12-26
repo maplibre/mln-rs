@@ -69,7 +69,7 @@ Varyings main(",
 #if defined(HAS_UNIFORM_u_opacity)
     bool invisible = base_fade == 0.0 || input.a_projected_pos.x < -1e30;
 #else
-    float opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    float opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
     bool invisible = base_fade == 0.0 || opacity == 0.0 || input.a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
@@ -126,12 +126,11 @@ Varyings main(",
     float2 a_offset = pos_offset.zw;
     float segment_angle = -input.a_projected_pos[2];
 
-    int is_size_zoom_constant = drawableVector[ubo_index].is_size_zoom_constant;
-    int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
+
     float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
+    if (drawableVector[ubo_index].size_stops == 2) {
         size = lerp(a_size_min, a_size.y, drawableVector[ubo_index].size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+    } else if (drawableVector[ubo_index].size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawableVector[ubo_index].size;
@@ -236,12 +235,12 @@ macro_rules! symbol_sdf_vertex_tail {
 #if defined(HAS_UNIFORM_u_halo_width)
     float halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
 #else
-    float halo_width = unpack_mix_float(input.a_halo_width, drawableVector[ubo_index].halo_width_t);
+    float halo_width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].halo_width_t);
 #endif
 #if defined(HAS_UNIFORM_u_halo_blur)
     float halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    float halo_blur = unpack_mix_float(input.a_halo_blur, drawableVector[ubo_index].halo_blur_t);
+    float halo_blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     output.is_halo = is_halo ? 1 : 0;
@@ -250,10 +249,10 @@ macro_rules! symbol_sdf_vertex_tail {
     output.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
-    output.fill_color = unpack_mix_color(input.a_fill_color, drawableVector[ubo_index].fill_color_t);
+    output.fill_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].fill_color_t);
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-    output.halo_color = unpack_mix_color(input.a_halo_color, drawableVector[ubo_index].halo_color_t);
+    output.halo_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].halo_color_t);
 #endif
 ",
             $($extra,)?

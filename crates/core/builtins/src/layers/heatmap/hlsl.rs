@@ -16,13 +16,13 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_weight)
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
     float radius = min(props.radius, 2048.0);
 #else
-    float radius = min(unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t), 2048.0);
+    float radius = min(unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t), 2048.0);
 #endif
 
     float2 unscaled_extrude = extrusion(input);
@@ -211,12 +211,12 @@ Varyings main(VertexInput input) {
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t);
 #endif
     float2 corner = float2(input.a_corner);
     float2 startPos = float2(input.a_start_pos);

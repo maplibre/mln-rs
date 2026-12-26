@@ -1,13 +1,17 @@
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
+use mln_engine::draw::rows::{FeatureRowVertex, FeatureRows};
 use mln_engine::draw::{Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Textures, VertexBinding};
+use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::gpu::ShaderKey;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_gfx::shaders::program::Variants;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
@@ -47,10 +51,19 @@ fn viewport_geometry(
     screen.iter().map(|p| mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16)).collect()
 }
 
+const ROW_TEXTURE: TextureSlot = programs::CIRCLE.texture_slot("feature_rows");
+const ROW_BUFFER: VerticesBinding = programs::CIRCLE_BUFFER.vertices_binding("featureRows");
+
+fn row_shader(key: ShaderKey, source_only: bool) -> ShaderKey {
+    if source_only && key.includes(Variants::PerVertex) { key.with_define(programs::SOURCE_ROWS) } else { key }
+}
+
 /// A tile's circle mesh and its cached terrain heights.
 pub(crate) struct CircleTile {
     mesh: Mesh,
     heights: GroundHeights,
+    rows: Option<FeatureRows>,
+    row_layout: u32,
 }
 
 /// A tile's draw that [`prepare`](Layer::prepare) pushes as draws of runs
@@ -91,6 +104,7 @@ impl RenderCircleLayer {
         layer: &EvaluatedLayer<Circle>,
         tile_id: &OverscaledTileID,
         binders: &CircleBinders,
+        row_layout: u32,
         frame: &LayerFrame<'_>,
     ) -> (CircleDrawableUBO, ProjectionUBO) {
         let evaluated = &layer.paint;
@@ -122,7 +136,7 @@ impl RenderCircleLayer {
             stroke_width_t: binders.circle_stroke_width.interpolation_factor(zoom),
             stroke_opacity_t: binders.circle_stroke_opacity.interpolation_factor(zoom),
             globe_extrude_scale: globe_extrude_scale(frame.view, &tile_id),
-            pad2: 0.0,
+            row_layout,
             pad3: 0.0,
         };
         (draw_ubo, projection)
@@ -180,8 +194,9 @@ impl Layer for RenderCircleLayer {
     /// values from uniforms.
     fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
         let uniforms = CircleBinders::uniforms(&cx.values.evaluated.paint);
-        let key = cx.res.shader_key(&programs::CIRCLE, uniforms, cx.projection);
-        cx.add(key);
+        let program = if cx.res.caps().binds_vertex_buffers { &programs::CIRCLE_BUFFER } else { &programs::CIRCLE };
+        let key = cx.res.shader_key(program, uniforms, cx.projection);
+        cx.add(row_shader(key, CircleBinders::source_rows_for(&cx.values.evaluated.paint)));
     }
 
     /// The draw of a tile's circles.
@@ -202,8 +217,21 @@ impl Layer for RenderCircleLayer {
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
         let res = &mut cx.res;
         let template = self.template.get_or_insert_with(|| PointGridTemplate::new(res));
-        let paint = binders.bind_paint(res, geometry, &cx.values.evaluated.paint);
-        let shader = res.shader_key(&programs::CIRCLE, paint.uniforms, cx.base.projection_variant);
+        let program = if res.caps().binds_vertex_buffers { &programs::CIRCLE_BUFFER } else { &programs::CIRCLE };
+        let uniforms = binders.row_uniforms(&cx.values.evaluated.paint);
+        let shader = row_shader(res.shader_key(program, uniforms, cx.base.projection_variant), binders.source_rows());
+        let mut bindings = vec![VertexBinding::of::<CircleLayoutVertex>(&vertices)];
+        let rows = if shader.includes(Variants::PerVertex) {
+            bindings.push(VertexBinding::of::<FeatureRowVertex>(&bucket_vertices(geometry, &bucket.features)?));
+            Some(FeatureRows::upload(
+                res,
+                geometry,
+                &binders.interleaved_vertex_buffer,
+                binders.depends_on_feature_state(),
+            )?)
+        } else {
+            None
+        };
         let mut ranges: Vec<DrawRange> = bucket
             .segments
             .iter()
@@ -224,14 +252,15 @@ impl Layer for RenderCircleLayer {
             mode: DrawMode::Triangles(),
             vertices: vec![template.vertex_binding()],
             vertex_count: GRID_VERTICES,
-            instances: Some(
-                [VertexBinding::of::<CircleLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
-            ),
+            instances: Some(bindings),
             indexes: template.indexes(),
             ranges,
             textures: Textures::default(),
         });
-        Some(CircleTile { mesh, heights: GroundHeights::default() })
+        if let Some(rows) = &rows {
+            rows.bind(res, &mesh, ROW_BUFFER, ROW_TEXTURE);
+        }
+        Some(CircleTile { mesh, heights: GroundHeights::default(), rows, row_layout: binders.row_layout() })
     }
 
     /// Pushes the frame's draws of the layer: the segments of all its tiles'
@@ -268,9 +297,10 @@ impl Layer for RenderCircleLayer {
             };
             let res = &mut cx.res;
             if changes.paint
-                && let Some(paint) = binders.bind_paint(res, render_data.geometry(), evaluated).vertices
+                && binders.depends_on_feature_state()
+                && let Some(rows) = &draw.rows
             {
-                draw.mesh.set_paint(res, &paint);
+                rows.update(res, &binders.interleaved_vertex_buffer);
             }
             if let Some(ground) = ground
                 && let Some(buffer) =
@@ -278,7 +308,7 @@ impl Layer for RenderCircleLayer {
             {
                 draw.mesh.set_paint(res, &height_binding(&buffer, "ground_height"));
             }
-            let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, cx.frame);
+            let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, draw.row_layout, cx.frame);
             let max_radius = binders.circle_radius.statistics.max().unwrap_or_else(|| {
                 evaluated.circle_radius.constant_or(&CirclePaintProperties::default_circle_radius())
             });

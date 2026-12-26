@@ -50,56 +50,102 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND_PATTERN,
     #[cfg(feature = "layer-circle")]
     &circle::programs::CIRCLE,
+    #[cfg(feature = "layer-circle")]
+    &circle::programs::CIRCLE_BUFFER,
     #[cfg(feature = "layer-fill")]
     &fill::programs::FILL,
     #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_BUFFER,
+    #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_OUTLINE,
+    #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_OUTLINE_BUFFER,
     #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_PATTERN,
     #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_PATTERN_BUFFER,
+    #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_OUTLINE_PATTERN,
     #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_OUTLINE_PATTERN_BUFFER,
+    #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_OUTLINE_INSTANCED,
+    #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_OUTLINE_INSTANCED_BUFFER,
     #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_OUTLINE_PULLED,
     #[cfg(feature = "layer-fill")]
     &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED,
+    #[cfg(feature = "layer-fill")]
+    &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED_BUFFER,
     #[cfg(feature = "layer-line")]
     &line::programs::LINE,
     #[cfg(feature = "layer-line")]
+    &line::programs::LINE_BUFFER,
+    #[cfg(feature = "layer-line")]
     &line::programs::LINE_VIEWPORT,
+    #[cfg(feature = "layer-line")]
+    &line::programs::LINE_VIEWPORT_BUFFER,
     #[cfg(feature = "layer-line")]
     &line::programs::LINE_PATTERN,
     #[cfg(feature = "layer-line")]
+    &line::programs::LINE_PATTERN_BUFFER,
+    #[cfg(feature = "layer-line")]
     &line::programs::LINE_PATTERN_VIEWPORT,
+    #[cfg(feature = "layer-line")]
+    &line::programs::LINE_PATTERN_VIEWPORT_BUFFER,
     #[cfg(feature = "layer-line")]
     &line::programs::LINE_SDF,
     #[cfg(feature = "layer-line")]
+    &line::programs::LINE_SDF_BUFFER,
+    #[cfg(feature = "layer-line")]
     &line::programs::LINE_SDF_VIEWPORT,
+    #[cfg(feature = "layer-line")]
+    &line::programs::LINE_SDF_VIEWPORT_BUFFER,
     #[cfg(feature = "layer-raster")]
     &raster::programs::RASTER,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION,
+    #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION_BUFFER,
     #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP,
     #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_BUFFER,
+    #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_GRID,
     #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_GRID_BUFFER,
+    #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_SHAPE,
+    #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_SHAPE_BUFFER,
     #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_TEXTURE,
     #[cfg(feature = "layer-hillshade")]
@@ -113,9 +159,15 @@ pub static PROGRAMS: &[&Program] = &[
     #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_ICON,
     #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_ICON_BUFFER,
+    #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_SDF,
     #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_SDF_BUFFER,
+    #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 const CONFORMANCE: &[&Program] = &[
@@ -133,34 +185,60 @@ const _: () = Program::assert_textures_fit(CONFORMANCE);
 pub static STANDING: &[&Program] = &[
     #[cfg(feature = "layer-circle")]
     &circle::programs::CIRCLE,
+    #[cfg(feature = "layer-circle")]
+    &circle::programs::CIRCLE_BUFFER,
     #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP,
     #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_BUFFER,
+    #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_GRID,
     #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_GRID_BUFFER,
+    #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_SHAPE,
+    #[cfg(feature = "layer-heatmap")]
+    &heatmap::programs::HEATMAP_SHAPE_BUFFER,
     #[cfg(feature = "layer-heatmap")]
     &heatmap::programs::HEATMAP_TEXTURE,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_BUFFER,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
     #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER,
+    #[cfg(feature = "layer-fill-extrusion")]
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    #[cfg(feature = "layer-fill-extrusion")]
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_BUFFER,
     #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_ICON,
     #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_ICON_BUFFER,
+    #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_SDF,
     #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_SDF_BUFFER,
+    #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
 ];
 
 /// Every program a map of the built-ins draws with: the engine's
@@ -198,7 +276,7 @@ mod tests {
     /// Defines that are internal to one shading language or graphics API rather
     /// than shared program variant defines across all backends. `TILE_CLIP` is
     /// WGSL-only (`Caps::shader_tile_clip`).
-    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP"];
+    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP", "MLN_PER_VERTEX"];
 
     /// Extracts every preprocessor symbol tested by `#ifdef`, `#ifndef`,
     /// `#if defined(...)`, or `#elif defined(...)` in `source`, ignoring line
@@ -258,31 +336,38 @@ mod tests {
 
     fn target_defines(program: &Program) -> Vec<(&'static str, BTreeSet<String>)> {
         let mut targets = Vec::new();
+        let helpers = program.sources.vertex_prelude;
         if let Some(wgsl) = program.sources.wgsl {
             let mut set = BTreeSet::new();
             for text in [wgsl.prelude, wgsl.vertex, wgsl.fragment].into_iter().flatten() {
                 set.extend(tested_defines(text));
             }
+            set.extend(tested_defines(helpers.wgsl));
             targets.push(("wgsl", set));
         }
         if let Some(msl) = program.sources.msl {
-            targets.push(("msl", tested_defines(msl.source)));
+            let mut tested = tested_defines(helpers.msl);
+            tested.extend(tested_defines(msl.source));
+            targets.push(("msl", tested));
         }
         if let Some(hlsl) = program.sources.hlsl {
             let mut set = tested_defines(hlsl.shared);
             for section in hlsl.vertex.iter().chain(hlsl.fragment) {
                 set.extend(tested_defines(section));
             }
+            set.extend(tested_defines(helpers.hlsl));
             targets.push(("hlsl", set));
         }
         if let Some(glsl) = program.sources.glsl {
             let mut set = tested_defines(glsl.vertex);
             set.extend(tested_defines(glsl.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl", set));
         }
         if let Some(glsl_es) = program.sources.glsl_es {
             let mut set = tested_defines(glsl_es.vertex);
             set.extend(tested_defines(glsl_es.fragment));
+            set.extend(tested_defines(helpers.glsl));
             targets.push(("glsl_es", set));
         }
         targets
@@ -306,6 +391,17 @@ mod tests {
                 .map(str::to_owned)
                 .collect();
         assert_eq!(tested_defines(source), expected);
+    }
+
+    #[test]
+    fn gl_es_reads_packed_feature_rows_at_high_precision() {
+        for program in every_program() {
+            if let Some(source) = program.sources.glsl_es
+                && program.textures.iter().any(|texture| texture.name == "feature_rows")
+            {
+                assert!(source.declarations.highp_samplers.contains(&"feature_rows"), "{}", program.name);
+            }
+        }
     }
 
     #[test]

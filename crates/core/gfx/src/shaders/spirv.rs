@@ -9,7 +9,23 @@ use crate::gpu::ShaderKey;
 /// Bump when changing the table, descriptor layout or specialization convention.
 pub const MAGIC: &[u8; 4] = b"MLN\x01";
 
-/// The key with all paint properties per vertex identifies the shared modules.
+/// A descriptor used by a shader must be bound even when a specialization
+/// disables every branch that reads it. Compile a separate pair of modules
+/// when uniform paint removes resources from the pipeline layout.
+#[must_use]
+pub fn has_uniform_variant(program: &Program) -> bool {
+    !program.properties.is_empty()
+        && (program.buffers.iter().any(|b| b.variants == Variants::PerVertex)
+            || program.textures.iter().any(|t| t.variants == Variants::PerVertex)
+            || program.locations().any(|(_, _, a)| a.variants == Variants::PerVertex))
+}
+
+/// Whether the pipeline selects its paint sources with specialization constant 0.
+#[must_use]
+pub fn specializes_paint(key: &ShaderKey) -> bool {
+    !key.program().properties.is_empty() && (key.includes(Variants::PerVertex) || !has_uniform_variant(key.program()))
+}
+
 /// Include define values as well as names, in canonical order.
 #[must_use]
 pub fn variant(key: &ShaderKey) -> [u8; 16] {

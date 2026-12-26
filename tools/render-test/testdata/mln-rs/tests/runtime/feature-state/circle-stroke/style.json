@@ -1,0 +1,150 @@
+{
+  "version": 8,
+  "zoom": 0.5,
+  "metadata": {
+    "test": {
+      "width": 104,
+      "height": 52,
+      "description": "Selecting a point thickens its orange stroke and grows its center dot. Its neighbor keeps a thin purple stroke and a small dot.",
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "points",
+            "id": 1
+          },
+          {
+            "width": 6,
+            "center": 6
+          }
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {
+              "color": "#fff2bd",
+              "stroke-color": "#ed6915",
+              "radius": 12,
+              "blur": 0,
+              "opacity": 1,
+              "stroke-width": 2,
+              "stroke-opacity": 1
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -12,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {
+              "color": "#c4ecff",
+              "stroke-color": "#6b2acb",
+              "radius": 12,
+              "blur": 0,
+              "opacity": 1,
+              "stroke-width": 2,
+              "stroke-opacity": 1
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                12,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "dots",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": [
+          "get",
+          "color"
+        ],
+        "circle-stroke-color": [
+          "get",
+          "stroke-color"
+        ],
+        "circle-radius": [
+          "get",
+          "radius"
+        ],
+        "circle-blur": [
+          "get",
+          "blur"
+        ],
+        "circle-opacity": [
+          "get",
+          "opacity"
+        ],
+        "circle-stroke-width": [
+          "number",
+          [
+            "feature-state",
+            "width"
+          ],
+          [
+            "get",
+            "stroke-width"
+          ]
+        ],
+        "circle-stroke-opacity": [
+          "get",
+          "stroke-opacity"
+        ]
+      }
+    },
+    {
+      "id": "centers",
+      "source": "points",
+      "type": "circle",
+      "paint": {
+        "circle-radius": [
+          "number",
+          [
+            "feature-state",
+            "center"
+          ],
+          2
+        ],
+        "circle-color": [
+          "get",
+          "stroke-color"
+        ]
+      }
+    }
+  ]
+}

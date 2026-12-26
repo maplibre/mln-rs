@@ -7,13 +7,13 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_radius)
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].radius_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_stroke_width)
     float stroke_width = props.stroke_width;
 #else
-    float stroke_width = unpack_mix_float(input.a_stroke_width, drawableVector[ubo_index].stroke_width_t);
+    float stroke_width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].stroke_width_t);
 #endif
 
     float2 circle_center = float2(input.a_pos);
@@ -105,7 +105,7 @@ Varyings main(VertexInput input) {
     output.extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -113,15 +113,15 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    output.stroke_color = unpack_mix_color(input.a_stroke_color, drawableVector[ubo_index].stroke_color_t);
+    output.stroke_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -129,7 +129,7 @@ Varyings main(VertexInput input) {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    output.stroke_opacity = unpack_mix_float(input.a_stroke_opacity, drawableVector[ubo_index].stroke_opacity_t);
+    output.stroke_opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u, drawableVector[ubo_index].stroke_opacity_t);
 #endif
     return output;
 }

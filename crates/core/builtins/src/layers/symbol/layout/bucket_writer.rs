@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use mln_engine::layer::binders::PaintBinders as _;
+use mln_engine::draw::rows::FeatureRowVertex;
+use mln_engine::layer::binders::{PaintBinders as _, PopulateContext};
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::tagged_string::Section;
 use mln_engine::tile::TileLayer;
@@ -11,6 +12,7 @@ use mln_style::error::Error;
 use mln_style::expression::Value;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
 use mln_style::feature::{GeometryCoordinate, GeometryTileFeature};
+use mln_style::hash::HashMap;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
@@ -58,6 +60,14 @@ fn tile_distances(line: &[GeometryCoordinate], anchor: &Anchor) -> Vec<f32> {
     distances
 }
 
+/// Different sections of a feature can share paint if their overrides agree.
+/// Use the straight color bits to keep even out-of-gamut colors distinct.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TextPaintKey {
+    feature: usize,
+    color: Option<[u32; 4]>,
+}
+
 /// Adds laid-out symbols' quads to a bucket's buffers, as runs.
 struct BucketWriter<'a> {
     text: &'a mut Buffer,
@@ -68,6 +78,10 @@ struct BucketWriter<'a> {
     icon_size: &'a SymbolSizeBinder,
     /// The text's paint varies by section, so binders take each section's.
     section_overrides: bool,
+    // Repeated anchors and alternative placements share the same paint.
+    // RGBA and SDF icons share one set of rows across both vertex buffers.
+    icon_rows: Option<HashMap<usize, u32>>,
+    text_rows: Option<HashMap<TextPaintKey, u32>>,
     allow_vertical_placement: bool,
     canonical: &'a CanonicalTileID,
     world: &'a WorldMapping,
@@ -125,24 +139,31 @@ impl BucketWriter<'_> {
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
-                add_run(buffer, &info, run_quads, |_, _| {})
+                add_run(buffer, &info, run_quads, |_| None)
             };
             icon.run = add(quads.icon.as_deref().unwrap_or_default(), WritingMode::None);
             icon.vertical_run = quads.vertical_icon.as_deref().map(|run_quads| add(run_quads, WritingMode::Vertical));
-            let length = buffer.attribute_data.len();
-            let positions = ImagePositions::default();
-            let cx = mln_engine::layer::binders::PopulateContext {
-                feature: tile_feature,
-                length,
-                index: symbol.data_feature_index,
-                pattern_positions: &positions,
-                pattern_dependencies: None,
-                canonical: self.canonical,
-                world: self.world,
-                formatted_section: &Value::Null,
-            };
-            for binders in self.paint_properties.values_mut() {
-                binders.icon_binders.populate(&cx);
+            if let Some(rows) = &mut self.icon_rows
+                && buffer.attribute_data.len() > buffer.features.len()
+            {
+                let next = rows.len() as u32;
+                let row = *rows.entry(symbol.data_feature_index).or_insert_with(|| {
+                    let cx = PopulateContext {
+                        feature: tile_feature,
+                        length: next as usize + 1,
+                        index: symbol.data_feature_index,
+                        pattern_positions: &ImagePositions::default(),
+                        pattern_dependencies: None,
+                        canonical: self.canonical,
+                        world: self.world,
+                        formatted_section: &Value::Null,
+                    };
+                    for binders in self.paint_properties.values_mut() {
+                        binders.icon_binders.populate(&cx);
+                    }
+                    next
+                });
+                buffer.features.get_mut().resize(buffer.attribute_data.len(), FeatureRowVertex { row });
             }
         }
 
@@ -150,7 +171,8 @@ impl BucketWriter<'_> {
             && let Some(formatted_text) = &feature.formatted_text
         {
             let size = self.text_size.vertex_size_data(tile_feature, self.canonical);
-            let BucketWriter { text: buffer, paint_properties, canonical, world, section_overrides, .. } = self;
+            let BucketWriter { text: buffer, paint_properties, canonical, world, section_overrides, text_rows, .. } =
+                self;
             // The text's runs share its line and the distances along it.
             let distances = tile_distances(&quads.line, &anchor);
             let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
@@ -162,40 +184,49 @@ impl BucketWriter<'_> {
                 Some(VerticalText::Shaped(vertical)) => vertical.sections(),
                 _ => formatted_text.sections(),
             };
-            let mut section: Option<&Section> = None;
-            let mut populate_section = |section: Option<&Section>, length: usize| {
-                let section = section.map_or_else(
-                    || Value::Object(mln_style::expression::value::ObjectType::new()),
-                    section_options_to_value,
-                );
-                let positions = ImagePositions::default();
-                let cx = mln_engine::layer::binders::PopulateContext {
-                    feature: tile_feature,
-                    length,
-                    index: feature.index,
-                    pattern_positions: &positions,
-                    pattern_dependencies: None,
-                    canonical,
-                    world,
-                    formatted_section: &section,
-                };
-                for binders in paint_properties.values_mut() {
-                    binders.text_binders.populate(&cx);
-                }
-            };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let sections =
                     if writing_modes == WritingMode::Vertical { vertical_sections } else { formatted_text.sections() };
                 let info = run(size, text_offset, writing_modes, line, tile_distances, false);
-                add_run(buffer, &info, run_quads, |quad, length| {
-                    if *section_overrides && let Some(current) = sections.get(quad.section_index) {
-                        if let Some(previous) = section
-                            && !std::ptr::eq(previous, current)
-                        {
-                            populate_section(Some(previous), length);
-                        }
-                        section = Some(current);
+                let mut last = None;
+                add_run(buffer, &info, run_quads, |quad| {
+                    let rows = text_rows.as_mut()?;
+                    let index = (*section_overrides).then_some(quad.section_index);
+                    if let Some((previous, vertex)) = last
+                        && previous == index
+                    {
+                        return Some(vertex);
                     }
+                    let section = index.and_then(|i| sections.get(i));
+                    let color = section.and_then(Section::options).and_then(|options| options.text_color);
+                    let key = TextPaintKey {
+                        feature: feature.index,
+                        color: color.map(|c| c.straight_rgba().map(f32::to_bits)),
+                    };
+                    let next = rows.len() as u32;
+                    let row = *rows.entry(key).or_insert_with(|| {
+                        let section = section.map_or_else(
+                            || Value::Object(mln_style::expression::value::ObjectType::new()),
+                            section_options_to_value,
+                        );
+                        let cx = PopulateContext {
+                            feature: tile_feature,
+                            length: next as usize + 1,
+                            index: feature.index,
+                            pattern_positions: &ImagePositions::default(),
+                            pattern_dependencies: None,
+                            canonical,
+                            world,
+                            formatted_section: &section,
+                        };
+                        for binders in paint_properties.values_mut() {
+                            binders.text_binders.populate(&cx);
+                        }
+                        next
+                    });
+                    let vertex = FeatureRowVertex { row };
+                    last = Some((index, vertex));
+                    Some(vertex)
                 })
             };
             let writing_modes = quads.text_writing_modes();
@@ -212,27 +243,26 @@ impl BucketWriter<'_> {
             if !quads.vertical.is_empty() {
                 text.runs.vertical = Some(add(&quads.vertical, WritingMode::Vertical));
             }
-            let length = buffer.attribute_data.len();
-            populate_section(section.or_else(|| formatted_text.sections().first()), length);
         }
         symbol
     }
 }
 
 /// Adds `quads` to `buffer` as one run, and returns the run's index.
-/// `before_quad` takes each quad, and the buffer's vertex count before its
-/// vertices.
+/// `paint_row` selects the text paint for each glyph's formatted section.
 fn add_run(
     buffer: &mut Buffer,
     run: &RunInfo,
     quads: &[SymbolQuad],
-    mut before_quad: impl FnMut(&SymbolQuad, usize),
+    mut paint_row: impl FnMut(&SymbolQuad) -> Option<FeatureRowVertex>,
 ) -> u32 {
     let mut glyph_offsets = PoolRange::at_end(&buffer.pools.glyph_offsets);
     let mut start_index = None;
     let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
     for quad in quads {
-        before_quad(quad, buffer.attribute_data.len());
+        if let Some(row) = paint_row(quad) {
+            buffer.features.get_mut().extend([row; 4]);
+        }
         let index = add_quad(buffer, run, quad);
         start_index.get_or_insert(index);
         let x = quad.glyph_offset.x;
@@ -316,7 +346,19 @@ impl SymbolLayout {
         let pools = std::mem::take(&mut self.symbol_instance_pools);
         let mut bucket = SymbolBucket::new(style, flags, Vec::new(), pools, std::mem::take(&mut self.sort_key_ranges));
         let section_overrides = bucket.has_format_section_overrides();
+        let icon_rows = bucket
+            .paint_properties
+            .values()
+            .any(|p| p.icon_binders.interleaved_vertex_buffer.stride != 0)
+            .then(HashMap::default);
+        let text_rows = bucket
+            .paint_properties
+            .values()
+            .any(|p| p.text_binders.interleaved_vertex_buffer.stride != 0)
+            .then(HashMap::default);
         let mut writer = BucketWriter {
+            icon_rows,
+            text_rows,
             text: &mut bucket.text,
             icon: &mut bucket.icon,
             sdf_icon: &mut bucket.sdf_icon,

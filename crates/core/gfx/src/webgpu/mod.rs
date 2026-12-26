@@ -28,7 +28,9 @@ pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Res
     let shader_prelude = source.prelude.unwrap_or("");
     let declarations = &declaration.declarations;
     let vertex_input = &declaration.vertex_input;
-    let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
+    let helpers = key.program().sources.vertex_prelude.wgsl;
+    let vertex =
+        format!("{PRELUDE}\n{declarations}{vertex_input}{helpers}{shader_prelude}{}", source.vertex.unwrap_or(""));
     let fog = if key.program().fragment_reads_paint_params() { prelude::FOG } else { "" };
     let fragment = format!("{PRELUDE}\n{declarations}{fog}{shader_prelude}{}", source.fragment.unwrap_or(""));
     // WGSL's preprocessor supports only flag defines (`#ifdef NAME`), not
@@ -39,6 +41,11 @@ pub fn specialize(key: &ShaderKey, source: &WgslSource, immediates: bool) -> Res
             return Err(GpuError::Unsupported(format!("WGSL shaders do not support valued define `{name}={value}`")));
         }
         defines.insert(name.into_owned(), true);
+    }
+    // WGSL guards only test single names. Give helpers that read a
+    // PerVertex binding the same condition as the binding itself.
+    if key.includes(crate::shaders::program::Variants::PerVertex) {
+        defines.insert("MLN_PER_VERTEX".to_owned(), true);
     }
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);

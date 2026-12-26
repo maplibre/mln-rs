@@ -114,11 +114,11 @@ pub const DRAWABLE_UNIFORM_COUNT: usize = BUFFER_IDS - VERTEX_DRAW_ID.index();
 /// from [`FIRST_VERTICES_ID`].
 pub const DRAWABLE_VERTEX_COUNT: usize = VERTICES_SLOTS;
 
-/// The textures of the image set: the bindings from 0.
+/// The number of texture slots in the image set.
 pub const IMAGE_TEXTURE_COUNT: usize = MAX_TEXTURES;
-/// The binding of the first sampler of the image set
-/// (`samplerBindingStartId` in the GLSL).
-pub const IMAGE_SAMPLER_START: usize = MAX_TEXTURES;
+/// Preserve the first three texture and sampler bindings in compiled plugin
+/// shaders. Additional texture and sampler pairs follow those six bindings.
+pub const IMAGE_SAMPLER_START: usize = 3;
 
 /// A contiguous run of logical buffer ids with the same descriptor type.
 struct BufferRange {
@@ -173,14 +173,16 @@ pub fn buffer_binding(buffer: &ProgramBuffer) -> Option<(DescriptorSetType, u32)
 /// The binding in the image set of the program's texture at `slot`.
 #[must_use]
 pub const fn image_texture_binding(slot: TextureSlot) -> u32 {
-    slot.index() as u32
+    let index = slot.index();
+    if index < IMAGE_SAMPLER_START { index as u32 } else { (index * 2) as u32 }
 }
 
 /// The binding in the image set of the sampler of the program's texture at
 /// `slot`.
 #[must_use]
 pub const fn image_sampler_binding(slot: TextureSlot) -> u32 {
-    (IMAGE_SAMPLER_START + slot.index()) as u32
+    let index = slot.index();
+    if index < IMAGE_SAMPLER_START { (IMAGE_SAMPLER_START + index) as u32 } else { (index * 2 + 1) as u32 }
 }
 
 /// The size of the push constants of the general pipeline layout: the
@@ -203,11 +205,10 @@ pub enum Resource {
 pub fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Resource)> {
     let set = *DescriptorSetType::ALL.get(set as usize)?;
     let resource = match set {
-        DescriptorSetType::DrawableImage if binding < IMAGE_SAMPLER_START as u32 => {
-            Resource::Texture(TextureSlot::try_from(binding).ok()?)
-        }
         DescriptorSetType::DrawableImage => {
-            Resource::Sampler(TextureSlot::try_from(binding - IMAGE_SAMPLER_START as u32).ok()?)
+            let slot = TextureSlot::all()
+                .find(|&slot| image_texture_binding(slot) == binding || image_sampler_binding(slot) == binding)?;
+            if image_texture_binding(slot) == binding { Resource::Texture(slot) } else { Resource::Sampler(slot) }
         }
         _ => Resource::Buffer(set.buffer_id(binding)?),
     };

@@ -94,8 +94,8 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     );
-    /// Whether `bucket` has anything to draw.
-    fn has_data(bucket: &Self::Bucket) -> bool;
+    /// Finishes the layout of a bucket that has something to draw.
+    fn finish(bucket: Self::Bucket) -> Option<Self::Bucket>;
     /// Records whether the layer `layer_id` draws a pattern that is an SDF
     /// image. The default does nothing.
     fn record_sdf_pattern(_bucket: &mut Self::Bucket, _layer_id: &str, _sdf: bool) {}
@@ -234,7 +234,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                 Features::Evaluated(features) => features.iter().try_for_each(|f| add(f.i, &f.patterns)),
             }
         })?;
-        Ok(S::has_data(&bucket).then_some(bucket))
+        Ok(S::finish(bucket))
     }
 }
 
@@ -288,12 +288,13 @@ impl PatternLayoutSpec for FillLayoutSpec {
         tessellator: &mut Tessellator,
     ) {
         cx.index(index, geometry);
-        bucket.add_geometry(geometry, cx.canonical(), tessellator);
-        let length = bucket.vertices.len();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        if let Some(length) = bucket.add_geometry(geometry, cx.canonical(), tessellator) {
+            cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        }
     }
-    fn has_data(bucket: &FillBucket) -> bool {
-        bucket.has_data()
+    fn finish(mut bucket: FillBucket) -> Option<FillBucket> {
+        bucket.finish();
+        bucket.has_data().then_some(bucket)
     }
     fn record_sdf_pattern(bucket: &mut FillBucket, layer_id: &str, sdf: bool) {
         bucket.record_sdf_pattern(layer_id, sdf);
@@ -351,11 +352,12 @@ impl PatternLayoutSpec for LineLayoutSpec {
     ) {
         cx.index(index, geometry);
         bucket.add_geometry(geometry, feature, cx.canonical(), cx.world(), tessellator);
-        let length = bucket.vertex_count();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        if let Some(length) = bucket.finish_feature() {
+            cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        }
     }
-    fn has_data(bucket: &LineBucket) -> bool {
-        bucket.has_data()
+    fn finish(bucket: LineBucket) -> Option<LineBucket> {
+        bucket.has_data().then_some(bucket)
     }
 }
 

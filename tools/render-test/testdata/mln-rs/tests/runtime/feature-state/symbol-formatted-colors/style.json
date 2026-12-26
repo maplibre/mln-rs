@@ -1,0 +1,185 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 128,
+      "width": 480,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "1"
+          },
+          {
+            "color": "red",
+            "opacity": 0.25
+          }
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "3"
+          },
+          {
+            "color": "blue",
+            "opacity": 0.65
+          }
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "Updating a label changes its leading text and icon opacity while the formatted suffix keeps its own color. The inline image, glyphs and terrain depth share a draw."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.07,
+                0
+              ]
+            },
+            "properties": {
+              "width": 1
+            },
+            "id": "1"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0,
+                0
+              ]
+            },
+            "properties": {
+              "width": 2
+            },
+            "id": "2"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.07,
+                0
+              ]
+            },
+            "properties": {
+              "width": 3
+            },
+            "id": "3"
+          }
+        ]
+      }
+    },
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 10
+    }
+  },
+  "zoom": 10.5,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+        "text-field": [
+          "format",
+          "AB",
+          {},
+          [
+            "image",
+            "lime"
+          ],
+          {},
+          "CD",
+          {
+            "text-color": "#8020ba"
+          }
+        ],
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 22,
+        "icon-image": "lime",
+        "icon-offset": [
+          0,
+          32
+        ]
+      },
+      "paint": {
+        "text-color": [
+          "coalesce",
+          [
+            "feature-state",
+            "color"
+          ],
+          "green"
+        ],
+        "text-halo-color": "#d8d8d8",
+        "text-halo-width": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          10,
+          [
+            "get",
+            "width"
+          ],
+          11,
+          2
+        ],
+        "icon-opacity": [
+          "coalesce",
+          [
+            "feature-state",
+            "opacity"
+          ],
+          1
+        ]
+      }
+    }
+  ],
+  "sprite": "local://sprites/lime",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "terrain": {
+    "source": "dem"
+  }
+}

@@ -88,22 +88,22 @@ macro_rules! pattern_vertex_setup {
 #ifdef HAS_UNIFORM_u_pattern_from
     pattern_from = tileProps.pattern_from;
 #else
-    pattern_from = vec4<f32>(in.pattern_from);
+    pattern_from = row_block(in.feature, drawable.row_layout, 16u);
 #endif
 
     var pattern_to: vec4<f32>;
 #ifdef HAS_UNIFORM_u_pattern_to
     pattern_to = tileProps.pattern_to;
 #else
-    pattern_to = vec4<f32>(in.pattern_to);
+    pattern_to = row_block(in.feature, drawable.row_layout, 16u);
 #endif
 
 #ifdef HAS_UNIFORM_u_pattern_pixel_ratio
     let pixel_ratio_a = tileProps.pixel_ratio_from;
     let pixel_ratio_b = tileProps.pixel_ratio_to;
 #else
-    let pixel_ratio_a = in.pattern_pixel_ratio.x;
-    let pixel_ratio_b = in.pattern_pixel_ratio.x;
+    let pixel_ratio_a = row_number(in.feature, drawable.row_layout, 20u, 0.0);
+    let pixel_ratio_b = row_number(in.feature, drawable.row_layout, 20u, 0.0);
 #endif
     let display_size_a = (pattern_from.zw - pattern_from.xy) / pixel_ratio_a;
     let display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
@@ -137,7 +137,7 @@ fn main(in: VertexInput) -> VertexOutput {
 ",
                 pattern_vertex_setup!(),
                 r"
-#ifdef HAS_UNIFORM_u_arc
+#ifndef ROUNDED_CORNERS
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
@@ -169,7 +169,7 @@ fn main(in: VertexInput) -> VertexOutput {
         pos
     );
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_from
     out.pattern_from = pattern_from;
@@ -178,7 +178,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.pattern_to = pattern_to;
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
@@ -323,7 +323,7 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Transform position using the matrix
     let drawable = drawableVector[globalIndex.value];
-#ifdef HAS_UNIFORM_u_arc
+#ifndef ROUNDED_CORNERS
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
@@ -343,10 +343,10 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
 #ifndef HAS_UNIFORM_u_outline_color
-    out.color = unpack_mix_color(in.outline_color, drawable.outline_color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 8u, drawable.outline_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
@@ -430,7 +430,7 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Transform position using the matrix
     let drawable = drawableVector[globalIndex.value];
-#ifdef HAS_UNIFORM_u_arc
+#ifndef ROUNDED_CORNERS
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
@@ -447,10 +447,10 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
@@ -640,12 +640,12 @@ fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
-#ifdef HAS_UNIFORM_u_outline_pos_arc
+#ifndef ROUNDED_CORNERS
     let start = vec2<f32>(in.outline_pos);
 #else
     let start = round_corner(vec2<f32>(in.outline_pos), in.outline_pos_arc, drawable.corner_distance);
 #endif
-#ifdef HAS_UNIFORM_u_outline_end_arc
+#ifndef ROUNDED_CORNERS
     let end = vec2<f32>(in.outline_end);
 #else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
@@ -667,10 +667,10 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
 #ifndef HAS_UNIFORM_u_outline_color
-    out.color = unpack_mix_color(in.outline_color, drawable.outline_color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 8u, drawable.outline_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
@@ -687,8 +687,7 @@ pub(crate) const FILL_OUTLINE_PULLED: WgslSource = WgslSource {
         plain_declarations!(),
         r#"
 // `outlineVertices` and `outlineEnds` hold the fill's vertices and the ends
-// of the outline segments that start at them, a word each: x and y in its
-// halves.
+// of the outline segments that start at them, with x and y packed into one word.
 fn tile_position(word: u32) -> vec2<f32> {
     return vec2<f32>(vec2<i32>(i32(word << 16u) >> 16u, i32(word) >> 16u));
 }
@@ -702,12 +701,13 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     // Four vertices a segment, in the order of the instanced quad's corners. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     let segment = instance_index + vertex_index / 4u;
-    let start_word = outlineVertices[segment];
+    let drawable = drawableVector[globalIndex.value];
+    let vertex_at = segment << (drawable.row_layout >> 31u);
+    let start_word = outlineVertices[vertex_at];
     let end_word = outlineEnds[segment];
     if (start_word == end_word) {
         return out;
     }
-    let drawable = drawableVector[globalIndex.value];
     let projection = projectionVector[globalIndex.value];
     let quad_corner = vertex_index % 4u;
     let start = tile_position(start_word);
@@ -727,19 +727,12 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     out.tile_clip = corner.tile_clip;
 #endif
 
-    // The segment's paint values are its start's.
-    let paint_layout = drawable.paint_layout;
-    let paint = segment * (paint_layout & 0xffu);
+
 #ifndef HAS_UNIFORM_u_outline_color
-    let color_at = paint + ((paint_layout >> 8u) & 0xffu);
-    let outline_color = vec4<f32>(outlinePaint[color_at], outlinePaint[color_at + 1u],
-                                  outlinePaint[color_at + 2u], outlinePaint[color_at + 3u]);
-    out.color = unpack_mix_color(outline_color, drawable.outline_color_t);
+    out.color = row_color(outlineVertices[vertex_at + 1u], drawable.row_layout, 8u, drawable.outline_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    let opacity_at = paint + ((paint_layout >> 16u) & 0xffu);
-    out.opacity = unpack_mix_float(vec2<f32>(outlinePaint[opacity_at], outlinePaint[opacity_at + 1u]),
-                                   drawable.opacity_t);
+    out.opacity = row_number(outlineVertices[vertex_at + 1u], drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
@@ -767,12 +760,12 @@ fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let index = globalIndex.value;
     let drawable = drawableVector[index];
-#ifdef HAS_UNIFORM_u_outline_pos_arc
+#ifndef ROUNDED_CORNERS
     let start = vec2<f32>(in.outline_pos);
 #else
     let start = round_corner(vec2<f32>(in.outline_pos), in.outline_pos_arc, drawable.corner_distance);
 #endif
-#ifdef HAS_UNIFORM_u_outline_end_arc
+#ifndef ROUNDED_CORNERS
     let end = vec2<f32>(in.outline_end);
 #else
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
@@ -802,7 +795,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.tile_clip = corner.tile_clip;
 #endif
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_from
     out.pattern_from = pattern_from;
@@ -811,7 +804,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.pattern_to = pattern_to;
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     return out;
