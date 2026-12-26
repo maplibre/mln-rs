@@ -2668,16 +2668,8 @@ impl Gpu for VulkanGpu {
         let frame = self.frame()?;
         self.acquire_attachments(frame, desc);
         self.sync_vertex_render_targets(frame, desc);
-        #[cfg(feature = "bench")]
-        if let Some(timer) = &mut self.timer {
-            timer.prepare(self.device.shared.device(), frame);
-        }
         let (render_pass, extent) = self.begin_render_pass(frame, desc)?;
         self.note_pass_sampled_writes(desc);
-        #[cfg(feature = "bench")]
-        if let Some(timer) = &mut self.timer {
-            timer.begin(self.device.shared.device(), frame);
-        }
         let format = |attachment: Option<TextureId>| {
             attachment.and_then(|id| self.textures.get(id)).map_or(vk::Format::UNDEFINED, |texture| texture.vk_format)
         };
