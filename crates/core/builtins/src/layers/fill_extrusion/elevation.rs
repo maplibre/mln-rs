@@ -350,6 +350,10 @@ impl FillExtrusionColorBinder {
 }
 
 impl PaintPropertyBinderBase for FillExtrusionColorBinder {
+    fn repopulates(&self) -> bool {
+        matches!(self, Self::Plain(_))
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         match self {
             FillExtrusionColorBinder::Plain(binder) => binder.set_interleaved(buffer),

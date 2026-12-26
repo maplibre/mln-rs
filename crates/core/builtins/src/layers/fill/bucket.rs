@@ -205,7 +205,7 @@ impl FillBucket {
 }
 
 impl Bucket for FillBucket {
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         if let Some(quads) = up.caps().map(draws_outline_quads) {
             if self.basic_line_segments.is_empty() {
                 self.basic_lines.discard();

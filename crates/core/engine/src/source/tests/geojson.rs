@@ -206,22 +206,23 @@ fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
             tiles.with_at(id, |tile| tile.set_style(&style, 1.0, SubdivisionGranularitySetting::none()));
         }
         tiles.settle(&ids);
-        let shows_layout =
-            |tiles: &mut OneTile, id| tiles.with_at(id, |tile| tile.parts().1.layer_properties_updated(&layer));
+        let shows_layout = |tiles: &OneTile, id| {
+            tiles.tile_at(id).contents().and_then(|contents| contents.bucket(layer.style())).is_some()
+        };
         for id in &ids {
             assert!(tiles.tile_at(id).is_renderable(), "on {on}");
-            assert!(shows_layout(&mut tiles, id), "on {on}");
+            assert!(shows_layout(&tiles, id), "on {on}");
         }
 
         let (source, ctx) = tiles.store.source_mut(tiles.key).expect("the source");
         source.update_origin(&source_of(point()), ctx, &map_settings(MapMode::Continuous, None), false);
         assert!(!tiles.tile_at(&ids[0]).is_complete(), "on {on}");
         while !tiles.tile_at(&ids[0]).is_complete() {
-            assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+            assert!(shows_layout(&tiles, &ids[0]), "on {on}");
             tiles.update();
         }
         assert!(tiles.tile_at(&ids[0]).is_renderable(), "on {on}");
-        assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+        assert!(shows_layout(&tiles, &ids[0]), "on {on}");
 
         // A reload for a relayout drops a tile's style with its data: the
         // tile lays out anew only once it has a style again, and shows its
@@ -232,10 +233,10 @@ fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
         thread_pool.wait();
         tiles.update();
         assert!(!tiles.tile_at(&ids[0]).is_complete(), "on {on}");
-        assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+        assert!(shows_layout(&tiles, &ids[0]), "on {on}");
         tiles.with_at(&ids[0], |tile| tile.set_style(&style, 1.0, SubdivisionGranularitySetting::none()));
         tiles.settle(&ids[..1]);
-        assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+        assert!(shows_layout(&tiles, &ids[0]), "on {on}");
     }
     thread_pool.wait();
 }

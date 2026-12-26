@@ -532,7 +532,12 @@ fn set_property_in(
 /// paint property while either value differs by feature, or, with
 /// `section_overrides`, an overridable paint property's constant.
 pub(crate) fn layout_properties_differ<S: Properties>(a: &S, b: &S, section_overrides: bool) -> bool {
-    layout_properties_differ_in(S::TABLE, a, b, section_overrides)
+    layout_properties_differ_in(S::TABLE, a, b, section_overrides, true)
+}
+
+/// Whether properties other than ordinary per-feature paint require a new layout.
+pub(crate) fn relayout_properties_differ<S: Properties>(a: &S, b: &S, section_overrides: bool) -> bool {
+    layout_properties_differ_in(S::TABLE, a, b, section_overrides, false)
 }
 
 fn layout_properties_differ_in(
@@ -540,12 +545,13 @@ fn layout_properties_differ_in(
     a: &dyn PropertiesRef,
     b: &dyn PropertiesRef,
     section_overrides: bool,
+    include_paint: bool,
 ) -> bool {
     let paint = table.paint.len();
     table.iter().enumerate().any(|(slot, info)| {
         let checks = ValueChecks {
             any: info.scope == PropertyScope::Layout || info.cross_faded,
-            data_driven: info.data_driven,
+            data_driven: info.data_driven && include_paint,
             constant: section_overrides && info.overridable,
         };
         if !(checks.any || checks.data_driven || checks.constant) {

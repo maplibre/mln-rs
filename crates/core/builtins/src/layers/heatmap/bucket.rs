@@ -133,7 +133,7 @@ impl HeatmapBucket {
 }
 
 impl Bucket for HeatmapBucket {
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         if up.caps().is_some() && !self.vertices.is_moved() {
             self.centers = self.vertices.data().iter().step_by(4).map(|vertex| point_center(vertex.a1)).collect();
         }

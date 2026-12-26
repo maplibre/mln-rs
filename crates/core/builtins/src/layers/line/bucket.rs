@@ -142,6 +142,10 @@ impl DashArrayBinder {
 }
 
 impl PaintPropertyBinderBase for DashArrayBinder {
+    fn repopulates(&self) -> bool {
+        matches!(self, Self::Constant)
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         let DashArrayBinder::PerFeature(dashes) = self else {
             return;
@@ -466,7 +470,7 @@ impl Bucket for LineBucket {
         self.heights.as_ref().map(|h| h.range)
     }
 
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         let fixed = up.caps().is_some()
             && self
                 .heights

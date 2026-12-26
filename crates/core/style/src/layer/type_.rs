@@ -233,6 +233,9 @@ impl PaintSet for NoProperties {
 pub trait StyleLayerType: Sized + Send + Sync + 'static {
     const INFO: LayerTypeInfo;
 
+    /// Whether buckets can rebuild data-driven paint from indexed features.
+    const REPAINT_ROWS: bool = false;
+
     /// Whether the type's filters may read the camera
     /// ([`Filter::reads_camera`](crate::filter::Filter::reads_camera)): its
     /// layers evaluate that part of the filter where they place each
@@ -476,6 +479,19 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
     /// lay out. True when `other` is another type's.
     fn layout_difference(&self, other: &dyn ErasedLayerStyle) -> bool;
 
+    /// Whether a tile can update paint without rebuilding its geometry.
+    fn repaints_rows(&self) -> bool {
+        false
+    }
+
+    /// Whether going from `self` to `other` lays the layer's tiles out
+    /// again: [`layout_difference`](Self::layout_difference), but for
+    /// data-driven values that the tiles' buckets write anew without a
+    /// layout.
+    fn relayout_difference(&self, other: &dyn ErasedLayerStyle) -> bool {
+        self.layout_difference(other)
+    }
+
     /// The dependencies of what affects tile layout: the filter and the
     /// layout properties.
     fn layout_dependencies(&self) -> Dependency;
@@ -545,6 +561,21 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         LayerStyle::<T>::recover_ref(other).is_none_or(|other| layout_difference(self, other))
     }
 
+    fn repaints_rows(&self) -> bool {
+        T::REPAINT_ROWS
+    }
+
+    fn relayout_difference(&self, other: &dyn ErasedLayerStyle) -> bool {
+        if !T::REPAINT_ROWS {
+            return self.layout_difference(other);
+        }
+        LayerStyle::<T>::recover_ref(other).is_none_or(|other| {
+            T::INFO.source == SourceKind::Geometry
+                && (other_than_properties_differ(self, other)
+                    || table::relayout_properties_differ(self, other, T::has_section_overrides(self)))
+        })
+    }
+
     fn layout_dependencies(&self) -> Dependency {
         let mut paint = Dependency::NONE;
         if T::paint_layout_global_state_refs(self).is_some() {
@@ -610,12 +641,15 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
 
 fn layout_difference<T: StyleLayerType>(a: &LayerStyle<T>, b: &LayerStyle<T>) -> bool {
     T::INFO.source == SourceKind::Geometry
-        && (a.base.source != b.base.source
-            || a.base.source_layer != b.base.source_layer
-            || a.base.filter != b.base.filter
-            || a.base.visibility != b.base.visibility
-            || table::layout_properties_differ(a, b, T::has_section_overrides(a))
-            || T::paint_lays_out(a, b))
+        && (other_than_properties_differ(a, b) || table::layout_properties_differ(a, b, T::has_section_overrides(a)))
+}
+
+fn other_than_properties_differ<T: StyleLayerType>(a: &LayerStyle<T>, b: &LayerStyle<T>) -> bool {
+    a.base.source != b.base.source
+        || a.base.source_layer != b.base.source_layer
+        || a.base.filter != b.base.filter
+        || a.base.visibility != b.base.visibility
+        || T::paint_lays_out(a, b)
 }
 
 /// A layer type, whichever it is.

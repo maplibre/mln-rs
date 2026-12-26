@@ -24,6 +24,7 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 pub struct Symbol;
 
 impl StyleLayerType for Symbol {
+    const REPAINT_ROWS: bool = true;
     const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("symbol", SourceKind::Geometry, true);
     const FILTER_READS_CAMERA: bool = true;
 
