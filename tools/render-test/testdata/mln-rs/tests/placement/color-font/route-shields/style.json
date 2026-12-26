@@ -1,0 +1,40 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 240,
+      "height": 120,
+      "description": "The route color fills each shield. Both keep the same navy border, red cap and white digits."
+    }
+  },
+  "font-faces": {"Shields": "local://glyphs/shields.ttf"},
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"route": "#12", "color": "#1854ad"},
+            "geometry": {"type": "Point", "coordinates": [-40, 0]}
+          },
+          {
+            "type": "Feature",
+            "properties": {"route": "#34", "color": "#00805e"},
+            "geometry": {"type": "Point", "coordinates": [40, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": ["get", "route"], "text-font": ["Shields"], "text-size": 80},
+      "paint": {"text-color": ["get", "color"]}
+    }
+  ]
+}

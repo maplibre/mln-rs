@@ -1,0 +1,29 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 96,
+      "description": "Two layers share a glyph. Changing the top layer to half-opaque green leaves red underneath.",
+      "operations": [["wait"], ["setPaintProperty", "top", "text-color", "green"]]
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {"points": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {
+      "id": "bottom",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48},
+      "paint": {"text-color": "red"}
+    },
+    {
+      "id": "top",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48},
+      "paint": {"text-color": "blue", "text-opacity": 0.5}
+    }
+  ]
+}

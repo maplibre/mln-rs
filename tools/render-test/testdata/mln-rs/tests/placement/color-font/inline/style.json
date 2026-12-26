@@ -1,0 +1,43 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 192,
+      "height": 160,
+      "description": "Monochrome text, two palette colors and a linear gradient at full and half opacity. Only the monochrome glyph has a halo."
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {"points": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {
+      "id": "full",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": "MVG",
+        "text-font": ["Color"],
+        "text-size": 48,
+        "text-allow-overlap": true
+      },
+      "paint": {
+        "text-color": "#00ff00",
+        "text-halo-width": 2,
+        "text-halo-color": "#ffffff",
+        "text-translate": [0, -32]
+      }
+    },
+    {
+      "id": "half",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": "MVG",
+        "text-font": ["Color"],
+        "text-size": 48,
+        "text-allow-overlap": true
+      },
+      "paint": {"text-color": "#00ff00", "text-opacity": 0.5, "text-translate": [0, 32]}
+    }
+  ]
+}
