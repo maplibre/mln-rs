@@ -373,3 +373,41 @@ fn a_sparse_heatmap_cuts_lines_and_selects_points_before_spreading_their_heat() 
     assert_eq!(pixel(&image, 64, 64), [0; 4], "updated point weight in the parent");
     assert_eq!(pixel(&image, 96, 96), GREEN, "line in the same parent");
 }
+
+/// The missing 3/5/3 falls back to the root. Its siblings are empty.
+fn fallback_heatmap(camera: &str, parent: Vec<u8>) -> PremultipliedImage {
+    let parent = Arc::new(parent);
+    let mut map = StillMap::still();
+    serve(&map.context, move |resource| {
+        let id = resource.tile_data.as_ref().unwrap();
+        match (id.z, id.x, id.y) {
+            (0, _, _) => Response::ok(Arc::clone(&parent)),
+            (3, 5, 3) | (2, 2, 1) | (1, 1, 0) => Response::absent_tile(),
+            _ => Response::no_content(),
+        }
+    });
+    map.load_json(&format!(
+        r#"{{
+        "version": 8, "zoom": 3, {camera},
+        "sources": {{"tiles": {{"type": "vector", "sparse": true, "tiles": ["{{z}}/{{x}}/{{y}}"]}}}},
+        "layers": [{{"id":"heat","type":"heatmap","source":"tiles","source-layer":"l",
+            "layout":{{"heatmap-geometry-mode":"line"}},
+            "paint":{{"heatmap-radius":24,
+                "heatmap-color":["interpolate",["linear"],["heatmap-density"],0,"transparent",0.2,"lime"]}}}}]
+    }}"#
+    ));
+    map.render()
+}
+
+/// At zoom 3 the globe anchors the fallback near the camera, away from
+/// the middle of its zoom-0 tile. Its kernels stay over their features.
+#[test]
+fn a_sparse_globe_heatmap_keeps_the_parent_point_and_line_in_place() {
+    let parent = tile_with_features(&[
+        (1, 1, &[9, 6016, 3968]),             // (3008, 1984)
+        (2, 2, &[9, 5952, 4032, 10, 128, 0]), // (2976, 2016) to (3040, 2016)
+    ]);
+    let image = fallback_heatmap(r#""center":[84.375,5.615986],"projection":{"type":"vertical-perspective"}"#, parent);
+    assert_eq!(pixel(&image, 128, 128), GREEN, "point at the center");
+    assert_eq!(pixel(&image, 128, 160), GREEN, "line south of the center");
+}
