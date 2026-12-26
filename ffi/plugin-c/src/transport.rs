@@ -93,7 +93,6 @@ mod imp {
     use core::ffi::c_void;
     use core::slice;
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids parking_lot dependency")]
     use std::sync::{Arc, Mutex};
 
     use mln_plugin::{Error, Result};
@@ -519,7 +518,6 @@ mod imp {
     #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids mln-rs-style dependency")]
     use std::collections::HashMap;
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids parking_lot dependency")]
     use std::sync::{Arc, LazyLock, Mutex};
 
     use mln_plugin::{Error, Result};

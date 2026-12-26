@@ -7,7 +7,6 @@ mod query;
 
 #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids mln-rs-style dependency")]
 use std::collections::HashMap;
-#[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids parking_lot dependency")]
 use std::sync::{Arc, Mutex, RwLock};
 
 use mln_plugin::{
