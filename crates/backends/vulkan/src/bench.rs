@@ -91,7 +91,7 @@ impl Timer {
 
     /// Readies the pool of the batch being recorded in `command_buffer`,
     /// which is outside a pass, taking one if the batch has none.
-    pub(crate) fn prepare(&mut self, device: &ash::Device, command_buffer: vk::CommandBuffer) {
+    fn prepare(&mut self, device: &ash::Device, command_buffer: vk::CommandBuffer) {
         if self.recording.is_some() {
             return;
         }
@@ -111,9 +111,9 @@ impl Timer {
         self.recording = Some((pool, 0));
     }
 
-    /// Writes the beginning of the pass that `command_buffer` began last,
-    /// after [`prepare`](Self::prepare) while it was outside the pass.
+    /// Writes the start timestamp just before the render pass begins.
     pub(crate) fn begin(&mut self, device: &ash::Device, command_buffer: vk::CommandBuffer) {
+        self.prepare(device, command_buffer);
         if let Some((pool, passes)) = self.recording.filter(|&(_, passes)| passes < PASSES) {
             // SAFETY: the query was reset when the pool was taken, and is
             // written once in the batch.

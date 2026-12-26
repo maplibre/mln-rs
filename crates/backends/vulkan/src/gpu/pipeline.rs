@@ -386,6 +386,11 @@ impl VulkanGpu {
             .render_area(full)
             .clear_values(&clear_values);
         let device = self.device.shared.device();
+        // On a tiled GPU a timestamp inside the pass can miss most of the rendering work.
+        #[cfg(feature = "bench")]
+        if let Some(timer) = &mut self.timer {
+            timer.begin(device, command_buffer);
+        }
         self.device.begin_debug_label(command_buffer, pass.label, [0.0, 0.0, 0.0, 0.0]);
         // SAFETY: the command buffer is recording outside a render pass, and
         // the framebuffer is of the render pass.
