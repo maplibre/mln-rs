@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 #[cfg(feature = "font-face-shaper")]
-use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use harfrust::{Buffer, Direction, Feature, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 #[cfg(feature = "font-face-shaper")]
 use mln_style::hash::HashMap;
 #[cfg(feature = "font-face-shaper")]
@@ -126,6 +126,7 @@ type ShapePlans = HashMap<([u8; 4], ShapeDirection, Option<Language>), Arc<Shape
 pub struct Shaper {
     font: GlyphFont,
     face: Face,
+    features: Box<[Feature]>,
     /// Shape plans, cached per segment properties (script, direction and
     /// language).
     plans: Mutex<ShapePlans>,
@@ -157,14 +158,17 @@ impl Shaper {
         if !options.variations.is_empty() {
             data = data.with_variations(options.variations.clone());
         }
-        Self::with_palette(
+        let mut shaper = Self::with_palette(
             font,
             data,
             f32::from(options.weight),
             options.italic,
             options.palette,
             &options.palette_overrides,
-        )
+        );
+        shaper.features =
+            options.features.iter().map(|&(tag, value)| Feature::new(Tag::new(&tag), value, ..)).collect();
+        shaper
     }
 
     /// [`Shaper::at_style`] with an explicit OpenType `CPAL` `palette` and
@@ -180,6 +184,7 @@ impl Shaper {
         Shaper {
             font,
             face: Face::with_palette(data, weight, italic, palette, palette_overrides),
+            features: Box::default(),
             plans: Mutex::new(HashMap::default()),
         }
     }
@@ -228,7 +233,7 @@ impl Shaper {
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
         Arc::clone(plans.entry((script, direction, language.cloned())).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &[]))
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &self.features))
         }))
     }
 
@@ -315,7 +320,7 @@ impl Shaper {
                 }
 
                 let plan = self.plan(font, text_part.script, direction, language.as_ref());
-                let options = ShapeOptions::new().plan(Some(&plan));
+                let options = ShapeOptions::new().plan(Some(&plan)).features(&self.features);
                 // hb_shape cannot fail on a valid buffer; HarfRust only fails on
                 // plan/buffer mismatches, which cannot happen here.
                 if harfrust::shape(&shaper_font, &mut buffer, options).is_err() {

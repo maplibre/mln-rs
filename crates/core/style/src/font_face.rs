@@ -6,6 +6,10 @@ use crate::color::Color;
 /// The first and last code points of a range that a font face draws.
 pub type FontFaceRange = (u32, u32);
 
+pub(crate) fn valid_font_tag(tag: [u8; 4]) -> bool {
+    tag.iter().all(|b| (b' '..=b'~').contains(b))
+}
+
 /// A finite value on an OpenType variation axis, such as `wght` or `FILL`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontVariation {
@@ -19,7 +23,7 @@ impl Eq for FontVariation {}
 impl FontVariation {
     #[must_use]
     pub fn new(tag: [u8; 4], value: f32) -> Option<Self> {
-        (value.is_finite() && tag.iter().all(|b| (b' '..=b'~').contains(b))).then_some(Self { tag, value })
+        (value.is_finite() && valid_font_tag(tag)).then_some(Self { tag, value })
     }
 
     #[must_use]
@@ -90,6 +94,8 @@ pub struct FontFace {
     pub url: String,
     /// The code points it draws.
     pub ranges: Vec<FontFaceRange>,
+    /// OpenType features for the whole face, sorted by tag.
+    pub features: Vec<([u8; 4], u32)>,
     /// Explicit variation coordinates, sorted by axis tag.
     pub variations: Vec<FontVariation>,
     /// Which `CPAL` palette to select for color glyphs.

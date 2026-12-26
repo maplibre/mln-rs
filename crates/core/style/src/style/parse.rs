@@ -514,28 +514,25 @@ fn parse_layer(
     }
 }
 
-fn parse_font_variations(settings: &Json<'_>, warnings: &mut Vec<String>) -> Vec<FontVariation> {
+fn parse_font_settings<T>(
+    name: &str,
+    settings: &Json<'_>,
+    warnings: &mut Vec<String>,
+    parse: impl Fn([u8; 4], &Json<'_>) -> Option<T>,
+) -> Vec<T> {
     let Some(map) = settings.as_object() else {
-        warnings.push("Invalid font-variation-settings in font-face: must be an object".to_owned());
+        warnings.push(format!("Invalid {name} in font-face: must be an object"));
         return Vec::new();
     };
-    let mut variations = Vec::new();
+    let mut values = Vec::new();
     for (key, value) in members(map) {
-        let axis = key
-            .as_bytes()
-            .try_into()
-            .ok()
-            .zip(value.as_f64())
-            .and_then(|(tag, value)| FontVariation::new(tag, value as f32));
-        if let Some(axis) = axis {
-            variations.push(axis);
+        if let Some(setting) = key.as_bytes().try_into().ok().and_then(|tag| parse(tag, value)) {
+            values.push(setting);
         } else {
-            warnings.push(format!("Invalid font-variation-settings entry: {key}"));
+            warnings.push(format!("Invalid {name} entry: {key}"));
         }
     }
-    // Object order doesn't affect the font's identity.
-    variations.sort_unstable_by_key(|axis| axis.tag);
-    variations
+    values
 }
 
 /// Parses one file, skipping invalid or disabled options with a warning.
@@ -563,8 +560,20 @@ fn parse_font_file(
     let palette = option("org.maplibre.mlnrs:base-palette");
     let overrides = option("org.maplibre.mlnrs:override-colors");
     let variations = option("org.maplibre.mlnrs:font-variation-settings");
+    let features = option("org.maplibre.mlnrs:font-feature-settings");
+    // Object order doesn't affect the font's identity.
     if let Some(settings) = variations {
-        font_face.variations = parse_font_variations(settings, warnings);
+        font_face.variations = parse_font_settings("font-variation-settings", settings, warnings, |tag, value| {
+            FontVariation::new(tag, value.as_f64()? as f32)
+        });
+        font_face.variations.sort_unstable_by_key(|axis| axis.tag);
+    }
+    if let Some(settings) = features {
+        font_face.features = parse_font_settings("font-feature-settings", settings, warnings, |tag, value| {
+            let value = u32::try_from(value.as_u64()?).ok()?;
+            crate::font_face::valid_font_tag(tag).then_some((tag, value))
+        });
+        font_face.features.sort_unstable_by_key(|&(tag, _)| tag);
     }
     if let Some(palette) = palette {
         if let Some(index) = palette.as_u64().and_then(|v| u16::try_from(v).ok()) {

@@ -14,12 +14,12 @@ use crate::text::glyph::{FontData, FontPalette, Glyph, GlyphFont, GlyphID};
 use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
 use crate::text::{ShapeDirection, ShapedText};
 
-/// Variable-font style and OpenType `CPAL` palette options passed when opening
-/// a font face.
+/// Settings shared by all text shaped and drawn with a font face.
 #[derive(Clone, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub struct FontFaceLoadOptions {
     pub weight: u16,
     pub italic: bool,
+    pub features: Vec<([u8; 4], u32)>,
     pub variations: Vec<mln_style::font_face::FontVariation>,
     pub palette: FontPalette,
     pub palette_overrides: Vec<(u16, [u8; 4])>,
@@ -30,6 +30,7 @@ impl Default for FontFaceLoadOptions {
         FontFaceLoadOptions {
             weight: crate::text::weight::REGULAR_WEIGHT as u16,
             italic: false,
+            features: Vec::new(),
             variations: Vec::new(),
             palette: FontPalette::default(),
             palette_overrides: Vec::new(),

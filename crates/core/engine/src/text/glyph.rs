@@ -729,6 +729,7 @@ impl From<&mln_style::font_face::FontFace> for FontFace {
         let options = FontFaceLoadOptions {
             palette: face.palette,
             palette_overrides: face.palette_overrides.clone(),
+            features: face.features.clone(),
             variations: face.variations.clone(),
             ..Default::default()
         };
