@@ -4,6 +4,7 @@
 // the page's id once it is (`TileAtlasTextures::resolve`).
 
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::sync::Arc;
 
 use etagere::{AllocId, AtlasAllocator, size2};
@@ -18,7 +19,7 @@ use crate::draw::store::Texture;
 use crate::draw::texture2d::texture_size;
 use crate::image::ImageFrame;
 use crate::text::atlas::RectU16;
-use crate::text::glyph::{Glyph, GlyphBitmap};
+use crate::text::glyph::Glyph;
 
 /// Identifies a bin within a dynamic texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -126,20 +127,9 @@ fn pixel_stride(pixel_type: TexturePixelType) -> usize {
     }
 }
 
-/// Maximum wasted bytes allowed in a coalesced upload whose filled pixel
-/// density is below 50%. Lets nearby small glyphs merge into one call while
-/// keeping far-apart rectangles (e.g. opposite corners of a 1024×1024 atlas)
-/// separate instead of uploading megabytes of unchanged pixels.
-const MAX_SPARSE_WASTE_BYTES: u64 = 4 * 1024;
-
-/// Maximum additional empty bytes a single merge step may bridge between two
-/// regions when the gap exceeds twice the smaller region's area, preventing a
-/// tiny distant bin from hitchhiking onto a large dense batch.
-const MAX_MERGE_GAP_BYTES: u64 = 16 * 1024;
-
-/// Maximum number of subsequent strips inspected when coalescing vertically,
-/// keeping worst-case planning linear in the number of strips.
-const VERTICAL_MERGE_LOOKAHEAD: usize = 16;
+/// Maximum wasted bytes allowed either across a sparse coalesced upload or
+/// introduced by a single merge step.
+const MAX_MERGE_WASTE_BYTES: u64 = 16 * 1024;
 
 /// Half-open `[x0, x1) × [y0, y1)` rectangle in atlas pixel coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,183 +173,204 @@ impl Bounds {
     }
 }
 
-/// Live bins outside the current pixel-upload batch that a coalesced upload
-/// must not overwrite.
-struct ObstacleIndex {
-    rects: Vec<Bounds>,
-    /// Running prefix maximum of `y1` across `rects[0..=i]`.
-    max_y1: Vec<u32>,
-}
-
-impl ObstacleIndex {
-    fn new(mut rects: Vec<Bounds>) -> Self {
-        rects.sort_unstable_by_key(|r| (r.y0, r.x0));
-        let mut max_y1 = Vec::with_capacity(rects.len());
-        let mut running = 0u32;
-        for r in &rects {
-            running = running.max(r.y1);
-            max_y1.push(running);
-        }
-        Self { rects, max_y1 }
-    }
-
-    fn intersects(&self, query: Bounds) -> bool {
-        let mut i = self.rects.partition_point(|r| r.y0 < query.y1);
-        while i > 0 {
-            i -= 1;
-            if self.max_y1[i] <= query.y0 {
-                break;
-            }
-            if self.rects[i].intersects(query) {
-                return true;
-            }
-        }
-        false
-    }
-}
-
 struct PendingBin {
     id: DynamicTextureBinId,
     rect: RectU16,
     bounds: Bounds,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct UploadBatch {
     bounds: Bounds,
-    filled_area: u64,
-    bins: Vec<(DynamicTextureBinId, RectU16)>,
+    /// Contiguous range into the sorted `pending` slice.
+    bins: Range<usize>,
 }
 
-fn can_merge(a_bounds: Bounds, a_filled: u64, b_bounds: Bounds, b_filled: u64, bpp: usize) -> Option<(Bounds, u64)> {
-    let union = a_bounds.union(b_bounds);
-    let filled = a_filled.saturating_add(b_filled);
-    let union_area = union.area();
+fn can_merge(a: Bounds, a_filled: u64, b: Bounds, b_filled: u64, bpp: usize) -> Option<(Bounds, u64)> {
+    let union = a.union(b);
+    let filled = a_filled + b_filled;
     let bpp = bpp as u64;
-    let added_gap_pixels = union_area.saturating_sub(a_bounds.area().saturating_add(b_bounds.area()));
-    let added_gap_bytes = added_gap_pixels.saturating_mul(bpp);
-    let min_side_area = a_bounds.area().min(b_bounds.area());
-    if added_gap_bytes > MAX_MERGE_GAP_BYTES && added_gap_pixels > min_side_area.saturating_mul(2) {
-        return None;
-    }
-    let total_waste_bytes = union_area.saturating_sub(filled).saturating_mul(bpp);
-    if filled.saturating_mul(2) >= union_area || total_waste_bytes <= MAX_SPARSE_WASTE_BYTES {
-        Some((union, filled))
-    } else {
-        None
-    }
+    let added_waste = union.area().saturating_sub(a.area() + b.area()) * bpp;
+    let total_waste = union.area().saturating_sub(filled) * bpp;
+    (total_waste <= MAX_MERGE_WASTE_BYTES || (added_waste <= MAX_MERGE_WASTE_BYTES && filled * 2 >= union.area()))
+        .then_some((union, filled))
 }
 
-/// Groups queued pixel bins into non-overlapping upload regions that avoid
-/// overwriting any live `obstacles` and bound wasted upload bandwidth.
-fn plan_upload_batches(mut pending: Vec<PendingBin>, obstacles: &ObstacleIndex, bpp: usize) -> Vec<UploadBatch> {
-    pending.sort_unstable_by_key(|item| (item.bounds.y0, item.bounds.x0));
+/// Groups shelf-packed pending pixel bins into non-overlapping upload regions
+/// that avoid overwriting any live `obstacles` and bound wasted upload bytes.
+///
+/// Sorts `pending` in place by `(y, x)`; each returned batch indexes a
+/// contiguous slice of `pending`.
+fn plan_upload_batches(pending: &mut [PendingBin], obstacles: &mut [Bounds], bpp: usize) -> Vec<UploadBatch> {
+    #[derive(Clone, Copy)]
+    struct Strip {
+        bounds: Bounds,
+        filled_area: u64,
+        start: usize,
+        end: usize,
+        /// True when this strip covers its entire shelf and the shelf is
+        /// disjoint in `y` from earlier and later shelves.
+        solo: bool,
+    }
 
-    // Phase 1: coalesce adjacent bins along each horizontal shelf strip.
-    let mut strips: Vec<UploadBatch> = Vec::new();
-    for (idx, item) in pending.iter().enumerate() {
-        let item_area = item.bounds.area();
-        let merged = if let Some((cur, earlier)) = strips.split_last_mut()
-            && item.bounds.y0 < cur.bounds.y1
-            && let Some((union, filled)) = can_merge(cur.bounds, cur.filled_area, item.bounds, item_area, bpp)
-            && !obstacles.intersects(union)
-        {
-            let hits_earlier = earlier.iter().any(|s| s.bounds.intersects(union));
-            let hits_later = pending[idx + 1..]
-                .iter()
-                .take_while(|other| other.bounds.y0 < union.y1)
-                .any(|other| other.bounds.intersects(union));
-            if !hits_earlier && !hits_later {
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    pending.sort_unstable_by_key(|item| (item.bounds.y0, item.bounds.x0));
+    obstacles.sort_unstable_by_key(|r| (r.y0, r.x0));
+    let max_obstacle_h = obstacles.iter().map(|r| r.height()).max().unwrap_or(0);
+    let hits_obstacle = |query: Bounds| {
+        let end = obstacles.partition_point(|r| r.y0 < query.y1);
+        obstacles[..end]
+            .iter()
+            .rev()
+            .take_while(|r| r.y0.saturating_add(max_obstacle_h) > query.y0)
+            .any(|r| r.intersects(query))
+    };
+
+    // Pass 1: coalesce contiguous bins left-to-right within each horizontal shelf.
+    let mut strips: Vec<Strip> = Vec::new();
+    let mut prev_max_y1 = 0u32;
+    let mut shelf_start = 0;
+    while shelf_start < pending.len() {
+        let shelf_y0 = pending[shelf_start].bounds.y0;
+        let mut shelf_end = shelf_start + 1;
+        while shelf_end < pending.len() && pending[shelf_end].bounds.y0 == shelf_y0 {
+            shelf_end += 1;
+        }
+        let next_shelf_y0 = pending.get(shelf_end).map_or(u32::MAX, |item| item.bounds.y0);
+        let shelf_first_strip = strips.len();
+        let mut shelf_max_y1 = 0u32;
+
+        for (idx, item) in pending.iter().enumerate().take(shelf_end).skip(shelf_start) {
+            shelf_max_y1 = shelf_max_y1.max(item.bounds.y1);
+            let item_area = item.bounds.area();
+            let merged = if let Some(cur) = strips.get_mut(shelf_first_strip..).and_then(|s| s.last_mut())
+                && prev_max_y1 <= shelf_y0
+                && cur.bounds.x1 <= item.bounds.x0
+                && let Some((union, filled)) = can_merge(cur.bounds, cur.filled_area, item.bounds, item_area, bpp)
+                && union.y1 <= next_shelf_y0
+                && !hits_obstacle(union)
+            {
                 cur.bounds = union;
                 cur.filled_area = filled;
-                cur.bins.push((item.id, item.rect));
+                cur.end = idx + 1;
                 true
             } else {
                 false
+            };
+            if !merged {
+                strips.push(Strip {
+                    bounds: item.bounds,
+                    filled_area: item_area,
+                    start: idx,
+                    end: idx + 1,
+                    solo: false,
+                });
             }
-        } else {
-            false
-        };
-        if !merged {
-            strips.push(UploadBatch { bounds: item.bounds, filled_area: item_area, bins: vec![(item.id, item.rect)] });
         }
+
+        if strips.len() == shelf_first_strip + 1 && prev_max_y1 <= shelf_y0 && shelf_max_y1 <= next_shelf_y0 {
+            strips[shelf_first_strip].solo = true;
+        }
+        prev_max_y1 = prev_max_y1.max(shelf_max_y1);
+        shelf_start = shelf_end;
     }
 
-    // Phase 2: coalesce nearby strips vertically while keeping `strips` sorted
-    // by `y0` and strictly disjoint from obstacles and all other batches.
-    let mut i = 0;
-    while i + 1 < strips.len() {
-        let mut j = i + 1;
-        let mut scanned = 0usize;
-        while j < strips.len() && scanned < VERTICAL_MERGE_LOOKAHEAD {
-            if let Some((union, filled)) =
-                can_merge(strips[i].bounds, strips[i].filled_area, strips[j].bounds, strips[j].filled_area, bpp)
-                && !obstacles.intersects(union)
+    // Pass 2: compact adjacent solo shelves vertically in a single forward pass.
+    let mut out = 0usize;
+    for i in 0..strips.len() {
+        let next = strips[i];
+        if out > 0 {
+            let prev = &mut strips[out - 1];
+            if prev.solo
+                && next.solo
+                && prev.bounds.y1 <= next.bounds.y0
+                && let Some((union, filled)) =
+                    can_merge(prev.bounds, prev.filled_area, next.bounds, next.filled_area, bpp)
+                && !hits_obstacle(union)
             {
-                let end = strips.partition_point(|s| s.bounds.y0 < union.y1);
-                let hits_other =
-                    strips[..end].iter().enumerate().any(|(k, s)| k != i && k != j && s.bounds.intersects(union));
-                if !hits_other {
-                    let next = strips.remove(j);
-                    strips[i].bounds = union;
-                    strips[i].filled_area = filled;
-                    strips[i].bins.extend(next.bins);
-                    j = i + 1;
-                    scanned = 0;
-                    continue;
-                }
+                prev.bounds = union;
+                prev.filled_area = filled;
+                prev.end = next.end;
+                continue;
             }
-            j += 1;
-            scanned += 1;
         }
-        i += 1;
+        strips[out] = next;
+        out += 1;
     }
+    strips.truncate(out);
 
-    strips
+    strips.into_iter().map(|s| UploadBatch { bounds: s.bounds, bins: s.start..s.end }).collect()
 }
 
-/// Copies `src_rows` rows of `src_row_bytes` bytes into `dst` at `(dst_x, dst_y)`.
-#[expect(clippy::too_many_arguments, reason = "explicit 2D sub-rectangle blit parameters")]
+/// Copies `copy_rows` rows of `copy_row_bytes` bytes (with `src_row_bytes`
+/// source stride) into `dst` at `(dst_x_bytes, dst_y)`.
 fn blit_rows(
     dst: &mut [u8],
     dst_row_bytes: usize,
-    dst_x: usize,
-    dst_y: usize,
+    dst_origin: (usize, usize),
     src: &[u8],
     src_row_bytes: usize,
-    src_rows: usize,
-    bpp: usize,
+    copy_row_bytes: usize,
+    copy_rows: usize,
 ) {
-    if dst_row_bytes == 0 || src_row_bytes == 0 || src_rows == 0 {
+    if dst_row_bytes == 0 || src_row_bytes == 0 || copy_row_bytes == 0 || copy_rows == 0 {
         return;
     }
-    let x_bytes = dst_x.saturating_mul(bpp);
+    let (dst_x_bytes, dst_y) = dst_origin;
+    let copy_row_bytes = copy_row_bytes.min(src_row_bytes);
     for (row, source) in
-        dst.chunks_exact_mut(dst_row_bytes).skip(dst_y).zip(src.chunks_exact(src_row_bytes).take(src_rows))
+        dst.chunks_exact_mut(dst_row_bytes).skip(dst_y).zip(src.chunks_exact(src_row_bytes).take(copy_rows))
     {
-        if let Some(target) = row.get_mut(x_bytes..x_bytes + src_row_bytes) {
-            target.copy_from_slice(source);
+        if let Some(target) = row.get_mut(dst_x_bytes..dst_x_bytes + copy_row_bytes) {
+            target.copy_from_slice(&source[..copy_row_bytes]);
         }
     }
 }
 
-/// Writes into `padded` the pixels of a bin of `rect`'s size that holds
-/// `bitmap` `padding` pixels in from its corner, the rest clear.
-fn pad_glyph(bitmap: &GlyphBitmap, rect: RectU16, padding: u16, padded: &mut Vec<u8>) {
-    let bpp = if bitmap.is_color() { 4usize } else { 1usize };
-    let row_bytes = usize::from(rect.w) * bpp;
-    padded.clear();
-    padded.resize(row_bytes * usize::from(rect.h), 0);
-    let pad = usize::from(padding);
-    blit_rows(
-        padded,
-        row_bytes,
-        pad,
-        pad,
-        bitmap.data(),
-        bitmap.size().width as usize * bpp,
-        bitmap.size().height as usize,
-        bpp,
-    );
+/// Blits a queued bin's pixels into a zero-initialized staging buffer covering
+/// `origin`.
+fn blit_queued(
+    dst: &mut [u8],
+    dst_row_bytes: usize,
+    origin: Bounds,
+    rect: RectU16,
+    pixels: &QueuedPixels,
+    bpp: usize,
+) -> Result<(), mln_gfx::gpu::GpuError> {
+    let rel_x = usize::from(rect.x).saturating_sub(origin.x0 as usize);
+    let rel_y = usize::from(rect.y).saturating_sub(origin.y0 as usize);
+    match pixels {
+        QueuedPixels::Bytes(data) => {
+            let row_bytes = usize::from(rect.w) * bpp;
+            blit_rows(dst, dst_row_bytes, (rel_x * bpp, rel_y), data, row_bytes, row_bytes, usize::from(rect.h));
+            Ok(())
+        }
+        QueuedPixels::Glyph { glyph, padding } => {
+            let bitmap = &glyph.bitmap;
+            let glyph_bpp = if bitmap.is_color() { 4usize } else { 1usize };
+            if glyph_bpp != bpp {
+                return Err(mln_gfx::gpu::GpuError::Invalid(
+                    "glyph pixel format does not match atlas texture format".to_owned(),
+                ));
+            }
+            let pad = usize::from(*padding);
+            let copy_width = (bitmap.size().width as usize).min(usize::from(rect.w).saturating_sub(pad));
+            let copy_height = (bitmap.size().height as usize).min(usize::from(rect.h).saturating_sub(pad));
+            blit_rows(
+                dst,
+                dst_row_bytes,
+                ((rel_x + pad) * bpp, rel_y + pad),
+                bitmap.data(),
+                bitmap.size().width as usize * bpp,
+                copy_width * bpp,
+                copy_height,
+            );
+            Ok(())
+        }
+        QueuedPixels::Transparent { .. } => Ok(()),
+    }
 }
 
 fn clear_rect(
@@ -622,113 +633,74 @@ impl DynamicTexture {
 
         // 2. Coalesce newly queued pixel uploads into non-overlapping regions
         //    so bursts of packed glyphs/images upload in a few GPU calls.
-        let bpp = pixel_stride(self.pixel_format);
-        let mut staging = Vec::new();
-        let batches = if pending.len() <= 1 {
-            pending
-                .into_iter()
-                .map(|item| UploadBatch {
-                    bounds: item.bounds,
-                    filled_area: item.bounds.area(),
-                    bins: vec![(item.id, item.rect)],
-                })
-                .collect()
-        } else {
-            let obstacles: Vec<Bounds> = self
-                .bins
-                .iter()
-                .filter(|(id, _)| {
-                    !matches!(
-                        self.images_to_upload.get(id),
-                        Some((_, QueuedPixels::Bytes(_) | QueuedPixels::Glyph { .. }))
-                    )
-                })
-                .map(|(_, bin)| Bounds::from_rect(bin.rectangle))
-                .collect();
-            plan_upload_batches(pending, &ObstacleIndex::new(obstacles), bpp)
-        };
+        if !pending.is_empty() {
+            let bpp = pixel_stride(self.pixel_format);
+            let mut staging = Vec::new();
+            let batches = if pending.len() == 1 {
+                vec![UploadBatch { bounds: pending[0].bounds, bins: 0..1 }]
+            } else {
+                let pending_bounds =
+                    pending.iter().map(|item| item.bounds).reduce(Bounds::union).unwrap_or(pending[0].bounds);
+                let mut obstacles: Vec<Bounds> = self
+                    .bins
+                    .iter()
+                    .filter(|(id, _)| {
+                        !matches!(
+                            self.images_to_upload.get(id),
+                            Some((_, QueuedPixels::Bytes(_) | QueuedPixels::Glyph { .. }))
+                        )
+                    })
+                    .map(|(_, bin)| Bounds::from_rect(bin.rectangle))
+                    .filter(|b| b.intersects(pending_bounds))
+                    .collect();
+                plan_upload_batches(&mut pending, &mut obstacles, bpp)
+            };
 
-        for batch in batches {
-            let result = if let [(id, rect)] = batch.bins.as_slice() {
-                if let Some((_, pixels)) = self.images_to_upload.get(id) {
-                    let data: &[u8] = match pixels {
-                        QueuedPixels::Bytes(data) => data,
-                        QueuedPixels::Glyph { glyph, padding } => {
-                            pad_glyph(&glyph.bitmap, *rect, *padding, &mut staging);
-                            &staging
-                        }
-                        QueuedPixels::Transparent { .. } => continue,
-                    };
-                    let size = Size::new(u32::from(rect.w), u32::from(rect.h));
+            for batch in batches {
+                let batch_bins = &pending[batch.bins];
+                let result = if let [item] = batch_bins
+                    && let Some((_, QueuedPixels::Bytes(data))) = self.images_to_upload.get(&item.id)
+                {
                     context.upload_texture_region(
                         gpu,
                         texture,
                         data,
-                        texture_size(size),
-                        u32::from(rect.x),
-                        u32::from(rect.y),
+                        texture_size(Size::new(u32::from(item.rect.w), u32::from(item.rect.h))),
+                        u32::from(item.rect.x),
+                        u32::from(item.rect.y),
                     )
                 } else {
-                    continue;
-                }
-            } else {
-                let width = batch.bounds.width() as usize;
-                let height = batch.bounds.height() as usize;
-                let dst_row_bytes = width.saturating_mul(bpp);
-                staging.clear();
-                staging.resize(dst_row_bytes.saturating_mul(height), 0);
-                for &(id, rect) in &batch.bins {
-                    let Some((_, pixels)) = self.images_to_upload.get(&id) else { continue };
-                    let rel_x = usize::from(rect.x).saturating_sub(batch.bounds.x0 as usize);
-                    let rel_y = usize::from(rect.y).saturating_sub(batch.bounds.y0 as usize);
-                    match pixels {
-                        QueuedPixels::Bytes(data) => {
-                            blit_rows(
-                                &mut staging,
-                                dst_row_bytes,
-                                rel_x,
-                                rel_y,
-                                data,
-                                usize::from(rect.w) * bpp,
-                                usize::from(rect.h),
-                                bpp,
-                            );
-                        }
-                        QueuedPixels::Glyph { glyph, padding } => {
-                            let bitmap = &glyph.bitmap;
-                            let glyph_bpp = if bitmap.is_color() { 4usize } else { 1usize };
-                            if glyph_bpp == bpp {
-                                let pad = usize::from(*padding);
-                                blit_rows(
-                                    &mut staging,
-                                    dst_row_bytes,
-                                    rel_x.saturating_add(pad),
-                                    rel_y.saturating_add(pad),
-                                    bitmap.data(),
-                                    bitmap.size().width as usize * bpp,
-                                    (bitmap.size().height as usize).min(usize::from(rect.h).saturating_sub(pad)),
-                                    bpp,
-                                );
+                    let width = batch.bounds.width() as usize;
+                    let height = batch.bounds.height() as usize;
+                    let dst_row_bytes = width.saturating_mul(bpp);
+                    staging.clear();
+                    staging.resize(dst_row_bytes.saturating_mul(height), 0);
+                    batch_bins
+                        .iter()
+                        .try_for_each(|item| match self.images_to_upload.get(&item.id) {
+                            Some((_, pixels)) => {
+                                blit_queued(&mut staging, dst_row_bytes, batch.bounds, item.rect, pixels, bpp)
                             }
-                        }
-                        QueuedPixels::Transparent { .. } => {}
-                    }
-                }
-                context.upload_texture_region(
-                    gpu,
-                    texture,
-                    &staging,
-                    mln_gfx::Size::new(batch.bounds.width(), batch.bounds.height()),
-                    batch.bounds.x0,
-                    batch.bounds.y0,
-                )
-            };
+                            None => Ok(()),
+                        })
+                        .and_then(|()| {
+                            context.upload_texture_region(
+                                gpu,
+                                texture,
+                                &staging,
+                                mln_gfx::Size::new(batch.bounds.width(), batch.bounds.height()),
+                                batch.bounds.x0,
+                                batch.bounds.y0,
+                            )
+                        })
+                };
 
-            if let Err(error) = result {
-                context.fail(format!("Uploading to an atlas texture failed: {error}"));
-            } else {
-                for &(id, _) in &batch.bins {
-                    self.images_to_upload.remove(&id);
+                if let Err(error) = result {
+                    context.fail(format!("Uploading to an atlas texture failed: {error}"));
+                } else {
+                    for item in batch_bins {
+                        self.images_to_upload.remove(&item.id);
+                    }
                 }
             }
         }
@@ -797,6 +769,7 @@ mod tests {
 
     use super::*;
     use crate::draw::fake_gpu::FakeGpu;
+    use crate::text::glyph::GlyphBitmap;
 
     #[rstest::rstest]
     #[case::creation(true)]
@@ -835,15 +808,15 @@ mod tests {
     ) {
         let row_bytes = size.width as usize * bpp;
         for (_, region, data) in writes {
+            let src_row_bytes = region.size.width as usize * bpp;
             blit_rows(
                 canvas,
                 row_bytes,
-                region.x as usize,
-                region.y as usize,
+                (region.x as usize * bpp, region.y as usize),
                 data,
-                region.size.width as usize * bpp,
+                src_row_bytes,
+                src_row_bytes,
                 region.size.height as usize,
-                bpp,
             );
         }
     }
@@ -960,35 +933,41 @@ mod tests {
 
     #[test]
     fn sparse_opposite_corner_bins_stay_separate_instead_of_uploading_empty_atlas() {
-        let a = PendingBin {
-            id: DynamicTextureBinId::new(1).unwrap(),
-            rect: RectU16 { x: 0, y: 0, w: 16, h: 16 },
-            bounds: Bounds { x0: 0, y0: 0, x1: 16, y1: 16 },
-        };
-        let b = PendingBin {
-            id: DynamicTextureBinId::new(2).unwrap(),
-            rect: RectU16 { x: 1008, y: 1008, w: 16, h: 16 },
-            bounds: Bounds { x0: 1008, y0: 1008, x1: 1024, y1: 1024 },
-        };
-        let batches = plan_upload_batches(vec![a, b], &ObstacleIndex::new(Vec::new()), 4);
+        let mut pending = vec![
+            PendingBin {
+                id: DynamicTextureBinId::new(1).unwrap(),
+                rect: RectU16 { x: 0, y: 0, w: 16, h: 16 },
+                bounds: Bounds { x0: 0, y0: 0, x1: 16, y1: 16 },
+            },
+            PendingBin {
+                id: DynamicTextureBinId::new(2).unwrap(),
+                rect: RectU16 { x: 1008, y: 1008, w: 16, h: 16 },
+                bounds: Bounds { x0: 1008, y0: 1008, x1: 1024, y1: 1024 },
+            },
+        ];
+        let batches = plan_upload_batches(&mut pending, &mut [], 4);
         assert_eq!(batches.len(), 2, "opposite-corner 16×16 bins must not coalesce into a 1024×1024 upload");
-        assert_eq!(batches[0].bounds, Bounds { x0: 0, y0: 0, x1: 16, y1: 16 });
-        assert_eq!(batches[1].bounds, Bounds { x0: 1008, y0: 1008, x1: 1024, y1: 1024 });
+        assert_eq!(batches[0], UploadBatch { bounds: Bounds { x0: 0, y0: 0, x1: 16, y1: 16 }, bins: 0..1 });
+        assert_eq!(batches[1], UploadBatch { bounds: Bounds { x0: 1008, y0: 1008, x1: 1024, y1: 1024 }, bins: 1..2 });
     }
 
     #[test]
     fn distant_small_bin_does_not_hitchhike_onto_large_dense_batch() {
-        let large = PendingBin {
-            id: DynamicTextureBinId::new(1).unwrap(),
-            rect: RectU16 { x: 0, y: 0, w: 512, h: 256 },
-            bounds: Bounds { x0: 0, y0: 0, x1: 512, y1: 256 },
-        };
-        let tiny_far = PendingBin {
-            id: DynamicTextureBinId::new(2).unwrap(),
-            rect: RectU16 { x: 0, y: 500, w: 16, h: 16 },
-            bounds: Bounds { x0: 0, y0: 500, x1: 16, y1: 516 },
-        };
-        let batches = plan_upload_batches(vec![large, tiny_far], &ObstacleIndex::new(Vec::new()), 4);
+        // Combined fill density exceeds 50%, so only the per-merge added-waste
+        // limit keeps the distant small bin from forcing a tall empty span.
+        let mut pending = vec![
+            PendingBin {
+                id: DynamicTextureBinId::new(1).unwrap(),
+                rect: RectU16 { x: 0, y: 0, w: 512, h: 256 },
+                bounds: Bounds { x0: 0, y0: 0, x1: 512, y1: 256 },
+            },
+            PendingBin {
+                id: DynamicTextureBinId::new(2).unwrap(),
+                rect: RectU16 { x: 0, y: 400, w: 16, h: 16 },
+                bounds: Bounds { x0: 0, y0: 400, x1: 16, y1: 416 },
+            },
+        ];
+        let batches = plan_upload_batches(&mut pending, &mut [], 4);
         assert_eq!(batches.len(), 2);
     }
 
@@ -1075,6 +1054,61 @@ mod tests {
         assert_eq!(pixel_at(h_glyph.rectangle().x + 13, h_glyph.rectangle().y + 13), glyph_pixel);
         assert_eq!(pixel_at(h_glyph.rectangle().x + 14, h_glyph.rectangle().y + 14), [0, 0, 0, 0]);
         assert_eq!(pixel_at(h_img2.rectangle().x + 5, h_img2.rectangle().y + 5), [40, 50, 60, 255]);
+    }
+
+    #[test]
+    fn border_only_transparent_clear_for_gpu_copy_is_not_overwritten_by_coalesced_uploads() {
+        struct StubImage;
+        impl mln_gfx::gpu::GpuImageSource for StubImage {}
+
+        let mut gpu = FakeGpu::default();
+        gpu.record_texture_writes();
+        let mut context = Context::new(*gpu.caps());
+        let page_size = Size::new(128, 128);
+        let mut page = DynamicTexture::new(page_size, TexturePixelType::Rgba);
+
+        let left_px = [10u8, 20, 30, 255];
+        let right1_px = [40u8, 50, 60, 255];
+        let right2_px = [70u8, 80, 90, 255];
+
+        let h_left = page.add_image(left_px.repeat(16 * 16), Size::new(16, 16), None).expect("left");
+        let mut h_copy = page.reserve_size(Size::new(16, 16), None).expect("copy bin");
+        page.upload_clear(2, &mut h_copy);
+        let frame = Arc::new(ImageFrame::texture(
+            GpuImage::new(StubImage),
+            TextureRegion { x: 0, y: 0, size: mln_gfx::Size::new(12, 12) },
+        ));
+        page.queue_frame(h_copy.id(), *h_copy.rectangle(), &frame, 2, false);
+        let h_right1 = page.add_image(right1_px.repeat(16 * 16), Size::new(16, 16), None).expect("right1");
+        let h_right2 = page.add_image(right2_px.repeat(16 * 16), Size::new(16, 16), None).expect("right2");
+
+        page.upload(&mut gpu, &mut context);
+        assert!(!context.device().failed());
+        assert!(page.queued_uploads().is_empty());
+        assert!(page.queued_copies(h_copy.id()).is_none());
+
+        let writes = gpu.take_texture_writes();
+        // 4 border-only clear strips for h_copy + 1 write for h_left + 1 coalesced write for (h_right1, h_right2).
+        assert_eq!(writes.len(), 6, "expected 4 border clears + 2 pixel writes around copy bin, got {}", writes.len());
+
+        let sentinel = [0xEEu8; 4];
+        let mut canvas = sentinel.repeat((page_size.width * page_size.height) as usize);
+        apply_writes(page_size, 4, &mut canvas, &writes);
+        let pixel_at = |x: u16, y: u16| -> &[u8] {
+            let i = (usize::from(y) * page_size.width as usize + usize::from(x)) * 4;
+            &canvas[i..i + 4]
+        };
+
+        let r = h_copy.rectangle();
+        for y in 0..r.h {
+            for x in 0..r.w {
+                let expected = if (2..r.w - 2).contains(&x) && (2..r.h - 2).contains(&y) { sentinel } else { [0; 4] };
+                assert_eq!(pixel_at(r.x + x, r.y + y), expected, "copy bin mismatch at ({x},{y})");
+            }
+        }
+        assert_eq!(pixel_at(h_left.rectangle().x + 5, h_left.rectangle().y + 5), left_px);
+        assert_eq!(pixel_at(h_right1.rectangle().x + 5, h_right1.rectangle().y + 5), right1_px);
+        assert_eq!(pixel_at(h_right2.rectangle().x + 5, h_right2.rectangle().y + 5), right2_px);
     }
 
     #[test]
