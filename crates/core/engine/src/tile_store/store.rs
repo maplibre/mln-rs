@@ -107,7 +107,7 @@ impl StoreContext {
     /// Takes what the glyph, image and layer resource stores reported,
     /// after a call to one of them, so that their events keep the order they
     /// happened in.
-    fn collect_resource_events(&mut self) {
+    pub(super) fn collect_resource_events(&mut self) {
         self.resource_events.extend(self.glyphs.take_events());
         self.resource_events.extend(self.images.take_events());
         self.resource_events.extend(self.layer_resources.take_events());

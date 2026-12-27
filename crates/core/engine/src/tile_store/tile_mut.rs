@@ -741,6 +741,10 @@ impl<'a> TileMut<'a> {
                     feature_index.set_data(data);
                 }
                 result.layer_render_data.observe_heights(&mut self.source.height_ranges);
+                if !deps.image_scales.is_empty() {
+                    self.store.images.note_scales(&deps.image_scales);
+                    self.store.collect_resource_events();
+                }
                 self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, answer, deps)))));
             }
             JobResult::NeedsDeps(needs)

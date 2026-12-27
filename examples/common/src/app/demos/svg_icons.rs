@@ -220,6 +220,6 @@ impl Demo for SvgIcons {
 
     fn open(&mut self, cx: &mut Scene<'_>) {
         cx.load_json(self.build_style_json(), false);
-        cx.top_down(47.602, -122.33, 12.5);
+        cx.top_down(47.602, -122.355, 12.4);
     }
 }

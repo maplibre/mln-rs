@@ -255,6 +255,39 @@ impl ImageStore {
         self.resolve_with_scales(wants, &ImageScales::default(), wait)
     }
 
+    /// Requests higher raster scale buckets for any non-SDF SVG icons in
+    /// `scales` whose current raster is coarser than requested.
+    ///
+    /// Used when a relayout completes immediately with a cached atlas answer
+    /// (for example after a dynamic `icon-size` change) without pausing in
+    /// [`Self::resolve_with_scales`].
+    pub(crate) fn note_scales(&mut self, scales: &ImageScales) {
+        if !self.loaded || scales.is_empty() || self.svg_sprites.is_empty() {
+            return;
+        }
+        let mut upgrades: Vec<(&String, u8)> = scales
+            .iter()
+            .filter_map(|(id, &needed)| {
+                if needed <= 1 || !self.is_svg_icon_id(id) {
+                    return None;
+                }
+                let image = self.images.get(id)?;
+                if image.sdf || f32::from(needed) <= image.pixel_ratio + 0.25 {
+                    return None;
+                }
+                Some((id, needed))
+            })
+            .collect();
+        upgrades.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (id, scale) in upgrades {
+            let asked = self.asked_scales.entry(id.clone()).or_insert(0);
+            if scale > *asked {
+                *asked = scale;
+                self.events.push(RendererEvent::StyleImageScale { id: id.clone(), scale });
+            }
+        }
+    }
+
     /// Like [`Self::resolve`], also checking `scales` for multi-color SVG
     /// icons that need a higher physical raster scale bucket.
     pub(crate) fn resolve_with_scales(

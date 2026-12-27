@@ -141,6 +141,14 @@ const early: ToMap[] = []; // messages before the map exists
 onmessage = ({ data }: MessageEvent<ToMap>) => {
   if (data.type === "ping") {
     post({ type: "pong", id: data.id });
+  } else if (data.type === "svgResult") {
+    const pendingSvg = svgPending.get(data.id);
+    if (pendingSvg) {
+      svgPending.delete(data.id);
+      if (data.pixels) pendingSvg.resolve(data.pixels);
+      else
+        pendingSvg.reject(new Error(data.error ?? "failed to rasterize SVG"));
+    }
   } else if (data.type === "preload")
     preloadStyle(data.style, data.ratio, data.zoom);
   else if (data.type === "fetches")
@@ -153,6 +161,32 @@ onmessage = ({ data }: MessageEvent<ToMap>) => {
 
 const post = (message: FromMap, transfer: Transferable[] = []) =>
   postMessage(message, transfer);
+
+// Web Workers lack `HTMLImageElement` for `image/svg+xml` decoding, so forward
+// SVG rasterization requests to the page thread (mirroring videoHost below).
+const svgPending = new Map<
+  number,
+  { resolve: (pixels: Uint8Array) => void; reject: (error: Error) => void }
+>();
+let nextSvgId = 0;
+(
+  globalThis as typeof globalThis & {
+    __mlnRasterizeSvg?: (
+      bytes: Uint8Array,
+      drawW: number,
+      drawH: number,
+      padPx: number,
+    ) => Promise<Uint8Array>;
+  }
+).__mlnRasterizeSvg = (bytes, drawW, drawH, padPx) =>
+  new Promise((resolve, reject) => {
+    const id = nextSvgId++;
+    svgPending.set(id, { resolve, reject });
+    const copy = new Uint8Array(bytes);
+    post({ type: "svgRasterize", id, bytes: copy, drawW, drawH, padPx }, [
+      copy.buffer,
+    ]);
+  });
 
 // The map's video players (mln_builtins' WebPlayers): this worker has no
 // `<video>`, so the page plays each video (video.ts) and sends its frames

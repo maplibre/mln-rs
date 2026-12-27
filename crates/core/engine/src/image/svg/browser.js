@@ -1,5 +1,14 @@
-// Browser SVG rasterizer used on wasm32 (both Window and Web Worker contexts).
+// Browser SVG rasterizer used on wasm32.
+//
+// Browsers only decode `image/svg+xml` via `HTMLImageElement` on the page's
+// main thread (not inside a Web Worker via `createImageBitmap`). When running
+// inside a worker whose host installed `globalThis.__mlnRasterizeSvg`, delegate
+// to the page thread; on a Window thread decode directly with `new Image()`.
 export async function rasterizeSvg(bytes, drawW, drawH, padPx) {
+  if (typeof globalThis.__mlnRasterizeSvg === "function") {
+    return await globalThis.__mlnRasterizeSvg(bytes, drawW, drawH, padPx);
+  }
+
   const totalW = drawW + padPx * 2;
   const totalH = drawH + padPx * 2;
   const blob = new Blob([bytes], { type: "image/svg+xml;charset=utf-8" });

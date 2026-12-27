@@ -202,7 +202,10 @@ export type ToMap =
       frame: ImageBitmap;
       time: number;
     }
-  | { type: "videoError"; id: number; message: string };
+  | { type: "videoError"; id: number; message: string }
+  // Straight RGBA8 pixels of an SVG icon rasterized on the page's thread,
+  // which has `HTMLImageElement` for `image/svg+xml` decoding.
+  | { type: "svgResult"; id: number; pixels?: Uint8Array; error?: string };
 
 /**
  * What the map's video players ask of the page, which plays their videos
@@ -308,6 +311,15 @@ export type FromMap =
   | { type: "appGallery"; gallery: Gallery }
   | { type: "appSnapshot"; snapshot: AppSnapshot }
   | { type: "appHostEffect"; effect: WebRequest }
+  // An SVG icon the map worker needs the page's main thread to rasterize.
+  | {
+      type: "svgRasterize";
+      id: number;
+      bytes: Uint8Array;
+      drawW: number;
+      drawH: number;
+      padPx: number;
+    }
   // The map stopped: a panic, or it failed to start.
   | { type: "fatal"; message: string }
   // The map didn't start: the browser's API couldn't draw it.

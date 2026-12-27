@@ -815,6 +815,46 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
     case "appHostEffect":
       applyAppRequest(data.effect);
       break;
+    case "svgRasterize": {
+      const { id, bytes, drawW, drawH, padPx } = data;
+      void (async () => {
+        const totalW = drawW + padPx * 2;
+        const totalH = drawH + padPx * 2;
+        const blob = new Blob([bytes.buffer as ArrayBuffer], {
+          type: "image/svg+xml;charset=utf-8",
+        });
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          img.decoding = "async";
+          await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error("failed to decode SVG image"));
+            img.src = url;
+          });
+          const canvas = new OffscreenCanvas(totalW, totalH);
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) throw new Error("no 2d context");
+          ctx.drawImage(img, padPx, padPx, drawW, drawH);
+          const imageData = ctx.getImageData(0, 0, totalW, totalH);
+          const pixels = new Uint8Array(
+            imageData.data.buffer,
+            imageData.data.byteOffset,
+            imageData.data.byteLength,
+          );
+          toMap({ type: "svgResult", id, pixels }, [pixels.buffer]);
+        } catch (error) {
+          toMap({
+            type: "svgResult",
+            id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      })();
+      break;
+    }
   }
 };
 
