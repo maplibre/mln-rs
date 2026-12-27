@@ -174,3 +174,67 @@ fn an_overridden_global_state_text_color_keeps_its_state() {
         Color::red()
     );
 }
+
+/// Section `org.maplibre.mlnrs:text-override-colors` merges its CPAL indices
+/// with the layer's, re-slotting existing layer overrides, letting sections win
+/// on overlapping indices, and falling back to `Color::NONE` where neither the
+/// layer nor the section overrides an index.
+#[test]
+fn a_section_merges_and_overrides_text_override_colors() {
+    use crate::expression::formatted::format_section_override_color_key;
+
+    let mut formatted = Formatted::from_plain("");
+    formatted.sections.push(FormattedSection::new("base".to_owned(), None, None, None));
+    let mut section = FormattedSection::new("accent".to_owned(), None, None, None);
+    section.override_colors = vec![(0, Color::blue()), (2, Color::green())];
+    formatted.sections.push(section);
+    let layout = SymbolLayoutProperties::<Unevaluated> {
+        text_field: PropertyValue::Constant(formatted),
+        ..SymbolLayoutProperties::<Unevaluated>::default()
+    };
+
+    // Layer sets CPAL index 0 (global-state) and index 5 (constant); section
+    // overrides index 0 and introduces index 2. Merged sorted order: [0, 2, 5, -1].
+    let mut paint = SymbolPaintProperties::<PossiblyEvaluated> {
+        text_override_color_indices: Evaluated::Constant([0.0, 5.0, -1.0, -1.0]),
+        text_override_color_0: Evaluated::Constant(Color::red()),
+        text_override_color_1: Evaluated::Constant(Color::white()),
+        ..SymbolPaintProperties::<PossiblyEvaluated>::default()
+    };
+    let transitioning = SymbolPaintProperties::<Transitioning> {
+        text_override_color_0: TransitioningValue::new(PropertyValue::Expression(label_color_expression())),
+        text_override_color_1: TransitioningValue::new(PropertyValue::Constant(Color::white())),
+        ..SymbolPaintProperties::<Transitioning>::default()
+    };
+
+    set_overrides(&layout, &mut paint, &transitioning, Some(&label_color_state()));
+
+    assert_eq!(*paint.text_override_color_indices.uniform(), [0.0, 2.0, 5.0, -1.0]);
+
+    let feature = StubGeometryTileFeature::new(property_map(&[]));
+    let plain = EvaluationContext::with_zoom_feature(0.0, Some(&feature));
+    let accent_section = Value::Object(ObjectType::from([
+        (format_section_override_color_key(0), Value::Color(Color::blue())),
+        (format_section_override_color_key(2), Value::Color(Color::green())),
+    ]));
+    let in_accent = plain.with_formatted_section(Some(&accent_section));
+
+    // Slot 0 (CPAL 0): section wins over layer, layer keeps GLOBAL_STATE dep.
+    let Evaluated::PerFeature { expression: slot0, .. } = &paint.text_override_color_0 else {
+        panic!("slot 0 should be per-feature");
+    };
+    assert!(slot0.dependencies().intersects(Dependency::GLOBAL_STATE));
+    assert_eq!(slot0.evaluate(&plain, Color::NONE), Color::red());
+    assert_eq!(slot0.evaluate(&in_accent, Color::NONE), Color::blue());
+
+    // Slot 1 (CPAL 2): section-only index falls back to Color::NONE on plain sections.
+    let Evaluated::PerFeature { expression: slot1, .. } = &paint.text_override_color_1 else {
+        panic!("slot 1 should be per-feature");
+    };
+    assert_eq!(slot1.evaluate(&plain, Color::NONE), Color::NONE);
+    assert_eq!(slot1.evaluate(&in_accent, Color::NONE), Color::green());
+
+    // Slot 2 (CPAL 5): layer-only index shifted from old slot 1 to slot 2, stays constant.
+    assert_eq!(paint.text_override_color_2, Evaluated::Constant(Color::white()));
+    assert_eq!(paint.text_override_color_3, Evaluated::Constant(Color::NONE));
+}

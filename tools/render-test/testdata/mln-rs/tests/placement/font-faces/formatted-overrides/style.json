@@ -1,0 +1,91 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 520,
+      "height": 144,
+      "pixelRatio": 2,
+      "description": "One symbol layer exercises all three font override options inside format sections across two fonts: section 1 inherits the layer's variation settings and feature-state color override on CPAL 0 while keeping CPAL 1 at the font default; section 2 overrides wght/FILL and CPAL 0+1; section 3 switches to Serif and overrides liga/fwid per feature.",
+      "operations": [
+        ["wait"],
+        ["setFeatureState", {"source": "points", "id": 2}, {"selected": true}],
+        ["wait"]
+      ]
+    }
+  },
+  "font-faces": {
+    "Variable": "local://glyphs/variable.ttf",
+    "Serif": "local://font/NotoSerifCJKjp-Regular.woff2"
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {"wide": false},
+            "geometry": {"type": "Point", "coordinates": [0, 32]}
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {"wide": true},
+            "geometry": {"type": "Point", "coordinates": [0, -32]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#f1f5fa"}},
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": [
+          "format",
+          "HI◆P ",
+          {},
+          "HI◆P ",
+          {
+            "org.maplibre.mlnrs:text-font-variation-settings": {
+              "wght": 800,
+              "FILL": 1
+            },
+            "org.maplibre.mlnrs:text-override-colors": {
+              "0": "#db3244",
+              "1": "#fff3b0"
+            }
+          },
+          "fine",
+          {
+            "text-font": ["literal", ["Serif"]],
+            "text-color": "#1768ba",
+            "org.maplibre.mlnrs:text-font-feature-settings": {
+              "liga": ["case", ["get", "wide"], 0, 1],
+              "fwid": ["case", ["get", "wide"], 1, 0]
+            }
+          }
+        ],
+        "text-font": ["Variable"],
+        "text-size": 36,
+        "text-max-width": 24,
+        "text-allow-overlap": true,
+        "org.maplibre.mlnrs:text-font-variation-settings": {
+          "wght": 400,
+          "FILL": 0
+        }
+      },
+      "paint": {
+        "text-color": "#183452",
+        "org.maplibre.mlnrs:text-override-colors": {
+          "0": ["case", ["boolean", ["feature-state", "selected"], false], "#15803d", "#2b6cb0"]
+        }
+      }
+    }
+  ]
+}

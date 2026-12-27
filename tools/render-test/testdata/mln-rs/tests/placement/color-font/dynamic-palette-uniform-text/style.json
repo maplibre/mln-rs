@@ -40,7 +40,7 @@
       },
       "paint": {
         "text-color": "#1d3557",
-        "org.maplibre.mlnrs:text-palette-overrides": {
+        "org.maplibre.mlnrs:text-override-colors": {
           "1": ["get", "cap"],
           "2": ["get", "border"]
         }

@@ -44,7 +44,7 @@ zero-based index (default `0`) or by background (`"light"` or `"dark"`). Set
 replace individual palette entries by index. The foreground uses the layer's
 `text-color`.
 
-### Per-feature font overrides
+### Per-feature and per-section font overrides
 
 To vary OpenType axes or features per feature without duplicating `font-faces`
 entries, set `org.maplibre.mlnrs:text-font-variation-settings` and
@@ -53,11 +53,17 @@ Both accept objects mapping 4-character tags to numeric constants or data-driven
 expressions, merged on top of the font face's own settings at tile layout time.
 
 For vector color fonts (`COLRv0`/`COLRv1`), set
-`org.maplibre.mlnrs:text-palette-overrides` in a `symbol` layer's `paint` to
+`org.maplibre.mlnrs:text-override-colors` in a `symbol` layer's `paint` to
 override up to four `CPAL` palette indices dynamically per feature, across zoom
 levels, on `feature-state`, or with smooth transitions
-(`org.maplibre.mlnrs:text-palette-overrides-transition`). Palette index `65535`
+(`org.maplibre.mlnrs:text-override-colors-transition`). Palette index `65535`
 remains controlled by `text-color`.
+
+All three options are also accepted inside `["format", ...]` section option
+objects on `text-field`, where they override the layer's values for that section
+(cascading **section → layer → `font-faces` → font default**). Combined across
+the layer and all format sections, a symbol layer may override up to four
+distinct `CPAL` palette indices.
 
 ```json
 {
@@ -65,7 +71,21 @@ remains controlled by `text-color`.
   "type": "symbol",
   "source": "places",
   "layout": {
-    "text-field": ["get", "label"],
+    "text-field": [
+      "format",
+      ["get", "label"],
+      {},
+      " ",
+      {},
+      ["get", "badge"],
+      {
+        "org.maplibre.mlnrs:text-font-variation-settings": {
+          "wght": 800,
+          "FILL": 1
+        },
+        "org.maplibre.mlnrs:text-override-colors": { "1": "#fff3b0" }
+      }
+    ],
     "text-font": ["Variable"],
     "org.maplibre.mlnrs:text-font-variation-settings": {
       "wght": ["interpolate", ["linear"], ["get", "rank"], 1, 800, 5, 400],
@@ -78,16 +98,15 @@ remains controlled by `text-color`.
   },
   "paint": {
     "text-color": ["get", "body"],
-    "org.maplibre.mlnrs:text-palette-overrides": {
+    "org.maplibre.mlnrs:text-override-colors": {
       "0": [
         "case",
         ["boolean", ["feature-state", "selected"], false],
         "#fff3b0",
         ["get", "ring"]
-      ],
-      "1": ["get", "accent"]
+      ]
     },
-    "org.maplibre.mlnrs:text-palette-overrides-transition": { "duration": 300 }
+    "org.maplibre.mlnrs:text-override-colors-transition": { "duration": 300 }
   }
 }
 ```

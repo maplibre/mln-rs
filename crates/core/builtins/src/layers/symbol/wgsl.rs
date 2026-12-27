@@ -537,6 +537,9 @@ pub(crate) const SYMBOL_TEXT_AND_VECTOR: WgslSource = WgslSource {
     vertex: Some(concat!(
         r"
 fn vcolr_pack_rgba8(c: vec4<f32>) -> u32 {
+    if (c.x < 0.0) {
+        return 0x000000FFu;
+    }
     let q = vec4<u32>(clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + 0.5);
     return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
 }
@@ -564,10 +567,26 @@ fn vcolr_pack_rgba8(c: vec4<f32>) -> u32 {
     var po3 = props.palette_override_color_3;
 #ifndef HAS_UNIFORM_u_palette_overrides
     let prl = drawable.palette_row_layout;
-    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(in.feature, prl, 4u, drawable.palette_t.x); }
-    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(in.feature, prl, 8u, drawable.palette_t.y); }
-    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(in.feature, prl, 12u, drawable.palette_t.z); }
-    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(in.feature, prl, 16u, drawable.palette_t.w); }
+    if ((prl & (1u << 20u)) != 0u) {
+        let s = row_color_stops(in.feature, prl, 4u);
+        let t = drawable.palette_t.x;
+        po0 = select(vec4<f32>(-1.0), unpack_mix_color(s, t), (t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0));
+    }
+    if ((prl & (1u << 21u)) != 0u) {
+        let s = row_color_stops(in.feature, prl, 8u);
+        let t = drawable.palette_t.y;
+        po1 = select(vec4<f32>(-1.0), unpack_mix_color(s, t), (t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0));
+    }
+    if ((prl & (1u << 22u)) != 0u) {
+        let s = row_color_stops(in.feature, prl, 12u);
+        let t = drawable.palette_t.z;
+        po2 = select(vec4<f32>(-1.0), unpack_mix_color(s, t), (t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0));
+    }
+    if ((prl & (1u << 23u)) != 0u) {
+        let s = row_color_stops(in.feature, prl, 16u);
+        let t = drawable.palette_t.w;
+        po3 = select(vec4<f32>(-1.0), unpack_mix_color(s, t), (t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0));
+    }
 #endif
     out.pal_colors = vec4<u32>(vcolr_pack_rgba8(po0), vcolr_pack_rgba8(po1), vcolr_pack_rgba8(po2), vcolr_pack_rgba8(po3));
 "),
@@ -577,6 +596,9 @@ fn vcolr_pack_rgba8(c: vec4<f32>) -> u32 {
         super::vector_colr::wgsl::helpers!(),
         r"
 fn vcolr_unpack_override(p: u32) -> vec4<f32> {
+    if (p == 0x000000FFu) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
     let c = vec4<f32>(
         f32(p & 255u),
         f32((p >> 8u) & 255u),

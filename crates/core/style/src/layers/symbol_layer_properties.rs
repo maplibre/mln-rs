@@ -152,38 +152,42 @@ pub struct SymbolPaintProperties<S: Stage = Transitionable> {
     #[property(name = "org.maplibre.mlnrs:symbol-lighting-mix", default = 0.0_f32)]
     pub symbol_lighting_mix: S::Of<f32>,
     #[property(
-        name = "org.maplibre.mlnrs:text-palette-override-0",
+        name = "org.maplibre.mlnrs:text-override-color-0",
         data_driven,
-        default = Color::default()
+        overridable,
+        default = Color::NONE
     )]
-    pub text_palette_override_0: S::Of<Color>,
+    pub text_override_color_0: S::Of<Color>,
     #[property(
-        name = "org.maplibre.mlnrs:text-palette-override-1",
+        name = "org.maplibre.mlnrs:text-override-color-1",
         data_driven,
-        default = Color::default()
+        overridable,
+        default = Color::NONE
     )]
-    pub text_palette_override_1: S::Of<Color>,
+    pub text_override_color_1: S::Of<Color>,
     #[property(
-        name = "org.maplibre.mlnrs:text-palette-override-2",
+        name = "org.maplibre.mlnrs:text-override-color-2",
         data_driven,
-        default = Color::default()
+        overridable,
+        default = Color::NONE
     )]
-    pub text_palette_override_2: S::Of<Color>,
+    pub text_override_color_2: S::Of<Color>,
     #[property(
-        name = "org.maplibre.mlnrs:text-palette-override-3",
+        name = "org.maplibre.mlnrs:text-override-color-3",
         data_driven,
-        default = Color::default()
+        overridable,
+        default = Color::NONE
     )]
-    pub text_palette_override_3: S::Of<Color>,
+    pub text_override_color_3: S::Of<Color>,
     #[property(
-        name = "org.maplibre.mlnrs:text-palette-override-indices",
+        name = "org.maplibre.mlnrs:text-override-color-indices",
         interpolated = false,
         default = [-1.0_f32,
         -1.0_f32,
         -1.0_f32,
         -1.0_f32]
     )]
-    pub text_palette_override_indices: S::Of<[f32; 4]>,
+    pub text_override_color_indices: S::Of<[f32; 4]>,
     #[property(data_driven, overridable, default = Color::black())]
     pub text_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]

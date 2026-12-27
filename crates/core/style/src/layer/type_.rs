@@ -796,9 +796,9 @@ pub(super) fn set_experimental_roof_shape(
     Some(Ok(()))
 }
 
-/// Parses `"org.maplibre.mlnrs:text-palette-overrides"` (`{ "<cpal_index>": <ColorExpression> }`)
+/// Parses `"org.maplibre.mlnrs:text-override-colors"` (`{ "<cpal_index>": <ColorExpression> }`)
 /// and its `"-transition"` onto up to 4 data-driven paint override slots on `Symbol`.
-pub(super) fn set_experimental_text_palette_overrides(
+pub(super) fn set_experimental_text_override_colors(
     style: &mut Arc<dyn ErasedLayerStyle>,
     is_transition: bool,
     value: &Convertible<'_>,
@@ -812,7 +812,7 @@ pub(super) fn set_experimental_text_palette_overrides(
     const MAX_SLOTS: usize = 4;
     const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
     const COLOR_INFO: PropertyInfo =
-        PropertyInfo::paint("org.maplibre.mlnrs:text-palette-overrides").data_driven().interpolated();
+        PropertyInfo::paint("org.maplibre.mlnrs:text-override-colors").data_driven().overridable().interpolated();
 
     let mut slot = ErasedSlot::<Symbol>(style, PhantomData);
     let current = slot.get()?;
@@ -823,18 +823,18 @@ pub(super) fn set_experimental_text_palette_overrides(
             return Some(Err(error));
         };
         let p = &current.paint;
-        if p.text_palette_override_0.options == transition
-            && p.text_palette_override_1.options == transition
-            && p.text_palette_override_2.options == transition
-            && p.text_palette_override_3.options == transition
+        if p.text_override_color_0.options == transition
+            && p.text_override_color_1.options == transition
+            && p.text_override_color_2.options == transition
+            && p.text_override_color_3.options == transition
         {
             return Some(Ok(()));
         }
         let paint = &mut slot.make_mut()?.paint;
-        paint.text_palette_override_0.options = transition;
-        paint.text_palette_override_1.options = transition;
-        paint.text_palette_override_2.options = transition;
-        paint.text_palette_override_3.options = transition;
+        paint.text_override_color_0.options = transition;
+        paint.text_override_color_1.options = transition;
+        paint.text_override_color_2.options = transition;
+        paint.text_override_color_3.options = transition;
         return Some(Ok(()));
     }
 
@@ -867,7 +867,7 @@ pub(super) fn set_experimental_text_palette_overrides(
         entries.sort_by_key(|(idx, _)| *idx);
         if entries.len() > MAX_SLOTS {
             return Some(Err(Error::new(format!(
-                "at most {MAX_SLOTS} dynamic text-palette-overrides are supported per layer"
+                "at most {MAX_SLOTS} dynamic text-override-colors are supported per layer"
             ))));
         }
         for (slot_idx, (cpal_idx, val)) in entries.into_iter().enumerate() {
@@ -880,20 +880,20 @@ pub(super) fn set_experimental_text_palette_overrides(
         if indices.iter().all(|&i| i < 0.0) { PropertyValue::Undefined } else { PropertyValue::Constant(indices) };
     let [v0, v1, v2, v3] = values;
     let p = &current.paint;
-    if p.text_palette_override_indices.value == next_indices
-        && p.text_palette_override_0.value == v0
-        && p.text_palette_override_1.value == v1
-        && p.text_palette_override_2.value == v2
-        && p.text_palette_override_3.value == v3
+    if p.text_override_color_indices.value == next_indices
+        && p.text_override_color_0.value == v0
+        && p.text_override_color_1.value == v1
+        && p.text_override_color_2.value == v2
+        && p.text_override_color_3.value == v3
     {
         return Some(Ok(()));
     }
     let paint = &mut slot.make_mut()?.paint;
-    paint.text_palette_override_indices.value = next_indices;
-    paint.text_palette_override_0.value = v0;
-    paint.text_palette_override_1.value = v1;
-    paint.text_palette_override_2.value = v2;
-    paint.text_palette_override_3.value = v3;
+    paint.text_override_color_indices.value = next_indices;
+    paint.text_override_color_0.value = v0;
+    paint.text_override_color_1.value = v1;
+    paint.text_override_color_2.value = v2;
+    paint.text_override_color_3.value = v3;
     Some(Ok(()))
 }
 

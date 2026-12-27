@@ -537,6 +537,7 @@ pub(crate) const SYMBOL_TEXT_AND_VECTOR: GlslSource = GlslSource {
     vertex: concat!(
         r"
 highp uint vcolr_pack_rgba8(highp vec4 c) {
+    if (c.x < 0.0) { return 0x000000FFu; }
     highp uvec4 q = uvec4(clamp(c, vec4(0.0), vec4(1.0)) * 255.0 + 0.5);
     return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
 }
@@ -577,7 +578,9 @@ highp uint vcolr_pack_rgba8(highp vec4 c) {
             highp float pt = pi < 2u
                 ? (pi == 0u ? MLN_ELEM(drawableVector).palette_t.x : MLN_ELEM(drawableVector).palette_t.y)
                 : (pi == 2u ? MLN_ELEM(drawableVector).palette_t.z : MLN_ELEM(drawableVector).palette_t.w);
-            highp uint pal_word = vcolr_pack_rgba8(row_color(uint(a_feature), prl, 4u + pi * 4u, pt));
+            highp vec4 stops = row_color_stops(uint(a_feature), prl, 4u + pi * 4u);
+            bool has_pal = (pt >= 1.0 || stops.x >= 0.0) && (pt <= 0.0 || stops.z >= 0.0);
+            highp uint pal_word = has_pal ? vcolr_pack_rgba8(unpack_mix_color(stops, pt)) : 0x000000FFu;
             if (pi == 0u) { pal.x = pal_word; }
             else if (pi == 1u) { pal.y = pal_word; }
             else if (pi == 2u) { pal.z = pal_word; }
@@ -594,6 +597,7 @@ highp uint vcolr_pack_rgba8(highp vec4 c) {
         super::vector_colr::glsl::helpers!(),
         r"
 highp vec4 vcolr_unpack_override(highp uint p) {
+    if (p == 0x000000FFu) { return vec4(0.0, 0.0, 0.0, -1.0); }
     highp vec4 c = vec4(
         float(p & 255u),
         float((p >> 8u) & 255u),

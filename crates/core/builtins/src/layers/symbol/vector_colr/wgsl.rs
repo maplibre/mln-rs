@@ -215,13 +215,13 @@ fn vcolr_resolve_color(
     var rgba = default_rgba;
     if (palette_idx == 65535) {
         rgba = fg_lin;
-    } else if (palette_idx == ov_idx.x) {
+    } else if (palette_idx == ov_idx.x && ov0.a >= 0.0) {
         rgba = ov0;
-    } else if (palette_idx == ov_idx.y) {
+    } else if (palette_idx == ov_idx.y && ov1.a >= 0.0) {
         rgba = ov1;
-    } else if (palette_idx == ov_idx.z) {
+    } else if (palette_idx == ov_idx.z && ov2.a >= 0.0) {
         rgba = ov2;
-    } else if (palette_idx == ov_idx.w) {
+    } else if (palette_idx == ov_idx.w && ov3.a >= 0.0) {
         rgba = ov3;
     }
     let a = clamp(rgba.a * alpha_mul, 0.0, 1.0);

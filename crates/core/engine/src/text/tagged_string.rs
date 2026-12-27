@@ -55,8 +55,10 @@ pub struct SectionOptions {
     /// Target physical scale bucket (`1`, `2`, `4`, or `8`) for any color
     /// glyphs in this section.
     pub color_scale: u8,
-    /// Per-feature OpenType variation axis and feature overrides for this run.
+    /// Per-feature/section OpenType variation axis and feature overrides for this run.
     pub font_overrides: FontOverrides,
+    /// Per-section CPAL palette color overrides, sorted by palette index.
+    pub override_colors: Vec<(u16, Color)>,
 }
 
 impl SectionOptions {
@@ -74,6 +76,7 @@ impl SectionOptions {
             vertical_align: VerticalAlign::Bottom,
             color_scale: DEFAULT_COLOR_SCALE,
             font_overrides: FontOverrides::default(),
+            override_colors: Vec::new(),
         }
     }
 }

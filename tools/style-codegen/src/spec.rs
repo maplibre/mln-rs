@@ -270,20 +270,20 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
     }
 
     for slot in 0..4 {
-        let prop = format!("org.maplibre.mlnrs:text-palette-override-{slot}");
+        let prop = format!("org.maplibre.mlnrs:text-override-color-{slot}");
         spec["paint_symbol"][&prop] = json!({
             "type": "color",
             "property-type": "data-driven",
-            "default": "rgba(0, 0, 0, 0)",
+            "overridable": true,
             "expression": {
                 "interpolated": true,
                 "parameters": ["zoom", "feature", "feature-state"]
             },
             "transition": true,
-            "doc": "Dynamic CPAL color-font palette override slot populated from `org.maplibre.mlnrs:text-palette-overrides`."
+            "doc": "Dynamic CPAL color-font palette override slot populated from `org.maplibre.mlnrs:text-override-colors`."
         });
     }
-    spec["paint_symbol"]["org.maplibre.mlnrs:text-palette-override-indices"] = json!({
+    spec["paint_symbol"]["org.maplibre.mlnrs:text-override-color-indices"] = json!({
         "type": "array",
         "value": "number",
         "length": 4,
@@ -293,7 +293,7 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
             "interpolated": false,
             "parameters": ["zoom"]
         },
-        "doc": "CPAL palette indices mapped to the four `org.maplibre.mlnrs:text-palette-override-*` slots (`-1` when unused)."
+        "doc": "CPAL palette indices mapped to the four `org.maplibre.mlnrs:text-override-color-*` slots (`-1` when unused)."
     });
 
     Ok(spec)

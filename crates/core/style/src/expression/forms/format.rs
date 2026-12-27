@@ -2,13 +2,16 @@ use crate::color::Color;
 use crate::conversion::Convertible;
 use crate::expression::formatted::{
     FontStack, Formatted, FormattedSection, K_FORMATTED_SECTION_FONT_SCALE, K_FORMATTED_SECTION_TEXT_COLOR,
-    K_FORMATTED_SECTION_TEXT_FONT, K_FORMATTED_SECTION_VERTICAL_ALIGN,
+    K_FORMATTED_SECTION_TEXT_FONT, K_FORMATTED_SECTION_TEXT_FONT_FEATURE_SETTINGS,
+    K_FORMATTED_SECTION_TEXT_FONT_VARIATION_SETTINGS, K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS,
+    K_FORMATTED_SECTION_VERTICAL_ALIGN,
 };
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, from_expression_value, to_string};
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
 use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::font_face::{FontVariation, valid_font_tag};
 use crate::types::VerticalAlign;
 
 /// A section of a `format` expression: its content and options.
@@ -24,12 +27,33 @@ pub struct FormatExpressionSection {
 
     /// A string expression, for text and image sections.
     pub(crate) vertical_align: Option<Expr>,
+
+    /// Experimental per-section OpenType variation axis overrides, sorted by tag.
+    pub(crate) font_variations: Vec<([u8; 4], Expr)>,
+    /// Experimental per-section OpenType feature overrides, sorted by tag.
+    pub(crate) font_features: Vec<([u8; 4], Expr)>,
+    /// Experimental per-section CPAL palette color overrides, sorted by index.
+    pub override_colors: Vec<(u16, Expr)>,
 }
 
 impl FormatExpressionSection {
     #[must_use]
     pub fn new(content: Expr) -> Self {
-        FormatExpressionSection { content, font_scale: None, text_font: None, text_color: None, vertical_align: None }
+        FormatExpressionSection {
+            content,
+            font_scale: None,
+            text_font: None,
+            text_color: None,
+            vertical_align: None,
+            font_variations: Vec::new(),
+            font_features: Vec::new(),
+            override_colors: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn has_experimental_options(&self) -> bool {
+        !self.font_variations.is_empty() || !self.font_features.is_empty() || !self.override_colors.is_empty()
     }
 
     pub fn set_text_section_options(
@@ -133,12 +157,120 @@ impl FormatExpression {
                     vertical_align = Some(ctx.parse(&option, 1, Some(Type::String), None)?);
                 }
 
+                let mut font_variations: Vec<([u8; 4], Expr)> = Vec::new();
+                if let Some(option) = arg.object_member(K_FORMATTED_SECTION_TEXT_FONT_VARIATION_SETTINGS) {
+                    if !option.is_object() {
+                        ctx.error(format!(
+                            "'{K_FORMATTED_SECTION_TEXT_FONT_VARIATION_SETTINGS}' must be an object mapping 4-character axis tags to numbers."
+                        ));
+                        return None;
+                    }
+                    let mut failed = false;
+                    let _ = option.each_member(|key, member| {
+                        let Ok(tag) = <[u8; 4]>::try_from(key.as_bytes()) else {
+                            ctx.error(format!("'{key}' is not a valid 4-character OpenType tag."));
+                            failed = true;
+                            return None;
+                        };
+                        if !valid_font_tag(tag) {
+                            ctx.error(format!("'{key}' is not a valid 4-character OpenType tag."));
+                            failed = true;
+                            return None;
+                        }
+                        if let Some(expr) = ctx.parse(member, 1, Some(Type::Number), None) {
+                            font_variations.push((tag, expr));
+                        } else {
+                            failed = true;
+                        }
+                        None
+                    });
+                    if failed {
+                        return None;
+                    }
+                    font_variations.sort_unstable_by_key(|(tag, _)| *tag);
+                }
+
+                let mut font_features: Vec<([u8; 4], Expr)> = Vec::new();
+                if let Some(option) = arg.object_member(K_FORMATTED_SECTION_TEXT_FONT_FEATURE_SETTINGS) {
+                    if !option.is_object() {
+                        ctx.error(format!(
+                            "'{K_FORMATTED_SECTION_TEXT_FONT_FEATURE_SETTINGS}' must be an object mapping 4-character feature tags to numbers."
+                        ));
+                        return None;
+                    }
+                    let mut failed = false;
+                    let _ = option.each_member(|key, member| {
+                        let Ok(tag) = <[u8; 4]>::try_from(key.as_bytes()) else {
+                            ctx.error(format!("'{key}' is not a valid 4-character OpenType tag."));
+                            failed = true;
+                            return None;
+                        };
+                        if !valid_font_tag(tag) {
+                            ctx.error(format!("'{key}' is not a valid 4-character OpenType tag."));
+                            failed = true;
+                            return None;
+                        }
+                        if let Some(expr) = ctx.parse(member, 1, Some(Type::Number), None) {
+                            font_features.push((tag, expr));
+                        } else {
+                            failed = true;
+                        }
+                        None
+                    });
+                    if failed {
+                        return None;
+                    }
+                    font_features.sort_unstable_by_key(|(tag, _)| *tag);
+                }
+
+                let mut override_colors: Vec<(u16, Expr)> = Vec::new();
+                if let Some(option) = arg.object_member(K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS) {
+                    if !option.is_object() {
+                        ctx.error(format!(
+                            "'{K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS}' must be an object mapping CPAL palette indices to colors."
+                        ));
+                        return None;
+                    }
+                    let mut failed = false;
+                    let _ = option.each_member(|key, member| {
+                        let Ok(index) = key.parse::<u16>() else {
+                            ctx.error(format!("'{key}' is not a valid CPAL palette index."));
+                            failed = true;
+                            return None;
+                        };
+                        if index == u16::MAX {
+                            ctx.error("palette index 65535 is controlled by 'text-color'.".to_owned());
+                            failed = true;
+                            return None;
+                        }
+                        if let Some(expr) = ctx.parse(member, 1, Some(Type::Color), None) {
+                            override_colors.push((index, expr));
+                        } else {
+                            failed = true;
+                        }
+                        None
+                    });
+                    if failed {
+                        return None;
+                    }
+                    if override_colors.len() > 4 {
+                        ctx.error(format!(
+                            "'{K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS}' supports at most 4 palette indices."
+                        ));
+                        return None;
+                    }
+                    override_colors.sort_unstable_by_key(|(idx, _)| *idx);
+                }
+
                 let Some(section) = sections.last_mut() else {
                     ctx.error("First argument must be an image or text section.".to_owned());
                     return None;
                 };
                 section.set_text_section_options(font_scale, text_font, text_color);
                 section.vertical_align = vertical_align;
+                section.font_variations = font_variations;
+                section.font_features = font_features;
+                section.override_colors = override_colors;
             } else {
                 let Some(parsed_arg) = ctx.parse(&arg, 1, Some(Type::Value), None) else {
                     ctx.error("Cannot parse formatted section.".to_owned());
@@ -208,8 +340,57 @@ impl FormatExpression {
                 }
                 None => None,
             };
+            let mut evaluated_variations = Vec::with_capacity(section.font_variations.len());
+            for (tag, expr) in &section.font_variations {
+                let num = if expr.has_type(&Type::Number) {
+                    expr.eval_num(params)?
+                } else {
+                    let value = expr.evaluate(params)?;
+                    let Some(num) = value.as_number() else {
+                        return Err(EvaluationError::type_mismatch(&Type::Number, &value));
+                    };
+                    num
+                };
+                if let Some(variation) = FontVariation::new(*tag, num as f32) {
+                    evaluated_variations.push(variation);
+                }
+            }
+
+            let mut evaluated_features = Vec::with_capacity(section.font_features.len());
+            for (tag, expr) in &section.font_features {
+                let num = if expr.has_type(&Type::Number) {
+                    expr.eval_num(params)?
+                } else {
+                    let value = expr.evaluate(params)?;
+                    let Some(num) = value.as_number() else {
+                        return Err(EvaluationError::type_mismatch(&Type::Number, &value));
+                    };
+                    num
+                };
+                if num.is_finite() && num >= 0.0 {
+                    evaluated_features.push((*tag, num.round().min(f64::from(u32::MAX)) as u32));
+                }
+            }
+
+            let mut evaluated_override_colors = Vec::with_capacity(section.override_colors.len());
+            for (index, expr) in &section.override_colors {
+                let color = if expr.has_type(&Type::Color) {
+                    expr.eval_color(params)?
+                } else {
+                    let value = expr.evaluate_ref(params)?;
+                    let Some(color) = from_expression_value::<Color>(&value) else {
+                        return Err(EvaluationError::new("Format text-override-colors entry must evaluate to Color"));
+                    };
+                    color
+                };
+                evaluated_override_colors.push((*index, color));
+            }
+
             evaluated_sections.push(FormattedSection {
                 vertical_align: evaluate_vertical_align(section.vertical_align.as_ref(), params)?,
+                font_variations: evaluated_variations,
+                font_features: evaluated_features,
+                override_colors: evaluated_override_colors,
                 ..FormattedSection::new(evaluated_text, evaluated_font_scale, evaluated_text_font, evaluated_text_color)
             });
         }
@@ -231,6 +412,15 @@ impl FormatExpression {
             if let Some(vertical_align) = &section.vertical_align {
                 visit(vertical_align);
             }
+            for (_, expr) in &section.font_variations {
+                visit(expr);
+            }
+            for (_, expr) in &section.font_features {
+                visit(expr);
+            }
+            for (_, expr) in &section.override_colors {
+                visit(expr);
+            }
         }
     }
 
@@ -250,6 +440,31 @@ impl FormatExpression {
             }
             if let Some(vertical_align) = &section.vertical_align {
                 options.insert(K_FORMATTED_SECTION_VERTICAL_ALIGN.to_owned(), vertical_align.serialize());
+            }
+            if !section.font_variations.is_empty() {
+                let mut map = ValueObject::new();
+                for (tag, expr) in &section.font_variations {
+                    if let Ok(key) = std::str::from_utf8(tag) {
+                        map.insert(key.to_owned(), expr.serialize());
+                    }
+                }
+                options.insert(K_FORMATTED_SECTION_TEXT_FONT_VARIATION_SETTINGS.to_owned(), FeatureValue::Object(map));
+            }
+            if !section.font_features.is_empty() {
+                let mut map = ValueObject::new();
+                for (tag, expr) in &section.font_features {
+                    if let Ok(key) = std::str::from_utf8(tag) {
+                        map.insert(key.to_owned(), expr.serialize());
+                    }
+                }
+                options.insert(K_FORMATTED_SECTION_TEXT_FONT_FEATURE_SETTINGS.to_owned(), FeatureValue::Object(map));
+            }
+            if !section.override_colors.is_empty() {
+                let mut map = ValueObject::new();
+                for (index, expr) in &section.override_colors {
+                    map.insert(index.to_string(), expr.serialize());
+                }
+                options.insert(K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS.to_owned(), FeatureValue::Object(map));
             }
             serialized.push(FeatureValue::Object(options));
         }

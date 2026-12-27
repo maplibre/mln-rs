@@ -3,12 +3,23 @@ use std::fmt;
 use crate::color::Color;
 use crate::conversion::{Convertible, Error};
 use crate::expression::image::Image;
+use crate::font_face::FontVariation;
 use crate::types::VerticalAlign;
 
 pub(crate) const K_FORMATTED_SECTION_FONT_SCALE: &str = "font-scale";
 pub(crate) const K_FORMATTED_SECTION_TEXT_FONT: &str = "text-font";
 pub const K_FORMATTED_SECTION_TEXT_COLOR: &str = "text-color";
 pub(crate) const K_FORMATTED_SECTION_VERTICAL_ALIGN: &str = "vertical-align";
+pub const K_FORMATTED_SECTION_TEXT_FONT_VARIATION_SETTINGS: &str = "org.maplibre.mlnrs:text-font-variation-settings";
+pub const K_FORMATTED_SECTION_TEXT_FONT_FEATURE_SETTINGS: &str = "org.maplibre.mlnrs:text-font-feature-settings";
+pub const K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS: &str = "org.maplibre.mlnrs:text-override-colors";
+
+/// Key under which a formatted section's CPAL palette override for `index` is
+/// stored in the section override map evaluated by `format-section-override`.
+#[must_use]
+pub fn format_section_override_color_key(index: u16) -> String {
+    format!("{K_FORMATTED_SECTION_TEXT_OVERRIDE_COLORS}:{index}")
+}
 
 /// A list of font names.
 pub(crate) type FontStack = Vec<String>;
@@ -23,6 +34,12 @@ pub struct FormattedSection {
     /// Where the text or image sits in its line. `None` is
     /// [`VerticalAlign::Bottom`].
     pub vertical_align: Option<VerticalAlign>,
+    /// Per-section OpenType variation axis overrides, sorted by tag.
+    pub font_variations: Vec<FontVariation>,
+    /// Per-section OpenType feature overrides, sorted by tag.
+    pub font_features: Vec<([u8; 4], u32)>,
+    /// Per-section CPAL palette color overrides, sorted by palette index.
+    pub override_colors: Vec<(u16, Color)>,
 }
 
 impl FormattedSection {
@@ -33,7 +50,17 @@ impl FormattedSection {
         font_stack: Option<FontStack>,
         text_color: Option<Color>,
     ) -> Self {
-        FormattedSection { text, image: None, font_scale, font_stack, text_color, vertical_align: None }
+        FormattedSection {
+            text,
+            image: None,
+            font_scale,
+            font_stack,
+            text_color,
+            vertical_align: None,
+            font_variations: Vec::new(),
+            font_features: Vec::new(),
+            override_colors: Vec::new(),
+        }
     }
 
     #[must_use]

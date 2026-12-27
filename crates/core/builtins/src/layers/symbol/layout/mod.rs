@@ -455,6 +455,14 @@ impl SymbolLayout {
                     let color_scale = color_scale_bucket(feature_text_size * section_scale as f32 * this.pixel_ratio);
                     let glyph_types = glyph_type_tables.get(section_font_stack);
                     let char_types = glyph_types.assign(&chars, upright);
+                    let section_font_overrides =
+                        if section.font_variations.is_empty() && section.font_features.is_empty() {
+                            Cow::Borrowed(feature_font_overrides.as_ref())
+                        } else {
+                            Cow::Owned(
+                                feature_font_overrides.with_section(&section.font_variations, &section.font_features),
+                            )
+                        };
                     let mut sub_string: Vec<char> = Vec::new();
                     let mut sub_string_type = char_types.first().copied().unwrap_or(GlyphFont::FontPBF);
 
@@ -480,7 +488,8 @@ impl SymbolLayout {
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
                             options.color_scale = color_scale;
-                            options.font_overrides = feature_font_overrides.as_ref().clone();
+                            options.font_overrides = section_font_overrides.as_ref().clone();
+                            options.override_colors = section.override_colors.clone();
                             formatted_text.add_text_section(sub_string, options);
                             if sub_string_type != GlyphFont::FontPBF {
                                 *cx.glyphs()
@@ -490,7 +499,7 @@ impl SymbolLayout {
                                     .entry(ShapeKey::with_overrides(
                                         sub_string_type,
                                         TextOrientation::Horizontal,
-                                        feature_font_overrides.as_ref().clone(),
+                                        section_font_overrides.as_ref().clone(),
                                     ))
                                     .or_default()
                                     .entry(sub_string.clone())

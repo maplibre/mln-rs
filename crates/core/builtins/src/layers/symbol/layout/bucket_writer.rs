@@ -10,7 +10,7 @@ use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Value;
-use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
+use mln_style::expression::formatted::{K_FORMATTED_SECTION_TEXT_COLOR, format_section_override_color_key};
 use mln_style::feature::{GeometryCoordinate, GeometryTileFeature};
 use mln_style::hash::HashMap;
 use mln_style::range::Range;
@@ -33,8 +33,13 @@ fn section_options_to_value(section: &Section) -> Value {
     let mut result = mln_style::expression::value::ObjectType::new();
     // TODO: Data driven properties that can be overridden on per section
     // basis. TextOpacity TextHaloColor TextHaloWidth TextHaloBlur
-    if let Some(text_color) = section.options().and_then(|options| options.text_color) {
-        result.insert(K_FORMATTED_SECTION_TEXT_COLOR.to_owned(), Value::Color(text_color));
+    if let Some(options) = section.options() {
+        if let Some(text_color) = options.text_color {
+            result.insert(K_FORMATTED_SECTION_TEXT_COLOR.to_owned(), Value::Color(text_color));
+        }
+        for &(index, color) in &options.override_colors {
+            result.insert(format_section_override_color_key(index), Value::Color(color));
+        }
     }
     Value::Object(result)
 }
@@ -62,10 +67,11 @@ fn tile_distances(line: &[GeometryCoordinate], anchor: &Anchor) -> Vec<f32> {
 
 /// Different sections of a feature can share paint if their overrides agree.
 /// Use the straight color bits to keep even out-of-gamut colors distinct.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct TextPaintKey {
     feature: usize,
     color: Option<[u32; 4]>,
+    override_colors: Vec<(u16, [u32; 4])>,
 }
 
 /// Adds laid-out symbols' quads to a bucket's buffers, as runs.
@@ -198,10 +204,15 @@ impl BucketWriter<'_> {
                         return Some(vertex);
                     }
                     let section = index.and_then(|i| sections.get(i));
-                    let color = section.and_then(Section::options).and_then(|options| options.text_color);
+                    let options = section.and_then(Section::options);
+                    let color = options.and_then(|o| o.text_color);
+                    let override_colors = options.map_or_default(|o| {
+                        o.override_colors.iter().map(|&(idx, c)| (idx, c.straight_rgba().map(f32::to_bits))).collect()
+                    });
                     let key = TextPaintKey {
                         feature: feature.index,
                         color: color.map(|c| c.straight_rgba().map(f32::to_bits)),
+                        override_colors,
                     };
                     let next = rows.len() as u32;
                     let row = *rows.entry(key).or_insert_with(|| {

@@ -198,18 +198,18 @@ fn symbol_height_anchor_defaults_to_the_ground() {
 }
 
 #[test]
-fn dynamic_text_palette_overrides_parse_and_require_experimental_style() {
+fn dynamic_text_override_colors_parse_and_require_experimental_style() {
     use crate::property::value::StyleValue as _;
     let json = r##"{
         "id": "shields",
         "type": "symbol",
         "source": "s",
         "paint": {
-            "org.maplibre.mlnrs:text-palette-overrides": {
+            "org.maplibre.mlnrs:text-override-colors": {
                 "2": ["get", "cap"],
                 "0": "#112233"
             },
-            "org.maplibre.mlnrs:text-palette-overrides-transition": { "duration": 250 }
+            "org.maplibre.mlnrs:text-override-colors-transition": { "duration": 250 }
         }
     }"##;
     // Blocked without experimental style.
@@ -220,11 +220,11 @@ fn dynamic_text_palette_overrides_parse_and_require_experimental_style() {
         convert_layer(&StyleRegistry::experimental_builtins(), &Convertible::from(&parse_json(json)), &mut error)
             .unwrap();
     let paint = &style_of::<Symbol>(&layer).paint;
-    assert_eq!(paint.text_palette_override_indices.value, PropertyValue::Constant([0.0, 2.0, -1.0, -1.0]));
-    assert!(paint.text_palette_override_0.value.is_constant());
-    assert!(paint.text_palette_override_1.value.is_data_driven());
-    assert_eq!(paint.text_palette_override_0.options.duration, Some(Duration::from_millis(250)));
-    assert_eq!(paint.text_palette_override_1.options.duration, Some(Duration::from_millis(250)));
+    assert_eq!(paint.text_override_color_indices.value, PropertyValue::Constant([0.0, 2.0, -1.0, -1.0]));
+    assert!(paint.text_override_color_0.value.is_constant());
+    assert!(paint.text_override_color_1.value.is_data_driven());
+    assert_eq!(paint.text_override_color_0.options.duration, Some(Duration::from_millis(250)));
+    assert_eq!(paint.text_override_color_1.options.duration, Some(Duration::from_millis(250)));
 
     // Index 65535 and > 4 overrides are rejected.
     for bad in [
@@ -233,7 +233,7 @@ fn dynamic_text_palette_overrides_parse_and_require_experimental_style() {
         r##"{"not-a-number": "#111"}"##,
     ] {
         let bad_json = format!(
-            r#"{{"id":"s","type":"symbol","source":"src","paint":{{"org.maplibre.mlnrs:text-palette-overrides":{bad}}}}}"#
+            r#"{{"id":"s","type":"symbol","source":"src","paint":{{"org.maplibre.mlnrs:text-override-colors":{bad}}}}}"#
         );
         assert!(
             convert_layer(
@@ -295,6 +295,92 @@ fn text_font_variation_and_feature_settings_parse_and_require_experimental_style
             )
             .is_none(),
             "{prop}: {bad}"
+        );
+    }
+}
+
+#[test]
+fn format_section_font_overrides_parse_and_require_experimental_style() {
+    use crate::color::Color;
+    use crate::expression::{EvaluationContext, Formatted};
+    use crate::font_face::FontVariation;
+    use crate::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
+
+    let json = r##"{
+        "id": "labels",
+        "type": "symbol",
+        "source": "s",
+        "layout": {
+            "text-field": [
+                "format",
+                "plain",
+                {},
+                "styled",
+                {
+                    "org.maplibre.mlnrs:text-font-variation-settings": {
+                        "wght": 750,
+                        "FILL": 1
+                    },
+                    "org.maplibre.mlnrs:text-font-feature-settings": {
+                        "liga": 0,
+                        "fwid": 1
+                    },
+                    "org.maplibre.mlnrs:text-override-colors": {
+                        "2": "#112233",
+                        "0": "#ff0000"
+                    }
+                }
+            ]
+        }
+    }"##;
+    // Blocked without experimental style.
+    assert!(convert(json).is_err());
+
+    let mut error = Error::default();
+    let layer =
+        convert_layer(&StyleRegistry::experimental_builtins(), &Convertible::from(&parse_json(json)), &mut error)
+            .unwrap();
+    let text_field = &style_of::<Symbol>(&layer).layout.text_field;
+    assert!(SymbolLayerPaintPropertyOverrides::has_experimental_format_options(text_field));
+    assert!(SymbolLayerPaintPropertyOverrides::has_override_colors(text_field));
+    assert!(SymbolLayerPaintPropertyOverrides::has_overrides(text_field));
+    assert!(!SymbolLayerPaintPropertyOverrides::has_text_color_overrides(text_field));
+    assert_eq!(SymbolLayerPaintPropertyOverrides::override_color_indices(text_field), vec![0, 2]);
+
+    let formatted = match text_field {
+        PropertyValue::Constant(f) => f.clone(),
+        PropertyValue::Expression(expr) => expr.evaluate(&EvaluationContext::default(), Formatted::default()),
+        PropertyValue::Undefined => panic!("expected formatted text-field"),
+    };
+    assert_eq!(formatted.sections.len(), 2);
+    assert_eq!(formatted.sections[0].font_variations, Vec::new());
+    assert_eq!(formatted.sections[0].font_features, Vec::new());
+    assert_eq!(formatted.sections[0].override_colors, Vec::new());
+    assert_eq!(
+        formatted.sections[1].font_variations,
+        vec![FontVariation::new(*b"FILL", 1.0).unwrap(), FontVariation::new(*b"wght", 750.0).unwrap()]
+    );
+    assert_eq!(formatted.sections[1].font_features, vec![(*b"fwid", 1), (*b"liga", 0)]);
+    assert_eq!(formatted.sections[1].override_colors, vec![(0, Color::red()), (2, Color::parse("#112233").unwrap())]);
+
+    // Invalid tags, indices, or types inside format section options are rejected.
+    for bad_opts in [
+        r#"{"org.maplibre.mlnrs:text-font-variation-settings": {"weight": 700}}"#,
+        r#"{"org.maplibre.mlnrs:text-font-feature-settings": {"ab": 1}}"#,
+        r##"{"org.maplibre.mlnrs:text-override-colors": {"65535": "#ff0000"}}"##,
+        r##"{"org.maplibre.mlnrs:text-override-colors": {"0": "#111", "1": "#222", "2": "#333", "3": "#444", "4": "#555"}}"##,
+    ] {
+        let bad_json = format!(
+            r#"{{"id":"s","type":"symbol","source":"src","layout":{{"text-field":["format","a",{bad_opts}]}}}}"#
+        );
+        assert!(
+            convert_layer(
+                &StyleRegistry::experimental_builtins(),
+                &Convertible::from(&parse_json(&bad_json)),
+                &mut Error::default(),
+            )
+            .is_none(),
+            "{bad_opts}"
         );
     }
 }

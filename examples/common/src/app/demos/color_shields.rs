@@ -3,7 +3,7 @@
 //! Renders multi-color highway shields across the San Francisco Bay Area from a
 //! single 3 KB embedded `COLRv1` font face (`shields.ttf`). Each shield shares
 //! one GPU vector glyph blob while dynamically recoloring its body (`text-color`)
-//! and `CPAL` palette entries (`org.maplibre.mlnrs:text-palette-overrides`) per
+//! and `CPAL` palette entries (`org.maplibre.mlnrs:text-override-colors`) per
 //! feature, over smooth animated cycles, and on tap (`feature-state`)—staying
 //! analytically crisp at any scale or camera pitch without re-rasterization.
 
@@ -207,7 +207,7 @@ impl Default for ColorShields {
 }
 
 /// Animated palette keyframes cycled smoothly on the GPU via
-/// `text-color-transition` and `org.maplibre.mlnrs:text-palette-overrides-transition`.
+/// `text-color-transition` and `org.maplibre.mlnrs:text-override-colors-transition`.
 const ANIMATION_MS: f64 = 1400.0;
 
 /// Converts HSL (`h` in degrees, `s` and `l` in `0..=1`) to a `#rrggbb` string.
@@ -429,8 +429,8 @@ impl ColorShields {
                     "paint": {
                         "text-color": self.text_color_expr(),
                         "text-color-transition": transition,
-                        "org.maplibre.mlnrs:text-palette-overrides": self.palette_overrides_expr(),
-                        "org.maplibre.mlnrs:text-palette-overrides-transition": transition
+                        "org.maplibre.mlnrs:text-override-colors": self.palette_overrides_expr(),
+                        "org.maplibre.mlnrs:text-override-colors-transition": transition
                     }
                 }
             ]
@@ -442,11 +442,11 @@ impl ColorShields {
         let transition =
             json!({ "duration": if self.animate { ANIMATION_MS as u64 } else { 500 }, "delay": 0 }).to_string();
         cx.set_layer_property(LAYER_ID, "text-color-transition", &transition);
-        cx.set_layer_property(LAYER_ID, "org.maplibre.mlnrs:text-palette-overrides-transition", &transition);
+        cx.set_layer_property(LAYER_ID, "org.maplibre.mlnrs:text-override-colors-transition", &transition);
         cx.set_layer_property(LAYER_ID, "text-color", &self.text_color_expr().to_string());
         cx.set_layer_property(
             LAYER_ID,
-            "org.maplibre.mlnrs:text-palette-overrides",
+            "org.maplibre.mlnrs:text-override-colors",
             &self.palette_overrides_expr().to_string(),
         );
     }

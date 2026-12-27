@@ -68,10 +68,10 @@ mln_engine::paint_property_binders!(
         text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         text_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
-        text_palette_override_0: PaintPropertyBinder<Color> => ["palette_0"],
-        text_palette_override_1: PaintPropertyBinder<Color> => ["palette_1"],
-        text_palette_override_2: PaintPropertyBinder<Color> => ["palette_2"],
-        text_palette_override_3: PaintPropertyBinder<Color> => ["palette_3"],
+        text_override_color_0: PaintPropertyBinder<Color> => ["palette_0"],
+        text_override_color_1: PaintPropertyBinder<Color> => ["palette_1"],
+        text_override_color_2: PaintPropertyBinder<Color> => ["palette_2"],
+        text_override_color_3: PaintPropertyBinder<Color> => ["palette_3"],
     }
 );
 
@@ -98,10 +98,10 @@ impl SymbolTextBinders {
         let unit = if self.source_rows() { 4 } else { 8 };
         let mut packed = (rows.stride / mln_engine::draw::rows::ROW_ALIGNMENT) as u32;
         let slots: [&dyn mln_engine::layer::binders::PaintPropertyBinderBase; 4] = [
-            &self.text_palette_override_0,
-            &self.text_palette_override_1,
-            &self.text_palette_override_2,
-            &self.text_palette_override_3,
+            &self.text_override_color_0,
+            &self.text_override_color_1,
+            &self.text_override_color_2,
+            &self.text_override_color_3,
         ];
         for (i, binder) in slots.iter().enumerate() {
             if binder.binder_vertex_count(rows) > 0
@@ -116,10 +116,10 @@ impl SymbolTextBinders {
 
     pub(crate) fn palette_t(&self, zoom: f32) -> [f32; 4] {
         [
-            self.text_palette_override_0.interpolation_factor(zoom),
-            self.text_palette_override_1.interpolation_factor(zoom),
-            self.text_palette_override_2.interpolation_factor(zoom),
-            self.text_palette_override_3.interpolation_factor(zoom),
+            self.text_override_color_0.interpolation_factor(zoom),
+            self.text_override_color_1.interpolation_factor(zoom),
+            self.text_override_color_2.interpolation_factor(zoom),
+            self.text_override_color_3.interpolation_factor(zoom),
         ]
     }
 
@@ -131,10 +131,10 @@ impl SymbolTextBinders {
         // property is also uniform, so `PerVertex` draws share one pipeline
         // specialization regardless of whether palette overrides use rows
         // (`palette_row_layout` bits 20..23 already gate each slot's read).
-        if evaluated.text_palette_override_0.is_constant()
-            && evaluated.text_palette_override_1.is_constant()
-            && evaluated.text_palette_override_2.is_constant()
-            && evaluated.text_palette_override_3.is_constant()
+        if evaluated.text_override_color_0.is_constant()
+            && evaluated.text_override_color_1.is_constant()
+            && evaluated.text_override_color_2.is_constant()
+            && evaluated.text_override_color_3.is_constant()
             && uniforms.contains("opacity")
             && uniforms.contains("fill_color")
             && uniforms.contains("halo_color")

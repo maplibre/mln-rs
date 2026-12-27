@@ -206,10 +206,10 @@ highp vec4 vcolr_resolve_color(
 ) {
     highp vec4 rgba = default_rgba;
     if (palette_idx == 65535) { rgba = fg_lin; }
-    else if (palette_idx == ov_idx.x) { rgba = ov0; }
-    else if (palette_idx == ov_idx.y) { rgba = ov1; }
-    else if (palette_idx == ov_idx.z) { rgba = ov2; }
-    else if (palette_idx == ov_idx.w) { rgba = ov3; }
+    else if (palette_idx == ov_idx.x && ov0.a >= 0.0) { rgba = ov0; }
+    else if (palette_idx == ov_idx.y && ov1.a >= 0.0) { rgba = ov1; }
+    else if (palette_idx == ov_idx.z && ov2.a >= 0.0) { rgba = ov2; }
+    else if (palette_idx == ov_idx.w && ov3.a >= 0.0) { rgba = ov3; }
     highp float a = clamp(rgba.a * alpha_mul, 0.0, 1.0);
     return vec4(rgba.rgb * a, a);
 }

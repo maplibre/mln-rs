@@ -727,6 +727,10 @@ impl RenderSymbolLayer {
 }
 
 /// The block that the frame's draws of a layer of the paint values
+fn encode_override_color(color: Color) -> [f32; 4] {
+    if color == Color::NONE { [-1.0; 4] } else { color.to_premultiplied() }
+}
+
 /// `evaluated` share.
 fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluatedPropsUBO {
     SymbolEvaluatedPropsUBO {
@@ -742,11 +746,11 @@ fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluate
         icon_halo_width: *evaluated.icon_halo_width.uniform(),
         icon_halo_blur: *evaluated.icon_halo_blur.uniform(),
         pad2: 0.0,
-        palette_override_indices: *evaluated.text_palette_override_indices.uniform(),
-        palette_override_color_0: evaluated.text_palette_override_0.uniform().to_premultiplied(),
-        palette_override_color_1: evaluated.text_palette_override_1.uniform().to_premultiplied(),
-        palette_override_color_2: evaluated.text_palette_override_2.uniform().to_premultiplied(),
-        palette_override_color_3: evaluated.text_palette_override_3.uniform().to_premultiplied(),
+        palette_override_indices: *evaluated.text_override_color_indices.uniform(),
+        palette_override_color_0: encode_override_color(*evaluated.text_override_color_0.uniform()),
+        palette_override_color_1: encode_override_color(*evaluated.text_override_color_1.uniform()),
+        palette_override_color_2: encode_override_color(*evaluated.text_override_color_2.uniform()),
+        palette_override_color_3: encode_override_color(*evaluated.text_override_color_3.uniform()),
     }
 }
 
@@ -791,7 +795,7 @@ impl Layer for RenderSymbolLayer {
         let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::default_text_color()).alpha()
             > 0.0
             || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0
-            || evaluated.text_palette_override_indices.uniform().iter().any(|&i| i >= 0.0);
+            || evaluated.text_override_color_indices.uniform().iter().any(|&i| i >= 0.0);
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity)
@@ -822,7 +826,9 @@ impl Layer for RenderSymbolLayer {
                 let key = cx.res.shader_key(program, uniforms, projection);
                 cx.add(row_shader(key, source_only));
             }
-            if !cx.values.transitioning.text_palette_override_indices.is_undefined() {
+            if !cx.values.transitioning.text_override_color_indices.is_undefined()
+                || SymbolLayerPaintPropertyOverrides::has_override_colors(&cx.values.style.layout.text_field)
+            {
                 let program = SymbolType::Text.program(TextImages::VectorFixedColor, buffer);
                 let key = cx.res.shader_key(program, uniforms, projection);
                 cx.add(row_shader(key, source_only));

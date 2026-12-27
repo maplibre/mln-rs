@@ -902,6 +902,46 @@ impl FontOverrides {
         if snapped == 0.0 { 0.0 } else { snapped }
     }
 
+    /// Returns a copy of `self` with a `format` section's variations
+    /// (quantized) and features merged on top.
+    #[must_use]
+    pub fn with_section(
+        &self,
+        variations: &[mln_style::font_face::FontVariation],
+        features: &[([u8; 4], u32)],
+    ) -> Self {
+        if variations.is_empty() && features.is_empty() {
+            return self.clone();
+        }
+        let mut merged = self.clone();
+        if !variations.is_empty() {
+            for &v in variations {
+                let Some(snapped) =
+                    mln_style::font_face::FontVariation::new(v.tag, Self::quantize_variation(v.value()))
+                else {
+                    continue;
+                };
+                if let Some(existing) = merged.variations.iter_mut().find(|e| e.tag == snapped.tag) {
+                    *existing = snapped;
+                } else {
+                    merged.variations.push(snapped);
+                }
+            }
+            merged.variations.sort_unstable_by_key(|v| v.tag);
+        }
+        if !features.is_empty() {
+            for &(tag, val) in features {
+                if let Some(existing) = merged.features.iter_mut().find(|(t, _)| *t == tag) {
+                    existing.1 = val;
+                } else {
+                    merged.features.push((tag, val));
+                }
+            }
+            merged.features.sort_unstable_by_key(|&(tag, _)| tag);
+        }
+        merged
+    }
+
     /// Returns a copy of `base` with these variation and feature overrides
     /// merged on top (matching tags replace the face's setting).
     #[must_use]
@@ -1139,6 +1179,23 @@ mod tests {
             ]
         );
         assert_eq!(merged.features, vec![(*b"fwid", 1), (*b"liga", 0), (*b"tnum", 1)]);
+
+        // Section overrides quantize and take precedence over layer overrides.
+        let with_section = overrides.with_section(
+            &[FontVariation::new(*b"wght", 800.4).unwrap(), FontVariation::new(*b"FILL", 0.3333).unwrap()],
+            &[(*b"liga", 1)],
+        );
+        assert_eq!(
+            with_section.variations,
+            vec![
+                FontVariation::new(*b"FILL", 0.3125).unwrap(),
+                FontVariation::new(*b"wdth", 110.0).unwrap(),
+                FontVariation::new(*b"wght", 800.0).unwrap(),
+            ]
+        );
+        assert_eq!(with_section.features, vec![(*b"fwid", 1), (*b"liga", 1)]);
+        // Empty section slices return the layer overrides unchanged.
+        assert_eq!(overrides.with_section(&[], &[]), overrides);
     }
 
     #[test]

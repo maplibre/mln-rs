@@ -5,7 +5,7 @@
       "width": 380,
       "height": 84,
       "pixelRatio": 2,
-      "description": "One variable+COLRv1 font face draws two features in a single symbol layer. Layout-time text-font-variation-settings widens HI and fills the diamond and pin on the right, while paint-time text-palette-overrides recolors the selected pin via feature-state.",
+      "description": "One variable+COLRv1 font face draws two features in a single symbol layer. Layout-time text-font-variation-settings widens HI and fills the diamond and pin on the right, while paint-time text-override-colors recolors the selected pin via feature-state.",
       "operations": [
         ["wait"],
         ["setFeatureState", {"source": "points", "id": 2}, {"selected": true}],
@@ -56,7 +56,7 @@
       },
       "paint": {
         "text-color": "#183452",
-        "org.maplibre.mlnrs:text-palette-overrides": {
+        "org.maplibre.mlnrs:text-override-colors": {
           "0": ["case", ["boolean", ["feature-state", "selected"], false], "#db3244", "#2b6cb0"],
           "1": ["case", ["boolean", ["feature-state", "selected"], false], "#fff3b0", "#e2e8f0"]
         }

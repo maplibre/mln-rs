@@ -84,7 +84,7 @@
       },
       "paint": {
         "text-color": ["get", "body"],
-        "org.maplibre.mlnrs:text-palette-overrides": {
+        "org.maplibre.mlnrs:text-override-colors": {
           "0": ["case", ["boolean", ["feature-state", "selected"], false], "#fff3b0", ["get", "ring"]],
           "1": ["case", ["boolean", ["feature-state", "selected"], false], "#ff006e", ["get", "cap"]],
           "2": ["case", ["boolean", ["feature-state", "selected"], false], "#00f5d4", ["get", "border"]]

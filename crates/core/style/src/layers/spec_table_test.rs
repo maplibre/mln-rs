@@ -66,19 +66,23 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("icon-translate").interpolated(),
             PropertyInfo::paint("icon-translate-anchor"),
             PropertyInfo::paint("org.maplibre.mlnrs:symbol-lighting-mix").interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-0")
+            PropertyInfo::paint("org.maplibre.mlnrs:text-override-color-0")
                 .data_driven()
+                .overridable()
                 .interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-1")
+            PropertyInfo::paint("org.maplibre.mlnrs:text-override-color-1")
                 .data_driven()
+                .overridable()
                 .interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-2")
+            PropertyInfo::paint("org.maplibre.mlnrs:text-override-color-2")
                 .data_driven()
+                .overridable()
                 .interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-3")
+            PropertyInfo::paint("org.maplibre.mlnrs:text-override-color-3")
                 .data_driven()
+                .overridable()
                 .interpolated(),
-            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-indices"),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-override-color-indices"),
             PropertyInfo::paint("text-color").data_driven().overridable().interpolated(),
             PropertyInfo::paint("text-halo-blur").data_driven().interpolated(),
             PropertyInfo::paint("text-halo-color").data_driven().interpolated(),

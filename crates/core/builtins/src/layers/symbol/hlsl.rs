@@ -508,6 +508,7 @@ pub(crate) const SYMBOL_TEXT_AND_VECTOR: HlslSource = HlslSource {
         GROUND_VISIBILITY,
         r"
 uint vcolr_pack_rgba8(float4 c) {
+    if (c.x < 0.0) { return 0x000000FFu; }
     uint4 q = uint4(saturate(c) * 255.0 + 0.5);
     return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
 }
@@ -535,10 +536,26 @@ uint vcolr_pack_rgba8(float4 c) {
     float4 po3 = props.palette_override_color_3;
 #if !defined(HAS_UNIFORM_u_palette_overrides)
     uint prl = drawableVector[ubo_index].palette_row_layout;
-    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(ROW_DATA, input.a_feature, prl, 4u, drawableVector[ubo_index].palette_t.x); }
-    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(ROW_DATA, input.a_feature, prl, 8u, drawableVector[ubo_index].palette_t.y); }
-    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(ROW_DATA, input.a_feature, prl, 12u, drawableVector[ubo_index].palette_t.z); }
-    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(ROW_DATA, input.a_feature, prl, 16u, drawableVector[ubo_index].palette_t.w); }
+    if ((prl & (1u << 20u)) != 0u) {
+        float4 s = row_color_stops(ROW_DATA, input.a_feature, prl, 4u);
+        float t = drawableVector[ubo_index].palette_t.x;
+        po0 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0, -1.0, -1.0, -1.0);
+    }
+    if ((prl & (1u << 21u)) != 0u) {
+        float4 s = row_color_stops(ROW_DATA, input.a_feature, prl, 8u);
+        float t = drawableVector[ubo_index].palette_t.y;
+        po1 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0, -1.0, -1.0, -1.0);
+    }
+    if ((prl & (1u << 22u)) != 0u) {
+        float4 s = row_color_stops(ROW_DATA, input.a_feature, prl, 12u);
+        float t = drawableVector[ubo_index].palette_t.z;
+        po2 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0, -1.0, -1.0, -1.0);
+    }
+    if ((prl & (1u << 23u)) != 0u) {
+        float4 s = row_color_stops(ROW_DATA, input.a_feature, prl, 16u);
+        float t = drawableVector[ubo_index].palette_t.w;
+        po3 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0, -1.0, -1.0, -1.0);
+    }
 #endif
     output.pal_colors = uint4(vcolr_pack_rgba8(po0), vcolr_pack_rgba8(po1), vcolr_pack_rgba8(po2), vcolr_pack_rgba8(po3));
 "),
@@ -548,6 +565,7 @@ uint vcolr_pack_rgba8(float4 c) {
         super::vector_colr::hlsl::HELPERS,
         r"
 float4 vcolr_unpack_override(uint p) {
+    if (p == 0x000000FFu) { return float4(0.0, 0.0, 0.0, -1.0); }
     float4 c = float4(
         float(p & 255u),
         float((p >> 8u) & 255u),

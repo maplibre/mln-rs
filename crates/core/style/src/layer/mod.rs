@@ -224,8 +224,8 @@ impl Layer {
         }
         if scope != Some(PropertyScope::Layout)
             && self.layer_type.name() == "symbol"
-            && (name == "org.maplibre.mlnrs:text-palette-overrides"
-                || name == "org.maplibre.mlnrs:text-palette-overrides-transition")
+            && (name == "org.maplibre.mlnrs:text-override-colors"
+                || name == "org.maplibre.mlnrs:text-override-colors-transition")
         {
             if !self.parser.experimental_style {
                 return Some(Err(Error::new(format!(
@@ -233,7 +233,7 @@ impl Layer {
                     self.id()
                 ))));
             }
-            if let Some(result) = type_::set_experimental_text_palette_overrides(
+            if let Some(result) = type_::set_experimental_text_override_colors(
                 &mut self.style,
                 name.ends_with("-transition"),
                 value,
@@ -258,7 +258,7 @@ impl Layer {
                     .strip_prefix("org.maplibre.mlnrs:")
                     .and_then(|rest| rest.strip_suffix("-lighting-mix"))
                     .is_some_and(|kind| kind == layer_kind && kind != "fill-extrusion"))
-                    || (layer_kind == "symbol" && base.starts_with("org.maplibre.mlnrs:text-palette-override")));
+                    || (layer_kind == "symbol" && base.starts_with("org.maplibre.mlnrs:text-override-color")));
             if blocked_layout || blocked_paint {
                 return Some(Err(Error::new(format!(
                     "layer '{}': enable experimental style features to use '{name}'",
@@ -277,6 +277,26 @@ impl Layer {
             })
         {
             return Some(Err(err));
+        }
+        if !self.parser.experimental_style
+            && scope != Some(PropertyScope::Paint)
+            && self.layer_type.name() == "symbol"
+            && name == "text-field"
+        {
+            let info = crate::property::table::PropertyInfo::layout("text-field").data_driven().tokens();
+            if let Ok(parsed) = crate::property::value::PropertyValue::<crate::expression::Formatted>::parse(
+                value,
+                &info,
+                &self.parser.functions,
+                false,
+            ) && crate::layers::symbol_layer::SymbolLayerPaintPropertyOverrides::has_experimental_format_options(
+                &parsed,
+            ) {
+                return Some(Err(Error::new(format!(
+                    "layer '{}': enable experimental style features to use experimental 'format' section font options",
+                    self.id()
+                ))));
+            }
         }
         match self.layer_type.set_property(&mut self.style, name, scope, value, &self.parser.functions) {
             Ok(()) => Some(Ok(())),

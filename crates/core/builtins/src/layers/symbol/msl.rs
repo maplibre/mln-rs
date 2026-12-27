@@ -551,11 +551,13 @@ pub(crate) const SYMBOL_TEXT_AND_VECTOR: MslSource = MslSource {
         super::vector_colr::msl::helpers!(),
         r"
 uint vcolr_pack_rgba8(float4 c) {
+    if (c.x < 0.0) { return 0x000000FFu; }
     uint4 q = uint4(clamp(c, float4(0.0), float4(1.0)) * 255.0 + 0.5);
     return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
 }
 
 float4 vcolr_unpack_override(uint p) {
+    if (p == 0x000000FFu) { return float4(0.0, 0.0, 0.0, -1.0); }
     float4 c = float4(
         float(p & 255u),
         float((p >> 8u) & 255u),
@@ -581,10 +583,26 @@ float4 vcolr_unpack_override(uint p) {
     float4 po3 = props.palette_override_color_3;
 #if !defined(HAS_UNIFORM_u_palette_overrides)
     const uint prl = drawable.palette_row_layout;
-    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(ROW_DATA, vertx.feature, prl, 4u, drawable.palette_t.x); }
-    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(ROW_DATA, vertx.feature, prl, 8u, drawable.palette_t.y); }
-    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(ROW_DATA, vertx.feature, prl, 12u, drawable.palette_t.z); }
-    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(ROW_DATA, vertx.feature, prl, 16u, drawable.palette_t.w); }
+    if ((prl & (1u << 20u)) != 0u) {
+        const float4 s = row_color_stops(ROW_DATA, vertx.feature, prl, 4u);
+        const float t = drawable.palette_t.x;
+        po0 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0);
+    }
+    if ((prl & (1u << 21u)) != 0u) {
+        const float4 s = row_color_stops(ROW_DATA, vertx.feature, prl, 8u);
+        const float t = drawable.palette_t.y;
+        po1 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0);
+    }
+    if ((prl & (1u << 22u)) != 0u) {
+        const float4 s = row_color_stops(ROW_DATA, vertx.feature, prl, 12u);
+        const float t = drawable.palette_t.z;
+        po2 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0);
+    }
+    if ((prl & (1u << 23u)) != 0u) {
+        const float4 s = row_color_stops(ROW_DATA, vertx.feature, prl, 16u);
+        const float t = drawable.palette_t.w;
+        po3 = ((t >= 1.0 || s.x >= 0.0) && (t <= 0.0 || s.z >= 0.0)) ? unpack_mix_color(s, t) : float4(-1.0);
+    }
 #endif
 ",
             ),
