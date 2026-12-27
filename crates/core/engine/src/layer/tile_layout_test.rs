@@ -251,6 +251,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()
             .collect(),
+        image_scales: mln_style::hash::HashMap::default(),
         unavailable_images: VecSet::new(),
         layer_resources: VecSet::from([style_key.clone()]),
     };

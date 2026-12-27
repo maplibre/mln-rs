@@ -122,6 +122,12 @@ pub enum RendererEvent {
     /// A layer uses an image that the style lacks. The renderer lays out
     /// without it until an update adds it.
     StyleImageMissing(String),
+    /// A layout needs an SVG style image rasterized at a higher physical
+    /// scale bucket (`1`, `2`, `4`, or `8`) than its current `pixel_ratio`.
+    StyleImageScale {
+        id: String,
+        scale: u8,
+    },
     /// These images were requested before, and no layer uses them anymore.
     UnusedStyleImages(Vec<String>),
     GlyphsRequested {

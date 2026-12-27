@@ -21,7 +21,8 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::draw::Passes;
-use crate::image::image_store::{ImageDependencies, ImageType};
+use crate::image::image_store::{ImageDependencies, ImageScales, ImageType};
+use crate::image::svg::svg_scale_bucket;
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::{FilterGroups, Selected, SelectedIter};
@@ -83,6 +84,7 @@ pub struct LayoutParameters<'a> {
     pub(crate) glyph_pbfs: bool,
     pub(crate) glyph_dependencies: &'a mut GlyphDependencies,
     pub(crate) image_dependencies: &'a mut ImageDependencies,
+    pub(crate) image_scales: &'a mut ImageScales,
     pub(crate) layer_resource_dependencies: &'a mut VecSet<LayoutResourceKey>,
     pub(crate) available_images: &'a VecSet<String>,
     /// Where `image` expressions record the images not in `available_images`.
@@ -218,6 +220,20 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     pub fn need_image(&mut self, id: &str, kind: ImageType) {
         if !self.parameters.image_dependencies.contains_key(id) {
             self.parameters.image_dependencies.insert(id.to_owned(), kind);
+        }
+    }
+
+    /// Asks for the style's image `id`, as `kind`, recording the requested
+    /// `physical_scale` (`icon_size * pixel_ratio`) so vector SVG icons can be
+    /// rasterized at an appropriate power-of-two scale bucket.
+    pub fn need_image_at_scale(&mut self, id: &str, kind: ImageType, physical_scale: f32) {
+        self.need_image(id, kind);
+        let bucket = svg_scale_bucket(physical_scale);
+        if bucket > 1 {
+            let entry = self.parameters.image_scales.entry(id.to_owned()).or_insert(1);
+            if bucket > *entry {
+                *entry = bucket;
+            }
         }
     }
 

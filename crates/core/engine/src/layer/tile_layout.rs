@@ -14,7 +14,7 @@ use mln_style::hash::HashMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_wire::sorted;
 
-use crate::image::image_store::{ImageDependencies, ImageType};
+use crate::image::image_store::{ImageDependencies, ImageScales, ImageType};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::feature_transform::{AttachedTransform, SourceTransforms, TransformedFeatures, run_transform_chain};
 use crate::layer::filter_groups::FilterGroups;
@@ -91,6 +91,10 @@ pub(crate) struct Dependencies {
     /// again.
     #[wire(with = "sorted::map")]
     pub(crate) images: ImageDependencies,
+    /// The highest requested physical scale bucket per image id, for
+    /// demand-scaled SVG icon rasterization.
+    #[wire(with = "sorted::map")]
+    pub(crate) image_scales: ImageScales,
     /// The images that `image` expressions found unavailable, which the
     /// layout branched on.
     pub(crate) unavailable_images: VecSet<String>,
@@ -359,6 +363,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut discovered.dependencies.glyphs,
                     image_dependencies: &mut discovered.dependencies.images,
+                    image_scales: &mut discovered.dependencies.image_scales,
                     layer_resource_dependencies: &mut discovered.dependencies.layer_resources,
                     available_images: input.available_images,
                     unavailable_images: &unavailable_images,
@@ -427,6 +432,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut GlyphDependencies::default(),
                     image_dependencies: &mut ImageDependencies::default(),
+                    image_scales: &mut ImageScales::default(),
                     layer_resource_dependencies: &mut VecSet::new(),
                     available_images: input.available_images,
                     unavailable_images: &UnavailableImages::new(),

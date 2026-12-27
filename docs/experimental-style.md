@@ -130,6 +130,42 @@ The rim inherits `atmosphere-blend` unless you override it. The halo is
 transparent by default. Its size is a fraction of the globe's radius, from `0`
 to `0.5` (default `0.08`).
 
+## SVG icons
+
+Add an SVG entry to the style's `sprite` array by setting
+`org.maplibre.mlnrs:type` to `"svg"`. Declare named icons directly in
+`org.maplibre.mlnrs:assets` (as remote URLs, `data:image/svg+xml` URLs, or
+inline `<svg>` markup), provide a `{name}` URL template in `url` for lazy
+on-demand loading, or combine both.
+
+```json
+{
+  "sprite": [
+    {
+      "id": "my_svg_icons",
+      "org.maplibre.mlnrs:type": "svg",
+      "url": "https://example.com/icons/{name}.svg",
+      "org.maplibre.mlnrs:assets": {
+        "airport": "https://example.com/airport.svg",
+        "pin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">...</svg>",
+        "arrow": {
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">...</svg>",
+          "sdf": true
+        }
+      }
+    }
+  ]
+}
+```
+
+Reference icons in `icon-image` the same way as multi-sprite entries
+(`"my_svg_icons:airport"`, or `"airport"` when `id` is `"default"`). Multi-color
+icons (`sdf: false`, the default) rasterize on demand into power-of-two physical
+scale buckets (`1`, `2`, `4`, `8`) as `icon-size` or display pixel ratio grows.
+Set `org.maplibre.mlnrs:sdf` on the sprite or `"sdf": true` on an asset object
+to convert a monochrome SVG into a signed distance field that supports runtime
+`icon-color` and `icon-halo-*`.
+
 ## Shared render targets
 
 To let a plugin process several layers together, declare a named target at the

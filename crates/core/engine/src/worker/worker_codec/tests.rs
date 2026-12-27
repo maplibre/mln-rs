@@ -642,6 +642,7 @@ fn answers_cross_without_pixels() {
             ..Default::default()
         },
         images: [("interstate_1".to_owned(), ImageType::Icon)].into_iter().collect(),
+        image_scales: mln_style::hash::HashMap::default(),
         unavailable_images: VecSet::new(),
         layer_resources: VecSet::new(),
     };

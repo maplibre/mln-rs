@@ -136,6 +136,85 @@ fn sprite_is_a_url_or_an_array_of_them() {
     }
 }
 
+/// Experimental SVG sprites need opt-in via `enable_experimental_style()`.
+#[test]
+fn svg_sprites_need_experimental_style() {
+    let style = r#"{
+        "version": 8,
+        "sprite": [
+            {
+                "id": "icons",
+                "org.maplibre.mlnrs:type": "svg",
+                "org.maplibre.mlnrs:sdf": true,
+                "url": "https://example.com/{name}.svg",
+                "org.maplibre.mlnrs:assets": {
+                    "airport": "https://example.com/airport.svg",
+                    "dot": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>",
+                    "badge": {
+                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"/>",
+                        "sdf": false,
+                        "stretchX": [[4, 20]],
+                        "content": [4, 4, 20, 20],
+                        "textFitWidth": "stretchOrShrink"
+                    }
+                }
+            },
+            {
+                "id": "default",
+                "url": "https://example.com/raster"
+            }
+        ]
+    }"#;
+
+    // Without experimental style, the SVG sprite is skipped with a warning and
+    // the standard raster sprite still parses.
+    let log = LogCapture::new();
+    let mut standard = Parser::new(&StyleRegistry::with_builtins());
+    standard.parse(style).unwrap();
+    assert_eq!(standard.sprites.len(), 1);
+    assert_eq!(standard.sprites[0].id, "default");
+    assert!(!standard.sprites[0].is_svg());
+    assert_eq!(
+        log.count_error(
+            Level::WARN,
+            "mln_style::parse_style",
+            "sprite: enable experimental style features to use 'org.maplibre.mlnrs:type'"
+        ),
+        1
+    );
+
+    // With experimental style, both sprites parse and SVG metadata is preserved.
+    let mut experimental = Parser::new(&StyleRegistry::experimental_builtins());
+    experimental.parse(style).unwrap();
+    assert_eq!(experimental.sprites.len(), 2);
+    let svg_sprite = &experimental.sprites[0];
+    assert_eq!(svg_sprite.id, "icons");
+    assert_eq!(svg_sprite.sprite_url, "https://example.com/{name}.svg");
+    assert_eq!(svg_sprite.template_url("pin").as_deref(), Some("https://example.com/pin.svg"));
+    assert_eq!(svg_sprite.icon_id("pin"), "icons:pin");
+    assert_eq!(svg_sprite.local_name("icons:pin"), Some("pin"));
+    assert_eq!(svg_sprite.local_name("other:pin"), None);
+
+    let svg = svg_sprite.svg.as_ref().expect("svg sprite parsed");
+    assert!(svg.sdf);
+    assert_eq!(svg.assets.len(), 3);
+    assert_eq!(
+        svg.assets["airport"].source,
+        crate::sprite::SvgAssetSource::Url("https://example.com/airport.svg".to_owned())
+    );
+    assert_eq!(
+        svg.assets["dot"].source,
+        crate::sprite::SvgAssetSource::Inline(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>".to_owned()
+        )
+    );
+    let badge = &svg.assets["badge"];
+    assert_eq!(badge.sdf, Some(false));
+    assert_eq!(badge.stretch_x, vec![(4.0, 20.0)]);
+    assert_eq!(badge.content, Some(crate::image::ImageContent { left: 4.0, top: 4.0, right: 20.0, bottom: 20.0 }));
+    assert_eq!(badge.text_fit_width, Some(crate::image::TextFit::StretchOrShrink));
+}
+
 fn font_stacks(stacks: &[&[&str]]) -> VecSet<FontStack> {
     stacks.iter().map(|stack| stack.iter().map(|font| (*font).to_owned()).collect()).collect()
 }

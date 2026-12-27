@@ -162,7 +162,7 @@ impl StoreContext {
         }
         let glyphs = self.glyphs.resolve(&needs.glyphs, &mut wait.glyphs, self.file_source.as_ref(), &self.inbox);
         self.collect_resource_events();
-        let images = self.images.resolve(&needs.images, &mut wait.images);
+        let images = self.images.resolve_with_scales(&needs.images, &needs.image_scales, &mut wait.images);
         self.collect_resource_events();
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         let layer_resources =

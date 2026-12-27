@@ -243,6 +243,12 @@ skrifa = { version = "0.50.0" }
 vello_common = { version = "0.5.0", default-features = false, features = [
   "std",
 ] }
+# Native SVG icon parsing and CPU rasterization (the browser decodes SVGs on wasm).
+usvg = { version = "0.51.0", default-features = false }
+vello_cpu = { version = "0.5.0", default-features = false, features = [
+  "std",
+  "u8_pipeline",
+] }
 # Opcodes and operand masks in the tests of the embedded Vulkan shaders.
 spirv = { version = "0.4.0" }
 # An expression's arguments, on the stack while it evaluates: a filter's

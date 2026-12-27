@@ -325,6 +325,7 @@ impl RenderOrchestrator {
         self.style = Some(Arc::clone(style));
         let layers = Arc::clone(style.layer_list());
 
+        self.tile_store.images_mut().set_sprites(style.sprites());
         self.apply_image_diff(&image_diff, update_parameters.sprite_loaded);
         if self.tile_store.atlas().set_frames(&update_parameters.image_frames) {
             self.terrain.redraw_drapes();

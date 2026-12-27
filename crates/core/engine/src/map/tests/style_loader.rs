@@ -635,3 +635,175 @@ fn editing_a_loaded_style_discards_an_in_flight_revalidation_parse() {
     assert_eq!("First", map.style().name());
     assert!(map.style().layer("paper").is_some());
 }
+
+fn experimental_map(file_source: Arc<StubFileSource>, options: MapOptions) -> Map {
+    let mut builder = crate::RegistryBuilder::new();
+    builder.enable_experimental_style();
+    let registry = builder.build();
+    let pool = Pool::new(2);
+    let map = Map::with_file_source(file_source, options, registry, &pool).expect("map");
+    super::hold_clock(&map);
+    map
+}
+
+#[test]
+fn svg_sprite_loads_inline_data_url_and_remote_assets() {
+    let run_loop = Queue::<()>::new();
+    let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
+    let remote_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#00aa55"/></svg>"##;
+    file_source.set_response(Kind::Image, move |resource| {
+        if resource.url == "https://example.com/remote.svg" {
+            Some(Response::ok(Arc::new(remote_svg.to_vec())))
+        } else {
+            None
+        }
+    });
+
+    let mut map = experimental_map(file_source, MapOptions::default());
+    // base64 for `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#2266ee"/></svg>`
+    let style = r##"{
+        "version": 8,
+        "sprite": [
+            {
+                "id": "svg",
+                "org.maplibre.mlnrs:type": "svg",
+                "org.maplibre.mlnrs:assets": {
+                    "inline": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#ff3300\"/></svg>",
+                    "data": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%3E%3Crect%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22%232266ee%22%2F%3E%3C%2Fsvg%3E",
+                    "remote": "https://example.com/remote.svg",
+                    "mono": {
+                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><polygon points=\"10,2 18,18 2,18\" fill=\"#000\"/></svg>",
+                        "sdf": true
+                    }
+                }
+            }
+        ],
+        "sources": {},
+        "layers": []
+    }"##;
+
+    map.load_style_json(style);
+    run_loop.run_once(&mut ());
+    finish_style_jobs(&mut map);
+
+    assert!(map.style_loader().sprites_loaded());
+    let inline = map.style().image("svg:inline").expect("inline svg loaded");
+    assert!(!inline.sdf);
+    assert_eq!(inline.size(), mln_style::size::Size::new(20, 20));
+
+    let data = map.style().image("svg:data").expect("data url svg loaded");
+    assert_eq!(data.size(), mln_style::size::Size::new(12, 12));
+
+    let remote = map.style().image("svg:remote").expect("remote svg loaded");
+    assert_eq!(remote.size(), mln_style::size::Size::new(16, 16));
+
+    let mono = map.style().image("svg:mono").expect("sdf svg loaded");
+    assert!(mono.sdf);
+    assert_eq!(mono.pixel_ratio, 2.0);
+    assert_eq!(mono.size(), mln_style::size::Size::new(56, 56));
+}
+
+#[test]
+fn svg_sprite_demand_scales_multicolor_but_not_sdf() {
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Synchronous));
+    let mut map = experimental_map(file_source, MapOptions::default());
+    let style = r##"{
+        "version": 8,
+        "sprite": [
+            {
+                "id": "icons",
+                "org.maplibre.mlnrs:type": "svg",
+                "org.maplibre.mlnrs:assets": {
+                    "pin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#e11d48\"/></svg>",
+                    "arrow": {
+                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><polygon points=\"12,2 22,22 2,22\" fill=\"#000\"/></svg>",
+                        "sdf": true
+                    }
+                }
+            }
+        ],
+        "sources": {},
+        "layers": []
+    }"##;
+
+    map.load_style_json(style);
+    finish_style_jobs(&mut map);
+
+    assert_eq!(map.style().image("icons:pin").unwrap().size(), mln_style::size::Size::new(24, 24));
+    assert_eq!(map.style().image("icons:pin").unwrap().pixel_ratio, 1.0);
+
+    // Asking for 4x scale upgrades the multicolor SVG in place without re-fetching.
+    map.handle_renderer_event(crate::render::events::RendererEvent::StyleImageScale {
+        id: "icons:pin".to_owned(),
+        scale: 4,
+    });
+    assert!(!map.style_loader().sprites_loaded());
+    finish_style_jobs(&mut map);
+    assert!(map.style_loader().sprites_loaded());
+
+    let upgraded = map.style().image("icons:pin").unwrap();
+    assert_eq!(upgraded.size(), mln_style::size::Size::new(96, 96));
+    assert_eq!(upgraded.pixel_ratio, 4.0);
+
+    // Asking for a smaller or equal scale is a no-op; SDF SVGs never re-rasterize.
+    map.handle_renderer_event(crate::render::events::RendererEvent::StyleImageScale {
+        id: "icons:pin".to_owned(),
+        scale: 2,
+    });
+    map.handle_renderer_event(crate::render::events::RendererEvent::StyleImageScale {
+        id: "icons:arrow".to_owned(),
+        scale: 8,
+    });
+    assert!(map.style_loader().sprites_loaded());
+    assert_eq!(map.style().image("icons:pin").unwrap().pixel_ratio, 4.0);
+    assert_eq!(map.style().image("icons:arrow").unwrap().pixel_ratio, 2.0);
+}
+
+#[test]
+fn svg_sprite_lazily_fetches_template_url_icons() {
+    let run_loop = Queue::<()>::new();
+    let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
+    let airport_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><rect width="18" height="18" fill="#0ea5e9"/></svg>"##;
+    file_source.set_response(Kind::Image, move |resource| {
+        if resource.url == "https://example.com/icons/airport.svg" {
+            Some(Response::ok(Arc::new(airport_svg.to_vec())))
+        } else {
+            None
+        }
+    });
+
+    let mut map = experimental_map(file_source, MapOptions::default());
+    let style = r#"{
+        "version": 8,
+        "sprite": [
+            {
+                "id": "poi",
+                "org.maplibre.mlnrs:type": "svg",
+                "url": "https://example.com/icons/{name}.svg"
+            }
+        ],
+        "sources": {},
+        "layers": []
+    }"#;
+
+    map.load_style_json(style);
+    finish_style_jobs(&mut map);
+    assert!(map.style_loader().sprites_loaded());
+    assert!(map.style().image("poi:airport").is_none());
+
+    // Pre-recording scale 2 before missing triggers one-shot fetch + 2x rasterize.
+    map.handle_renderer_event(crate::render::events::RendererEvent::StyleImageScale {
+        id: "poi:airport".to_owned(),
+        scale: 2,
+    });
+    map.handle_renderer_event(crate::render::events::RendererEvent::StyleImageMissing("poi:airport".to_owned()));
+    assert!(!map.style_loader().sprites_loaded());
+
+    run_loop.run_once(&mut ());
+    finish_style_jobs(&mut map);
+    assert!(map.style_loader().sprites_loaded());
+
+    let icon = map.style().image("poi:airport").expect("lazy template SVG loaded");
+    assert_eq!(icon.size(), mln_style::size::Size::new(36, 36));
+    assert_eq!(icon.pixel_ratio, 2.0);
+}

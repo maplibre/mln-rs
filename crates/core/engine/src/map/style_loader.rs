@@ -22,15 +22,16 @@ use std::sync::Arc;
 
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::hash::HashMap;
+use mln_style::hash::{HashMap, HashSet};
 use mln_style::source::ErasedDescription;
-use mln_style::sprite::Sprite;
+use mln_style::sprite::{Sprite, SvgAssetSource};
 use mln_style::{Edit, Source, SourceInstance, Style, StyleLoadError, StyleRegistry, image};
 
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::image::decoder;
 use crate::image::sprite::load_sprite;
+use crate::image::svg::{SDF_SVG_SCALE, SvgIconMetadata, decode_svg_data_url, rasterize_svg_icon, svg_scale_bucket};
 use crate::log_target;
 use crate::registry::Registry;
 use crate::source::erased::{DescribeImageJob, DescribeJob, ErasedSourceType};
@@ -49,6 +50,27 @@ pub(crate) enum Reply {
     Sprite { id: String, load: u64, part: SpritePart, response: Response },
     /// A sprite parsed, or why it didn't.
     SpriteParsed { id: String, load: u64, result: Result<Vec<Arc<image::StyleImage>>, Error> },
+    /// A response to an SVG icon asset fetch (eager or lazy `{name}` template).
+    SvgAssetFetched {
+        sprite_id: String,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        meta: SvgIconMetadata,
+        scale_bucket: u8,
+        eager: bool,
+        response: Response,
+    },
+    /// An SVG icon finished rasterizing (or failed).
+    SvgAssetRasterized {
+        sprite_id: String,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        scale_bucket: u8,
+        eager: bool,
+        result: Result<Arc<image::StyleImage>, Error>,
+    },
     /// A response to a source's description request, the `fetch`th
     /// request of the loader.
     Source { load: SourceLoadId, fetch: u64, response: Response },
@@ -95,6 +117,10 @@ pub(crate) enum LoadEvent {
     /// A sprite's images, for the style.
     SpriteImages(Option<Sprite>, Vec<Arc<image::StyleImage>>),
     SpriteFailed(Option<Sprite>, Error),
+    /// One SVG icon rasterized on demand (lazy `{name}` fetch or scale upgrade).
+    SvgImage(Arc<image::StyleImage>),
+    /// One lazy `{name}` SVG icon failed to fetch or rasterize.
+    SvgIconFailed(String, Error),
     /// What a load of a source's description found, for the style as an
     /// [`Edit::SetSourceDescription`]. An `Err` is already the loader's last
     /// error.
@@ -140,6 +166,22 @@ struct SpriteLoad {
     /// The last response to the JSON request, and to the image request, was
     /// an error (`error_streak`).
     failing: [bool; 2],
+    /// For SVG sprites: number of eager `assets` still fetching/rasterizing.
+    pending_svg_assets: usize,
+    /// For SVG sprites: eager rasterized images collected before emitting
+    /// `SpriteImages`.
+    svg_images: Vec<Arc<image::StyleImage>>,
+}
+
+/// Cached raw SVG bytes and current raster scale for one icon, enabling
+/// zero-refetch demand-scaled re-rasterization when drawn at larger sizes.
+struct CachedSvgIcon {
+    sprite_id: String,
+    sprite_load: u64,
+    bytes: Arc<Vec<u8>>,
+    meta: SvgIconMetadata,
+    scale_bucket: u8,
+    in_flight_scale: u8,
 }
 
 /// Loads a map's style document, its sprites and its sources' descriptions
@@ -176,6 +218,20 @@ pub(crate) struct StyleLoader {
     /// The parsed document's sprites.
     sprite_list: Vec<Sprite>,
     sprites: Vec<SpriteLoad>,
+    /// Cached raw SVG icons keyed by full style image id.
+    svg_cache: HashMap<String, CachedSvgIcon>,
+    /// Lazy `{name}` SVG icon ids currently being fetched/rasterized.
+    svg_in_flight: HashSet<String>,
+    /// Lazy `{name}` SVG icon ids whose fetch or rasterization failed for this
+    /// style load.
+    svg_failed: HashSet<String>,
+    /// Requested physical scale buckets per SVG icon id (also remembers scales
+    /// requested before an icon finishes loading).
+    svg_requested_scales: HashMap<String, u8>,
+    /// Active requests for lazy `{name}` SVG fetches (dropped on style reload).
+    svg_requests: HashMap<String, Request>,
+    /// Count of in-flight lazy `{name}` SVG fetches and scale upgrades.
+    pending_svg_jobs: usize,
     pixel_ratio: f32,
     fallback_font_faces: Option<Arc<FontFaces>>,
     /// The last error of the style's document, a sprite or a source, which
@@ -208,6 +264,12 @@ impl StyleLoader {
             failing: false,
             sprite_list: Vec::new(),
             sprites: Vec::new(),
+            svg_cache: HashMap::default(),
+            svg_in_flight: HashSet::default(),
+            svg_failed: HashSet::default(),
+            svg_requested_scales: HashMap::default(),
+            svg_requests: HashMap::default(),
+            pending_svg_jobs: 0,
             pixel_ratio,
             fallback_font_faces: None,
             last_error: None,
@@ -300,6 +362,40 @@ impl StyleLoader {
                     }
                     Err(error) => self.sprite_failed(sprite, error, &mut events),
                 }
+            }
+            Reply::SvgAssetFetched {
+                sprite_id,
+                icon_id,
+                style_load,
+                sprite_load,
+                meta,
+                scale_bucket,
+                eager,
+                response,
+            } => {
+                self.on_svg_fetched(
+                    sprite_id,
+                    icon_id,
+                    style_load,
+                    sprite_load,
+                    meta,
+                    scale_bucket,
+                    eager,
+                    response,
+                    &mut events,
+                );
+            }
+            Reply::SvgAssetRasterized { sprite_id, icon_id, style_load, sprite_load, scale_bucket, eager, result } => {
+                self.on_svg_rasterized(
+                    &sprite_id,
+                    icon_id,
+                    style_load,
+                    sprite_load,
+                    scale_bucket,
+                    eager,
+                    result,
+                    &mut events,
+                );
             }
             Reply::Source { load, fetch, response } => {
                 self.on_source_response(registry, style, load, fetch, response, &mut events);
@@ -548,9 +644,24 @@ impl StyleLoader {
         self.document_loaded = true;
         self.edited = false;
         self.sprites.clear();
+        self.svg_cache.clear();
+        self.svg_in_flight.clear();
+        self.svg_failed.clear();
+        self.svg_requested_scales.clear();
+        self.svg_requests.clear();
+        self.pending_svg_jobs = 0;
         self.sprite_list = parsed.sprites().to_vec();
         let mut sprite_events = Vec::new();
-        if self.file_source.is_none() {
+        let all_self_contained_svg = !self.sprite_list.is_empty()
+            && self.sprite_list.iter().all(|sprite| {
+                sprite.svg.as_ref().is_some_and(|svg| {
+                    svg.assets.values().all(|asset| match &asset.source {
+                        SvgAssetSource::Inline(_) => true,
+                        SvgAssetSource::Url(url) => decode_svg_data_url(url).is_some(),
+                    })
+                })
+            });
+        if self.file_source.is_none() && !all_self_contained_svg {
             self.sprites.push(SpriteLoad::new(None, 0));
             self.sprite_failed(
                 None,
@@ -565,7 +676,11 @@ impl StyleLoader {
             sprite_events.push(LoadEvent::SpriteImages(None, Vec::new()));
         } else {
             for sprite in self.sprite_list.clone() {
-                self.request_sprite(sprite, &mut sprite_events);
+                if sprite.is_svg() {
+                    self.request_svg_sprite(sprite, &mut sprite_events);
+                } else {
+                    self.request_sprite(sprite, &mut sprite_events);
+                }
             }
         }
         // The map publishes the parsed style once it knows where its sprites
@@ -601,6 +716,405 @@ impl StyleLoader {
             Some(other) => *other = entry,
             None => self.sprites.push(entry),
         }
+    }
+
+    fn desired_svg_scale(&self, icon_id: &str, sdf: bool) -> u8 {
+        if sdf {
+            return SDF_SVG_SCALE;
+        }
+        let base = svg_scale_bucket(self.pixel_ratio);
+        self.svg_requested_scales.get(icon_id).copied().unwrap_or(1).max(base)
+    }
+
+    /// Starts loading an experimental SVG sprite's declared `assets` (inline,
+    /// `data:image/svg+xml`, or remote URLs). A pure `{name}` template sprite
+    /// with no eager assets marks itself loaded at once and loads icons lazily
+    /// as tiles request them.
+    fn request_svg_sprite(&mut self, sprite: Sprite, events: &mut Vec<LoadEvent>) {
+        let Some(svg) = sprite.svg.clone() else { return };
+        events.push(LoadEvent::SpriteRequested(Some(sprite.clone())));
+
+        let sprite_load = self.next_load();
+        let style_load = self.style_load;
+        let mut entry = SpriteLoad::new(Some(sprite.clone()), sprite_load);
+
+        if svg.assets.is_empty() {
+            entry.loaded = true;
+            events.push(LoadEvent::SpriteImages(Some(sprite), Vec::new()));
+            self.sprites.push(entry);
+            return;
+        }
+
+        entry.pending_svg_assets = svg.assets.len();
+        entry.svg_images = Vec::with_capacity(svg.assets.len());
+        let mut requests = Vec::new();
+        let mut immediate_jobs = Vec::new();
+        let mut immediate_errors = Vec::new();
+
+        for (local_name, asset) in &svg.assets {
+            let icon_id = sprite.icon_id(local_name);
+            let meta = SvgIconMetadata::from_asset(asset, svg.sdf);
+            let scale_bucket = self.desired_svg_scale(&icon_id, meta.sdf);
+
+            match &asset.source {
+                SvgAssetSource::Inline(markup) => {
+                    immediate_jobs.push((icon_id, Arc::new(markup.as_bytes().to_vec()), meta, scale_bucket));
+                }
+                SvgAssetSource::Url(url) => {
+                    if let Some(decoded) = decode_svg_data_url(url) {
+                        match decoded {
+                            Ok(bytes) => immediate_jobs.push((icon_id, Arc::new(bytes), meta, scale_bucket)),
+                            Err(err) => immediate_errors.push((icon_id, err)),
+                        }
+                    } else if let Some(file_source) = self.file_source.clone() {
+                        let replies = self.replies.clone();
+                        let sprite_id = sprite.id.clone();
+                        let req_icon_id = icon_id;
+                        let req_meta = meta;
+                        let req = file_source.request(&Resource::image(url), move |response| {
+                            replies.push(Reply::SvgAssetFetched {
+                                sprite_id: sprite_id.clone(),
+                                icon_id: req_icon_id.clone(),
+                                style_load,
+                                sprite_load,
+                                meta: req_meta.clone(),
+                                scale_bucket,
+                                eager: true,
+                                response,
+                            });
+                        });
+                        requests.push(req);
+                    } else {
+                        immediate_errors
+                            .push((icon_id, Error::failed("Unable to find resource provider for SVG sprite url.")));
+                    }
+                }
+            }
+        }
+
+        entry.requests = requests;
+        match self.sprites.iter_mut().find(|other| other.id() == entry.id()) {
+            Some(other) => *other = entry,
+            None => self.sprites.push(entry),
+        }
+
+        for (icon_id, bytes, meta, scale_bucket) in immediate_jobs {
+            self.cache_and_rasterize_svg(
+                sprite.id.clone(),
+                icon_id,
+                style_load,
+                sprite_load,
+                bytes,
+                meta,
+                scale_bucket,
+                true,
+            );
+        }
+
+        for (icon_id, error) in immediate_errors {
+            self.on_svg_rasterized(&sprite.id, icon_id, style_load, sprite_load, 1, true, Err(error), events);
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal helper threading reply fields to a background job")]
+    fn cache_and_rasterize_svg(
+        &mut self,
+        sprite_id: String,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        bytes: Arc<Vec<u8>>,
+        meta: SvgIconMetadata,
+        scale_bucket: u8,
+        eager: bool,
+    ) {
+        self.svg_cache.insert(
+            icon_id.clone(),
+            CachedSvgIcon {
+                sprite_id: sprite_id.clone(),
+                sprite_load,
+                bytes: Arc::clone(&bytes),
+                meta: meta.clone(),
+                scale_bucket: 0,
+                in_flight_scale: scale_bucket,
+            },
+        );
+        self.spawn_svg_rasterize(sprite_id, icon_id, style_load, sprite_load, bytes, meta, scale_bucket, eager);
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal helper threading reply fields to a background job")]
+    fn spawn_svg_rasterize(
+        &self,
+        sprite_id: String,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        bytes: Arc<Vec<u8>>,
+        meta: SvgIconMetadata,
+        scale_bucket: u8,
+        eager: bool,
+    ) {
+        let replies = self.replies.clone();
+        self.jobs.spawn(move || {
+            let reply_icon_id = icon_id.clone();
+            rasterize_svg_icon(
+                icon_id,
+                bytes.as_slice(),
+                scale_bucket,
+                meta,
+                Box::new(move |result| {
+                    replies.push(Reply::SvgAssetRasterized {
+                        sprite_id,
+                        icon_id: reply_icon_id,
+                        style_load,
+                        sprite_load,
+                        scale_bucket,
+                        eager,
+                        result,
+                    });
+                }),
+            );
+        });
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "reply handler unpacking SvgAssetFetched fields")]
+    fn on_svg_fetched(
+        &mut self,
+        sprite_id: String,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        meta: SvgIconMetadata,
+        scale_bucket: u8,
+        eager: bool,
+        res: Response,
+        events: &mut Vec<LoadEvent>,
+    ) {
+        if style_load != self.style_load {
+            return;
+        }
+        if !eager {
+            self.svg_requests.remove(&icon_id);
+        }
+        if let Some(err) = res.error_ref() {
+            let error = Error::failed(err.message.clone());
+            self.on_svg_rasterized(
+                &sprite_id,
+                icon_id,
+                style_load,
+                sprite_load,
+                scale_bucket,
+                eager,
+                Err(error),
+                events,
+            );
+            return;
+        }
+        if res.is_not_modified() {
+            return;
+        }
+        let data = match res.body {
+            ResponseBody::Data(data) => data,
+            ResponseBody::NoContent | ResponseBody::AbsentTile | ResponseBody::NotModified | ResponseBody::Error(_) => {
+                let error = Error::failed("SVG icon response had no content");
+                self.on_svg_rasterized(
+                    &sprite_id,
+                    icon_id,
+                    style_load,
+                    sprite_load,
+                    scale_bucket,
+                    eager,
+                    Err(error),
+                    events,
+                );
+                return;
+            }
+        };
+        let target_scale = self.desired_svg_scale(&icon_id, meta.sdf).max(scale_bucket);
+        self.cache_and_rasterize_svg(sprite_id, icon_id, style_load, sprite_load, data, meta, target_scale, eager);
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "reply handler unpacking SvgAssetRasterized fields")]
+    fn on_svg_rasterized(
+        &mut self,
+        sprite_id: &str,
+        icon_id: String,
+        style_load: u64,
+        sprite_load: u64,
+        scale_bucket: u8,
+        eager: bool,
+        result: Result<Arc<image::StyleImage>, Error>,
+        events: &mut Vec<LoadEvent>,
+    ) {
+        if style_load != self.style_load {
+            return;
+        }
+
+        if eager {
+            let Some(index) =
+                self.sprites.iter().position(|entry| entry.id() == sprite_id && entry.load == sprite_load)
+            else {
+                return;
+            };
+            match result {
+                Ok(img) => {
+                    if let Some(cached) = self.svg_cache.get_mut(&icon_id) {
+                        cached.scale_bucket = cached.scale_bucket.max(scale_bucket);
+                        cached.in_flight_scale = cached.in_flight_scale.max(scale_bucket);
+                    }
+                    self.sprites[index].svg_images.push(img);
+                }
+                Err(error) => {
+                    tracing::error!(target: log_target::SPRITE, icon_id = %icon_id, error = %error, "Failed to rasterize SVG asset");
+                    self.last_error = Some(error.clone());
+                    events.push(LoadEvent::ResourceError(error));
+                }
+            }
+            let entry = &mut self.sprites[index];
+            entry.pending_svg_assets = entry.pending_svg_assets.saturating_sub(1);
+            if entry.pending_svg_assets == 0 {
+                entry.loaded = true;
+                let sprite = entry.sprite.clone();
+                let images = std::mem::take(&mut entry.svg_images);
+                events.push(LoadEvent::SpriteImages(sprite, images));
+            }
+            return;
+        }
+
+        self.svg_in_flight.remove(&icon_id);
+        self.pending_svg_jobs = self.pending_svg_jobs.saturating_sub(1);
+        match result {
+            Ok(img) => {
+                if let Some(cached) = self.svg_cache.get_mut(&icon_id) {
+                    cached.scale_bucket = cached.scale_bucket.max(scale_bucket);
+                    cached.in_flight_scale = cached.in_flight_scale.max(scale_bucket);
+                }
+                events.push(LoadEvent::SvgImage(img));
+            }
+            Err(error) => {
+                self.svg_failed.insert(icon_id.clone());
+                self.last_error = Some(error.clone());
+                events.push(LoadEvent::ResourceError(error.clone()));
+                events.push(LoadEvent::SvgIconFailed(icon_id, error));
+            }
+        }
+    }
+
+    /// Starts fetching and rasterizing `id` from a matching SVG sprite's
+    /// `{name}` URL template. Returns `true` when an SVG sprite owns the fetch
+    /// (so the caller should wait instead of emitting `StyleImageMissing`).
+    pub(crate) fn request_svg_icon(&mut self, id: &str) -> bool {
+        if self.svg_cache.contains_key(id) || self.svg_failed.contains(id) {
+            return false;
+        }
+        if self.svg_in_flight.contains(id) {
+            return true;
+        }
+
+        // Check non-default prefixed SVG sprites first, then a default SVG sprite.
+        let matched = self
+            .sprite_list
+            .iter()
+            .filter(|s| s.is_svg() && s.id != DEFAULT_SPRITE)
+            .find_map(|s| {
+                let local = s.local_name(id)?;
+                let url = s.template_url(local)?;
+                Some((s.clone(), url))
+            })
+            .or_else(|| {
+                self.sprite_list.iter().find(|s| s.is_svg() && s.id == DEFAULT_SPRITE).and_then(|s| {
+                    let local = s.local_name(id)?;
+                    let url = s.template_url(local)?;
+                    Some((s.clone(), url))
+                })
+            });
+
+        let Some((sprite, url)) = matched else {
+            return false;
+        };
+        let Some(svg) = &sprite.svg else {
+            return false;
+        };
+
+        let meta = SvgIconMetadata::from_template(svg.sdf);
+        let scale_bucket = self.desired_svg_scale(id, meta.sdf);
+        let style_load = self.style_load;
+        let sprite_load = self.sprites.iter().find(|e| e.id() == sprite.id).map_or(0, |e| e.load);
+
+        if let Some(decoded) = decode_svg_data_url(&url) {
+            if let Ok(bytes) = decoded {
+                self.svg_in_flight.insert(id.to_owned());
+                self.pending_svg_jobs += 1;
+                self.cache_and_rasterize_svg(
+                    sprite.id,
+                    id.to_owned(),
+                    style_load,
+                    sprite_load,
+                    Arc::new(bytes),
+                    meta,
+                    scale_bucket,
+                    false,
+                );
+                return true;
+            }
+            self.svg_failed.insert(id.to_owned());
+            return false;
+        }
+
+        let Some(file_source) = self.file_source.clone() else {
+            self.svg_failed.insert(id.to_owned());
+            return false;
+        };
+
+        self.svg_in_flight.insert(id.to_owned());
+        self.pending_svg_jobs += 1;
+        let replies = self.replies.clone();
+        let sprite_id = sprite.id.clone();
+        let icon_id = id.to_owned();
+        let req_icon_id = icon_id.clone();
+        let req = file_source.request(&Resource::image(&url), move |response| {
+            replies.push(Reply::SvgAssetFetched {
+                sprite_id: sprite_id.clone(),
+                icon_id: req_icon_id.clone(),
+                style_load,
+                sprite_load,
+                meta: meta.clone(),
+                scale_bucket,
+                eager: false,
+                response,
+            });
+        });
+        self.svg_requests.insert(icon_id, req);
+        true
+    }
+
+    /// Records that a layout needs `id` at physical scale bucket `scale`
+    /// (`1`, `2`, `4`, or `8`). If `id` is a cached non-SDF SVG icon currently
+    /// rasterized at a smaller bucket, starts re-rasterizing it from the cached
+    /// SVG bytes and returns `true`.
+    pub(crate) fn note_svg_scale(&mut self, id: &str, scale: u8) -> bool {
+        let clamped = svg_scale_bucket(f32::from(scale));
+        let requested = self.svg_requested_scales.entry(id.to_owned()).or_insert(1);
+        if clamped > *requested {
+            *requested = clamped;
+        }
+
+        let Some(cached) = self.svg_cache.get_mut(id) else {
+            return false;
+        };
+        if cached.meta.sdf || clamped <= cached.scale_bucket || clamped <= cached.in_flight_scale {
+            return false;
+        }
+
+        cached.in_flight_scale = clamped;
+        let sprite_id = cached.sprite_id.clone();
+        let sprite_load = cached.sprite_load;
+        let bytes = Arc::clone(&cached.bytes);
+        let meta = cached.meta.clone();
+        let style_load = self.style_load;
+        self.pending_svg_jobs += 1;
+        self.spawn_svg_rasterize(sprite_id, id.to_owned(), style_load, sprite_load, bytes, meta, clamped, false);
+        true
     }
 
     fn sprite_load(&mut self, id: &str, load: u64) -> Option<&mut SpriteLoad> {
@@ -671,13 +1185,22 @@ impl StyleLoader {
     /// keeps its images until the new ones arrive.
     pub(crate) fn set_pixel_ratio(&mut self, pixel_ratio: f32) -> Vec<LoadEvent> {
         let before = Resource::sprite_json("", self.pixel_ratio).url;
+        let svg_bucket_before = svg_scale_bucket(self.pixel_ratio);
         self.pixel_ratio = pixel_ratio;
         let mut events = Vec::new();
-        if Resource::sprite_json("", pixel_ratio).url == before {
-            return events;
+        if Resource::sprite_json("", pixel_ratio).url != before {
+            for sprite in self.sprite_list.clone() {
+                if !sprite.is_svg() {
+                    self.request_sprite(sprite, &mut events);
+                }
+            }
         }
-        for sprite in self.sprite_list.clone() {
-            self.request_sprite(sprite, &mut events);
+        let svg_bucket = svg_scale_bucket(pixel_ratio);
+        if svg_bucket > svg_bucket_before {
+            let ids: Vec<String> = self.svg_cache.keys().cloned().collect();
+            for id in ids {
+                self.note_svg_scale(&id, svg_bucket);
+            }
         }
         events
     }
@@ -689,9 +1212,10 @@ impl StyleLoader {
     }
 
     /// Whether every sprite of the parsed document loaded or failed for
-    /// good. False before a document parsed.
+    /// good. False before a document parsed or while lazy SVG fetches / scale
+    /// upgrades are in flight.
     pub(crate) fn sprites_loaded(&self) -> bool {
-        !self.sprites.is_empty() && self.sprites.iter().all(|entry| entry.loaded)
+        !self.sprites.is_empty() && self.sprites.iter().all(|entry| entry.loaded) && self.pending_svg_jobs == 0
     }
 
     /// Whether each source of `style` loaded its description, or has none to
@@ -781,7 +1305,17 @@ const DEFAULT_SPRITE: &str = "default";
 
 impl SpriteLoad {
     fn new(sprite: Option<Sprite>, load: u64) -> Self {
-        SpriteLoad { sprite, load, json: None, image: None, requests: Vec::new(), loaded: false, failing: [false; 2] }
+        SpriteLoad {
+            sprite,
+            load,
+            json: None,
+            image: None,
+            requests: Vec::new(),
+            loaded: false,
+            failing: [false; 2],
+            pending_svg_assets: 0,
+            svg_images: Vec::new(),
+        }
     }
 
     fn id(&self) -> &str {

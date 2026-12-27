@@ -17,6 +17,7 @@ mod roof_gallery;
 mod starfield;
 mod street_names;
 mod sunlight;
+mod svg_icons;
 mod true_width;
 mod weather;
 
@@ -44,6 +45,7 @@ pub(super) fn gallery() -> Vec<Entry> {
         Entry::of::<city_flights::CityFlights>(),
         Entry::of::<roof_gallery::RoofGallery>(),
         Entry::of::<heat_spread::HeatSpread>(),
+        Entry::of::<svg_icons::SvgIcons>(),
     ]
 }
 
@@ -117,6 +119,8 @@ mod tests {
 
         let mut effects = image_effects::ImageEffects::default();
         Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects neon style parses");
+        Style::from_json(style_reg, &svg_icons::SvgIcons::default().build_style_json())
+            .expect("svg-icons style parses");
         effects.look = "watercolor";
         Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects watercolor style parses");
 

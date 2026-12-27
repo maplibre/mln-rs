@@ -221,7 +221,7 @@ ureq = { workspace = true, features = [
   "rustls-no-provider",
 ] }
 
-# PNG, JPEG and WebP codecs, which the browser does on wasm, and the system
+# PNG, JPEG, WebP and SVG codecs, which the browser does on wasm, and the system
 # fonts' files and the device's languages.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The host's WebGPU devices and surfaces.
@@ -231,6 +231,8 @@ image-webp.workspace = true
 memmap2 = { workspace = true, optional = true }
 png.workspace = true
 sys-locale = { workspace = true, optional = true }
+usvg.workspace = true
+vello_cpu.workspace = true
 zune-jpeg.workspace = true
 
 # The scripts of the user's languages, for the system fonts of Windows,

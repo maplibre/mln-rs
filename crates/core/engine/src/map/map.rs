@@ -595,6 +595,16 @@ impl Map {
                     self.on_update();
                     self.emit(MapEvent::SpriteError(sprite, error));
                 }
+                LoadEvent::SvgImage(image) => {
+                    let _ = self.apply_loaded(Edit::AddImage(image));
+                }
+                LoadEvent::SvgIconFailed(id, error) => {
+                    tracing::error!(target: log_target::STYLE, icon_id = %id, error = %error, "Failed to load SVG icon");
+                    if self.style.image(&id).is_none() {
+                        self.emit(MapEvent::StyleImageMissing { id });
+                    }
+                    self.on_update();
+                }
                 LoadEvent::SourceDescribed { load, result: Err(error) } => {
                     tracing::error!(target: log_target::STYLE, source_id = %load.id, error = %error, "Failed to load a source");
                     self.on_resource_error(error);
@@ -718,10 +728,15 @@ impl Map {
                 }
             }
             RendererEvent::StyleImageMissing(id) => {
-                if self.style.image(&id).is_none() {
+                if self.style.image(&id).is_none() && !self.loader.request_svg_icon(&id) {
                     self.emit(MapEvent::StyleImageMissing { id });
                 }
                 self.on_update();
+            }
+            RendererEvent::StyleImageScale { id, scale } => {
+                if self.loader.note_svg_scale(&id, scale) {
+                    self.on_update();
+                }
             }
             RendererEvent::UnusedStyleImages(ids) => {
                 if self.unused_style_image_policy == UnusedStyleImagePolicy::Remove {

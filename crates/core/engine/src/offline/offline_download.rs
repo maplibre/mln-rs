@@ -556,6 +556,16 @@ impl OfflineDownload {
         if !parser.sprites.is_empty() {
             // Always request 1x and @2x sprite images for portability.
             for sprite in &parser.sprites {
+                if let Some(svg) = &sprite.svg {
+                    for asset in svg.assets.values() {
+                        if let mln_style::sprite::SvgAssetSource::Url(url) = &asset.source
+                            && downloads(url)
+                        {
+                            self.queue_resource(Resource::image(url));
+                        }
+                    }
+                    continue;
+                }
                 let sprite_url = &sprite.sprite_url;
                 self.queue_resource(Resource::sprite_image(sprite_url, 1.0));
                 self.queue_resource(Resource::sprite_image(sprite_url, 2.0));

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::image::StyleImage;
+use mln_style::sprite::Sprite;
 
 use crate::log_target;
 use crate::render::events::RendererEvent;
@@ -37,11 +38,17 @@ pub(crate) type ImageMap = VecMap<String, Arc<StyleImage>>;
 /// The images that a layout uses, by id.
 pub(crate) type ImageDependencies = HashMap<String, ImageType>;
 
+/// The maximum requested physical scale bucket (`1`, `2`, `4`, or `8`) per
+/// image id in a tile's layout, used to demand-scale multi-color SVG icons.
+pub(crate) type ImageScales = HashMap<String, u8>;
+
 /// One wait for images, across the resolves it takes.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ImageWait {
     /// The update in which the wait found images missing and asked for them.
     asked: Option<u64>,
+    /// The update in which the wait asked for a higher SVG scale bucket.
+    asked_scale: Option<u64>,
 }
 
 /// What a tile's image dependencies resolved to. A requested image absent
@@ -66,6 +73,11 @@ pub struct ImageStore {
     requested_images_cache_size: usize,
     /// The update each image was last asked for in.
     asked: VecMap<String, u64>,
+    /// Experimental SVG sprites in the active style, used to recognize which
+    /// image ids support demand-scaled SVG rasterization.
+    svg_sprites: Vec<Sprite>,
+    /// Highest physical scale bucket already requested for each SVG icon id.
+    asked_scales: HashMap<String, u8>,
     /// The orchestrator's updates, counted.
     update: u64,
     /// Whether this update asked for an image.
@@ -89,6 +101,8 @@ impl Default for ImageStore {
             requested: VecSet::new(),
             requested_images_cache_size: 0,
             asked: VecMap::new(),
+            svg_sprites: Vec::new(),
+            asked_scales: HashMap::default(),
             update: 0,
             asked_this_update: false,
             revision: 0,
@@ -137,6 +151,30 @@ impl ImageStore {
             self.loaded = loaded;
             self.revision += 1;
         }
+    }
+
+    /// Updates the active style's SVG sprite definitions so the store knows
+    /// which icons can be demand-scaled on the map thread.
+    pub(crate) fn set_sprites(&mut self, sprites: &[Sprite]) {
+        let svg_sprites: Vec<Sprite> = sprites.iter().filter(|sprite| sprite.is_svg()).cloned().collect();
+        if self.svg_sprites != svg_sprites {
+            self.svg_sprites = svg_sprites;
+            self.asked_scales.clear();
+            self.revision += 1;
+        }
+    }
+
+    fn is_svg_icon_id(&self, id: &str) -> bool {
+        if self.svg_sprites.is_empty() {
+            return false;
+        }
+        // Check prefixed sprites first, then fall back to a default SVG sprite.
+        for sprite in &self.svg_sprites {
+            if sprite.id != "default" && sprite.local_name(id).is_some() {
+                return true;
+            }
+        }
+        self.svg_sprites.iter().any(|sprite| sprite.id == "default")
     }
 
     pub(crate) fn is_loaded(&self) -> bool {
@@ -212,7 +250,19 @@ impl ImageStore {
     /// then `None`: before the sprite loads, a missing image may still come
     /// with it; after, the store asks for it and waits an update for the app
     /// to add it.
+    #[cfg(test)]
     pub(crate) fn resolve(&mut self, wants: &ImageDependencies, wait: &mut ImageWait) -> Option<ResolvedImages> {
+        self.resolve_with_scales(wants, &ImageScales::default(), wait)
+    }
+
+    /// Like [`Self::resolve`], also checking `scales` for multi-color SVG
+    /// icons that need a higher physical raster scale bucket.
+    pub(crate) fn resolve_with_scales(
+        &mut self,
+        wants: &ImageDependencies,
+        scales: &ImageScales,
+        wait: &mut ImageWait,
+    ) -> Option<ResolvedImages> {
         let mut missing: Vec<&String> = wants.keys().filter(|id| !self.images.contains_key(*id)).collect();
         if !missing.is_empty() {
             if !self.loaded {
@@ -225,6 +275,16 @@ impl ImageStore {
                 None => {
                     missing.sort_unstable();
                     for id in missing {
+                        if let Some(&scale) = scales.get(id)
+                            && scale > 1
+                            && self.is_svg_icon_id(id)
+                        {
+                            let asked = self.asked_scales.entry(id.clone()).or_insert(0);
+                            if scale > *asked {
+                                *asked = scale;
+                                self.events.push(RendererEvent::StyleImageScale { id: id.clone(), scale });
+                            }
+                        }
                         self.requested.insert(id.clone());
                         // Once per update, however many tiles miss it.
                         if self.asked.insert(id.clone(), self.update) != Some(self.update) {
@@ -233,6 +293,49 @@ impl ImageStore {
                     }
                     wait.asked = Some(self.update);
                     self.asked_this_update = true;
+                    return None;
+                }
+            }
+        }
+
+        // Check whether any resolved non-SDF SVG icon needs a higher scale
+        // bucket than its current raster.
+        if !scales.is_empty() && !self.svg_sprites.is_empty() {
+            let mut upgrades: Vec<(&String, u8)> = wants
+                .keys()
+                .filter_map(|id| {
+                    let &needed = scales.get(id)?;
+                    if needed <= 1 || !self.is_svg_icon_id(id) {
+                        return None;
+                    }
+                    let image = self.images.get(id)?;
+                    if image.sdf || f32::from(needed) <= image.pixel_ratio + 0.25 {
+                        return None;
+                    }
+                    Some((id, needed))
+                })
+                .collect();
+
+            if !upgrades.is_empty() {
+                if !self.loaded {
+                    return None;
+                }
+                upgrades.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                let mut newly_asked = false;
+                for (id, scale) in upgrades {
+                    let asked = self.asked_scales.entry(id.clone()).or_insert(0);
+                    if scale > *asked {
+                        *asked = scale;
+                        self.events.push(RendererEvent::StyleImageScale { id: id.clone(), scale });
+                        newly_asked = true;
+                    }
+                }
+                if newly_asked {
+                    wait.asked_scale = Some(self.update);
+                    self.asked_this_update = true;
+                    return None;
+                }
+                if wait.asked_scale == Some(self.update) {
                     return None;
                 }
             }
@@ -275,6 +378,8 @@ impl ImageStore {
         self.requested.clear();
         self.requested_images_cache_size = 0;
         self.asked.clear();
+        self.svg_sprites.clear();
+        self.asked_scales.clear();
         self.loaded = false;
         self.revision += 1;
         self.images_version += 1;

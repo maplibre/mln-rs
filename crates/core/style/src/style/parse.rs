@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::collections::VecSet;
 use crate::constants::DEFAULT_TRANSITION_DURATION;
 use crate::conversion::borrowed::{Json, JsonObject, borrowed_json_to_value, member, members};
+use crate::conversion::sprite::convert_sprite_with;
 use crate::conversion::{Convertible, Error, convert};
 use crate::expression::GlobalStateMap;
 use crate::font_face::{FontFace, FontFaceRange, FontFaces, FontVariation};
@@ -359,7 +360,11 @@ impl Parser {
                 }
 
                 let mut error = Error::default();
-                let Some(sprite) = convert::<Sprite>(&Convertible::from(sprite_value), &mut error) else {
+                let Some(sprite) = convert_sprite_with(
+                    &Convertible::from(sprite_value),
+                    self.registry.experimental_style(),
+                    &mut error,
+                ) else {
                     tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
                     continue;
                 };

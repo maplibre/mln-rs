@@ -1,0 +1,72 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 128
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1,
+  "sprite": [
+    {
+      "id": "svg",
+      "org.maplibre.mlnrs:type": "svg",
+      "org.maplibre.mlnrs:assets": {
+        "shield": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"28\" height=\"28\" viewBox=\"0 0 28 28\"><defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#38bdf8\"/><stop offset=\"100%\" stop-color=\"#1d4ed8\"/></linearGradient></defs><path d=\"M4 5h20v10c0 6-10 10-10 10S4 21 4 15V5z\" fill=\"url(#bg)\" stroke=\"#0f172a\" stroke-width=\"1.6\"/><rect x=\"4.8\" y=\"5.8\" width=\"18.4\" height=\"4.5\" fill=\"#ef4444\"/><circle cx=\"14\" cy=\"16\" r=\"3.2\" fill=\"#ffffff\"/></svg>",
+        "pin": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Cpath%20d%3D%22M14%202C8.5%202%204%206.5%204%2012c0%206.8%2010%2014%2010%2014s10-7.2%2010-14c0-5.5-4.5-10-10-10z%22%20fill%3D%22%2310b981%22%20stroke%3D%22%23064e3b%22%20stroke-width%3D%221.6%22%2F%3E%3Ccircle%20cx%3D%2214%22%20cy%3D%2212%22%20r%3D%224%22%20fill%3D%22%23ffffff%22%2F%3E%3C%2Fsvg%3E",
+        "arrow": {
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"28\" height=\"28\" viewBox=\"0 0 28 28\"><polygon points=\"14,2 25,25 14,19 3,25\" fill=\"#000000\"/></svg>",
+          "sdf": true
+        }
+      }
+    }
+  ],
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [-28, 0] },
+            "properties": { "icon": "svg:shield", "color": "#000000" }
+          },
+          {
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [0, 0] },
+            "properties": { "icon": "svg:pin", "color": "#000000" }
+          },
+          {
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [28, 0] },
+            "properties": { "icon": "svg:arrow", "color": "#7c3aed" }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": { "background-color": "#f8fafc" }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": ["get", "icon"],
+        "icon-size": 2.0,
+        "icon-allow-overlap": true
+      },
+      "paint": {
+        "icon-color": ["get", "color"],
+        "icon-halo-color": "#fbbf24",
+        "icon-halo-width": 2.0
+      }
+    }
+  ]
+}

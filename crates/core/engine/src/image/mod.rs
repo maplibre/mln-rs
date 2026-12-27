@@ -23,6 +23,7 @@ mod png_reader;
 pub(crate) mod png_writer;
 pub(crate) mod premultiply;
 pub mod sprite;
+pub(crate) mod svg;
 #[cfg(not(target_family = "wasm"))]
 mod webp_reader;
 
