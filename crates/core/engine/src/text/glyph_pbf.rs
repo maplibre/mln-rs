@@ -125,7 +125,7 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
         let Ok(bitmap) = AlphaImage::from_slice(size, glyph_data) else {
             return Ok(None);
         };
-        glyph.bitmap = bitmap;
+        glyph.bitmap = crate::text::glyph::GlyphBitmap::Alpha(bitmap);
     }
 
     Ok(Some(glyph))
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(69, sdf.id.code);
         let mut expected = AlphaImage::new(Size::new(7, 7));
         expected.fill(b'x');
-        assert_eq!(expected, sdf.bitmap);
+        assert_eq!(crate::text::glyph::GlyphBitmap::Alpha(expected), sdf.bitmap);
         assert_eq!(1, sdf.metrics.width);
         assert_eq!(1, sdf.metrics.height);
         assert_eq!(20.0, sdf.metrics.left);

@@ -49,13 +49,13 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_radius)
     const auto radius       = props.radius;
 #else
-    const auto radius       = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius       = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 20u, drawable.radius_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_stroke_width)
     const auto stroke_width = props.stroke_width;
 #else
-    const auto stroke_width = unpack_mix_float(vertx.stroke_width, drawable.stroke_width_t);
+    const auto stroke_width = row_number(ROW_DATA, vertx.feature, drawable.row_layout, 28u, drawable.stroke_width_t);
 #endif
 
     const float2 circle_center = float2(vertx.pos);
@@ -155,25 +155,25 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .antialiasblur  = antialiasblur,
 
 #if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .color          = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 4u, drawable.color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_radius)
         .radius         = radius,
 #endif
 #if !defined(HAS_UNIFORM_u_blur)
-        .blur           = half(unpack_mix_float(vertx.blur, drawable.blur_t)),
+        .blur           = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 12u, drawable.blur_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+        .opacity        = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 16u, drawable.opacity_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_color)
-        .stroke_color   = half4(unpack_mix_color(vertx.stroke_color, drawable.stroke_color_t)),
+        .stroke_color   = half4(row_color(ROW_DATA, vertx.feature, drawable.row_layout, 8u, drawable.stroke_color_t)),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_width)
         .stroke_width   = half(stroke_width),
 #endif
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-        .stroke_opacity = half(unpack_mix_float(vertx.stroke_opacity, drawable.stroke_opacity_t)),
+        .stroke_opacity = half(row_number(ROW_DATA, vertx.feature, drawable.row_layout, 24u, drawable.stroke_opacity_t)),
 #endif
 #if defined(TERRAIN)
         .visibility     = visibility,
@@ -222,10 +222,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
 
     const float extrude_length = length(in.extrude);
-    const float antialiased_blur = -max(blur, in.antialiasblur);
-    const float opacity_t = smoothstep(0.0, antialiased_blur, extrude_length - 1.0);
+    const float blur_radius = max(max(blur, in.antialiasblur), 1e-4);
+    const float opacity_t = smoothstep(0.0, blur_radius, 1.0 - extrude_length);
     const float color_t = (stroke_width < 0.01) ? 0.0 :
-        smoothstep(antialiased_blur, 0.0, extrude_length - radius / (radius + stroke_width));
+        smoothstep(-blur_radius, 0.0, extrude_length - radius / (radius + stroke_width));
 
 #if defined(TERRAIN)
     const float4 shaded = float4(opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t) * in.visibility);
@@ -237,7 +237,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(shaded, ndotl, props.lighting_mix, paintParams), in.position.w, paintParams));
+    return half4(mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix, paintParams), in.position.w, in.position.xy, paintParams));
 }
 ",
 );

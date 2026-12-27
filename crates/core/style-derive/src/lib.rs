@@ -760,6 +760,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let transitioning_methods = evaluated_methods(krate, &all, &quote! { .value() });
     let possibly_evaluated_methods = evaluated_methods(krate, &all, &quote! {});
     let constants_mask = constants_mask(&all);
+    let row_fields = properties.iter().filter(|p| p.kind.data_driven()).map(|p| &p.field);
     let wire_transitionable = wire(set, &quote! { #stage::Transitionable }, &styled);
     let table = table(set);
     let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
@@ -822,12 +823,16 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
                 evaluated.constants_mask()
             }
 
+            fn has_feature_transition(_evaluated: &Self::PossiblyEvaluated) -> bool {
+                false #(|| _evaluated.#row_fields.transition_progress().is_some())*
+            }
+
             fn collect_evaluated_global_state_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut #refs) {
-                evaluated.collect_global_state_refs(refs);
+                #(evaluated.#fields.collect_global_state_refs(refs);)*
             }
 
             fn collect_evaluated_host_function_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut #refs) {
-                evaluated.collect_host_function_refs(refs);
+                #(evaluated.#fields.collect_host_function_refs(refs);)*
             }
         }
 

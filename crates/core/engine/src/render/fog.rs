@@ -1,8 +1,8 @@
-//! Sky fog for flat maps and terrain.
+//! Sky fog for ground and standing layers.
 
 use mln_style::color::Color;
 
-use crate::camera::View;
+use crate::camera::{VerticalPerspectiveProjection, View};
 use crate::render::sky::EvaluatedSky;
 
 /// Frame-wide inputs to the fragment shader's `mln_fog` helper.
@@ -12,7 +12,11 @@ pub(crate) struct Fog {
     pub(crate) fog_color: [f32; 4],
     /// Linear and premultiplied, as `fog_color`.
     pub(crate) horizon_color: [f32; 4],
-    /// Camera distances to sea level and the far plane, in pixels.
+    /// Sky color in premultiplied sRGB, as in the sky pass.
+    pub(crate) sky_color: [f32; 4],
+    /// The flat sky gradient over ground during a projection transition.
+    pub(crate) sky_gradient: [f32; 4],
+    /// Camera distances at which fog depth is zero and one, in pixels.
     pub(crate) depth_range: [f32; 2],
     /// Where in the depth the fog starts, from 0 to 1. At 1 there is no fog.
     pub(crate) ground_blend: f32,
@@ -26,6 +30,8 @@ impl Fog {
     pub(crate) const NONE: Fog = Fog {
         fog_color: [0.0; 4],
         horizon_color: [0.0; 4],
+        sky_color: [0.0; 4],
+        sky_gradient: [0.0; 4],
         depth_range: [0.0; 2],
         ground_blend: 1.0,
         horizon_blend: 1.0,
@@ -39,16 +45,50 @@ impl Fog {
 
 /// The fog visible in this view.
 ///
-/// The fog's depth runs from the camera's distance to sea level to the far
-/// plane. At low pitch the far plane sits just beyond the top of the
-/// viewport, so fade in from 60° to 70° to avoid fogging nearby ground.
-/// The globe's atmosphere takes over as the projection changes.
+/// At low pitch the far plane sits just beyond the top of the viewport,
+/// so fade in from 60° to 70° to avoid fogging nearby ground.
 pub(crate) fn evaluate(sky: Option<&EvaluatedSky>, view: &View) -> Fog {
     let Some(sky) = sky else {
         return Fog::NONE;
     };
     let pitch = view.upright_pitch_and_roll().0.to_degrees();
-    let opacity = ((pitch - 60.0) / 10.0).clamp(0.0, 1.0) * (1.0 - view.projection_transition()).clamp(0.0, 1.0);
+    let mut opacity = ((pitch - 60.0) / 10.0).clamp(0.0, 1.0);
+    let ground_blend = sky.fog_ground_blend.uniform().clamp(0.0, 1.0);
+    if opacity <= 0.0 || ground_blend >= 1.0 {
+        return Fog::NONE;
+    }
+
+    let mut range = [view.camera_to_sea_level_distance(), view.ground_far_z()];
+    let mut sky_gradient = [0.0; 4];
+    let globe = view.projection_transition();
+    if globe > 0.0 {
+        let camera = view.globe_camera_position().length();
+        let altitude = super::sky_pass::atmosphere_altitude_blend(camera - 1.0);
+        let atmosphere = sky.atmosphere_blend.uniform().clamp(0.0, 1.0).max(sky.resolved_atmosphere_rim_blend());
+        let visible = (1.0 - altitude) * (1.0 - altitude * f64::from(atmosphere));
+
+        // The ray to the limb is tangent to the surface. When the center
+        // lies beyond it, no visible ground is farther than the center.
+        let surface = 1.0 + view.center_altitude().min(0.0) / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS;
+        let horizon = ((camera - surface) * (camera + surface)).max(0.0).sqrt() * view.globe_radius();
+        let center = view.camera_to_center_distance();
+        if horizon > center {
+            opacity *= (1.0 - globe) + globe * visible;
+            if globe < 1.0 {
+                // Curved ground can extend into the flat sky. Continue
+                // its gradient past the flat far plane, fading its slope
+                // as the flat horizon gives way to the globe's limb.
+                let band = f64::from(*sky.sky_horizon_blend.uniform()) * f64::from(view.size().height) * 0.5;
+                let scale = (1.0 - globe) / band.max(1e-6);
+                let normal = view.up_the_map() * scale;
+                sky_gradient =
+                    [normal.x as f32, -normal.y as f32, (view.sky_horizon() * scale) as f32, range[1].recip() as f32];
+            }
+            range = blend_depth_ranges(range, [center, horizon], globe);
+        } else {
+            opacity *= 1.0 - globe;
+        }
+    }
     if opacity <= 0.0 {
         return Fog::NONE;
     }
@@ -56,10 +96,24 @@ pub(crate) fn evaluate(sky: Option<&EvaluatedSky>, view: &View) -> Fog {
     Fog {
         fog_color: linear(sky.fog_color.uniform(), opacity),
         horizon_color: linear(sky.horizon_color.uniform(), opacity),
-        depth_range: [view.camera_to_sea_level_distance() as f32, view.ground_far_z() as f32],
-        ground_blend: sky.fog_ground_blend.uniform().clamp(0.0, 1.0),
+        sky_color: sky.sky_color.uniform().to_premultiplied().map(|v| v * opacity),
+        sky_gradient,
+        depth_range: range.map(|v| v as f32),
+        ground_blend,
         horizon_blend: sky.horizon_fog_blend.uniform().clamp(0.0, 1.0),
     }
+}
+
+/// Perspective depth is a - b / w. Blend the coefficients once per frame
+/// and recover the distances where the blended depth is zero and one.
+fn blend_depth_ranges(flat: [f64; 2], curved: [f64; 2], t: f64) -> [f64; 2] {
+    if t >= 1.0 || flat[1] <= flat[0] {
+        return curved;
+    }
+    let a = (1.0 - t) * flat[1] / (flat[1] - flat[0]);
+    let b = t * curved[1] / (curved[1] - curved[0]);
+    let slope = a * flat[0] + b * curved[0];
+    [slope / (a + b), slope / (a + b - 1.0)]
 }
 
 /// `color` in linear sRGB components through a gamma of 2.2, premultiplied by
@@ -108,10 +162,8 @@ mod tests {
         state
     }
 
-    /// The fog fades in from 60° to 70° of pitch, and out as the view turns
-    /// to the globe; there is none without a sky.
     #[test]
-    fn the_fog_fades_in_with_the_pitch_and_out_toward_the_globe() {
+    fn near_the_surface_fog_fades_in_with_pitch_in_both_projections() {
         let between = |transition| {
             ViewProjection::between(MapProjection::mercator(), MapProjection::vertical_perspective(), transition)
                 .unwrap()
@@ -122,8 +174,8 @@ mod tests {
             (Some(sky()), 65.0, ViewProjection::mercator(), Some(0.5)),
             (Some(sky()), 70.0, ViewProjection::mercator(), Some(1.0)),
             (Some(sky()), 85.0, ViewProjection::mercator(), Some(1.0)),
-            (Some(sky()), 85.0, between(0.25), Some(0.75)),
-            (Some(sky()), 85.0, ViewProjection::vertical_perspective(), None),
+            (Some(sky()), 85.0, between(0.25), Some(1.0)),
+            (Some(sky()), 85.0, ViewProjection::vertical_perspective(), Some(1.0)),
             (None, 85.0, ViewProjection::mercator(), None),
         ];
         for (sky, pitch, projection, expected) in cases {

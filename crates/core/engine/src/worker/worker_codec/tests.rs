@@ -133,7 +133,7 @@ fn answer(dependencies: &Dependencies) -> Resolved {
     let mut glyph_map = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
         let font_glyphs = glyph_map.entry(font_stack_hash(font_stack)).or_default();
-        for id in ids {
+        for id in ids.keys() {
             let glyph = glyphs.iter().find(|glyph| glyph.id == *id).cloned().map(Arc::new);
             font_glyphs.insert(*id, glyph);
         }
@@ -153,8 +153,8 @@ fn answer(dependencies: &Dependencies) -> Resolved {
         };
     }
     let mut atlas = DynamicTextureAtlas::default();
-    let glyph_page = atlas.pack_glyphs(&glyph_map);
-    let image_page = atlas.pack_images(&icon_map, &pattern_map);
+    let (glyph_page, image_page) =
+        atlas.pack_tile(&glyph_map, &crate::text::glyph::ColorGlyphMap::new(), &icon_map, &pattern_map);
     let missing_images = image_page.missing(&dependencies.images);
     Resolved {
         glyphs: glyph_page.positions,
@@ -635,11 +635,11 @@ fn data_input(data: &DataInput) -> DataInput {
 #[test]
 fn answers_cross_without_pixels() {
     let mut map = MapCodec::new(crate::tests::registry());
-    let ids = (0..256).map(crate::text::glyph::GlyphID::new).collect();
+    let ids = (0..256).map(|code| (crate::text::glyph::GlyphID::new(code), 0)).collect();
     let dependencies = Dependencies {
         glyphs: crate::text::glyph::GlyphDependencies {
             glyphs: [(vec!["Open Sans Regular".to_owned()], ids)].into_iter().collect(),
-            shapes: mln_style::collections::VecMap::default(),
+            ..Default::default()
         },
         images: [("interstate_1".to_owned(), ImageType::Icon)].into_iter().collect(),
         unavailable_images: VecSet::new(),

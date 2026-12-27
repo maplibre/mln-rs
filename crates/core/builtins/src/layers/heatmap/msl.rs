@@ -30,12 +30,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if defined(HAS_UNIFORM_u_weight)
     const auto weight = props.weight;
 #else
-    const auto weight = unpack_mix_float(vertx.weight, drawable.weight_t);
+    const auto weight = unpack_mix_float(row_quad(ROW_DATA, vertx.feature).zw, drawable.weight_t);
 #endif
 #if defined(HAS_UNIFORM_u_radius)
-    const auto radius = props.radius;
+    const auto radius = min(props.radius, 2048.0f);
 #else
-    const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
+    const auto radius = min(unpack_mix_float(row_quad(ROW_DATA, vertx.feature).xy, drawable.radius_t), 2048.0f);
 #endif
 
 "#,
@@ -53,7 +53,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     // weight * u_intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
     // Which solves to:
     // S = sqrt(-2.0 * log(ZERO / (weight * u_intensity * GAUSS_COEF))) / 3.0
-    const float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
+    const float S = sqrt(max(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF)), 0.0)) / 3.0;
 
     // Pass the varying in units of radius
     const float2 extrude = S * unscaled_extrude;
@@ -75,7 +75,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float ele = 0.0;
 #endif
 #if defined(PROJECTION_GLOBE)
-    const float3 center_vector = projectToSphere(circle_center, float2(0.0, 0.0), projection);
+    const float3 center_vector = projectToSphere(circle_center + projection.translate, float2(0.0, 0.0), projection);
     const float3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale, projection);
     const float4 position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele, projection);
 #else
@@ -193,7 +193,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)), paintParams);
     }
-    return half4(mln_fog(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, paintParams));
+    return half4(mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix, paintParams), inv_w, in.position.xy, paintParams));
 }
 "
     ),
@@ -229,12 +229,12 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(v.weight, drawable.weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, v.feature).zw, drawable.weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(v.radius, drawable.radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, v.feature).xy, drawable.radius_t);
 #endif
     float2 corner = float2(v.corner);
     float2 startPos = float2(v.start_pos);
@@ -256,22 +256,17 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #endif
     float4 edge = float4(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
-#if defined(TERRAIN) || defined(PROJECTION_GLOBE)
 #ifdef TERRAIN
         float3 eles = v.ground_height.xyz;
-#else
-        float3 eles = float3(0.0);
-#endif
         float4 pa = projectTileWithElevation(startPos, eles.x, projection);
         float4 pb = projectTileWithElevation(endPos, eles.y, projection);
         float4 pc = projectTileWithElevation(float2(v.third_pos), eles.z, projection);
         edge.w = dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0 ? density : -density;
 #else
-        // Flat fills are emitted clockwise on screen (front_facing == false).
         edge.w = -density;
 #endif
     }
@@ -323,7 +318,8 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
         float radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(midY, projection);
         scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
 #endif
-        float sigma = max(radius, 1.0) * scale / 3.0;
+        float clampedRadius = clamp(radius, 1.0f, 2048.0f);
+        float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -337,7 +333,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
         // quarter.
         offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * len;
         edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -351,7 +347,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
     }
     float2 flatPos = pos + shift * drawable.extrude_scale;
 #ifdef PROJECTION_GLOBE
-    float3 sphere = projectToSphere(pos, pos, projection);
+    float3 sphere = projectToSphere(pos + projection.translate, pos, projection);
     if (corner.y != 0.0) {
         sphere = globeRotateVector(sphere, shift * drawable.globe_extrude_scale, projection);
     }
@@ -369,8 +365,7 @@ FragmentStage vertex vertexMain(thread const VertexStage v [[stage_in]] MLN_VERT
 #ifdef HEATMAP_POLYGON
 float mass(float2 uv, texture2d<float> table, sampler s) {
     float2 coord = (uv * 32.0 + 0.5) / 33.0;
-    float2 packedMass = table.sample(s, coord, level(0.0)).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+    return table.sample(s, coord, level(0.0)).r;
 }
 
 float tail(float t, float h, float dt, float dh, texture2d<float> table, sampler s) {

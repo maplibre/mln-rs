@@ -15,10 +15,9 @@ name = "mln_webgpu"
 # The doc comments have no examples to run.
 doctest = false
 
-[dependencies]
-mln_gfx = { workspace = true, features = ["wgsl"] }
-
+# WebGPU exists on wasm only; elsewhere the crate is empty.
 [target.'cfg(target_family = "wasm")'.dependencies]
+mln_gfx = { workspace = true, features = ["wgsl"] }
 js-sys.workspace = true
 tracing.workspace = true
 wasm-bindgen.workspace = true

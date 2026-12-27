@@ -11,7 +11,7 @@ use naga::front::wgsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{ResourceBinding, ShaderStage};
 
-const SHEET_PATH: &str = "src/lab/probes/forecast/sheet.wgsl";
+const SHEET_PATH: &str = "src/app/demos/forecast/sheet.wgsl";
 
 const COMPUTE_UNIFORM_ENTRY: &str = r"
 struct Params { time: f32, _p0: f32, _p1: f32, _p2: f32 }

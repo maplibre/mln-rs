@@ -1,0 +1,116 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Line heatmap at pitch 80, with data out to near the horizon: far features shrink toward the horizon, nothing draws above it, and near ones keep their width.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85
+    }
+  },
+  "center": [
+    0,
+    -12
+  ],
+  "zoom": 3,
+  "pitch": 80,
+  "bearing": 30,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -20,
+                  -20
+                ],
+                [
+                  -20,
+                  70
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0,
+                  -20
+                ],
+                [
+                  0,
+                  70
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  20,
+                  -20
+                ],
+                [
+                  20,
+                  70
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -30,
+                  0
+                ],
+                [
+                  30,
+                  0
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 15
+      },
+      "layout": {
+        "heatmap-geometry-mode": "line"
+      }
+    }
+  ]
+}

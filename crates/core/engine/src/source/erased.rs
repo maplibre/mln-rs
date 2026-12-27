@@ -154,7 +154,7 @@ impl<T: SourceType> ErasedSourceType for Entry<T> {
     }
 
     fn offline(&self, source: &Source) -> OfflineResources {
-        data::<T>(source).map(T::offline).unwrap_or_default()
+        data::<T>(source).map_or_default(T::offline)
     }
 
     fn offline_tileset(&self, source: &Source, tilejson: &[u8]) -> Result<Tileset, String> {

@@ -55,31 +55,31 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = row_number(in.feature, drawable.row_layout, 20u, drawable.radius_t);
     out.radius = radius;
 #endif
 
 #ifdef HAS_UNIFORM_u_stroke_width
     let stroke_width = props.stroke_width;
 #else
-    let stroke_width = unpack_mix_float(in.stroke_width, drawable.stroke_width_t);
+    let stroke_width = row_number(in.feature, drawable.row_layout, 28u, drawable.stroke_width_t);
     out.stroke_width = stroke_width;
 #endif
 
 #ifndef HAS_UNIFORM_u_color
-    out.color = unpack_mix_color(in.color, drawable.color_t);
+    out.color = row_color(in.feature, drawable.row_layout, 4u, drawable.color_t);
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.blur = row_number(in.feature, drawable.row_layout, 12u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.opacity = row_number(in.feature, drawable.row_layout, 16u, drawable.opacity_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_color
-    out.stroke_color = unpack_mix_color(in.stroke_color, drawable.stroke_color_t);
+    out.stroke_color = row_color(in.feature, drawable.row_layout, 8u, drawable.stroke_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_stroke_opacity
-    out.stroke_opacity = unpack_mix_float(in.stroke_opacity, drawable.stroke_opacity_t);
+    out.stroke_opacity = row_number(in.feature, drawable.row_layout, 24u, drawable.stroke_opacity_t);
 #endif
 
     let radius_with_stroke = radius + stroke_width;
@@ -248,15 +248,15 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let stroke_opacity = in.stroke_opacity;
 #endif
-    let antialiased_blur = -max(blur, antialiasblur);
+    let blur_radius = max(max(blur, antialiasblur), 1e-4);
 
-    let opacity_t = smoothstep(0.0, antialiased_blur, extrude_length - 1.0);
+    let opacity_t = smoothstep(0.0, blur_radius, 1.0 - extrude_length);
 
     var color_t: f32;
     if (stroke_width < 0.01) {
         color_t = 0.0;
     } else {
-        color_t = smoothstep(antialiased_blur, 0.0, extrude_length - radius / (radius + stroke_width));
+        color_t = smoothstep(-blur_radius, 0.0, extrude_length - radius / (radius + stroke_width));
     }
 
     let final_color = mix(color * opacity, stroke_color * stroke_opacity, color_t);
@@ -270,7 +270,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let shaded = opacity_t * final_color;
 #endif
-    return mln_fog(mln_light(shaded, ndotl, props.lighting_mix), in.position.w);
+    return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), in.position.w, in.position.xy);
 }
 ";
 

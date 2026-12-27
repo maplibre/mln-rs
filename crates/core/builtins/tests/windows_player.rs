@@ -221,27 +221,32 @@ fn gpu_frames_share_textures_of_the_videos_colors() {
 fn a_paused_seek_sends_the_frame_there() {
     let (slot, mut player) = open(fixture(), false);
     let first = wait_for(&slot, 0, |_| true);
-    player.pause();
-    let mut seen = first.generation;
-    for time in [0.8, 0.2] {
-        player.seek(Duration::from_secs_f64(time));
+    let wait_at = |seen, time: f64| {
         let newest = wait_for(&slot, seen, |newest| newest.frame.time.is_some_and(|at| (at - time).abs() < 0.05));
         assert_cpu_frame(&newest);
-        seen = newest.generation;
+        newest.generation
+    };
+
+    // Seeking to the current position must also send a frame.
+    player.pause();
+    let mut seen = first.generation;
+    for time in [0.8, 0.2, 0.2] {
+        player.seek(Duration::from_secs_f64(time));
+        seen = wait_at(seen, time);
     }
-    // Seeking again to the current position while paused must not latch frame
-    // delivery, and resuming during an in-flight seek must not expose the
-    // pre-seek frame at the new timestamp.
-    player.seek(Duration::from_secs_f64(0.2));
-    let same = wait_for(&slot, seen, |newest| newest.frame.time.is_some_and(|at| (at - 0.2).abs() < 0.05));
-    assert_cpu_frame(&same);
+
+    // Resuming during a seek must not expose the old pixels at the new time.
     player.seek(Duration::from_secs_f64(0.8));
     player.play();
-    let resumed = wait_for(&slot, same.generation, |newest| {
+    let resumed = wait_for(&slot, seen, |newest| {
         assert_cpu_frame(newest);
         newest.frame.time.is_some_and(|at| at > 0.6)
     });
-    assert_cpu_frame(&resumed);
+
+    // Pausing again as soon as that frame arrives must still allow a seek.
+    player.pause();
+    player.seek(Duration::from_secs_f64(0.2));
+    wait_at(resumed.generation, 0.2);
 }
 
 /// A minimal valid 0.1s silent 44.1kHz mono 16-bit PCM WAV (audio-only).

@@ -326,7 +326,7 @@ impl Layer for RenderBackgroundLayer {
         } else {
             Evaluation::OPAQUE
         };
-        let solid = (!pattern && opacity > 0.0).then(|| color * opacity);
+        let solid = (!pattern && opacity > 0.0).then_some(color * opacity);
         Evaluation {
             solid,
             drapes_by_zoom: opacity > 0.0 && pattern,

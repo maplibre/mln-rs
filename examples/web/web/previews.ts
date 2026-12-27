@@ -159,8 +159,6 @@ export function startPreviewSession(
           preview: {
             id,
             canvas: offscreen,
-            style: style.source,
-            terrain: style.terrain,
             camera: cameraFor(style),
           },
         },

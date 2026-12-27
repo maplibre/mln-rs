@@ -322,7 +322,7 @@ fn parse_caching(resource: &Resource, status: i64, stale: bool, headers: &Parsed
         // with `Cache-Control`: it stays one, stale at once.
         caching = Caching { expires: Some(now()), must_revalidate: true };
     } else if matches!(status, 200 | 204 | 206 | 304) || (status == 404 && resource.kind == Kind::Tile) {
-        let cache_control = headers.cache_control.as_deref().map(CacheControl::parse).unwrap_or_default();
+        let cache_control = headers.cache_control.as_deref().map_or_default(CacheControl::parse);
         // A 304's heuristic counts from when the copy it renews changed.
         let prior_modified = resource.prior.as_ref().and_then(|prior| prior.modified);
         let last_modified = if not_modified { headers.modified.or(prior_modified) } else { headers.modified };

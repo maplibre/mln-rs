@@ -214,6 +214,63 @@ fn fallback_font_faces_need_a_url_and_valid_ranges() {
     assert!(parse_fallback_font_faces(r#"[{"url": "a.ttf", "unicode-range": ["U+XYZ-FF"]}]"#).is_err());
 }
 
+#[test]
+fn font_options_require_the_experimental_registry_and_prefix() {
+    use crate::font_face::{FontPalette, FontVariation};
+
+    let json = r##"{
+        "version": 8,
+        "font-faces": {
+            "Light": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "light"}],
+            "Dark": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": "dark",
+                      "org.maplibre.mlnrs:font-feature-settings": {
+                          "zero": 1, "cv01": 2, "liga": 0, "bad": 1, "a\tbz": 1, "frac": -1, "tnum": 0.5, "smcp": 4294967296
+                      },
+                      "org.maplibre.mlnrs:font-variation-settings": {
+                          "wght": 550, "slnt": -7.5, "FILL": 1, "longer": 1, "a\tbz": 1, "GRAD": "2", "opsz": 1e50
+                      },
+                      "org.maplibre.mlnrs:override-colors": {"2": "#00ff00", "65535": "#ffaa00", "0": "rgba(255, 0, 0, 0.5)"}}],
+            "Index": [{"url": "a.ttf", "org.maplibre.mlnrs:base-palette": 3}],
+            "Plain": [{"url": "a.ttf", "font-variation-settings": {"wght": 700}, "font-feature-settings": {"zero": 1},
+                       "base-palette": 1, "override-colors": {"0": "red"}}],
+            "Invalid": {"url": "a.ttf"}
+        }
+    }"##;
+    let mut standard = Parser::new(&StyleRegistry::with_builtins());
+    standard.parse(json).unwrap();
+    let faces = standard.font_faces.unwrap();
+    assert_eq!(faces.len(), 4);
+    for face in faces.iter() {
+        assert_eq!(face.palette, FontPalette::Index(0));
+        assert_eq!(face.palette_overrides, []);
+        assert_eq!(face.variations, []);
+        assert_eq!(face.features, []);
+    }
+
+    let mut parser = Parser::new(&StyleRegistry::experimental_builtins());
+    parser.parse(json).unwrap();
+    let faces = parser.font_faces.unwrap();
+    assert_eq!(faces.len(), 4);
+    let by_name = |name: &str| faces.iter().find(|f| f.name == name).unwrap();
+    assert_eq!(by_name("Light").palette, FontPalette::Light);
+    assert_eq!(by_name("Dark").palette, FontPalette::Dark);
+    assert_eq!(by_name("Dark").palette_overrides, vec![(0, [255, 0, 0, 128]), (2, [0, 255, 0, 255])]);
+    assert_eq!(by_name("Index").palette, FontPalette::Index(3));
+    assert_eq!(by_name("Plain").palette, FontPalette::Index(0));
+    assert_eq!(by_name("Plain").palette_overrides, []);
+    assert_eq!(by_name("Plain").variations, []);
+    assert_eq!(by_name("Plain").features, []);
+    assert_eq!(by_name("Dark").features, [(*b"cv01", 2), (*b"liga", 0), (*b"zero", 1)]);
+    assert_eq!(
+        by_name("Dark").variations,
+        [
+            FontVariation::new(*b"FILL", 1.0).unwrap(),
+            FontVariation::new(*b"slnt", -7.5).unwrap(),
+            FontVariation::new(*b"wght", 550.0).unwrap(),
+        ]
+    );
+}
+
 /// A document nested past 127 levels is refused, however deep, without
 /// overflowing the stack.
 #[test]

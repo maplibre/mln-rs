@@ -23,7 +23,13 @@ pub(crate) struct SymbolQuad {
     pub(crate) pixel_offset_br: Vec2,
     /// The glyph's offset along a line it follows.
     pub(crate) glyph_offset: Vec2,
+    /// The glyph's ungrouped along-line center offset. Matches
+    /// `glyph_offset.x` except for grouped line glyphs, where `glyph_offset.x`
+    /// is the shared group center.
+    pub(crate) glyph_center_x: f32,
     pub(crate) is_sdf: bool,
+    /// The glyph's ordered color planes, or zero for a single image.
+    pub(crate) color_planes: u32,
     pub(crate) section_index: usize,
     /// The smallest scale of a stretched icon, where its fixed parts fill it.
     pub(crate) min_font_scale: Vec2,
@@ -184,7 +190,9 @@ pub(crate) fn icon_quads(
             pixel_offset_tl: Vec2::new(x.px(left), y.px(top)) * fixed_scale,
             pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
+            glyph_center_x: 0.0,
             is_sdf: image.sdf,
+            color_planes: 0,
             section_index: 0,
             min_font_scale,
         }
@@ -228,111 +236,155 @@ pub(crate) fn glyph_quads(
     let mut quads = SymbolQuads::new();
 
     for line in &shaped_text.lines {
-        for glyph in &line.glyphs {
-            let rect = glyph.rect;
-            if rect.w == 0 || rect.h == 0 {
-                continue;
-            }
-
-            let (rect_buffer, pixel_ratio, is_sdf) = match &glyph.content {
-                PositionedContent::Image(image_id) => {
-                    let Some(image) = icons.get(image_id) else {
-                        continue;
-                    };
-                    (f32::from(ImagePosition::PADDING) / image.pixel_ratio, image.pixel_ratio, image.sdf)
-                }
-                PositionedContent::Glyph(_) => (GLYPH_RECT_BUFFER, 1.0, true),
-            };
-
-            let rotate_vertical_glyph = (along_line || allow_vertical_placement) && glyph.vertical;
-            let half_advance = glyph.metrics.advance as f32 * glyph.scale / 2.0;
-
-            // Align images and scaled glyphs in the middle of a vertical line.
-            let line_offset = if allow_vertical_placement && shaped_text.verticalizable {
-                let scaled_glyph_offset = (glyph.scale - 1.0) * ONE_EM;
-                let image_offset = (ONE_EM - glyph.metrics.width as f32 * glyph.scale) / 2.0;
-                line.line_offset / 2.0
-                    - if matches!(glyph.content, PositionedContent::Image(_)) {
-                        -image_offset
-                    } else {
-                        scaled_glyph_offset
+        for group_glyphs in line.glyphs.chunk_by(|a, b| a.group == b.group) {
+            // Compute the shared along-line anchor center for multi-glyph
+            // placement groups (combining marks with their base, cursive
+            // Arabic runs) so every glyph in the group shares one curve
+            // position and rotation angle.
+            let group_center_x = if along_line && group_glyphs.len() > 1 {
+                let mut min_x = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                for g in group_glyphs {
+                    if g.metrics.advance > 0 {
+                        min_x = min_x.min(g.x);
+                        max_x = max_x.max(g.x + g.metrics.advance as f32 * g.scale);
                     }
+                }
+                if min_x <= max_x {
+                    Some(f32::midpoint(min_x, max_x))
+                } else {
+                    let first = &group_glyphs[0];
+                    Some(first.x + first.metrics.advance as f32 * first.scale / 2.0)
+                }
             } else {
-                0.0
+                None
             };
 
-            let glyph_offset = if along_line { Vec2::new(glyph.x + half_advance, glyph.y) } else { Vec2::ZERO };
+            for glyph in group_glyphs {
+                let mut rect = glyph.rect;
+                if glyph.metrics.paint.planes() > 2 {
+                    rect.h /= glyph.metrics.paint.plane_count();
+                }
+                if rect.w == 0 || rect.h == 0 {
+                    continue;
+                }
 
-            let label_offset = if along_line {
-                Vec2::ZERO
-            } else {
-                Vec2::new(glyph.x + half_advance + text_offset[0], glyph.y + text_offset[1] - line_offset)
-            };
-            // A vertical glyph is rotated first and moved to its offset after.
-            let (built_in_offset, verticalized_label_offset) =
-                if rotate_vertical_glyph { (Vec2::ZERO, label_offset) } else { (label_offset, Vec2::ZERO) };
+                let [scale_x, scale_y] = glyph.metrics.texture_scale;
+                let (rect_buffer, pixel_ratio, is_sdf, image_width) = match &glyph.content {
+                    PositionedContent::Image(image_id) => {
+                        let Some(image) = icons.get(image_id.as_ref()) else {
+                            continue;
+                        };
+                        let buf = f32::from(ImagePosition::PADDING) / image.pixel_ratio;
+                        ([buf, buf], image.pixel_ratio, image.sdf, Some(image.display_size()[0] as u32))
+                    }
+                    PositionedContent::Glyph(_) if glyph.metrics.paint.is_color() => {
+                        let padding = f32::from(ImagePosition::PADDING);
+                        ([padding / scale_x, padding / scale_y], 1.0, false, None)
+                    }
+                    PositionedContent::Glyph(_) => ([GLYPH_RECT_BUFFER, GLYPH_RECT_BUFFER], 1.0, true, None),
+                };
 
-            // The rect buffer is in 1x logical units; only rect.w/h carry the
-            // texture scale. Fractional left/top metrics keep 2x glyphs
-            // centered.
-            let texture_scale: f32 = if glyph.metrics.is_double_resolution { 2.0 } else { 1.0 };
-            let x1 = (glyph.metrics.left - rect_buffer) * glyph.scale - half_advance + built_in_offset.x;
-            let y1 = (-glyph.metrics.top - rect_buffer) * glyph.scale + built_in_offset.y;
-            let x2 = x1 + f32::from(rect.w) / texture_scale * glyph.scale / pixel_ratio;
-            let y2 = y1 + f32::from(rect.h) / texture_scale * glyph.scale / pixel_ratio;
-            let mut corners = [Vec2::new(x1, y1), Vec2::new(x2, y1), Vec2::new(x1, y2), Vec2::new(x2, y2)];
+                let rotate_vertical_glyph = (along_line || allow_vertical_placement) && glyph.vertical;
+                let half_advance = glyph.metrics.advance as f32 * glyph.scale / 2.0;
 
-            if rotate_vertical_glyph {
-                // Vertical-supporting glyphs are laid out in 24x24 point boxes
-                // (1 square em) In horizontal orientation, the y values for
-                // glyphs are below the midline and we use a y offset of -17 to
-                // pull them up to the middle. By rotating counter-clockwise
-                // around the point at the center of the left edge of a 24x24
-                // layout box centered below the midline, we align the center of
-                // the glyphs with the horizontal midline, so the y offset is no
-                // longer necessary, but we also pull the glyph to the left
-                // along the x axis. The y coordinate includes the baseline's
-                // y offset, which needs to be accounted for when the glyph is
-                // rotated and translated.
-                let center = Vec2::new(-half_advance, half_advance - Shaping::Y_OFFSET);
-
-                // The x half-width offset correction is the difference
-                // between full-width and half-width advance: 0 for full-width
-                // glyphs, and it pulls up half-width glyphs.
-                let x_half_width_offset_correction = ONE_EM / 2.0 - half_advance;
-                let y_image_offset_correction = if matches!(glyph.content, PositionedContent::Image(_)) {
-                    x_half_width_offset_correction
+                // Align images and scaled glyphs in the middle of a vertical line.
+                let line_offset = if allow_vertical_placement && shaped_text.verticalizable {
+                    line.line_offset / 2.0
+                        + match image_width {
+                            Some(width) => (ONE_EM - width as f32 * glyph.scale) / 2.0,
+                            None => (1.0 - glyph.scale) * ONE_EM,
+                        }
                 } else {
                     0.0
                 };
-                let offset_correction =
-                    Vec2::new(5.0 - Shaping::Y_OFFSET - x_half_width_offset_correction, -y_image_offset_correction);
 
-                corners = corners.map(|p| {
-                    // A quarter turn counter-clockwise, with y down.
-                    let d = p - center;
-                    Vec2::new(d.y, -d.x) + center + offset_correction + verticalized_label_offset
+                let pivot_x = if along_line && !rotate_vertical_glyph {
+                    group_center_x.unwrap_or(glyph.x + half_advance)
+                } else {
+                    glyph.x + half_advance
+                };
+                let glyph_offset = if along_line { Vec2::new(pivot_x, glyph.y) } else { Vec2::ZERO };
+                let glyph_center_x =
+                    if along_line && !rotate_vertical_glyph && group_center_x.is_some() && glyph.metrics.advance > 0 {
+                        glyph.x + half_advance
+                    } else {
+                        glyph_offset.x
+                    };
+
+                let label_offset = if along_line {
+                    Vec2::ZERO
+                } else {
+                    Vec2::new(glyph.x + half_advance + text_offset[0], glyph.y + text_offset[1] - line_offset)
+                };
+                // A vertical glyph is rotated first and moved to its offset after.
+                let (built_in_offset, verticalized_label_offset) =
+                    if rotate_vertical_glyph { (Vec2::ZERO, label_offset) } else { (label_offset, Vec2::ZERO) };
+
+                // The rect buffer is in 1x logical units; only rect.w/h carry the
+                // per-axis texture scale. Fractional left/top metrics keep scaled
+                // glyphs centered.
+                let local_x = if along_line && !rotate_vertical_glyph { glyph.x - pivot_x } else { -half_advance };
+                let x1 = (glyph.metrics.left - rect_buffer[0]) * glyph.scale + local_x + built_in_offset.x;
+                let y1 = (-glyph.metrics.top - rect_buffer[1]) * glyph.scale + built_in_offset.y;
+                let x2 = x1 + f32::from(rect.w) / scale_x * glyph.scale / pixel_ratio;
+                let y2 = y1 + f32::from(rect.h) / scale_y * glyph.scale / pixel_ratio;
+                let mut corners = [Vec2::new(x1, y1), Vec2::new(x2, y1), Vec2::new(x1, y2), Vec2::new(x2, y2)];
+
+                if rotate_vertical_glyph {
+                    // Vertical-supporting glyphs are laid out in 24x24 point boxes
+                    // (1 square em) In horizontal orientation, the y values for
+                    // glyphs are below the midline and we use a y offset of -17 to
+                    // pull them up to the middle. By rotating counter-clockwise
+                    // around the point at the center of the left edge of a 24x24
+                    // layout box centered below the midline, we align the center of
+                    // the glyphs with the horizontal midline, so the y offset is no
+                    // longer necessary, but we also pull the glyph to the left
+                    // along the x axis. The y coordinate includes the baseline's
+                    // y offset, which needs to be accounted for when the glyph is
+                    // rotated and translated.
+                    let center = Vec2::new(-half_advance, half_advance - Shaping::Y_OFFSET);
+
+                    // The x half-width offset correction is the difference
+                    // between full-width and half-width advance: 0 for full-width
+                    // glyphs, and it pulls up half-width glyphs.
+                    let x_half_width_offset_correction = ONE_EM / 2.0 - half_advance;
+                    let y_image_offset_correction = if matches!(glyph.content, PositionedContent::Image(_)) {
+                        x_half_width_offset_correction
+                    } else {
+                        0.0
+                    };
+                    let offset_correction =
+                        Vec2::new(5.0 - Shaping::Y_OFFSET - x_half_width_offset_correction, -y_image_offset_correction);
+
+                    corners = corners.map(|p| {
+                        // A quarter turn counter-clockwise, with y down.
+                        let d = p - center;
+                        Vec2::new(d.y, -d.x) + center + offset_correction + verticalized_label_offset
+                    });
+                }
+
+                if let Some(rotation) = text_rotation {
+                    corners = corners.map(|p| rotation.rotate(p));
+                }
+
+                let [tl, tr, bl, br] = corners;
+                quads.push(SymbolQuad {
+                    tl,
+                    tr,
+                    bl,
+                    br,
+                    tex: rect,
+                    pixel_offset_tl: Vec2::ZERO,
+                    pixel_offset_br: Vec2::ZERO,
+                    glyph_offset,
+                    glyph_center_x,
+                    is_sdf,
+                    color_planes: glyph.metrics.paint.planes(),
+                    section_index: glyph.section_index,
+                    min_font_scale: Vec2::ZERO,
                 });
             }
-
-            if let Some(rotation) = text_rotation {
-                corners = corners.map(|p| rotation.rotate(p));
-            }
-
-            let [tl, tr, bl, br] = corners;
-            quads.push(SymbolQuad {
-                tl,
-                tr,
-                bl,
-                br,
-                tex: rect,
-                pixel_offset_tl: Vec2::ZERO,
-                pixel_offset_br: Vec2::ZERO,
-                glyph_offset,
-                is_sdf,
-                section_index: glyph.section_index,
-                min_font_scale: Vec2::ZERO,
-            });
         }
     }
 
@@ -342,12 +394,12 @@ pub(crate) fn glyph_quads(
 #[cfg(test)]
 mod tests {
     use approx::assert_ulps_eq;
-    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
+    use mln_engine::text::glyph::{GlyphID, GlyphLayout, GlyphPaint, PositionedGlyph, PositionedLine};
 
     use super::*;
 
     /// The glyph `A` at the rectangle `size` × `size` in the atlas.
-    fn glyph(size: u16, metrics: GlyphMetrics) -> PositionedGlyph {
+    fn glyph(size: u16, metrics: GlyphLayout) -> PositionedGlyph {
         let rect = RectU16 { x: 0, y: 0, w: size, h: size };
         PositionedGlyph {
             content: PositionedContent::Glyph(GlyphID::new(u16::from(b'A'))),
@@ -358,6 +410,7 @@ mod tests {
             rect,
             metrics,
             section_index: 0,
+            group: 0,
         }
     }
 
@@ -367,12 +420,12 @@ mod tests {
     #[test]
     fn a_double_resolution_glyphs_quad_keeps_the_center_of_its_single_resolution_one() {
         let metrics1x =
-            GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, is_double_resolution: false };
+            GlyphLayout { left: 0.0, top: -8.0, advance: 24, texture_scale: [1.0, 1.0], paint: GlyphPaint::SDF };
 
         let mut metrics2x = metrics1x;
         metrics2x.left += 0.5;
         metrics2x.top -= 0.5;
-        metrics2x.is_double_resolution = true;
+        metrics2x.texture_scale = [2.0, 2.0];
 
         // The glyphs' rectangles in the atlas, their bitmaps padded by a
         // pixel each side: 30 px at 1x, 60 px at 2x.
@@ -420,5 +473,76 @@ mod tests {
         assert_ulps_eq!(quads2x[0].br.x - quads2x[0].tl.x, 31.0);
         assert_ulps_eq!(quads1x[0].br.y - quads1x[0].tl.y, 32.0);
         assert_ulps_eq!(quads2x[0].br.y - quads2x[0].tl.y, 31.0);
+    }
+
+    #[test]
+    fn an_anisotropic_color_glyph_quad_scales_x_and_y_independently() {
+        let metrics =
+            GlyphLayout { left: 0.0, top: -8.0, advance: 24, texture_scale: [2.0, 1.0], paint: GlyphPaint::FIXED };
+        // 48x24 bitmap + 1px atlas padding on each side -> 50x26 rect.
+        let positioned = PositionedGlyph {
+            content: PositionedContent::Glyph(GlyphID::new(0x45)),
+            x: 0.0,
+            y: 0.0,
+            vertical: false,
+            scale: 1.0,
+            rect: RectU16 { x: 0, y: 0, w: 50, h: 26 },
+            metrics,
+            section_index: 0,
+            group: 0,
+        };
+        let shaped = Shaping {
+            lines: vec![PositionedLine { glyphs: vec![positioned], line_offset: 0.0 }],
+            ..Default::default()
+        };
+        let quads = glyph_quads(
+            &shaped,
+            [0.0, 0.0],
+            0.0,
+            TextRotationAlignmentType::Auto,
+            SymbolPlacementType::Point,
+            &ImagePositions::default(),
+            false,
+        );
+        let q = &quads[0];
+        assert_ulps_eq!(q.tr.x - q.tl.x, 25.0);
+        assert_ulps_eq!(q.bl.y - q.tl.y, 26.0);
+    }
+
+    #[test]
+    fn grouped_line_quads_share_curve_anchor_but_preserve_ungrouped_centers() {
+        let base_metrics =
+            GlyphLayout { left: 0.0, top: -8.0, advance: 20, texture_scale: [1.0, 1.0], paint: GlyphPaint::SDF };
+        let mark_metrics = GlyphLayout { advance: 0, ..base_metrics };
+        let mut first = glyph(24, base_metrics);
+        first.x = -30.0;
+        let mut mark = glyph(16, mark_metrics);
+        mark.x = -25.0;
+        let mut second = glyph(24, base_metrics);
+        second.x = -10.0;
+        let mut third = glyph(24, base_metrics);
+        third.x = 10.0;
+        // All four glyphs share group 0 spanning [-30, +30] (group center 0.0).
+        let shaped = Shaping {
+            lines: vec![PositionedLine { glyphs: vec![first, mark, second, third], line_offset: 0.0 }],
+            ..Default::default()
+        };
+        let quads = glyph_quads(
+            &shaped,
+            [0.0, 0.0],
+            0.0,
+            TextRotationAlignmentType::Map,
+            SymbolPlacementType::Line,
+            &ImagePositions::default(),
+            false,
+        );
+        assert_eq!(quads.len(), 4);
+        for q in &quads {
+            assert_ulps_eq!(q.glyph_offset.x, 0.0);
+        }
+        assert_ulps_eq!(quads[0].glyph_center_x, -20.0);
+        assert_ulps_eq!(quads[1].glyph_center_x, 0.0);
+        assert_ulps_eq!(quads[2].glyph_center_x, 0.0);
+        assert_ulps_eq!(quads[3].glyph_center_x, 20.0);
     }
 }

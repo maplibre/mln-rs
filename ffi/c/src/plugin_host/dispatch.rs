@@ -8,6 +8,20 @@ use crate::plugin_host::{
     HandleOwner, HostReply, context, expression, extension, layer, program, projection, query, resources,
 };
 
+/// The handle of one guest-to-host call, for handlers that borrow its object
+/// mutably.
+///
+/// Only [`handle_host_call`] creates one, once per call. A `&mut` borrowed from
+/// it can't outlive the call, during which the enclosing `CallScope` keeps the
+/// object alive, and a handler can't hold two such borrows at once.
+pub(crate) struct ExclusiveHandle(u64);
+
+impl ExclusiveHandle {
+    pub(crate) fn id(&self) -> u64 {
+        self.0
+    }
+}
+
 pub(crate) fn handle_host_call(
     owner: HandleOwner,
     opcode: u32,
@@ -19,6 +33,7 @@ pub(crate) fn handle_host_call(
         return Err(Error::new(ErrorKind::Unsupported, format!("unknown plugin host opcode {opcode:#x}")));
     };
 
+    let exclusive = &mut ExclusiveHandle(handle);
     match op {
         // 0x0000: Registration & global
         HostOp::RegisterLayer => layer::register_layer(owner, req, payload),
@@ -95,22 +110,22 @@ pub(crate) fn handle_host_call(
         HostOp::PaintResource => context::paint_resource(owner, handle, req),
 
         // 0x0600: TileBuildCx & TileGeometryBuilder
-        HostOp::TileBuildCxInfo => context::tile_build_cx_info(handle),
-        HostOp::TileBuildCxEvalLayout => context::tile_build_cx_eval_layout(handle, req),
-        HostOp::TileBuildCxEvalDrawResource => context::tile_build_cx_eval_draw_resource(handle, req),
-        HostOp::TileBuildCxEvalLayoutResource => context::tile_build_cx_eval_layout_resource(handle, req),
-        HostOp::TileBuildCxLoadFeature => context::tile_build_cx_load_feature(handle, req),
-        HostOp::TileBuildCxFeatureRing => context::tile_build_cx_feature_ring(handle, req),
-        HostOp::TileBuildCxPopulateBinders => context::tile_build_cx_populate_binders(handle, req),
-        HostOp::TileBuildCxIndexCurrentFeature => context::tile_build_cx_index_current_feature(handle),
-        HostOp::TileBuildCxDependOnImage => context::tile_build_cx_depend_on_image(handle, req),
-        HostOp::TileBuildCxGroundFrames => context::tile_build_cx_ground_frames(handle, payload),
-        HostOp::TileGeomBuilderAddVertices => context::tile_geom_builder_add_vertices(handle, req, payload),
-        HostOp::TileGeomBuilderAddIndexes => context::tile_geom_builder_add_indexes(handle, payload),
-        HostOp::TileGeomBuilderAddDrawRange => context::tile_geom_builder_add_draw_range(handle, req),
-        HostOp::TileGeomBuilderSetMetadata => context::tile_geom_builder_set_metadata(handle, payload),
-        HostOp::TileGeomBuilderSetMaxElevation => context::tile_geom_builder_set_max_elevation(handle, req),
-        HostOp::TileGeomBuilderAddCollisionItem => context::tile_geom_builder_add_collision_item(handle, req),
+        HostOp::TileBuildCxInfo => context::tile_build_cx_info(exclusive),
+        HostOp::TileBuildCxEvalLayout => context::tile_build_cx_eval_layout(exclusive, req),
+        HostOp::TileBuildCxEvalDrawResource => context::tile_build_cx_eval_draw_resource(exclusive, req),
+        HostOp::TileBuildCxEvalLayoutResource => context::tile_build_cx_eval_layout_resource(exclusive, req),
+        HostOp::TileBuildCxLoadFeature => context::tile_build_cx_load_feature(exclusive, req),
+        HostOp::TileBuildCxFeatureRing => context::tile_build_cx_feature_ring(exclusive, req),
+        HostOp::TileBuildCxPopulateBinders => context::tile_build_cx_populate_binders(exclusive, req),
+        HostOp::TileBuildCxIndexCurrentFeature => context::tile_build_cx_index_current_feature(exclusive),
+        HostOp::TileBuildCxDependOnImage => context::tile_build_cx_depend_on_image(exclusive, req),
+        HostOp::TileBuildCxGroundFrames => context::tile_build_cx_ground_frames(exclusive, payload),
+        HostOp::TileGeomBuilderAddVertices => context::tile_geom_builder_add_vertices(exclusive, req, payload),
+        HostOp::TileGeomBuilderAddIndexes => context::tile_geom_builder_add_indexes(exclusive, payload),
+        HostOp::TileGeomBuilderAddDrawRange => context::tile_geom_builder_add_draw_range(exclusive, req),
+        HostOp::TileGeomBuilderSetMetadata => context::tile_geom_builder_set_metadata(exclusive, payload),
+        HostOp::TileGeomBuilderSetMaxElevation => context::tile_geom_builder_set_max_elevation(exclusive, req),
+        HostOp::TileGeomBuilderAddCollisionItem => context::tile_geom_builder_add_collision_item(exclusive, req),
 
         // 0x0700: GPU Resources & handle lifecycle
         HostOp::ResourcesCreateVertices => resources::create_vertices(owner, handle, req, payload),
@@ -137,18 +152,18 @@ pub(crate) fn handle_host_call(
         HostOp::MeshRelease => Ok(resources::mesh_release(owner, handle)),
 
         // 0x0800: Draws, DrawGroup & AfterGpu
-        HostOp::DrawsPush => resources::draws_push(owner, handle, req, payload),
-        HostOp::DrawsSetBlock => resources::draws_set_block(owner, handle, req, payload),
-        HostOp::DrawsSetComposite => resources::draws_set_composite(owner, handle, req),
-        HostOp::DrawsLend => resources::draws_lend(owner, handle, req),
+        HostOp::DrawsPush => resources::draws_push(owner, exclusive, req, payload),
+        HostOp::DrawsSetBlock => resources::draws_set_block(owner, exclusive, req, payload),
+        HostOp::DrawsSetComposite => resources::draws_set_composite(owner, exclusive, req),
+        HostOp::DrawsLend => resources::draws_lend(owner, exclusive, req),
         HostOp::AfterGpuClone => resources::after_gpu_clone(owner, handle),
         HostOp::AfterGpuRelease => Ok(resources::after_gpu_release(owner, handle)),
         HostOp::AfterGpuPush => resources::after_gpu_push(owner, handle, req, payload),
 
         // 0x0900: Decoded resources
-        HostOp::ResourceBuilderSetLayout => context::resource_builder_set_layout(handle, payload),
-        HostOp::ResourceBuilderAddBuffer => context::resource_builder_add_buffer(handle, payload),
-        HostOp::ResourceBuilderAddEncodedImage => context::resource_builder_add_encoded_image(handle, req, payload),
+        HostOp::ResourceBuilderSetLayout => context::resource_builder_set_layout(exclusive, payload),
+        HostOp::ResourceBuilderAddBuffer => context::resource_builder_add_buffer(exclusive, payload),
+        HostOp::ResourceBuilderAddEncodedImage => context::resource_builder_add_encoded_image(exclusive, req, payload),
         HostOp::LoadedResourceBuffer => context::loaded_resource_buffer(owner, handle, req),
         HostOp::LoadedResourceImage => context::loaded_resource_image(owner, handle, req),
         HostOp::LoadedResourceDowngrade => context::loaded_resource_downgrade(owner, handle),
@@ -167,26 +182,28 @@ pub(crate) fn handle_host_call(
         HostOp::HitCxMapAlignedScaleAt => query::hit_cx_map_aligned_scale_at(handle, req),
         HostOp::HitCxPitchScaledSize => query::hit_cx_pitch_scaled_size(handle, req),
         HostOp::HitCxShows => query::hit_cx_shows(handle, req),
-        HostOp::FrameQueryCxInfo => query::frame_query_cx_info(handle),
-        HostOp::FrameQueryCxGroundHeight => query::frame_query_cx_ground_height(handle, req),
-        HostOp::FrameQueryCxGroundVisibility => query::frame_query_cx_ground_visibility(handle, req),
-        HostOp::FrameQueryCxPushFeatureJson => query::frame_query_cx_push_feature_json(handle, payload),
-        HostOp::FrameQueryCxPushPointFeature => query::frame_query_cx_push_point_feature(handle, req),
+        HostOp::FrameQueryCxInfo => query::frame_query_cx_info(exclusive),
+        HostOp::FrameQueryCxGroundHeight => query::frame_query_cx_ground_height(exclusive, req),
+        HostOp::FrameQueryCxGroundVisibility => query::frame_query_cx_ground_visibility(exclusive, req),
+        HostOp::FrameQueryCxPushFeatureJson => query::frame_query_cx_push_feature_json(exclusive, payload),
+        HostOp::FrameQueryCxPushPointFeature => query::frame_query_cx_push_point_feature(exclusive, req),
 
         // 0x0B00: Style extensions (ExprCompileCx, StyleView & FeatureTransform)
-        HostOp::ExprCompile => extension::expr_compile(owner, handle, req, payload),
+        HostOp::ExprCompile => extension::expr_compile(owner, exclusive, req, payload),
         HostOp::CompiledExprRelease => Ok(extension::compiled_expr_release(owner, handle)),
         HostOp::StyleViewLayers => extension::style_view_layers(handle),
         HostOp::StyleViewRootMember => extension::style_view_root_member(handle, req),
         HostOp::StyleViewLayerMember => extension::style_view_layer_member(handle, req),
         HostOp::StyleViewLayerInfos => extension::style_view_layer_infos(handle),
-        HostOp::TransformPlanAttach => extension::transform_plan_attach(handle, req, payload),
-        HostOp::TransformCxInfo => extension::transform_cx_info(handle),
-        HostOp::TransformCxLoadFeature => extension::transform_cx_load_feature(handle, req),
-        HostOp::TransformCxFeatureRing => extension::transform_cx_feature_ring(handle, req),
-        HostOp::TransformCxLoadAuxFeature => extension::transform_cx_load_aux_feature(handle, req),
-        HostOp::TransformCxAuxFeatureRing => extension::transform_cx_aux_feature_ring(handle, req),
-        HostOp::TransformBuilderDropFeature => extension::transform_builder_drop_feature(handle, req),
-        HostOp::TransformBuilderReplaceGeometry => extension::transform_builder_replace_geometry(handle, req, payload),
+        HostOp::TransformPlanAttach => extension::transform_plan_attach(exclusive, req, payload),
+        HostOp::TransformCxInfo => extension::transform_cx_info(exclusive),
+        HostOp::TransformCxLoadFeature => extension::transform_cx_load_feature(exclusive, req),
+        HostOp::TransformCxFeatureRing => extension::transform_cx_feature_ring(exclusive, req),
+        HostOp::TransformCxLoadAuxFeature => extension::transform_cx_load_aux_feature(exclusive, req),
+        HostOp::TransformCxAuxFeatureRing => extension::transform_cx_aux_feature_ring(exclusive, req),
+        HostOp::TransformBuilderDropFeature => extension::transform_builder_drop_feature(exclusive, req),
+        HostOp::TransformBuilderReplaceGeometry => {
+            extension::transform_builder_replace_geometry(exclusive, req, payload)
+        }
     }
 }

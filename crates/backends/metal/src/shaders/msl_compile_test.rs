@@ -153,11 +153,13 @@ fn every_shader_source_compiles() {
 fn vertex_format(data_type: AttributeDataType) -> (MTLVertexFormat, usize) {
     match data_type {
         AttributeDataType::Byte2 => (MTLVertexFormat::Char2, 4),
+        AttributeDataType::Byte4 => (MTLVertexFormat::Char4, 4),
         AttributeDataType::UByte4 => (MTLVertexFormat::UChar4, 4),
         AttributeDataType::Short2 => (MTLVertexFormat::Short2, 4),
         AttributeDataType::Short4 => (MTLVertexFormat::Short4, 8),
         AttributeDataType::UShort2 => (MTLVertexFormat::UShort2, 4),
         AttributeDataType::UShort4 => (MTLVertexFormat::UShort4, 8),
+        AttributeDataType::UInt => (MTLVertexFormat::UInt, 4),
         AttributeDataType::Float => (MTLVertexFormat::Float, 4),
         AttributeDataType::Float2 => (MTLVertexFormat::Float2, 8),
         AttributeDataType::Float3 => (MTLVertexFormat::Float3, 12),
@@ -235,7 +237,7 @@ fn pipelines_build_with_the_programs_attributes() {
             let vertex = function(source.vertex_main_function);
             let fragment = function(source.fragment_main_function);
             // A vertex function without `[[stage_in]]` has no attributes.
-            let attributes = vertex.vertexAttributes().map(|attributes| attributes.to_vec()).unwrap_or_default();
+            let attributes = vertex.vertexAttributes().map_or_default(|attributes| attributes.to_vec());
             for attribute in attributes.iter().filter(|attribute| attribute.isActive()) {
                 if program.attribute_at(attribute.attributeIndex()).is_none() {
                     failures.push(format!(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run the ABI suite against the C library"
-#MISE tools={"aqua:Kitware/CMake"="4.5.1"}
+#MISE tools={"aqua:Kitware/CMake"="4.5.2"}
 #USAGE arg "[args]..." var=#true help="Arguments to tools/c-abi-test's runner, such as `--jobs`"
 # Configures and builds tools/c-abi-test in target/c-abi-test-<backend>,
 # against ffi/c's shared library, then runs it with
@@ -29,7 +29,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 dev_shell cargo build "${cargo_args[@]}"
 # Built alone, as hosts build it, the library still shapes font faces.
-cargo tree -p mln-rs-c -e normal -f '{p} {f}' --prefix none | grep -qE '^mln-rs-engine .*font-face-shaper'
+grep -qE '^mln-rs-engine .*font-face-shaper' < <(cargo tree -p mln-rs-c -e normal -f '{p} {f}' --prefix none)
 ext=so
 cmake_args=()
 if [[ "$(uname -s)" == Darwin ]]; then

@@ -263,6 +263,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #if defined(TERRAIN)
     color_out *= in.visibility;
 #endif
-    return half4(mln_fog(float4(color_out), in.position.w, paintParams));
+    return half4(mln_fog_at(float4(color_out), in.position.w, in.position.xy, paintParams));
 }
 ";

@@ -26,7 +26,8 @@ fn shape(font: &[u8]) -> (Vec<GlyphID>, Vec<GlyphAdjust>, Vec<crate::text::glyph
     let text: Vec<char> = KHMER.chars().collect();
     let mut shaped = ShapedText::default();
     shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
-    let (ids, adjusts) = (shaped.glyphs, shaped.adjusts);
+    let ids: Vec<GlyphID> = shaped.glyphs.iter().map(|g| g.id).collect();
+    let adjusts: Vec<GlyphAdjust> = shaped.glyphs.iter().map(|g| g.adjust).collect();
     let glyphs = ids.iter().map(|&id| shaper.rasterize_glyph(id)).collect();
     (ids, adjusts, glyphs)
 }
@@ -36,7 +37,7 @@ fn woff_and_woff2_shape_and_rasterize_as_the_ttf() {
     let ttf = shape(TTF);
     // Shaping reorders and substitutes: not one glyph per code point.
     assert_ne!(ttf.0.len(), KHMER.chars().count());
-    assert!(ttf.2.iter().any(|glyph| glyph.bitmap.size.width > 0));
+    assert!(ttf.2.iter().any(|glyph| glyph.bitmap.size().width > 0));
     assert_eq!(shape(WOFF), ttf);
     assert_eq!(shape(WOFF2), ttf);
 }

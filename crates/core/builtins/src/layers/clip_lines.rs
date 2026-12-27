@@ -26,13 +26,16 @@ fn clip_segment(
 }
 
 /// Clips one segment to a half-open box. A crossing may end on either
-/// side, but a segment along the upper bound belongs to the next box.
+/// side, but a segment along the upper bound belongs to the next box
+/// unless `include_bottom` keeps segments lying on `y2` (for tiles along
+/// the south edge of the world, which have no tile below).
 pub(crate) fn clip_to_box(
     mut segment: [GeometryCoordinate; 2],
     x1: i16,
     y1: i16,
     x2: i16,
     y2: i16,
+    include_bottom: bool,
 ) -> Option<[GeometryCoordinate; 2]> {
     let at_x = |x| {
         move |p0: GeometryCoordinate, p1: GeometryCoordinate| {
@@ -48,7 +51,7 @@ pub(crate) fn clip_to_box(
     (clip_segment(&mut segment, |p| p.x >= x1, at_x(x1))
         && clip_segment(&mut segment, |p| p.y >= y1, at_y(y1))
         && clip_segment(&mut segment, |p| p.x < x2, at_x(x2))
-        && clip_segment(&mut segment, |p| p.y < y2, at_y(y2)))
+        && clip_segment(&mut segment, |p| if include_bottom { p.y <= y2 } else { p.y < y2 }, at_y(y2)))
     .then_some(segment)
 }
 
@@ -61,7 +64,7 @@ pub(crate) fn clip_lines(lines: &GeometryCollection, x1: i16, y1: i16, x2: i16, 
     let mut clipped_lines = GeometryCollection::new();
     for line in lines.iter() {
         for segment in line.windows(2) {
-            let Some([p0, p1]) = clip_to_box([segment[0], segment[1]], x1, y1, x2, y2) else {
+            let Some([p0, p1]) = clip_to_box([segment[0], segment[1]], x1, y1, x2, y2, false) else {
                 continue;
             };
             match clipped_lines.last_mut() {
@@ -94,5 +97,20 @@ mod tests {
         #[case] expected: GeometryCollection,
     ) {
         assert_eq!(clip_lines(&lines, 0, 0, 10, 10), expected);
+    }
+
+    #[test]
+    fn clip_to_box_keeps_bottom_edge_segments_only_when_requested() {
+        let on_bottom = [GeometryCoordinate::new(2, 10), GeometryCoordinate::new(8, 10)];
+        let below_bottom = [GeometryCoordinate::new(2, 11), GeometryCoordinate::new(8, 11)];
+        let crossing_bottom = [GeometryCoordinate::new(0, 6), GeometryCoordinate::new(4, 14)];
+
+        assert_eq!(clip_to_box(on_bottom, 0, 0, 10, 10, false), None);
+        assert_eq!(clip_to_box(on_bottom, 0, 0, 10, 10, true), Some(on_bottom));
+        assert_eq!(clip_to_box(below_bottom, 0, 0, 10, 10, true), None);
+        assert_eq!(
+            clip_to_box(crossing_bottom, 0, 0, 10, 10, true),
+            Some([GeometryCoordinate::new(0, 6), GeometryCoordinate::new(2, 10)])
+        );
     }
 }

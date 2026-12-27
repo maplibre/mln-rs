@@ -1,5 +1,6 @@
 use std::sync::Once;
 
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
     PaintPropertyBinderBase, PopulateContext,
@@ -25,8 +26,8 @@ use mln_style::types::{AlignmentType, HeightMode, LineCapType};
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{
-    Elevation, LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, Output, Position, ViewportCorner,
-    ViewportVertex, add_line,
+    Elevation, LineAttributes, LineClip, LineLayoutVertex, LineOptions, LinePathVertex, LineProgressVertex, Output,
+    Position, ViewportCorner, ViewportVertex, add_line,
 };
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
@@ -35,21 +36,23 @@ use crate::layers::tile_units_per_ground_meter;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
+    [rows]
     pub struct LineBinders for LinePaintProperties<PossiblyEvaluated> {
-        line_blur: PaintPropertyBinder<f32> => ["blur"],
+        // The dash entry occupies the first texel whenever it varies by feature.
+        line_dasharray: DashArrayBinder => ["dasharray"],
         line_color: PaintPropertyBinder<Color> => ["color"],
-        line_floor_width: PaintPropertyBinder<f32> => ["floorwidth"],
+        line_blur: PaintPropertyBinder<f32> => ["blur"],
+        line_opacity: PaintPropertyBinder<f32> => ["opacity"],
         line_gap_width: PaintPropertyBinder<f32> => ["gapwidth"],
         line_offset: PaintPropertyBinder<f32> => ["offset"],
-        line_opacity: PaintPropertyBinder<f32> => ["opacity"],
-        line_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
         line_width: PaintPropertyBinder<f32> => ["width"],
-        line_dasharray: DashArrayBinder => ["dasharray"],
+        line_floor_width: PaintPropertyBinder<f32> => ["floorwidth"],
+        line_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
     }
 );
 
 /// The binder of `line-dasharray`. Where the dash array differs by feature,
-/// each feature's vertices hold its pattern's [`DashEntry`] in the bucket's
+/// each feature's row holds its pattern's [`DashEntry`] in the bucket's
 /// [`DashAtlas`], as four floats with the last unused.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub(crate) enum DashArrayBinder {
@@ -71,10 +74,40 @@ pub(crate) struct PerFeatureDashes {
 /// The size of a dash vertex: four floats.
 const DASH_VERTEX_SIZE: usize = 16;
 
+impl LineBinders {
+    pub(crate) fn row_layout(&self, pattern: bool) -> u32 {
+        let material: &dyn PaintPropertyBinderBase = if pattern { &self.line_pattern } else { &self.line_color };
+        crate::layers::rows::layout(
+            &self.interleaved_vertex_buffer,
+            self.source_rows(),
+            &[
+                (&self.line_blur, 0),
+                (&self.line_opacity, 0),
+                (&self.line_gap_width, 0),
+                (&self.line_offset, 0),
+                (&self.line_width, 0),
+                (&self.line_floor_width, 0),
+                (material, 0),
+            ],
+        )
+    }
+}
+
+impl mln_engine::layer::binders::PaintTransition<Vec<f32>> for DashArrayBinder {}
+
 impl DashArrayBinder {
+    fn is_interpolated(&self) -> bool {
+        matches!(self, Self::PerFeature(dashes) if !dashes.expression.is_zoom_constant())
+    }
+
+    fn set_row_field(&mut self, buffer: &mut InterleavedVertexBuffer, _source_only: bool) {
+        self.set_interleaved(buffer);
+    }
+
     #[must_use]
     pub(crate) fn create(value: &Evaluated<Vec<f32>>, zoom: f32) -> Self {
         match value {
+            Evaluated::Transition(t) => Self::create(&t.to, zoom),
             Evaluated::Constant(_) | Evaluated::CrossFaded(_) => DashArrayBinder::Constant,
             Evaluated::PerFeature { expression, default } => DashArrayBinder::PerFeature(Box::new(PerFeatureDashes {
                 expression: expression.clone(),
@@ -112,6 +145,10 @@ impl DashArrayBinder {
 }
 
 impl PaintPropertyBinderBase for DashArrayBinder {
+    fn repopulates(&self) -> bool {
+        matches!(self, Self::Constant)
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         let DashArrayBinder::PerFeature(dashes) = self else {
             return;
@@ -184,8 +221,11 @@ pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(super) mesh: LineMesh,
     pub(crate) heights: Option<LineHeights>,
-    /// A vertex for each of `vertices` once a line is clipped, and none
-    /// before: zeros for the vertices of a line that isn't.
+    /// Only buckets shared by a dashed or patterned layer need path lengths.
+    pub(super) path: Option<GeometryVec<LinePathVertex>>,
+    pub(crate) features: GeometryVec<FeatureRowVertex>,
+    #[wire(skip)]
+    next_row: Option<u32>,
     pub(crate) progress: GeometryVec<LineProgressVertex>,
     /// The parts of their whole lines that the clipped lines are, from and
     /// to a fraction of the whole line's length: a row each of the tile's
@@ -212,15 +252,20 @@ impl LineBucket {
         mut paint_property_binders: LayerBinders<LineBinders>,
         tile: OverscaledTileID,
         subdivision_granularity: SubdivisionGranularitySetting,
+        patterned: bool,
     ) -> Self {
         for binders in paint_property_binders.values_mut() {
             binders.line_dasharray.set_line_cap(&layout.line_cap);
         }
+        let next_row = paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0).then_some(0);
         LineBucket {
             layout,
             mesh: LineMesh::Map { vertices: GeometryVec::default(), positions: GeometryVec::default() },
             heights: None,
+            features: GeometryVec::default(),
+            next_row,
             progress: GeometryVec::default(),
+            path: patterned.then(GeometryVec::default),
             clips: Vec::new(),
             max_clip_length: 0.0,
             triangles: GeometryVec::default(),
@@ -230,6 +275,17 @@ impl LineBucket {
             overscaling: tile.overscale_factor(),
             subdivision_granularity,
         }
+    }
+
+    /// All parts of a multiline share a row, even across segment boundaries.
+    pub(crate) fn finish_feature(&mut self) -> Option<usize> {
+        let row = self.next_row.as_mut()?;
+        if self.mesh.len() == self.features.len() {
+            return None;
+        }
+        self.features.get_mut().resize(self.mesh.len(), FeatureRowVertex { row: *row });
+        *row += 1;
+        Some(*row as usize)
     }
 
     /// How far outside a feature a query for `layer` still hits it, from
@@ -263,10 +319,6 @@ impl LineBucket {
         }
 
         line_width / 2.0 + offset.abs() + (translate[0] * translate[0] + translate[1] * translate[1]).sqrt()
-    }
-
-    pub(crate) fn vertex_count(&self) -> usize {
-        self.mesh.len()
     }
 
     /// Whether the bucket has anything to draw.
@@ -319,10 +371,10 @@ impl LineBucket {
                 line
             };
             let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip)), ..*options };
-            let progress = self.progress.get_mut();
-            if options.clip.is_some() {
-                progress.resize(self.mesh.len(), LineProgressVertex::default());
-            }
+            let attributes = LineAttributes {
+                progress: self.progress.get_mut(),
+                path: self.path.as_mut().map(GeometryVec::get_mut),
+            };
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
             let elevation = heights.zip(self.heights.as_ref()).map(|(meters, raised)| Elevation {
                 meters,
@@ -339,11 +391,8 @@ impl LineBucket {
                 }
             };
             let length =
-                add_line(output, progress, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
+                add_line(output, attributes, Some(&mut triangles), &mut tessellator.line, line, &options, elevation);
             self.max_clip_length = self.max_clip_length.max(length);
-            if !progress.is_empty() {
-                progress.resize(self.mesh.len(), LineProgressVertex::default());
-            }
         }
     }
 
@@ -373,7 +422,12 @@ impl LineBucket {
         let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
             .with_canonical_tile_id(Some(canonical))
             .with_world(Some(world));
-        let clip = clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 });
+        let clip = clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip {
+            start,
+            end,
+            row: 0,
+            distances: feature.line_distances(),
+        });
         LineOptions { clip, ..LineOptions::for_feature(&self.layout, &context, closed, self.overscaling) }
     }
 }
@@ -419,7 +473,7 @@ impl Bucket for LineBucket {
         self.heights.as_ref().map(|h| h.range)
     }
 
-    fn upload(&mut self, up: &mut Upload<'_>) {
+    fn upload<'a>(&'a mut self, up: &mut Upload<'a>) {
         let fixed = up.caps().is_some()
             && self
                 .heights
@@ -441,11 +495,17 @@ impl Bucket for LineBucket {
                 up.vec(vertices);
             }
         }
-        if !self.clips.is_empty() {
+        if let Some(path) = &mut self.path {
+            up.vec(path);
+        }
+        if !self.progress.is_empty() {
             up.vec(&mut self.progress);
         }
         up.indexes(&mut self.triangles);
-        up.binders(&mut self.paint_property_binders);
+        if !self.features.is_empty() {
+            up.vec(&mut self.features);
+        }
+        up.rows(&mut self.paint_property_binders);
     }
 }
 

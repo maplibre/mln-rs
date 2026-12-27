@@ -10,10 +10,10 @@ use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    Bounds, GlyphFont, GlyphID, GlyphMetrics, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
-    PositionedLine, Shaping, face_type,
+    Bounds, GlyphFont, GlyphID, GlyphLayout, GlyphPosition, GlyphPositions, PositionedContent, PositionedGlyph,
+    PositionedLine, Shaping, TextImages, face_type,
 };
-use crate::text::shaper::{GlyphAdjust, ShapedText};
+use crate::text::shaper::{GlyphAdjust, GlyphFlags, ShapedGlyph, ShapedText};
 use crate::text::shaping::{PositionedIcon, ShapingOptions, shape_text};
 use crate::text::tagged_string::{Section, SectionOptions, TaggedString, font_stack_hash};
 
@@ -32,13 +32,13 @@ fn pbf_section(scale: f32) -> SectionOptions {
 /// Glyphs that advance 12 for every character of `string`, its vertical
 /// punctuation and its shaped sections' glyphs.
 fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
-    let metrics = GlyphMetrics { width: 10, height: 18, left: 1.0, top: -8.0, advance: 12, ..Default::default() };
+    let metrics = GlyphLayout { left: 1.0, top: -8.0, advance: 12, ..Default::default() };
     let position = GlyphPosition { metrics, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     for i in 0..string.len() {
         let (section, glyphs): (_, Vec<GlyphID>) = match string.section_of(i) {
             Section::Image { .. } => continue,
-            Section::Shaped { options, shaped, .. } => (options, shaped.glyphs.clone()),
+            Section::Shaped { options, shaped, .. } => (options, shaped.glyphs.iter().map(|g| g.id).collect()),
             Section::Text(options) => (
                 options,
                 std::iter::once(string.text()[i])
@@ -50,7 +50,7 @@ fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
             ),
         };
         for glyph in glyphs {
-            glyph_positions.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
+            glyph_positions.glyphs.entry(section.font_stack_hash).or_default().insert(glyph, Some(position));
         }
     }
     glyph_positions
@@ -118,9 +118,10 @@ fn zero_width_spaces_break_lines_that_overflow() {
         ("\u{200b}\u{200b}\u{200b}\u{200b}\u{200b}", 1.0, 1),
     ];
     // Only 中 has a glyph, 21 wide.
-    let metrics = GlyphMetrics { width: 18, height: 18, left: 2.0, top: -8.0, advance: 21, ..Default::default() };
+    let metrics = GlyphLayout { left: 2.0, top: -8.0, advance: 21, ..Default::default() };
     let mut glyph_positions = GlyphPositions::new();
     glyph_positions
+        .glyphs
         .entry(font_stack_hash(&font_stack()))
         .or_default()
         .insert(GlyphID::from_char('中').unwrap(), Some(GlyphPosition { metrics, ..Default::default() }));
@@ -185,7 +186,7 @@ fn writing_mode_and_vertical_placement_decide_the_orientation_of_every_glyph() {
 fn a_missing_glyph_leaves_the_orientations_of_the_others() {
     let string = TaggedString::new(u("what 国21号"), pbf_section(1.0));
     let mut glyph_positions = stub_glyphs(&string);
-    for glyphs in glyph_positions.values_mut() {
+    for glyphs in glyph_positions.glyphs.values_mut() {
         glyphs.remove(&GlyphID::from_char('w').unwrap());
     }
     let shaping = shape_text(
@@ -228,7 +229,7 @@ fn sections_of_another_kind_end_an_upright_run() {
     let shaping = shape(&with_image, &options(TextWritingModeType::Vertical, false, 4096.0), &image_positions);
     assert_eq!(orientations(&shaping), "UU-UU");
     assert_eq!(shaping.lines[0].glyphs[2].content, PositionedContent::Image("image".into()));
-    assert!(shaping.icons_in_text);
+    assert_eq!(shaping.images, TextImages::Inline);
 
     // So does a section of a font face, whose glyphs turn.
     let face = face_type("shaping-test-native", "font-stack", &[(0, 0xffff)]);
@@ -270,16 +271,25 @@ fn an_inline_image_stands_upright_where_the_layer_places_text_vertically() {
 
 /// A label with a section of glyphs that a font face shaped, standing in as
 /// "XY", between sections drawn from glyph PBFs.
-fn label_with_shaped_section(before: &str, rtl: bool, after: &str, adjusts: Vec<GlyphAdjust>) -> TaggedString {
+fn label_with_shaped_section(before: &str, rtl: bool, after: &str, adjusts: &[GlyphAdjust]) -> TaggedString {
     let shaped_type = face_type("shaping-test-shaped", "font-stack", &[(0, 0xffff)]);
     let mut text = TaggedString::default();
     if !before.is_empty() {
         text.add_text_section(&u(before), pbf_section(1.0));
     }
-    let glyphs =
-        vec![GlyphID::with_type(u16::from(b'X'), shaped_type), GlyphID::with_type(u16::from(b'Y'), shaped_type)];
-    let shaped = Arc::new(ShapedText { glyphs, adjusts });
-    text.add_shaped_section(&shaped, rtl, SectionOptions::new(1.0, font_stack(), shaped_type, None));
+    let ids = [GlyphID::with_type(u16::from(b'X'), shaped_type), GlyphID::with_type(u16::from(b'Y'), shaped_type)];
+    let glyphs = ids
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| ShapedGlyph {
+            id,
+            cluster: i as u16,
+            flags: GlyphFlags::NONE,
+            adjust: adjusts.get(i).copied().unwrap_or_else(|| GlyphAdjust::new(0.0, 0.0, 12.0)),
+        })
+        .collect();
+    let shaped = Arc::new(ShapedText { glyphs });
+    text.add_shaped_section(&shaped, rtl, 0..0, SectionOptions::new(1.0, font_stack(), shaped_type, None));
     if !after.is_empty() {
         text.add_text_section(&u(after), pbf_section(1.0));
     }
@@ -297,15 +307,15 @@ fn a_right_to_left_shaped_section_takes_its_place_in_the_line() {
         ("a ", false, " b", "a XY b"),
     ];
     for (before, rtl, after, expected) in cases {
-        let shaping = shape_horizontal(&label_with_shaped_section(before, rtl, after, vec![]));
+        let shaping = shape_horizontal(&label_with_shaped_section(before, rtl, after, &[]));
         assert_eq!(codes(&shaping), expected, "{before:?} {after:?}");
     }
 }
 
 #[test]
 fn a_shaped_section_keeps_its_advances_when_it_moves() {
-    let adjusts = vec![GlyphAdjust::new(0.0, 0.0, 5.0), GlyphAdjust::new(0.0, 0.0, 7.0)];
-    let shaping = shape_horizontal(&label_with_shaped_section("", true, " 12", adjusts));
+    let adjusts = [GlyphAdjust::new(0.0, 0.0, 5.0), GlyphAdjust::new(0.0, 0.0, 7.0)];
+    let shaping = shape_horizontal(&label_with_shaped_section("", true, " 12", &adjusts));
     let glyphs = &shaping.lines[0].glyphs;
     assert_eq!(codes(&shaping), "12 XY");
     assert_eq!(glyphs[4].x - glyphs[3].x, 5.0);
@@ -313,10 +323,62 @@ fn a_shaped_section_keeps_its_advances_when_it_moves() {
 
 #[test]
 fn shaped_glyphs_take_up_their_advances_on_a_line() {
-    let adjusts = vec![GlyphAdjust::new(0.0, 0.0, 100.0), GlyphAdjust::new(0.0, 0.0, 100.0)];
-    let text = label_with_shaped_section("", false, " ab", adjusts);
+    let adjusts = [GlyphAdjust::new(0.0, 0.0, 100.0), GlyphAdjust::new(0.0, 0.0, 100.0)];
+    let text = label_with_shaped_section("", false, " ab", &adjusts);
     let shaping = shape(&text, &options(TextWritingModeType::Horizontal, false, 150.0), &ImagePositions::default());
     assert_eq!(shaping.lines.len(), 2);
+}
+
+#[test]
+fn wrapped_shaped_section_preserves_original_section_index_and_crlf_breaks_once() {
+    let shaped_type = face_type("shaping-test-split", "font-stack", &[(0, 0xffff)]);
+    let logical = u("A\r\nB C");
+    let glyphs: Vec<ShapedGlyph> = logical
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| ShapedGlyph {
+            id: GlyphID::with_type(c as u16, shaped_type),
+            cluster: i as u16,
+            flags: GlyphFlags::NONE,
+            adjust: GlyphAdjust::new(0.0, 0.0, if c == '\r' || c == '\n' { 0.0 } else { 20.0 }),
+        })
+        .collect();
+    let shaped = Arc::new(ShapedText { glyphs });
+
+    let mut text = TaggedString::default();
+    text.set_unshaped_text(logical.clone());
+    // Prefix section 0 so the shaped section is at index 1.
+    text.add_text_section(&u(""), pbf_section(1.0));
+    text.add_shaped_section(
+        &shaped,
+        false,
+        0..logical.len(),
+        SectionOptions::new(1.0, font_stack(), shaped_type, None),
+    );
+
+    let shaping = shape(&text, &options(TextWritingModeType::Horizontal, false, 25.0), &ImagePositions::default());
+    // CRLF breaks once ("A" then "B" then "C") with no extra blank line.
+    assert_eq!(shaping.lines.len(), 3);
+    let line_codes: Vec<String> = shaping
+        .lines
+        .iter()
+        .map(|line| {
+            line.glyphs
+                .iter()
+                .filter_map(|g| match g.content {
+                    PositionedContent::Glyph(id) => id.char(),
+                    PositionedContent::Image(_) => None,
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(line_codes, ["A", "B", "C"]);
+    // Every glyph across the split shaped lines retains its original section index (1).
+    for line in &shaping.lines {
+        for glyph in &line.glyphs {
+            assert_eq!(glyph.section_index, 1);
+        }
+    }
 }
 
 #[test]
@@ -343,8 +405,9 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
                 vertical: false,
                 scale: 1.0,
                 rect: RectU16::default(),
-                metrics: GlyphMetrics::default(),
+                metrics: GlyphLayout::default(),
                 section_index: 0,
+                group: 0,
             }],
             line_offset: 0.0,
         }],

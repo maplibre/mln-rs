@@ -10,12 +10,12 @@ use crate::layers::pattern::glsl::pattern_pos;
 
 /// The precisions of the fills' values.
 const FILL_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { attributes: &[(Low, &["opacity"])], ..GlslEsDeclarations::DEFAULT };
+    GlslEsDeclarations { highp_samplers: &["feature_rows"], ..GlslEsDeclarations::DEFAULT };
 
 /// The precisions of the pattern fills' values.
 const FILL_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[(FillPatternTilePropsUBO::BLOCK, Low, &["sdf"])],
-    attributes: &[(Low, &["opacity"])],
+    highp_samplers: &["feature_rows"],
     ..GlslEsDeclarations::DEFAULT
 };
 
@@ -79,14 +79,14 @@ macro_rules! pattern_vertex_setup {
     () => {
         r"
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).color_t);
 #endif
 
     highp vec4 pattern_from;
 #if defined(HAS_UNIFORM_u_pattern_from)
     pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
 #else
-    pattern_from = vec4(a_pattern_from);
+    pattern_from = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u);
     v_pattern_from = pattern_from;
 #endif
 
@@ -94,12 +94,12 @@ macro_rules! pattern_vertex_setup {
 #if defined(HAS_UNIFORM_u_pattern_to)
     pattern_to = MLN_ELEM(tilePropsVector).pattern_to;
 #else
-    pattern_to = vec4(a_pattern_to);
+    pattern_to = row_block(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u);
     v_pattern_to = pattern_to;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
     float pixel_ratio_a;
@@ -108,8 +108,8 @@ macro_rules! pattern_vertex_setup {
     pixel_ratio_a = MLN_ELEM(tilePropsVector).pixel_ratio_from;
     pixel_ratio_b = MLN_ELEM(tilePropsVector).pixel_ratio_to;
 #else
-    pixel_ratio_a = a_pattern_pixel_ratio.x;
-    pixel_ratio_b = a_pattern_pixel_ratio.x;
+    pixel_ratio_a = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, 0.0);
+    pixel_ratio_b = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, 0.0);
 #endif
     vec2 display_size_a = (pattern_from.zw - pattern_from.xy) / pixel_ratio_a;
     vec2 display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
@@ -136,7 +136,7 @@ void main() {",
                 pattern_vertex_setup!(),
                 r"
     highp vec2 rounded_pos;
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     rounded_pos = vec2(a_pos);
 #else
     rounded_pos = round_corner(vec2(a_pos), vec4(a_arc), MLN_ELEM(drawableVector).corner_distance);
@@ -246,11 +246,11 @@ pub(crate) const FILL: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 #ifdef PROJECTION_GLOBE
 MLN_LOC(2) out highp vec3 v_globe_normal;
@@ -258,15 +258,15 @@ MLN_LOC(2) out highp vec3 v_globe_normal;
 
 void main() {
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
     highp vec2 rounded_pos;
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     rounded_pos = vec2(a_pos);
 #else
     rounded_pos = round_corner(vec2(a_pos), vec4(a_arc), MLN_ELEM(drawableVector).corner_distance);
@@ -281,11 +281,11 @@ void main() {
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(0) in highp vec4 v_color;
+MLN_LOC(0) flat in highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) in lowp float v_opacity;
+MLN_LOC(1) flat in lowp float v_opacity;
 #endif
 #ifdef PROJECTION_GLOBE
 MLN_LOC(2) in highp vec3 v_globe_normal;
@@ -324,11 +324,11 @@ pub(crate) const FILL_OUTLINE: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 
 MLN_LOC(2) out highp vec2 v_pos;
@@ -338,15 +338,15 @@ MLN_LOC(3) out highp vec3 v_globe_normal;
 
 void main() {
 #if !defined(HAS_UNIFORM_u_outline_color)
-    v_color = unpack_mix_color(a_outline_color, MLN_ELEM(drawableVector).outline_color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).outline_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
     highp vec2 rounded_pos;
-#if defined(HAS_UNIFORM_u_arc)
+#ifndef ROUNDED_CORNERS
     rounded_pos = vec2(a_pos);
 #else
     rounded_pos = round_corner(vec2(a_pos), vec4(a_arc), MLN_ELEM(drawableVector).corner_distance);
@@ -368,11 +368,11 @@ void main() {
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) in highp vec4 v_color;
+MLN_LOC(0) flat in highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) in lowp float v_opacity;
+MLN_LOC(1) flat in lowp float v_opacity;
 #endif
 
 MLN_LOC(2) in highp vec2 v_pos;
@@ -497,11 +497,11 @@ pub(crate) const FILL_OUTLINE_INSTANCED: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out highp vec4 v_color;
+MLN_LOC(0) flat out highp vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out lowp float v_opacity;
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
 
 MLN_LOC(2) out highp vec2 v_pos;
@@ -514,13 +514,13 @@ MLN_LOC(3) out highp vec3 v_globe_normal;
         r"
 void main() {
     highp vec2 start;
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     start = vec2(a_outline_pos);
 #else
     start = round_corner(vec2(a_outline_pos), vec4(a_outline_pos_arc), MLN_ELEM(drawableVector).corner_distance);
 #endif
     highp vec2 end;
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     end = vec2(a_outline_end);
 #else
     end = round_corner(vec2(a_outline_end), vec4(a_outline_end_arc), MLN_ELEM(drawableVector).corner_distance);
@@ -531,11 +531,11 @@ void main() {
     }
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-    v_color = unpack_mix_color(a_outline_color, MLN_ELEM(drawableVector).outline_color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).outline_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
     highp vec2 pos;
@@ -570,13 +570,13 @@ pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: GlslSource = GlslSource {
         r"
 void main() {
     highp vec2 start;
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
+#ifndef ROUNDED_CORNERS
     start = vec2(a_outline_pos);
 #else
     start = round_corner(vec2(a_outline_pos), vec4(a_outline_pos_arc), MLN_ELEM(drawableVector).corner_distance);
 #endif
     highp vec2 end;
-#if defined(HAS_UNIFORM_u_outline_end_arc)
+#ifndef ROUNDED_CORNERS
     end = vec2(a_outline_end);
 #else
     end = round_corner(vec2(a_outline_end), vec4(a_outline_end_arc), MLN_ELEM(drawableVector).corner_distance);
@@ -622,11 +622,11 @@ pub(crate) const FILL_OUTLINE_PULLED: GlslSource = GlslSource {
         r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
-MLN_LOC(0) out vec4 v_color;
+MLN_LOC(0) flat out vec4 v_color;
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(1) out float v_opacity;
+MLN_LOC(1) flat out float v_opacity;
 #endif
 
 MLN_LOC(2) out vec2 v_pos;
@@ -644,30 +644,22 @@ void main() {
     // Four vertices a segment, in the order of the instanced quad's corners. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = uint(gl_InstanceIndex) + uint(gl_VertexIndex) / 4u;
-    const uint start_word = outlineVertices.words[segment];
+    const FillOutlineDrawableUBO drawable = MLN_ELEM(drawableVector);
+    const uint vertex_at = segment << (drawable.row_layout >> 31u);
+    const uint start_word = outlineVertices.words[vertex_at];
     const uint end_word = outlineEnds.words[segment];
     if (start_word == end_word) {
         gl_Position = vec4(0.0);
         return;
     }
 
-    const FillOutlineDrawableUBO drawable = MLN_ELEM(drawableVector);
     const uint quad_corner = uint(gl_VertexIndex) % 4u;
 
-    // The segment's paint values are its start's.
-    const uint paint_layout = drawable.paint_layout;
-    const uint paint = segment * (paint_layout & 0xffu);
-#if !defined(HAS_UNIFORM_u_outline_color)
-    const uint color_at = paint + ((paint_layout >> 8u) & 0xffu);
-    const vec4 outline_color = vec4(outlinePaint.words[color_at], outlinePaint.words[color_at + 1u],
-                                    outlinePaint.words[color_at + 2u], outlinePaint.words[color_at + 3u]);
-    v_color = unpack_mix_color(outline_color, drawable.outline_color_t);
+#ifndef HAS_UNIFORM_u_outline_color
+    v_color = row_color(outlineVertices.words[vertex_at + 1u], drawable.row_layout, 8u, drawable.outline_color_t);
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-    const uint opacity_at = paint + ((paint_layout >> 16u) & 0xffu);
-    const vec2 opacity = vec2(outlinePaint.words[opacity_at], outlinePaint.words[opacity_at + 1u]);
-    v_opacity = unpack_mix_float(opacity, drawable.opacity_t);
+#ifndef HAS_UNIFORM_u_opacity
+    v_opacity = row_number(outlineVertices.words[vertex_at + 1u], drawable.row_layout, 12u, drawable.opacity_t);
 #endif
 
     // The fill's vertices and the ends of the outline segments that start at

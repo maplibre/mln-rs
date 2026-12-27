@@ -227,7 +227,8 @@ where
         let mut entries = VecMap::new();
         for (key, entry) in &mut self.entries {
             let prev = previous.entries.get(key).unwrap_or(&default_eval);
-            let eval = entry.evaluate_with_previous(evaluation, parameters, default.clone(), prev);
+            // Keyed plugin properties do not use indexed paint rows.
+            let eval = entry.evaluate_with_previous(evaluation, parameters, default.clone(), prev).settled();
             let active = entry.has_transition() || !entry.is_undefined();
             if active && (!omit_default || eval != default_eval) {
                 entries.insert(key.clone(), eval);

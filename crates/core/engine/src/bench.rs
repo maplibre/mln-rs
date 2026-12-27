@@ -84,6 +84,27 @@ impl TileLayout {
         TileLayout::overscaled(registry, style, source, include, (z, x, y), z, data, load)
     }
 
+    /// Runs the discovery pass of `TileLayout::new` and returns the tile's
+    /// [`GlyphDependencies`](crate::text::glyph::GlyphDependencies).
+    pub fn discover(
+        registry: &Arc<Registry>,
+        style: &Style,
+        source: &str,
+        include: impl Fn(&str) -> bool,
+        (z, x, y): (u8, u32, u32),
+        data: &TileData,
+    ) -> Result<crate::text::glyph::GlyphDependencies, Error> {
+        let layout = Self::prepare(registry, style, source, include, (z, x, y), z)?;
+        match layout.job(data.clone()) {
+            JobResult::NeedsDeps(dependencies) => Ok(dependencies.glyphs),
+            JobResult::Laid(output) => Ok(output.deps.glyphs),
+            JobResult::Failed(error) => Err(error),
+            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
+                Err(Error::failed("a layout job answered as no layout does"))
+            }
+        }
+    }
+
     /// [`TileLayout::new`] for the tile shown at `overscaled_z`, a zoom
     /// at or above its own, as a map shows the tiles of its source's highest
     /// zoom when it zooms in further: the layers evaluated at that zoom, and
@@ -99,6 +120,26 @@ impl TileLayout {
         data: &TileData,
         load: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<TileLayout, Error> {
+        let mut layout = Self::prepare(registry, style, source, include, (z, x, y), overscaled_z)?;
+        match layout.job(data.clone()) {
+            JobResult::NeedsDeps(dependencies) => layout.resolved = Arc::new(resolve(&dependencies, style, &load)?),
+            JobResult::Laid(_) => {}
+            JobResult::Failed(error) => return Err(error),
+            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
+                return Err(Error::failed("a layout job answered as no layout does"));
+            }
+        }
+        Ok(layout)
+    }
+
+    fn prepare(
+        registry: &Arc<Registry>,
+        style: &Style,
+        source: &str,
+        include: impl Fn(&str) -> bool,
+        (z, x, y): (u8, u32, u32),
+        overscaled_z: u8,
+    ) -> Result<Self, Error> {
         if style.source(source).is_none() {
             return Err(Error::invalid_argument(format!("the style has no source {source}")));
         }
@@ -120,7 +161,7 @@ impl TileLayout {
             layers.push(Arc::clone(&render_layer.base().evaluated_properties));
         }
 
-        let mut layout = TileLayout {
+        Ok(TileLayout {
             id: OverscaledTileID::new(overscaled_z, 0, CanonicalTileID::new(z, x, y)),
             style: Arc::new(SourceStyle {
                 version: 0,
@@ -140,16 +181,7 @@ impl TileLayout {
                 first_load: true,
             },
             resolved: Arc::default(),
-        };
-        match layout.job(data.clone()) {
-            JobResult::NeedsDeps(dependencies) => layout.resolved = Arc::new(resolve(&dependencies, style, &load)?),
-            JobResult::Laid(_) => {}
-            JobResult::Failed(error) => return Err(error),
-            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
-                return Err(Error::failed("a layout job answered as no layout does"));
-            }
-        }
-        Ok(layout)
+        })
     }
 
     /// Lays `data` out, as the job that a tile worker runs once its glyphs
@@ -172,7 +204,7 @@ impl TileLayout {
     /// that paint again for the features that have a state.
     #[expect(clippy::unused_self, reason = "a call on the tile, as the tile's other calls")]
     pub fn set_feature_state(&self, laid_out: &mut LaidOut, states: &LayerFeatureStates) {
-        laid_out.result.set_feature_state(states);
+        let _ = laid_out.result.set_feature_state(states);
     }
 
     fn job(&self, data: TileData) -> JobResult {
@@ -485,7 +517,7 @@ fn resolve(
     let mut glyphs = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
         let font_glyphs = glyphs.entry(font_stack_hash(font_stack)).or_default();
-        let ranges: BTreeSet<_> = ids.iter().map(|id| glyph_range(*id)).collect();
+        let ranges: BTreeSet<_> = ids.keys().map(|id| glyph_range(*id)).collect();
         for range in ranges {
             let url = Resource::glyphs(style.glyph_url(), font_stack, (range.first, range.second)).url;
             let Some(bytes) = load(&url) else { continue };
@@ -494,7 +526,7 @@ fn resolve(
                 font_glyphs.insert(glyph.id, Some(Arc::new(glyph)));
             }
         }
-        for id in ids {
+        for id in ids.keys() {
             font_glyphs.entry(*id).or_insert(None);
         }
     }
@@ -517,8 +549,8 @@ fn resolve(
         .collect();
 
     let mut atlas = DynamicTextureAtlas::default();
-    let glyph_page = atlas.pack_glyphs(&glyphs);
-    let image_page = atlas.pack_images(&icons, &patterns);
+    let (glyph_page, image_page) =
+        atlas.pack_tile(&glyphs, &crate::text::glyph::ColorGlyphMap::new(), &icons, &patterns);
     Ok(Resolved {
         glyphs: glyph_page.positions,
         shaping: ShapeResults::new(),

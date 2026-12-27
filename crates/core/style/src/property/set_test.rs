@@ -185,15 +185,18 @@ fn a_transition_eases_with_the_styles_curve() {
     }
 }
 
-/// A transition to a data-driven value shows the final value at once.
+/// During the delay a tile can prepare the rows while showing the old value.
 #[test]
-fn a_transition_to_a_data_driven_value_ends_at_once() {
+fn a_transition_to_a_data_driven_value_honors_delay_and_duration() {
     let transition = PropertyTransition { delay: Some(ms(1000)), duration: Some(ms(1000)) };
     let zero = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
     let expression = PropertyExpression::<f32>::from_expr(dsl::number(dsl::get_str("property_name"), None));
     let mut property =
         TransitioningValue::with_prior(PropertyValue::Expression(expression), zero, &transition, None, Some(start()));
-    assert!(!property.evaluate(Evaluated::plain, &parameters(Duration::ZERO, None), 0.0).is_constant());
+    let mut at = |elapsed| property.evaluate(Evaluated::plain, &parameters(ms(elapsed), None), 0.0);
+    assert_eq!(at(500).transition_progress(), Some(0.0));
+    assert!(at(1500).transition_progress().is_some_and(|t| t > 0.0 && t < 1.0));
+    assert!(matches!(at(2000), Evaluated::PerFeature { .. }));
 }
 
 fn parsed<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T> {

@@ -159,8 +159,8 @@ fn grid_indexes() -> Vec<u16> {
 /// point's quad (`add_point_quads`) once per point.
 #[must_use]
 pub(crate) fn per_quad(binding: VertexBinding) -> VertexBinding {
-    // WebGL limits `vertexAttribPointer` strides to 255 bytes.
-    debug_assert!(binding.stride as usize * 4 <= 255);
+    // WebGL limits the stride to 255 bytes.
+    debug_assert!(binding.stride <= 255 / 4);
     VertexBinding { stride: binding.stride * 4, ..binding }
 }
 
@@ -179,15 +179,6 @@ impl PointDraw {
     #[must_use]
     pub(crate) fn new(quad: Mesh) -> Self {
         PointDraw { quad, grid: None, heights: GroundHeights::default(), heights_buffer: None }
-    }
-
-    /// Updates paint attributes on the quad mesh and, if built, on the
-    /// instanced grid mesh.
-    pub(crate) fn set_paint(&self, res: &mut Resources<'_>, paint: &VertexBinding) {
-        self.quad.set_paint(res, paint);
-        if let Some(grid) = &self.grid {
-            grid.set_paint(res, &per_quad(paint.clone()));
-        }
     }
 
     /// Over `ground`, samples the ground height under each point's center in

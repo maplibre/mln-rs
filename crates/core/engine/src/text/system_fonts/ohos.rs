@@ -161,8 +161,7 @@ fn face(path: &Path, hint: &FaceHint<'_>, collections: &mut HashMap<PathBuf, Vec
     }
     let faces = collections.entry(path.to_path_buf()).or_insert_with(|| {
         sfnt::read_collection_tables(path, &[*b"name"])
-            .map(|faces| faces.iter().map(|tables| source::face_names(tables)).collect())
-            .unwrap_or_default()
+            .map_or_default(|faces| faces.iter().map(|tables| source::face_names(tables)).collect())
     });
     match_face(faces, hint)
 }

@@ -11,7 +11,7 @@ use crate::tests::util::StubGeometryTileFeature;
 use crate::time::Instant;
 
 fn prop(name: impl Into<Cow<'static, str>>, scope: PropertyScope, default: DynamicDefault) -> DynamicPropertyDesc {
-    let transitions = default.default_transitions();
+    let transitions = scope == PropertyScope::Paint && default.default_transitions();
     DynamicPropertyDesc {
         name: name.into(),
         scope,
@@ -60,7 +60,7 @@ fn validation_rejects_invalid_descriptors() {
     };
     let invalid_resource = |reason| DynamicLayerError::InvalidResource { property: "model".to_owned(), reason };
 
-    let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 20] = [
+    let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 22] = [
         (
             "empty layer name",
             DynamicLayerDesc {
@@ -166,6 +166,28 @@ fn validation_rejects_invalid_descriptors() {
                 },
             ]),
             DynamicLayerError::DuplicateAttributeName("a_val".to_owned()),
+        ),
+        (
+            "layout property with transitions enabled",
+            base_desc(vec![DynamicPropertyDesc {
+                transitions: true,
+                ..prop("size", PropertyScope::Layout, DynamicDefault::Float(1.0))
+            }]),
+            DynamicLayerError::InvalidLayoutProperty {
+                property: "size".to_owned(),
+                reason: "layout properties do not support transitions",
+            },
+        ),
+        (
+            "layout property that lays out paint",
+            base_desc(vec![DynamicPropertyDesc {
+                paint_lays_out: true,
+                ..prop("size", PropertyScope::Layout, DynamicDefault::Float(1.0))
+            }]),
+            DynamicLayerError::InvalidLayoutProperty {
+                property: "size".to_owned(),
+                reason: "layout properties cannot set paint_lays_out",
+            },
         ),
         (
             "resource with empty usage",

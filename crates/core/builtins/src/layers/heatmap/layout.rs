@@ -1,4 +1,5 @@
 use mln_engine::MapMode;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::error::Error;
 use mln_style::feature::GeometryTileFeature as _;
@@ -38,11 +39,14 @@ impl Layout<Heatmap> for HeatmapLayout {
         // outside its bounds. Keep the source buffer in that case.
         let clip = cx.mode() != MapMode::Tile;
         let tile = cx.canonical();
+        // Bottom-row tiles have no tile below to draw segments on y == EXTENT.
+        let south_edge = 1u64.checked_shl(u32::from(tile.z)).is_some_and(|rows| u64::from(tile.y) + 1 == rows);
         let grid = cx.subdivision_granularity();
         let line = grid.line.granularity_for_zoom_level(tile.z).max(grid.terrain);
         let fill = grid.fill.granularity_for_zoom_level(tile.z).max(grid.terrain);
 
         let (mut lines, mut fills, mut edges, mut folds) = (None, None, None, None);
+        let indexed = bucket.paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
         for &i in &self.features {
             let feature = source_layer.feature(i)?;
             let geometry = feature.geometry()?;
@@ -50,31 +54,46 @@ impl Layout<Heatmap> for HeatmapLayout {
             if mode == HeatmapGeometryModeType::Point || kind == FeatureType::Point {
                 let prev = bucket.vertices.len();
                 bucket.add_points(&geometry);
-                if bucket.vertices.len() > prev {
-                    cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
+                if indexed && bucket.vertices.len() > prev {
+                    let row = FeatureRowVertex { row: bucket.row_ends.len() as u32 };
+                    bucket.features.get_mut().resize(bucket.vertices.len(), row);
+                    bucket.row_ends.push((bucket.vertices.len() / 4) as u32);
+                    cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.row_ends.len(), None, None);
                 }
             } else if mode == HeatmapGeometryModeType::Polygon && kind == FeatureType::Polygon {
-                let fills = fills.get_or_insert_with(|| ShapeBucket::new(Shape::Fill, cx.binders()));
-                let edges = edges.get_or_insert_with(|| ShapeBucket::new(Shape::Boundary, cx.binders()));
-                let mut folds = (grid.terrain > 1)
-                    .then(|| folds.get_or_insert_with(|| ShapeBucket::new(Shape::Fold, cx.binders())));
-                let prev_fills = fills.instances.len();
-                let prev_edges = edges.instances.len();
-                let prev_folds = folds.as_ref().map_or(0, |group| group.instances.len());
+                let fills = fills.get_or_insert_with(|| {
+                    bucket.polygons = cx.binders();
+                    ShapeBucket::new(Shape::Fill)
+                });
+                let edges = edges.get_or_insert_with(|| ShapeBucket::new(Shape::Boundary));
+                let mut folds = (grid.terrain > 1).then(|| folds.get_or_insert_with(|| ShapeBucket::new(Shape::Fold)));
                 fills.add_polygons(edges, folds.as_deref_mut(), &geometry, fill, clip);
-                for (group, prev) in [(Some(fills), prev_fills), (Some(edges), prev_edges), (folds, prev_folds)] {
-                    if let Some(group) = group
-                        && group.instances.len() > prev
-                    {
-                        cx.populate(&mut group.binders, i, &feature, group.instances.len(), None, None);
+                let mut emitted = false;
+                if indexed {
+                    let row = FeatureRowVertex { row: fills.row_ends.len() as u32 };
+                    for group in [Some(&mut *fills), Some(edges), folds].into_iter().flatten() {
+                        if group.instances.len() > group.features.len() {
+                            group.features.get_mut().resize(group.instances.len(), row);
+                            emitted = true;
+                        }
                     }
                 }
+                if emitted {
+                    fills.row_ends.push(fills.instances.len() as u32);
+                    cx.populate(&mut bucket.polygons, i, &feature, fills.row_ends.len(), None, None);
+                }
             } else {
-                let lines = lines.get_or_insert_with(|| ShapeBucket::new(Shape::Line, cx.binders()));
+                let lines = lines.get_or_insert_with(|| {
+                    bucket.lines = cx.binders();
+                    ShapeBucket::new(Shape::Line)
+                });
                 let prev = lines.instances.len();
-                lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip);
-                if lines.instances.len() > prev {
-                    cx.populate(&mut lines.binders, i, &feature, lines.instances.len(), None, None);
+                lines.add_lines(&geometry, kind == FeatureType::Polygon, line, clip, south_edge);
+                if indexed && lines.instances.len() > prev {
+                    let row = FeatureRowVertex { row: lines.row_ends.len() as u32 };
+                    lines.features.get_mut().resize(lines.instances.len(), row);
+                    lines.row_ends.push(lines.instances.len() as u32);
+                    cx.populate(&mut bucket.lines, i, &feature, lines.row_ends.len(), None, None);
                 }
             }
             cx.index(i, &geometry);

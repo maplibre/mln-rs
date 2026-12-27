@@ -504,6 +504,8 @@ pub enum DynamicLayerError {
     DuplicateAttributeName(String),
     #[error("invalid resource property '{property}': {reason}")]
     InvalidResource { property: String, reason: &'static str },
+    #[error("invalid layout property '{property}': {reason}")]
+    InvalidLayoutProperty { property: String, reason: &'static str },
     #[error("invalid map property '{property}': {reason}")]
     InvalidMapProperty { property: String, reason: &'static str },
 }
@@ -560,6 +562,20 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
             }
             if let DynamicDefault::Enum { variants, default } = inner.as_ref() {
                 validate_enum(prop_name, variants, *default)?;
+            }
+        }
+        if prop.scope == PropertyScope::Layout {
+            if prop.transitions {
+                return Err(DynamicLayerError::InvalidLayoutProperty {
+                    property: prop_name.to_owned(),
+                    reason: "layout properties do not support transitions",
+                });
+            }
+            if prop.paint_lays_out {
+                return Err(DynamicLayerError::InvalidLayoutProperty {
+                    property: prop_name.to_owned(),
+                    reason: "layout properties cannot set paint_lays_out",
+                });
             }
         }
         if prop.resource.is_some() {
@@ -1377,13 +1393,13 @@ impl DynamicTransitioning {
     ) -> DynamicEvaluated {
         match (self, default, previous) {
             (Self::Float(u), DynamicDefault::Float(d), DynamicEvaluated::Float(p)) => {
-                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Bool(u), DynamicDefault::Bool(d), DynamicEvaluated::Bool(p)) => {
                 DynamicEvaluated::Bool(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
             }
             (Self::Color(u), DynamicDefault::Color(d), DynamicEvaluated::Color(p)) => {
-                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Vec2(u), DynamicDefault::Vec2(d), DynamicEvaluated::Vec2(p)) => {
                 DynamicEvaluated::Vec2(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))

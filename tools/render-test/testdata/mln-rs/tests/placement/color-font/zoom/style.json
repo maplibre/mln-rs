@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 96,
+      "description": "The foreground is halfway between the feature’s red and blue at fractional zoom.",
+      "operations": [["wait"], ["setZoom", 0.5]]
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {"start": "red", "end": "blue"},
+        "geometry": {"type": "Point", "coordinates": [0, 0]}
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48},
+      "paint": {
+        "text-color": ["interpolate", ["linear"], ["zoom"], 0, ["get", "start"], 1, ["get", "end"]]
+      }
+    }
+  ]
+}

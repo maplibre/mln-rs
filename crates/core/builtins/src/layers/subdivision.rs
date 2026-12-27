@@ -118,7 +118,7 @@ fn subdivide_mesh(
             }
         }
     }
-    let mut lines = outline.map(|polygon| subdivider.outline(polygon)).unwrap_or_default();
+    let mut lines = outline.map_or_default(|polygon| subdivider.outline(polygon));
 
     if let Some(tile) = canonical {
         subdivider.move_off_pole_rows();

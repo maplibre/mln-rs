@@ -3,6 +3,7 @@
 // builds the bucket.
 
 use mln_engine::MapMode;
+use mln_engine::draw::rows::FeatureRowVertex;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::StyleValue as _;
 use mln_style::constants::EXTENT;
@@ -70,6 +71,8 @@ impl Layout<Circle> for CircleLayout {
         let mut bucket = CircleBucket { paint_property_binders: cx.binders(), ..CircleBucket::default() };
         let mode = cx.mode();
 
+        let has_rows = bucket.paint_property_binders.values().any(|b| b.interleaved_vertex_buffer.stride != 0);
+        let mut row = 0;
         for circle_feature in &self.features {
             let i = circle_feature.i;
             let feature = source_layer.feature(i)?;
@@ -102,7 +105,11 @@ impl Layout<Circle> for CircleLayout {
                     }),
                 }
             }
-            cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
+            if has_rows && bucket.vertices.len() > bucket.features.len() {
+                bucket.features.get_mut().resize(bucket.vertices.len(), FeatureRowVertex { row });
+                row += 1;
+                cx.populate(&mut bucket.paint_property_binders, i, &feature, row as usize, None, None);
+            }
 
             cx.index(i, &geometry);
         }
@@ -123,6 +130,47 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_multipoint_stores_one_paint_row_with_only_the_zoom_stops_it_needs() {
+        let circle = |id, radius| {
+            json!({
+                "id": id, "type": "circle", "source": "source",
+                "paint": {"circle-color": ["get", "color"], "circle-radius": radius}
+            })
+        };
+        let style = json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [
+                circle("source", json!(["get", "radius"])),
+                circle("composite", json!(["interpolate", ["linear"], ["zoom"],
+                    0, ["get", "radius"], 1, 10])),
+                {"id": "uniform", "type": "circle", "source": "source"}
+            ]
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style.to_string()).unwrap();
+        let feature = Feature {
+            geometry: Some(Geometry::MultiPoint(geo_types::MultiPoint::from(vec![(100, 100), (200, 200)]))),
+            properties: Arc::new(PropertyMap::from_iter([
+                ("radius".to_owned(), Value::Double(4.0)),
+                ("color".to_owned(), Value::String("red".into())),
+            ])),
+            id: Identifier::Null,
+        };
+        let data = TileData::Features(Arc::new(vec![feature]));
+        let layout = TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).unwrap();
+        let laid_out = layout.run(data).unwrap();
+        let bytes = |layer: &str| {
+            let bucket = laid_out.bucket::<CircleBucket>(layer).unwrap();
+            let paint = bucket.paint_property_binders.get(layer).unwrap();
+            paint.interleaved_vertex_buffer.shared_vertex_vector.len()
+        };
+        assert_eq!(bytes("uniform"), 0);
+        assert_eq!(bytes("source"), 16);
+        assert_eq!(bytes("composite"), 32);
+    }
 
     /// The order a circle layer with `circle-sort-key` set to `sort_key`
     /// draws three points ranked 2, 0 and 1, by their index.

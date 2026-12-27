@@ -1,0 +1,22 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 336,
+      "height": 96,
+      "description": "Making text transparent hides the monochrome and foreground shapes but preserves the font’s own colors.",
+      "operations": [["wait"], ["setPaintProperty", "label", "text-color", "transparent"]]
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {"points": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "MVFXYZ", "text-font": ["Color"], "text-size": 48},
+      "paint": {"text-color": "#ff0000", "icon-opacity": 0}
+    }
+  ]
+}

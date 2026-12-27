@@ -9,6 +9,7 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 pub struct FillExtrusion;
 
 impl StyleLayerType for FillExtrusion {
+    const REPAINT_ROWS: bool = true;
     const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("fill-extrusion", SourceKind::Geometry, true);
 
     type LayoutProperties = FillExtrusionLayoutProperties<Unevaluated>;

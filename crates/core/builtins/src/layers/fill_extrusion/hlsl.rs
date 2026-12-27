@@ -177,19 +177,19 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_base)
     float base = props.base;
 #else
-    float base = unpack_mix_float(input.a_base, drawableVector[ubo_index].base_t);
+    float base = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, base);
 #else
-    float height = max(unpack_mix_float(input.a_height, drawableVector[ubo_index].height_t), base);
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         output.position = (float4)0.0;
@@ -198,12 +198,12 @@ Varyings main(VertexInput input) {
 #endif
 
     // The walls' color, which a roof without one of its own has.
-#if defined(ELEVATION_COLOR)
-    float4 color = input.a_color;
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
 #elif defined(HAS_UNIFORM_u_color)
     float4 color = props.color;
 #else
-    float4 color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    float4 color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].color_t);
 #endif
     // The roof's color: the layer's, or the feature's. It has one unless
     // the values the color is of are negative.
@@ -212,8 +212,9 @@ Varyings main(VertexInput input) {
     float4 roof_color = props.roof_color;
 #else
     float roof_color_t = drawableVector[ubo_index].roof_color_t;
-    bool roofed = (roof_color_t >= 1.0 || input.a_roof_color.x >= 0.0) && (roof_color_t <= 0.0 || input.a_roof_color.z >= 0.0);
-    float4 roof_color = unpack_mix_color(input.a_roof_color, roof_color_t);
+    float4 roof_colors = row_color_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u);
+    bool roofed = (roof_color_t >= 1.0 || roof_colors.x >= 0.0) && (roof_color_t <= 0.0 || roof_colors.z >= 0.0);
+    float4 roof_color = unpack_mix_color(roof_colors, roof_color_t);
 #endif
 #if !defined(ELEVATION_COLOR)
     if (roofed) {
@@ -232,8 +233,9 @@ Varyings main(VertexInput input) {
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
     float roof_height_t = drawableVector[ubo_index].roof_height_t;
-    float roof_height_low = roof_height_t >= 1.0 ? input.a_roof_height.y : input.a_roof_height.x;
-    float roof_height_high = roof_height_t <= 0.0 ? input.a_roof_height.x : input.a_roof_height.y;
+    float2 roof_heights = row_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
+    float roof_height_low = roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    float roof_height_high = roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     float roof_height =
         min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : lerp(roof_height_low, roof_height_high, roof_height_t);
 #endif
@@ -394,19 +396,19 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_base)
     float base = props.base;
 #else
-    float base = unpack_mix_float(input.a_base, drawableVector[ubo_index].base_t);
+    float base = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, base);
 #else
-    float height = max(unpack_mix_float(input.a_height, drawableVector[ubo_index].height_t), base);
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         output.position = (float4)0.0;
@@ -414,12 +416,12 @@ Varyings main(VertexInput input) {
     }
 #endif
 
-#if defined(ELEVATION_COLOR)
-    float4 color = input.a_color;
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
 #elif defined(HAS_UNIFORM_u_color)
     float4 color = props.color;
 #else
-    float4 color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    float4 color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].color_t);
 #endif
     bool isDiscarded = modulo(instanceDecimalsEd.x, 2.0) > 0.0;
     if (isDiscarded) {
@@ -447,8 +449,9 @@ Varyings main(VertexInput input) {
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
     float roof_height_t = drawableVector[ubo_index].roof_height_t;
-    float roof_height_low = roof_height_t >= 1.0 ? input.a_roof_height.y : input.a_roof_height.x;
-    float roof_height_high = roof_height_t <= 0.0 ? input.a_roof_height.x : input.a_roof_height.y;
+    float2 roof_heights = row_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
+    float roof_height_low = roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    float roof_height_high = roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     float roof_height =
         min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : lerp(roof_height_low, roof_height_high, roof_height_t);
 #endif
@@ -511,12 +514,12 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint wall = (instance_id + first_instance) + (vertex_id + first_vertex) / 4u;
     const uint corner = (vertex_id + first_vertex) % 4u;
-    // The bucket's vertices, two words each: the position's x and y in the
-    // halves of the first, decimals_ed's in those of the second.
-    const uint pos = wallVertices[2u * wall];
-    const uint decimals_ed = wallVertices[2u * wall + 1u];
-    const uint next_pos = wallVertices[2u * wall + 2u];
-    const uint next_decimals_ed = wallVertices[2u * wall + 3u];
+    const uint stride = 2u + (drawableVector[ubo_index].row_layout >> 31u);
+    const uint vertex_at = stride * wall;
+    const uint pos = wallVertices[vertex_at];
+    const uint decimals_ed = wallVertices[vertex_at + 1u];
+    const uint next_pos = wallVertices[vertex_at + stride];
+    const uint next_decimals_ed = wallVertices[vertex_at + stride + 1u];
 
     // What the instanced walls read as vertex inputs.
     const int2 a_pos = int2(corner < 2u ? 1 : 0, int(corner & 1u));
@@ -533,46 +536,28 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
 #endif
 #endif
 
-    // The wall's paint values are its outline vertex's.
-    const uint paint_layout = drawableVector[ubo_index].paint_layout;
-    const uint paint = wall * (paint_layout & 0x3fu);
-#if !defined(HAS_UNIFORM_u_base)
-    const uint base_at = paint + ((paint_layout >> 6u) & 0x3fu);
-    const float2 a_base = float2(wallPaint[base_at], wallPaint[base_at + 1u]);
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)
+    const uint a_feature = wallVertices[vertex_at + 2u];
 #endif
-#if !defined(HAS_UNIFORM_u_height)
-    const uint height_at = paint + ((paint_layout >> 12u) & 0x3fu);
-    const float2 a_height = float2(wallPaint[height_at], wallPaint[height_at + 1u]);
-#endif
-#if !defined(HAS_UNIFORM_u_color)
-    const uint color_at = paint + ((paint_layout >> 18u) & 0x3fu);
-    const float4 a_color = float4(wallPaint[color_at], wallPaint[color_at + 1u],
-                              wallPaint[color_at + 2u], wallPaint[color_at + 3u]);
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    const uint opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
-    const float2 a_opacity = float2(wallPaint[opacity_at], wallPaint[opacity_at + 1u]);
-#endif
-
     float2 instancePos = float2(a_outline_pos);
     float2 instanceDecimalsEd = float2(a_decimals_ed);
 
 #if defined(HAS_UNIFORM_u_base)
     float base = props.base;
 #else
-    float base = unpack_mix_float(a_base, drawableVector[ubo_index].base_t);
+    float base = row_number(ROW_DATA, a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, base);
 #else
-    float height = max(unpack_mix_float(a_height, drawableVector[ubo_index].height_t), base);
+    float height = max(row_number(ROW_DATA, a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         output.position = (float4)0.0;
@@ -580,12 +565,12 @@ Varyings main(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) {
     }
 #endif
 
-#if defined(ELEVATION_COLOR)
-    float4 color = a_color;
+#if defined(ELEVATION_COLOR) && !defined(HAS_UNIFORM_u_color)
+    float4 color = row_block(ROW_DATA, a_feature, drawableVector[ubo_index].row_layout, 20u);
 #elif defined(HAS_UNIFORM_u_color)
     float4 color = props.color;
 #else
-    float4 color = unpack_mix_color(a_color, drawableVector[ubo_index].color_t);
+    float4 color = row_color(ROW_DATA, a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].color_t);
 #endif
     bool isDiscarded = modulo(instanceDecimalsEd.x, 2.0) > 0.0;
     if (isDiscarded) {
@@ -681,19 +666,19 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_base)
     float base = props.base;
 #else
-    float base = unpack_mix_float(input.a_base, drawableVector[ubo_index].base_t);
+    float base = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, base);
 #else
-    float height = max(unpack_mix_float(input.a_height, drawableVector[ubo_index].height_t), base);
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         output.position = (float4)0.0;
@@ -712,8 +697,9 @@ Varyings main(VertexInput input) {
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
     float roof_height_t = drawableVector[ubo_index].roof_height_t;
-    float roof_height_low = roof_height_t >= 1.0 ? input.a_roof_height.y : input.a_roof_height.x;
-    float roof_height_high = roof_height_t <= 0.0 ? input.a_roof_height.x : input.a_roof_height.y;
+    float2 roof_heights = row_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
+    float roof_height_low = roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    float roof_height_high = roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     float roof_height =
         min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : lerp(roof_height_low, roof_height_high, roof_height_t);
 #endif
@@ -748,14 +734,14 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
-    float4 pattern_from = float4(input.a_pattern_from);
+    float4 pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
     output.pattern_from = pattern_from;
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
 #else
-    float4 pattern_to = float4(input.a_pattern_to);
+    float4 pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
     output.pattern_to = pattern_to;
 #endif
 
@@ -768,8 +754,8 @@ Varyings main(VertexInput input) {
     float pixel_ratio_a = tilePropsVector[ubo_index].pixel_ratio_from;
     float pixel_ratio_b = tilePropsVector[ubo_index].pixel_ratio_to;
 #else
-    float pixel_ratio_a = input.a_pattern_pixel_ratio.x;
-    float pixel_ratio_b = input.a_pattern_pixel_ratio.x;
+    float pixel_ratio_a = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u).x;
+    float pixel_ratio_b = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u).x;
 #endif
     float tileZoomRatio = drawableVector[ubo_index].tile_ratio;
     float fromScale = props.from_scale;
@@ -913,19 +899,19 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_base)
     float base = props.base;
 #else
-    float base = unpack_mix_float(input.a_base, drawableVector[ubo_index].base_t);
+    float base = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, base);
 #else
-    float height = max(unpack_mix_float(input.a_height, drawableVector[ubo_index].height_t), base);
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     if (opacity <= 0.0) {
         output.position = (float4)0.0;
@@ -960,8 +946,9 @@ Varyings main(VertexInput input) {
     // The feature's heights at the zooms its height is mixed from: it has
     // none where either is negative.
     float roof_height_t = drawableVector[ubo_index].roof_height_t;
-    float roof_height_low = roof_height_t >= 1.0 ? input.a_roof_height.y : input.a_roof_height.x;
-    float roof_height_high = roof_height_t <= 0.0 ? input.a_roof_height.x : input.a_roof_height.y;
+    float2 roof_heights = row_stops(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u);
+    float roof_height_low = roof_height_t >= 1.0 ? roof_heights.y : roof_heights.x;
+    float roof_height_high = roof_height_t <= 0.0 ? roof_heights.x : roof_heights.y;
     float roof_height =
         min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : lerp(roof_height_low, roof_height_high, roof_height_t);
 #endif
@@ -998,14 +985,14 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_pattern_from)
     float4 pattern_from = tilePropsVector[ubo_index].pattern_from;
 #else
-    float4 pattern_from = float4(input.a_pattern_from);
+    float4 pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
     output.pattern_from = pattern_from;
 #endif
 
 #if defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to = tilePropsVector[ubo_index].pattern_to;
 #else
-    float4 pattern_to = float4(input.a_pattern_to);
+    float4 pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u);
     output.pattern_to = pattern_to;
 #endif
 
@@ -1018,8 +1005,8 @@ Varyings main(VertexInput input) {
     float pixel_ratio_a = tilePropsVector[ubo_index].pixel_ratio_from;
     float pixel_ratio_b = tilePropsVector[ubo_index].pixel_ratio_to;
 #else
-    float pixel_ratio_a = input.a_pattern_pixel_ratio.x;
-    float pixel_ratio_b = input.a_pattern_pixel_ratio.x;
+    float pixel_ratio_a = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u).x;
+    float pixel_ratio_b = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u).x;
 #endif
     float tileZoomRatio = drawableVector[ubo_index].tile_ratio;
     float fromScale = props.from_scale;
@@ -1105,19 +1092,19 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_base)
     float base = max(props.base, 0.0);
 #else
-    float base = max(unpack_mix_float(input.a_base, drawableVector[ubo_index].base_t), 0.0);
+    float base = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].base_t), 0.0);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
     float height = max(props.height, 0.0);
 #else
-    float height = max(unpack_mix_float(input.a_height, drawableVector[ubo_index].height_t), 0.0);
+    float height = max(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].height_t), 0.0);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
     float opacity = props.opacity;
 #else
-    float opacity = clamp(unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
+    float opacity = clamp(row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t), 0.0, 1.0) * props.opacity;
 #endif
 
     // What stands on the ground darkens it: a base in the air fades as the

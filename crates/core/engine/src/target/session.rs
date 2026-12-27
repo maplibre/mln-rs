@@ -260,12 +260,16 @@ impl TargetSession {
             return Ok(unrendered(FrameDisposition::TargetNotReady, StillProgress::Retry, slot, false, Vec::new()));
         }
         let handoff = self.local.render(&update.parameters);
-        let dropped = matches!(handoff, Some(Err(_)))
-            || (self.local.is_presenting() && matches!(handoff, Some(Ok(Handoff::Dropped))));
         let mut events = match queued_events {
             Some(queue) => queue.take(),
             None => self.take_events(),
         };
+        // Submitting or presenting a frame can discover a lost device or context.
+        if let Some(error) = self.device_lost() {
+            return Err(FrameBlock::DeviceLost(error));
+        }
+        let dropped = matches!(handoff, Some(Err(_)))
+            || (self.local.is_presenting() && matches!(handoff, Some(Ok(Handoff::Dropped))));
         let outcome = if !still_owner {
             StillOutcome::ForDemand
         } else if dropped {
@@ -539,7 +543,7 @@ impl TargetSession {
 
     /// Drains buffered events from the attached renderer.
     pub fn take_events(&mut self) -> Vec<RendererEvent> {
-        self.local.renderer_mut().map(Renderer::take_events).unwrap_or_default()
+        self.local.renderer_mut().map_or_default(Renderer::take_events)
     }
 
     /// Queries rendered features intersecting `geometry`, clipped to

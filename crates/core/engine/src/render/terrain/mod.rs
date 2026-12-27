@@ -225,7 +225,7 @@ impl RenderTerrain {
         parameters: &UpdateParameters,
         dem: impl FnOnce(&str) -> Option<&'a SourceTiles>,
     ) -> Option<&TerrainCover> {
-        let mut ranges = self.cover.take().map(|cover| cover.ranges).unwrap_or_default();
+        let mut ranges = self.cover.take().map_or_default(|cover| cover.ranges);
         let style = &parameters.style;
         let terrain = style.terrain()?;
         if parameters.mode == MapMode::Tile || self.draws.failed() {

@@ -1,19 +1,10 @@
 //! The GLSL (for Vulkan, OpenGL, and OpenGL ES) of the symbols'
 //! programs.
 
-use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
-/// The precisions of the icons' values.
-const SYMBOL_ICON_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { members: &[], attributes: &[(Low, &["opacity"])], highp_samplers: &["ground_depth"] };
-
-/// The precisions of the text's values.
-const SYMBOL_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[],
-    attributes: &[(Low, &["halo_blur", "halo_width", "opacity"])],
-    highp_samplers: &["ground_depth"],
-};
+const SYMBOL_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { highp_samplers: &["ground_depth", "feature_rows"], ..GlslEsDeclarations::DEFAULT };
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -87,7 +78,7 @@ void main() {
 #if defined(HAS_UNIFORM_u_opacity)
     invisible = base_fade == 0.0 || a_projected_pos.x < -1e30;
 #else
-    opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).opacity_t);
     invisible = base_fade == 0.0 || opacity == 0.0 || a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
@@ -150,12 +141,11 @@ void main() {
     vec2 a_offset = pos_offset.zw;
     highp float segment_angle = -a_projected_pos[2];
 
-    int is_size_zoom_constant = MLN_ELEM(drawableVector).is_size_zoom_constant;
-    int is_size_feature_constant = MLN_ELEM(drawableVector).is_size_feature_constant;
+
     float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = mix(a_size_min, a_size[1], MLN_ELEM(drawableVector).size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+    if (MLN_ELEM(drawableVector).size_stops == 2) {
+        size = mix(a_size_min, a_size.y, MLN_ELEM(drawableVector).size_t) / 128.0;
+    } else if (MLN_ELEM(drawableVector).size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = MLN_ELEM(drawableVector).size;
@@ -279,13 +269,13 @@ macro_rules! symbol_sdf_vertex_tail {
 #if defined(HAS_UNIFORM_u_halo_width)
     halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
 #else
-    halo_width = unpack_mix_float(a_halo_width, MLN_ELEM(drawableVector).halo_width_t);
+    halo_width = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u, MLN_ELEM(drawableVector).halo_width_t);
 #endif
     lowp float halo_blur;
 #if defined(HAS_UNIFORM_u_halo_blur)
     halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
+    halo_blur = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     v_is_halo = is_halo ? 1 : 0;
@@ -294,10 +284,10 @@ macro_rules! symbol_sdf_vertex_tail {
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
-    v_fill_color = unpack_mix_color(a_fill_color, MLN_ELEM(drawableVector).fill_color_t);
+    v_fill_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).fill_color_t);
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-    v_halo_color = unpack_mix_color(a_halo_color, MLN_ELEM(drawableVector).halo_color_t);
+    v_halo_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).halo_color_t);
 #endif
 ",
             $($extra,)?
@@ -382,7 +372,7 @@ macro_rules! text_and_icon_cull {
         concat!(
             symbol_sdf_instance!(),
             r"    bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
@@ -394,8 +384,45 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (v_is_icon != 0) {
-        fragColor = mln_fog(mln_light(texture(u_texture_icon, uv) * opacity, v_anchor.y, props.lighting_mix), v_anchor.x);
+        r"    if (v_planes != 0u) {
+        highp vec4 texel = textureLod(u_texture_icon, uv, 0.0);
+        highp vec4 shaded = v_planes == 2u ? vec4(fill_color) * texel.a : texel;
+        if (v_planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            highp vec3 fg = vec4(fill_color).rgb / max(float(fill_color.a), 0.000001);
+            highp vec3 fgLinear = mix(fg / 12.92, pow(max((fg + 0.055) / 1.055, vec3(0.0)), vec3(2.4)), greaterThan(fg, vec3(0.04045)));
+            highp vec4 tint = vec4(fgLinear * float(fill_color.a), float(fill_color.a));
+            highp vec4 result = vec4(0.0);
+            highp vec4 gradient = vec4(0.0);
+            highp vec2 coord = uv;
+            highp uint planes = v_planes;
+            for (;;) {
+                highp uint kind = planes & 3u;
+                // Filtering the two planes independently can round their sum above one.
+                highp vec4 src = tint * min(texel.a, 1.0 - gradient.a);
+                if (kind != 2u) {
+                    highp vec3 c = texel.rgb / max(texel.a, 0.000001);
+                    highp vec3 rgb = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045)));
+                    src = vec4(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = vec4(0.0);
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += v_plane_step;
+                texel = textureLod(u_texture_icon, coord, 0.0);
+            }
+            highp vec3 c = result.rgb / max(result.a, 0.000001);
+            highp vec3 rgb = mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+            shaded = vec4(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
+        fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
         return;
     }
 "
@@ -433,7 +460,7 @@ void main() {
 ",
 };
 
-pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_ICON_DECLARATIONS);
+pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_DECLARATIONS);
 
 pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
     vertex: symbol_vertex! {
@@ -449,23 +476,23 @@ pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
     },
 };
 
-pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_DECLARATIONS);
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
     vertex: symbol_vertex! {
         decls: concat!(
             "#define SDF_PX 8.0\n",
-            symbol_sdf_varyings!("out", "MLN_LOC(10) flat out lowp int v_is_icon;\n"),
+            symbol_sdf_varyings!("out", "MLN_LOC(10) flat out highp uint v_planes;\nMLN_LOC(6) flat out highp float v_plane_step;\n"),
         ),
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "is_icon ? MLN_ELEM(drawableVector).texsize_icon : MLN_ELEM(drawableVector).texsize",
-        tail: symbol_sdf_vertex_tail!("    v_is_icon = int(is_icon);\n"),
+        tail: symbol_sdf_vertex_tail!("    v_planes = is_icon ? max(1u, uint(a_pixeloffset.x) | (uint(a_pixeloffset.y) << 15u)) : 0u;\n    v_plane_step = float(a_pixeloffset.z) / texsize.y;\n"),
     },
     fragment: symbol_sdf_fragment! {
-        decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in lowp int v_is_icon;\n"),
+        decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n"),
         icon_branch: text_and_icon_branch!(),
     },
 };
 
-pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_DECLARATIONS);

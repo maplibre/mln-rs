@@ -19,16 +19,16 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         (CircleEvaluatedPropsUBO::BLOCK, Medium, &["radius", "stroke_width"]),
         (CircleEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "stroke_opacity"]),
     ],
-    attributes: &[(Medium, &["radius", "stroke_width"]), (Low, &["blur", "opacity", "stroke_opacity"])],
-    highp_samplers: &["ground_depth"],
+    attributes: &[],
+    highp_samplers: &["ground_depth", "feature_rows"],
 };
 
 const CIRCLE_VERTEX: &str = concat!(
     ground_visibility!(),
     r"
 
-MLN_LOC(0) out mediump vec2 v_extrude;
-MLN_LOC(1) out lowp float v_antialiasblur;
+MLN_LOC(0) out highp vec2 v_extrude;
+MLN_LOC(1) out highp float v_antialiasblur;
 
 #if !defined(HAS_UNIFORM_u_color)
 MLN_LOC(2) out highp vec4 v_color;
@@ -71,14 +71,14 @@ void main() {
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 20u, MLN_ELEM(drawableVector).radius_t);
 #endif
 
     mediump float stroke_width;
 #if defined(HAS_UNIFORM_u_stroke_width)
     stroke_width = props.stroke_width;
 #else
-    stroke_width = unpack_mix_float(a_stroke_width, MLN_ELEM(drawableVector).stroke_width_t);
+    stroke_width = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 28u, MLN_ELEM(drawableVector).stroke_width_t);
 #endif
 
     vec2 circle_center = vec2(a_pos);
@@ -103,6 +103,7 @@ void main() {
 #endif
     v_visibility = ground_visibility(projected_center, view_height);
 #endif
+    vec4 clip_pos;
     if (props.pitch_with_map != 0) {
 #ifdef PROJECTION_GLOBE
         float angle_scale = MLN_ELEM(drawableVector).globe_extrude_scale;
@@ -133,40 +134,41 @@ void main() {
 
 #ifdef PROJECTION_GLOBE
         vec3 corner_vector = globeRotateVector(center_vector, extrude * angle_scale);
-        gl_Position = interpolateProjection(corner_position, corner_vector, ele);
+        clip_pos = interpolateProjection(corner_position, corner_vector, ele);
         v_globe_normal = MLN_PROJECTION.anchor.xyz + corner_vector;
 #else
-        gl_Position = MLN_PROJECTION.matrix * vec4(corner_position, ele, 1.0);
+        clip_pos = MLN_PROJECTION.matrix * vec4(corner_position, ele, 1.0);
 #endif
     } else {
 #ifdef TERRAIN
-        gl_Position = projected_center;
+        clip_pos = projected_center;
 #else
 #ifdef PROJECTION_GLOBE
-        gl_Position = interpolateProjection(circle_center, center_vector, ele);
+        clip_pos = interpolateProjection(circle_center, center_vector, ele);
 #else
-        gl_Position = MLN_PROJECTION.matrix * vec4(circle_center, ele, 1.0);
+        clip_pos = MLN_PROJECTION.matrix * vec4(circle_center, ele, 1.0);
 #endif
 #endif
 #ifdef PROJECTION_GLOBE
         v_globe_normal = MLN_PROJECTION.anchor.xyz + center_vector;
-        if (gl_Position.z / gl_Position.w > 1.0) {
-            gl_Position.xy = vec2(10000.0);
+        if (clip_pos.z / clip_pos.w > 1.0) {
+            clip_pos = vec4(10000.0, 10000.0, clip_pos.zw);
         }
 #endif
 
-        float factor = props.scale_with_map != 0 ? paintParams.camera_to_center_distance : gl_Position.w;
-        gl_Position.xy += scaled_extrude * (radius + stroke_width) * factor;
+        float factor = props.scale_with_map != 0 ? paintParams.camera_to_center_distance : clip_pos.w;
+        clip_pos = vec4(clip_pos.xy + scaled_extrude * (radius + stroke_width) * factor, clip_pos.zw);
     }
 #ifdef MLN_GL
-    if (props.pitch_with_map != 0 || (gl_Position.z >= -gl_Position.w && gl_Position.z <= gl_Position.w)) {
-        gl_Position = applyLayerDepth(gl_Position);
+    if (props.pitch_with_map != 0 || (clip_pos.z >= -clip_pos.w && clip_pos.z <= clip_pos.w)) {
+        clip_pos = applyLayerDepth(clip_pos);
     }
 #else
-    if (props.pitch_with_map != 0 || (gl_Position.z >= 0.0 && gl_Position.z <= gl_Position.w)) {
-        gl_Position = applyLayerDepth(gl_Position);
+    if (props.pitch_with_map != 0 || (clip_pos.z >= 0.0 && clip_pos.z <= clip_pos.w)) {
+        clip_pos = applyLayerDepth(clip_pos);
     }
 #endif
+    gl_Position = clip_pos;
 
     // This is a minimum blur distance that serves as a faux-antialiasing for
     // the circle. since blur is a ratio of the circle's size and the intent is
@@ -176,7 +178,7 @@ void main() {
     v_extrude = extrude;
 
 #if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 4u, MLN_ELEM(drawableVector).color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_radius)
@@ -184,15 +186,15 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_blur)
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+    v_blur = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 12u, MLN_ELEM(drawableVector).blur_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+    v_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 16u, MLN_ELEM(drawableVector).opacity_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_color)
-    v_stroke_color = unpack_mix_color(a_stroke_color, MLN_ELEM(drawableVector).stroke_color_t);
+    v_stroke_color = row_color(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 8u, MLN_ELEM(drawableVector).stroke_color_t);
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_width)
@@ -200,7 +202,7 @@ void main() {
 #endif
 
 #if !defined(HAS_UNIFORM_u_stroke_opacity)
-    v_stroke_opacity = unpack_mix_float(a_stroke_opacity, MLN_ELEM(drawableVector).stroke_opacity_t);
+    v_stroke_opacity = row_number(uint(a_feature), MLN_ELEM(drawableVector).row_layout, 24u, MLN_ELEM(drawableVector).stroke_opacity_t);
 #endif
 }
 ",
@@ -208,8 +210,8 @@ void main() {
 
 const CIRCLE_FRAGMENT: &str = r"
 
-MLN_LOC(0) in mediump vec2 v_extrude;
-MLN_LOC(1) in lowp float v_antialiasblur;
+MLN_LOC(0) in highp vec2 v_extrude;
+MLN_LOC(1) in highp float v_antialiasblur;
 
 #if !defined(HAS_UNIFORM_u_color)
 MLN_LOC(2) in highp vec4 v_color;
@@ -290,11 +292,13 @@ void main() {
     stroke_opacity = v_stroke_opacity;
 #endif
 
-    float extrude_length = length(v_extrude);
-    float antialiased_blur = -max(blur, v_antialiasblur);
-    float opacity_t = smoothstep(0.0, antialiased_blur, extrude_length - 1.0);
-    float color_t = (stroke_width < 0.01) ? 0.0 :
-        smoothstep(antialiased_blur, 0.0, extrude_length - radius / (radius + stroke_width));
+    highp float extrude_length = length(v_extrude);
+    highp float blur_radius = max(max(blur, v_antialiasblur), 1e-6);
+    highp float opacity_t = smoothstep(0.0, blur_radius, 1.0 - extrude_length);
+    highp float r = radius;
+    highp float sw = stroke_width;
+    highp float color_t = (stroke_width < 0.01) ? 0.0 :
+        smoothstep(-blur_radius, 0.0, extrude_length - r / (r + sw));
 
     fragColor = opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t);
 #ifdef TERRAIN

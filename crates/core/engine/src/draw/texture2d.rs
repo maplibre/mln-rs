@@ -18,13 +18,16 @@ pub(crate) enum TextureImage {
     Owned(Rc<PremultipliedImage>),
     /// A raster image, which the texture shares with its tile.
     Raster(RasterImage),
+    /// Texels of the texture's format, of the size.
+    Texels(Vec<u8>, Size),
 }
 
 impl TextureImage {
-    fn size(&self) -> mln_style::size::Size {
+    fn size(&self) -> Size {
         match self {
-            TextureImage::Owned(image) => image.size,
-            TextureImage::Raster(image) => image.size(),
+            TextureImage::Owned(image) => texture_size(image.size),
+            TextureImage::Raster(image) => texture_size(image.size()),
+            TextureImage::Texels(_, size) => *size,
         }
     }
 }
@@ -130,8 +133,14 @@ impl Texture2D {
             label: if self.render_target { "render target" } else { "texture" },
             size: self.size,
             format: self.format,
-            usage: TextureUsage { sampled: true, render_target: self.render_target, copy_src: self.render_target },
+            usage: TextureUsage {
+                sampled: true,
+                render_target: self.render_target,
+                copy_src: self.render_target,
+                transient: false,
+            },
             mipmapped: self.mipmapped,
+            sample_count: 1,
         };
         let texture = device.texture(gpu, &desc, Some(self.bytes()))?;
         let id = texture.id();
@@ -188,20 +197,32 @@ impl Texture2D {
             None => Ok(()),
             Some(TextureImage::Owned(image)) => self.upload_pixels(gpu, device, &image),
             Some(TextureImage::Raster(RasterImage::Pixels(image))) => self.upload_pixels(gpu, device, &image),
+            Some(TextureImage::Texels(texels, size)) => {
+                // The texels may be the only copy of what they hold, so a
+                // write that fails keeps them for the next.
+                let written = self.upload_data(gpu, device, &texels, size);
+                if written.is_err() {
+                    self.image = Some(TextureImage::Texels(texels, size));
+                }
+                written
+            }
             #[cfg(target_family = "wasm")]
             Some(TextureImage::Raster(RasterImage::Bitmap(bitmap))) => self.upload_bitmap(gpu, device, &bitmap),
         }
     }
 
     /// Writes `image` to the whole texture as `upload_data` does, unless it
-    /// has no pixels.
+    /// has no pixels. Fails for pixels that don't fill the image.
     fn upload_pixels(
         &mut self,
         gpu: &mut dyn Gpu,
         device: &mut Device,
         image: &PremultipliedImage,
     ) -> Result<(), GpuError> {
-        if image.valid() { self.upload_data(gpu, device, &image.data, texture_size(image.size)) } else { Ok(()) }
+        if image.size.is_empty() || image.data.is_empty() {
+            return Ok(());
+        }
+        self.upload_data(gpu, device, &image.data, texture_size(image.size))
     }
 
     /// Writes `bitmap` to the whole texture, first making it of its size,
@@ -233,12 +254,18 @@ impl Texture2D {
         self.create(gpu, device)
     }
 
-    /// The bytes the texture takes, its mip levels' included.
+    /// The bytes the texture takes, its mip levels' included, saturating at
+    /// `usize::MAX` on 32-bit targets.
     pub(crate) fn bytes(&self) -> usize {
-        let texel = self.format.bytes_per_texel().unwrap_or(4) as usize;
-        let bytes = self.size.width as usize * self.size.height as usize * texel;
+        usize::try_from(self.bytes_u64()).unwrap_or(usize::MAX)
+    }
+
+    /// The bytes the texture takes, its mip levels' included.
+    pub(crate) fn bytes_u64(&self) -> u64 {
+        let texel = u64::from(self.format.bytes_per_texel().unwrap_or(4));
+        let bytes = u64::from(self.size.width).saturating_mul(u64::from(self.size.height)).saturating_mul(texel);
         // The levels below the first add up to a third of it.
-        if self.mipmapped { bytes + bytes / 3 } else { bytes }
+        if self.mipmapped { bytes.saturating_add(bytes / 3) } else { bytes }
     }
 
     /// Lets go of the backend's texture, which goes once the bindings made
@@ -305,10 +332,17 @@ impl<'a> TextureMut<'a> {
     pub(crate) fn set_image(&mut self, image: Option<impl Into<TextureImage>>) {
         let image = image.map(Into::into);
         if let Some(image) = &image {
-            self.set_size(texture_size(image.size()));
+            self.set_size(image.size());
             self.set_format(TextureFormat::Rgba8Unorm);
         }
         self.texture.image = image;
+    }
+
+    /// Sets the texels, of the texture's format, that the next upload
+    /// writes, and the texture's size to `size`.
+    pub(crate) fn set_texels(&mut self, texels: Vec<u8>, size: Size) {
+        self.set_size(size);
+        self.texture.image = Some(TextureImage::Texels(texels, size));
     }
 }
 
@@ -343,4 +377,30 @@ fn write(
 #[must_use]
 pub(crate) fn texture_size(size: mln_style::size::Size) -> Size {
     Size::new(size.width, size.height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_u64_avoids_32_bit_overflow_for_large_textures() {
+        let mut rgba8 = Texture2D::new();
+        rgba8.set_size(Size::new(32768, 32768));
+        rgba8.set_format(TextureFormat::Rgba8Unorm);
+        assert_eq!(rgba8.bytes_u64(), 4 * 1024 * 1024 * 1024);
+
+        let mut rgba32f = Texture2D::new();
+        rgba32f.set_size(Size::new(16384, 16384));
+        rgba32f.set_format(TextureFormat::Rgba32Float);
+        assert_eq!(rgba32f.bytes_u64(), 4 * 1024 * 1024 * 1024);
+
+        let mut mipmapped = Texture2D::new();
+        mipmapped.set_size(Size::new(32768, 32768));
+        mipmapped.set_format(TextureFormat::Rgba8Unorm);
+        mipmapped.mipmapped = true;
+        let expected = 4_u64 * 1024 * 1024 * 1024;
+        assert_eq!(mipmapped.bytes_u64(), expected + expected / 3);
+        assert_eq!(mipmapped.bytes(), usize::try_from(expected + expected / 3).unwrap_or(usize::MAX));
+    }
 }

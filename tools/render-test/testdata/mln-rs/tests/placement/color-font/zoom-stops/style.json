@@ -1,0 +1,54 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 160,
+      "description": "At zoom one the top label reaches blue. The bottom label is two thirds of the way to the middle blue stop.",
+      "operations": [["wait"], ["setZoom", 1]]
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {"start": "red", "end": "blue"},
+        "geometry": {"type": "Point", "coordinates": [0, 0]}
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "two",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48, "text-allow-overlap": true},
+      "paint": {
+        "text-color": ["interpolate", ["linear"], ["zoom"], 0, ["get", "start"], 1, ["get", "end"]],
+        "text-translate": [0, -32]
+      }
+    },
+    {
+      "id": "three",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "F", "text-font": ["Color"], "text-size": 48, "text-allow-overlap": true},
+      "paint": {
+        "text-color": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          0,
+          ["get", "start"],
+          1.5,
+          ["get", "end"],
+          3,
+          ["get", "start"]
+        ],
+        "text-translate": [0, 32]
+      }
+    }
+  ]
+}

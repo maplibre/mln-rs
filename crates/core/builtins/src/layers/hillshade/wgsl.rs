@@ -74,7 +74,7 @@ fn combined_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec
     let scaled_deriv = deriv * tileProps.exaggeration * 2.0;
     let light = props.light_dirs[0];
 
-    let cang = acos((light.z - dot(scaled_deriv, light.xy)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv)));
+    let cang = acos(clamp((light.z - dot(scaled_deriv, light.xy)) / sqrt(1.0 + dot(scaled_deriv, scaled_deriv)), -1.0, 1.0));
     let clamped_cang = clamp(cang, 0.0, PI / 2.0);
 
     let shade = clamped_cang * atan(length(scaled_deriv)) * 4.0 / PI / PI;
@@ -251,7 +251,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (tileProps.num_lights == 0) {
-        return mln_fog(pixel, in.position.w);
+        return mln_fog_at(pixel, in.position.w, in.position.xy);
     }
 
     // The ground's frame, blended across the tile from its corners, turns
@@ -278,7 +278,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(hillshade_color(deriv, tileProps), ndotl, tileProps.lighting_mix), in.position.w);
+    return mln_fog_at(mln_light(hillshade_color(deriv, tileProps), ndotl, tileProps.lighting_mix), in.position.w, in.position.xy);
 }
 "
     )),

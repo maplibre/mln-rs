@@ -345,7 +345,7 @@ float4 main(Varyings input) : SV_Target {
     float view_height = 2.0 / max(abs(props.screen.y), 1e-6);
     out_color *= ground_visibility(float4(input.terrain_ndc * w, 0.0, w), view_height);
 #endif
-    out_color = mln_fog(out_color, inv_w);
+    out_color = mln_fog_at(out_color, inv_w, input.position.xy);
     return out_color;
 }
 ",

@@ -1,0 +1,21 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 336,
+      "height": 96,
+      "description": "Radial and sweep gradients, two translated contours that meet without a seam inside the clip, multiply, translucent foreground over green and a clipped group."
+    }
+  },
+  "font-faces": {"Color": "local://glyphs/color.ttf"},
+  "sources": {"points": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+  "layers": [
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"text-field": "RWTDOK", "text-font": ["Color"], "text-size": 48},
+      "paint": {"text-color": "#ff0000"}
+    }
+  ]
+}

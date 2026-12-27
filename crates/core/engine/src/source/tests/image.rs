@@ -129,7 +129,7 @@ fn an_images_corners_land_where_the_maps_projection_puts_them() {
         corners.map(|[lng, lat]| mercator.world_from_lat_lng(&LatLng::new(lat, lng).unwrap())).map(|p| [p.x, p.y]);
     let in_identity = [[0.5, 1.0 / 6.0], [0.75, 1.0 / 6.0], [0.75, 1.0 / 3.0], [0.5, 1.0 / 3.0]];
     for (world, expected) in [(mercator, in_mercator), (crate::tests::crs::identity(), in_identity)] {
-        let test = view_in(world.clone());
+        let test = view_in(world);
         let (placed, tolerance) = image_corners_in_world(&image_on(&test, corners));
         for (place, expected) in placed.iter().zip(expected) {
             for axis in 0..2 {

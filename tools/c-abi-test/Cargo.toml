@@ -18,7 +18,7 @@ path = "src/main.rs"
 regex.workspace = true
 wait-timeout = "0.2.1"
 
-[dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 tempfile.workspace = true
 
 [lints]

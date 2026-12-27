@@ -165,6 +165,43 @@ impl RenderOrchestrator {
         }
     }
 
+    /// Whether the main pass can suspend or restart mid-pass (requiring backed,
+    /// non-transient MSAA attachments), and whether any `frame_depth`
+    /// composited group can restart for stencil clears.
+    pub(crate) fn main_pass_msaa_backing(
+        &self,
+        has_depth_stencil: bool,
+        stencil_clear: mln_gfx::gpu::StencilClearMethod,
+    ) -> (bool, bool) {
+        let new_pass_clears = has_depth_stencil && stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
+        let mut main_needs_backing = false;
+        let mut has_frame_depth_composite = false;
+        let mut stencil_budget = 0usize;
+        for layer in &self.layers {
+            if !layer.is_routed() {
+                layer.visit_draw_groups(&mut |group| {
+                    if let Some((_, composite)) = group.composited() {
+                        main_needs_backing = true;
+                        if composite.frame_depth {
+                            has_frame_depth_composite = true;
+                        }
+                    }
+                    if new_pass_clears {
+                        stencil_budget = stencil_budget.saturating_add(group.stencil_budget());
+                        if stencil_budget > PaintParameters::MAX_STENCIL_VALUE {
+                            main_needs_backing = true;
+                        }
+                    }
+                });
+            }
+        }
+        // Frame-depth composites inherit the main pass's stencil allocator, so
+        // cumulative frame stencil usage > 255 on `NewPass` can restart them.
+        let composite_needs_backing =
+            new_pass_clears && has_frame_depth_composite && stencil_budget > PaintParameters::MAX_STENCIL_VALUE;
+        (main_needs_backing, composite_needs_backing)
+    }
+
     /// Accounts for the main map pass's unrouted draw groups in `state`.
     pub(crate) fn account_main_pass_groups(
         &self,
@@ -308,6 +345,7 @@ impl RenderOrchestrator {
         let target_size = pass.size;
         let RenderOrchestrator { shared, layers, .. } = self;
         let (groups, cutoffs) = shared_target_plan(shared, layers, target);
+        let writers: SmallVec<[usize; 8]> = shared.writers(target).collect();
         let scissor_rect = parameters.frame_scissor_in(target_size);
         let mut state = crate::render::paint_parameters::PassState::new(
             Pass::Opaque,
@@ -321,32 +359,70 @@ impl RenderOrchestrator {
         state.opaque_pass_cutoff = cutoffs.opaque_pass;
         let new_pass_clears = pass.targets.depth_stencil.is_some()
             && parameters.context.caps().stencil_clear == mln_gfx::gpu::StencilClearMethod::NewPass;
-        let mut stencil_budget = 0;
-        for index in shared.writers(target) {
-            layers[index].visit_draw_groups(&mut |group| {
-                state.account_group(group, parameters.layer_composite.as_deref(), &mut stencil_budget, new_pass_clears);
-            });
-        }
-        if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
-            parameters.pass_state.pass = Pass::Opaque;
-            if parameters.view().is_globe() {
+        let scaled_composited: Vec<_> = if target_size == parameters.renderable_size {
+            Vec::new()
+        } else {
+            let mut composited = Vec::new();
+            for &index in &writers {
+                layers[index].visit_draw_groups(&mut |group| {
+                    composited.extend(group.composited());
+                });
+            }
+            composited
+        };
+        let run = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
+            let mut stencil_budget = 0;
+            for &index in &writers {
+                layers[index].visit_draw_groups(&mut |group| {
+                    state.account_group(
+                        group,
+                        parameters.layer_composite.as_deref(),
+                        &mut stencil_budget,
+                        new_pass_clears,
+                    );
+                });
+            }
+            if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
+                parameters.pass_state.pass = Pass::Opaque;
+                if parameters.view().is_globe() {
+                    parameters.pass_state.current_layer = groups.wrapping_sub(1);
+                    for &index in &writers {
+                        layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);
+                    }
+                } else {
+                    parameters.pass_state.current_layer = 0;
+                    for &index in writers.iter().rev() {
+                        layers[index].render(gpu, parameters, DrawOrder::TopDown, true);
+                    }
+                }
+                parameters.pass_state.pass = Pass::Translucent;
                 parameters.pass_state.current_layer = groups.wrapping_sub(1);
-                for index in shared.writers(target) {
+                for &index in &writers {
                     layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);
                 }
-            } else {
-                parameters.pass_state.current_layer = 0;
-                for index in shared.writers(target).rev() {
-                    layers[index].render(gpu, parameters, DrawOrder::TopDown, true);
-                }
+            }) {
+                parameters.context.fail(format!("Rendering a shared target's pass failed: {error}"));
             }
-            parameters.pass_state.pass = Pass::Translucent;
-            parameters.pass_state.current_layer = groups.wrapping_sub(1);
-            for index in shared.writers(target) {
-                layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);
-            }
-        }) {
-            parameters.context.fail(format!("Rendering a shared target's pass failed: {error}"));
+        };
+        if scaled_composited.is_empty() {
+            run(gpu, parameters);
+        } else {
+            let composite = shared.layer_composite(target);
+            composite.update(
+                gpu,
+                parameters.context,
+                crate::render::layer_composite::CompositeFrame {
+                    size: target_size,
+                    formats: None,
+                    copy_for_alpha: false,
+                    sample_count: 1,
+                    transient_msaa: true,
+                    allow_frame_depth: false,
+                },
+                &scaled_composited,
+            );
+            let mut target_params = parameters.with_layer_composite(composite);
+            run(gpu, &mut target_params);
         }
     }
 

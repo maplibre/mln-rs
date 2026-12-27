@@ -72,18 +72,22 @@ float3 line_right(float4 at, float4 before, float4 after, float2 units, float si
 }
 "
     };
+    (Map, distance) => {
+        "    float linesofar = path.x - offset * path.y * adjustedThickness / ratio;\n"
+    };
+    (Viewport, distance) => {
+        "    float linesofar = path.x + (-normal.y * outset - offset) * sideways.z;\n"
+    };
     (Map, project) => {
         r"
-    float2 a_extrude = float2(input.a_data.xy) - 128.0;
-    float linesofar = (floor(float(input.a_data.z) * 0.25) + float(input.a_data.w) * 64.0) * 2.0;
-    float farther = 0.0;
+    float2 a_extrude = float2(input.a_data.xy);
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
     float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
-    float2 offset2 = offset * float2(input.a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
+    float2 offset2 = offset * float2(input.a_data.zw) * LINE_NORMAL_SCALE * normal.y;
 
     float ratio = drawableVector[ubo_index].ratio;
 #ifdef PROJECTION_GLOBE
@@ -100,6 +104,7 @@ float3 line_right(float4 at, float4 before, float4 after, float2 units, float si
     output.globe_normal = globeSurfaceNormal(extrudedPos, float2(0.0, 0.0));
     float4 projected_extrude = output.position - projected_no_extrude;
 #else
+    float adjustedThickness = 1.0;
     float4 projected_extrude = mul(MLN_PROJECTION.matrix, float4(dist / ratio, 0.0, 0.0));
 #ifdef LINE_HEIGHT
     float2 extrudedPos = pos + (offset2 + dist) / ratio;
@@ -112,7 +117,6 @@ float3 line_right(float4 at, float4 before, float4 after, float2 units, float si
     };
     (Viewport, project) => {
         r"
-    float linesofar = float(input.a_join_data.x) * 2.0;
     float4 center = projectTileFor3D(pos, input.a_heights.y);
     float4 before = projectTileFor3D(float2(input.a_neighbors.xy), input.a_heights.x);
     float4 after = projectTileFor3D(float2(input.a_neighbors.zw), input.a_heights.z);
@@ -121,8 +125,6 @@ float3 line_right(float4 at, float4 before, float4 after, float2 units, float si
     float2 lengths = input.a_lengths;
     float3 sideways = line_right(center, before, after, paintParams.units_to_pixels, -normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     float2 right = sideways.xy;
-    // Correct the distance at a miter so dashes end across the stroke.
-    float farther = (-normal.y * outset - offset) * sideways.z;
     float2 dist = outset * (-normal.y * right + float2(right.y, -right.x) * (float(input.a_join_data.z) - 1.0));
     float2 to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     float4 projected_extrude = float4(dist * to_clip, 0.0, 0.0);
@@ -144,7 +146,7 @@ macro_rules! project_line {
 // 'special' normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
 
-float project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width) {
+float project_line(VertexInput input, inout Varyings output, float gapwidth, float offset, float width, float2 path) {
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
     float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
@@ -166,6 +168,7 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
 
 ",
             line_geometry!($kind, project),
+            line_geometry!($kind, distance),
             r"
 #ifdef LINE_HEIGHT
     output.tile_at = (extrudedPos - drawableVector[ubo_index].tile_part.xy) * drawableVector[ubo_index].tile_part.zw;
@@ -197,7 +200,7 @@ float project_line(VertexInput input, inout Varyings output, float gapwidth, flo
     output.gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     output.width2 = float2(outset, inset);
-    return linesofar + farther;
+    return linesofar;
 }
 ")
     };
@@ -247,36 +250,36 @@ Varyings main(VertexInput input) {
     // Along the row of the tile's color ramp that covers the clipped line.
     output.uv = float2(input.a_progress.x, (input.a_progress.y + 0.5) / drawableVector[ubo_index].ramp_height);
 #elif !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].color_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
 
-    project_line(input, output, gapwidth, offset, width);
+    project_line(input, output, gapwidth, offset, width, float2(0.0, 0.0));
     return output;
 }
 ",
@@ -332,6 +335,16 @@ float4 main(Varyings input) : SV_Target {
 pub(crate) const LINE: HlslSource = line_source!(Map);
 pub(crate) const LINE_VIEWPORT: HlslSource = line_source!(Viewport);
 
+const LINE_PHASE: &str = r"
+// Each block holds 256 * 256 tile units. Reduce between multiplies
+// to keep the fractional repeat at high zoom.
+float line_phase(float blocks, float period) {
+    if (blocks == 0.0 || period <= 0.0) { return 0.0; }
+    float part = modulo(blocks, period) * 256.0;
+    return modulo(modulo(part, period) * 256.0, period) / period;
+}
+";
+
 macro_rules! line_pattern_source {
     ($kind:ident) => {
         HlslSource {
@@ -342,6 +355,7 @@ struct Varyings {
     float2 width2 : TEXCOORD1;
     float gamma_scale : TEXCOORD2;
     float linesofar : TEXCOORD3;
+    nointerpolation float blocks : TEXCOORD13;
 #if !defined(HAS_UNIFORM_u_blur)
     float blur : TEXCOORD4;
 #endif
@@ -378,48 +392,50 @@ struct Varyings {
 Varyings main(VertexInput input) {
     Varyings output = (Varyings)0;
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
 
 #ifndef HAS_UNIFORM_u_pattern_from
-    output.pattern_from = float4(input.a_pattern_from);
+    output.pattern_from = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u);
 #endif
 
 #ifndef HAS_UNIFORM_u_pattern_to
-    output.pattern_to = float4(input.a_pattern_to);
+    output.pattern_to = row_block(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u);
 #endif
 #ifndef HAS_UNIFORM_u_width
-    output.floorwidth = unpack_mix_float(input.a_width, drawableVector[ubo_index].floorwidth_t);
+    output.floorwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].floorwidth_t);
 #endif
 
-    output.linesofar = project_line(input, output, gapwidth, offset, width);
+    output.linesofar = project_line(input, output, gapwidth, offset, width, input.a_path.xy);
+    output.blocks = input.a_path.z;
     return output;
 }
 ",
             ],
             fragment: &[
+                LINE_PHASE,
                 "#ifdef SHADOWS\n",
                 SHADOW_SAMPLE,
                 "#endif\n",
@@ -497,14 +513,16 @@ float4 main(Varyings input) : SV_Target {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     float4 color_a = (float4)0.0;
     if (fade < 1.0) {
-        float x_a = modulo(input.linesofar / pattern_size_a.x * aspect_a, 1.0);
+        float phase_a = line_phase(input.blocks, pattern_size_a.x / max(aspect_a, 1e-6));
+        float x_a = modulo(input.linesofar / pattern_size_a.x * aspect_a + phase_a, 1.0);
         float2 pos_a = atlas_pos((pattern_tl_a - 1.0) * texel_size, (pattern_br_a - pattern_tl_a + 2.0) * texel_size * float2(x_a, y));
         pos_a = clamp(pos_a, (pattern_tl_a - 1.0) * texel_size + half_texel, (pattern_br_a + 1.0) * texel_size - half_texel);
         color_a = image_texture.Sample(image_sampler, pos_a);
     }
     float4 color_b = (float4)0.0;
     if (fade > 0.0) {
-        float x_b = modulo(input.linesofar / pattern_size_b.x * aspect_b, 1.0);
+        float phase_b = line_phase(input.blocks, pattern_size_b.x / max(aspect_b, 1e-6));
+        float x_b = modulo(input.linesofar / pattern_size_b.x * aspect_b + phase_b, 1.0);
         float2 pos_b = atlas_pos((pattern_tl_b - 1.0) * texel_size, (pattern_br_b - pattern_tl_b + 2.0) * texel_size * float2(x_b, y));
         pos_b = clamp(pos_b, (pattern_tl_b - 1.0) * texel_size + half_texel, (pattern_br_b + 1.0) * texel_size - half_texel);
         color_b = image_texture.Sample(image_sampler, pos_b);
@@ -563,6 +581,7 @@ struct Varyings {
 };
 ",
             vertex: &[
+                LINE_PHASE,
                 "#ifdef SHADOWS\n",
                 SHADOW_PROJECT,
                 "#endif\n",
@@ -574,60 +593,62 @@ Varyings main(VertexInput input) {
     // Along the row of the tile's color ramp that covers the clipped line.
     output.uv = float2(input.a_progress.x, (input.a_progress.y + 0.5) / drawableVector[ubo_index].ramp_height);
 #elif !defined(HAS_UNIFORM_u_color)
-    output.color = unpack_mix_color(input.a_color, drawableVector[ubo_index].color_t);
+    output.color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 28u, drawableVector[ubo_index].color_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_blur
-    output.blur = unpack_mix_float(input.a_blur, drawableVector[ubo_index].blur_t);
+    output.blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].blur_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_opacity
-    output.opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    output.opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].opacity_t);
 #endif
 
 #ifndef HAS_UNIFORM_u_floorwidth
-    float floorwidth = unpack_mix_float(input.a_floorwidth, drawableVector[ubo_index].floorwidth_t);
+    float floorwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 24u, drawableVector[ubo_index].floorwidth_t);
     output.floorwidth = floorwidth;
 #else
     float floorwidth = props.floorwidth;
 #endif
 
 #ifndef HAS_UNIFORM_u_offset
-    float offset = unpack_mix_float(input.a_offset, drawableVector[ubo_index].offset_t) * -1.0;
+    float offset = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].offset_t) * -1.0;
 #else
     float offset = props.offset * -1.0;
 #endif
 
 #ifndef HAS_UNIFORM_u_width
-    float width = unpack_mix_float(input.a_width, drawableVector[ubo_index].width_t);
+    float width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].width_t);
 #else
     float width = props.width;
 #endif
 
 #ifndef HAS_UNIFORM_u_gapwidth
-    float gapwidth = unpack_mix_float(input.a_gapwidth, drawableVector[ubo_index].gapwidth_t) / 2.0;
+    float gapwidth = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].gapwidth_t) / 2.0;
 #else
     float gapwidth = props.gapwidth / 2.0;
 #endif
 
-    float linesofar = project_line(input, output, gapwidth, offset, width);
-
+    float linesofar = project_line(input, output, gapwidth, offset, width, input.a_path.xy);
 #ifdef HAS_UNIFORM_u_dasharray
     float2 patternscale_a = drawableVector[ubo_index].patternscale_a;
     float2 patternscale_b = drawableVector[ubo_index].patternscale_b;
-    float tex_y_a = drawableVector[ubo_index].tex_y_a;
+    float tex_y_a = drawableVector[ubo_index].tex_y_a_or_atlas_height;
     float tex_y_b = drawableVector[ubo_index].tex_y_b;
 #else
-    // The dash attribute: the pattern's middle row, row span and length.
-    float atlas_height = drawableVector[ubo_index].atlas_height;
-    float2 patternscale_a = float2(drawableVector[ubo_index].patternscale_a.x / input.a_dasharray.z, -input.a_dasharray.y / 2.0 / atlas_height);
-    float2 patternscale_b = float2(drawableVector[ubo_index].patternscale_b.x / input.a_dasharray.z, patternscale_a.y);
-    float tex_y_a = (input.a_dasharray.x + 0.5) / atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    float4 dash = row_quad(ROW_DATA, input.a_feature * (drawableVector[ubo_index].row_layout & 15u));
+    float atlas_height = drawableVector[ubo_index].tex_y_a_or_atlas_height;
+    float2 patternscale_a = float2(drawableVector[ubo_index].patternscale_a.x / dash.z, -dash.y / 2.0 / atlas_height);
+    float2 patternscale_b = float2(drawableVector[ubo_index].patternscale_b.x / dash.z, patternscale_a.y);
+    float tex_y_a = (dash.x + 0.5) / atlas_height;
     float tex_y_b = tex_y_a;
-    output.dash_width = input.a_dasharray.z;
+    output.dash_width = dash.z;
 #endif
     output.tex_a = float2(linesofar * patternscale_a.x / floorwidth, output.normal.y * patternscale_a.y + tex_y_a);
     output.tex_b = float2(linesofar * patternscale_b.x / floorwidth, output.normal.y * patternscale_b.y + tex_y_b);
+    output.tex_a.x += line_phase(input.a_path.z, floorwidth / patternscale_a.x);
+    output.tex_b.x += line_phase(input.a_path.z, floorwidth / patternscale_b.x);
     return output;
 }
 ",

@@ -279,9 +279,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     let final_color = coverage * mix(color * opacity, stroke_color * stroke_opacity, stroke_t);
 #ifdef TERRAIN
-    return mln_fog(final_color * in.visibility, in.position.w);
+    return mln_fog_at(final_color * in.visibility, in.position.w, in.position.xy);
 #else
-    return mln_fog(final_color, in.position.w);
+    return mln_fog_at(final_color, in.position.w, in.position.xy);
 #endif
 }
 ";

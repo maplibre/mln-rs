@@ -44,7 +44,7 @@ pub trait LocalGlyphRasterizer: Send + Sync {
     /// `font_stack`, at 24 px, with the forms for `language` (a BCP 47 tag, or
     /// `None` for the platform's default forms), which the glyph store turns
     /// into a signed distance field. A bitmap twice that size sets
-    /// `GlyphMetrics::is_double_resolution`, with the metrics of 24 px.
+    /// `GlyphMetrics::texture_scale`, with the metrics of 24 px.
     /// `None` when the device can't draw it.
     fn rasterize_glyph(&self, font_stack: &FontStack, glyph_id: GlyphID, language: Option<&str>) -> Option<Glyph>;
 

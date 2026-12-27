@@ -19,7 +19,8 @@ pub enum LayerChange {
     Removed,
     /// In both, as another type: a removal and an addition.
     Replaced,
-    /// In both, with other values that only need evaluating again.
+    /// In both, with other values that only need evaluating again, or
+    /// data-driven paint values that the tiles' buckets write anew.
     Restyled,
     /// In both, with other values that tiles are laid out with, so its
     /// source lays them out again.
@@ -63,7 +64,7 @@ fn diff_matched_layer(before: &Layer, after: &Layer) -> Option<LayerChange> {
     if before.info().name != after.info().name {
         return Some(LayerChange::Replaced);
     }
-    Some(if before.layout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled })
+    Some(if before.relayout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled })
 }
 
 /// The layers that differ between two layer lists, indexed by position in
@@ -395,7 +396,7 @@ impl StyleDiff {
         let sources = match old {
             Some(old) if Arc::ptr_eq(old.sources(), new.sources()) => ItemChanges::default(),
             _ => ItemChanges::between(
-                &old.map(|old| sources_by_id(old.sources())).unwrap_or_default(),
+                &old.map_or_default(|old| sources_by_id(old.sources())),
                 &sources_by_id(new.sources()),
                 Source::id,
                 |before, after| before.info().name == after.info().name,

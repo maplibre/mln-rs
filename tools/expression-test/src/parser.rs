@@ -155,7 +155,7 @@ fn parse_expected(expected: &serde_json::Value, data: &mut TestData) {
     parse_compiled(&expected["compiled"], data);
 
     if let Some(outputs) = expected.get("outputs") {
-        data.expected.outputs = json_to_value(outputs).map(without_key_paths);
+        data.expected.outputs = json_to_value(outputs).map(without_property_context);
     }
 
     // set serialized
@@ -164,10 +164,9 @@ fn parse_expected(expected: &serde_json::Value, data: &mut TestData) {
     }
 }
 
-/// `outputs` with the key path that GL JS's harness puts before each
-/// evaluation error's message, such as `layers[0].paint.some-property[1]: `,
-/// taken off: mln-rs's evaluation errors don't know where the expression is.
-fn without_key_paths(outputs: Value) -> Value {
+/// Standalone expressions report the evaluation error. Only the enclosing
+/// property knows its path and which color it falls back to.
+fn without_property_context(outputs: Value) -> Value {
     let Value::Array(outputs) = outputs else { return outputs };
     let strip = |output: Value| match output {
         Value::Object(mut object) => {
@@ -175,7 +174,7 @@ fn without_key_paths(outputs: Value) -> Value {
                 && error.starts_with("layers[0].")
                 && let Some((_, message)) = error.split_once(": ")
             {
-                *error = message.to_owned();
+                *error = message.strip_suffix(" Falling back to rgba(0,0,0,0).").unwrap_or(message).to_owned();
             }
             Value::Object(object)
         }

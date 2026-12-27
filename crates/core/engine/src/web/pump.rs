@@ -231,7 +231,7 @@ impl Pump {
     /// Runs the pools' tasks until `deadline`. Returns whether work remains.
     fn run_tasks(&self, deadline: Instant) -> bool {
         // Not borrowed while the tasks run, which may add or drop pools.
-        let pools: Vec<Rc<Pool>> = self.pools.try_borrow().map(|pools| pools.clone()).unwrap_or_default();
+        let pools: Vec<Rc<Pool>> = self.pools.try_borrow().map_or_default(|pools| pools.clone());
         let mut more = false;
         for pool in pools {
             more |= pool.run_until(|| Instant::now() >= deadline);

@@ -26,13 +26,14 @@ fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
     let mut shaped = ShapedText::default();
     shaper.shape(&['中', 'A'], ShapeDirection::LeftToRight, None, &mut shaped);
     assert_eq!(shaped.glyphs.len(), 2);
-    let glyphs = shaped.glyphs.iter().map(|&id| shaper.rasterize_glyph(id)).collect();
-    (shaped.adjusts, glyphs)
+    let adjusts = shaped.glyphs.iter().map(|g| g.adjust).collect();
+    let glyphs = shaped.glyphs.iter().map(|g| shaper.rasterize_glyph(g.id)).collect();
+    (adjusts, glyphs)
 }
 
 /// The glyph's coverage: the sum of its alpha values.
 fn ink(glyph: &Glyph) -> u64 {
-    glyph.bitmap.data.iter().map(|&alpha| u64::from(alpha)).sum()
+    glyph.bitmap.data().iter().map(|&alpha| u64::from(alpha)).sum()
 }
 
 #[test]

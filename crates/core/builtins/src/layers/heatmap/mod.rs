@@ -15,6 +15,11 @@ mod shape;
 pub mod ubo;
 mod wgsl;
 
+/// Upper bound on `heatmap-radius` in logical pixels, matching the heatmap
+/// shaders' clamp so extreme finite values do not overflow float32 extrusion
+/// precision or query expansion.
+pub(crate) const MAX_HEATMAP_RADIUS: f32 = 2048.0;
+
 /// Adds the `heatmap` layer type. Fails when an earlier registration took its
 /// name.
 pub fn register(

@@ -174,8 +174,9 @@ impl Shown<'_> {
         {
             let vertices = bucket_buf.attribute_data.len();
             let elevations = if heights.on_ground() { vertices } else { 0 };
-            changes.opacity |= state_buf.opacity_attribute_data.len() != vertices
-                || state_buf.elevation_attribute_data.len() != elevations;
+            let resized = state_buf.opacity_attribute_data.len() != vertices;
+            changes.sort |= resized;
+            changes.opacity |= resized || state_buf.elevation_attribute_data.len() != elevations;
             state_buf.opacity_attribute_data.resize(vertices, SymbolOpacityVertex::default());
             state_buf.elevation_attribute_data.resize(elevations, 0.0);
             state_buf.hidden.resize(bucket_buf.placed_symbols.len(), false);
@@ -230,7 +231,7 @@ impl Shown<'_> {
             state.positions_stamp = None;
             state.layer_positions_stamps.clear();
         }
-        changes.sort = state.sort_features(bucket, -view.bearing_rad() as f32);
+        changes.sort |= state.sort_features(bucket, -view.bearing_rad() as f32);
         changes
     }
 
@@ -689,23 +690,28 @@ fn set_run_opacity(
     if !hidden {
         state.all_hidden = false;
     }
-    changes.opacity |= fill_run(&mut state.opacity_attribute_data, placed.glyph_offsets, vertex);
+    if let Some(previous) = fill_run(&mut state.opacity_attribute_data, placed.glyph_offsets, vertex) {
+        changes.opacity = true;
+        // A fade changes the triangles only when it crosses full invisibility.
+        changes.sort |= previous.visible() != vertex.visible();
+    }
     if heights.on_ground() {
         let height = heights.at(placed.anchor_point, placed.height_offset);
-        changes.opacity |= fill_run(&mut state.elevation_attribute_data, placed.glyph_offsets, height);
+        changes.opacity |= fill_run(&mut state.elevation_attribute_data, placed.glyph_offsets, height).is_some();
     }
     changed
 }
 
 /// Each glyph contributes four vertices in buffer order. All vertices
-/// in a run carry the same value, so only the first needs comparing.
-fn fill_run<T: Copy + PartialEq>(vertices: &mut [T], glyphs: PoolRange, value: T) -> bool {
+/// in a run carry the same value. Returns the previous value if it changed.
+fn fill_run<T: Copy + PartialEq>(vertices: &mut [T], glyphs: PoolRange, value: T) -> Option<T> {
     let run = glyphs.of_mut(vertices.as_chunks_mut::<4>().0).as_flattened_mut();
-    if run.first().is_none_or(|first| *first == value) {
-        return false;
+    let previous = *run.first()?;
+    if previous == value {
+        return None;
     }
     run.fill(value);
-    true
+    Some(previous)
 }
 
 #[cfg(test)]

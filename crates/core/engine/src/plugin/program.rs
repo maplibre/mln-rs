@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
+    BlockBinding, BufferBinding, MAX_ATTRIBUTES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -19,13 +19,14 @@ use mln_gfx::shaders::source::{
 use mln_plugin::backend::ProgramHandle;
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMemberType, BufferKind as PluginBufferKind, Error, GlslPrecision,
-    Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages, TextureRead as PluginTextureRead,
-    Variants as PluginVariants,
+    MAX_TEXTURES, Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages,
+    TextureRead as PluginTextureRead, Variants as PluginVariants,
 };
 use mln_style::hash::{HashMap, HashSet};
 use parking_lot::Mutex;
 
-const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
+// Built-in programs may also bind feature rows after the plugin texture slots.
+const _: () = assert!(MAX_TEXTURES <= mln_gfx::shaders::bindings::MAX_TEXTURES);
 
 #[derive(Debug)]
 pub(crate) struct EngineProgram {
@@ -458,6 +459,7 @@ fn program_matches(p: &Program, v: &ValidatedProgram<'_>) -> bool {
     p.name == v.desc.name
         && p.paint_params == v.paint_params
         && p.projection == v.projection
+        && p.clip_layer_depth == v.desc.clip_layer_depth
         && p.buffers.len() == v.buffers.len()
         && p.buffers.iter().zip(v.buffers).all(|(a, b)| {
             a.id == b.id
@@ -492,6 +494,9 @@ pub fn create_program_static(desc: &ProgramDesc<'_>) -> Result<&'static Program>
 pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslSource>) -> Result<&'static Program> {
     if desc.name.is_empty() {
         return Err(Error::invalid_argument("program.name must not be empty"));
+    }
+    if desc.clip_layer_depth && desc.projection == ProjectionUniforms::None {
+        return Err(Error::invalid_argument("program.clip_layer_depth requires a projection"));
     }
 
     let paint_params = desc.paint_params.map(to_stages);
@@ -903,7 +908,7 @@ pub fn program_with_source(desc: &ProgramDesc<'_>, source: Option<&'static GlslS
         buffers: leak_slice(leaked_buffers),
         paint_params,
         projection,
-        clip_layer_depth: false,
+        clip_layer_depth: desc.clip_layer_depth,
         attributes: leak_slice(leaked_attrs),
         instance_attributes: leak_slice(leaked_inst_attrs),
         textures: leak_slice(leaked_textures),
@@ -936,6 +941,7 @@ mod tests {
             buffers: &[],
             paint_params: None,
             projection: ProjectionUniforms::None,
+            clip_layer_depth: false,
             attributes: &[],
             instance_attributes: &[],
             textures: &[],
@@ -1067,5 +1073,27 @@ mod tests {
         let s1 = intern_str("intern_test_attr".to_owned());
         let s2 = intern_str("intern_test_attr".to_owned());
         assert!(std::ptr::eq(s1, s2));
+    }
+
+    #[test]
+    fn clip_layer_depth_requires_projection_and_distinguishes_interned_programs() {
+        let mut invalid = empty_program();
+        invalid.name = "clip_layer_depth_without_projection";
+        invalid.clip_layer_depth = true;
+        assert!(create_program_static(&invalid).is_err());
+
+        let mut base = empty_program();
+        base.name = "clip_layer_depth_projected";
+        base.projection = ProjectionUniforms::PerDraw;
+        base.wgsl = Some(PluginWgslSource { vertex: "fn vs() {}", fragment: "fn fs() {}", prelude: "" });
+
+        let unclipped = create_program_static(&base).expect("unclipped program");
+        assert!(!unclipped.clip_layer_depth);
+
+        let mut clipped_desc = base;
+        clipped_desc.clip_layer_depth = true;
+        let clipped = create_program_static(&clipped_desc).expect("clipped program");
+        assert!(clipped.clip_layer_depth);
+        assert!(!std::ptr::eq(unclipped, clipped));
     }
 }

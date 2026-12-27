@@ -1,0 +1,110 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Polygon heatmap on the globe, toward the north pole: kernels narrow on the ground towards the pole as they do on screen.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    65
+  ],
+  "zoom": 1,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -30,
+                    70
+                  ],
+                  [
+                    30,
+                    70
+                  ],
+                  [
+                    30,
+                    84
+                  ],
+                  [
+                    -30,
+                    84
+                  ],
+                  [
+                    -30,
+                    70
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    60,
+                    60
+                  ],
+                  [
+                    90,
+                    60
+                  ],
+                  [
+                    90,
+                    62
+                  ],
+                  [
+                    60,
+                    62
+                  ],
+                  [
+                    60,
+                    60
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 12
+      },
+      "layout": {
+        "heatmap-geometry-mode": "polygon"
+      }
+    }
+  ]
+}

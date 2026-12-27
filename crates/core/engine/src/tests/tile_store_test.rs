@@ -772,6 +772,7 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
         let contents = tiles.tile_at(id).contents().and_then(Contents::geometry).expect("a layout");
         let glyphs = &contents.answer.resolved.glyphs;
         glyphs
+            .glyphs
             .values()
             .flat_map(|positions| positions.iter())
             .any(|(id, position)| id.char() == Some('a') && position.is_some())

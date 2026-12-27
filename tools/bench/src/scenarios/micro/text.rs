@@ -206,13 +206,15 @@ fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     for japanese in labels(&fixtures, tile).iter().filter_map(|label| label.japanese.as_ref()) {
         let mut shaped = ShapedText::default();
         shaper.shape(japanese, ShapeDirection::LeftToRight, None, &mut shaped);
-        glyphs.extend(shaped.glyphs);
+        glyphs.extend(shaped.glyphs.into_iter().map(|g| g.id));
     }
     for _ in 0..repeats {
         bench.measure(|| {
             for &glyph in &glyphs {
                 let drawn = shaper.rasterize_glyph(glyph);
-                black_box(transform_raster_to_sdf(&drawn.bitmap, 8.0, 0.25));
+                if let Some(alpha) = drawn.bitmap.as_alpha() {
+                    black_box(transform_raster_to_sdf(alpha, 8.0, 0.25));
+                }
             }
         });
     }
@@ -274,10 +276,11 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let labels = labels(&fixtures, tile);
     let font_stack = vec![FONT.to_owned()];
     let mut positions = GlyphPositions::new();
-    let font_positions = positions.entry(font_stack_hash(&font_stack)).or_default();
+    let font_positions = positions.glyphs.entry(font_stack_hash(&font_stack)).or_default();
     for range in glyph_ranges(&labels) {
         for glyph in parse_glyph_pbf(range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
-            font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));
+            font_positions
+                .insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics.into(), ..GlyphPosition::default() }));
         }
     }
     let section = SectionOptions::new(1.0, font_stack, GlyphFont::FontPBF, None);

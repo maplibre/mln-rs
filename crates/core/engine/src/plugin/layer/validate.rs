@@ -323,6 +323,21 @@ pub fn validate_layer_desc(desc: &mln_plugin::LayerDesc<'_>) -> PluginResult<Val
             scalar => validate_scalar_default(p.name, scalar)?,
         };
 
+        if scope == StylePropertyScope::Layout {
+            if p.transitions {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': layout properties do not support transitions",
+                    p.name
+                )));
+            }
+            if p.paint_lays_out {
+                return Err(PluginError::invalid_argument(format!(
+                    "property '{}': layout properties cannot set paint_lays_out",
+                    p.name
+                )));
+            }
+        }
+
         let attribute = if p.attribute_name.is_empty() {
             None
         } else {

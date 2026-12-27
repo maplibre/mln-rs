@@ -6,6 +6,7 @@ use crate::property::stage::{Transitionable, Unevaluated};
 pub struct Heatmap;
 
 impl StyleLayerType for Heatmap {
+    const REPAINT_ROWS: bool = true;
     const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("heatmap", SourceKind::Geometry, true);
 
     type LayoutProperties = HeatmapLayoutProperties<Unevaluated>;

@@ -1,0 +1,69 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "The shrinking heatmap still covers a point 12 pixels from its center.",
+      "queryGeometry": [
+        76,
+        64
+      ],
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "heatmap",
+          "heatmap-radius",
+          [
+            "get",
+            "radius"
+          ]
+        ],
+        [
+          "wait",
+          250
+        ]
+      ]
+    }
+  },
+  "center": [
+    0.001,
+    0.001
+  ],
+  "zoom": 16,
+  "pitch": 0,
+  "sources": {
+    "features": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "radius": 2
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            0.001,
+            0.001
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "features",
+      "paint": {
+        "heatmap-radius": 30,
+        "heatmap-radius-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

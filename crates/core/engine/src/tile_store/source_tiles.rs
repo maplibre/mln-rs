@@ -187,6 +187,7 @@ pub(crate) struct SourceTiles {
     tiles: VecMap<DataTileID, Slot>,
     /// Stamps the tiles that enter the cache.
     cache_clock: u64,
+    animated: Vec<crate::draw::identity::SimpleIdentity>,
     cache_size: usize,
     /// Number of tiles currently in `Place::Cached`.
     cached_count: usize,
@@ -227,6 +228,7 @@ impl SourceTiles {
             info,
             tiles: VecMap::default(),
             cache_clock: 0,
+            animated: Vec::new(),
             cache_size: 0,
             cached_count: 0,
             world_wraps: true,
@@ -494,7 +496,7 @@ impl SourceTiles {
         let mut scratch = std::mem::take(&mut self.scratch);
         self.apply_cover(update, &desired, relayout, fade, &mut scratch, ctx);
         self.reconcile_cache_and_stale_tiles(update, &desired, &mut scratch, relayout, ctx);
-        self.update_rendered_layers_and_masks(update.layers, &mut scratch);
+        self.update_rendered_layers_and_masks(update, ctx, &mut scratch);
         self.scratch = scratch;
     }
 
@@ -879,22 +881,48 @@ impl SourceTiles {
 
     fn update_rendered_layers_and_masks(
         &mut self,
-        layers: &[Arc<dyn ErasedEvaluatedLayer>],
+        update: &CoverUpdate<'_, '_>,
+        ctx: &mut StoreContext,
         scratch: &mut CoverScratch,
     ) {
-        let SourceTiles { tiles, rendered, .. } = self;
+        let layers = update.layers;
+        let parameters = update.parameters;
+        let world = parameters.view.world();
+        let mut relayout: Vec<DataTileID> = Vec::new();
+        let SourceTiles { tiles, rendered, info, .. } = self;
+        let states = info.feature_state.current_states();
         for entry in rendered.values_mut() {
             entry.needs_rendering = false;
             let Some(Slot { tile, .. }) = tiles.get_mut(&entry.key) else {
                 continue;
             };
             debug_assert!(tile.is_renderable());
+            let place = crate::tile_store::contents::RepaintPlace {
+                tile: &entry.key,
+                world,
+                states,
+                transforms: update.transforms,
+            };
             for layer_properties in layers {
                 if entry.is_held() && !layer_properties.entry().fades_tiles() {
                     continue;
                 }
-                let updated = tile.layer_properties_updated(layer_properties);
-                entry.needs_rendering |= updated;
+                let updated = tile.layer_properties_updated(layer_properties, &place);
+                entry.needs_rendering |= updated.draws;
+                self.animated.extend(updated.animated);
+                if updated.relayout {
+                    relayout.push(entry.key);
+                }
+            }
+        }
+        // A tile whose buckets couldn't write a layer's new values lays out
+        // with them.
+        if !relayout.is_empty() {
+            let style = self.source_style(layers, update.transforms, parameters);
+            for key in relayout {
+                self.update(&key, ctx, |tile| {
+                    tile.set_style(&style, parameters.pixel_ratio, parameters.subdivision_granularity);
+                });
             }
         }
 
@@ -1158,6 +1186,9 @@ impl SourceTiles {
     /// `changed`.
     pub(crate) fn coalesce_feature_state(&mut self, changed: &mut ChangedBuckets) {
         let SourceTiles { info, tiles, rendered, .. } = self;
+        for id in self.animated.drain(..) {
+            changed.mark(id, crate::layer::layer_drawing::BucketChanges { paint: true, ..Default::default() });
+        }
         info.feature_state.coalesce_changes(
             |apply| {
                 for entry in rendered.values() {

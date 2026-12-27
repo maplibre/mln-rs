@@ -586,8 +586,12 @@ fn seconds(time: CMTime) -> Option<f64> {
         && !time
             .flags
             .intersects(CMTimeFlags::PositiveInfinity | CMTimeFlags::NegativeInfinity | CMTimeFlags::Indefinite);
-    // SAFETY: a plain conversion of a valid time.
-    (valid && time.timescale > 0).then(|| unsafe { time.seconds() })
+    if valid && time.timescale > 0 {
+        // SAFETY: a plain conversion of a valid time.
+        Some(unsafe { time.seconds() })
+    } else {
+        None
+    }
 }
 
 /// The frame of `buffer`: the buffer itself, `gpu`, or its NV12 planes copied.
