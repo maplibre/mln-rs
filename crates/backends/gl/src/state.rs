@@ -85,8 +85,6 @@ pub(crate) struct State {
     line_width: Cached<f32>,
     pixel_store_pack_alignment: Cached<i32>,
     pixel_store_unpack_alignment: Cached<i32>,
-    #[cfg(target_family = "wasm")]
-    pixel_store_unpack_bitmap: Cached<bool>,
 }
 
 impl State {
@@ -417,20 +415,6 @@ impl State {
         if changed(&mut self.pixel_store_unpack_alignment, alignment) {
             // SAFETY: an alignment GL defines.
             unsafe { gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, alignment) };
-        }
-    }
-
-    /// Sets WebGL2's bitmap unpack parameters so premultiplied `ImageBitmap`
-    /// uploads keep their texels unmodified, once per context scope.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn set_pixel_store_unpack_bitmap(&mut self, webgl2: &web_sys::WebGl2RenderingContext) {
-        use web_sys::WebGl2RenderingContext as Gl;
-        if changed(&mut self.pixel_store_unpack_bitmap, true) {
-            // Texels already premultiplied stay as they are with
-            // premultiplication on: off, a browser would unpremultiply them.
-            webgl2.pixel_storei(Gl::UNPACK_FLIP_Y_WEBGL, 0);
-            webgl2.pixel_storei(Gl::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
-            webgl2.pixel_storei(Gl::UNPACK_COLORSPACE_CONVERSION_WEBGL, Gl::NONE as i32);
         }
     }
 
