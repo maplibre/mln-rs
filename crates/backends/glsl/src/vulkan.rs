@@ -2,8 +2,9 @@
 
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::program::{Define, Program, Stage};
+use mln_gfx::shaders::program::{Define, Program, PropertySet, Stage};
 use mln_gfx::shaders::source::GlslSource;
+use mln_gfx::shaders::spirv;
 use sha2::{Digest, Sha256};
 
 /// Adreno 6xx drivers can lose the device on implicit-LOD sampling. An
@@ -39,6 +40,9 @@ pub fn fingerprint(program: &Program) -> Result<[u8; 32], String> {
         digest.update(property.name);
         digest.update([0]);
     }
+    if spirv::has_uniform_variant(program) {
+        digest.update(b"uniform variant");
+    }
     Ok(digest.finalize().into())
 }
 
@@ -56,6 +60,9 @@ pub fn variants(program: &'static Program, projections: &[ProjectionVariant]) ->
                 if bits & (1 << i) != 0 {
                     key = key.with_named_define(name, "").map_err(|e| e.to_string())?;
                 }
+            }
+            if spirv::has_uniform_variant(program) {
+                keys.push(key.clone().with_uniforms(PropertySet::of(program, |_| true)));
             }
             keys.push(key);
         }

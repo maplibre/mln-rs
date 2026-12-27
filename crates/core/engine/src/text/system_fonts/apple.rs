@@ -439,7 +439,7 @@ mod tests {
             let size = skrifa::instance::Size::new(SDF_FONT_SIZE as f32);
             let advance = parsed.glyph_metrics(size, &location).advance_width(skrifa::GlyphId::new(id.code.into()));
             assert_eq!(Some(glyph.metrics.advance as f32), advance.map(f32::round), "at {weight}");
-            glyph.bitmap.data.iter().map(|&coverage| u32::from(coverage)).sum::<u32>()
+            glyph.bitmap.data().iter().map(|&coverage| u32::from(coverage)).sum::<u32>()
         };
         let (regular, semibold) = (ink(400.0), ink(600.0));
         assert!(0 < regular && regular < semibold, "{regular} {semibold}");

@@ -414,8 +414,7 @@ pub(super) fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -
         draws_on_ground: false,
         repaint: Repaint::from_plugin(ev.needs_repaint, repaint_at),
         reads_collision_shapes: ev.reads_collision_shapes,
-        reads_backdrop: ev.reads_backdrop,
-        blends: ev.blends,
+        blend: to_layer_blend(ev.blend),
         casts_shadow: ev.casts_shadow,
         placement: ev.placement.map(to_placement_params),
         ..Evaluation::NONE

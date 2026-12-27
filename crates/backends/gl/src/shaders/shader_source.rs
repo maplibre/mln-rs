@@ -151,8 +151,9 @@ pub(crate) fn compose(
         .iter()
         .any(|texture| !texture.is_unused() && stage.reads(texture.stages) && external(texture.name));
     let extension = if samples_external { EXTERNAL_EXTENSION } else { "" };
+    let vertex = if stage == Stage::Vertex { program.sources.vertex_prelude.glsl } else { "" };
     let fog = if stage == Stage::Fragment && program.fragment_reads_paint_params() { glsl::FOG } else { "" };
-    Ok([header, extension, &engine, prefix, helpers, &declarations, fog, text].concat())
+    Ok([header, extension, &engine, prefix, helpers, &declarations, vertex, fog, text].concat())
 }
 
 /// The extension that `samplerExternalOES` is GLSL ES 3.00's with.

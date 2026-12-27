@@ -93,7 +93,7 @@ fn main(",
 #ifdef HAS_UNIFORM_u_opacity
     let invisible = base_fade == 0.0 || in.projected_pos.x < -1e30;
 #else
-    let paint_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    let paint_opacity = row_number(in.feature, drawable.row_layout, 12u, drawable.opacity_t);
     let invisible = base_fade == 0.0 || paint_opacity == 0.0 || in.projected_pos.x < -1e30;
 #endif
 
@@ -152,12 +152,11 @@ fn main(",
     let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
     let segment_angle = -in.projected_pos.z;
 
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
+
     var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
+    if (drawable.size_stops == 2) {
         size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
+    } else if (drawable.size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawable.size;
@@ -251,12 +250,12 @@ macro_rules! symbol_sdf_vertex_tail {
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
 #ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
+    let halo_width = row_number(in.feature, drawable.row_layout, 16u, drawable.halo_width_t);
 #else
     let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
 #endif
 #ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
+    let halo_blur = row_number(in.feature, drawable.row_layout, 20u, drawable.halo_blur_t);
 #else
     let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
 #endif
@@ -266,10 +265,10 @@ macro_rules! symbol_sdf_vertex_tail {
     out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 #ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
+    out.fill_color = row_color(in.feature, drawable.row_layout, 4u, drawable.fill_color_t);
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
+    out.halo_color = row_color(in.feature, drawable.row_layout, 8u, drawable.halo_color_t);
 #endif
 ",
             $($extra,)?
@@ -286,7 +285,8 @@ macro_rules! symbol_sdf_fragment {
     ) => {
         concat!(
             r"
-struct FragmentInput {",
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,",
             $varyings,
             r"};
 
@@ -340,7 +340,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let ndotl = paintParams.light_ambient.w;
 #endif
 
-    return mln_fog(mln_light(vec4<f32>(color.rgb * coverage, outAlpha), ndotl, props.lighting_mix), in.anchor_inv_w);
+    return mln_fog_at(mln_light(vec4<f32>(color.rgb * coverage, outAlpha), ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
 }
 "
         )
@@ -358,7 +358,8 @@ pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
     }),
     fragment: Some(concat!(
         r"
-struct FragmentInput {",
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,",
         symbol_varyings!(icon),
         r"};
 
@@ -376,7 +377,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
     let ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
+    return mln_fog_at(mln_light(textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
 }
 ",
     )),
@@ -413,7 +414,7 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    let is_halo = drawable.draws_halo != 0 && instance_index == 0u;
     let is_icon = a_size.x - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
@@ -426,14 +427,50 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (in.is_icon != 0u) {
-        let iconSample = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
+        r"    if (in.planes != 0u) {
+        var texel = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
+        var shaded = select(texel, fill_color * texel.a, in.planes == 2u);
+        if (in.planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            let fg = fill_color.rgb / max(fill_color.a, 0.000001);
+            let linear = select(fg / 12.92, pow(max((fg + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4)), fg > vec3<f32>(0.04045));
+            let tint = vec4<f32>(linear * fill_color.a, fill_color.a);
+            var result = vec4<f32>(0.0);
+            var gradient = vec4<f32>(0.0);
+            var coord = uv;
+            var planes = in.planes;
+            loop {
+                let kind = planes & 3u;
+                // Filtering the two planes independently can round their sum above one.
+                var src = tint * min(texel.a, 1.0 - gradient.a);
+                if (kind != 2u) {
+                    let c = texel.rgb / max(texel.a, 0.000001);
+                    let rgb = select(c / 12.92, pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c > vec3<f32>(0.04045));
+                    src = vec4<f32>(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = vec4<f32>(0.0);
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += in.plane_step;
+                texel = textureSampleLevel(texture_icon, texture_icon_sampler, coord, 0.0);
+            }
+            let c = result.rgb / max(result.a, 0.000001);
+            let rgb = select(c * 12.92, 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
+            shaded = vec4<f32>(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
 #ifdef PROJECTION_GLOBE
         let ndotl = mln_globe_ndotl(in.globe_normal);
 #else
         let ndotl = paintParams.light_ambient.w;
 #endif
-        return mln_fog(mln_light(iconSample * opacity, ndotl, props.lighting_mix), in.anchor_inv_w);
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
     }
 "
     };
@@ -441,15 +478,15 @@ macro_rules! text_and_icon_branch {
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
     vertex: Some(symbol_vertex! {
-        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
+        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
         params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
         texsize: "select(drawable.texsize, drawable.texsize_icon, is_icon)",
-        tail: symbol_sdf_vertex_tail!("    out.is_icon = select(0u, 1u, is_icon);\n"),
+        tail: symbol_sdf_vertex_tail!("    out.planes = select(0u, max(1u, u32(in.pixeloffset.x) | (u32(in.pixeloffset.y) << 15u)), is_icon);\n    out.plane_step = f32(in.pixeloffset.z) / texsize.y;\n"),
     }),
     fragment: Some(symbol_sdf_fragment! {
-        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) is_icon: u32,\n"),
+        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
         icon_branch: text_and_icon_branch!(),
         sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
     }),

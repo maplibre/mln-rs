@@ -2,15 +2,16 @@
 
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2};
+use mln_gfx::gfx_types::AttributeDataType::{Float4, Short2, UInt};
 use mln_gfx::shaders::program::{
-    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants,
+    Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
 use crate::layers::point_grid::EXTRUDE;
+use crate::layers::rows;
 use crate::shaders::IMAGE;
 
 const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
@@ -18,8 +19,17 @@ const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
 ];
 
-const HEATMAP_ATTRIBUTES: &[Attribute] =
-    &[POS, Attribute::new("weight", Float2), Attribute::new("radius", Float2), GROUND_HEIGHT];
+const ROW_BUFFERS: &[ProgramBuffer] = &[
+    HEATMAP_BUFFERS[0],
+    HEATMAP_BUFFERS[1],
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex),
+];
+const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
+const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
+const INTEGRAL: ProgramTexture =
+    ProgramTexture::new("integral", Stages::Fragment).only_in(Variants::Defined(POLYGON_DEFINE));
+
+const HEATMAP_ATTRIBUTES: &[Attribute] = &[POS, FEATURE, GROUND_HEIGHT];
 
 const HEATMAP_PROPERTIES: &[Property] = &[Property::new("weight"), Property::new("radius")];
 
@@ -31,10 +41,11 @@ pub static HEATMAP: Program = Program {
     clip_layer_depth: false,
     attributes: HEATMAP_ATTRIBUTES,
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP)
         .msl(&msl::HEATMAP)
         .hlsl(&hlsl::HEATMAP)
@@ -45,7 +56,7 @@ pub static HEATMAP: Program = Program {
 
 /// Draws each heatmap kernel as an instanced 3 by 3 grid whose per-vertex
 /// `extrude` coordinates curve over the globe, reading each point's position
-/// and paint attributes per instance from the bucket's quad buffers.
+/// and feature index per instance from the bucket's quad buffers.
 pub static HEATMAP_GRID: Program = Program {
     name: "HeatmapGridShader",
     buffers: HEATMAP_BUFFERS,
@@ -54,10 +65,11 @@ pub static HEATMAP_GRID: Program = Program {
     clip_layer_depth: false,
     attributes: &[EXTRUDE],
     instance_attributes: HEATMAP_ATTRIBUTES,
-    textures: &[],
+    textures: &[ROW_TEXTURE],
     properties: HEATMAP_PROPERTIES,
     defines: &[],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP_GRID)
         .msl(&msl::HEATMAP_GRID)
         .hlsl(&hlsl::HEATMAP_GRID)
@@ -110,7 +122,7 @@ const POLYGON_DEFINE: &str = "HEATMAP_POLYGON";
 
 /// The variant of [`HEATMAP_SHAPE`] that draws polygons' fills and
 /// boundaries, reading Owen's T from the integral table. Without it, the
-/// shader draws line segments in closed form and binds no texture.
+/// shader draws line segments in closed form without the integral table.
 pub(crate) const POLYGON: Define = HEATMAP_SHAPE.define(POLYGON_DEFINE);
 
 /// Draws the instanced shape templates: line segments by default, and
@@ -123,13 +135,13 @@ pub static HEATMAP_SHAPE: Program = Program {
         Attribute::new("end_pos", Short2),
         Attribute::new("third_pos", Short2),
         Attribute::new("neighbor_pos", Short2).only_in(Variants::Standing),
-        Attribute::new("weight", Float2),
-        Attribute::new("radius", Float2),
+        FEATURE,
         Attribute::new("ground_height", Float4).only_in(Variants::Standing),
     ],
-    textures: &[ProgramTexture::new("integral", Stages::Fragment).only_in(Variants::Defined(POLYGON_DEFINE))],
+    textures: &[ROW_TEXTURE, INTEGRAL],
     defines: &[POLYGON_DEFINE],
     sources: Sources::NONE
+        .vertex_prelude(&rows::FIXED_TEXTURE)
         .wgsl(&wgsl::HEATMAP_SHAPE)
         .msl(&msl::HEATMAP_SHAPE)
         .hlsl(&hlsl::HEATMAP_SHAPE)
@@ -137,4 +149,40 @@ pub static HEATMAP_SHAPE: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeShader.br"))
         .glsl_es(&glsl::HEATMAP_SHAPE_ES),
     ..HEATMAP
+};
+
+pub static HEATMAP_BUFFER: Program = Program {
+    name: "HeatmapBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[],
+    sources: HEATMAP
+        .sources
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapBufferShader.br")),
+    ..HEATMAP
+};
+
+pub static HEATMAP_GRID_BUFFER: Program = Program {
+    name: "HeatmapGridBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[],
+    sources: HEATMAP_GRID
+        .sources
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapGridBufferShader.br")),
+    ..HEATMAP_GRID
+};
+
+pub static HEATMAP_SHAPE_BUFFER: Program = Program {
+    name: "HeatmapShapeBufferShader",
+    buffers: ROW_BUFFERS,
+    textures: &[ProgramTexture::UNUSED, INTEGRAL],
+    sources: HEATMAP_SHAPE
+        .sources
+        .vertex_prelude(&rows::FIXED_BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/HeatmapShapeBufferShader.br")),
+    ..HEATMAP_SHAPE
 };

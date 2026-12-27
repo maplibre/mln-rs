@@ -6,6 +6,18 @@ use std::cell::Cell;
 
 use mln_style::bitmap::AlphaImage;
 
+use crate::text::glyph::{Glyph, GlyphBitmap};
+
+/// Convert coverage into a signed distance field, preserving RGBA glyphs.
+#[must_use]
+pub fn to_sdf_with(mut glyph: Glyph, scratch: &mut SdfScratch) -> Glyph {
+    if let GlyphBitmap::Alpha(alpha) = &glyph.bitmap {
+        let radius = 8.0 * f64::from(glyph.metrics.texture_scale()[0]);
+        glyph.bitmap = GlyphBitmap::Alpha(transform_raster_to_sdf_with(alpha, radius, 0.25, scratch));
+    }
+    glyph
+}
+
 // The distances are `f32`, which is faster than `f64` and rounds a rare
 // pixel one level away from it.
 const INF: f32 = 1e20;

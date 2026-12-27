@@ -2417,8 +2417,7 @@ mod tests {
         crate::tests::with_context(|gpu, context| {
             let mut geometry = BucketGeometry::default();
             let mut res = Resources::new(gpu, context);
-            let mut up = Upload::geometry(&mut geometry, &mut res);
-            decoded.upload(&mut up);
+            decoded.upload(&mut Upload::geometry(&mut geometry, &mut res));
             let decoded_binder = decoded.binders.get("b").unwrap();
             let verts = crate::layer::paint_vertices(
                 &mut res,

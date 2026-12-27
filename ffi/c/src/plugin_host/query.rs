@@ -16,6 +16,7 @@ use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 
 use crate::error::Error;
+use crate::plugin_host::dispatch::ExclusiveHandle;
 use crate::plugin_host::{
     BorrowedEntry, HostReply, abi_error, lookup_borrowed, plugin_alignment_from_wire, plugin_error, push_borrowed,
     unwrapped_tile_id, wire_color_from_plugin, wire_tile_id_from_plugin, wire_vec2_from_plugin,
@@ -45,11 +46,11 @@ fn borrow_hit_cx<'a>(handle: u64) -> Result<&'a EngineHitCx<'a>, Error> {
     }
 }
 
-fn borrow_frame_query_cx<'a>(handle: u64) -> Result<&'a mut HostFrameQueryCx<'a>, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_frame_query_cx<'a>(handle: &'a mut ExclusiveHandle) -> Result<&'a mut HostFrameQueryCx<'a>, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerHitFrame` call.
         Some(BorrowedEntry::FrameQueryCx(ptr)) => Ok(unsafe { &mut *ptr.cast::<HostFrameQueryCx<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid frame_query_cx handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid frame_query_cx handle {}", handle.id()))),
     }
 }
 
@@ -193,7 +194,7 @@ pub(crate) fn hit_cx_shows(handle: u64, req: &[u8]) -> Result<HostReply, Error> 
 
 // FrameQueryCx host calls
 
-pub(crate) fn frame_query_cx_info(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn frame_query_cx_info(handle: &mut ExclusiveHandle) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;
     let evaluated_handle = push_borrowed(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)))?;
     let view_handle = push_borrowed(BorrowedEntry::View(core::ptr::from_ref(cx.query.view())))?;
@@ -206,7 +207,7 @@ pub(crate) fn frame_query_cx_info(handle: u64) -> Result<HostReply, Error> {
     })
 }
 
-pub(crate) fn frame_query_cx_ground_height(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn frame_query_cx_ground_height(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;
     let GroundHeightF32Req { tile_id, x, y } = decode_wire(req).map_err(abi_error)?;
     let tile = unwrapped_tile_id(tile_id)?;
@@ -214,7 +215,7 @@ pub(crate) fn frame_query_cx_ground_height(handle: u64, req: &[u8]) -> Result<Ho
     HostReply::wire(&height)
 }
 
-pub(crate) fn frame_query_cx_ground_visibility(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn frame_query_cx_ground_visibility(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;
     let GroundVisibilityReq { tile_id, x, y, elevation_m } = decode_wire(req).map_err(abi_error)?;
     let tile = unwrapped_tile_id(tile_id)?;
@@ -222,7 +223,10 @@ pub(crate) fn frame_query_cx_ground_visibility(handle: u64, req: &[u8]) -> Resul
     HostReply::wire(&vis)
 }
 
-pub(crate) fn frame_query_cx_push_feature_json(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn frame_query_cx_push_feature_json(
+    handle: &mut ExclusiveHandle,
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;
     let json =
         core::str::from_utf8(payload).map_err(|_| Error::invalid_argument("geojson_feature must be valid UTF-8"))?;
@@ -230,7 +234,7 @@ pub(crate) fn frame_query_cx_push_feature_json(handle: u64, payload: &[u8]) -> R
     Ok(HostReply::empty())
 }
 
-pub(crate) fn frame_query_cx_push_point_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn frame_query_cx_push_point_feature(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let cx = borrow_frame_query_cx(handle)?;
     let pos: WireLatLng = decode_wire(req).map_err(abi_error)?;
     let ll = LatLng::new(pos.latitude, pos.longitude).map_err(|e| Error::invalid_argument(e.to_string()))?;

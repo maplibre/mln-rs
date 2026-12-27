@@ -251,49 +251,35 @@ fn create_program_from_json(desc: &ProgramDescJson) -> Result<&'static Program, 
         fast_math: m.fast_math,
     });
 
-    let es_member_names: Vec<Vec<&str>> = desc
-        .glsl_es
-        .as_ref()
-        .map(|es| es.member_precisions.iter().map(|mp| mp.member_names.iter().map(String::as_str).collect()).collect())
-        .unwrap_or_default();
-    let es_attr_names: Vec<Vec<&str>> = desc
-        .glsl_es
-        .as_ref()
-        .map(|es| {
-            es.attribute_precisions.iter().map(|ap| ap.attribute_names.iter().map(String::as_str).collect()).collect()
-        })
-        .unwrap_or_default();
-    let es_members: Vec<GlslEsMemberPrecision<'_>> = desc
-        .glsl_es
-        .as_ref()
-        .map(|es| {
-            es.member_precisions
-                .iter()
-                .zip(&es_member_names)
-                .map(|(mp, names)| GlslEsMemberPrecision {
-                    block_name: &mp.block_name,
-                    precision: to_precision(mp.precision),
-                    member_names: names,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let es_attrs: Vec<GlslEsAttributePrecision<'_>> = desc
-        .glsl_es
-        .as_ref()
-        .map(|es| {
-            es.attribute_precisions
-                .iter()
-                .zip(&es_attr_names)
-                .map(|(ap, names)| GlslEsAttributePrecision {
-                    precision: to_precision(ap.precision),
-                    attribute_names: names,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let es_member_names: Vec<Vec<&str>> = desc.glsl_es.as_ref().map_or_default(|es| {
+        es.member_precisions.iter().map(|mp| mp.member_names.iter().map(String::as_str).collect()).collect()
+    });
+    let es_attr_names: Vec<Vec<&str>> = desc.glsl_es.as_ref().map_or_default(|es| {
+        es.attribute_precisions.iter().map(|ap| ap.attribute_names.iter().map(String::as_str).collect()).collect()
+    });
+    let es_members: Vec<GlslEsMemberPrecision<'_>> = desc.glsl_es.as_ref().map_or_default(|es| {
+        es.member_precisions
+            .iter()
+            .zip(&es_member_names)
+            .map(|(mp, names)| GlslEsMemberPrecision {
+                block_name: &mp.block_name,
+                precision: to_precision(mp.precision),
+                member_names: names,
+            })
+            .collect()
+    });
+    let es_attrs: Vec<GlslEsAttributePrecision<'_>> = desc.glsl_es.as_ref().map_or_default(|es| {
+        es.attribute_precisions
+            .iter()
+            .zip(&es_attr_names)
+            .map(|(ap, names)| GlslEsAttributePrecision {
+                precision: to_precision(ap.precision),
+                attribute_names: names,
+            })
+            .collect()
+    });
     let es_samplers: Vec<&str> =
-        desc.glsl_es.as_ref().map(|es| es.highp_samplers.iter().map(String::as_str).collect()).unwrap_or_default();
+        desc.glsl_es.as_ref().map_or_default(|es| es.highp_samplers.iter().map(String::as_str).collect());
     let glsl_es = desc.glsl_es.as_ref().map(|es| GlslEsSource {
         vertex: &es.vertex,
         fragment: &es.fragment,
@@ -307,6 +293,7 @@ fn create_program_from_json(desc: &ProgramDescJson) -> Result<&'static Program, 
         buffers: &buffers,
         paint_params: desc.paint_params.map(to_stages),
         projection: to_projection(desc.projection),
+        clip_layer_depth: desc.clip_layer_depth,
         attributes: &attributes,
         instance_attributes: &instance_attributes,
         textures: &textures,

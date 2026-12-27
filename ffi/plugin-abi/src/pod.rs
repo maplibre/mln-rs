@@ -5,7 +5,8 @@
 //! and match the C struct layouts identically across 32-bit (including
 //! `wasm32-unknown-unknown`) and 64-bit targets.
 
-use crate::AbiError;
+use crate::wire::WireLayerBlend;
+use crate::{AbiError, decode_wire};
 
 // Primitive & slice POD helpers
 
@@ -511,8 +512,7 @@ pub struct EvaluationResultPod {
     pub needs_repaint: bool,
     pub repaint_after_ns: Option<u64>,
     pub reads_collision_shapes: bool,
-    pub reads_backdrop: bool,
-    pub blends: bool,
+    pub blend: WireLayerBlend,
     pub casts_shadow: bool,
     pub placement: Option<PlacementParamsPod>,
 }
@@ -538,13 +538,12 @@ impl EvaluationResultPod {
         buf[35] = u8::from(self.needs_repaint);
         buf[36] = u8::from(self.repaint_after_ns.is_some());
         buf[37] = u8::from(self.reads_collision_shapes);
-        buf[38] = u8::from(self.reads_backdrop);
-        buf[39] = u8::from(self.blends);
+        buf[38] = self.blend as u8;
         if let Some(placement) = self.placement {
-            buf[40] = 1;
+            buf[39] = 1;
             buf[48..80].copy_from_slice(&placement.to_bytes());
         }
-        buf[41] = u8::from(self.casts_shadow);
+        buf[40] = u8::from(self.casts_shadow);
         buf
     }
 
@@ -561,8 +560,9 @@ impl EvaluationResultPod {
         } else {
             None
         };
+        let blend = decode_wire(&bytes[38..39]).map_err(|_| AbiError::InvalidValue("unknown layer blend"))?;
         let repaint_after_ns = if bytes[36] != 0 { Some(read_u64(bytes, 8)) } else { None };
-        let placement = if bytes[40] != 0 { Some(PlacementParamsPod::from_bytes(&bytes[48..80])?) } else { None };
+        let placement = if bytes[39] != 0 { Some(PlacementParamsPod::from_bytes(&bytes[48..80])?) } else { None };
         Ok(Self {
             passes: read_u32(bytes, 4),
             solid_color,
@@ -571,9 +571,8 @@ impl EvaluationResultPod {
             needs_repaint: bytes[35] != 0,
             repaint_after_ns,
             reads_collision_shapes: bytes[37] != 0,
-            reads_backdrop: bytes[38] != 0,
-            blends: bytes[39] != 0,
-            casts_shadow: bytes[41] != 0,
+            blend,
+            casts_shadow: bytes[40] != 0,
             placement,
         })
     }
@@ -608,10 +607,10 @@ impl LendFramePod {
         write_f64(buf, 16, self.zoom);
         write_f64(buf, 24, self.bearing_deg);
         write_f64(buf, 32, self.pitch_deg);
-        for col in 0..4 {
-            for row in 0..4 {
+        for (col, column) in self.projection_matrix.iter().enumerate() {
+            for (row, &cell) in column.iter().enumerate() {
                 let idx = col * 4 + row;
-                write_f64(buf, 40 + idx * 8, self.projection_matrix[col][row]);
+                write_f64(buf, 40 + idx * 8, cell);
             }
         }
         write_f64(buf, 168, self.near_distance);
@@ -775,6 +774,7 @@ pub struct D3d12PassPod {
     pub depth_stencil_view: u64,
     pub color_format: u32,
     pub depth_stencil_format: u32,
+    pub sample_count: u32,
 }
 
 /// `mln_plugin_open_gl_pass`.
@@ -912,6 +912,7 @@ impl LendParametersPod {
                         write_u64(u, 24, d.depth_stencil_view);
                         write_u32(u, 32, d.color_format);
                         write_u32(u, 36, d.depth_stencil_format);
+                        write_u32(u, 40, d.sample_count);
                     }
                 }
             }
@@ -995,6 +996,7 @@ impl LendParametersPod {
                         depth_stencil_view: read_u64(u, 24),
                         color_format: read_u32(u, 32),
                         depth_stencil_format: read_u32(u, 36),
+                        sample_count: read_u32(u, 40),
                     }),
                 };
                 LendStagePod::Pass { pass, layer_depth }

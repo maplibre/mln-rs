@@ -123,20 +123,21 @@ pub enum BufferKind {
     /// larger than the block's size is that of a union of the blocks of the
     /// layer's programs, whose draws write one buffer.
     Storage { block: &'static Block, stride: usize },
-    /// A vertex buffer, which the vertex stage reads as a storage buffer of
-    /// 32-bit words, by vertex index, where the backend binds one
+    /// A vertex buffer, which the vertex stage reads as a storage buffer
+    /// by vertex index, where the backend binds one
     /// ([`Caps::binds_vertex_buffers`](crate::gpu::Caps::binds_vertex_buffers)).
     Vertices(VertexWord),
 }
 
-/// The 32-bit words that a vertex stage reads a
-/// [`Vertices`](BufferKind::Vertices) buffer as.
+/// The elements a vertex stage reads from a [`Vertices`](BufferKind::Vertices) buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VertexWord {
     /// `u32`s, which pack integers.
     Uint,
     /// `f32`s.
     Float,
+    /// Four floats at a time, aligned to 16 bytes.
+    Float4,
 }
 
 /// A shader stage of a [`Program`].
@@ -284,13 +285,14 @@ impl ProgramBuffer {
     }
 
     /// Bytes needed for one block, one storage element including its padding,
-    /// or one word of a vertex buffer.
+    /// or one element of a vertex buffer.
     #[must_use]
     pub const fn min_size(&self) -> usize {
         match self.kind {
             BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => block.size,
             BufferKind::Storage { stride, .. } => stride,
-            BufferKind::Vertices(_) => size_of::<u32>(),
+            BufferKind::Vertices(VertexWord::Float4) => size_of::<[f32; 4]>(),
+            BufferKind::Vertices(VertexWord::Float | VertexWord::Uint) => size_of::<u32>(),
         }
     }
 

@@ -34,6 +34,9 @@ impl WindowSurface {
     /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) for a window without
     /// handles.
     pub(crate) fn new(window: Arc<dyn Window>) -> Result<WindowSurface, Error> {
+        // Vulkan's Win32 surface requires a module instance; raw-window-handle
+        // leaves it optional.
+        let window = mln_gfx::window::with_win32_hinstance(window);
         let display = window.display_handle().map_err(|e| Error::failed(format!("The window has no display: {e}")))?;
         let extensions = vec![ash::khr::surface::NAME, platform_extension(display.as_raw())?];
         Ok(WindowSurface { window, extensions })
@@ -75,9 +78,11 @@ impl SurfaceProvider for WindowSurface {
                     ash::khr::xcb_surface::Instance::new(entry, instance).create_xcb_surface(&create_info, None)
                 }
                 (RawDisplayHandle::Windows(_), RawWindowHandle::Win32(window)) => {
-                    let create_info = vk::Win32SurfaceCreateInfoKHR::default()
-                        .hinstance(window.hinstance.map_or(0, std::num::NonZeroIsize::get))
-                        .hwnd(window.hwnd.get());
+                    let Some(hinstance) = window.hinstance else {
+                        return Err(Error::failed("The window has no Win32 module instance"));
+                    };
+                    let create_info =
+                        vk::Win32SurfaceCreateInfoKHR::default().hinstance(hinstance.get()).hwnd(window.hwnd.get());
                     ash::khr::win32_surface::Instance::new(entry, instance).create_win32_surface(&create_info, None)
                 }
                 (RawDisplayHandle::Android(_), RawWindowHandle::AndroidNdk(window)) => {

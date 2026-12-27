@@ -334,8 +334,10 @@ pub struct WireSamplerState {
     pub mipmapped: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+/// The C header's `mln_plugin_layer_blend`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireLayerBlend {
+    #[default]
     Normal,
     Multiply,
     Screen,

@@ -1119,6 +1119,7 @@ pub struct D3d12Pass {
     pub color_format: u32,
     pub depth_stencil_view: u64,
     pub depth_stencil_format: u32,
+    pub sample_count: u32,
 }
 
 /// Raw backend GPU encoder lent outside the map's render pass ([`LendAt::BeforePasses`]).

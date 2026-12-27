@@ -1,0 +1,89 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "The rising building has not yet reached the query above its roof.",
+      "queryGeometry": [
+        64,
+        4
+      ],
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "fill-extrusion",
+          "fill-extrusion-height",
+          [
+            "get",
+            "height"
+          ]
+        ],
+        [
+          "wait",
+          250
+        ]
+      ]
+    }
+  },
+  "center": [
+    0.001,
+    0.001
+  ],
+  "zoom": 16,
+  "pitch": 60,
+  "sources": {
+    "features": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "height": 120
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0.0009,
+                0.0009
+              ],
+              [
+                0.0011,
+                0.0009
+              ],
+              [
+                0.0011,
+                0.0011
+              ],
+              [
+                0.0009,
+                0.0011
+              ],
+              [
+                0.0009,
+                0.0009
+              ]
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "fill-extrusion",
+      "type": "fill-extrusion",
+      "source": "features",
+      "paint": {
+        "fill-extrusion-height": 2,
+        "fill-extrusion-height-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

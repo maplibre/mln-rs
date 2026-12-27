@@ -279,7 +279,7 @@ impl HitCxBackend for EngineHitCx<'_> {
         };
         let val = self.eval_layout_value(slot, |prop, def| match (prop, def) {
             (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
-                let s = variants.get(*default as usize).map(AsRef::as_ref).unwrap_or_default();
+                let s = variants.get(*default as usize).map_or_default(AsRef::as_ref);
                 Some((pv, s.to_owned()))
             }
             _ => None,

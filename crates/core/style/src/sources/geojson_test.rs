@@ -39,8 +39,8 @@ fn inline_data_that_isnt_geojson_fails_only_the_source() {
         let source = convert_source(&Convertible::from(&value), &mut error, "source", &StyleRegistry::with_builtins())
             .unwrap_or_else(|| panic!("{json}: {}", error.message));
         let options = &SourceData::<GeoJsonSourceType>::recover(&source).unwrap().options;
-        assert_eq!(None, options.url, "{json}");
-        options.inline.clone().expect("inline data")
+        let Some(GeoJsonInput::Inline(inline)) = &options.input else { panic!("{json}: no inline data") };
+        Arc::clone(inline)
     };
     assert!(inline(r#"{"type": "geojson", "data": {"type": "Point", "coordinates": [1, 2]}}"#).is_ok());
     assert!(inline(r#"{"type": "geojson", "data": {"type": "Nothing"}}"#).is_err());

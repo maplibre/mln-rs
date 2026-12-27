@@ -17,6 +17,17 @@ pub type GeometryCoordinate = Point<i16>;
 
 pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 
+/// Distances along a clipped line before simplification and rounding.
+#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+pub struct LineDistances {
+    /// Distances from the start of the whole line, in tile units.
+    pub start: f64,
+    pub end: f64,
+    /// Change in distance up to the start of this piece per unit of
+    /// lateral offset, from the turns in the preceding pieces.
+    pub offset: f64,
+}
+
 /// Z coordinates in meters, in the order of the points across all rings,
 /// including repeated points at the ends of closed rings.
 #[derive(Clone, Debug, PartialEq, Wire)]
@@ -165,6 +176,13 @@ pub trait GeometryTileFeature {
     /// can't decode.
     fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&EMPTY_GEOMETRIES))
+    }
+
+    /// The distances in tile units from the start of the source line
+    /// to the ends of this piece, before simplifying and rounding it.
+    /// Absent for whole lines and sources without distance information.
+    fn line_distances(&self) -> Option<LineDistances> {
+        None
     }
 
     /// A polygon feature's geometries with each polygon whole, in the

@@ -304,13 +304,15 @@ impl FileSource for Loader {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        if self.sources.local_for(resource).is_some() || self.sources.network_for(resource).is_some() {
-            return true;
-        }
+        let local_or_network =
+            self.sources.local_for(resource).is_some() || self.sources.network_for(resource).is_some();
         #[cfg(has_ambient_cache)]
-        if self.sources.database_for(resource).is_some() {
-            return true;
+        {
+            local_or_network || self.sources.database_for(resource).is_some()
         }
-        false
+        #[cfg(not(has_ambient_cache))]
+        {
+            local_or_network
+        }
     }
 }

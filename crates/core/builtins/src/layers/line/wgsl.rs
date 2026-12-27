@@ -47,16 +47,20 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
 }
 "
     };
+    (Map, distance) => {
+        "    let v_linesofar = in.path.x - offset * in.path.y * adjustedThickness / ratio;\n"
+    };
+    (Viewport, distance) => {
+        "    let v_linesofar = in.path.x + (-v_normal.y * outset - offset) * sideways.z;\n"
+    };
     (Map, project) => {
         r"
-    let a_extrude = vec2<f32>(in.data.xy) - 128.0;
-    let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * 2.0;
-    let farther = 0.0;
+    let a_extrude = vec2<f32>(in.data.xy);
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
     // Offset the line to the side: along the miter vector of a join, which
     // every vertex of the join shares, and the vertex's normal elsewhere.
-    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
+    let offset2 = offset * vec2<f32>(in.data.zw) * LINE_NORMAL_SCALE * v_normal.y;
 
 #ifdef PROJECTION_GLOBE
     let projection = projectionVector[globalIndex.value];
@@ -74,6 +78,7 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     let projected_extrude = position_globe - projected_no_extrude;
     let position = position_globe;
 #else
+    let adjustedThickness = 1.0;
     let projection = projectionVector[globalIndex.value];
     let projected_extrude = projection.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
     let projected_offset = projection.matrix * vec4<f32>(offset2 / ratio, 0.0, 0.0);
@@ -93,7 +98,6 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     };
     (Viewport, project) => {
         r"
-    let v_linesofar = f32(in.join_data.x) * 2.0;
     let projection = projectionVector[globalIndex.value];
     let center = projectTileFor3D(pos, in.heights.y, projection);
     let before = projectTileFor3D(vec2<f32>(in.neighbors.xy), in.heights.x, projection);
@@ -103,8 +107,6 @@ fn line_right(at: vec4<f32>, before: vec4<f32>, after: vec4<f32>, units: vec2<f3
     let lengths = in.lengths;
     let sideways = line_right(center, before, after, paintParams.units_to_pixels, -v_normal.y, turn, threshold, lengths, paintParams.camera_to_center_distance);
     let right = sideways.xy;
-    // Correct the distance at a miter so dashes end across the stroke.
-    let farther = (-v_normal.y * outset - offset) * sideways.z;
     let dist = outset * (-v_normal.y * right + vec2<f32>(right.y, -right.x) * (f32(in.join_data.z) - 1.0));
     let to_clip = paintParams.camera_to_center_distance / paintParams.units_to_pixels;
     let projected_extrude = vec4<f32>(dist * to_clip, 0.0, 0.0);
@@ -189,7 +191,7 @@ macro_rules! finish_raised_line {
     let shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting = vec4<f32>(mix(lighting.rgb, shadowed, occlusion), surface.a);
 #endif
-    let shaded = mln_fog(lighting, in.position.w);
+    let shaded = mln_fog_at(lighting, in.position.w, in.position.xy);
 #ifdef LINE_HEIGHT
     return shaded * props.raised_opacity;
 #else
@@ -217,6 +219,20 @@ macro_rules! clip_line_to_tile {
     };
 }
 
+macro_rules! line_phase {
+    () => {
+        r"
+// Each block holds 256 * 256 tile units. Reduce between multiplies
+// to keep the fractional repeat at high zoom.
+fn line_phase(blocks: f32, period: f32) -> f32 {
+    if (blocks == 0.0 || period <= 0.0) { return 0.0; }
+    let part = glMod(blocks, period) * 256.0;
+    return glMod(glMod(part, period) * 256.0, period) / period;
+}
+"
+    };
+}
+
 macro_rules! line_pattern_source {
     ($kind:ident) => {
         WgslSource {
@@ -230,6 +246,7 @@ struct VertexOutput {
     @location(1) v_normal: vec2<f32>,
     @location(2) v_gamma_scale: f32,
     @location(3) v_linesofar: f32,
+    @location(13) @interpolate(flat) v_blocks: f32,
 #ifndef HAS_UNIFORM_u_blur
     @location(4) v_blur: f32,
 #endif
@@ -275,33 +292,33 @@ fn main(in: VertexInput) -> VertexOutput {
     let v_normal = vec2<f32>(normal.x, normal.y * 2.0 - 1.0);
 
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth * 0.5;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) * 0.5;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) * 0.5;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
     // The floor width comes from the width's attribute.
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
-    out.v_floorwidth = unpack_mix_float(in.width, drawable.floorwidth_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
+    out.v_floorwidth = row_number(in.feature, drawable.row_layout, 20u, drawable.floorwidth_t);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_from
-    out.v_pattern_from = vec4<f32>(in.pattern_from);
+    out.v_pattern_from = row_block(in.feature, drawable.row_layout, 28u);
 #endif
 #ifndef HAS_UNIFORM_u_pattern_to
-    out.v_pattern_to = vec4<f32>(in.pattern_to);
+    out.v_pattern_to = row_block(in.feature, drawable.row_layout, 28u);
 #endif
 
     let halfwidth = width * 0.5;
@@ -309,12 +326,14 @@ fn main(in: VertexInput) -> VertexOutput {
     let outset = gapwidth + halfwidth * select(1.0, 2.0, gapwidth > 0.0) + select(0.0, antialiasing, halfwidth != 0.0);
 ",
                 project_line!($kind),
+                line_geometry!($kind, distance),
                 r"
+    out.v_blocks = in.path.z;
     out.position = clip_position;
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = gamma_scale;
-    out.v_linesofar = v_linesofar + farther;
+    out.v_linesofar = v_linesofar;
 
     return out;
 }
@@ -322,6 +341,7 @@ fn main(in: VertexInput) -> VertexOutput {
             )),
             fragment: Some(concat!(
                 shadow_sample!(),
+                line_phase!(),
                 r"
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -329,6 +349,7 @@ struct FragmentInput {
     @location(1) v_normal: vec2<f32>,
     @location(2) v_gamma_scale: f32,
     @location(3) v_linesofar: f32,
+    @location(13) @interpolate(flat) v_blocks: f32,
 #ifndef HAS_UNIFORM_u_blur
     @location(4) v_blur: f32,
 #endif
@@ -431,14 +452,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.
     var color_a = vec4<f32>(0.0);
     if (tileProps.fade < 1.0) {
-        let x_a = glMod(in.v_linesofar / patternSizeAX * aspect_a, 1.0);
+        let phase_a = line_phase(in.v_blocks, patternSizeAX / max(aspect_a, 1e-6));
+        let x_a = glMod(in.v_linesofar / patternSizeAX * aspect_a + phase_a, 1.0);
         var pos_a = atlas_pos((pattern_tl_a - 1.0) * texel_size, (pattern_br_a - pattern_tl_a + 2.0) * texel_size * vec2<f32>(x_a, y));
         pos_a = clamp(pos_a, (pattern_tl_a - 1.0) * texel_size + half_texel, (pattern_br_a + 1.0) * texel_size - half_texel);
         color_a = textureSample(image, image_sampler, pos_a);
     }
     var color_b = vec4<f32>(0.0);
     if (tileProps.fade > 0.0) {
-        let x_b = glMod(in.v_linesofar / patternSizeBX * aspect_b, 1.0);
+        let phase_b = line_phase(in.v_blocks, patternSizeBX / max(aspect_b, 1e-6));
+        let x_b = glMod(in.v_linesofar / patternSizeBX * aspect_b + phase_b, 1.0);
         var pos_b = atlas_pos((pattern_tl_b - 1.0) * texel_size, (pattern_br_b - pattern_tl_b + 2.0) * texel_size * vec2<f32>(x_b, y));
         pos_b = clamp(pos_b, (pattern_tl_b - 1.0) * texel_size + half_texel, (pattern_br_b + 1.0) * texel_size - half_texel);
         color_b = textureSample(image, image_sampler, pos_b);
@@ -467,6 +490,7 @@ macro_rules! line_sdf_source {
         WgslSource {
             vertex: Some(concat!(
                 line_constants!(),
+                line_phase!(),
                 line_geometry!($kind, helpers),
                 r"
 struct VertexOutput {
@@ -532,34 +556,34 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_uv = vec2<f32>(in.progress.x, (in.progress.y + 0.5) / drawable.ramp_height);
 #else
 #ifndef HAS_UNIFORM_u_color
-    out.v_color = unpack_mix_color(in.color, drawable.color_t);
+    out.v_color = row_color(in.feature, drawable.row_layout, 28u, drawable.color_t);
 #endif
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 #ifdef HAS_UNIFORM_u_floorwidth
     let floorwidth = props.floorwidth;
 #else
-    let floorwidth = unpack_mix_float(in.floorwidth, drawable.floorwidth_t);
+    let floorwidth = row_number(in.feature, drawable.row_layout, 24u, drawable.floorwidth_t);
     out.v_floorwidth = floorwidth;
 #endif
 
@@ -571,28 +595,30 @@ fn main(in: VertexInput) -> VertexOutput {
     let outset = gapwidth + halfwidth * select(1.0, 2.0, gapwidth > 0.0) +
                  select(0.0, antialiasing, halfwidth != 0.0);
 
-    // Scale the extrusion vector",
+",
                 project_line!($kind),
+                line_geometry!($kind, distance),
                 r"
     // Calculate texture coordinates
     var patternscale_a = drawable.patternscale_a;
     var patternscale_b = drawable.patternscale_b;
-    var tex_y_a = drawable.tex_y_a;
+    var tex_y_a = drawable.tex_y_a_or_atlas_height;
     var tex_y_b = drawable.tex_y_b;
 #ifndef HAS_UNIFORM_u_dasharray
-    // The dash attribute: the pattern's middle row, row span and length.
-    patternscale_a = vec2<f32>(drawable.patternscale_a.x / in.dasharray.z, -in.dasharray.y / 2.0 / drawable.atlas_height);
-    patternscale_b = vec2<f32>(drawable.patternscale_b.x / in.dasharray.z, patternscale_a.y);
-    tex_y_a = (in.dasharray.x + 0.5) / drawable.atlas_height;
+    // The first texel holds the pattern's middle row, span and length.
+    let dash = row_quad(in.feature * (drawable.row_layout & 15u));
+    patternscale_a = vec2<f32>(drawable.patternscale_a.x / dash.z, -dash.y / 2.0 / drawable.tex_y_a_or_atlas_height);
+    patternscale_b = vec2<f32>(drawable.patternscale_b.x / dash.z, patternscale_a.y);
+    tex_y_a = (dash.x + 0.5) / drawable.tex_y_a_or_atlas_height;
     tex_y_b = tex_y_a;
-    out.v_dash_width = in.dasharray.z;
+    out.v_dash_width = dash.z;
 #endif
     let tex_a = vec2<f32>(
-        (v_linesofar + farther) * patternscale_a.x / floorwidth,
+        v_linesofar * patternscale_a.x / floorwidth,
         v_normal.y * patternscale_a.y + tex_y_a
     );
     let tex_b = vec2<f32>(
-        (v_linesofar + farther) * patternscale_b.x / floorwidth,
+        v_linesofar * patternscale_b.x / floorwidth,
         v_normal.y * patternscale_b.y + tex_y_b
     );
 
@@ -602,6 +628,8 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_gamma_scale = gamma_scale;
     out.v_tex_a = tex_a;
     out.v_tex_b = tex_b;
+    out.v_tex_a.x += line_phase(in.path.z, floorwidth / patternscale_a.x);
+    out.v_tex_b.x += line_phase(in.path.z, floorwidth / patternscale_b.x);
 
     return out;
 }
@@ -787,30 +815,30 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_uv = vec2<f32>(in.progress.x, (in.progress.y + 0.5) / drawable.ramp_height);
 #else
 #ifndef HAS_UNIFORM_u_color
-    out.v_color = unpack_mix_color(in.color, drawable.color_t);
+    out.v_color = row_color(in.feature, drawable.row_layout, 28u, drawable.color_t);
 #endif
 #endif
 #ifndef HAS_UNIFORM_u_blur
-    out.v_blur = unpack_mix_float(in.blur, drawable.blur_t);
+    out.v_blur = row_number(in.feature, drawable.row_layout, 4u, drawable.blur_t);
 #endif
 #ifndef HAS_UNIFORM_u_opacity
-    out.v_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
+    out.v_opacity = row_number(in.feature, drawable.row_layout, 8u, drawable.opacity_t);
 #endif
 
 #ifdef HAS_UNIFORM_u_gapwidth
     let gapwidth = props.gapwidth / 2.0;
 #else
-    let gapwidth = unpack_mix_float(in.gapwidth, drawable.gapwidth_t) / 2.0;
+    let gapwidth = row_number(in.feature, drawable.row_layout, 12u, drawable.gapwidth_t) / 2.0;
 #endif
 #ifdef HAS_UNIFORM_u_offset
     let offset = -props.offset;
 #else
-    let offset = -unpack_mix_float(in.offset, drawable.offset_t);
+    let offset = -row_number(in.feature, drawable.row_layout, 16u, drawable.offset_t);
 #endif
 #ifdef HAS_UNIFORM_u_width
     let width = props.width;
 #else
-    let width = unpack_mix_float(in.width, drawable.width_t);
+    let width = row_number(in.feature, drawable.row_layout, 20u, drawable.width_t);
 #endif
 
     let halfwidth = width * 0.5;

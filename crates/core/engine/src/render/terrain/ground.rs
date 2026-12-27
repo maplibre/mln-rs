@@ -52,6 +52,13 @@ impl FrameGround {
         &self.elevation
     }
 
+    /// An upper bound in meters on the absolute height of standing
+    /// features, including exaggeration and samples outside the drawn ground.
+    #[must_use]
+    pub fn height_limit(&self) -> f32 {
+        self.elevation.height_limit
+    }
+
     /// The ground under the points of `tile`.
     #[must_use]
     pub fn tile(&self, tile: UnwrappedTileID) -> TileGround<'_> {
@@ -370,7 +377,7 @@ impl GroundDepth {
         };
         Some(OpenPass {
             label: "ground depth",
-            color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 0.0)) }),
+            color: Some(ColorAttachment::stored(color, LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 0.0)))),
             // The depth test's alone: the texture holds the ground's depth
             // that later passes read.
             depth_stencil: self
@@ -378,7 +385,7 @@ impl GroundDepth {
                 .as_ref()
                 .map(|depth| DepthStencilAttachment::cleared(depth.id(), StoreOp::Discard)),
             size: *size,
-            targets: TargetFormats { color: Some(DEPTH_FORMAT), depth_stencil: Some(DEPTH_STENCIL) },
+            targets: TargetFormats::single(Some(DEPTH_FORMAT), Some(DEPTH_STENCIL)),
         })
     }
 

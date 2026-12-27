@@ -11,7 +11,7 @@ runs:
       with:
         # The action caches by OS, architecture, and version, so a patch bump
         # is what retires an entry.
-        vulkan_version: 1.4.363.0
+        vulkan_version: 1.4.370.0
         cache: true
         stripdown: true
         install_runtime: true

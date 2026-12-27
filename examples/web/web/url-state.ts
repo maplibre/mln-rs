@@ -6,7 +6,7 @@ import type {
   Backend,
   Camera,
   CameraFull,
-  LabControl,
+  LodPreset,
   ProjectionType,
   ToolState,
 } from "./protocol.ts";
@@ -17,8 +17,12 @@ export const DEFAULT_FOV = 36.87;
 /** Default LOD zoom tolerance (matches mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE). */
 export const DEFAULT_ZOOM_TOLERANCE = 2.5;
 
-export const LOD_PRESETS = ["default", "gl-js", "by-size", "one-zoom"] as const;
-export type LodPreset = (typeof LOD_PRESETS)[number];
+export const LOD_PRESETS = [
+  "default",
+  "gl-js",
+  "by-size",
+  "one-zoom",
+] as const satisfies readonly LodPreset[];
 
 export interface UrlLodState {
   /** Named preset, or `null` when zoom tolerance is set to a custom value. */
@@ -315,31 +319,6 @@ export function applyViewStateToUrl(
   }
 
   return url;
-}
-
-/** Extracts LOD URL state from `LabSnapshot.lod` controls. */
-export function extractLodFromControls(
-  controls: readonly LabControl[],
-): UrlLodState {
-  let preset: LodPreset | null = "default";
-  let zoomTolerance: number | null = null;
-  let zoomShift = 0;
-
-  for (const control of controls) {
-    if (control.id === "preset" && control.type === "segmented") {
-      preset = isLodPreset(control.value) ? control.value : null;
-    } else if (control.id === "zoom-tolerance" && control.type === "slider") {
-      zoomTolerance = control.value;
-    } else if (control.id === "zoom-shift" && control.type === "slider") {
-      zoomShift = control.value;
-    }
-  }
-
-  return {
-    preset,
-    zoomTolerance: preset === null ? zoomTolerance : null,
-    zoomShift,
-  };
 }
 
 /**

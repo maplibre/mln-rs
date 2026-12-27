@@ -26,5 +26,6 @@ pub fn compose(source: &GlslSource, program: &Program, stage: Stage, defines: &s
             (prelude::FRAGMENT, glsl::FRAGMENT, fog)
         }
     };
-    Ok(format!("#version 450\n{defines}\n{engine}{declarations}{prefix}{helpers}{extra}\n{text}"))
+    let vertex = if stage == Stage::Vertex { program.sources.vertex_prelude.glsl } else { "" };
+    Ok(format!("#version 450\n{defines}\n{engine}{declarations}{prefix}{helpers}{extra}\n{vertex}{text}"))
 }

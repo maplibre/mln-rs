@@ -220,14 +220,15 @@ runs:
         restore-keys: |
           ${{ steps.toolchain-key.outputs.prefix }}-
 
-    # The tools that .config/mise/config.toml pins, Rust from
-    # rust-toolchain.toml among them, at the versions .config/mise/mise.lock
-    # records (plus any MISE_ENV overlay).
+    # The tools that .config/mise/config.toml pins (at the versions
+    # .config/mise/mise.lock records, plus any MISE_ENV overlay) and Rust from
+    # rust-toolchain.toml.
     - name: Install mise toolchains
       uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       env:
         GITHUB_TOKEN: ${{ github.token }}
       with:
+        version: 2026.12.17
         cache: false
 
     # Vulkan shader compiler tools (`glslc`, `spirv-opt`, `spirv-val`) for

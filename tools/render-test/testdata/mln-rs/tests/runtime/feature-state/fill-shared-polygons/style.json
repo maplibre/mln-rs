@@ -1,0 +1,208 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 160,
+      "width": 512,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "1"
+          },
+          {
+            "color": "red"
+          }
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": "3"
+          },
+          {
+            "color": "blue"
+          }
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "Two fills share polygons. The lower outline stays fixed while the upper fill changes color with feature state and interpolates opacity by zoom."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0005,
+                    -0.0001
+                  ],
+                  [
+                    -0.0005,
+                    0.0001
+                  ],
+                  [
+                    -0.0003,
+                    0.0001
+                  ],
+                  [
+                    -0.0003,
+                    -0.0001
+                  ],
+                  [
+                    -0.0005,
+                    -0.0001
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "border": "navy",
+              "low": 0.25
+            },
+            "id": "1"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0001,
+                    -0.0001
+                  ],
+                  [
+                    -0.0001,
+                    0.0001
+                  ],
+                  [
+                    0.0001,
+                    0.0001
+                  ],
+                  [
+                    0.0001,
+                    -0.0001
+                  ],
+                  [
+                    -0.0001,
+                    -0.0001
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "border": "yellow",
+              "low": 0.5
+            },
+            "id": "2"
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.0003,
+                    -0.0001
+                  ],
+                  [
+                    0.0003,
+                    0.0001
+                  ],
+                  [
+                    0.0005,
+                    0.0001
+                  ],
+                  [
+                    0.0005,
+                    -0.0001
+                  ],
+                  [
+                    0.0003,
+                    -0.0001
+                  ]
+                ]
+              ]
+            },
+            "properties": {
+              "border": "black",
+              "low": 0.75
+            },
+            "id": "3"
+          }
+        ]
+      }
+    }
+  },
+  "zoom": 18.25,
+  "layers": [
+    {
+      "id": "underlay",
+      "type": "fill",
+      "source": "geojson",
+      "paint": {
+        "fill-color": "#eeeeee",
+        "fill-outline-color": "#222222",
+        "fill-translate": [
+          0,
+          20
+        ]
+      }
+    },
+    {
+      "id": "overlay",
+      "type": "fill",
+      "source": "geojson",
+      "paint": {
+        "fill-translate": [
+          0,
+          -20
+        ],
+        "fill-color": [
+          "coalesce",
+          [
+            "feature-state",
+            "color"
+          ],
+          "green"
+        ],
+        "fill-outline-color": [
+          "get",
+          "border"
+        ],
+        "fill-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          18,
+          [
+            "get",
+            "low"
+          ],
+          19,
+          1
+        ]
+      }
+    }
+  ]
+}

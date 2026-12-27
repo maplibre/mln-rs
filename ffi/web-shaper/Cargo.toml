@@ -23,6 +23,7 @@ crate-type = ["cdylib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
+mln_wire.workspace = true
 wasm-bindgen.workspace = true
 
 [lints]

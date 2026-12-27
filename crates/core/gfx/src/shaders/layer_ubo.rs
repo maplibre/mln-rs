@@ -41,6 +41,11 @@ uniform_block! {
         /// Normalized directional light in globe unit-sphere space, and `w` =
         /// `projection_transition`.
         pub light_globe_dir: [f32; 4],
+        /// Premultiplied sRGB sky color, weighted by fog opacity.
+        pub fog_sky_color: [f32; 4],
+        /// Gradient normal and horizon distance in units of the sky
+        /// blend, then reciprocal flat far distance (zero when disabled).
+        pub fog_sky_gradient: [f32; 4],
     }
 }
 

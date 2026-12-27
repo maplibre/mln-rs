@@ -1,7 +1,19 @@
 {
+  "static/fill-extrusion-ambient-occlusion-wall/terrain": {
+    "allowed": 0.0038,
+    "reason": "On Android's emulator, 908 of 262,144 pixels differ at the 0.02 threshold, mostly in the hillshade. The walls match."
+  },
   "static/fill-rounded-corner-distance/globe": {
     "allowed": 0.0021,
     "reason": "On Android's emulator (SwiftShader through ANGLE), single pixels along the fills' edges, which it rasterizes a fraction of a pixel apart from other GPUs: at most 0.0016."
+  },
+  "static/projection/globe/terrain/heatmap-elevation": {
+    "allowed": 0.00085,
+    "reason": "On Android's emulator, hillshade sampling differs on 49 of 65,536 pixels. The heatmap and circles match."
+  },
+  "static/projection/globe/terrain/vertical-perspective": {
+    "allowed": 0.0067,
+    "reason": "On Android's emulator, hillshade sampling along the ridges differs on 396 of 65,536 pixels."
   },
   "static/terrain/fill-outline": {
     "allowed": 0.00041,

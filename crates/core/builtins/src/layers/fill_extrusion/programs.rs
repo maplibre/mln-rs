@@ -3,7 +3,7 @@
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
 use mln_engine::draw::shadow::{SHADOW_MAP, SHADOWS_DEFINE};
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float3, Float4, Short2, UShort2, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Float3, Short2, UInt, UShort2, UShort4};
 use mln_gfx::shaders::program::{
     Attribute, Define, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
@@ -12,6 +12,7 @@ use mln_gfx::shaders::source::Sources;
 use super::elevation::ELEVATION_COLOR_DEFINE;
 use super::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use super::{glsl, hlsl, msl, wgsl};
+use crate::layers::rows;
 use crate::shaders::IMAGE;
 
 /// The fill extrusions' buffers. The uniform block is at slot 1, which
@@ -33,7 +34,8 @@ const PARTIAL_TILE_DEFINE: &str = "PARTIAL_TILE";
 pub(crate) const PARTIAL_TILE: Define = FILL_EXTRUSION.define(PARTIAL_TILE_DEFINE);
 
 /// The defines that the roofs' and walls' text tests.
-const FILL_EXTRUSION_DEFINES: &[&str] = &[PARTIAL_TILE_DEFINE, WALL_OCCLUSION_DEFINE];
+const FILL_EXTRUSION_DEFINES: &[&str] = &[PARTIAL_TILE_DEFINE, WALL_OCCLUSION_DEFINE, "SOURCE_ROWS"];
+pub(crate) const SOURCE_ROWS: Define = FILL_EXTRUSION.define("SOURCE_ROWS");
 
 /// The define of the variant of [`FILL_EXTRUSION_GROUND_OCCLUSION`] that
 /// darkens the frame by what the other drew into the layer's target.
@@ -58,16 +60,22 @@ pub(crate) const GROUND_OCCLUSION: ProgramTexture =
     ProgramTexture::new("ground_occlusion", Stages::Fragment).only_in(Variants::Defined(OCCLUSION_RESOLVE_DEFINE));
 
 /// The defines of the programs that color their roofs or walls.
-const FILL_EXTRUSION_COLOR_DEFINES: &[&str] =
-    &[PARTIAL_TILE_DEFINE, ELEVATION_COLOR_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+const FILL_EXTRUSION_COLOR_DEFINES: &[&str] = &[
+    PARTIAL_TILE_DEFINE,
+    ELEVATION_COLOR_DEFINE,
+    PITCHED_ROOFS_DEFINE,
+    WALL_OCCLUSION_DEFINE,
+    SHADOWS_DEFINE,
+    "SOURCE_ROWS",
+];
 
 /// The defines of the pulled walls, which draw only under flat roofs.
 const FILL_EXTRUSION_PULLED_DEFINES: &[&str] =
-    &[PARTIAL_TILE_DEFINE, ELEVATION_COLOR_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+    &[PARTIAL_TILE_DEFINE, ELEVATION_COLOR_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE, "SOURCE_ROWS"];
 
 /// The defines of the pattern programs, which don't color by elevation.
 const FILL_EXTRUSION_PATTERN_DEFINES: &[&str] =
-    &[PARTIAL_TILE_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE];
+    &[PARTIAL_TILE_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE, SHADOWS_DEFINE, "SOURCE_ROWS"];
 
 /// The define of the variants that color by elevation.
 pub(crate) const ELEVATION_COLOR: Define = FILL_EXTRUSION.define(ELEVATION_COLOR_DEFINE);
@@ -97,30 +105,12 @@ pub(crate) const PITCHED_ROOFS_DEFINE: &str = "PITCHED_ROOFS";
 /// for a wall, its outline vertex.
 const FILL_EXTRUSION_ROOF: Attribute = Attribute::new("roof", UShort4).only_in(Variants::Defined(PITCHED_ROOFS_DEFINE));
 
-const FILL_EXTRUSION_ROOF_HEIGHT: Attribute =
-    Attribute::new("roof_height", Float2).only_in(Variants::Defined(PITCHED_ROOFS_DEFINE));
-
 const FILL_EXTRUSION_DECIMALS_ED: Attribute = Attribute::new("decimals_ed", UShort2);
 
-const FILL_EXTRUSION_BASE: Attribute = Attribute::new("base", Float2);
-
-const FILL_EXTRUSION_COLOR: Attribute = Attribute::new("color", Float4);
-
-/// Each feature's roof color, which the roofs of a layer with one for each
-/// feature read besides `color`, the walls': a roof without one takes that.
-const FILL_EXTRUSION_ROOF_COLOR: Attribute = Attribute::new("roof_color", Float4);
-
-const FILL_EXTRUSION_HEIGHT: Attribute = Attribute::new("height", Float2);
-
-const FILL_EXTRUSION_OPACITY: Attribute = Attribute::new("opacity", Float2);
-
-const FILL_EXTRUSION_PATTERN_FROM: Attribute = Attribute::new("pattern_from", UShort4);
-
-const FILL_EXTRUSION_PATTERN_TO: Attribute = Attribute::new("pattern_to", UShort4);
-
-/// The pixel ratio of a feature's pattern image, in the first of two floats as
-/// the other float properties' attributes are.
-const FILL_EXTRUSION_PATTERN_PIXEL_RATIO: Attribute = Attribute::new("pattern_pixel_ratio", Float2);
+const FEATURE: Attribute = Attribute::new("feature", UInt).only_in(Variants::PerVertex);
+const ROW_TEXTURE: ProgramTexture = ProgramTexture::texels("feature_rows", Stages::Vertex).only_in(Variants::PerVertex);
+const ROW_BUFFER: ProgramBuffer =
+    ProgramBuffer::vertices("featureRows", 0, VertexWord::Float4).only_in(Variants::PerVertex);
 
 /// A wall instance's outline vertex, and the outline vertex after it.
 const FILL_EXTRUSION_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
@@ -171,23 +161,13 @@ pub static FILL_EXTRUSION: Program = Program {
     paint_params: Some(Stages::Fragment),
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: &[
-        POS,
-        FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_COLOR,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
-        GROUND_HEIGHT,
-        FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
-        FILL_EXTRUSION_ROOF_COLOR,
-    ],
+    attributes: &[POS, FILL_EXTRUSION_DECIMALS_ED, FEATURE, GROUND_HEIGHT, FILL_EXTRUSION_ROOF],
     instance_attributes: &[],
-    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_ROOF_PROPERTIES,
     defines: FILL_EXTRUSION_COLOR_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION)
         .msl(&msl::FILL_EXTRUSION)
         .hlsl(&hlsl::FILL_EXTRUSION)
@@ -195,6 +175,18 @@ pub static FILL_EXTRUSION: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_BUFFER: Program = Program {
+    name: "FillExtrusionBufferShader",
+    buffers: &[FILL_EXTRUSION_BUFFERS[0], FILL_EXTRUSION_BUFFERS[1], ROW_BUFFER],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    sources: FILL_EXTRUSION
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionBufferShader.br")),
+    ..FILL_EXTRUSION
 };
 
 pub static FILL_EXTRUSION_INSTANCED: Program = Program {
@@ -207,20 +199,17 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
     instance_attributes: &[
         FILL_EXTRUSION_OUTLINE_POS,
         FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_COLOR,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
+        FEATURE,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         WALL_GROUND,
         FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
-    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_PROPERTIES,
     defines: FILL_EXTRUSION_COLOR_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_INSTANCED)
         .hlsl(&hlsl::FILL_EXTRUSION_INSTANCED)
@@ -228,6 +217,18 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionInstancedShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_INSTANCED_BUFFER: Program = Program {
+    name: "FillExtrusionInstancedBufferShader",
+    buffers: &[FILL_EXTRUSION_BUFFERS[0], FILL_EXTRUSION_BUFFERS[1], ROW_BUFFER],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    sources: FILL_EXTRUSION_INSTANCED
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionInstancedBufferShader.br")),
+    ..FILL_EXTRUSION_INSTANCED
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] with every attribute per
@@ -242,29 +243,38 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
         POS,
         FILL_EXTRUSION_OUTLINE_POS,
         FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_COLOR,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
+        FEATURE,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         WALL_GROUND,
         FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     instance_attributes: &[],
-    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_PROPERTIES,
     defines: FILL_EXTRUSION_COLOR_DEFINES,
     // The instanced walls' text with every attribute per vertex. No MSL:
     // Metal leaves out the walls of devices that rasterize on the CPU.
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .hlsl(&hlsl::FILL_EXTRUSION_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_INSTANCED)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionInstancedShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_WALL_BUFFER: Program = Program {
+    name: "FillExtrusionWallBufferShader",
+    buffers: &[FILL_EXTRUSION_BUFFERS[0], FILL_EXTRUSION_BUFFERS[1], ROW_BUFFER],
+    textures: &[ELEVATION_COLORS, SHADOW_MAP],
+    sources: FILL_EXTRUSION_WALL
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionInstancedBufferShader.br")),
+    ..FILL_EXTRUSION_WALL
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] as quads without vertex
@@ -277,7 +287,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
         FILL_EXTRUSION_BUFFERS[0],
         FILL_EXTRUSION_BUFFERS[1],
         ProgramBuffer::vertices("wallVertices", 0, VertexWord::Uint),
-        ProgramBuffer::vertices("wallPaint", 1, VertexWord::Float).only_in(Variants::PerVertex),
+        ProgramBuffer::vertices("featureRows", 1, VertexWord::Float4).only_in(Variants::PerVertex),
         ProgramBuffer::vertices("wallHeights", 2, VertexWord::Float).only_in(Variants::Standing),
     ],
     paint_params: Some(Stages::Fragment),
@@ -290,6 +300,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     defines: FILL_EXTRUSION_PULLED_DEFINES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
+        .vertex_prelude(&rows::BUFFER)
         .wgsl(&wgsl::FILL_EXTRUSION_PULLED)
         .msl(&msl::FILL_EXTRUSION_PULLED)
         .hlsl(&hlsl::FILL_EXTRUSION_PULLED)
@@ -304,24 +315,13 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
     paint_params: Some(Stages::Fragment),
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: &[
-        POS,
-        FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
-        FILL_EXTRUSION_PATTERN_FROM,
-        FILL_EXTRUSION_PATTERN_TO,
-        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
-        GROUND_HEIGHT,
-        FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
-    ],
+    attributes: &[POS, FILL_EXTRUSION_DECIMALS_ED, FEATURE, GROUND_HEIGHT, FILL_EXTRUSION_ROOF],
     instance_attributes: &[],
-    textures: &[IMAGE, SHADOW_MAP],
+    textures: &[IMAGE, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
     defines: FILL_EXTRUSION_PATTERN_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN)
         .msl(&msl::FILL_EXTRUSION_PATTERN)
         .hlsl(&hlsl::FILL_EXTRUSION_PATTERN)
@@ -329,6 +329,23 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_PATTERN_BUFFER: Program = Program {
+    name: "FillExtrusionPatternBufferShader",
+    buffers: &[
+        FILL_EXTRUSION_PATTERN_BUFFERS[0],
+        FILL_EXTRUSION_PATTERN_BUFFERS[1],
+        FILL_EXTRUSION_PATTERN_BUFFERS[2],
+        ROW_BUFFER,
+    ],
+    textures: &[IMAGE, SHADOW_MAP],
+    sources: FILL_EXTRUSION_PATTERN
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternBufferShader.br")),
+    ..FILL_EXTRUSION_PATTERN
 };
 
 pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
@@ -341,22 +358,17 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
     instance_attributes: &[
         FILL_EXTRUSION_OUTLINE_POS,
         FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
-        FILL_EXTRUSION_PATTERN_FROM,
-        FILL_EXTRUSION_PATTERN_TO,
-        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
+        FEATURE,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         WALL_GROUND,
         FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
-    textures: &[IMAGE, SHADOW_MAP],
+    textures: &[IMAGE, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
     defines: FILL_EXTRUSION_PATTERN_DEFINES,
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .hlsl(&hlsl::FILL_EXTRUSION_PATTERN_INSTANCED)
@@ -364,6 +376,23 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternInstancedShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_PATTERN_INSTANCED_BUFFER: Program = Program {
+    name: "FillExtrusionPatternInstancedBufferShader",
+    buffers: &[
+        FILL_EXTRUSION_PATTERN_BUFFERS[0],
+        FILL_EXTRUSION_PATTERN_BUFFERS[1],
+        FILL_EXTRUSION_PATTERN_BUFFERS[2],
+        ROW_BUFFER,
+    ],
+    textures: &[IMAGE, SHADOW_MAP],
+    sources: FILL_EXTRUSION_PATTERN_INSTANCED
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternInstancedBufferShader.br")),
+    ..FILL_EXTRUSION_PATTERN_INSTANCED
 };
 
 /// [`FILL_EXTRUSION_WALL`] of the pattern walls.
@@ -377,30 +406,42 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
         POS,
         FILL_EXTRUSION_OUTLINE_POS,
         FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
-        FILL_EXTRUSION_PATTERN_FROM,
-        FILL_EXTRUSION_PATTERN_TO,
-        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
+        FEATURE,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         WALL_GROUND,
         FILL_EXTRUSION_ROOF,
-        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     instance_attributes: &[],
-    textures: &[IMAGE, SHADOW_MAP],
+    textures: &[IMAGE, SHADOW_MAP, ROW_TEXTURE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
     defines: FILL_EXTRUSION_PATTERN_DEFINES,
     // As `FILL_EXTRUSION_WALL`.
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .hlsl(&hlsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternInstancedShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES)
         .defines(FILL_EXTRUSION_DEFINES),
+};
+
+pub static FILL_EXTRUSION_PATTERN_WALL_BUFFER: Program = Program {
+    name: "FillExtrusionPatternWallBufferShader",
+    buffers: &[
+        FILL_EXTRUSION_PATTERN_BUFFERS[0],
+        FILL_EXTRUSION_PATTERN_BUFFERS[1],
+        FILL_EXTRUSION_PATTERN_BUFFERS[2],
+        ROW_BUFFER,
+    ],
+    textures: &[IMAGE, SHADOW_MAP],
+    sources: FILL_EXTRUSION_PATTERN_WALL
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionPatternInstancedBufferShader.br")),
+    ..FILL_EXTRUSION_PATTERN_WALL
 };
 
 /// The ground's occlusion around the walls of [`FILL_EXTRUSION_INSTANCED`]:
@@ -418,20 +459,31 @@ pub static FILL_EXTRUSION_GROUND_OCCLUSION: Program = Program {
     instance_attributes: &[
         FILL_EXTRUSION_OUTLINE_POS,
         FILL_EXTRUSION_DECIMALS_ED,
-        FILL_EXTRUSION_BASE,
-        FILL_EXTRUSION_HEIGHT,
-        FILL_EXTRUSION_OPACITY,
+        FEATURE,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
     ],
-    textures: &[GROUND_OCCLUSION],
+    textures: &[GROUND_OCCLUSION, ProgramTexture::UNUSED, ROW_TEXTURE],
     properties: &[Property::new("base"), Property::new("height"), Property::new("opacity")],
-    defines: &[PARTIAL_TILE_DEFINE, OCCLUSION_RESOLVE_DEFINE],
+    defines: &[PARTIAL_TILE_DEFINE, OCCLUSION_RESOLVE_DEFINE, "SOURCE_ROWS"],
     sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
         .wgsl(&wgsl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .msl(&msl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .hlsl(&hlsl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .glsl(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION)
         .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionGroundOcclusionShader.br"))
         .glsl_es(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION_ES)
-        .defines(&[PARTIAL_TILE_DEFINE]),
+        .defines(&[PARTIAL_TILE_DEFINE, "SOURCE_ROWS"]),
+};
+
+pub static FILL_EXTRUSION_GROUND_OCCLUSION_BUFFER: Program = Program {
+    name: "FillExtrusionGroundOcclusionBufferShader",
+    buffers: &[FILL_EXTRUSION_GROUND_OCCLUSION_BUFFERS[0], FILL_EXTRUSION_GROUND_OCCLUSION_BUFFERS[1], ROW_BUFFER],
+    textures: &[GROUND_OCCLUSION],
+    sources: FILL_EXTRUSION_GROUND_OCCLUSION
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/FillExtrusionGroundOcclusionBufferShader.br")),
+    ..FILL_EXTRUSION_GROUND_OCCLUSION
 };

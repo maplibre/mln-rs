@@ -10,7 +10,6 @@ use etagere::{AllocId, AtlasAllocator, size2};
 use mln_gfx::gpu::{Gpu, GpuImage, TextureCopy, TextureRegion};
 use mln_gfx::texture2d::{SamplerState, texture_format};
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TexturePixelType, TextureWrapType};
-use mln_style::bitmap::AlphaImage;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 
@@ -19,7 +18,7 @@ use crate::draw::store::Texture;
 use crate::draw::texture2d::texture_size;
 use crate::image::ImageFrame;
 use crate::text::atlas::RectU16;
-use crate::text::glyph::Glyph;
+use crate::text::glyph::{Glyph, GlyphBitmap};
 
 /// Identifies a bin within a dynamic texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -129,17 +128,20 @@ fn pixel_stride(pixel_type: TexturePixelType) -> usize {
 
 /// Writes into `padded` the pixels of a bin of `rect`'s size that holds
 /// `bitmap` `padding` pixels in from its corner, the rest clear.
-fn pad_glyph(bitmap: &AlphaImage, rect: RectU16, padding: u16, padded: &mut Vec<u8>) {
-    let width = usize::from(rect.w);
-    let padding = usize::from(padding);
-    let bitmap_width = bitmap.size.width as usize;
+fn pad_glyph(bitmap: &GlyphBitmap, rect: RectU16, padding: u16, padded: &mut Vec<u8>) {
+    let bpp = if bitmap.is_color() { 4usize } else { 1usize };
+    let row_bytes = usize::from(rect.w) * bpp;
+    let pad_bytes = usize::from(padding) * bpp;
+    let src_row_bytes = bitmap.size().width as usize * bpp;
     padded.clear();
-    padded.resize(width * usize::from(rect.h), 0);
-    if width == 0 || bitmap_width == 0 {
+    padded.resize(row_bytes * usize::from(rect.h), 0);
+    if row_bytes == 0 || src_row_bytes == 0 {
         return;
     }
-    for (row, source) in padded.chunks_exact_mut(width).skip(padding).zip(bitmap.data.chunks_exact(bitmap_width)) {
-        if let Some(target) = row.get_mut(padding..padding + bitmap_width) {
+    for (row, source) in
+        padded.chunks_exact_mut(row_bytes).skip(usize::from(padding)).zip(bitmap.data().chunks_exact(src_row_bytes))
+    {
+        if let Some(target) = row.get_mut(pad_bytes..pad_bytes + src_row_bytes) {
             target.copy_from_slice(source);
         }
     }

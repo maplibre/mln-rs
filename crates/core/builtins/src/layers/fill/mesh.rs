@@ -35,7 +35,16 @@ pub(crate) struct FillBuffers<'a> {
 /// Every vertex in a fill mesh starts at most one outline segment, so each
 /// line `[a, b]` in `lines` uniquely sets `ends[from] = values[to]`.
 pub(crate) fn outline_ends<T: Copy>(values: &[T], lines: &[u16], segments: &[SegmentBase]) -> Vec<T> {
-    let mut ends = values.to_vec();
+    mapped_outline_ends(values, lines, segments, |v| *v)
+}
+
+pub(crate) fn mapped_outline_ends<T, U>(
+    values: &[T],
+    lines: &[u16],
+    segments: &[SegmentBase],
+    map: impl Fn(&T) -> U,
+) -> Vec<U> {
+    let mut ends: Vec<_> = values.iter().map(&map).collect();
     for segment in segments {
         let Some(slice) = lines.get(segment.index_offset..segment.index_offset + segment.index_length) else {
             continue;
@@ -43,8 +52,8 @@ pub(crate) fn outline_ends<T: Copy>(values: &[T], lines: &[u16], segments: &[Seg
         for &[a, b] in slice.as_chunks::<2>().0 {
             let from = segment.vertex_offset + usize::from(a);
             let to = segment.vertex_offset + usize::from(b);
-            if let (Some(dst), Some(&src)) = (ends.get_mut(from), values.get(to)) {
-                *dst = src;
+            if let (Some(dst), Some(src)) = (ends.get_mut(from), values.get(to)) {
+                *dst = map(src);
             }
         }
     }

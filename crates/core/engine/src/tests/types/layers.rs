@@ -343,7 +343,7 @@ impl TestGeometry for Symbol {
             }
             let stack = section.font_stack.clone().unwrap_or_else(|| font_stack.clone());
             let ids = section.text.chars().filter_map(GlyphID::from_char);
-            cx.glyphs().glyphs.entry(stack).or_default().extend(ids);
+            cx.glyphs().record_pbf_glyphs(&stack, 0, ids);
         }
         let icon = layout.icon_image.evaluate(&context);
         if !icon.is_empty() {

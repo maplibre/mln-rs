@@ -1,17 +1,19 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU16;
+use std::collections::BTreeMap;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 
-use mln_style::bitmap::AlphaImage;
+use mln_style::bitmap::{AlphaImage, PremultipliedImage};
 use mln_style::collections::VecMap;
+use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::text::atlas::RectU16;
+use crate::text::font_face_engine::FontFaceLoadOptions;
 use crate::text::font_stack::FontStack;
 use crate::text::tagged_string::FontStackHash;
 
 /// Where a glyph comes from: glyph PBFs, or a font file that shapes text,
-/// numbered at runtime (`face_type`).
+/// numbered at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, mln_wire::Wire)]
 pub enum GlyphFont {
     #[default]
@@ -148,7 +150,7 @@ pub(crate) fn pbf_code(c: char) -> Option<u16> {
     u16::try_from(u32::from(c)).ok()
 }
 
-pub(crate) type GlyphIDs = BTreeSet<GlyphID>;
+pub(crate) type GlyphIDs = BTreeMap<GlyphID, u8>;
 
 /// The 256-glyph range that contains `glyph`. Only works for the BMP.
 #[must_use]
@@ -157,30 +159,203 @@ pub fn glyph_range(glyph: GlyphID) -> GlyphRange {
     GlyphRange::new(start, start | 0xff, glyph.font)
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]
+/// Default target rasterization scale multiplier for color glyphs (`2x` =
+/// `48 px/em`) when no label-specific size is known.
+pub const DEFAULT_COLOR_SCALE: u8 = 2;
+
+/// Power-of-2 color glyph scale buckets relative to `ONE_EM` (`24 px/em`):
+/// `1x` (24), `2x` (48), `4x` (96), `8x` (192). Because each value is a
+/// distinct power of two (`0b0001..=0b1000`), a single `u8` bitmask represents
+/// any subset of requested scales with zero heap allocation.
+pub const COLOR_SCALE_BUCKETS: [u8; 4] = [1, 2, 4, 8];
+
+/// Quantizes a target physical em size (in screen pixels:
+/// `text_size * section_scale * pixel_ratio`) into a power-of-2 scale
+/// multiplier (`1, 2, 4, 8`) relative to `ONE_EM` (`24 px`).
+#[must_use]
+pub fn color_scale_bucket(physical_em_px: f32) -> u8 {
+    let ratio = physical_em_px / 24.0;
+    if ratio <= 1.0 {
+        1
+    } else if ratio <= 2.0 {
+        2
+    } else if ratio <= 4.0 {
+        4
+    } else {
+        8
+    }
+}
+
+/// Scale buckets in a request, defaulting to 48 px/em for an unspecified scale.
+pub(crate) fn color_scales(mask: u8) -> impl Iterator<Item = u8> {
+    let mask = if mask == 0 { DEFAULT_COLOR_SCALE } else { mask };
+    COLOR_SCALE_BUCKETS.into_iter().filter(move |scale| mask & scale != 0)
+}
+
+/// An SDF or a stack of color planes. Leaving zero unused keeps
+/// `Option<GlyphPosition>` the same size as `GlyphPosition` in the atlas.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, mln_wire::Wire)]
+pub struct GlyphPaint(NonZeroU32);
+
+impl GlyphPaint {
+    /// A signed distance field in the alpha atlas.
+    pub const SDF: Self = Self(NonZeroU32::MAX);
+    /// A single RGBA bitmap with its own colors.
+    pub const FIXED: Self = Self(NonZeroU32::MIN);
+
+    pub(crate) fn from_planes(planes: u32) -> Self {
+        NonZeroU32::new(planes).map_or(Self::SDF, Self)
+    }
+
+    /// Whether the glyph draws from the RGBA atlas.
+    #[must_use]
+    pub fn is_color(self) -> bool {
+        self != Self::SDF
+    }
+
+    /// Number of equally sized planes in the padded atlas rectangle.
+    #[must_use]
+    pub fn plane_count(self) -> u16 {
+        (self.planes().max(1).ilog2() / 2 + 1) as u16
+    }
+
+    /// Whether any plane can draw even with a transparent text color.
+    #[must_use]
+    pub fn has_fixed_color(self) -> bool {
+        self.planes() & 0x5555_5555 != 0
+    }
+
+    /// Zero for an SDF. Color glyphs have two bits per RGBA atlas plane,
+    /// bottom paint first. 1 is fixed color, 2 is foreground coverage,
+    /// 3 adds the next plane's foreground weight to a gradient's fixed
+    /// contribution before compositing.
+    #[must_use]
+    pub const fn planes(self) -> u32 {
+        if self.0.get() == Self::SDF.0.get() { 0 } else { self.0.get() }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, mln_wire::Wire)]
 pub struct GlyphMetrics {
     pub width: u32,
     pub height: u32,
     pub left: f32,
     pub top: f32,
     pub advance: u32,
-    /// True when the glyph bitmap is rendered at 2x texture resolution
-    /// (e.g. local CJK glyphs).
-    pub is_double_resolution: bool,
+    /// Horizontal and vertical ratios of bitmap texels to logical 24 px/em
+    /// glyph units (`[1.0, 1.0]` for standard 24 px SDF glyphs, `[2.0, 2.0]`
+    /// for 48 px local glyphs, `[s, s]` for demand-scaled `COLR` glyphs, or
+    /// `[ppem_x / 24.0, ppem_y / 24.0]` for bitmap color strikes).
+    pub texture_scale: [f32; 2],
+    pub paint: GlyphPaint,
+}
+
+impl Default for GlyphMetrics {
+    fn default() -> Self {
+        GlyphMetrics {
+            width: 0,
+            height: 0,
+            left: 0.0,
+            top: 0.0,
+            advance: 0,
+            texture_scale: [1.0, 1.0],
+            paint: GlyphPaint::SDF,
+        }
+    }
+}
+
+impl GlyphMetrics {
+    /// Positive `[x, y]` texture scale factors, defaulting each axis to `1.0`
+    /// if unset or invalid.
+    #[must_use]
+    pub fn texture_scale(&self) -> [f32; 2] {
+        let [sx, sy] = self.texture_scale;
+        [if sx.is_finite() && sx > 0.0 { sx } else { 1.0 }, if sy.is_finite() && sy > 0.0 { sy } else { 1.0 }]
+    }
+}
+
+/// A glyph's pixel data: a single-channel coverage or SDF bitmap, or a
+/// premultiplied RGBA color bitmap.
+#[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
+pub enum GlyphBitmap {
+    /// Coverage before SDF conversion, or a signed distance field with border
+    /// (`Glyph::BORDER_SIZE`).
+    Alpha(AlphaImage),
+    /// Premultiplied RGBA pixels of a color glyph (`COLRv0`/`COLRv1`).
+    Color(PremultipliedImage),
+}
+
+impl Default for GlyphBitmap {
+    fn default() -> Self {
+        GlyphBitmap::Alpha(AlphaImage::default())
+    }
+}
+
+impl GlyphBitmap {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        match self {
+            GlyphBitmap::Alpha(image) => image.valid(),
+            GlyphBitmap::Color(image) => image.valid(),
+        }
+    }
+
+    #[must_use]
+    pub fn size(&self) -> Size {
+        match self {
+            GlyphBitmap::Alpha(image) => image.size,
+            GlyphBitmap::Color(image) => image.size,
+        }
+    }
+
+    #[must_use]
+    pub fn data(&self) -> &[u8] {
+        match self {
+            GlyphBitmap::Alpha(image) => &image.data,
+            GlyphBitmap::Color(image) => &image.data,
+        }
+    }
+
+    #[must_use]
+    pub fn is_color(&self) -> bool {
+        matches!(self, GlyphBitmap::Color(_))
+    }
+
+    #[must_use]
+    pub fn as_alpha(&self) -> Option<&AlphaImage> {
+        match self {
+            GlyphBitmap::Alpha(image) => Some(image),
+            GlyphBitmap::Color(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_color(&self) -> Option<&PremultipliedImage> {
+        match self {
+            GlyphBitmap::Alpha(_) => None,
+            GlyphBitmap::Color(image) => Some(image),
+        }
+    }
 }
 
 /// A glyph's bitmap and metrics.
 #[derive(Clone, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct Glyph {
     pub id: GlyphID,
-    /// A signed distance field of the glyph with a border (see `BORDER_SIZE`).
-    pub bitmap: AlphaImage,
+    /// A signed distance field of the glyph with a border (`BORDER_SIZE`), or
+    /// premultiplied RGBA pixels for a color glyph.
+    pub bitmap: GlyphBitmap,
     pub metrics: GlyphMetrics,
 }
 
 impl Glyph {
-    /// Largest width or height of a glyph in pixels, excluding the SDF border.
+    /// Largest width or height of a monochrome glyph in pixels, excluding the
+    /// SDF border.
     pub(crate) const MAX_DIMENSION: u32 = 255;
+
+    /// Largest width or height of a color glyph bitmap in pixels.
+    #[cfg(feature = "font-face-shaper")]
+    pub(crate) const MAX_COLOR_DIMENSION: u32 = 512;
 
     /// The SDF border around each glyph bitmap. We're using this value
     /// throughout the Mapbox GL ecosystem. If this is different, the glyphs
@@ -191,12 +366,44 @@ impl Glyph {
 pub(crate) type Glyphs = BTreeMap<GlyphID, Option<Arc<Glyph>>>;
 pub type GlyphMap = VecMap<FontStackHash, Glyphs>;
 
+pub(crate) type ColorGlyphs = BTreeMap<(GlyphID, u8), Arc<Glyph>>;
+pub type ColorGlyphMap = VecMap<FontStackHash, ColorGlyphs>;
+
+/// The metrics carried through layout. The atlas rectangle already gives
+/// the dimensions, and the texture scale is validated once at packing.
+#[derive(Clone, Copy, PartialEq, Debug, mln_wire::Wire)]
+pub struct GlyphLayout {
+    pub left: f32,
+    pub top: f32,
+    pub advance: u32,
+    pub texture_scale: [f32; 2],
+    pub paint: GlyphPaint,
+}
+
+impl From<GlyphMetrics> for GlyphLayout {
+    fn from(metrics: GlyphMetrics) -> Self {
+        Self {
+            left: metrics.left,
+            top: metrics.top,
+            advance: metrics.advance,
+            texture_scale: metrics.texture_scale(),
+            paint: metrics.paint,
+        }
+    }
+}
+
+impl Default for GlyphLayout {
+    fn default() -> Self {
+        GlyphMetrics::default().into()
+    }
+}
+
 /// What a [`PositionedGlyph`] draws.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PositionedContent {
     Glyph(GlyphID),
     /// An inline image, by its ID.
-    Image(String),
+    Image(Box<str>),
 }
 
 /// A glyph or an inline image of a shaped label, placed relative to the
@@ -212,9 +419,14 @@ pub struct PositionedGlyph {
     pub scale: f32,
     /// Where the glyph or image is in its atlas.
     pub rect: RectU16,
-    pub metrics: GlyphMetrics,
+    pub metrics: GlyphLayout,
     /// The index of the glyph's section in its `TaggedString`.
     pub section_index: usize,
+    /// Placement group along a curved line: glyphs on the same line that
+    /// share a `group` share one curve anchor and rotation angle so combining
+    /// marks stay attached to their bases and joined cursive letters stay
+    /// connected.
+    pub group: u32,
 }
 
 /// A line of a shaped label.
@@ -248,6 +460,20 @@ impl Bounds {
     }
 }
 
+/// What text needs from the image atlas. Each variant needs everything
+/// the preceding ones do, so the maximum covers a whole group of labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, mln_wire::Wire)]
+pub enum TextImages {
+    #[default]
+    None,
+    /// Inline images use the image atlas alongside the glyph atlas.
+    Inline,
+    /// Color glyphs also need linear filtering at a constant text size.
+    Foreground,
+    /// A glyph with its own colors can draw even with transparent text-color.
+    FixedColor,
+}
+
 /// A label's text, broken into lines and placed glyph by glyph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shaping {
@@ -256,8 +482,7 @@ pub struct Shaping {
     pub bounds: Bounds,
     /// Whether a glyph stands upright, as in vertical text.
     pub verticalizable: bool,
-    /// Whether the text holds an inline image.
-    pub icons_in_text: bool,
+    pub images: TextImages,
 }
 
 impl Shaping {
@@ -273,6 +498,7 @@ impl Shaping {
 }
 
 pub(crate) use mln_style::font_face::FontFaceRange;
+pub use mln_style::font_face::FontPalette;
 
 /// The bytes of a font file that an app already holds, such as a
 /// memory-mapped file, shared without a copy, and which of its faces to use.
@@ -282,7 +508,7 @@ pub(crate) use mln_style::font_face::FontFaceRange;
 pub struct FontData {
     bytes: Arc<dyn AsRef<[u8]> + Send + Sync>,
     face_index: u32,
-    /// Variation coordinates supplied by the platform's font configuration,
+    /// Explicit variation coordinates for this font instance,
     /// applied instead of clamping a CSS weight onto `wght` when they set
     /// `wght`.
     #[cfg(feature = "font-face-shaper")]
@@ -306,14 +532,14 @@ impl FontData {
         }
     }
 
-    /// The font, with explicit variation coordinates from the platform.
+    /// The font with explicit variation coordinates.
     #[cfg(feature = "font-face-shaper")]
     #[must_use]
     pub(crate) fn with_variations(self, variations: Vec<crate::text::weight::Variation>) -> Self {
         FontData { variations, ..self }
     }
 
-    /// Explicit variation coordinates from the platform, if any.
+    /// The explicit variation coordinates, if any.
     #[cfg(feature = "font-face-shaper")]
     pub(crate) fn variations(&self) -> &[crate::text::weight::Variation] {
         &self.variations
@@ -413,32 +639,50 @@ pub struct FontFace {
     /// font files.
     #[wire(skip)]
     pub(crate) data: Option<FontData>,
-    /// The OpenType weight a variable font loads at: regular (400) unless
-    /// made at another. Left out of the faces that workers get, like `data`.
-    #[wire(skip, default = "regular_weight")]
-    pub(crate) weight: u16,
-    /// Whether a variable font loads at its italic instance. Left out of the
-    /// faces that workers get, like `data`.
+    /// Only the shaper opens the file. Tile workers use the resulting glyph type.
     #[wire(skip)]
-    pub(crate) italic: bool,
-}
-
-/// [`REGULAR_WEIGHT`](crate::text::weight::REGULAR_WEIGHT) as an OpenType weight.
-fn regular_weight() -> u16 {
-    crate::text::weight::REGULAR_WEIGHT as u16
+    pub(crate) options: FontFaceLoadOptions,
 }
 
 impl FontFace {
+    /// Uses the font file at `url` for the characters in `ranges`.
+    /// Only applies to labels whose `text-font` includes `name`.
     #[must_use]
     pub fn new(name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
-        FontFace {
-            font: GlyphFont::FontPBF,
-            name: name.to_owned(),
-            url: url.to_owned(),
-            ranges,
-            data: None,
-            weight: regular_weight(),
-            italic: false,
+        Self::with_options(name, url, ranges, FontFaceLoadOptions::default())
+    }
+
+    /// Like [`new`](Self::new), but works as a fallback for any `text-font`.
+    #[must_use]
+    pub fn fallback(url: &str, ranges: Vec<FontFaceRange>) -> Self {
+        FontFace::new("", url, ranges)
+    }
+
+    fn with_options(name: &str, url: &str, ranges: Vec<FontFaceRange>, options: FontFaceLoadOptions) -> Self {
+        let font = face_type_with_options(url, name, &ranges, &options);
+        Self { font, name: name.to_owned(), url: url.to_owned(), ranges, data: None, options }
+    }
+
+    /// Selects the OpenType `CPAL` palette used to render color glyphs.
+    #[must_use]
+    pub fn with_palette(mut self, palette: FontPalette) -> Self {
+        self.options.palette = palette;
+        self.refresh_font_type();
+        self
+    }
+
+    /// Applies per-index `CPAL` color overrides on top of the selected palette.
+    /// The reserved foreground index 65535 is ignored.
+    #[must_use]
+    pub fn with_palette_overrides(mut self, overrides: Vec<(u16, mln_style::color::Color)>) -> Self {
+        self.options.palette_overrides = mln_style::font_face::palette_overrides(overrides);
+        self.refresh_font_type();
+        self
+    }
+
+    fn refresh_font_type(&mut self) {
+        if self.font != GlyphFont::FontPBF && self.font != GlyphFont::SYSTEM {
+            self.font = face_type_with_options(&self.url, &self.name, &self.ranges, &self.options);
         }
     }
 
@@ -450,7 +694,14 @@ impl FontFace {
     /// that draws it.
     #[must_use]
     pub fn system(ranges: Vec<FontFaceRange>) -> Self {
-        FontFace { font: GlyphFont::SYSTEM, ..FontFace::new("", "", ranges) }
+        Self {
+            font: GlyphFont::SYSTEM,
+            name: String::new(),
+            url: String::new(),
+            ranges,
+            data: None,
+            options: FontFaceLoadOptions::default(),
+        }
     }
 
     /// One of the device's fonts, which a
@@ -462,18 +713,15 @@ impl FontFace {
     /// the process.
     #[must_use]
     pub fn device(url: &str, weight: u16, italic: bool, data: FontData) -> Self {
-        let style = if italic { "i" } else { "" };
-        FontFace {
-            font: face_type(&format!("{url}@{weight}{style}"), "", &[]),
-            weight,
-            italic,
-            ..FontFace::new("", url, Vec::new()).with_data(data)
-        }
+        let options = FontFaceLoadOptions { weight, italic, ..Default::default() };
+        Self::with_options("", url, Vec::new(), options).with_data(data)
     }
 
-    /// The face with its font file in memory, so that `url` only names it.
+    /// Uses `data` as the font file instead of downloading it.
+    ///
+    /// The URL is still used to tell fonts apart, so give each font its own.
     #[must_use]
-    pub(crate) fn with_data(mut self, data: FontData) -> Self {
+    pub fn with_data(mut self, data: FontData) -> Self {
         self.data = Some(data);
         self
     }
@@ -483,10 +731,14 @@ impl FontFace {
 /// type.
 impl From<&mln_style::font_face::FontFace> for FontFace {
     fn from(face: &mln_style::font_face::FontFace) -> Self {
-        FontFace {
-            font: face_type(&face.url, &face.name, &face.ranges),
-            ..FontFace::new(&face.name, &face.url, face.ranges.clone())
-        }
+        let options = FontFaceLoadOptions {
+            palette: face.palette,
+            palette_overrides: face.palette_overrides.clone(),
+            features: face.features.clone(),
+            variations: face.variations.clone(),
+            ..Default::default()
+        };
+        Self::with_options(&face.name, &face.url, face.ranges.clone(), options)
     }
 }
 
@@ -536,21 +788,31 @@ pub enum TextOrientation {
 }
 
 /// The texts that each font face of each font stack shapes, in each
-/// orientation.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeSet<Vec<char>>>>;
+/// orientation, along with a bitmask of requested color scale buckets
+/// (`1 | 2 | 4 | 8`) for any color glyphs those strings produce.
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, u8>>>;
 
 /// Each font-face text of each font stack, shaped by its face in its
 /// orientation: what `ShapeRequests` resolve to.
 pub type ShapeResults =
     VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
-/// The glyphs and the shapings of text that a layout asks for: the
-/// glyphs of each font stack, by id, and the texts each font face of each
-/// font stack shapes.
+/// Glyphs and texts requested by a layout, each with a bitmask of the
+/// scale buckets at which a color glyph is needed.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct GlyphDependencies {
     pub glyphs: VecMap<FontStack, GlyphIDs>,
     pub shapes: ShapeRequests,
+}
+
+impl GlyphDependencies {
+    /// Request each glyph at this scale as well as any previously requested scales.
+    pub fn record_pbf_glyphs(&mut self, font_stack: &[String], scale: u8, gids: impl IntoIterator<Item = GlyphID>) {
+        let glyphs = self.glyphs.get_or_insert_with(font_stack, Default::default);
+        for gid in gids {
+            *glyphs.entry(gid).or_default() |= scale;
+        }
+    }
 }
 
 /// Where a glyph is in an atlas, and its metrics. A glyph without a bitmap
@@ -558,15 +820,78 @@ pub struct GlyphDependencies {
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct GlyphPosition {
     pub rect: RectU16,
-    pub metrics: GlyphMetrics,
+    pub metrics: GlyphLayout,
 }
 
-/// The glyphs of a layout's font stacks: `None` for one that no font has, or
-/// whose range failed to load.
-pub type GlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Option<GlyphPosition>>>;
+/// The monochrome glyphs of a layout's font stacks: `None` for one that no
+/// font has, or whose range failed to load.
+pub type MonochromeGlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Option<GlyphPosition>>>;
 
-/// The font file, font and ranges a glyph type was handed out for.
-type FaceKey = (String, String, Vec<FontFaceRange>);
+/// The RGBA color glyphs of a layout's font stacks, keyed by `(GlyphID, scale)`
+/// so the same glyph can appear at different display sizes within a single
+/// tile. `None` records a scale variant that could not be packed into the
+/// atlas.
+pub type ColorGlyphPositions = VecMap<FontStackHash, BTreeMap<(GlyphID, u8), Option<GlyphPosition>>>;
+
+/// All atlas glyph positions for a layout: monochrome SDF glyphs on the alpha
+/// atlas page and RGBA color glyphs on the RGBA image page.
+#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
+pub struct GlyphPositions {
+    pub glyphs: MonochromeGlyphPositions,
+    pub color: ColorGlyphPositions,
+}
+
+impl GlyphPositions {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.glyphs.is_empty() && self.color.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.glyphs.clear();
+        self.color.clear();
+    }
+
+    pub(crate) fn for_stack(&self, stack: FontStackHash) -> StackGlyphs<'_> {
+        StackGlyphs { glyphs: self.glyphs.get(&stack), color: self.color.get(&stack) }
+    }
+}
+
+/// A section's font stack, resolved once for all its characters.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StackGlyphs<'a> {
+    glyphs: Option<&'a BTreeMap<GlyphID, Option<GlyphPosition>>>,
+    color: Option<&'a BTreeMap<(GlyphID, u8), Option<GlyphPosition>>>,
+}
+
+impl<'a> StackGlyphs<'a> {
+    /// A monochrome entry answers every scale. An explicit `None` also
+    /// answers the request: the glyph was missing or did not fit.
+    pub(crate) fn has_glyph(self, glyph: GlyphID, scales: u8) -> bool {
+        self.glyphs.is_some_and(|map| map.contains_key(&glyph))
+            || self.color.is_some_and(|map| color_scales(scales).all(|scale| map.contains_key(&(glyph, scale))))
+    }
+
+    pub(crate) fn lookup(self, glyph: GlyphID, scale: u8) -> Option<&'a GlyphPosition> {
+        if let Some(pos) = self.color.and_then(|map| map.get(&(glyph, scale))) {
+            return pos.as_ref();
+        }
+        self.glyphs?.get(&glyph)?.as_ref()
+    }
+}
+
+/// Everything that distinguishes one face's cached glyphs from another's.
+struct FaceKey {
+    url: String,
+    name: String,
+    ranges: Vec<FontFaceRange>,
+    options: FontFaceLoadOptions,
+}
 
 /// The glyph types handed out, a few for each style: by what they were for,
 /// and the last one.
@@ -577,25 +902,49 @@ struct FaceTypes {
 
 static FACE_TYPES: Mutex<FaceTypes> = Mutex::new(FaceTypes { last: 0, types: Vec::new() });
 
-/// The glyph type of the face of the font file at `url` that draws `font`'s
-/// `ranges`: the same for the same three for the life of the process, and
-/// a new one otherwise, which after `u16::MAX - 1` types repeats the first.
+#[cfg(test)]
 pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> GlyphFont {
+    face_type_with_options(url, font, ranges, &FontFaceLoadOptions::default())
+}
+
+fn face_type_with_options(url: &str, font: &str, ranges: &[FontFaceRange], options: &FontFaceLoadOptions) -> GlyphFont {
     let mut types = FACE_TYPES.lock();
-    let found = types.types.iter().find(|((u, f, r), _)| u == url && f == font && r == ranges);
+    let found = types
+        .types
+        .iter()
+        .find(|(key, _)| key.url == url && key.name == font && key.ranges == ranges && &key.options == options);
     if let Some(&(_, id)) = found {
         return GlyphFont::Face(id);
     }
     // Neither 0 (`FontPBF`) nor `u16::MAX` (`SYSTEM`).
     types.last = if types.last >= u16::MAX - 1 { 1 } else { types.last + 1 };
     let id = NonZeroU16::new(types.last).unwrap_or(NonZeroU16::MIN);
-    types.types.push(((url.to_owned(), font.to_owned(), ranges.to_vec()), id));
+    let key = FaceKey { url: url.to_owned(), name: font.to_owned(), ranges: ranges.to_vec(), options: options.clone() };
+    types.types.push((key, id));
     GlyphFont::Face(id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_axes_on_the_same_face_selects_different_cached_glyphs() {
+        let mut face =
+            mln_style::font_face::FontFace { name: "Pin".into(), url: "pin.ttf".into(), ..Default::default() };
+        let outline = FontFace::from(&face).font;
+        face.variations.push(mln_style::font_face::FontVariation::new(*b"FILL", 1.0).unwrap());
+        assert_ne!(outline, FontFace::from(&face).font);
+    }
+
+    #[test]
+    fn device_face_palette_keeps_weight_and_italic_identity() {
+        let face = |weight, italic| FontFace::device("font://variable", weight, italic, FontData::default());
+        let regular = face(400, false).with_palette(FontPalette::Light);
+        assert_ne!(regular.font, face(700, false).with_palette(FontPalette::Light).font);
+        assert_ne!(regular.font, face(400, true).with_palette(FontPalette::Light).font);
+        assert_eq!(regular.with_palette(FontPalette::default()).font, face(400, false).font);
+    }
 
     #[test]
     fn glyph_id_order_is_the_union_hash() {
@@ -649,6 +998,7 @@ mod tests {
             name: "Noto Sans Regular".to_owned(),
             url: "local://a.ttf".to_owned(),
             ranges: vec![(0x1000, 0x109F)],
+            ..Default::default()
         };
         let fallback = vec![FontFace::system(vec![(0x0900, 0x097F)])];
 
@@ -661,5 +1011,20 @@ mod tests {
         assert_eq!(faces[0].name, style_face.name);
         assert_eq!(faces[0].font, face_type(&style_face.url, &style_face.name, &style_face.ranges));
         assert_eq!(faces[1], fallback[0]);
+    }
+
+    #[test]
+    fn color_scale_buckets_and_bitmask_iteration() {
+        assert_eq!(color_scale_bucket(12.0), 1);
+        assert_eq!(color_scale_bucket(24.0), 1);
+        assert_eq!(color_scale_bucket(25.0), 2);
+        assert_eq!(color_scale_bucket(48.0), 2);
+        assert_eq!(color_scale_bucket(49.0), 4);
+        assert_eq!(color_scale_bucket(96.0), 4);
+        assert_eq!(color_scale_bucket(97.0), 8);
+        assert_eq!(color_scale_bucket(400.0), 8);
+
+        assert_eq!(color_scales(0).collect::<Vec<_>>(), [DEFAULT_COLOR_SCALE]);
+        assert_eq!(color_scales(1 | 4 | 8).collect::<Vec<_>>(), [1, 4, 8]);
     }
 }

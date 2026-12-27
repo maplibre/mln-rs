@@ -68,8 +68,7 @@ impl RendererBackend {
             .shared
             .properties()
             .device_name_as_c_str()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|name| name.to_string_lossy().into_owned())
     }
 
     /// Whether the device renders on the CPU, as lavapipe does.

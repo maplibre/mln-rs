@@ -105,7 +105,7 @@ pub(crate) enum Message {
     },
     /// The window was asked to close.
     Close,
-    /// Completed HTTP JSON fetch for a Lab showcase.
+    /// Completed HTTP JSON fetch for a demo.
     FetchResult {
         request_id: u64,
         result: Result<String, String>,

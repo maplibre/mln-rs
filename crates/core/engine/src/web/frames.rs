@@ -66,8 +66,7 @@ fn decode(frame: &js_sys::Array) -> Encoded {
     let bytes = parts
         .next()
         .and_then(|bytes| bytes.dyn_into::<js_sys::Uint8Array>().ok())
-        .map(|bytes| bytes.to_vec())
-        .unwrap_or_default();
+        .map_or_default(|bytes| bytes.to_vec());
     let payloads = parts
         .filter_map(|part| match part.dyn_into::<web_sys::ImageBitmap>() {
             Ok(bitmap) => Some(Payload::Bitmap(HostBitmap::new(bitmap))),

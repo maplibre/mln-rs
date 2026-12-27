@@ -152,9 +152,9 @@ float projectLineThickness(float tileY) {
     return thickness;
 }
 
-// The clipping plane's value at a point offset from the tile's anchor, off 1.
-float globeComputeClippingZ(float3 offset) {
-    return 1.0 - (dot(offset, MLN_PROJECTION.clipping_plane.xyz) + MLN_PROJECTION.anchor.w);
+// Signed distance to the horizon plane, positive on the visible side.
+float globeClipDistance(float3 offset) {
+    return dot(offset, MLN_PROJECTION.clipping_plane.xyz) + MLN_PROJECTION.anchor.w;
 }
 
 // A point on the unit sphere, offset from the tile's anchor, raised by `elevation` meters.
@@ -166,8 +166,9 @@ float3 globeElevate(float3 offset, float elevation) {
 float4 interpolateProjection(float2 posInTile, float3 sphereOffset, float elevation) {
     float3 elevatedOffset = globeElevate(sphereOffset, elevation);
     float4 globePosition = mul(MLN_PROJECTION.matrix, float4(elevatedOffset, 1.0));
-    // Clip the far side of the globe through Z; the layer's depth shift keeps layer order.
-    globePosition.z = globeComputeClippingZ(elevatedOffset) * globePosition.w - MLN_PROJECTION.depth_offset;
+    // W - Z must keep the plane distance's sign even for corners behind the camera.
+    // Otherwise clipping a triangle that crosses the eye can discard its visible end.
+    globePosition.z = globePosition.w - globeClipDistance(elevatedOffset) * abs(globePosition.w) - MLN_PROJECTION.depth_offset;
 
     if (MLN_PROJECTION.projection_transition > 0.999) {
         return globePosition;
@@ -299,7 +300,7 @@ bool clippedAtAntimeridian(float tileX) {
 /// Mix a premultiplied color with the sky fog in linear light, preserving
 /// coverage. Perspective depth is affine in the fragment's reciprocal clip w.
 pub(crate) const FOG: &str = r"
-float4 mln_fog(float4 color, float inv_w) {
+float4 mln_fog_at(float4 color, float inv_w, float2 pixel) {
     float near = paintParams.fog_depth_range.x;
     float far = paintParams.fog_depth_range.y;
     if (paintParams.fog_ground_blend >= 1.0 || far <= near || color.a == 0.0) {
@@ -312,6 +313,18 @@ float4 mln_fog(float4 color, float inv_w) {
     float horizon_blend = paintParams.fog_horizon_blend;
     float horizon = smoothstep(0.0, 1.0, (depth - horizon_blend) / max(1.0 - horizon_blend, 1e-6));
     float4 tint = lerp(paintParams.fog_color, paintParams.fog_horizon_color, horizon);
+    float4 sky = paintParams.fog_sky_gradient;
+    if (sky.w > 0.0 && inv_w <= sky.w) {
+        float2 delta = (pixel - paintParams.world_size * 0.5) / paintParams.pixel_ratio;
+        float above = dot(delta, sky.xy) - sky.z;
+        if (above > 0.0) {
+            // Match the sky pass's premultiplied sRGB ramp, then fog in linear light.
+            float weight = max(1.0 - above, 0.0);
+            float3 encoded = pow(tint.rgb / max(tint.a, 1e-6), (float3)(1.0 / 2.2));
+            float4 ramp = lerp(paintParams.fog_sky_color, float4(encoded * tint.a, tint.a), weight * weight);
+            tint = float4(pow(ramp.rgb / max(ramp.a, 1e-6), (float3)2.2) * ramp.a, ramp.a);
+        }
+    }
     float along = (depth - paintParams.fog_ground_blend) / (1.0 - paintParams.fog_ground_blend);
     float strength = along * along;
     float3 surface = pow(max(color.rgb / color.a, (float3)0.0), (float3)2.2);
@@ -319,10 +332,14 @@ float4 mln_fog(float4 color, float inv_w) {
     return float4(pow(mixed, (float3)(1.0 / 2.2)) * color.a, color.a);
 }
 
+float4 mln_fog(float4 color, float inv_w) {
+    return mln_fog_at(color, inv_w, paintParams.world_size * 0.5);
+}
+
 // A pixel shader receives clip w in SV_Position.w. Screen-space layers
-// supply reciprocal depth directly to the scalar overload.
+// supply reciprocal depth directly to mln_fog_at.
 float4 mln_fog(float4 color, float4 position) {
-    return mln_fog(color, rcp(position.w));
+    return mln_fog_at(color, rcp(position.w), position.xy);
 }
 
 float mln_globe_ndotl(float3 globe_normal) {

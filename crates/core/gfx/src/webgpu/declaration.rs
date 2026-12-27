@@ -91,6 +91,7 @@ impl Declaration {
                     let word = match word {
                         VertexWord::Uint => "u32",
                         VertexWord::Float => "f32",
+                        VertexWord::Float4 => "vec4<f32>",
                     };
                     (BindingKind::Storage, "storage, read", format!("array<{word}>"))
                 }

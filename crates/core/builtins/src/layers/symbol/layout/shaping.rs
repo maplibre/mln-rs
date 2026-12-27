@@ -214,28 +214,14 @@ impl SymbolLayout {
             let mut text_offset = [0.0_f32, 0.0_f32];
             let mut icon_offset = [0.0_f32, 0.0_f32];
             let mut variable_anchors = None;
-            let layout_text_size = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
-            let layout_text_size_at_bucket_zoom_level = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
+            let [bucket_size, layout_size] = layout_feature.text_sizes;
             let layout_icon_size = evaluate_size(
                 &self.icon_size,
                 &feature_context(zoom + 1.0, feature, &canonical, &world),
                 SymbolLayoutProperties::default_icon_size(),
             );
-            let shaping_text_size =
-                if layout_text_size > 0.0 { layout_text_size } else { layout_text_size_at_bucket_zoom_level };
-            let shaping_bucket_text_size = if layout_text_size_at_bucket_zoom_level > 0.0 {
-                layout_text_size_at_bucket_zoom_level
-            } else {
-                shaping_text_size
-            };
+            let shaping_text_size = if layout_size > 0.0 { layout_size } else { bucket_size };
+            let shaping_bucket_text_size = if bucket_size > 0.0 { bucket_size } else { shaping_text_size };
 
             if let Some(text) = layout_feature.formatted_text.as_ref()
                 && shaping_text_size > 0.0
@@ -406,7 +392,10 @@ impl SymbolLayout {
             }
 
             let text = shaped_text_orientations.any_horizontal();
-            self.icons_in_text |= text.is_some_and(|text| text.icons_in_text);
+            self.text_images = self.text_images.max(shaped_text_orientations.vertical.images);
+            if let Some(text) = text {
+                self.text_images = self.text_images.max(text.images);
+            }
             if text.is_some() || shaped_icon.is_some() {
                 let shaped = ShapedFeature {
                     text: shaped_text_orientations,
@@ -480,7 +469,7 @@ fn with_shaping(
 ) -> TaggedString {
     let mut shaped_string = TaggedString::default();
     for (range, section_index, orientation) in runs {
-        let sub_string = &text.text()[range];
+        let sub_string = &text.text()[range.clone()];
         let section = match &text.sections()[usize::from(section_index)] {
             Section::Image { id, vertical_align } => {
                 shaped_string.add_image_section(id, *vertical_align);
@@ -498,9 +487,9 @@ fn with_shaping(
                 .unwrap_or(unshaped);
             match orientation {
                 TextOrientation::Horizontal => {
-                    shaped_string.add_shaped_section(shaped, starts_right_to_left(sub_string), section.clone());
+                    shaped_string.add_shaped_section(shaped, starts_right_to_left(sub_string), range, section.clone());
                 }
-                TextOrientation::Upright => shaped_string.add_upright_section(shaped, section.clone()),
+                TextOrientation::Upright => shaped_string.add_upright_section(shaped, range, section.clone()),
             }
         }
     }

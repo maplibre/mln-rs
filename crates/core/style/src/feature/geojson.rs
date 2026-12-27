@@ -93,7 +93,7 @@ fn convert_feature(feature: geojson::Feature, mut meters: Option<&mut Vec<f32>>)
     }
     Ok(Feature {
         geometry: feature.geometry.map(Geometry::try_from).transpose()?,
-        properties: feature.properties.map(property_map).unwrap_or_default(),
+        properties: feature.properties.map_or_default(property_map),
         id: feature.id.map_or(Identifier::Null, Identifier::from),
     })
 }

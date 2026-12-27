@@ -4,9 +4,11 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use glam::DVec2;
 use smallvec::smallvec;
 
 use super::geometry::{Bbox, Feature, Geometry, Line, Parts, Polygon, Ring, Vertex, Whole, X};
+use crate::line_turn::Turn;
 
 /// The parts of `features` between `k1` and `k2` on `AXIS`. `min` and `max`
 /// bound all of them on that axis: if they lie inside, they come back
@@ -87,15 +89,29 @@ pub(super) fn clip_line<const AXIS: usize>(
     pieces: &mut Parts<Line>,
 ) {
     let [_, .., last] = line.points[..] else { return };
-    let new_piece = || Line { points: Vec::new(), ..*line };
-    let mut piece = new_piece();
+    let mut points = Vec::new();
+    let mut start = line.start;
+    let mut start_offset = line.offset;
     // How far along the whole line `a` is.
     let mut distance = line.start;
+    let mut offset = line.offset;
+    let mut previous = None;
 
     for pair in line.points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (ak, bk) = (a.get::<AXIS>(), b.get::<AXIS>());
-        let segment = if line_metrics { a.distance(b, line.height_scale) } else { 0.0 };
+        let segment = if line_metrics {
+            // A piece starting within this segment must include all
+            // earlier turns, even those outside the tile's buffer.
+            if let Some(normal) = DVec2::new(a.y - b.y, b.x - a.x).try_normalize()
+                && let Some(before) = previous.replace(normal)
+            {
+                offset += Turn::new(before, normal).offset_distance();
+            }
+            a.distance(b, line.height_scale)
+        } else {
+            0.0
+        };
 
         if ak < k1 || ak > k2 {
             // Outside: the segment may enter at the edge it comes from. When
@@ -104,14 +120,16 @@ pub(super) fn clip_line<const AXIS: usize>(
             if (ak < k1 && bk >= k1) || (ak > k2 && bk <= k2) {
                 let t = progress::<AXIS>(a, b, k);
                 if bk != k {
-                    piece.points.push(intersect::<AXIS>(a, b, k, t));
+                    points.push(intersect::<AXIS>(a, b, k, t));
                 }
-                piece.start = distance + segment * t;
+                start = distance + segment * t;
+                start_offset = offset;
             }
-        } else if piece.points.is_empty() {
-            piece.points.push(end(a));
+        } else if points.is_empty() {
+            points.push(end(a));
+            start_offset = offset;
         } else {
-            piece.points.push(a);
+            points.push(a);
         }
 
         // The segment may leave at either edge, entered or not.
@@ -124,22 +142,25 @@ pub(super) fn clip_line<const AXIS: usize>(
         };
         if let Some(k) = exit {
             let t = progress::<AXIS>(a, b, k);
-            piece.points.push(intersect::<AXIS>(a, b, k, t));
-            piece.end = distance + segment * t;
-            pieces.push(std::mem::replace(&mut piece, new_piece()));
+            points.push(intersect::<AXIS>(a, b, k, t));
+            pieces.push(Line {
+                points: std::mem::take(&mut points).into(),
+                start,
+                end: distance + segment * t,
+                offset: start_offset,
+                ..*line
+            });
         }
         distance += segment;
     }
 
     if (k1..=k2).contains(&last.get::<AXIS>()) {
-        piece.points.push(last);
+        points.push(last);
     }
     // A lone point, where the line only touches the band, isn't a line.
-    if piece.points.len() > 1 {
-        if line_metrics {
-            piece.end = distance;
-        }
-        pieces.push(piece);
+    if points.len() > 1 {
+        let end = if line_metrics { distance } else { line.end };
+        pieces.push(Line { points: points.into(), start, end, offset: start_offset, ..*line });
     }
 }
 

@@ -508,8 +508,8 @@ pub(crate) const fn sampler_state_to_wire(s: SamplerState) -> WireSamplerState {
 }
 
 #[must_use]
-pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
-    let blend = match c.blend {
+const fn layer_blend_to_wire(b: LayerBlend) -> WireLayerBlend {
+    match b {
         LayerBlend::Normal => WireLayerBlend::Normal,
         LayerBlend::Multiply => WireLayerBlend::Multiply,
         LayerBlend::Screen => WireLayerBlend::Screen,
@@ -527,8 +527,12 @@ pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
         LayerBlend::Color => WireLayerBlend::Color,
         LayerBlend::Luminosity => WireLayerBlend::Luminosity,
         LayerBlend::PlusLighter => WireLayerBlend::PlusLighter,
-    };
-    WireComposite { opacity: c.opacity, blend, frame_depth: c.frame_depth }
+    }
+}
+
+#[must_use]
+pub(crate) const fn composite_to_wire(c: Composite) -> WireComposite {
+    WireComposite { opacity: c.opacity, blend: layer_blend_to_wire(c.blend), frame_depth: c.frame_depth }
 }
 
 #[must_use]
@@ -637,8 +641,7 @@ pub(crate) const fn evaluation_to_pod(e: Evaluation) -> EvaluationResultPod {
         needs_repaint: e.needs_repaint,
         repaint_after_ns: e.repaint_after_ns,
         reads_collision_shapes: e.reads_collision_shapes,
-        reads_backdrop: e.reads_backdrop,
-        blends: e.blends,
+        blend: layer_blend_to_wire(e.blend),
         casts_shadow: e.casts_shadow,
         placement,
     }
@@ -785,6 +788,7 @@ pub(crate) fn lend_stage_from_pod(pod: &LendParametersPod) -> LendStage<'_> {
                     color_format: d.color_format,
                     depth_stencil_view: d.depth_stencil_view,
                     depth_stencil_format: d.depth_stencil_format,
+                    sample_count: d.sample_count,
                 }),
             };
             LendStage::Pass { backend, pass, layer_depth: *layer_depth }
@@ -888,6 +892,7 @@ pub(crate) fn program_desc_to_json(desc: &ProgramDesc<'_>) -> ProgramDescJson {
             ProjectionUniforms::PerDraw => ProjectionModeJson::PerDraw,
             ProjectionUniforms::Own => ProjectionModeJson::Own,
         },
+        clip_layer_depth: desc.clip_layer_depth,
         attributes: desc.attributes.iter().map(attribute_desc_to_json).collect(),
         instance_attributes: desc.instance_attributes.iter().map(attribute_desc_to_json).collect(),
         textures: desc.textures.iter().map(texture_desc_to_json).collect(),

@@ -50,6 +50,7 @@ use mln_style::geometry::Point;
 use mln_style::types::LightAnchorType;
 
 use crate::error::Error;
+use crate::plugin_host::dispatch::ExclusiveHandle;
 use crate::plugin_host::layer::PluginTileState;
 use crate::plugin_host::resources::{HostResources, from_channel_type};
 use crate::plugin_host::{
@@ -237,29 +238,29 @@ fn borrow_prepare_cx<'a>(handle: u64) -> Result<&'a HostPrepareCx<'a, 'a, 'a>, E
 }
 
 fn with_build_cx<R>(
-    handle: u64,
+    handle: &mut ExclusiveHandle,
     f: impl FnOnce(&mut EngineTileBuildCx<'_, '_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    match lookup_borrowed(handle) {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous callback.
         Some(BorrowedEntry::TileBuildCx(ptr)) => f(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid tile_build_cx handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid tile_build_cx handle {}", handle.id()))),
     }
 }
 
-fn borrow_bucket_builder<'a>(handle: u64) -> Result<&'a mut DynamicBucket, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_bucket_builder(handle: &mut ExclusiveHandle) -> Result<&mut DynamicBucket, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous callback.
         Some(BorrowedEntry::TileGeometryBuilder(ptr)) => Ok(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid tile_geometry_builder handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid tile_geometry_builder handle {}", handle.id()))),
     }
 }
 
-fn borrow_resource_builder<'a>(handle: u64) -> Result<&'a mut ResourceDecodeBuilder, Error> {
-    match lookup_borrowed(handle) {
+fn borrow_resource_builder(handle: &mut ExclusiveHandle) -> Result<&mut ResourceDecodeBuilder, Error> {
+    match lookup_borrowed(handle.id()) {
         // SAFETY: borrowed handle is valid for the enclosing synchronous callback.
         Some(BorrowedEntry::ResourceBuilder(ptr)) => Ok(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid resource_builder handle {handle}"))),
+        _ => Err(Error::invalid_argument(format!("invalid resource_builder handle {}", handle.id()))),
     }
 }
 
@@ -999,7 +1000,7 @@ pub(crate) fn paint_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Res
 
 // 0x0600: TileBuildCx & TileGeometryBuilder
 
-pub(crate) fn tile_build_cx_info(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_info(handle: &mut ExclusiveHandle) -> Result<HostReply, Error> {
     with_build_cx(handle, |cx| {
         let count = cx.layer_count();
         let mut layer_handles = Vec::with_capacity(count);
@@ -1020,7 +1021,7 @@ pub(crate) fn tile_build_cx_info(handle: u64) -> Result<HostReply, Error> {
     })
 }
 
-pub(crate) fn tile_build_cx_eval_layout(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_eval_layout(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let TileBuildEvalLayoutReq { layer_index, layout_slot, for_current_feature, kind } =
         decode_wire(req).map_err(abi_error)?;
     let layer_index = layer_index as usize;
@@ -1055,7 +1056,7 @@ pub(crate) fn tile_build_cx_eval_layout(handle: u64, req: &[u8]) -> Result<HostR
     })
 }
 
-pub(crate) fn tile_build_cx_eval_draw_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_eval_draw_resource(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let TileBuildResourceReq { layer_index, layout_slot, for_current_feature } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         let index =
@@ -1064,7 +1065,7 @@ pub(crate) fn tile_build_cx_eval_draw_resource(handle: u64, req: &[u8]) -> Resul
     })
 }
 
-pub(crate) fn tile_build_cx_eval_layout_resource(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_eval_layout_resource(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let TileBuildResourceReq { layer_index, layout_slot, for_current_feature } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         let Some(resource) =
@@ -1076,7 +1077,7 @@ pub(crate) fn tile_build_cx_eval_layout_resource(handle: u64, req: &[u8]) -> Res
     })
 }
 
-pub(crate) fn tile_build_cx_load_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_load_feature(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: selected_index } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         let info = cx.load_feature(selected_index as usize).map_err(plugin_error)?;
@@ -1089,7 +1090,7 @@ pub(crate) fn tile_build_cx_load_feature(handle: u64, req: &[u8]) -> Result<Host
     })
 }
 
-pub(crate) fn tile_build_cx_feature_ring(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_feature_ring(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: ring_index } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         if !cx.has_loaded_feature() {
@@ -1109,7 +1110,7 @@ pub(crate) fn tile_build_cx_feature_ring(handle: u64, req: &[u8]) -> Result<Host
     })
 }
 
-pub(crate) fn tile_build_cx_populate_binders(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_populate_binders(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let U32Req { value: vertex_count } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         cx.populate_binders(vertex_count as usize).map_err(plugin_error)?;
@@ -1117,14 +1118,14 @@ pub(crate) fn tile_build_cx_populate_binders(handle: u64, req: &[u8]) -> Result<
     })
 }
 
-pub(crate) fn tile_build_cx_index_current_feature(handle: u64) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_index_current_feature(handle: &mut ExclusiveHandle) -> Result<HostReply, Error> {
     with_build_cx(handle, |cx| {
         cx.index_current_feature().map_err(plugin_error)?;
         Ok(HostReply::empty())
     })
 }
 
-pub(crate) fn tile_build_cx_depend_on_image(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_depend_on_image(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
     with_build_cx(handle, |cx| {
         cx.depend_on_image(&name).map_err(plugin_error)?;
@@ -1135,12 +1136,16 @@ pub(crate) fn tile_build_cx_depend_on_image(handle: u64, req: &[u8]) -> Result<H
 /// The ground frames at the tile points of `payload` (`[i16; 2]` each), as
 /// packed `[east_x, east_y, north_x, north_y]` (`f32`) per point: all NaN
 /// where the point has none.
-pub(crate) fn tile_build_cx_ground_frames(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_build_cx_ground_frames(handle: &mut ExclusiveHandle, payload: &[u8]) -> Result<HostReply, Error> {
     let points = pod::decode_i16_pairs(payload).map_err(abi_error)?;
     with_build_cx(handle, |cx| Ok(HostReply::payload(pod::encode_ground_frames(&cx.raw_ground_frames(&points)))))
 }
 
-pub(crate) fn tile_geom_builder_add_vertices(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_add_vertices(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     let AddVerticesReq { vertex_count, stride } = decode_wire(req).map_err(abi_error)?;
     validate_vertex_bytes(payload, vertex_count as usize, stride).map_err(plugin_error)?;
@@ -1148,14 +1153,14 @@ pub(crate) fn tile_geom_builder_add_vertices(handle: u64, req: &[u8], payload: &
     HostReply::wire(&U32Reply { value: idx as u32 })
 }
 
-pub(crate) fn tile_geom_builder_add_indexes(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_add_indexes(handle: &mut ExclusiveHandle, payload: &[u8]) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     let indexes = pod::decode_u16_slice(payload).map_err(abi_error)?;
     let idx = bucket.add_indexes(indexes);
     HostReply::wire(&U32Reply { value: idx as u32 })
 }
 
-pub(crate) fn tile_geom_builder_add_draw_range(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_add_draw_range(handle: &mut ExclusiveHandle, req: &[u8]) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     let range: WireDrawRange = decode_wire(req).map_err(abi_error)?;
     bucket.ranges.push(DrawRange {
@@ -1168,20 +1173,26 @@ pub(crate) fn tile_geom_builder_add_draw_range(handle: u64, req: &[u8]) -> Resul
     Ok(HostReply::empty())
 }
 
-pub(crate) fn tile_geom_builder_set_metadata(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_set_metadata(handle: &mut ExclusiveHandle, payload: &[u8]) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     bucket.metadata = payload.to_vec();
     Ok(HostReply::empty())
 }
 
-pub(crate) fn tile_geom_builder_set_max_elevation(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_set_max_elevation(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     let max_elevation = pod::decode_f32(req).map_err(abi_error)?;
     bucket.max_elevation = max_elevation;
     Ok(HostReply::empty())
 }
 
-pub(crate) fn tile_geom_builder_add_collision_item(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn tile_geom_builder_add_collision_item(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+) -> Result<HostReply, Error> {
     let bucket = borrow_bucket_builder(handle)?;
     let raw: WireCollisionItem = decode_wire(req).map_err(abi_error)?;
     let idx = bucket.collision_items.len();
@@ -1198,19 +1209,23 @@ pub(crate) fn tile_geom_builder_add_collision_item(handle: u64, req: &[u8]) -> R
 
 // 0x0900: Decoded resources (ResourceBuilder, LoadedResource, WeakResource)
 
-pub(crate) fn resource_builder_set_layout(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn resource_builder_set_layout(handle: &mut ExclusiveHandle, payload: &[u8]) -> Result<HostReply, Error> {
     let builder = borrow_resource_builder(handle)?;
     builder.set_layout(payload);
     Ok(HostReply::empty())
 }
 
-pub(crate) fn resource_builder_add_buffer(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn resource_builder_add_buffer(handle: &mut ExclusiveHandle, payload: &[u8]) -> Result<HostReply, Error> {
     let builder = borrow_resource_builder(handle)?;
     let idx = builder.add_buffer(payload);
     HostReply::wire(&U32Reply { value: idx as u32 })
 }
 
-pub(crate) fn resource_builder_add_encoded_image(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn resource_builder_add_encoded_image(
+    handle: &mut ExclusiveHandle,
+    req: &[u8],
+    payload: &[u8],
+) -> Result<HostReply, Error> {
     let builder = borrow_resource_builder(handle)?;
     let alpha: WireImageAlpha = decode_wire(req).map_err(abi_error)?;
     let premultiplied = matches!(alpha, WireImageAlpha::Premultiplied);

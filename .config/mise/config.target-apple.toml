@@ -6,7 +6,7 @@
 [tools]
 # devices-cli gives this checkout its own simulator and runs each test in it.
 # The go backend builds it with this Go.
-"core:go" = "1.27.3"
+"core:go" = "1.27.5"
 "go:github.com/sargunv/devices-cli" = "v0.0.0-20261214211339-b6c17de10ea7"
 
 [env]

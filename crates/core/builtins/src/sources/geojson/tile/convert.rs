@@ -117,7 +117,7 @@ impl Converter<'_> {
         let mut points: Vec<Vertex> = coords.iter().map(|&c| self.vertex(c)).collect();
         let length = points.windows(2).map(|w| w[0].distance(w[1], height_scale)).sum();
         simplify(&mut points, self.tolerances, height_scale);
-        Line { points, height_scale, length, start: 0.0, end: length }
+        Line { points: points.into(), height_scale, length, start: 0.0, end: length, offset: 0.0 }
     }
 
     /// A ring of `coords`, closed if it isn't.

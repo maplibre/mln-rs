@@ -368,7 +368,7 @@ pub(crate) mod input {
         }
 
         fn passes(data: <Self as TileInput<T>>::Data<'_>) -> Passes {
-            data.layer.render_passes
+            L::render_passes(data.layer, data.bucket)
         }
     }
 

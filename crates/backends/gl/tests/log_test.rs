@@ -56,7 +56,7 @@ fn each_device_logs_its_platform_and_the_first_context_its_gpu() {
     });
     let Some((devices, renderer)) = devices else { return };
 
-    let platform = records.first().map(|record| record.2.clone()).unwrap_or_default();
+    let platform = records.first().map_or_default(|record| record.2.clone());
     assert!(PLATFORMS.contains(&platform.as_str()), "{records:?}");
     let mut expected = vec![(tracing::Level::INFO, "mln_gl::render".to_owned(), platform); devices];
     expected.push((tracing::Level::INFO, "mln_gl::general".to_owned(), format!("GPU identified renderer={renderer}")));

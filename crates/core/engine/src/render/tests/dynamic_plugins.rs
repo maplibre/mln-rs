@@ -2378,3 +2378,65 @@ fn update_elevation_bounds_fit_shadow_slab() {
         "180 m vertex must stay inside [0, 1] when update() reports 200 m elevation bounds, got {with_bounds}"
     );
 }
+
+#[test]
+fn a_plugin_layer_whose_blend_reads_the_backdrop_draws_on_the_map_not_its_shared_target() {
+    use mln_plugin::LayerBlend;
+
+    struct BlendLayer {
+        blend: LayerBlend,
+        destination: Arc<Mutex<Option<(u32, u32)>>>,
+    }
+
+    impl mln_plugin::LayerPlugin for BlendLayer {
+        type Instance = BlendLayer;
+
+        fn desc(&self) -> mln_plugin::LayerDesc<'_> {
+            mln_plugin::LayerDesc::new("test:blend", mln_plugin::LayerInput::Frame)
+        }
+
+        fn create_instance(&self, _evaluated: mln_plugin::EvaluatedLayer<'_>) -> mln_plugin::Result<BlendLayer> {
+            Ok(BlendLayer { blend: self.blend, destination: Arc::clone(&self.destination) })
+        }
+    }
+
+    impl mln_plugin::LayerInstance for BlendLayer {
+        type TileResources = ();
+
+        fn evaluate(&mut self, _cx: mln_plugin::EvaluateCx<'_>) -> mln_plugin::Evaluation {
+            mln_plugin::Evaluation {
+                blend: self.blend,
+                ..mln_plugin::Evaluation::passes(mln_plugin::RenderPasses::TRANSLUCENT)
+            }
+        }
+
+        fn prepare(&mut self, cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {
+            *self.destination.lock() = Some(cx.destination_size());
+        }
+    }
+
+    let destination_of = |blend: LayerBlend| {
+        let destination = Arc::new(Mutex::new(None));
+        let mut builder = RegistryBuilder::new();
+        builder.enable_experimental_style();
+        builder.add_layer_plugin(BlendLayer { blend, destination: Arc::clone(&destination) }).unwrap();
+        let registry = builder.build();
+        let style = r#"{
+            "version": 8,
+            "sources": {},
+            "org.maplibre.mlnrs:targets": [{ "id": "half", "max-scale": 0.5 }],
+            "layers": [{ "id": "l", "type": "test:blend", "org.maplibre.mlnrs:destination-target": "half" }]
+        }"#;
+        let style = Arc::new(Style::from_json(registry.style(), style).unwrap());
+        let pool = crate::exec::pool::Pool::local();
+        let mut renderer = TestRenderer::with_registry(Size::new(64, 64), registry, &pool);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(64, 64)).unwrap();
+        renderer.frame(&Arc::new(update_parameters(style, transform.view().clone(), MapMode::Continuous)));
+        destination.lock().expect("the layer was prepared")
+    };
+
+    assert_eq!(destination_of(LayerBlend::Normal), (32, 32));
+    assert_eq!(destination_of(LayerBlend::Screen), (32, 32));
+    assert_eq!(destination_of(LayerBlend::Multiply), (64, 64));
+}

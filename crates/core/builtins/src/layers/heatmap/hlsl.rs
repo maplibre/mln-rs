@@ -16,13 +16,13 @@ Varyings main(VertexInput input) {
 #if defined(HAS_UNIFORM_u_weight)
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
-    float radius = props.radius;
+    float radius = min(props.radius, 2048.0);
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = min(unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t), 2048.0);
 #endif
 
     float2 unscaled_extrude = extrusion(input);
@@ -38,7 +38,7 @@ Varyings main(VertexInput input) {
     // weight * intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
     // Which solves to:
     // S = sqrt(-2.0 * log(ZERO / (weight * intensity * GAUSS_COEF))) / 3.0
-    float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
+    float S = sqrt(max(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF)), 0.0)) / 3.0;
 
     // Pass the varying in units of radius
     float2 extrude = S * unscaled_extrude;
@@ -59,7 +59,7 @@ Varyings main(VertexInput input) {
     float ele = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    float3 center_vector = projectToSphere(circle_center, float2(0.0, 0.0));
+    float3 center_vector = projectToSphere(circle_center + MLN_PROJECTION.translate, float2(0.0, 0.0));
     float3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawableVector[ubo_index].globe_extrude_scale);
     output.position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele);
 #else
@@ -177,7 +177,7 @@ float4 main(Varyings input) : SV_Target {
         float3 closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
     }
-    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
+    return mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix), inv_w, input.position.xy);
 }
 ",
     ],
@@ -211,12 +211,12 @@ Varyings main(VertexInput input) {
 #ifdef HAS_UNIFORM_u_weight
     float weight = props.weight;
 #else
-    float weight = unpack_mix_float(input.a_weight, drawableVector[ubo_index].weight_t);
+    float weight = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).zw, drawableVector[ubo_index].weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     float radius = props.radius;
 #else
-    float radius = unpack_mix_float(input.a_radius, drawableVector[ubo_index].radius_t);
+    float radius = unpack_mix_float(row_quad(ROW_DATA, input.a_feature).xy, drawableVector[ubo_index].radius_t);
 #endif
     float2 corner = float2(input.a_corner);
     float2 startPos = float2(input.a_start_pos);
@@ -236,22 +236,17 @@ Varyings main(VertexInput input) {
 #endif
     output.edge = float4(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
-#if defined(TERRAIN) || defined(PROJECTION_GLOBE)
 #ifdef TERRAIN
         float3 eles = input.a_ground_height.xyz;
-#else
-        float3 eles = float3(0.0, 0.0, 0.0);
-#endif
         float4 pa = projectTileWithElevation(startPos, eles.x);
         float4 pb = projectTileWithElevation(endPos, eles.y);
         float4 pc = projectTileWithElevation(float2(input.a_third_pos), eles.z);
         output.edge.w = dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0 ? density : -density;
 #else
-        // Flat fills are emitted clockwise on screen (SV_IsFrontFace == false).
         output.edge.w = -density;
 #endif
     }
@@ -300,7 +295,8 @@ Varyings main(VertexInput input) {
         float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(midY);
         scale = lerp(scale, drawableVector[ubo_index].globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
 #endif
-        float sigma = max(radius, 1.0) * scale / 3.0;
+        float clampedRadius = clamp(radius, 1.0, 2048.0);
+        float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -314,7 +310,7 @@ Varyings main(VertexInput input) {
         // quarter.
         offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
         if (isLine) { offset = float2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + float2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         float2 ends = max(sign(float2(corner.x, -corner.x)), float2(0.0, 0.0)) * len;
         output.edge = float4(ends + float2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -328,7 +324,7 @@ Varyings main(VertexInput input) {
     }
     float2 flatPos = pos + shift * drawableVector[ubo_index].extrude_scale;
 #ifdef PROJECTION_GLOBE
-    float3 sphere = projectToSphere(pos, pos);
+    float3 sphere = projectToSphere(pos + MLN_PROJECTION.translate, pos);
     if (corner.y != 0.0) {
         sphere = globeRotateVector(sphere, shift * drawableVector[ubo_index].globe_extrude_scale);
     }
@@ -343,8 +339,7 @@ Varyings main(VertexInput input) {
 #ifdef HEATMAP_POLYGON
 float mass(float2 uv) {
     float2 coord = (uv * 32.0 + 0.5) / 33.0;
-    float2 packedMass = integral_texture.SampleLevel(integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, float2(256.0, 1.0) / 1028.0);
+    return integral_texture.SampleLevel(integral_sampler, coord, 0.0).r;
 }
 
 float tail(float t, float h, float dt, float dh) {

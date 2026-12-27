@@ -3,15 +3,15 @@
 
 use mln_engine::draw::ground::glsl::ground_visibility;
 use mln_gfx::shaders::block::UniformBlock;
-use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
 
 /// The precisions of the heatmaps' values.
 const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    highp_samplers: &["feature_rows"],
     members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
-    attributes: &[(Medium, &["radius"])],
     ..GlslEsDeclarations::DEFAULT
 };
 
@@ -37,15 +37,16 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
 
-    mediump float radius;
+    highp float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
+    radius = min(radius, 2048.0);
 
 "#,
             $extrude,
@@ -62,7 +63,7 @@ void main() {
     // weight * intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
     // Which solves to:
     // S = sqrt(-2.0 * log(ZERO / (weight * intensity * GAUSS_COEF))) / 3.0
-    float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
+    float S = sqrt(max(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF)), 0.0)) / 3.0;
 
     // Pass the varying in units of radius
     vec2 extrude = S * unscaled_extrude;
@@ -83,7 +84,7 @@ void main() {
     highp float ele = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    vec3 center_vector = projectToSphere(circle_center, vec2(0.0, 0.0));
+    vec3 center_vector = projectToSphere(circle_center + MLN_PROJECTION.translate, vec2(0.0, 0.0));
     vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * MLN_ELEM(drawableVector).globe_extrude_scale);
     gl_Position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele);
 #else
@@ -119,7 +120,7 @@ void main() {
 #else
     weight = v_weight;
 #endif
-    float val = weight * props.intensity * GAUSS_COEF * exp(d);
+    highp float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
     if (props.density_range > 0.0) {
         highp float scaled = val / props.density_range;
@@ -220,10 +221,11 @@ void main() {
     ),
 };
 
-/// The ground's depth is the bits of `f32`s, which only a `highp` sampler
-/// reads whole.
-pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource =
-    HEATMAP_TEXTURE.es(&GlslEsDeclarations { highp_samplers: &["ground_depth"], ..GlslEsDeclarations::DEFAULT });
+/// The ground's depth is the bits of `f32`s and the density target can be
+/// `Rgba16Float` with values past `lowp`'s `[-2, 2]` range and sub-`1/256`
+/// tails, so both samplers need `highp`.
+pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource = HEATMAP_TEXTURE
+    .es(&GlslEsDeclarations { highp_samplers: &["image", "ground_depth"], ..GlslEsDeclarations::DEFAULT });
 
 pub(crate) const HEATMAP_SHAPE: GlslSource = GlslSource {
     vertex: r"
@@ -248,13 +250,13 @@ void main() {
 #if defined(HAS_UNIFORM_u_weight)
     weight = props.weight;
 #else
-    weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    weight = unpack_mix_float(ROW_QUAD(uint(a_feature)).zw, MLN_ELEM(drawableVector).weight_t);
 #endif
     highp float radius;
 #if defined(HAS_UNIFORM_u_radius)
     radius = props.radius;
 #else
-    radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    radius = unpack_mix_float(ROW_QUAD(uint(a_feature)).xy, MLN_ELEM(drawableVector).radius_t);
 #endif
     highp vec2 corner = vec2(a_corner);
     highp vec2 startPos = vec2(a_start_pos);
@@ -274,22 +276,17 @@ void main() {
 #endif
     v_edge = vec4(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
-#if defined(TERRAIN) || defined(PROJECTION_GLOBE)
 #ifdef TERRAIN
         highp vec3 eles = a_ground_height.xyz;
-#else
-        highp vec3 eles = vec3(0.0);
-#endif
         highp vec4 pa = projectTileWithElevation(startPos, eles.x);
         highp vec4 pb = projectTileWithElevation(endPos, eles.y);
         highp vec4 pc = projectTileWithElevation(vec2(a_third_pos), eles.z);
         v_edge.w = dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0 ? density : -density;
 #else
-        // Flat fills are emitted clockwise on screen (gl_FrontFacing == false).
         v_edge.w = -density;
 #endif
     }
@@ -338,7 +335,8 @@ void main() {
         highp float radiansPerUnit = 6.28318530718 * MLN_PROJECTION.tile_mercator_coords.z * circumferenceRatioAtTileY(midY);
         scale = mix(scale, MLN_ELEM(drawableVector).globe_extrude_scale / radiansPerUnit, MLN_PROJECTION.projection_transition);
 #endif
-        highp float sigma = max(radius, 1.0) * scale / 3.0;
+        highp float clampedRadius = clamp(radius, 1.0, 2048.0);
+        highp float sigma = clampedRadius * scale / 3.0;
         bool isLine = corner.y >= 3.0;
         highp float len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -350,9 +348,11 @@ void main() {
         // touches the circle of the strip's reach around the endpoint at
         // 60 degrees: the smallest such trapezoid that holds the circle's
         // quarter.
-        offset.x *= abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503;
+        // Assign the whole vector rather than `offset.x *= ...`, which Adreno
+        // 3xx's GLSL ES compiler miscompiles on component compound assignment.
+        offset = vec2(offset.x * (abs(corner.y) < 1.5 ? 1.1547005 : 0.5773503), offset.y);
         if (isLine) { offset = vec2(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + vec2(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + vec2(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         highp vec2 ends = max(sign(vec2(corner.x, -corner.x)), vec2(0.0, 0.0)) * len;
         v_edge = vec4(ends + vec2(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -366,7 +366,7 @@ void main() {
     }
     highp vec2 flatPos = pos + shift * MLN_ELEM(drawableVector).extrude_scale;
 #ifdef PROJECTION_GLOBE
-    highp vec3 sphere = projectToSphere(pos, pos);
+    highp vec3 sphere = projectToSphere(pos + MLN_PROJECTION.translate, pos);
     if (corner.y != 0.0) {
         sphere = globeRotateVector(sphere, shift * MLN_ELEM(drawableVector).globe_extrude_scale);
     }
@@ -382,8 +382,7 @@ MLN_LOC(0) in highp vec4 v_edge;
 MLN_LOC(1) in highp float v_kind;
 highp float mass(highp vec2 uv) {
     highp vec2 coord = (uv * 32.0 + 0.5) / 33.0;
-    highp vec2 packedMass = textureLod(u_integral, coord, 0.0).rg;
-    return dot(packedMass, vec2(256.0, 1.0) / 1028.0);
+    return textureLod(u_integral, coord, 0.0).r;
 }
 
 highp float tail(highp float t, highp float h, highp float dt, highp float dh) {
@@ -430,4 +429,12 @@ void main() {
 ",
 };
 
-pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_DECLARATIONS);
+/// The `R16Float` polygon integral table needs full sampler precision on GL ES
+/// so hardware linear filtering doesn't quantize short-edge tails.
+const HEATMAP_SHAPE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: HEATMAP_DECLARATIONS.members,
+    highp_samplers: &["feature_rows", "integral"],
+    ..GlslEsDeclarations::DEFAULT
+};
+
+pub(crate) const HEATMAP_SHAPE_ES: GlslEsSource = HEATMAP_SHAPE.es(&HEATMAP_SHAPE_DECLARATIONS);

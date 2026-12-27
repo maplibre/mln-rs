@@ -1,0 +1,107 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A polygon across the antimeridian, at longitudes 170 to 190, draws on both sides of 180 degrees.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    180,
+    15
+  ],
+  "zoom": 1.5,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    170,
+                    0
+                  ],
+                  [
+                    190,
+                    0
+                  ],
+                  [
+                    190,
+                    20
+                  ],
+                  [
+                    170,
+                    20
+                  ],
+                  [
+                    170,
+                    0
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    160,
+                    30
+                  ],
+                  [
+                    165,
+                    30
+                  ],
+                  [
+                    165,
+                    32
+                  ],
+                  [
+                    160,
+                    32
+                  ],
+                  [
+                    160,
+                    30
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heatmap",
+      "type": "heatmap",
+      "source": "geojson",
+      "paint": {
+        "heatmap-radius": 12
+      },
+      "layout": {
+        "heatmap-geometry-mode": "polygon"
+      }
+    }
+  ]
+}

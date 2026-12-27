@@ -69,9 +69,9 @@ fn circle_layer() -> Arc<dyn ErasedEvaluatedLayer> {
 }
 
 /// Whether `tiles`' tile shows what it laid out or decoded.
-fn shows_data(tiles: &mut OneTile, kind: SourceKind, layer: &Arc<dyn ErasedEvaluatedLayer>) -> bool {
+fn shows_data(tiles: &OneTile, kind: SourceKind, layer: &Arc<dyn ErasedEvaluatedLayer>) -> bool {
     match kind {
-        SourceKind::Geometry => tiles.with(|tile| tile.parts().1.layer_properties_updated(layer)),
+        SourceKind::Geometry => tiles.tile().contents().and_then(|contents| contents.bucket(layer.style())).is_some(),
         _ => matches!(tiles.tile().contents(), Some(Contents::Raster(_) | Contents::Dem(_))),
     }
 }
@@ -112,12 +112,12 @@ fn a_tile_that_fails_after_it_has_data_keeps_it() {
             tiles.set_image(&id, Some(crate::tests::png(16, 16)));
         }
         tiles.settle(&[id]);
-        assert!(shows_data(&mut tiles, kind, &layer), "{kind:?}");
+        assert!(shows_data(&tiles, kind, &layer), "{kind:?}");
 
         for error in ["Connection offline", "Parse error"] {
             tiles.with(|tile| tile.fail(Error::failed(error)));
             assert_settled(&tiles, true, &format!("{kind:?} after {error}"));
-            assert!(shows_data(&mut tiles, kind, &layer), "{kind:?} after {error}");
+            assert!(shows_data(&tiles, kind, &layer), "{kind:?} after {error}");
         }
     }
 }

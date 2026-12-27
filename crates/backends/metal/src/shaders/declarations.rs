@@ -128,6 +128,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
                 let word = match word {
                     VertexWord::Uint => "uint",
                     VertexWord::Float => "float",
+                    VertexWord::Float4 => "float4",
                 };
                 format!(", device const {word}* {name} [[buffer({id})]]\n")
             }
@@ -230,6 +231,9 @@ mod tests {
              , device const CircleDrawableUBO* drawableVector [[buffer(2)]]\n\
              , device const ProjectionUBO* projectionVector [[buffer(4)]]\n\
              , device const CircleEvaluatedPropsUBO& props [[buffer(5)]]\n\
+             #if !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_radius) || !defined(HAS_UNIFORM_u_blur) || !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_stroke_color) || !defined(HAS_UNIFORM_u_stroke_width) || !defined(HAS_UNIFORM_u_stroke_opacity)\n\
+             , texture2d<float, access::read> feature_rows [[texture(0)]]\n\
+             #endif\n\
              #if defined(TERRAIN)\n\
              , texture2d<float, access::read> ground_depth [[texture(1)]]\n\
              #endif\n"
@@ -242,12 +246,13 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
+    fn a_variant_reads_the_feature_index_only_for_data_driven_paint() {
         let input = vertex_input(&CIRCLE);
         assert!(input.contains("    float2 extrude [[attribute(0)]];\n"), "{input}");
         assert!(input.contains("    short2 pos [[attribute(1)]];\n"), "{input}");
-        assert!(input.contains("#if !defined(HAS_UNIFORM_u_color)\n    float4 color [[attribute(2)]];\n#endif\n"));
-        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(9)]];\n#endif\n"));
+        let guard = CIRCLE.variant_condition(mln_gfx::shaders::program::Variants::PerVertex).unwrap();
+        assert!(input.contains(&format!("{guard}\n    uint feature [[attribute(2)]];\n#endif\n")));
+        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(3)]];\n#endif\n"));
     }
 
     #[test]
@@ -255,7 +260,7 @@ mod tests {
         let vertex = parameters(&FILL_EXTRUSION_PULLED, Stage::Vertex);
         assert!(vertex.contains(", device const uint* wallVertices [[buffer(7)]]\n"), "{vertex}");
         let paint = "#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)\n\
-                     , device const float* wallPaint [[buffer(8)]]\n#endif\n";
+                     , device const float4* featureRows [[buffer(8)]]\n#endif\n";
         assert!(vertex.contains(paint), "{vertex}");
         assert_eq!(vertex_input(&FILL_EXTRUSION_PULLED), "");
     }

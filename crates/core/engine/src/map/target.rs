@@ -606,7 +606,7 @@ impl Map {
 
     /// Frees cached renderer memory and flushes released GPU objects.
     pub fn reduce_memory_use(&mut self) {
-        let events = self.attached.as_mut().map(|attached| attached.session.reduce_memory_use()).unwrap_or_default();
+        let events = self.attached.as_mut().map_or_default(|attached| attached.session.reduce_memory_use());
         for event in events {
             self.handle_renderer_event(event);
         }
@@ -615,7 +615,7 @@ impl Map {
     /// Clears the renderer's cached tiles, sources, and layers so the next
     /// render reloads them.
     pub fn clear_data(&mut self) {
-        let events = self.attached.as_mut().map(|attached| attached.session.clear_data()).unwrap_or_default();
+        let events = self.attached.as_mut().map_or_default(|attached| attached.session.clear_data());
         for event in events {
             self.handle_renderer_event(event);
         }
@@ -724,8 +724,7 @@ impl Map {
         self.attached
             .as_ref()
             .and_then(|attached| attached.session.local().renderer())
-            .map(Renderer::rendering_stats)
-            .unwrap_or_default()
+            .map_or_default(Renderer::rendering_stats)
     }
 
     /// Local glyph rasterizer and system-font chooser settings for `system_fonts`
@@ -781,7 +780,7 @@ impl Map {
         if !self.tiles_dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        let events = self.attached.as_mut().map(|attached| attached.session.receive_tiles()).unwrap_or_default();
+        let events = self.attached.as_mut().map_or_default(|attached| attached.session.receive_tiles());
         for event in events {
             self.handle_renderer_event(event);
         }

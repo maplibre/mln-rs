@@ -1,40 +1,12 @@
 //! The weight, style and variation coordinates the map draws a variable font at.
 
 #[cfg(feature = "font-face-shaper")]
+pub(crate) use mln_style::font_face::FontVariation as Variation;
+#[cfg(feature = "font-face-shaper")]
 use skrifa::Font;
 
-/// A coordinate on an OpenType variation axis (`tag`, such as `b"wght"`, and
-/// its finite value).
-#[cfg(feature = "font-face-shaper")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Variation {
-    pub(crate) tag: [u8; 4],
-    value: f32,
-}
-
-#[cfg(feature = "font-face-shaper")]
-impl Variation {
-    /// A variation coordinate on `tag` at `value`, or `None` when `value`
-    /// isn't finite.
-    #[cfg_attr(
-        not(any(target_os = "android", test)),
-        expect(dead_code, reason = "only Android supplies variation axes")
-    )]
-    pub(crate) fn new(tag: [u8; 4], value: f32) -> Option<Self> {
-        value.is_finite().then_some(Variation { tag, value })
-    }
-
-    pub(crate) fn value(self) -> f32 {
-        self.value
-    }
-}
-
-/// The weight the map shapes and draws a variable font at: regular, within
-/// the range of the font's `wght` axis. Every label that a font draws comes
-/// out at this one weight, so a font whose default instance is far from
-/// regular (the variable Noto Sans CJK defaults to Thin, 100) still draws as
-/// body text. A device font loads at its face's `weight` instead
-/// ([`FontFace::device`](crate::text::glyph::FontFace::device)).
+/// The fallback for a variable font without an explicit weight. Some fonts
+/// (e.g. Noto Sans CJK) default to Thin instead of regular text.
 pub(crate) const REGULAR_WEIGHT: f32 = 400.0;
 
 /// An inverted weight range is unusable, just like a missing axis.

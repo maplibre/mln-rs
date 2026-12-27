@@ -188,7 +188,7 @@ const ATMOSPHERE_HEIGHT: f64 = 100_000.0 / 6_371_000.0;
 /// above sea level. Seen from inside, the atmosphere is the sky rather than a
 /// glow around the planet: none of it shows within its height, and all of it
 /// from ten times its height up, eased between.
-fn atmosphere_altitude_blend(altitude: f64) -> f64 {
+pub(super) fn atmosphere_altitude_blend(altitude: f64) -> f64 {
     let x = ((altitude - ATMOSPHERE_HEIGHT) / (9.0 * ATMOSPHERE_HEIGHT)).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }

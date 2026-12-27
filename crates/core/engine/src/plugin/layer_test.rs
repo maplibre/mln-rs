@@ -112,3 +112,26 @@ fn validate_layer_desc_rejects_invalid_map_properties() {
     let desc = LayerDesc { properties: &[res_map], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
     assert!(validate_layer_desc(&desc).is_err());
 }
+
+#[test]
+fn validate_layer_desc_rejects_paint_flags_on_layout_properties() {
+    use mln_plugin::{LayerDesc, LayerInput, PropertyDefault, PropertyDesc};
+
+    use crate::plugin::validate_layer_desc;
+
+    let error = |property| {
+        let desc = LayerDesc { properties: &[property], ..LayerDesc::new("test", LayerInput::GeometryTiles) };
+        validate_layer_desc(&desc).err().map(|e| e.message)
+    };
+    let size = PropertyDesc::layout("size", PropertyDefault::Float(1.0));
+
+    assert_eq!(error(size), None);
+    assert_eq!(
+        error(size.with_transitions(true)).as_deref(),
+        Some("property 'size': layout properties do not support transitions")
+    );
+    assert_eq!(
+        error(PropertyDesc { paint_lays_out: true, ..size }).as_deref(),
+        Some("property 'size': layout properties cannot set paint_lays_out")
+    );
+}

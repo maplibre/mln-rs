@@ -203,6 +203,7 @@ impl SurfaceResource {
         let surface = state.surface;
 
         let mut surface_error = |operation: &str, error: vk::Result| {
+            let _ = device.note_loss(operation, Err::<(), _>(error));
             state.lost |= error == vk::Result::ERROR_SURFACE_LOST_KHR;
             format!("{operation}: {error}")
         };
@@ -345,7 +346,7 @@ impl SurfaceResource {
                 view,
                 format: state.color_format,
                 size,
-                usage: TextureUsage { sampled: false, render_target: true, copy_src: state.readable },
+                usage: TextureUsage { sampled: false, render_target: true, copy_src: state.readable, transient: false },
                 layout: vk::ImageLayout::PRESENT_SRC_KHR,
                 release_to: None,
             });
@@ -378,8 +379,9 @@ impl SurfaceResource {
                 label: "SwapchainDepthImage",
                 size,
                 format: DEPTH_STENCIL,
-                usage: TextureUsage { sampled: false, render_target: true, copy_src: false },
+                usage: TextureUsage { sampled: false, render_target: true, copy_src: false, transient: false },
                 mipmapped: false,
+                sample_count: 1,
             })
             .map_err(|error| format!("Vulkan depth texture allocation failed: {error}"))?;
         state.depth_stencil = Some(depth_stencil);
@@ -589,8 +591,7 @@ impl SurfaceResource {
     fn frame_image(&self, gpu: &VulkanGpu, acquired: Acquired) -> Option<FrameImage> {
         let state = &self.state;
         let color = state.images.get(acquired.image as usize)?.texture;
-        let targets =
-            TargetFormats { color: gpu.texture_format(state.color_format), depth_stencil: Some(DEPTH_STENCIL) };
+        let targets = TargetFormats::single(gpu.texture_format(state.color_format), Some(DEPTH_STENCIL));
         Some(FrameImage {
             size: Size::new(state.extent.width, state.extent.height),
             color,

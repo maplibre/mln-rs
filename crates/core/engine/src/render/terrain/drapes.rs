@@ -1208,7 +1208,7 @@ impl Drapes {
     /// textures still resident on the GPU) and of the depths, stencils and
     /// composites they draw with.
     pub(crate) fn count(&self, context: &mut Context) {
-        let (mut drapes, mut bytes) = (0, 0);
+        let (mut drapes, mut bytes) = (0, 0_u64);
         let active_textures = self
             .drapes
             .iter()
@@ -1222,12 +1222,12 @@ impl Drapes {
         for texture in active_textures.chain(retired_textures) {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 drapes += 1;
-                bytes += texture.bytes();
+                bytes = bytes.saturating_add(texture.bytes_u64());
             }
         }
         for (texture, _) in &self.pool {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
-                bytes += texture.bytes();
+                bytes = bytes.saturating_add(texture.bytes_u64());
             }
         }
         let depth_stencil: u64 = (self.targets.iter())
@@ -1235,7 +1235,7 @@ impl Drapes {
             .map(|targets| attachment_bytes(Size::new(targets.side, targets.side), DEPTH_STENCIL))
             .sum();
         let composite: u64 = self.targets.iter().map(|targets| targets.layer_composite.bytes()).sum();
-        let held = bytes as u64 + depth_stencil + composite;
+        let held = bytes.saturating_add(depth_stencil).saturating_add(composite);
         let stats = &mut context.rendering_stats().terrain;
         stats.drapes = drapes;
         stats.mem_drapes = usize::try_from(held).unwrap_or(usize::MAX);
@@ -1306,7 +1306,19 @@ impl Drapes {
             let composited: Vec<_> = redrawn.flat_map(|drape| drape.groups.composited.iter().copied()).collect();
             let size = Size::new(targets.side, targets.side);
             let formats = FrameCopyFormats { color: COLOR, depth_stencil: None };
-            targets.layer_composite.update(gpu, parameters.context, size, Some(formats), false, &composited);
+            targets.layer_composite.update(
+                gpu,
+                parameters.context,
+                crate::render::layer_composite::CompositeFrame {
+                    size,
+                    formats: Some(formats),
+                    copy_for_alpha: false,
+                    sample_count: 1,
+                    transient_msaa: true,
+                    allow_frame_depth: false,
+                },
+                &composited,
+            );
         }
     }
 
@@ -1318,7 +1330,7 @@ impl Drapes {
     /// composite's frame texture, which is then copied into its own. A drape
     /// that fails to draw fails the frame, and draws again in the next.
     pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        let formats = TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) };
+        let formats = TargetFormats::single(Some(COLOR), Some(DEPTH_STENCIL));
         for Drape { transform, clip_masks, stacks, .. } in &mut self.drapes {
             for drape in stacks.iter_mut().filter(|drape| drape.updated) {
                 let StackDrape { texture: Some((texture, side)), layers, groups, drawn, key, .. } = drape else {
@@ -1347,7 +1359,7 @@ impl Drapes {
                 let frame_texture = layer_composite.frame_texture_for(&groups.composited);
                 let pass = OpenPass {
                     label: "drape",
-                    color: Some(ColorAttachment { texture: frame_texture.unwrap_or(color), load: clear }),
+                    color: Some(ColorAttachment::stored(frame_texture.unwrap_or(color), clear)),
                     // The side's depth and stencil, which only the drape's
                     // pass reads.
                     depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)),
@@ -1392,10 +1404,10 @@ impl Drapes {
                             Some(_) => {
                                 let present = OpenPass {
                                     label: "drape",
-                                    color: Some(ColorAttachment { texture: color, load: clear }),
+                                    color: Some(ColorAttachment::stored(color, clear)),
                                     depth_stencil: None,
                                     size,
-                                    targets: TargetFormats { color: Some(COLOR), depth_stencil: None },
+                                    targets: TargetFormats::single(Some(COLOR), None),
                                 };
                                 drape_parameters.present_frame(gpu, present)
                             }

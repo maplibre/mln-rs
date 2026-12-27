@@ -1,0 +1,32 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 64,
+      "description": "The two tiles on either side of the antimeridian keep the same dash spacing and phase."
+    }
+  },
+  "center": [180, 5],
+  "zoom": 5,
+  "projection": { "type": "globe" },
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "lineMetrics": true,
+      "data": { "type": "LineString", "coordinates": [[175, 5], [185, 5]] }
+    }
+  },
+  "layers": [
+    {
+      "id": "route",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-width": 8,
+        "line-dasharray": [2, 1],
+        "line-gradient": ["interpolate", ["linear"], ["line-progress"], 0, "blue", 1, "red"]
+      }
+    }
+  ]
+}

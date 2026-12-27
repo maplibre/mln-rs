@@ -189,14 +189,21 @@ pub struct GeoJsonSourceType;
 /// GeoJSON, which fails the source as it loads rather than the style.
 pub type InlineGeoJson = Arc<Result<GeoJson, String>>;
 
+/// Where a GeoJSON source gets its data.
+#[derive(Clone, Debug)]
+pub enum GeoJsonInput {
+    /// A URL to load the GeoJSON from.
+    Url(String),
+    /// GeoJSON written directly in the style.
+    Inline(InlineGeoJson),
+}
+
 /// A GeoJSON source's options.
 #[derive(Clone, Debug)]
 pub struct GeoJsonSourceOptions {
     pub options: Arc<GeoJSONOptions>,
-    /// The URL of the source's GeoJSON, if it loads it from one.
-    pub url: Option<String>,
-    /// The GeoJSON the style gives, if it gives it rather than a URL.
-    pub inline: Option<InlineGeoJson>,
+    /// `None` if the source is empty, or if the app set its data directly.
+    pub input: Option<GeoJsonInput>,
     /// `options.synchronous_update` until the source's override replaces it.
     pub synchronous_update: bool,
 }
@@ -205,14 +212,14 @@ impl GeoJsonSourceOptions {
     #[must_use]
     pub fn new(options: Arc<GeoJSONOptions>) -> Self {
         let synchronous_update = options.synchronous_update;
-        GeoJsonSourceOptions { options, url: None, inline: None, synchronous_update }
+        GeoJsonSourceOptions { options, input: None, synchronous_update }
     }
 
     /// Whether the source has GeoJSON to tile again when the style's
     /// projection changes: a URL to request it from, or the style's.
     #[must_use]
     pub fn tiles_again(&self) -> bool {
-        self.url.is_some() || self.inline.is_some()
+        self.input.is_some()
     }
 
     #[must_use]
@@ -242,7 +249,7 @@ impl StyleSourceType for GeoJsonSourceType {
         let mut put = |name: &str, value: serde_json::Value| {
             out.insert(name.to_owned(), value);
         };
-        if let Some(url) = &source.url {
+        if let Some(GeoJsonInput::Url(url)) = &source.input {
             put("data", url.as_str().into());
         }
         let options = &source.options;
@@ -285,8 +292,7 @@ impl GeoJsonSourceType {
     pub fn set_url(id: impl Into<String>, url: impl Into<String>) -> Edit {
         let url = url.into();
         Edit::update_source::<Self>(id, "a GeoJSON source", |data| {
-            data.options.url = Some(url);
-            data.options.inline = None;
+            data.options.input = Some(GeoJsonInput::Url(url));
             data.load += 1;
             true
         })

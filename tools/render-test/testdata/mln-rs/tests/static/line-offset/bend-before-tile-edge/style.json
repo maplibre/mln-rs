@@ -1,0 +1,34 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 64,
+      "description": "A turn outside the next tile’s buffer shifts the pattern on both sides of the tile edge."
+    }
+  },
+  "center": [0, 5.615985819],
+  "zoom": 5,
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "lineMetrics": true,
+      "data": {
+        "type": "LineString",
+        "coordinates": [[-4.21875, 2.460181181], [-4.21875, 5.615985819], [8.4375, 5.615985819]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "route",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-width": 8,
+        "line-dasharray": [2, 1],
+        "line-offset": 8
+      }
+    }
+  ]
+}

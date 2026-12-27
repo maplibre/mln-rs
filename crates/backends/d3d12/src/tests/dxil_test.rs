@@ -52,7 +52,13 @@ fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
                 let key = program.variant_key(uniforms, projection);
                 let compiled = compiler.compile(&key).expect("the program");
                 let reads = program.name.contains("Pulled")
-                    || ["SymbolSDFShader", "SymbolTextAndIconShader"].contains(&program.name);
+                    || [
+                        "SymbolSDFShader",
+                        "SymbolTextAndIconShader",
+                        "SymbolSDFBufferShader",
+                        "SymbolTextAndIconBufferShader",
+                    ]
+                    .contains(&program.name);
                 assert_eq!(compiled.reads_draw_offsets, reads, "{} {projection:?}", program.name);
             }
         }

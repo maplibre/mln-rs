@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 64,
+      "description": "A line crossing most of the world keeps its 8 px repeat at zoom 18."
+    }
+  },
+  "center": [20, 0],
+  "zoom": 18,
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "lineMetrics": true,
+      "data": {
+        "type": "LineString",
+        "coordinates": [[-170, 0], [170, 0]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "route",
+      "type": "line",
+      "source": "route",
+      "paint": {
+        "line-width": 2,
+        "line-dasharray": [2, 2]
+      }
+    }
+  ]
+}

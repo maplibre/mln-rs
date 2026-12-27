@@ -24,6 +24,7 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 pub struct Symbol;
 
 impl StyleLayerType for Symbol {
+    const REPAINT_ROWS: bool = true;
     const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("symbol", SourceKind::Geometry, true);
     const FILTER_READS_CAMERA: bool = true;
 
@@ -103,6 +104,7 @@ impl AsFormattedValue for Evaluated<Formatted> {
             Evaluated::Constant(c) => FormattedValue::Constant(c),
             Evaluated::CrossFaded(faded) => FormattedValue::Constant(&faded.to),
             Evaluated::PerFeature { expression, .. } => FormattedValue::Expression(expression),
+            Evaluated::Transition(transition) => transition.to.as_formatted_value(),
         }
     }
 }
@@ -191,6 +193,7 @@ impl SymbolLayerPaintPropertyOverrides {
 /// value is `default_value` where no section overrides it.
 pub(crate) fn format_section_override(default_value: Evaluated<crate::color::Color>, property_name: String) -> Expr {
     let default_value = match default_value {
+        Evaluated::Transition(transition) => return format_section_override(transition.to, property_name),
         Evaluated::Constant(color) => OverrideDefault::Constant(color),
         Evaluated::CrossFaded(faded) => OverrideDefault::Constant(faded.to),
         Evaluated::PerFeature { expression, .. } => OverrideDefault::Expression {
@@ -224,9 +227,20 @@ pub fn set_overrides(
                 Evaluated::PerFeature { expression: retained, default: SymbolPaintProperties::default_text_color() };
         }
     }
-    let override_ = format_section_override(std::mem::take(value), "text-color".to_owned());
-    *value = Evaluated::PerFeature {
+    *value = overridden_text_color(std::mem::take(value));
+}
+
+/// `value`, the text color, with the sections' overrides of it; of a
+/// transition, each side's.
+fn overridden_text_color(value: Evaluated<crate::color::Color>) -> Evaluated<crate::color::Color> {
+    if let Evaluated::Transition(transition) = value {
+        let crate::property::evaluated::Transition { from, to, progress, zoom } = *transition;
+        let (from, to) = (overridden_text_color(from), overridden_text_color(to));
+        return Evaluated::Transition(Box::new(crate::property::evaluated::Transition { from, to, progress, zoom }));
+    }
+    let override_ = format_section_override(value, "text-color".to_owned());
+    Evaluated::PerFeature {
         expression: PropertyExpression::new(Arc::new(override_)),
         default: SymbolPaintProperties::default_text_color(),
-    };
+    }
 }

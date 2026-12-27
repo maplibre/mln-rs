@@ -57,6 +57,33 @@ fn paint_choices_specialize_the_same_modules_in_property_order() {
 }
 
 #[test]
+fn uniform_circles_omit_the_feature_row_binding() {
+    let program = &mln_builtins::layers::circle::programs::CIRCLE_BUFFER;
+    let key = ShaderKey::new(program);
+    let mixed = program.variant_key([&program.properties[0]], key.projection());
+    let uniform = program.variant_key(program.properties, key.projection());
+    let stages = offline::load(&mixed).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&stages, &offline::load(&key).unwrap()));
+    // The rows are the only resource in the drawable uniform set.
+    let uses_rows = |words: &[u32]| {
+        let mut code = &words[5..];
+        while let Some(&first) = code.first() {
+            let (instruction, rest) = code.split_at((first >> 16) as usize);
+            if first & 0xffff == spirv::Op::Decorate as u32
+                && instruction[2] == spirv::Decoration::DescriptorSet as u32
+                && instruction[3] == mln_gfx::shaders::layout::DescriptorSetType::DrawableUniform.set_index()
+            {
+                return true;
+            }
+            code = rest;
+        }
+        false
+    };
+    assert!(uses_rows(&stages.vertex));
+    assert!(!uses_rows(&offline::load(&uniform).unwrap().vertex));
+}
+
+#[test]
 fn a_plugin_cannot_select_a_builtin_by_name() {
     let program = map_programs().find(|p| p.sources.glsl.is_some()).unwrap();
     let mut sources = program.sources;

@@ -69,7 +69,7 @@ Varyings main(",
 #if defined(HAS_UNIFORM_u_opacity)
     bool invisible = base_fade == 0.0 || input.a_projected_pos.x < -1e30;
 #else
-    float opacity = unpack_mix_float(input.a_opacity, drawableVector[ubo_index].opacity_t);
+    float opacity = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 12u, drawableVector[ubo_index].opacity_t);
     bool invisible = base_fade == 0.0 || opacity == 0.0 || input.a_projected_pos.x < -1e30;
 #endif
     // A quad that draws nothing goes to one point off screen, so it's never
@@ -126,12 +126,11 @@ Varyings main(",
     float2 a_offset = pos_offset.zw;
     float segment_angle = -input.a_projected_pos[2];
 
-    int is_size_zoom_constant = drawableVector[ubo_index].is_size_zoom_constant;
-    int is_size_feature_constant = drawableVector[ubo_index].is_size_feature_constant;
+
     float size;
-    if (is_size_zoom_constant == 0 && is_size_feature_constant == 0) {
-        size = lerp(a_size_min, a_size[1], drawableVector[ubo_index].size_t) / 128.0;
-    } else if (is_size_zoom_constant != 0 && is_size_feature_constant == 0) {
+    if (drawableVector[ubo_index].size_stops == 2) {
+        size = lerp(a_size_min, a_size.y, drawableVector[ubo_index].size_t) / 128.0;
+    } else if (drawableVector[ubo_index].size_stops == 1) {
         size = a_size_min / 128.0;
     } else {
         size = drawableVector[ubo_index].size;
@@ -236,12 +235,12 @@ macro_rules! symbol_sdf_vertex_tail {
 #if defined(HAS_UNIFORM_u_halo_width)
     float halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
 #else
-    float halo_width = unpack_mix_float(input.a_halo_width, drawableVector[ubo_index].halo_width_t);
+    float halo_width = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 16u, drawableVector[ubo_index].halo_width_t);
 #endif
 #if defined(HAS_UNIFORM_u_halo_blur)
     float halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
 #else
-    float halo_blur = unpack_mix_float(input.a_halo_blur, drawableVector[ubo_index].halo_blur_t);
+    float halo_blur = row_number(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 20u, drawableVector[ubo_index].halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     output.is_halo = is_halo ? 1 : 0;
@@ -250,10 +249,10 @@ macro_rules! symbol_sdf_vertex_tail {
     output.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
-    output.fill_color = unpack_mix_color(input.a_fill_color, drawableVector[ubo_index].fill_color_t);
+    output.fill_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 4u, drawableVector[ubo_index].fill_color_t);
 #endif
 #if !defined(HAS_UNIFORM_u_halo_color)
-    output.halo_color = unpack_mix_color(input.a_halo_color, drawableVector[ubo_index].halo_color_t);
+    output.halo_color = row_color(ROW_DATA, input.a_feature, drawableVector[ubo_index].row_layout, 8u, drawableVector[ubo_index].halo_color_t);
 #endif
 ",
             $($extra,)?
@@ -312,7 +311,7 @@ float4 main(Varyings input) : SV_Target {
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.anchor_inv_w);
+    return mln_fog_at(mln_light(color * (alpha * opacity), ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
 }
 "
         )
@@ -360,7 +359,7 @@ float4 main(Varyings input) : SV_Target {
 #else
     float ndotl = paintParams.light_ambient.w;
 #endif
-    return mln_fog(mln_light(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w);
+    return mln_fog_at(mln_light(texture_texture.Sample(texture_sampler, atlas_pos(input.tex_origin, input.tex)) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
 }
 "],
 };
@@ -386,7 +385,7 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    bool is_halo = drawableVector[ubo_index].draws_halo != 0 && (instance_id + first_instance) == 0u;
     bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons have no halo; cull them during the halo pass.
+    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
     if (is_halo && is_icon) {
         output.position = float4(-2.0, -2.0, -2.0, 1.0);
         return output;
@@ -397,20 +396,59 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (input.is_icon != 0) {
+        r"    if (input.planes != 0u) {
+        float4 texel = texture_icon_texture.SampleLevel(texture_icon_sampler, uv, 0.0);
+        float4 shaded = input.planes == 2u ? float4(fill_color) * texel.a : texel;
+        if (input.planes > 2u) {
+            // Compose the glyph in linear light before fading it as a unit.
+            float3 fg = float4(fill_color).rgb / max(float(fill_color.a), 0.000001);
+            float3 fgLinear = lerp(fg / 12.92, pow(max((fg + 0.055) / 1.055, 0.0), 2.4), step(0.04045, fg));
+            float4 tint = float4(fgLinear * float(fill_color.a), float(fill_color.a));
+            float4 result = 0.0;
+            float4 gradient = 0.0;
+            float2 coord = uv;
+            uint planes = input.planes;
+            for (;;) {
+                uint kind = planes & 3u;
+                // Filtering the two planes independently can round their sum above one.
+                float4 src = tint * min(texel.a, 1.0 - gradient.a);
+                if (kind != 2u) {
+                    float3 c = texel.rgb / max(texel.a, 0.000001);
+                    float3 rgb = lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
+                    src = float4(rgb * texel.a, texel.a);
+                }
+                if (kind == 3u) {
+                    gradient = src;
+                } else {
+                    src += gradient;
+                    gradient = 0.0;
+                    result = src + result * (1.0 - src.a);
+                }
+                planes >>= 2u;
+                if (planes == 0u) { break; }
+                coord.y += input.plane_step;
+                texel = texture_icon_texture.SampleLevel(texture_icon_sampler, coord, 0.0);
+            }
+            float3 c = result.rgb / max(result.a, 0.000001);
+            float3 rgb = lerp(c * 12.92, 1.055 * pow(max(c, 0.0), (1.0 / 2.4)) - 0.055, step(0.0031308, c));
+            shaded = float4(rgb * result.a, result.a);
+        }
+        shaded *= opacity;
 #ifdef PROJECTION_GLOBE
         float ndotl = mln_globe_ndotl(input.globe_normal);
 #else
         float ndotl = paintParams.light_ambient.w;
 #endif
-        return mln_fog(mln_light(texture_icon_texture.Sample(texture_icon_sampler, uv) * opacity, ndotl, props.lighting_mix), input.anchor_inv_w);
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
     }
 "
     };
 }
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
-    shared: symbol_sdf_varyings!("    nointerpolation int is_icon : TEXCOORD10;\n"),
+    shared: symbol_sdf_varyings!(
+        "    nointerpolation uint planes : TEXCOORD10;\n    nointerpolation float plane_step : TEXCOORD6;\n"
+    ),
     vertex: &[
         UNPACK_OPACITY,
         GROUND_VISIBILITY,
@@ -420,7 +458,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
             texsize: "is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize",
-            tail: symbol_sdf_vertex_tail!("    output.is_icon = int(is_icon);\n"),
+            tail: symbol_sdf_vertex_tail!("    output.planes = is_icon ? max(1u, uint(input.a_pixeloffset.x) | (uint(input.a_pixeloffset.y) << 15u)) : 0u;\n    output.plane_step = float(input.a_pixeloffset.z) / texsize.y;\n"),
         },
     ],
     fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],

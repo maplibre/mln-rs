@@ -88,7 +88,7 @@ void combined_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tilePr
     float4 light = props.light_dirs[0];
 
     // Calculate the angle between the light vector and the surface normal
-    float cang = acos((light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv)));
+    float cang = acos(clamp((light.z - dot(deriv, light.xy)) / sqrt(1.0 + dot(deriv, deriv)), -1.0, 1.0));
 
     cang = clamp(cang, 0.0, PI / 2.0);
 
@@ -275,7 +275,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (tileProps.num_lights == 0) {
-        return half4(mln_fog(float4(pixel), in.position.w, paintParams));
+        return half4(mln_fog_at(float4(pixel), in.position.w, in.position.xy, paintParams));
     }
 
     // The ground's frame, blended across the tile from its corners, turns
@@ -307,7 +307,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #else
     const float ndotl = paintParams.light_ambient.w;
 #endif
-    return half4(mln_fog(mln_light(float4(hillshade_color(deriv, tileProps, props)), ndotl, tileProps.lighting_mix, paintParams), in.position.w, paintParams));
+    return half4(mln_fog_at(mln_light(float4(hillshade_color(deriv, tileProps, props)), ndotl, tileProps.lighting_mix, paintParams), in.position.w, in.position.xy, paintParams));
 }
 "
     ),

@@ -1,0 +1,127 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "lines",
+          "line-width",
+          [
+            "get",
+            "other"
+          ]
+        ],
+        [
+          "wait",
+          500
+        ]
+      ],
+      "description": "Lines whose width alone varies by feature transition each from one width of their own to another: 6, 4 and 8 px, halfway through the 1000 ms transition after 500 ms."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "width": 2,
+              "other": 10
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  0.00030000000000000003
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "width": 6,
+              "other": 2
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  0.0
+                ],
+                [
+                  0.0008,
+                  0.0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "width": 10,
+              "other": 6
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0008,
+                  -0.00030000000000000003
+                ],
+                [
+                  0.0008,
+                  -0.00030000000000000003
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "lines",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-color": "#0000ff",
+        "line-width": [
+          "get",
+          "width"
+        ],
+        "line-width-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

@@ -6,7 +6,6 @@ use core::cell::UnsafeCell;
 use std::borrow::Cow;
 #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids mln-rs-style dependency")]
 use std::collections::HashMap;
-#[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids parking_lot dependency")]
 use std::sync::{Arc, LazyLock, RwLock};
 
 use mln_plugin::backend::{
@@ -203,9 +202,8 @@ impl AbiStyleView {
     fn new(host: HostClient, handle: u64) -> Self {
         let layers = match host.call_wire_no_req::<Vec<StyleViewLayerInfo>>(HostOp::StyleViewLayerInfos, handle) {
             Ok((v, _)) => v,
-            Err(_) => host
-                .call_wire_no_req::<Vec<String>>(HostOp::StyleViewLayers, handle)
-                .map(|(ids, _)| {
+            Err(_) => {
+                host.call_wire_no_req::<Vec<String>>(HostOp::StyleViewLayers, handle).map_or_default(|(ids, _)| {
                     ids.into_iter()
                         .map(|id| StyleViewLayerInfo {
                             id,
@@ -218,7 +216,7 @@ impl AbiStyleView {
                         })
                         .collect()
                 })
-                .unwrap_or_default(),
+            }
         };
         Self { host, handle, layers, members: MemberBorrowCache::new() }
     }

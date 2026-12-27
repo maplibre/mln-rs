@@ -29,13 +29,13 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_weight
     let weight = props.weight;
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
+    let weight = unpack_mix_float(row_quad(in.feature).zw, drawable.weight_t);
 #endif
 
 #ifdef HAS_UNIFORM_u_radius
-    let radius = props.radius;
+    let radius = min(props.radius, 2048.0);
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = min(unpack_mix_float(row_quad(in.feature).xy, drawable.radius_t), 2048.0);
 #endif
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
@@ -43,7 +43,7 @@ fn main(in: VertexInput) -> VertexOutput {
             $extrude,
             r"
 
-    let S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
+    let S = sqrt(max(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF)), 0.0)) / 3.0;
     let extrude = S * unscaled_extrude;
     let scaled_extrude = extrude * radius * drawable.extrude_scale;
 
@@ -58,7 +58,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let ele = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    let center_vector = projectToSphere(base, vec2<f32>(0.0, 0.0), projection);
+    let center_vector = projectToSphere(base + projection.translate, vec2<f32>(0.0, 0.0), projection);
     let corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale, projection);
     out.position = interpolateProjection(base + scaled_extrude, corner_vector, ele, projection);
 #else
@@ -144,6 +144,7 @@ fn main(in: VertexInput) -> VertexOutput {
     fragment: Some(concat!(
         r"
 struct FragmentInput {
+    @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
     @location(1) ray: vec3<f32>,
 };
@@ -190,7 +191,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         let closest = eye - ray * dot(eye, ray);
         ndotl = mln_globe_ndotl(closest - ray * sqrt(max(1.0 - dot(closest, closest), 0.0)));
     }
-    return mln_fog(mln_light(color, ndotl, ubo.lighting_mix), inv_w);
+    return mln_fog_at(mln_light(color, ndotl, ubo.lighting_mix), inv_w, in.position.xy);
 }
 "
     )),
@@ -227,12 +228,12 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HAS_UNIFORM_u_weight
     let weight = props.weight;
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
+    let weight = unpack_mix_float(row_quad(in.feature).zw, drawable.weight_t);
 #endif
 #ifdef HAS_UNIFORM_u_radius
     let radius = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let radius = unpack_mix_float(row_quad(in.feature).xy, drawable.radius_t);
 #endif
     let corner = vec2<f32>(in.corner);
     let startPos = vec2<f32>(in.start_pos);
@@ -253,9 +254,9 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
     out.edge = vec4<f32>(0.0, 0.0, 0.0, density);
 #ifdef HEATMAP_POLYGON
-    // Sign each fill by its unrounded clip-space orientation so the fragment
-    // shader negates slivers turned inside out by sub-pixel vertex snapping,
-    // cancelling the overlap of their neighbours.
+    // Fills wind clockwise. Reversed slivers from snapping or from the
+    // globe's horizon cancel overlapping neighbours. Only terrain folds
+    // add heat on both sides, so preserve their unsnapped orientation.
     if (corner.y == 0.0) {
 #ifdef TERRAIN
         let pa = projectTileWithElevation(startPos, in.ground_height.x, projection);
@@ -263,15 +264,7 @@ fn main(in: VertexInput) -> VertexOutput {
         let pc = projectTileWithElevation(vec2<f32>(in.third_pos), in.ground_height.z, projection);
         out.edge.w = select(-density, density, dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0);
 #else
-#ifdef PROJECTION_GLOBE
-        let pa = projectTileWithElevation(startPos, 0.0, projection);
-        let pb = projectTileWithElevation(endPos, 0.0, projection);
-        let pc = projectTileWithElevation(vec2<f32>(in.third_pos), 0.0, projection);
-        out.edge.w = select(-density, density, dot(cross(pb.xyw - pa.xyw, pc.xyw - pa.xyw), pa.xyw) > 0.0);
-#else
-        // Flat fills are emitted clockwise on screen (front_facing == false).
         out.edge.w = -density;
-#endif
 #endif
     }
 #endif
@@ -319,7 +312,8 @@ fn main(in: VertexInput) -> VertexOutput {
         let radiansPerUnit = 6.28318530718 * projection.tile_mercator_coords.z * circumferenceRatioAtTileY(midY, projection);
         scale = mix(scale, drawable.globe_extrude_scale / radiansPerUnit, projection.projection_transition);
 #endif
-        let sigma = max(radius, 1.0) * scale / 3.0;
+        let clampedRadius = clamp(radius, 1.0, 2048.0);
+        let sigma = clampedRadius * scale / 3.0;
         let isLine = corner.y >= 3.0;
         let len = length(delta) / sigma;
         // A strip reaches as far across as past its ends, by its density
@@ -333,7 +327,7 @@ fn main(in: VertexInput) -> VertexOutput {
         // quarter.
         offset.x *= select(0.5773503, 1.1547005, abs(corner.y) < 1.5);
         if (isLine) { offset = vec2<f32>(corner.x - sign(corner.x), corner.y - 5.0) * (0.5 * reach); }
-        shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (max(radius, 1.0) / 3.0);
+        shift = (axis * offset.x + vec2<f32>(-axis.y, axis.x) * offset.y) * (clampedRadius / 3.0);
         let ends = max(sign(vec2<f32>(corner.x, -corner.x)), vec2<f32>(0.0, 0.0)) * len;
         out.edge = vec4<f32>(ends + vec2<f32>(offset.x, -offset.x), offset.y, density);
         if (!isLine) {
@@ -347,7 +341,7 @@ fn main(in: VertexInput) -> VertexOutput {
     }
     let flatPos = pos + shift * drawable.extrude_scale;
 #ifdef PROJECTION_GLOBE
-    var sphere = projectToSphere(pos, pos, projection);
+    var sphere = projectToSphere(pos + projection.translate, pos, projection);
     if (corner.y != 0.0) {
         sphere = globeRotateVector(sphere, shift * drawable.globe_extrude_scale, projection);
     }
@@ -364,8 +358,7 @@ fn main(in: VertexInput) -> VertexOutput {
 #ifdef HEATMAP_POLYGON
 fn mass(uv: vec2<f32>) -> f32 {
     let coord = (uv * 32.0 + 0.5) / 33.0;
-    let packedMass = textureSampleLevel(integral, integral_sampler, coord, 0.0).rg;
-    return dot(packedMass, vec2<f32>(256.0, 1.0) / 1028.0);
+    return textureSampleLevel(integral, integral_sampler, coord, 0.0).r;
 }
 
 fn tail(t: f32, h: f32, dt: f32, dh: f32) -> f32 {

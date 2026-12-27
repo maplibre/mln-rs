@@ -54,7 +54,7 @@ impl Vertex {
 /// A line, or a piece of one that cutting left.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Line {
-    pub(super) points: Vec<Vertex>,
+    pub(super) points: Box<[Vertex]>,
     /// World units per meter, held constant across pieces of a line.
     pub(super) height_scale: f64,
     /// The length of the whole line.
@@ -63,6 +63,8 @@ pub(super) struct Line {
     /// tracks them only with line metrics.
     pub(super) start: f64,
     pub(super) end: f64,
+    /// Length change per unit of offset at the start of this piece.
+    pub(super) offset: f64,
 }
 
 /// A polygon's ring, or what cutting left of one.
@@ -123,12 +125,7 @@ impl Geometry {
     pub(super) fn shrink_to_fit(&mut self) {
         match self {
             Geometry::Points(points) => points.shrink_to_fit(),
-            Geometry::Lines(lines) => {
-                lines.shrink_to_fit();
-                for line in lines {
-                    line.points.shrink_to_fit();
-                }
-            }
+            Geometry::Lines(lines) => lines.shrink_to_fit(),
             Geometry::Polygons(polygons) => {
                 polygons.shrink_to_fit();
                 for polygon in polygons {

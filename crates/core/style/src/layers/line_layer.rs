@@ -7,6 +7,7 @@ use crate::types::LayerBlendType;
 pub struct Line;
 
 impl StyleLayerType for Line {
+    const REPAINT_ROWS: bool = true;
     const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("line", SourceKind::Geometry, true);
 
     type LayoutProperties = LineLayoutProperties<Unevaluated>;
