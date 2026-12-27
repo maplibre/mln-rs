@@ -4,6 +4,8 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
+#[cfg(any(target_family = "wasm", test))]
+mod bind_groups;
 #[cfg(target_family = "wasm")]
 mod borrowed_target;
 #[cfg(target_family = "wasm")]
