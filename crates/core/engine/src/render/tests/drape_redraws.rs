@@ -1299,7 +1299,7 @@ fn hidpi_drape_sizes_track_per_tile_screen_span_and_hysteresis() {
     assert!(map.sides().iter().all(|&(_, side)| side == 1024), "shrinks back to 1024 below 1126 px");
 
     // Pitched 2× view sizes near foreground tiles at 2048 and distant horizon tiles at 1024.
-    map.transform.jump_to(&CameraOptions { zoom: Some(8.0), pitch: Some(75.0), ..Default::default() });
+    map.transform.jump_to(&CameraOptions { zoom: Some(8.4), pitch: Some(75.0), ..Default::default() });
     map.settle();
     let sides: Vec<u32> = map.sides().into_iter().map(|(_, side)| side).collect();
     assert!(sides.contains(&2048), "expected 2048 for near pitched tiles: {sides:?}");

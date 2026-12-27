@@ -166,10 +166,13 @@ fn tile_distance_sq(tile: OverscaledTileID, center: (f64, f64), globe: bool) -> 
     dx * dx + dy * dy
 }
 
-/// The largest drape side allowed for terrain tiles of `tile_size` pixels on a
-/// device whose textures have at most `max_texture_size` texels a side.
-pub(crate) fn max_drape_size(tile_size: u16, max_texture_size: u32) -> u32 {
-    u32::from(tile_size).saturating_mul(4).min(MAX_DRAPE_SIZE).min(max_texture_size).max(1)
+/// The largest drape side allowed for terrain tiles of `tile_size` pixels at
+/// `pixel_ratio` on a device whose textures have at most `max_texture_size`
+/// texels a side: `2 × tile_size` on 1× displays, scaling up to `4 × tile_size`
+/// (capped at [`MAX_DRAPE_SIZE`]) on high-DPI displays.
+pub(crate) fn max_drape_size(tile_size: u16, pixel_ratio: f32, max_texture_size: u32) -> u32 {
+    let mult = if pixel_ratio > 1.0 { 4 } else { 2 };
+    u32::from(tile_size).saturating_mul(mult).min(MAX_DRAPE_SIZE).min(max_texture_size).max(1)
 }
 
 /// Physical screen span in device pixels of `tile` in `view` projected through
@@ -207,18 +210,18 @@ fn tile_physical_span_px(
         1.0
     };
 
-    // In planar perspective views, scale by the nearest corner's clip-space w
-    // on the center-elevation plane. At pitch 0, w == camera_to_center_distance
-    // everywhere on screen so panning and rotating never change the span.
+    // In planar perspective views, scale by the tile center's clip-space w on
+    // the center-elevation plane (clamped to [0.5, 1.5], since terrain tile
+    // LOD already subdivides near tiles as scale doubles). At pitch 0,
+    // w == camera_to_center_distance everywhere on screen so panning and
+    // rotating never change the span.
     let persp = if t < 1.0 {
         let m = *proj_matrix * tile_matrix;
         let base_w = m.w_axis.w + m.z_axis.w * view.center_altitude();
-        let dx = m.x_axis.w * ext;
-        let dy = m.y_axis.w * ext;
-        let min_w = base_w.min(base_w + dx).min(base_w + dy).min(base_w + dx + dy);
+        let center_w = base_w + (m.x_axis.w + m.y_axis.w) * (ext * 0.5);
         let near = view.near_z().max(1e-6);
         let mercator_persp =
-            if min_w <= near { 4.0 } else { (view.camera_to_center_distance() / min_w).clamp(0.25, 4.0) };
+            if center_w <= near { 1.5 } else { (view.camera_to_center_distance() / center_w).clamp(0.5, 1.5) };
         1.0 + (1.0 - t) * (mercator_persp - 1.0)
     } else {
         1.0
@@ -230,8 +233,14 @@ fn tile_physical_span_px(
 /// Target power-of-two drape side for a tile whose physical screen span is
 /// `physical_px`, preserving `current_side` inside the hysteresis band to
 /// avoid boundary thrashing.
-fn drape_size_for_span(tile_size: u16, physical_px: f64, current_side: Option<u32>, max_texture_size: u32) -> u32 {
-    let max_side = max_drape_size(tile_size, max_texture_size);
+fn drape_size_for_span(
+    tile_size: u16,
+    pixel_ratio: f32,
+    physical_px: f64,
+    current_side: Option<u32>,
+    max_texture_size: u32,
+) -> u32 {
+    let max_side = max_drape_size(tile_size, pixel_ratio, max_texture_size);
     // Keep at least 2× `tile_size` as the baseline drape floor so bilinear
     // resampling across 3D terrain slopes and globe curvature stays sharp on
     // 1× displays.
@@ -638,10 +647,10 @@ impl Drapes {
                 let kept = kept.swap_remove(index);
                 transform.tile_projections = kept.transform.tile_projections.recycle();
                 let current = (kept.target_size > 0).then_some(kept.target_size);
-                let target_size = drape_size_for_span(cover.tile_size, span, current, max_texture_size);
+                let target_size = drape_size_for_span(cover.tile_size, pixel_ratio, span, current, max_texture_size);
                 Drape { transform, target_size, ..kept }
             } else {
-                let target_size = drape_size_for_span(cover.tile_size, span, None, max_texture_size);
+                let target_size = drape_size_for_span(cover.tile_size, pixel_ratio, span, None, max_texture_size);
                 Drape {
                     tile: tile.id,
                     transform,
@@ -1633,27 +1642,31 @@ mod tests {
     /// physical screen span with hysteresis.
     #[test]
     fn drape_size_tracks_screen_span_with_hysteresis_and_device_cap() {
-        assert_eq!(2048, max_drape_size(512, 16384));
-        assert_eq!(512, max_drape_size(128, 16384));
-        assert_eq!(1024, max_drape_size(512, 1024));
-        assert_eq!(1, max_drape_size(512, 0));
+        assert_eq!(1024, max_drape_size(512, 1.0, 16384));
+        assert_eq!(2048, max_drape_size(512, 2.0, 16384));
+        assert_eq!(512, max_drape_size(128, 2.0, 16384));
+        assert_eq!(1024, max_drape_size(512, 2.0, 1024));
+        assert_eq!(1, max_drape_size(512, 2.0, 0));
 
-        // Fresh tiles keep the 2× tile_size floor (1024 for 512 px tiles) and
+        // 1× displays stay capped at 2× tile_size even if perspective span exceeds 1280 px.
+        assert_eq!(1024, drape_size_for_span(512, 1.0, 2000.0, None, 4096));
+
+        // Fresh high-DPI tiles keep the 2× tile_size floor (1024 for 512 px tiles) and
         // step up to 2048 once physical span exceeds 1.25× (1280 px).
-        assert_eq!(1024, drape_size_for_span(512, 512.0, None, 4096));
-        assert_eq!(1024, drape_size_for_span(512, 1280.0, None, 4096));
-        assert_eq!(2048, drape_size_for_span(512, 1281.0, None, 4096));
-        assert_eq!(2048, drape_size_for_span(512, 3200.0, None, 4096));
+        assert_eq!(1024, drape_size_for_span(512, 2.0, 512.0, None, 4096));
+        assert_eq!(1024, drape_size_for_span(512, 2.0, 1280.0, None, 4096));
+        assert_eq!(2048, drape_size_for_span(512, 2.0, 1281.0, None, 4096));
+        assert_eq!(2048, drape_size_for_span(512, 3.0, 3200.0, None, 4096));
 
         // Existing 2048 tile stays 2048 in the deadband (1126..=1280), shrinks at <=1126.
-        assert_eq!(2048, drape_size_for_span(512, 1200.0, Some(2048), 4096));
-        assert_eq!(2048, drape_size_for_span(512, 1127.0, Some(2048), 4096));
-        assert_eq!(1024, drape_size_for_span(512, 1126.0, Some(2048), 4096));
+        assert_eq!(2048, drape_size_for_span(512, 2.0, 1200.0, Some(2048), 4096));
+        assert_eq!(2048, drape_size_for_span(512, 2.0, 1127.0, Some(2048), 4096));
+        assert_eq!(1024, drape_size_for_span(512, 2.0, 1126.0, Some(2048), 4096));
 
         // Existing 1024 tile stays 1024 in the deadband, grows at >1280, never drops below floor.
-        assert_eq!(1024, drape_size_for_span(512, 1200.0, Some(1024), 4096));
-        assert_eq!(2048, drape_size_for_span(512, 1281.0, Some(1024), 4096));
-        assert_eq!(1024, drape_size_for_span(512, 400.0, Some(1024), 4096));
+        assert_eq!(1024, drape_size_for_span(512, 2.0, 1200.0, Some(1024), 4096));
+        assert_eq!(2048, drape_size_for_span(512, 2.0, 1281.0, Some(1024), 4096));
+        assert_eq!(1024, drape_size_for_span(512, 2.0, 400.0, Some(1024), 4096));
     }
 
     /// The bytes of three tiles' two drapes each, of `sizes`, and of the
