@@ -796,14 +796,11 @@ impl Layer for RenderFillLayer {
     ) {
         let layer_id = cx.base.style.base().id.as_str();
         let layer = &*cx.values.evaluated;
-        let tile_clip = cx.res.caps().shader_tile_clip
-            && !cx.frame.is_drape()
-            && !cx.frame.view.is_globe()
-            && !cx.frame.terrain
-            && !cx.has_clip_occluders()
-            && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
+        let can_tile_clip =
+            cx.res.caps().shader_tile_clip && !cx.frame.is_drape() && !cx.frame.view.is_globe() && !cx.frame.terrain;
         for &tile in render_tiles {
             let tile_id = tile.draw_id();
+            let tile_clip = can_tile_clip && tile.mask().is_whole();
             let Some(render_data) = tile.data_for_pass(Pass::Translucent) else {
                 continue;
             };
@@ -838,9 +835,17 @@ impl Layer for RenderFillLayer {
                 let Some(blocks) = uniforms.blocks(draw, outline, &cx.res) else {
                     continue;
                 };
-                // The draws draw in the order their meshes were made.
+                // When flat tiles clip in the shader rather than per-tile
+                // stencil masks, draw all fills before outlines so opaque fills
+                // and translucent outlines do not alternate viewport depth
+                // ranges or pipelines on every tile in the translucent pass.
+                // On stencil-clipped views (such as the globe), keep each
+                // tile's fill and outline adjacent so they share one stencil
+                // reference and bundle run.
+                let order =
+                    if can_tile_clip && !outline { draw.mesh.seq().saturating_sub(i64::MAX) } else { draw.mesh.seq() };
                 let tile_draw = Draw {
-                    order: draw.mesh.seq(),
+                    order,
                     opaque,
                     depth: Depth::Layer { sub_layer: draw.sub_layer, mask: draw.depth },
                     clip: !draw_tile_clip,
