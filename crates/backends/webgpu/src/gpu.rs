@@ -1,7 +1,7 @@
 //! The [`Gpu`] interface directly on the browser's WebGPU API.
 
 use std::any::Any;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
@@ -34,7 +34,6 @@ use super::js::{
     self, COPY_BUFFER_ALIGNMENT, COPY_BYTES_PER_ROW_ALIGNMENT, Handle, NO_FORMAT, bgl_kind, buffer_usage, cmd,
     shader_stage, texture_usage,
 };
-use crate::bind_groups::BindGroupCache;
 use crate::index_table::IndexTable;
 use crate::writes::Writes;
 
@@ -48,10 +47,8 @@ const UNIFORM_PAGE: u32 = 64 << 10;
 /// blocks) so per-frame uploads coalesce into fewer `queue.writeBuffer` calls.
 const STORAGE_PAGE: u32 = 128 << 10;
 
-/// Draw-run length at which a render bundle is recorded on first sight: the
-/// three-call bundle wrapper is negligible next to encoding 8+ draws, avoiding
-/// double encoding when the visible tile set changes every few frames.
-const IMMEDIATE_BUNDLE_DRAWS: usize = 8;
+/// Minimum bind-group table length before pruning dead [`Weak`] entries.
+const BIND_GROUPS_GC_MIN: usize = 512;
 
 /// Storage+vertex usage for vertex buffers read as storage buffers.
 const VERTEX_USAGES: u32 = buffer_usage::VERTEX | buffer_usage::STORAGE;
@@ -422,7 +419,7 @@ struct Readback {
 struct BoundResources {
     vertex_buffers: Vec<(u32, u32, u32)>,
     index_buffer: Option<u32>,
-    groups: [Option<u32>; 2],
+    groups: [Option<Rc<Handle>>; 2],
     layouts: [u32; 2],
 }
 
@@ -430,7 +427,7 @@ impl BoundResources {
     fn clear(&mut self) {
         self.vertex_buffers.clear();
         self.index_buffer = None;
-        self.groups = [None; 2];
+        self.groups = [None, None];
         self.layouts = [0; 2];
     }
 }
@@ -451,8 +448,6 @@ struct OpenPass {
     sample_count: u8,
     bound: BoundResources,
     pending_dynamic: Option<PendingDynamic>,
-    last_stencil_ref: Option<u8>,
-    last_blend_constant: Option<Rgba>,
     max_index: Option<u32>,
 }
 
@@ -460,8 +455,6 @@ impl OpenPass {
     fn forget_state(&mut self) {
         self.state.forget();
         self.bound.clear();
-        self.last_stencil_ref = None;
-        self.last_blend_constant = None;
     }
 
     fn forget_bundle_state(&mut self) {
@@ -488,7 +481,8 @@ pub struct WebGpu {
     samplers: SlotMap<SamplerId, (Handle, bool)>,
     shaders: SlotMap<ShaderId, Shader>,
     bind_group_layouts: HashMap<Vec<u32>, Rc<Handle>>,
-    bind_groups: BindGroupCache<ResourceId, Rc<Handle>>,
+    bind_groups: HashMap<Box<[u32]>, Weak<Handle>>,
+    bind_groups_gc_threshold: usize,
     layout_tags: LayoutTags,
     pipelines: SlotMap<PipelineId, Pipeline>,
     bindings: SlotMap<BindingsId, Bindings>,
@@ -544,7 +538,8 @@ impl WebGpu {
             samplers: SlotMap::with_key(),
             shaders: SlotMap::with_key(),
             bind_group_layouts: HashMap::default(),
-            bind_groups: BindGroupCache::default(),
+            bind_groups: HashMap::default(),
+            bind_groups_gc_threshold: BIND_GROUPS_GC_MIN,
             layout_tags: LayoutTags::default(),
             pipelines: SlotMap::with_key(),
             bindings: SlotMap::with_key(),
@@ -674,9 +669,13 @@ impl WebGpu {
             return Ok(());
         };
         if let Some(pending) = open.pending_dynamic.take() {
-            let stencil_reference = pending.stencil_reference.or(open.last_stencil_ref).unwrap_or(0);
-            let blend_constant =
-                pending.blend_constant.or(open.last_blend_constant).unwrap_or_else(|| Rgba::new(0.0, 0.0, 0.0, 0.0));
+            let prev = open.state.dynamic();
+            let stencil_reference =
+                pending.stencil_reference.or_else(|| prev.map(|d| d.stencil_reference)).unwrap_or(0);
+            let blend_constant = pending
+                .blend_constant
+                .or_else(|| prev.map(|d| d.blend_constant))
+                .unwrap_or_else(|| Rgba::new(0.0, 0.0, 0.0, 0.0));
             let dynamic = DynamicState {
                 depth_range: pending.depth_range,
                 scissor: pending.scissor,
@@ -684,8 +683,6 @@ impl WebGpu {
                 blend_constant,
                 line_width: 1.0,
             };
-            open.last_stencil_ref = Some(stencil_reference);
-            open.last_blend_constant = Some(blend_constant);
             let changes = open.state.update_dynamic(dynamic);
             if let Some((min, max)) = changes.depth_range {
                 let size = open.state.target.size;
@@ -730,12 +727,7 @@ impl WebGpu {
                 color: open.color_format.map(|f| (f, open.sample_count)),
                 depth_stencil: open.depth_stencil_format.map(|f| (f, open.sample_count)),
             };
-            let lookup = if pending_draws.len() >= IMMEDIATE_BUNDLE_DRAWS {
-                bundles.lookup_immediate(formats, pending_draws)
-            } else {
-                bundles.lookup(formats, pending_draws)
-            };
-            match lookup {
+            match bundles.lookup(formats, pending_draws) {
                 bundles::Lookup::Hit(bundle) => {
                     recorded.push(Rc::clone(bundle));
                     emit(cmd_buf, &[cmd::EXECUTE_BUNDLE, bundle.id()]);
@@ -855,7 +847,7 @@ fn encode_draw_run(
         if ids.bindings != Some(draw.bindings) {
             ids.bindings = Some(draw.bindings);
             if bound.layouts[0] != bindings.layouts[0] {
-                bound.groups = [None; 2];
+                bound.groups = [None, None];
                 bound.layouts = bindings.layouts;
             } else if bound.layouts[1] != bindings.layouts[1] {
                 bound.groups[1] = None;
@@ -864,8 +856,8 @@ fn encode_draw_run(
             for group in &bindings.groups {
                 let slot = group.slot as usize;
                 let id = group.group.id();
-                if bound.groups[slot] != Some(id) {
-                    bound.groups[slot] = Some(id);
+                if bound.groups[slot].as_deref().map(Handle::id) != Some(id) {
+                    bound.groups[slot] = Some(Rc::clone(&group.group));
                     emit(out, &[cmd::SET_BIND_GROUP, group.slot, id]);
                 }
             }
@@ -1379,14 +1371,24 @@ impl Gpu for WebGpu {
                 &lookup,
             )?
         };
-        let Self { device, buffers, textures, samplers, shaders, bind_groups, bindings, dependents, .. } = self;
+        let Self {
+            device,
+            buffers,
+            textures,
+            samplers,
+            shaders,
+            bind_groups,
+            bind_groups_gc_threshold,
+            bindings,
+            dependents,
+            ..
+        } = self;
         let shader = shaders.require(desc.shader)?;
         let (buf_reads, tex_reads) = shader.reads.split_at(shader.buffer_count);
         let mut groups = Vec::with_capacity(2);
         let layouts =
             [shader.buffers.as_deref().map_or(0, Handle::id), shader.textures.as_deref().map_or(0, Handle::id)];
         let mut data = Vec::new();
-        let mut deps = Vec::new();
         for (slot, layout, reads) in [
             (declaration::BUFFER_GROUP, shader.buffers.as_deref(), buf_reads),
             (declaration::TEXTURE_GROUP, shader.textures.as_deref(), tex_reads),
@@ -1394,8 +1396,9 @@ impl Gpu for WebGpu {
             let Some(layout) = layout else {
                 continue;
             };
+            let layout_id = layout.id();
             data.clear();
-            deps.clear();
+            data.push(layout_id);
             for &read in reads {
                 let missing = || GpuError::Invalid(format!("{} has no entry for {read:?}", shader.program.name));
                 match read {
@@ -1409,29 +1412,28 @@ impl Gpu for WebGpu {
                             (buffer.offset + offset) as u32,
                             size as u32,
                         ]);
-                        deps.push(ResourceId::Buffer(buf_id));
                     }
                     ShaderBinding::Texture { slot, .. } => {
                         let (tex_id, sampler_id) = desc.texture(slot).ok_or_else(missing)?;
                         let (sampler_binding, binding) = declaration::texture_bindings(slot);
                         if shader.program.textures[slot.index()].sampled() {
                             data.extend([sampler_binding, 1, samplers.require(sampler_id)?.0.id(), 0, 0]);
-                            deps.push(ResourceId::Sampler(sampler_id));
                         }
                         data.extend([binding, 1, textures.require(tex_id)?.view, 0, 0]);
-                        deps.push(ResourceId::Texture(tex_id));
                     }
                 }
             }
-            let dev = device.id();
-            let layout_id = layout.id();
-            let group = bind_groups.get_or_insert(
-                layout_id,
-                &data,
-                &deps,
-                |group| Rc::strong_count(group) == 1,
-                || Rc::new(Handle::new(js::create_bind_group(dev, layout_id, &data))),
-            );
+            let group = if let Some(existing) = bind_groups.get(data.as_slice()).and_then(Weak::upgrade) {
+                existing
+            } else {
+                if bind_groups.len() >= *bind_groups_gc_threshold {
+                    bind_groups.retain(|_, weak| weak.strong_count() > 0);
+                    *bind_groups_gc_threshold = (bind_groups.len() * 2).max(BIND_GROUPS_GC_MIN);
+                }
+                let created = Rc::new(Handle::new(js::create_bind_group(device.id(), layout_id, &data[1..])));
+                bind_groups.insert(data.as_slice().into(), Rc::downgrade(&created));
+                created
+            };
             groups.push(BindGroup { slot, group });
         }
         let tags = BindingsTags { shader: desc.shader, elements };
@@ -1472,7 +1474,6 @@ impl Gpu for WebGpu {
         self.flush_pass()?;
         self.dependents.destroy(resource)?;
         self.bundles.evict_resource(resource);
-        self.bind_groups.evict_dep(resource);
         match resource {
             ResourceId::Buffer(id) => {
                 if let Some(buf) = self.buffers.remove(id) {
@@ -1497,7 +1498,13 @@ impl Gpu for WebGpu {
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
             ResourceId::Pipeline(id) => drop(self.pipelines.remove(id)),
-            ResourceId::Bindings(id) => drop(self.bindings.remove(id)),
+            ResourceId::Bindings(id) => {
+                if let Some(open) = &mut self.pass {
+                    open.state.bindings = None;
+                    open.bound.groups = [None, None];
+                }
+                drop(self.bindings.remove(id));
+            }
             ResourceId::Geometry(id) => drop(self.geometries.remove(id)),
             ResourceId::Readback(id) => {
                 if let Some(rb) = self.readbacks.remove(id) {
@@ -1595,8 +1602,6 @@ impl Gpu for WebGpu {
             sample_count,
             bound: BoundResources::default(),
             pending_dynamic: None,
-            last_stencil_ref: Some(0),
-            last_blend_constant: Some(Rgba::new(0.0, 0.0, 0.0, 0.0)),
             max_index: None,
         });
         Ok(())

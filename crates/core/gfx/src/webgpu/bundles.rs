@@ -150,7 +150,12 @@ impl<F: Copy + Eq + Hash, B> BundleCache<F, B> {
         self.clear();
     }
 
-    fn lookup_slot(&mut self, hash: u64, formats: BundleFormats<F>, draws: &[BundleDraw]) -> Option<usize> {
+    /// Looks up `(formats, draws)` without heap allocation on a cache hit.
+    pub fn lookup(&mut self, formats: BundleFormats<F>, draws: &[BundleDraw]) -> Lookup<'_, B> {
+        if self.disabled {
+            return Lookup::FirstSight;
+        }
+        let hash = self.hash_run(formats, draws);
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let hit_slot = self.buckets.get(&hash).and_then(|slots| {
@@ -161,40 +166,10 @@ impl<F: Copy + Eq + Hash, B> BundleCache<F, B> {
                     .is_some_and(|entry| entry.formats == formats && entry.draws.as_slice() == draws)
             })
         });
-        if let Some(slot) = hit_slot
-            && let Some(Some(entry)) = self.entries.get_mut(slot)
-        {
-            entry.last_used = tick;
-            return Some(slot);
-        }
-        None
-    }
+        if let Some(slot) = hit_slot {
+            if let Some(Some(entry)) = self.entries.get_mut(slot) {
+                entry.last_used = tick;
 
-    /// Looks up `(formats, draws)` without heap allocation on a cache hit,
-    /// promoting immediately on a cache miss (skipping 2-hit hysteresis).
-    pub fn lookup_immediate(&mut self, formats: BundleFormats<F>, draws: &[BundleDraw]) -> Lookup<'_, B> {
-        if self.disabled {
-            return Lookup::FirstSight;
-        }
-        let hash = self.hash_run(formats, draws);
-        if let Some(slot) = self.lookup_slot(hash, formats, draws) {
-            if let Some(Some(entry)) = self.entries.get(slot) {
-                return Lookup::Hit(&entry.bundle);
-            }
-            Lookup::FirstSight
-        } else {
-            Lookup::Promote { hash }
-        }
-    }
-
-    /// Looks up `(formats, draws)` without heap allocation on a cache hit.
-    pub fn lookup(&mut self, formats: BundleFormats<F>, draws: &[BundleDraw]) -> Lookup<'_, B> {
-        if self.disabled {
-            return Lookup::FirstSight;
-        }
-        let hash = self.hash_run(formats, draws);
-        if let Some(slot) = self.lookup_slot(hash, formats, draws) {
-            if let Some(Some(entry)) = self.entries.get(slot) {
                 return Lookup::Hit(&entry.bundle);
             }
             Lookup::FirstSight
@@ -322,42 +297,5 @@ impl<F: Copy + Eq + Hash, B> BundleCache<F, B> {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn draw(global_index: u32) -> BundleDraw {
-        BundleDraw {
-            pipeline: PipelineId::default(),
-            bindings: BindingsId::default(),
-            geometry: GeometryId::default(),
-            first_index: 0,
-            index_count: 6,
-            base_vertex: 0,
-            first_instance: 0,
-            instance_count: 1,
-            global_index,
-        }
-    }
-
-    #[test]
-    fn lookup_immediate_promotes_on_first_sight_and_hits_after_insert() {
-        let mut cache = BundleCache::<u32, u32>::default();
-        let formats = BundleFormats { color: Some(1), depth_stencil: None };
-        let draws = [draw(0), draw(1)];
-
-        let hash = match cache.lookup_immediate(formats, &draws) {
-            Lookup::Promote { hash } => hash,
-            Lookup::FirstSight | Lookup::Hit(_) => panic!("expected immediate promotion on miss"),
-        };
-        assert_eq!(*cache.insert(hash, formats, &draws, 42), 42);
-        assert!(matches!(cache.lookup_immediate(formats, &draws), Lookup::Hit(&42)));
-        assert!(matches!(cache.lookup(formats, &draws), Lookup::Hit(&42)));
-
-        cache.disable();
-        assert!(matches!(cache.lookup_immediate(formats, &draws), Lookup::FirstSight));
     }
 }

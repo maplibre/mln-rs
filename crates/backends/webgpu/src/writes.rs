@@ -54,8 +54,8 @@ impl Pending {
         self.writes.iter().any(|w| w.buffer == buffer && w.offset < offset + len && offset < w.offset + w.len)
     }
 
-    /// Merges the writes into runs and returns the upload's total size.
-    fn plan(&mut self) -> u64 {
+    /// Merges the writes into contiguous runs.
+    fn plan(&mut self) {
         let Self { writes, order, runs, .. } = self;
         order.clear();
         order.extend(0..writes.len());
@@ -63,7 +63,6 @@ impl Pending {
             (writes[a].buffer, writes[a].offset, a).cmp(&(writes[b].buffer, writes[b].offset, b))
         });
         runs.clear();
-        let mut size = 0;
         for (n, &i) in order.iter().enumerate() {
             let w = &writes[i];
             if let Some(run) = runs.last_mut()
@@ -72,31 +71,28 @@ impl Pending {
             {
                 let end = run.offset + run.len;
                 run.overlapping |= w.offset < end;
-                let grown = (w.offset + w.len).saturating_sub(end);
-                run.len += grown;
+                run.len += (w.offset + w.len).saturating_sub(end);
                 run.writes.end = n + 1;
-                size += grown;
             } else {
                 runs.push(Run { offset: w.offset, len: w.len, writes: n..n + 1, overlapping: false });
-                size += w.len;
             }
         }
         for run in runs.iter().filter(|run| run.overlapping) {
             order[run.writes.clone()].sort_unstable();
         }
-        size
     }
 
     /// Merges adjacent and overlapping writes into contiguous slices inside
     /// `self.data`, packing `[data_offset, buffer, buffer_offset, size]`
     /// quadruples into `cmds` for a single batched JS `writeBuffer` loop.
     /// Single-write runs point directly at their original slice in `self.data`.
-    fn prepare_writes(&mut self, cmds: &mut Vec<u32>) -> u64 {
-        let size = self.plan();
+    /// Returns `true` if `cmds` is non-empty.
+    fn prepare_writes(&mut self, cmds: &mut Vec<u32>) -> bool {
         cmds.clear();
-        if size == 0 {
-            return 0;
+        if self.writes.is_empty() {
+            return false;
         }
+        self.plan();
         let Self { data, writes, order, runs } = self;
         cmds.reserve(runs.len() * 4);
         for run in runs.iter() {
@@ -118,7 +114,7 @@ impl Pending {
             };
             cmds.extend([src_at, buffer, run.offset as u32, run.len as u32]);
         }
-        size
+        true
     }
 
     #[cfg(target_family = "wasm")]
@@ -196,7 +192,7 @@ mod upload {
         /// encoder while keeping merged adjacent/overlapping writes ordered
         /// before subsequent queue operations and command submissions.
         pub(crate) fn flush(&mut self, queue: u32) {
-            if self.pending.prepare_writes(&mut self.cmds) == 0 {
+            if !self.pending.prepare_writes(&mut self.cmds) {
                 return;
             }
             js::write_buffers(queue, &self.pending.data, &self.cmds);
@@ -210,33 +206,32 @@ mod upload {
 mod tests {
     use super::*;
 
-    fn upload(writes: &[(u32, u64, &[u8])]) -> (Vec<(u32, u64, Vec<u8>)>, u64) {
+    fn upload(writes: &[(u32, u64, &[u8])]) -> Vec<(u32, u64, Vec<u8>)> {
         let padded: Vec<_> = writes.iter().map(|&(b, o, d)| (b, o, d, d.len() as u64)).collect();
         upload_padded(&padded)
     }
 
-    fn upload_padded(writes: &[(u32, u64, &[u8], u64)]) -> (Vec<(u32, u64, Vec<u8>)>, u64) {
+    fn upload_padded(writes: &[(u32, u64, &[u8], u64)]) -> Vec<(u32, u64, Vec<u8>)> {
         let mut pending = Pending::default();
         for &(b, o, d, padded) in writes {
             pending.gather(b, o, d, padded);
         }
         let mut cmds = Vec::new();
-        let size = pending.prepare_writes(&mut cmds);
-        let runs = cmds
-            .as_chunks::<4>()
+        let has_writes = pending.prepare_writes(&mut cmds);
+        assert_eq!(has_writes, !writes.is_empty());
+        cmds.as_chunks::<4>()
             .0
             .iter()
             .map(|c| {
                 let (at, buffer, offset, len) = (c[0] as usize, c[1], u64::from(c[2]), c[3] as usize);
                 (buffer, offset, pending.data[at..at + len].to_vec())
             })
-            .collect();
-        (runs, size)
+            .collect()
     }
 
     #[test]
     fn merges_touching_writes_into_one_copy() {
-        let (runs, size) = upload(&[
+        let runs = upload(&[
             (1, 8, &[3, 3, 3, 3]),
             (0, 0, &[1, 1, 1, 1]),
             (1, 0, &[2, 2, 2, 2, 2, 2, 2, 2]),
@@ -246,12 +241,11 @@ mod tests {
             runs,
             [(0, 0, vec![1, 1, 1, 1]), (0, 8, vec![4, 4, 4, 4]), (1, 0, vec![2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3])]
         );
-        assert_eq!(size, 20);
     }
 
     #[test]
     fn later_writes_win_where_they_overlap() {
-        let (runs, _) = upload(&[
+        let runs = upload(&[
             (0, 4, &[1, 1, 1, 1, 1, 1, 1, 1]),
             (0, 0, &[2, 2, 2, 2, 2, 2, 2, 2]),
             (0, 8, &[3, 3, 3, 3]),
@@ -262,9 +256,8 @@ mod tests {
 
     #[test]
     fn padding_joins_writes_to_neighboring_slots() {
-        let (runs, size) = upload_padded(&[(0, 0, &[1, 1, 1, 1], 8), (0, 8, &[2, 2, 2, 2], 8)]);
+        let runs = upload_padded(&[(0, 0, &[1, 1, 1, 1], 8), (0, 8, &[2, 2, 2, 2], 8)]);
         assert_eq!(runs, [(0, 0, vec![1, 1, 1, 1, 0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0])]);
-        assert_eq!(size, 16);
     }
 
     #[test]
@@ -273,8 +266,7 @@ mod tests {
         pending.gather(7, 16, &[10, 20, 30, 40], 4);
         let initial_len = pending.data.len();
         let mut cmds = Vec::new();
-        let size = pending.prepare_writes(&mut cmds);
-        assert_eq!(size, 4);
+        assert!(pending.prepare_writes(&mut cmds));
         assert_eq!(pending.data.len(), initial_len);
         assert_eq!(cmds, [0, 7, 16, 4]);
     }

@@ -560,6 +560,9 @@ impl Layer for RenderLineLayer {
             && !cx.frame.view.is_globe()
             && !cx.frame.terrain;
         for tile in render_tiles {
+            if tile.mask().is_empty() {
+                continue;
+            }
             let tile_id = tile.draw_id();
             let tile_clip = can_tile_clip && tile.mask().is_whole();
 
