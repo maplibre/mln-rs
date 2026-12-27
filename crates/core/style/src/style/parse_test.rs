@@ -149,9 +149,9 @@ fn svg_sprites_need_experimental_style() {
                 "url": "https://example.com/{name}.svg",
                 "org.maplibre.mlnrs:assets": {
                     "airport": "https://example.com/airport.svg",
-                    "dot": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>",
+                    "dot": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%2F%3E",
                     "badge": {
-                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"/>",
+                        "url": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%2F%3E",
                         "sdf": false,
                         "stretchX": [[4, 20]],
                         "content": [4, 4, 20, 20],
@@ -198,21 +198,40 @@ fn svg_sprites_need_experimental_style() {
     let svg = svg_sprite.svg.as_ref().expect("svg sprite parsed");
     assert!(svg.sdf);
     assert_eq!(svg.assets.len(), 3);
-    assert_eq!(
-        svg.assets["airport"].source,
-        crate::sprite::SvgAssetSource::Url("https://example.com/airport.svg".to_owned())
-    );
-    assert_eq!(
-        svg.assets["dot"].source,
-        crate::sprite::SvgAssetSource::Inline(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>".to_owned()
-        )
-    );
+    assert_eq!(svg.assets["airport"].url, "https://example.com/airport.svg");
+    assert!(svg.assets["dot"].url.starts_with("data:image/svg+xml;utf8,"));
     let badge = &svg.assets["badge"];
+    assert!(badge.url.starts_with("data:image/svg+xml;utf8,"));
     assert_eq!(badge.sdf, Some(false));
     assert_eq!(badge.stretch_x, vec![(4.0, 20.0)]);
     assert_eq!(badge.content, Some(crate::image::ImageContent { left: 4.0, top: 4.0, right: 20.0, bottom: 20.0 }));
     assert_eq!(badge.text_fit_width, Some(crate::image::TextFit::StretchOrShrink));
+
+    // Raw inline SVG markup is rejected; callers must use a URL or data URI.
+    let raw_svg_style = r#"{
+        "version": 8,
+        "sprite": [
+            {
+                "id": "bad",
+                "org.maplibre.mlnrs:type": "svg",
+                "org.maplibre.mlnrs:assets": {
+                    "dot": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>"
+                }
+            }
+        ]
+    }"#;
+    let log = LogCapture::new();
+    let mut parser = Parser::new(&StyleRegistry::experimental_builtins());
+    parser.parse(raw_svg_style).unwrap();
+    assert_eq!(parser.sprites.len(), 0);
+    assert_eq!(
+        log.count_error(
+            Level::WARN,
+            "mln_style::parse_style",
+            "svg asset 'dot' must be a URL or data:image/svg+xml URI, not raw SVG markup"
+        ),
+        1
+    );
 }
 
 fn font_stacks(stacks: &[&[&str]]) -> VecSet<FontStack> {

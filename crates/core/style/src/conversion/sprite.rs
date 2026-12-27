@@ -1,9 +1,7 @@
 use super::{Converter, Convertible, Error};
 use crate::collections::VecMap;
 use crate::image::{ImageContent, ImageStretches, TextFit};
-use crate::sprite::{
-    SVG_ASSETS_EXTENSION, SVG_SDF_EXTENSION, SVG_TYPE_EXTENSION, Sprite, SvgAsset, SvgAssetSource, SvgSprite,
-};
+use crate::sprite::{SVG_ASSETS_EXTENSION, SVG_SDF_EXTENSION, SVG_TYPE_EXTENSION, Sprite, SvgAsset, SvgSprite};
 
 impl Converter for Sprite {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Sprite> {
@@ -121,46 +119,41 @@ pub(crate) fn convert_sprite_with(
     Some(Sprite::new(id, sprite_url))
 }
 
+fn validate_svg_asset_url(name: &str, url: String, error: &mut Error) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        error.message = format!("svg asset '{name}' url must not be empty");
+        return None;
+    }
+    if trimmed.starts_with('<') {
+        error.message = format!("svg asset '{name}' must be a URL or data:image/svg+xml URI, not raw SVG markup");
+        return None;
+    }
+    Some(url)
+}
+
 fn convert_svg_asset(name: &str, value: &Convertible<'_>, error: &mut Error) -> Option<SvgAsset> {
-    if let Some(text) = value.to_string() {
-        let source =
-            if text.trim_start().starts_with('<') { SvgAssetSource::Inline(text) } else { SvgAssetSource::Url(text) };
-        return Some(SvgAsset::new(source));
+    if let Some(url) = value.to_string() {
+        let url = validate_svg_asset_url(name, url, error)?;
+        return Some(SvgAsset::new(url));
     }
 
     if !value.is_object() {
-        error.message = format!("svg asset '{name}' must be a string or an object");
+        error.message = format!("svg asset '{name}' must be a URL string or an object");
         return None;
     }
 
-    let url = value.object_member("url");
-    let svg = value.object_member("svg");
-    let source = match (url, svg) {
-        (Some(_), Some(_)) => {
-            error.message = format!("svg asset '{name}' cannot define both 'url' and 'svg'");
-            return None;
-        }
-        (Some(url_val), None) => {
-            let Some(url) = url_val.to_string() else {
-                error.message = format!("svg asset '{name}' url must be a string");
-                return None;
-            };
-            SvgAssetSource::Url(url)
-        }
-        (None, Some(svg_val)) => {
-            let Some(svg) = svg_val.to_string() else {
-                error.message = format!("svg asset '{name}' svg must be a string");
-                return None;
-            };
-            SvgAssetSource::Inline(svg)
-        }
-        (None, None) => {
-            error.message = format!("svg asset '{name}' must define 'url' or 'svg'");
-            return None;
-        }
+    let Some(url_val) = value.object_member("url") else {
+        error.message = format!("svg asset '{name}' must define 'url'");
+        return None;
     };
+    let Some(url) = url_val.to_string() else {
+        error.message = format!("svg asset '{name}' url must be a string");
+        return None;
+    };
+    let url = validate_svg_asset_url(name, url, error)?;
 
-    let mut asset = SvgAsset::new(source);
+    let mut asset = SvgAsset::new(url);
 
     if let Some(sdf_val) = value.object_member("sdf") {
         let Some(flag) = sdf_val.to_bool() else {

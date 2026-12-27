@@ -11,21 +11,13 @@ pub const SVG_ASSETS_EXTENSION: &str = "org.maplibre.mlnrs:assets";
 /// icons loaded from this sprite.
 pub const SVG_SDF_EXTENSION: &str = "org.maplibre.mlnrs:sdf";
 
-/// How an SVG asset in an experimental SVG sprite supplies its markup.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SvgAssetSource {
-    /// A URL (`https://`, `asset://`, `file://`, `data:image/svg+xml,...`)
-    /// providing the SVG document.
-    Url(String),
-    /// Inline `<svg ...>...</svg>` markup embedded directly in the style.
-    Inline(String),
-}
-
 /// One named SVG icon declared in an SVG sprite's `org.maplibre.mlnrs:assets`
 /// map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SvgAsset {
-    pub source: SvgAssetSource,
+    /// A URL (`https://`, `asset://`, `file://`, or `data:image/svg+xml,...`)
+    /// providing the SVG document.
+    pub url: String,
     /// Overrides the sprite's `org.maplibre.mlnrs:sdf` default when set.
     pub sdf: Option<bool>,
     /// Optional logical-to-SVG pixel ratio override (default `1.0`).
@@ -38,11 +30,11 @@ pub struct SvgAsset {
 }
 
 impl SvgAsset {
-    /// Creates an SVG asset from `source` with default metadata.
+    /// Creates an SVG asset from `url` with default metadata.
     #[must_use]
-    pub fn new(source: SvgAssetSource) -> Self {
+    pub fn new(url: impl Into<String>) -> Self {
         Self {
-            source,
+            url: url.into(),
             sdf: None,
             pixel_ratio: None,
             stretch_x: ImageStretches::new(),

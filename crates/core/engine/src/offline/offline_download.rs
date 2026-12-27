@@ -558,10 +558,8 @@ impl OfflineDownload {
             for sprite in &parser.sprites {
                 if let Some(svg) = &sprite.svg {
                     for asset in svg.assets.values() {
-                        if let mln_style::sprite::SvgAssetSource::Url(url) = &asset.source
-                            && downloads(url)
-                        {
-                            self.queue_resource(Resource::image(url));
+                        if downloads(&asset.url) {
+                            self.queue_resource(Resource::image(&asset.url));
                         }
                     }
                     continue;

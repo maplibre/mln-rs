@@ -1,8 +1,9 @@
 //! Showcase: "SVG icons" (`org.maplibre.mlnrs:type: "svg"`).
 //!
-//! Demonstrates multi-color inline SVG icons rasterized on demand into
-//! power-of-two scale buckets (`1x`–`8x`) alongside monochrome `sdf: true` SVG
-//! icons tinted and haloed dynamically at draw time.
+//! Demonstrates multi-color SVG icons (`data:image/svg+xml` URIs) rasterized on
+//! demand into power-of-two scale buckets (`1x`–`8x`) alongside monochrome
+//! `sdf: true` SVG icons tinted and haloed dynamically at draw time, placed
+//! over a real OpenFreeMap Seattle basemap.
 
 use serde_json::json;
 
@@ -25,6 +26,24 @@ const ARROW_SDF_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="2
 
 const DIAMOND_SDF_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><polygon points="14,2 26,14 14,26 2,14" fill="#000000"/></svg>"##;
 
+/// Encodes an SVG document as a readable `data:image/svg+xml;utf8,...` URI.
+fn svg_data_url(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 48);
+    out.push_str("data:image/svg+xml;utf8,");
+    for byte in svg.bytes() {
+        match byte {
+            b'%' => out.push_str("%25"),
+            b'#' => out.push_str("%23"),
+            b'<' => out.push_str("%3C"),
+            b'>' => out.push_str("%3E"),
+            b'"' => out.push_str("%22"),
+            b' ' => out.push_str("%20"),
+            _ => out.push(char::from(byte)),
+        }
+    }
+    out
+}
+
 pub(crate) struct SvgIcons {
     scale: f64,
     tint: &'static str,
@@ -41,81 +60,38 @@ impl SvgIcons {
     pub(crate) fn build_style_json(&self) -> String {
         json!({
             "version": 8,
-            "name": "SVG icons",
+            "name": "OpenFreeMap · SVG icons",
+            "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
             "sprite": [
                 {
                     "id": "svg",
                     "org.maplibre.mlnrs:type": "svg",
                     "org.maplibre.mlnrs:assets": {
-                        "compass": COMPASS_SVG,
-                        "shield": SHIELD_SVG,
-                        "peak": PEAK_SVG,
-                        "pin": PIN_SVG,
-                        "star": STAR_SVG,
-                        "arrow": { "svg": ARROW_SDF_SVG, "sdf": true },
-                        "diamond": { "svg": DIAMOND_SDF_SVG, "sdf": true }
+                        "compass": svg_data_url(COMPASS_SVG),
+                        "shield": svg_data_url(SHIELD_SVG),
+                        "peak": svg_data_url(PEAK_SVG),
+                        "pin": svg_data_url(PIN_SVG),
+                        "star": svg_data_url(STAR_SVG),
+                        "arrow": { "url": svg_data_url(ARROW_SDF_SVG), "sdf": true },
+                        "diamond": { "url": svg_data_url(DIAMOND_SDF_SVG), "sdf": true }
                     }
                 }
             ],
             "sources": {
-                "water": {
-                    "type": "geojson",
-                    "data": {
-                        "type": "Feature",
-                        "geometry": {
-                            "type": "Polygon",
-                            "coordinates": [[
-                                [-122.46, 47.55], [-122.36, 47.55], [-122.36, 47.66],
-                                [-122.46, 47.66], [-122.46, 47.55]
-                            ]]
-                        }
-                    }
-                },
-                "park": {
-                    "type": "geojson",
-                    "data": {
-                        "type": "Feature",
-                        "geometry": {
-                            "type": "Polygon",
-                            "coordinates": [[
-                                [-122.31, 47.58], [-122.25, 47.58], [-122.25, 47.64],
-                                [-122.31, 47.64], [-122.31, 47.58]
-                            ]]
-                        }
-                    }
-                },
-                "roads": {
-                    "type": "geojson",
-                    "data": {
-                        "type": "FeatureCollection",
-                        "features": [
-                            {
-                                "type": "Feature",
-                                "geometry": {
-                                    "type": "LineString",
-                                    "coordinates": [[-122.35, 47.56], [-122.33, 47.60], [-122.32, 47.65]]
-                                }
-                            },
-                            {
-                                "type": "Feature",
-                                "geometry": {
-                                    "type": "LineString",
-                                    "coordinates": [[-122.38, 47.61], [-122.33, 47.605], [-122.26, 47.615]]
-                                }
-                            }
-                        ]
-                    }
+                "openmaptiles": {
+                    "type": "vector",
+                    "url": "https://tiles.openfreemap.org/planet"
                 },
                 "multicolor": {
                     "type": "geojson",
                     "data": {
                         "type": "FeatureCollection",
                         "features": [
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.37, 47.625] }, "properties": { "icon": "svg:compass" } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.33, 47.625] }, "properties": { "icon": "svg:shield" } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.29, 47.625] }, "properties": { "icon": "svg:peak" } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.35, 47.595] }, "properties": { "icon": "svg:pin" } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.31, 47.595] }, "properties": { "icon": "svg:star" } }
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3344, 47.6456] }, "properties": { "icon": "svg:compass" } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3493, 47.6205] }, "properties": { "icon": "svg:star" } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3260, 47.6190] }, "properties": { "icon": "svg:shield" } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.2960, 47.6340] }, "properties": { "icon": "svg:peak" } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3422, 47.6097] }, "properties": { "icon": "svg:pin" } }
                         ]
                     }
                 },
@@ -124,30 +100,122 @@ impl SvgIcons {
                     "data": {
                         "type": "FeatureCollection",
                         "features": [
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.36, 47.575] }, "properties": { "icon": "svg:arrow", "rotate": 0 } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.33, 47.575] }, "properties": { "icon": "svg:diamond", "rotate": 0 } },
-                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.30, 47.575] }, "properties": { "icon": "svg:arrow", "rotate": 45 } }
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3660, 47.6040] }, "properties": { "icon": "svg:arrow", "rotate": -55 } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.3316, 47.5952] }, "properties": { "icon": "svg:diamond", "rotate": 0 } },
+                            { "type": "Feature", "geometry": { "type": "Point", "coordinates": [-122.2980, 47.5930] }, "properties": { "icon": "svg:arrow", "rotate": 80 } }
                         ]
                     }
                 }
             },
             "layers": [
-                { "id": "bg", "type": "background", "paint": { "background-color": "#f4f0e6" } },
-                { "id": "water-fill", "type": "fill", "source": "water", "paint": { "fill-color": "#bcd9ed" } },
-                { "id": "park-fill", "type": "fill", "source": "park", "paint": { "fill-color": "#dcebd3" } },
+                { "id": "bg", "type": "background", "paint": { "background-color": "#f3f1ec" } },
                 {
-                    "id": "road-casing",
-                    "type": "line",
-                    "source": "roads",
-                    "layout": { "line-cap": "round", "line-join": "round" },
-                    "paint": { "line-color": "#c97a28", "line-width": 7.0 }
+                    "id": "landcover-wood",
+                    "type": "fill",
+                    "source": "openmaptiles",
+                    "source-layer": "landcover",
+                    "filter": ["in", "class", "wood", "grass"],
+                    "paint": { "fill-color": "#dcead4", "fill-opacity": 0.7 }
                 },
                 {
-                    "id": "road-core",
+                    "id": "parks",
+                    "type": "fill",
+                    "source": "openmaptiles",
+                    "source-layer": "park",
+                    "paint": { "fill-color": "#d5e7cb" }
+                },
+                {
+                    "id": "water",
+                    "type": "fill",
+                    "source": "openmaptiles",
+                    "source-layer": "water",
+                    "paint": { "fill-color": "#bdd9ec" }
+                },
+                {
+                    "id": "buildings",
+                    "type": "fill",
+                    "source": "openmaptiles",
+                    "source-layer": "building",
+                    "paint": { "fill-color": "#e4e0d8", "fill-outline-color": "#d6d1c7" }
+                },
+                {
+                    "id": "roads-minor",
                     "type": "line",
-                    "source": "roads",
+                    "source": "openmaptiles",
+                    "source-layer": "transportation",
+                    "filter": ["!in", "class", "motorway", "trunk", "primary", "secondary"],
                     "layout": { "line-cap": "round", "line-join": "round" },
-                    "paint": { "line-color": "#f7b249", "line-width": 4.2 }
+                    "paint": {
+                        "line-color": "#ffffff",
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.8, 15, 4.0]
+                    }
+                },
+                {
+                    "id": "roads-major-casing",
+                    "type": "line",
+                    "source": "openmaptiles",
+                    "source-layer": "transportation",
+                    "filter": ["in", "class", "primary", "secondary"],
+                    "layout": { "line-cap": "round", "line-join": "round" },
+                    "paint": {
+                        "line-color": "#d5cdc0",
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2.5, 15, 8.0]
+                    }
+                },
+                {
+                    "id": "roads-major",
+                    "type": "line",
+                    "source": "openmaptiles",
+                    "source-layer": "transportation",
+                    "filter": ["in", "class", "primary", "secondary"],
+                    "layout": { "line-cap": "round", "line-join": "round" },
+                    "paint": {
+                        "line-color": "#ffffff",
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.5, 15, 6.0]
+                    }
+                },
+                {
+                    "id": "roads-highway-casing",
+                    "type": "line",
+                    "source": "openmaptiles",
+                    "source-layer": "transportation",
+                    "filter": ["in", "class", "motorway", "trunk"],
+                    "layout": { "line-cap": "round", "line-join": "round" },
+                    "paint": {
+                        "line-color": "#d49a5a",
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 2.5, 15, 10.5]
+                    }
+                },
+                {
+                    "id": "roads-highway",
+                    "type": "line",
+                    "source": "openmaptiles",
+                    "source-layer": "transportation",
+                    "filter": ["in", "class", "motorway", "trunk"],
+                    "layout": { "line-cap": "round", "line-join": "round" },
+                    "paint": {
+                        "line-color": "#f9d689",
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 15, 8.0]
+                    }
+                },
+                {
+                    "id": "place-labels",
+                    "type": "symbol",
+                    "source": "openmaptiles",
+                    "source-layer": "place",
+                    "filter": ["in", "class", "neighbourhood", "suburb", "quarter"],
+                    "layout": {
+                        "text-field": ["get", "name"],
+                        "text-font": ["Noto Sans Regular"],
+                        "text-size": 11.5,
+                        "text-transform": "uppercase",
+                        "text-letter-spacing": 0.08
+                    },
+                    "paint": {
+                        "text-color": "#64748b",
+                        "text-halo-color": "#f3f1ec",
+                        "text-halo-width": 1.5
+                    }
                 },
                 {
                     "id": MULTICOLOR_LAYER,
@@ -220,6 +288,6 @@ impl Demo for SvgIcons {
 
     fn open(&mut self, cx: &mut Scene<'_>) {
         cx.load_json(self.build_style_json(), false);
-        cx.top_down(47.602, -122.355, 12.4);
+        cx.top_down(47.620, -122.354, 12.5);
     }
 }

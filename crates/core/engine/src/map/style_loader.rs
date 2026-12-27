@@ -24,7 +24,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::source::ErasedDescription;
-use mln_style::sprite::{Sprite, SvgAssetSource};
+use mln_style::sprite::Sprite;
 use mln_style::{Edit, Source, SourceInstance, Style, StyleLoadError, StyleRegistry, image};
 
 use crate::exec::event_queue::{EventQueue, Waker};
@@ -654,12 +654,10 @@ impl StyleLoader {
         let mut sprite_events = Vec::new();
         let all_self_contained_svg = !self.sprite_list.is_empty()
             && self.sprite_list.iter().all(|sprite| {
-                sprite.svg.as_ref().is_some_and(|svg| {
-                    svg.assets.values().all(|asset| match &asset.source {
-                        SvgAssetSource::Inline(_) => true,
-                        SvgAssetSource::Url(url) => decode_svg_data_url(url).is_some(),
-                    })
-                })
+                sprite
+                    .svg
+                    .as_ref()
+                    .is_some_and(|svg| svg.assets.values().all(|asset| decode_svg_data_url(&asset.url).is_some()))
             });
         if self.file_source.is_none() && !all_self_contained_svg {
             self.sprites.push(SpriteLoad::new(None, 0));
@@ -726,8 +724,8 @@ impl StyleLoader {
         self.svg_requested_scales.get(icon_id).copied().unwrap_or(1).max(base)
     }
 
-    /// Starts loading an experimental SVG sprite's declared `assets` (inline,
-    /// `data:image/svg+xml`, or remote URLs). A pure `{name}` template sprite
+    /// Starts loading an experimental SVG sprite's declared `assets`
+    /// (`data:image/svg+xml` or remote URLs). A pure `{name}` template sprite
     /// with no eager assets marks itself loaded at once and loads icons lazily
     /// as tiles request them.
     fn request_svg_sprite(&mut self, sprite: Sprite, events: &mut Vec<LoadEvent>) {
@@ -756,39 +754,31 @@ impl StyleLoader {
             let meta = SvgIconMetadata::from_asset(asset, svg.sdf);
             let scale_bucket = self.desired_svg_scale(&icon_id, meta.sdf);
 
-            match &asset.source {
-                SvgAssetSource::Inline(markup) => {
-                    immediate_jobs.push((icon_id, Arc::new(markup.as_bytes().to_vec()), meta, scale_bucket));
+            if let Some(decoded) = decode_svg_data_url(&asset.url) {
+                match decoded {
+                    Ok(bytes) => immediate_jobs.push((icon_id, Arc::new(bytes), meta, scale_bucket)),
+                    Err(err) => immediate_errors.push((icon_id, err)),
                 }
-                SvgAssetSource::Url(url) => {
-                    if let Some(decoded) = decode_svg_data_url(url) {
-                        match decoded {
-                            Ok(bytes) => immediate_jobs.push((icon_id, Arc::new(bytes), meta, scale_bucket)),
-                            Err(err) => immediate_errors.push((icon_id, err)),
-                        }
-                    } else if let Some(file_source) = self.file_source.clone() {
-                        let replies = self.replies.clone();
-                        let sprite_id = sprite.id.clone();
-                        let req_icon_id = icon_id;
-                        let req_meta = meta;
-                        let req = file_source.request(&Resource::image(url), move |response| {
-                            replies.push(Reply::SvgAssetFetched {
-                                sprite_id: sprite_id.clone(),
-                                icon_id: req_icon_id.clone(),
-                                style_load,
-                                sprite_load,
-                                meta: req_meta.clone(),
-                                scale_bucket,
-                                eager: true,
-                                response,
-                            });
-                        });
-                        requests.push(req);
-                    } else {
-                        immediate_errors
-                            .push((icon_id, Error::failed("Unable to find resource provider for SVG sprite url.")));
-                    }
-                }
+            } else if let Some(file_source) = self.file_source.clone() {
+                let replies = self.replies.clone();
+                let sprite_id = sprite.id.clone();
+                let req_icon_id = icon_id;
+                let req_meta = meta;
+                let req = file_source.request(&Resource::image(&asset.url), move |response| {
+                    replies.push(Reply::SvgAssetFetched {
+                        sprite_id: sprite_id.clone(),
+                        icon_id: req_icon_id.clone(),
+                        style_load,
+                        sprite_load,
+                        meta: req_meta.clone(),
+                        scale_bucket,
+                        eager: true,
+                        response,
+                    });
+                });
+                requests.push(req);
+            } else {
+                immediate_errors.push((icon_id, Error::failed("Unable to find resource provider for SVG sprite url.")));
             }
         }
 

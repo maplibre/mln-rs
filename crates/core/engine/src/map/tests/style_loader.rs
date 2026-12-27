@@ -647,7 +647,7 @@ fn experimental_map(file_source: Arc<StubFileSource>, options: MapOptions) -> Ma
 }
 
 #[test]
-fn svg_sprite_loads_inline_data_url_and_remote_assets() {
+fn svg_sprite_loads_data_url_and_remote_assets() {
     let run_loop = Queue::<()>::new();
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     let remote_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#00aa55"/></svg>"##;
@@ -660,19 +660,19 @@ fn svg_sprite_loads_inline_data_url_and_remote_assets() {
     });
 
     let mut map = experimental_map(file_source, MapOptions::default());
-    // base64 for `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#2266ee"/></svg>`
-    let style = r##"{
+    // base64 for `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect x="2" y="2" width="16" height="16" fill="#ff3300"/></svg>`
+    let style = r#"{
         "version": 8,
         "sprite": [
             {
                 "id": "svg",
                 "org.maplibre.mlnrs:type": "svg",
                 "org.maplibre.mlnrs:assets": {
-                    "inline": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#ff3300\"/></svg>",
+                    "base64": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCI+PHJlY3QgeD0iMiIgeT0iMiIgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSIjZmYzMzAwIi8+PC9zdmc+",
                     "data": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%3E%3Crect%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22%232266ee%22%2F%3E%3C%2Fsvg%3E",
                     "remote": "https://example.com/remote.svg",
                     "mono": {
-                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><polygon points=\"10,2 18,18 2,18\" fill=\"#000\"/></svg>",
+                        "url": "data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><polygon points=\"10,2 18,18 2,18\" fill=\"%23000\"/></svg>",
                         "sdf": true
                     }
                 }
@@ -680,18 +680,18 @@ fn svg_sprite_loads_inline_data_url_and_remote_assets() {
         ],
         "sources": {},
         "layers": []
-    }"##;
+    }"#;
 
     map.load_style_json(style);
     run_loop.run_once(&mut ());
     finish_style_jobs(&mut map);
 
     assert!(map.style_loader().sprites_loaded());
-    let inline = map.style().image("svg:inline").expect("inline svg loaded");
-    assert!(!inline.sdf);
-    assert_eq!(inline.size(), mln_style::size::Size::new(20, 20));
+    let base64 = map.style().image("svg:base64").expect("base64 data url svg loaded");
+    assert!(!base64.sdf);
+    assert_eq!(base64.size(), mln_style::size::Size::new(20, 20));
 
-    let data = map.style().image("svg:data").expect("data url svg loaded");
+    let data = map.style().image("svg:data").expect("percent-encoded data url svg loaded");
     assert_eq!(data.size(), mln_style::size::Size::new(12, 12));
 
     let remote = map.style().image("svg:remote").expect("remote svg loaded");
@@ -707,16 +707,16 @@ fn svg_sprite_loads_inline_data_url_and_remote_assets() {
 fn svg_sprite_demand_scales_multicolor_but_not_sdf() {
     let file_source = Arc::new(StubFileSource::new(ResponseType::Synchronous));
     let mut map = experimental_map(file_source, MapOptions::default());
-    let style = r##"{
+    let style = r#"{
         "version": 8,
         "sprite": [
             {
                 "id": "icons",
                 "org.maplibre.mlnrs:type": "svg",
                 "org.maplibre.mlnrs:assets": {
-                    "pin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#e11d48\"/></svg>",
+                    "pin": "data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"%23e11d48\"/></svg>",
                     "arrow": {
-                        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><polygon points=\"12,2 22,22 2,22\" fill=\"#000\"/></svg>",
+                        "url": "data:image/svg+xml;utf8,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><polygon points=\"12,2 22,22 2,22\" fill=\"%23000\"/></svg>",
                         "sdf": true
                     }
                 }
@@ -724,7 +724,7 @@ fn svg_sprite_demand_scales_multicolor_but_not_sdf() {
         ],
         "sources": {},
         "layers": []
-    }"##;
+    }"#;
 
     map.load_style_json(style);
     finish_style_jobs(&mut map);

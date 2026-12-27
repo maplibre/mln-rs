@@ -134,8 +134,8 @@ to `0.5` (default `0.08`).
 
 Add an SVG entry to the style's `sprite` array by setting
 `org.maplibre.mlnrs:type` to `"svg"`. Declare named icons directly in
-`org.maplibre.mlnrs:assets` (as remote URLs, `data:image/svg+xml` URLs, or
-inline `<svg>` markup), provide a `{name}` URL template in `url` for lazy
+`org.maplibre.mlnrs:assets` (as remote URLs or `data:image/svg+xml` data URIs,
+percent-encoded or base64), provide a `{name}` URL template in `url` for lazy
 on-demand loading, or combine both.
 
 ```json
@@ -147,9 +147,9 @@ on-demand loading, or combine both.
       "url": "https://example.com/icons/{name}.svg",
       "org.maplibre.mlnrs:assets": {
         "airport": "https://example.com/airport.svg",
-        "pin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">...</svg>",
+        "pin": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%3E...%3C%2Fsvg%3E",
         "arrow": {
-          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">...</svg>",
+          "url": "data:image/svg+xml;base64,...",
           "sdf": true
         }
       }
