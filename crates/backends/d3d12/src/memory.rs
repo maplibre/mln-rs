@@ -1,6 +1,6 @@
 //! The GPU memory of a `D3d12Gpu`: gpu-allocator's heaps, which textures and
-//! large buffers are placed in, and slabs of small buffers in placed buffers
-//! of their own, as a placed buffer takes 64 KiB at least.
+//! large buffers are placed in, and TLSF-suballocated buffer pages that small
+//! buffers share, as a placed buffer takes 64 KiB at least.
 //!
 //! Upload memory is committed in D3D12's upload heap instead, whose CPU page
 //! property the adapter picks. gpu-allocator's upload heaps are
@@ -16,7 +16,7 @@ use gpu_allocator::d3d12::{
     ResourceStateOrBarrierLayout, ResourceType,
 };
 use gpu_allocator::{AllocationSizes, AllocatorDebugSettings, MemoryLocation};
-use mln_gfx::gpu::{GpuError, GpuImage};
+use mln_gfx::gpu::{GpuError, GpuImage, Tlsf, TlsfAllocation};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, D3D12_HEAP_FLAG_NONE,
     D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_UPLOAD, D3D12_MEMORY_POOL_UNKNOWN, D3D12_RANGE, D3D12_RESOURCE_DESC,
@@ -41,18 +41,33 @@ static UPLOAD_HEAP: D3D12_HEAP_PROPERTIES = D3D12_HEAP_PROPERTIES {
     VisibleNodeMask: 0,
 };
 
-/// The slab sizes: 256 bytes, the alignment of a constant buffer, doubling
-/// up to 32 KiB. A larger buffer is placed on its own.
-const SLAB_SIZES: usize = 8;
-const MIN_SLAB: u64 = 256;
-/// The size of the placed buffer that a size's slabs share.
-const SLAB_PAGE: u64 = 64 << 10;
+/// Backing page sizes for small sub-allocated buffers.
+const DEVICE_BUFFER_PAGE: u64 = 1 << 20;
+const HOST_BUFFER_PAGE: u64 = 256 << 10;
 
 /// The memory locations of buffers, by index.
 const LOCATIONS: [MemoryLocation; 3] = [MemoryLocation::GpuOnly, MemoryLocation::CpuToGpu, MemoryLocation::GpuToCpu];
 
 fn location_index(location: MemoryLocation) -> usize {
     LOCATIONS.iter().position(|&known| known == location).unwrap_or(0)
+}
+
+const fn page_size_for(location: MemoryLocation) -> u64 {
+    match location {
+        MemoryLocation::GpuOnly => DEVICE_BUFFER_PAGE,
+        _ => HOST_BUFFER_PAGE,
+    }
+}
+
+/// Required alignment for sub-allocated buffers in `location`:
+/// - 512 B for readback (`D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT`)
+/// - 256 B for upload (`D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT`) and
+///   device buffers (covers CBV/SRV views too)
+const fn buffer_alignment(location: MemoryLocation) -> u64 {
+    match location {
+        MemoryLocation::GpuToCpu => 512,
+        _ => 256,
+    }
 }
 
 fn allocation_error(what: &str) -> impl Fn(gpu_allocator::AllocationError) -> GpuError + '_ {
@@ -78,8 +93,8 @@ pub(crate) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
 
 /// What memory came from.
 enum Owner {
-    /// A slab of the slabs of a location and size, at an offset of a page.
-    Slab { location: usize, size: usize, page: usize, offset: u64 },
+    /// Sub-allocated inside a small-buffer page of a location.
+    Page { location: usize, page: usize, sub: TlsfAllocation },
     /// A resource of gpu-allocator's.
     Resource(Resource),
 }
@@ -120,6 +135,21 @@ impl BufferMemory {
         // SAFETY: the mapping covers the range; the tests read it with no
         // work in flight.
         unsafe { std::slice::from_raw_parts(self.mapped, self.size as usize).to_vec() }
+    }
+
+    /// Zeroes the entire mapped upload range in place without allocating.
+    ///
+    /// # Safety
+    ///
+    /// No GPU work that runs during the call reads these bytes, and nothing
+    /// else writes them.
+    pub(crate) unsafe fn zero(&self) {
+        if self.mapped.is_null() {
+            debug_assert!(!self.mapped.is_null(), "zeroing non-upload memory");
+            return;
+        }
+        // SAFETY: `self.mapped` points to `self.size` writable bytes.
+        unsafe { std::ptr::write_bytes(self.mapped, 0, self.size as usize) };
     }
 
     /// Copies `data` to `at` bytes into the range, in upload memory.
@@ -177,24 +207,31 @@ impl TextureMemory {
     }
 }
 
-/// A placed buffer that a size's slabs share.
-struct Page {
+/// A placed or committed buffer that small buffers share via [`Tlsf`].
+struct BufferPage {
     resource: Resource,
     mapped: *mut u8,
+    tlsf: Tlsf,
 }
 
-/// The slabs of one location: pages for each size, and the free slabs of
-/// each size.
+/// The sub-allocated buffer pages of one memory location.
 #[derive(Default)]
-struct Slabs {
-    pages: Vec<Page>,
-    free: [Vec<(usize, u64)>; SLAB_SIZES],
+struct BufferPages {
+    pages: Vec<Option<BufferPage>>,
+    current: usize,
 }
 
-/// A `D3d12Gpu`'s allocator and slabs.
+impl BufferPages {
+    #[cfg(test)]
+    fn page_count(&self) -> usize {
+        self.pages.iter().flatten().count()
+    }
+}
+
+/// A `D3d12Gpu`'s allocator and small-buffer pages.
 pub(crate) struct Memory {
     allocator: Allocator,
-    slabs: [Slabs; LOCATIONS.len()],
+    buffer_pages: [BufferPages; LOCATIONS.len()],
 }
 
 impl Memory {
@@ -208,7 +245,7 @@ impl Memory {
                 .with_max_host_memblock_size(64 * MB),
         })
         .map_err(allocation_error("the allocator"))?;
-        Ok(Memory { allocator, slabs: Default::default() })
+        Ok(Memory { allocator, buffer_pages: Default::default() })
     }
 
     /// A resource of `desc` in `state`, placed in a heap of `location`, or
@@ -257,11 +294,12 @@ impl Memory {
     }
 
     /// `size` bytes of a buffer in `location`, mapped unless only the GPU
-    /// reaches it: a slab, or above the largest slab a buffer of its own.
+    /// reaches it: sub-allocated in a buffer page for small buffers, or a
+    /// standalone buffer above `page_size / 4`.
     pub(crate) fn buffer(&mut self, location: MemoryLocation, size: u64) -> Result<BufferMemory, GpuError> {
-        let size = size.max(MIN_SLAB);
-        let slab = (size.next_power_of_two().trailing_zeros() - MIN_SLAB.trailing_zeros()) as usize;
-        let index = location_index(location);
+        let alignment = buffer_alignment(location);
+        let size = size.max(alignment).next_multiple_of(alignment);
+        let page_size = page_size_for(location);
         // Upload memory starts in the state that reads it, readback memory in
         // the state that copies to it.
         let state = match location {
@@ -269,7 +307,7 @@ impl Memory {
             MemoryLocation::GpuToCpu => D3D12_RESOURCE_STATE_COPY_DEST,
             _ => D3D12_RESOURCE_STATE_COMMON,
         };
-        if slab >= SLAB_SIZES {
+        if size > page_size / 4 {
             let (resource, mapped) = self.place_mapped("buffer", location, &buffer_desc(size), state)?;
             return Ok(BufferMemory {
                 resource: resource.resource().clone(),
@@ -279,26 +317,53 @@ impl Memory {
                 owner: Owner::Resource(resource),
             });
         }
-        if self.slabs[index].free[slab].is_empty() {
-            let (resource, mapped) = self.place_mapped("slabs", location, &buffer_desc(SLAB_PAGE), state)?;
-            let slabs = &mut self.slabs[index];
-            let page = slabs.pages.len();
-            slabs.pages.push(Page { resource, mapped });
-            let slab_size = MIN_SLAB << slab;
-            slabs.free[slab].extend((0..SLAB_PAGE / slab_size).rev().map(|n| (page, n * slab_size)));
+
+        let loc_idx = location_index(location);
+        let pages = &mut self.buffer_pages[loc_idx];
+        for n in std::iter::once(pages.current).chain(0..pages.pages.len()) {
+            let Some(Some(page)) = pages.pages.get_mut(n) else {
+                continue;
+            };
+            if let Some(sub) = page.tlsf.allocate(size, alignment) {
+                let offset = sub.offset;
+                let resource = page.resource.resource().clone();
+                let mapped = mapped_at(page.mapped, offset);
+                pages.current = n;
+                return Ok(BufferMemory {
+                    resource,
+                    offset,
+                    size,
+                    mapped,
+                    owner: Owner::Page { location: loc_idx, page: n, sub },
+                });
+            }
         }
-        let slabs = &mut self.slabs[index];
-        let Some((page, offset)) = slabs.free[slab].pop() else {
-            return Err(GpuError::Invalid("no free slab".to_owned()));
+
+        let (resource, mapped) = self.place_mapped("buffer page", location, &buffer_desc(page_size), state)?;
+        let mut tlsf = Tlsf::new(page_size);
+        let Some(sub) = tlsf.allocate(size, alignment) else {
+            if let Err(free) = self.allocator.free_resource(resource) {
+                tracing::error!(target: log_target::RENDER, error = %free, "freeing GPU memory failed");
+            }
+            return Err(GpuError::Invalid(format!("{size} bytes does not fit in a {page_size}-byte buffer page")));
         };
-        let Page { resource, mapped } = &slabs.pages[page];
+        let offset = sub.offset;
+        let ret_resource = resource.resource().clone();
+        let ret_mapped = mapped_at(mapped, offset);
+        let page = BufferPage { resource, mapped, tlsf };
+        let pages = &mut self.buffer_pages[loc_idx];
+        let n = pages.pages.iter().position(Option::is_none).unwrap_or(pages.pages.len());
+        match pages.pages.get_mut(n) {
+            Some(slot) => *slot = Some(page),
+            None => pages.pages.push(Some(page)),
+        }
+        pages.current = n;
         Ok(BufferMemory {
-            resource: resource.resource().clone(),
+            resource: ret_resource,
             offset,
-            size: MIN_SLAB << slab,
-            // SAFETY: the offset is inside the page's mapping.
-            mapped: if mapped.is_null() { std::ptr::null_mut() } else { unsafe { mapped.add(offset as usize) } },
-            owner: Owner::Slab { location: index, size: slab, page, offset },
+            size,
+            mapped: ret_mapped,
+            owner: Owner::Page { location: loc_idx, page: n, sub },
         })
     }
 
@@ -330,28 +395,57 @@ impl Memory {
         })
     }
 
-    /// How many pages the slabs of every location and size have.
+    /// How many live buffer pages exist across every location.
     #[cfg(test)]
     pub(crate) fn slab_pages(&self) -> usize {
-        self.slabs.iter().map(|slabs| slabs.pages.len()).sum()
+        self.buffer_pages.iter().map(BufferPages::page_count).sum()
     }
 
     /// Takes back `memory`, which no work that hasn't finished uses.
     pub(crate) fn free_buffer(&mut self, memory: BufferMemory) {
-        self.free(memory.owner);
+        let BufferMemory { resource, owner, .. } = memory;
+        drop(resource);
+        self.free(owner);
     }
 
     /// Takes back `memory`, which no work that hasn't finished uses, unless
     /// it is the host's.
     pub(crate) fn free_texture(&mut self, memory: TextureMemory) {
-        if let Some(owner) = memory.owner {
+        let TextureMemory { resource, owner, keep_alive } = memory;
+        drop(resource);
+        drop(keep_alive);
+        if let Some(owner) = owner {
             self.free(owner);
         }
     }
 
     fn free(&mut self, owner: Owner) {
         match owner {
-            Owner::Slab { location, size, page, offset } => self.slabs[location].free[size].push((page, offset)),
+            Owner::Page { location, page: page_idx, sub } => {
+                let mut dropped = None;
+                let pages = &mut self.buffer_pages[location];
+                if let Some(Some(page)) = pages.pages.get_mut(page_idx) {
+                    page.tlsf.free(sub);
+                    if page.tlsf.is_empty() {
+                        // Keep one empty page warm per location; release any
+                        // surplus empty pages back to gpu-allocator.
+                        let empty_count = pages.pages.iter().flatten().filter(|p| p.tlsf.is_empty()).count();
+                        if empty_count > 1
+                            && let Some(page) = pages.pages[page_idx].take()
+                        {
+                            dropped = Some(page.resource);
+                            while matches!(pages.pages.last(), Some(None)) {
+                                pages.pages.pop();
+                            }
+                        }
+                    }
+                }
+                if let Some(resource) = dropped
+                    && let Err(error) = self.allocator.free_resource(resource)
+                {
+                    tracing::error!(target: log_target::RENDER, error = %error, "freeing GPU memory failed");
+                }
+            }
             Owner::Resource(resource) => {
                 if let Err(error) = self.allocator.free_resource(resource) {
                     tracing::error!(target: log_target::RENDER, error = %error, "freeing GPU memory failed");
@@ -362,14 +456,24 @@ impl Memory {
 }
 
 impl Drop for Memory {
-    /// Frees the slabs' pages before the allocator goes. The `Gpu` has
-    /// freed everything else of its memory.
+    /// Frees the buffer pages before the allocator goes. The `Gpu` has freed
+    /// everything else of its memory.
     fn drop(&mut self) {
-        for slabs in &mut self.slabs {
-            for page in slabs.pages.drain(..) {
+        for pages in &mut self.buffer_pages {
+            for page in pages.pages.drain(..).flatten() {
                 let _ = self.allocator.free_resource(page.resource);
             }
         }
+    }
+}
+
+#[inline]
+fn mapped_at(base: *mut u8, offset: u64) -> *mut u8 {
+    if base.is_null() {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: `offset` is inside the mapped page.
+        unsafe { base.add(offset as usize) }
     }
 }
 

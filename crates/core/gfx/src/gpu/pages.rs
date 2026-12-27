@@ -1,107 +1,49 @@
 //! Suballocated buffer pages that small buffers share.
 //!
-//! A destroyed buffer's slot stays retired until the submission serial that may
-//! still read it has completed. A page whose slots stay empty across a release
-//! cycle is dropped so burst allocations do not hold memory forever.
+//! Each page is backed by an O(1) [`Tlsf`] sub-allocator. A destroyed buffer's
+//! slot stays retired until the submission serial that may still read it has
+//! completed. A page whose slots stay empty across a release cycle is dropped
+//! so burst allocations do not hold memory forever.
 
 use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::GpuError;
+use super::tlsf::{Tlsf, TlsfAllocation};
 
 /// The bytes of a page that a small buffer takes.
 pub struct PageSlot {
     page: usize,
+    allocation: TlsfAllocation,
     pub range: Range<usize>,
 }
 
-/// A backing buffer that small buffers share, and which of its bytes are free:
-/// those from `tail` on, and the holes before it that given-back slots left.
-/// Padding skipped to align a slot is reclaimed once the page empties.
+/// A backing buffer that small buffers share, managed by an O(1) TLSF
+/// sub-allocator.
 struct Page<B> {
     buffer: B,
-    /// Free ranges before `tail`, sorted and non-overlapping/non-adjacent.
-    holes: Vec<Range<usize>>,
-    tail: usize,
-    /// How many slots are taken, retired ones included.
-    taken: usize,
+    allocator: Tlsf,
     /// Whether the page was empty at the last idle-drop pass.
     idle: bool,
 }
 
 impl<B> Page<B> {
-    fn new(buffer: B) -> Page<B> {
-        Page { buffer, holes: Vec::new(), tail: 0, taken: 0, idle: false }
+    fn new(buffer: B, page_size: usize) -> Page<B> {
+        Page { buffer, allocator: Tlsf::new(page_size as u64), idle: false }
     }
 
-    /// `size` bytes at a multiple of `alignment` after `tail`, if they fit in
-    /// `page_size`.
-    fn take_tail(&mut self, page_size: usize, size: usize, alignment: usize) -> Option<usize> {
-        let start = self.tail.checked_next_multiple_of(alignment)?;
-        let end = start.checked_add(size)?;
-        if end > page_size {
-            return None;
-        }
-        self.tail = end;
-        Some(self.took(start))
-    }
-
-    /// `size` bytes at a multiple of `alignment` in the first hole they fit in.
-    fn take_hole(&mut self, size: usize, alignment: usize) -> Option<usize> {
-        let (i, start, end) = self.holes.iter().enumerate().find_map(|(i, range)| {
-            let start = range.start.checked_next_multiple_of(alignment)?;
-            let end = start.checked_add(size)?;
-            (end <= range.end).then_some((i, start, end))
-        })?;
-        let Range { start: before, end: after } = self.holes[i].clone();
-        match (before < start, end < after) {
-            (false, false) => drop(self.holes.remove(i)),
-            (true, false) => self.holes[i] = before..start,
-            (false, true) => self.holes[i] = end..after,
-            (true, true) => {
-                self.holes[i] = before..start;
-                self.holes.insert(i + 1, end..after);
-            }
-        }
-        Some(self.took(start))
-    }
-
-    fn took(&mut self, start: usize) -> usize {
-        self.taken += 1;
+    fn take(&mut self, size: usize, alignment: usize) -> Option<TlsfAllocation> {
+        let allocation = self.allocator.allocate(size as u64, alignment as u64)?;
         self.idle = false;
-        start
+        Some(allocation)
     }
 
-    /// Frees `range`, which a slot took.
-    fn give_back(&mut self, range: Range<usize>) {
-        self.taken = self.taken.saturating_sub(1);
-        if self.taken == 0 {
-            self.holes.clear();
-            self.tail = 0;
-            return;
-        }
-        if range.end == self.tail {
-            self.tail = range.start;
-            if let Some(last) = self.holes.last()
-                && last.end == self.tail
-            {
-                self.tail = last.start;
-                self.holes.pop();
-            }
-            return;
-        }
-        let i = self.holes.partition_point(|hole| hole.start < range.start);
-        let joins_before = i > 0 && self.holes[i - 1].end == range.start;
-        let joins_after = self.holes.get(i).is_some_and(|hole| hole.start == range.end);
-        match (joins_before, joins_after) {
-            (true, true) => {
-                self.holes[i - 1].end = self.holes[i].end;
-                self.holes.remove(i);
-            }
-            (true, false) => self.holes[i - 1].end = range.end,
-            (false, true) => self.holes[i].start = range.start,
-            (false, false) => self.holes.insert(i, range),
-        }
+    fn give_back(&mut self, allocation: TlsfAllocation) {
+        self.allocator.free(allocation);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.allocator.is_empty()
     }
 }
 
@@ -138,24 +80,23 @@ impl<B: Clone> Pages<B> {
         make: impl FnOnce(usize) -> Result<B, GpuError>,
     ) -> Result<(B, PageSlot), GpuError> {
         let alignment = alignment.max(1);
-        let slot = |page: usize, offset: usize| PageSlot { page, range: offset..offset + size };
-        let tails = std::iter::once(self.current).chain(0..self.pages.len()).map(|n| (n, false));
-        let holes = (0..self.pages.len()).map(|n| (n, true));
-        for (n, hole) in tails.chain(holes) {
+        let slot = |page: usize, allocation: TlsfAllocation| {
+            let offset = allocation.offset as usize;
+            PageSlot { page, allocation, range: offset..offset + size }
+        };
+        for n in std::iter::once(self.current).chain(0..self.pages.len()) {
             let Some(Some(page)) = self.pages.get_mut(n) else {
                 continue;
             };
-            let taken =
-                if hole { page.take_hole(size, alignment) } else { page.take_tail(self.page_size, size, alignment) };
-            if let Some(offset) = taken {
+            if let Some(allocation) = page.take(size, alignment) {
                 self.current = n;
-                return Ok((page.buffer.clone(), slot(n, offset)));
+                return Ok((page.buffer.clone(), slot(n, allocation)));
             }
         }
         let buffer = make(self.page_size)?;
-        let mut page = Page::new(buffer.clone());
-        let offset = page
-            .take_tail(self.page_size, size, alignment)
+        let mut page = Page::new(buffer.clone(), self.page_size);
+        let allocation = page
+            .take(size, alignment)
             .ok_or_else(|| GpuError::Invalid(format!("{size} bytes does not fit in a {}-byte page", self.page_size)))?;
         let n = self.pages.iter().position(Option::is_none).unwrap_or(self.pages.len());
         match self.pages.get_mut(n) {
@@ -163,7 +104,7 @@ impl<B: Clone> Pages<B> {
             None => self.pages.push(Some(page)),
         }
         self.current = n;
-        Ok((buffer, slot(n, offset)))
+        Ok((buffer, slot(n, allocation)))
     }
 
     /// Defers freeing `slot` until submission `after` has completed.
@@ -182,10 +123,10 @@ impl<B: Clone> Pages<B> {
     /// backing buffer to `on_drop`.
     pub fn release_with(&mut self, finished: u64, drop_idle: bool, mut on_drop: impl FnMut(B)) {
         while self.retired.front().is_some_and(|&(after, _)| after <= finished) {
-            if let Some((_, PageSlot { page, range })) = self.retired.pop_front()
+            if let Some((_, PageSlot { page, allocation, .. })) = self.retired.pop_front()
                 && let Some(Some(page)) = self.pages.get_mut(page)
             {
-                page.give_back(range);
+                page.give_back(allocation);
             }
         }
         if !drop_idle {
@@ -193,7 +134,7 @@ impl<B: Clone> Pages<B> {
         }
         for slot in &mut self.pages {
             if let Some(page) = slot
-                && page.taken == 0
+                && page.is_empty()
             {
                 if page.idle {
                     if let Some(page) = slot.take() {

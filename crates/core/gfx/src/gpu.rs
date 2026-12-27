@@ -24,6 +24,7 @@ mod once_cache;
 mod pages;
 mod pass;
 mod staging;
+mod tlsf;
 pub mod validation;
 mod windows;
 
@@ -41,6 +42,7 @@ pub use self::once_cache::OnceCache;
 pub use self::pages::{PageSlot, Pages};
 pub use self::pass::{DynamicChanges, PassState};
 pub use self::staging::StagingPages;
+pub use self::tlsf::{MAX_TLSF_CAPACITY, Tlsf, TlsfAllocation};
 pub use self::windows::{BufferWindows, WindowRing, WindowSync};
 use crate::color_mode::{BlendFunction, Mask, Rgba};
 use crate::cull_face_mode::CullFaceMode;
