@@ -707,7 +707,12 @@ const CompassButton = memo(function CompassButton({
       className="flex size-10 items-center justify-center text-ink transition-colors hover:bg-hover"
     >
       {kind === "atPole" ? (
-        <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+        <svg
+          key="pole"
+          viewBox="0 0 24 24"
+          className="size-5"
+          aria-hidden="true"
+        >
           <circle
             cx="12"
             cy="12"
@@ -720,6 +725,7 @@ const CompassButton = memo(function CompassButton({
         </svg>
       ) : (
         <svg
+          key="needle"
           ref={svgRef}
           viewBox="0 0 24 24"
           className="size-5"

@@ -116,22 +116,37 @@ test("pushSamples batches frame samples and commits alongside setStats without s
   bridge.setTelemetryEnabled(false);
 });
 
-test("subscribeCameraThrottled coalesces rapid camera updates and flushes trailing state", async () => {
+test("subscribeCameraThrottled coalesces rapid camera updates and flushes trailing state", (t) => {
+  let now = 1000;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => now);
+
   const bridge = createTestBridge();
   let throttledNotifications = 0;
   const unsub = bridge.subscribeCameraThrottled(() => throttledNotifications++);
 
+  const advance = (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
+
   for (let i = 1; i <= 20; i++) {
+    if (i > 1) advance(2);
     bridge.setCamera(
       [52.37, 4.89, 13, i * 5, 0],
       [52.37, 4.89, 13, i * 5, 0, 0, DEFAULT_FOV],
       { kind: "angle", degrees: -i * 5 },
     );
   }
-  // Leading emission fires once immediately; rest coalesce into trailing timer.
+  // Leading emission fires once immediately; updates within the 60 ms window
+  // (38 ms elapsed) coalesce into a single trailing timer.
+  assert.equal(throttledNotifications, 1);
+  assert.equal(bridge.getThrottledCameraSnapshot().camera[3], 5);
+
+  advance(21);
   assert.equal(throttledNotifications, 1);
 
-  await new Promise((r) => setTimeout(r, 90));
+  advance(1);
   assert.equal(throttledNotifications, 2);
   assert.equal(bridge.getThrottledCameraSnapshot().camera[3], 100);
 
