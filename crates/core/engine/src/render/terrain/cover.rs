@@ -16,11 +16,14 @@ use crate::tile_store::dem::DemContents;
 use crate::tile_store::loading::StandIn;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::tile::Tile;
-use crate::tile_store::tile_cover::{TileCoverParameters, covering_zoom_level, terrain_tile_cover};
+use crate::tile_store::tile_cover::{TileCoverParameters, terrain_tile_cover};
 use crate::worker::job::SourceKey;
 
-/// The zoom levels terrain tiles have.
+/// The base zoom range of terrain tiles when `dem_zoom_delta == 1`.
 const TERRAIN_ZOOM_RANGE: Range<u8> = Range::new(0, 22);
+
+/// Highest zoom a terrain tile may reach without overflowing `1u32 << z`.
+const MAX_TERRAIN_ZOOM: u8 = 31;
 
 /// The deepest zoom of the coarse DEM tiles the terrain loads for culling,
 /// so that a far, coarse tile has a range before its own DEM tile loads.
@@ -33,19 +36,42 @@ const CULLING_DEM_MAX_ZOOM: u8 = 5;
 /// or above its own zoom.
 const MAX_TERRAIN_TILE_SIZE: u16 = 512;
 
+/// How many zoom levels finer the terrain cover runs than `2 × dem_tile_size`
+/// to keep terrain tiles at or below [`MAX_TERRAIN_TILE_SIZE`]: 0 for DEM
+/// tiles up to 256 px, 1 for 257..=512 px, 2 for 513..=1024 px, and so on.
+fn terrain_zoom_shift(dem_tile_size: u16) -> u8 {
+    let mut size = u32::from(dem_tile_size).saturating_mul(2);
+    let mut shift = 0u8;
+    while size > u32::from(MAX_TERRAIN_TILE_SIZE) {
+        size = size.div_ceil(2);
+        shift += 1;
+    }
+    shift
+}
+
 /// The size in pixels of a terrain tile over a DEM of `dem_tile_size`: twice
-/// as wide, capped at [`MAX_TERRAIN_TILE_SIZE`].
+/// as wide, halved by whole powers of two until at most
+/// [`MAX_TERRAIN_TILE_SIZE`].
 pub(crate) fn terrain_tile_size(dem_tile_size: u16) -> u16 {
-    dem_tile_size.saturating_mul(2).clamp(1, MAX_TERRAIN_TILE_SIZE)
+    let natural = u32::from(dem_tile_size).saturating_mul(2);
+    let shift = terrain_zoom_shift(dem_tile_size);
+    natural.div_ceil(1u32 << shift).max(1) as u16
 }
 
 /// How many zoom levels coarser than a terrain tile its DEM tile is, so the
 /// terrain reads the same DEM zoom regardless of [`MAX_TERRAIN_TILE_SIZE`]:
-/// 1 for DEM tiles up to 256 px, 2 for 512 px, 3 for 1024 px, and so on.
+/// 1 for DEM tiles up to 256 px, 2 for 257..=512 px, 3 for 513..=1024 px, and
+/// so on.
 pub(crate) fn dem_zoom_delta(dem_tile_size: u16) -> u8 {
-    let natural = u32::from(dem_tile_size).saturating_mul(2);
-    let capped = u32::from(terrain_tile_size(dem_tile_size));
-    1 + (natural / capped).max(1).ilog2() as u8
+    1 + terrain_zoom_shift(dem_tile_size)
+}
+
+/// The zoom levels terrain tiles may reach over a DEM of `dem_tile_size`:
+/// shifted up by [`terrain_zoom_shift`] so high-zoom views still read the
+/// same deepest DEM zoom.
+fn terrain_zoom_range(dem_tile_size: u16) -> Range<u8> {
+    let max = TERRAIN_ZOOM_RANGE.max.saturating_add(terrain_zoom_shift(dem_tile_size)).min(MAX_TERRAIN_ZOOM);
+    Range::new(TERRAIN_ZOOM_RANGE.min, max)
 }
 
 /// The zoom of the DEM tile that a tile at zoom `z` reads: `z − delta`, within
@@ -381,25 +407,35 @@ impl TerrainCover {
     }
 }
 
+/// The unrounded zoom the terrain covers `view` at over a DEM of
+/// `dem_tile_size`: `view.zoom()` shifted for `2 × dem_tile_size` and lifted
+/// by [`terrain_zoom_shift`], preserving exact DEM zoom boundaries for
+/// non-power-of-two tile sizes.
+fn requested_terrain_zoom(view: &View, dem_tile_size: u16) -> f64 {
+    let natural = u32::from(dem_tile_size).saturating_mul(2).max(1);
+    let shift = terrain_zoom_shift(dem_tile_size);
+    view.zoom() + (constants::TILE_SIZE_D / f64::from(natural)).log2() + f64::from(shift)
+}
+
 /// The zoom the terrain covers `view` at, over a DEM of `dem_tile_size`,
 /// before its tiles get coarser away from the camera.
 fn cover_zoom(view: &View, dem_tile_size: u16) -> u8 {
-    let tile_size = terrain_tile_size(dem_tile_size);
-    covering_zoom_level(view.zoom(), false, tile_size).clamp(0, i32::from(TERRAIN_ZOOM_RANGE.max)) as u8
+    let zoom_range = terrain_zoom_range(dem_tile_size);
+    (requested_terrain_zoom(view, dem_tile_size).floor() as i32).clamp(0, i32::from(zoom_range.max)) as u8
 }
 
 /// The terrain tiles of `view` over a DEM of `dem_tile_size`, culled by
 /// `ranges`, nearest the center first.
 pub(crate) fn cover_tiles(view: &View, dem_tile_size: u16, ranges: &ElevationRanges) -> Vec<OverscaledTileID> {
-    let tile_size = terrain_tile_size(dem_tile_size);
-    let zoom = view.zoom();
-    let z = cover_zoom(view, dem_tile_size);
+    let zoom_range = terrain_zoom_range(dem_tile_size);
+    let requested_zoom = requested_terrain_zoom(view, dem_tile_size);
+    let z = (requested_zoom.floor() as i32).clamp(0, i32::from(zoom_range.max)) as u8;
     let mut parameters = TileCoverParameters::new(view);
     // The surface is as fine as each tile's size on screen calls for,
     // whatever detail the map keeps of its sources.
     parameters.zoom_tolerance = 0.0;
-    parameters.requested_zoom = Some(zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2());
-    terrain_tile_cover(&parameters, z, TERRAIN_ZOOM_RANGE, None, ranges)
+    parameters.requested_zoom = Some(requested_zoom);
+    terrain_tile_cover(&parameters, z, zoom_range, None, ranges)
 }
 
 #[cfg(test)]
@@ -483,8 +519,62 @@ mod tests {
         assert_eq!((128, 1), (terrain_tile_size(64), dem_zoom_delta(64)));
         assert_eq!((256, 1), (terrain_tile_size(128), dem_zoom_delta(128)));
         assert_eq!((512, 1), (terrain_tile_size(256), dem_zoom_delta(256)));
+        assert_eq!((384, 2), (terrain_tile_size(384), dem_zoom_delta(384)));
         assert_eq!((512, 2), (terrain_tile_size(512), dem_zoom_delta(512)));
+        assert_eq!((257, 3), (terrain_tile_size(513), dem_zoom_delta(513)));
+        assert_eq!((384, 3), (terrain_tile_size(768), dem_zoom_delta(768)));
         assert_eq!((512, 3), (terrain_tile_size(1024), dem_zoom_delta(1024)));
         assert_eq!((1, 1), (terrain_tile_size(0), dem_zoom_delta(0)));
+    }
+
+    #[test]
+    fn non_power_of_two_dem_preserves_dem_zoom_selection() {
+        use mln_style::geo::LatLng;
+        use mln_style::size::Size;
+
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraOptions, ConstrainMode};
+
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(512, 512)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(LatLng::new(0.0, 0.0).unwrap()),
+            zoom: Some(10.5),
+            ..Default::default()
+        });
+        // 384 px DEM: 2 × 384 = 768 px would pick terrain z9 / DEM z8 at
+        // zoom 10.5; halving once gives 384 px terrain z10 with delta 2,
+        // still reading DEM z8.
+        let cover = TerrainCover::new(transform.view(), "dem", 384, Range::new(0, 14), ElevationRanges::default());
+        assert_eq!(384, cover.tile_size);
+        assert!(cover.tiles.iter().all(|tile| tile.id.canonical.z == 10));
+        let max_dem_z = cover.dem_tiles.iter().map(|id| id.canonical.z).max();
+        assert_eq!(Some(8), max_dem_z);
+    }
+
+    #[test]
+    fn high_zoom_view_preserves_deepest_dem_zoom() {
+        use mln_style::geo::LatLng;
+        use mln_style::size::Size;
+
+        use crate::camera::constants::MAX_ZOOM;
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraLimits, CameraOptions, ConstrainMode};
+
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(512, 512)).unwrap();
+        let limits = CameraLimits { max_zoom: MAX_ZOOM, ..*transform.state().limits() };
+        transform.set_limits(limits).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(LatLng::new(0.0, 0.0).unwrap()),
+            zoom: Some(23.5),
+            ..Default::default()
+        });
+        // 512 px DEM with maxzoom 21: lifting terrain's ceiling to z23 lets
+        // z23 terrain tiles still read DEM z21 instead of clamping at z20.
+        let cover = TerrainCover::new(transform.view(), "dem", 512, Range::new(0, 21), ElevationRanges::default());
+        assert!(cover.tiles.iter().all(|tile| tile.id.canonical.z == 23));
+        let max_dem_z = cover.dem_tiles.iter().map(|id| id.canonical.z).max();
+        assert_eq!(Some(21), max_dem_z);
     }
 }
