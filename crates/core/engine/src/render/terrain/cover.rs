@@ -26,18 +26,34 @@ const TERRAIN_ZOOM_RANGE: Range<u8> = Range::new(0, 22);
 /// so that a far, coarse tile has a range before its own DEM tile loads.
 const CULLING_DEM_MAX_ZOOM: u8 = 5;
 
+/// The maximum size in pixels of a terrain tile. Capping at 512 keeps terrain
+/// tiles aligned with 512 px vector tiles and avoids oversized drapes on
+/// 512 px+ DEM sources while keeping smaller terrain tiles for tiny DEMs
+/// (`dem_tile_size < 256`) so every terrain tile still binds one DEM tile at
+/// or above its own zoom.
+const MAX_TERRAIN_TILE_SIZE: u16 = 512;
+
 /// The size in pixels of a terrain tile over a DEM of `dem_tile_size`: twice
-/// as wide, so a tile at zoom z reads the DEM at z − 1.
+/// as wide, capped at [`MAX_TERRAIN_TILE_SIZE`].
 pub(crate) fn terrain_tile_size(dem_tile_size: u16) -> u16 {
-    dem_tile_size.saturating_mul(2)
+    dem_tile_size.saturating_mul(2).clamp(1, MAX_TERRAIN_TILE_SIZE)
 }
 
-/// The zoom of the DEM tile that a tile at zoom `z` reads: z − 1, within
+/// How many zoom levels coarser than a terrain tile its DEM tile is, so the
+/// terrain reads the same DEM zoom regardless of [`MAX_TERRAIN_TILE_SIZE`]:
+/// 1 for DEM tiles up to 256 px, 2 for 512 px, 3 for 1024 px, and so on.
+pub(crate) fn dem_zoom_delta(dem_tile_size: u16) -> u8 {
+    let natural = u32::from(dem_tile_size).saturating_mul(2);
+    let capped = u32::from(terrain_tile_size(dem_tile_size));
+    1 + (natural / capped).max(1).ilog2() as u8
+}
+
+/// The zoom of the DEM tile that a tile at zoom `z` reads: `z − delta`, within
 /// the DEM's zoom levels `dem_zooms`. `None` where the DEM's lowest zoom is
 /// deeper than the tile, which then reads no DEM, and for a DEM whose lowest
 /// zoom is above its highest, which has no zoom to read.
-pub(crate) fn dem_zoom(z: u8, dem_zooms: Range<u8>) -> Option<u8> {
-    let zoom = z.saturating_sub(1).min(dem_zooms.max).max(dem_zooms.min);
+pub(crate) fn dem_zoom(z: u8, delta: u8, dem_zooms: Range<u8>) -> Option<u8> {
+    let zoom = z.saturating_sub(delta).min(dem_zooms.max).max(dem_zooms.min);
     (zoom <= z && zoom <= dem_zooms.max).then_some(zoom)
 }
 
@@ -112,6 +128,9 @@ pub(crate) struct ElevationRanges {
     bounds: HashMap<CanonicalTileID, (f32, f32)>,
     /// The zoom levels of the DEM.
     dem_zooms: Range<u8>,
+    /// How many zoom levels coarser than a terrain tile its DEM tile is
+    /// ([`dem_zoom_delta`]).
+    dem_zoom_delta: u8,
     max_overscale: Option<u8>,
     exaggeration: f64,
 }
@@ -124,6 +143,7 @@ impl Default for ElevationRanges {
             dem_tiles: HashMap::default(),
             bounds: HashMap::default(),
             dem_zooms: TERRAIN_ZOOM_RANGE,
+            dem_zoom_delta: 1,
             max_overscale: None,
             exaggeration: 1.0,
         }
@@ -137,6 +157,7 @@ impl ElevationRanges {
         &mut self,
         dem: &SourceTiles,
         dem_zooms: Range<u8>,
+        dem_zoom_delta: u8,
         max_overscale: Option<u8>,
         exaggeration: f64,
     ) {
@@ -144,6 +165,7 @@ impl ElevationRanges {
         if self.made_of != Some(made_of) || self.dem_zooms != dem_zooms {
             *self = ElevationRanges { made_of: Some(made_of), dem_zooms, ..ElevationRanges::default() };
         }
+        self.dem_zoom_delta = dem_zoom_delta;
         self.exaggeration = exaggeration;
         self.max_overscale = max_overscale;
         if self.dem_tiles.len() > REMEMBERED_RANGES {
@@ -168,7 +190,7 @@ impl ElevationRanges {
     /// Bounds on the ground of a leaf. A missing read can gain a parent
     /// on any update, even after the source releases the missing tile.
     pub(crate) fn range(&self, tile: CanonicalTileID) -> Option<(f64, f64)> {
-        let zoom = dem_zoom(tile.z, self.dem_zooms)?;
+        let zoom = dem_zoom(tile.z, self.dem_zoom_delta, self.dem_zooms)?;
         let own = tile.scaled_to(zoom);
         let stand_in = match self.dem_tiles.get(&own) {
             Some(&Observation::Heights(min, max)) => return Some(self.exaggerate((min, max))),
@@ -251,9 +273,9 @@ impl TerrainTile {
 
     /// The DEM tiles the tile loads, in `dem_zooms`: the one it reads, and
     /// a coarser one whose range culls it while that loads.
-    fn dem_reads(&self, dem_zooms: Range<u8>) -> impl Iterator<Item = DataTileID> {
+    fn dem_reads(&self, delta: u8, dem_zooms: Range<u8>) -> impl Iterator<Item = DataTileID> {
         let z = self.id.canonical.z;
-        let read = dem_zoom(z, dem_zooms);
+        let read = dem_zoom(z, delta, dem_zooms);
         // Not `clamp`, which panics on a DEM whose lowest zoom is above its
         // highest; that one has no `read`.
         let culling = z.min(CULLING_DEM_MAX_ZOOM).min(dem_zooms.max).max(dem_zooms.min);
@@ -262,8 +284,8 @@ impl TerrainTile {
         [read, culling].into_iter().flatten().map(move |zoom| data_id.scaled_to(zoom))
     }
 
-    fn bind(&mut self, dem: Option<&SourceTiles>, dem_zooms: Range<u8>) {
-        self.dem = dem_zoom(self.id.canonical.z, dem_zooms)
+    fn bind(&mut self, dem: Option<&SourceTiles>, delta: u8, dem_zooms: Range<u8>) {
+        self.dem = dem_zoom(self.id.canonical.z, delta, dem_zooms)
             .and_then(|own| dem?.terrain_read(&self.id.data_id().scaled_to(own)))
             .map(|id| (id, self.dem_coords(id.canonical.z)));
     }
@@ -321,8 +343,10 @@ impl TerrainCover {
         source_id: &str,
         dem_tile_size: u16,
         dem_zooms: Range<u8>,
-        ranges: ElevationRanges,
+        mut ranges: ElevationRanges,
     ) -> Self {
+        let delta = dem_zoom_delta(dem_tile_size);
+        ranges.dem_zoom_delta = delta;
         let tiles: Vec<TerrainTile> =
             cover_tiles(view, dem_tile_size, &ranges).into_iter().map(TerrainTile::new).collect();
         // In the world copy that tile 0/0/0 is, on the square's rows.
@@ -340,7 +364,7 @@ impl TerrainCover {
         let dem_tiles = tiles
             .iter()
             .chain(&center)
-            .flat_map(|tile| tile.dem_reads(dem_zooms))
+            .flat_map(|tile| tile.dem_reads(delta, dem_zooms))
             .filter(|id| seen.insert(*id))
             .collect();
         let tile_size = terrain_tile_size(dem_tile_size);
@@ -352,7 +376,7 @@ impl TerrainCover {
     /// Binds each tile's DEM from the tiles of `dem`, the terrain's source.
     pub(crate) fn bind(&mut self, dem: Option<&SourceTiles>) {
         for tile in self.tiles.iter_mut().chain(&mut self.center) {
-            tile.bind(dem, self.ranges.dem_zooms);
+            tile.bind(dem, self.ranges.dem_zoom_delta, self.ranges.dem_zooms);
         }
     }
 }
@@ -452,5 +476,15 @@ mod tests {
         assert!(cover.tiles.len() > 1, "expected multiple world copies of 0/0/0, got {:?}", cover.tiles);
         assert!(cover.tiles.iter().all(|tile| tile.id.canonical == CanonicalTileID::new(0, 0, 0)));
         assert_eq!(cover.dem_tiles, vec![DataTileID::from_zxy(0, 0, 0)]);
+    }
+
+    #[test]
+    fn terrain_tile_size_caps_at_512_and_shifts_dem_zoom_delta() {
+        assert_eq!((128, 1), (terrain_tile_size(64), dem_zoom_delta(64)));
+        assert_eq!((256, 1), (terrain_tile_size(128), dem_zoom_delta(128)));
+        assert_eq!((512, 1), (terrain_tile_size(256), dem_zoom_delta(256)));
+        assert_eq!((512, 2), (terrain_tile_size(512), dem_zoom_delta(512)));
+        assert_eq!((512, 3), (terrain_tile_size(1024), dem_zoom_delta(1024)));
+        assert_eq!((1, 1), (terrain_tile_size(0), dem_zoom_delta(0)));
     }
 }
