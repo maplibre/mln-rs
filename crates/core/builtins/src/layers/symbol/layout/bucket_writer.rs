@@ -300,12 +300,21 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
     let tex = quad.tex;
     let (tl, br) = (quad.pixel_offset_tl, quad.pixel_offset_br);
     let corner = |offset, tex, pixel_offset| QuadCorner { offset, tex, pixel_offset };
-    let corners = [
-        corner(quad.tl, [tex.x, tex.y], tl),
-        corner(quad.tr, [tex.x + tex.w, tex.y], Vec2::new(br.x, tl.y)),
-        corner(quad.bl, [tex.x, tex.y + tex.h], Vec2::new(tl.x, br.y)),
-        corner(quad.br, [tex.x + tex.w, tex.y + tex.h], br),
-    ];
+    let corners = if quad.is_vector {
+        [
+            corner(quad.tl, [0, 0], tl),
+            corner(quad.tr, [1, 0], Vec2::new(br.x, tl.y)),
+            corner(quad.bl, [0, 1], Vec2::new(tl.x, br.y)),
+            corner(quad.br, [1, 1], br),
+        ]
+    } else {
+        [
+            corner(quad.tl, [tex.x, tex.y], tl),
+            corner(quad.tr, [tex.x + tex.w, tex.y], Vec2::new(br.x, tl.y)),
+            corner(quad.bl, [tex.x, tex.y + tex.h], Vec2::new(tl.x, br.y)),
+            corner(quad.br, [tex.x + tex.w, tex.y + tex.h], br),
+        ]
+    };
     let anchor = run.anchor.point;
     let first = buffer.attribute_data.len();
     buffer

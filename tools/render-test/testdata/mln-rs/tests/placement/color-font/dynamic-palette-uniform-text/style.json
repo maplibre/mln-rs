@@ -1,0 +1,50 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 240,
+      "height": 120,
+      "description": "Constant text-color with per-feature CPAL palette overrides exercises the palette-only PerVertex shader path."
+    }
+  },
+  "font-faces": {"Shields": "local://glyphs/shields.ttf"},
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"route": "#12", "cap": "#f77f00", "border": "#003049"},
+            "geometry": {"type": "Point", "coordinates": [-40, 0]}
+          },
+          {
+            "type": "Feature",
+            "properties": {"route": "#34", "cap": "#7209b7", "border": "#4cc9f0"},
+            "geometry": {"type": "Point", "coordinates": [40, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "shields",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": ["get", "route"],
+        "text-font": ["Shields"],
+        "text-size": 80
+      },
+      "paint": {
+        "text-color": "#1d3557",
+        "org.maplibre.mlnrs:text-palette-overrides": {
+          "1": ["get", "cap"],
+          "2": ["get", "border"]
+        }
+      }
+    }
+  ]
+}

@@ -196,3 +196,105 @@ fn symbol_height_anchor_defaults_to_the_ground() {
         assert_eq!(expected, evaluate(layout, zoom), "{layout} at {zoom}");
     }
 }
+
+#[test]
+fn dynamic_text_palette_overrides_parse_and_require_experimental_style() {
+    use crate::property::value::StyleValue as _;
+    let json = r##"{
+        "id": "shields",
+        "type": "symbol",
+        "source": "s",
+        "paint": {
+            "org.maplibre.mlnrs:text-palette-overrides": {
+                "2": ["get", "cap"],
+                "0": "#112233"
+            },
+            "org.maplibre.mlnrs:text-palette-overrides-transition": { "duration": 250 }
+        }
+    }"##;
+    // Blocked without experimental style.
+    assert!(convert(json).is_err());
+
+    let mut error = Error::default();
+    let layer =
+        convert_layer(&StyleRegistry::experimental_builtins(), &Convertible::from(&parse_json(json)), &mut error)
+            .unwrap();
+    let paint = &style_of::<Symbol>(&layer).paint;
+    assert_eq!(paint.text_palette_override_indices.value, PropertyValue::Constant([0.0, 2.0, -1.0, -1.0]));
+    assert!(paint.text_palette_override_0.value.is_constant());
+    assert!(paint.text_palette_override_1.value.is_data_driven());
+    assert_eq!(paint.text_palette_override_0.options.duration, Some(Duration::from_millis(250)));
+    assert_eq!(paint.text_palette_override_1.options.duration, Some(Duration::from_millis(250)));
+
+    // Index 65535 and > 4 overrides are rejected.
+    for bad in [
+        r##"{"65535": "#ff0000"}"##,
+        r##"{"0": "#111", "1": "#222", "2": "#333", "3": "#444", "4": "#555"}"##,
+        r##"{"not-a-number": "#111"}"##,
+    ] {
+        let bad_json = format!(
+            r#"{{"id":"s","type":"symbol","source":"src","paint":{{"org.maplibre.mlnrs:text-palette-overrides":{bad}}}}}"#
+        );
+        assert!(
+            convert_layer(
+                &StyleRegistry::experimental_builtins(),
+                &Convertible::from(&parse_json(&bad_json)),
+                &mut Error::default(),
+            )
+            .is_none(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn text_font_variation_and_feature_settings_parse_and_require_experimental_style() {
+    let json = r#"{
+        "id": "labels",
+        "type": "symbol",
+        "source": "s",
+        "layout": {
+            "org.maplibre.mlnrs:text-font-variation-settings": {
+                "wght": ["get", "weight"],
+                "FILL": 1
+            },
+            "org.maplibre.mlnrs:text-font-feature-settings": {
+                "liga": 0,
+                "fwid": ["case", ["get", "wide"], 1, 0]
+            }
+        }
+    }"#;
+    // Blocked without experimental style.
+    assert!(convert(json).is_err());
+
+    let mut error = Error::default();
+    let layer =
+        convert_layer(&StyleRegistry::experimental_builtins(), &Convertible::from(&parse_json(json)), &mut error)
+            .unwrap();
+    let layout = &style_of::<Symbol>(&layer).layout;
+    assert!(layout.text_font_variation_settings.is_data_driven());
+    assert_eq!(layout.text_font_variation_settings.get("FILL"), Some(&PropertyValue::Constant(1.0)));
+    assert!(layout.text_font_variation_settings.get("wght").is_some_and(PropertyValue::is_expression));
+    assert!(layout.text_font_feature_settings.is_data_driven());
+    assert_eq!(layout.text_font_feature_settings.get("liga"), Some(&PropertyValue::Constant(0.0)));
+    assert!(layout.text_font_feature_settings.get("fwid").is_some_and(PropertyValue::is_expression));
+
+    // Non-4-char tags and non-object values are rejected.
+    for (prop, bad) in [
+        ("org.maplibre.mlnrs:text-font-variation-settings", r#"{"weight": 700}"#),
+        ("org.maplibre.mlnrs:text-font-variation-settings", r"700"),
+        ("org.maplibre.mlnrs:text-font-feature-settings", r#"{"ab": 1}"#),
+        ("org.maplibre.mlnrs:text-font-feature-settings", r#"{"tnum": "on"}"#),
+    ] {
+        let bad_json = format!(r#"{{"id":"s","type":"symbol","source":"src","layout":{{"{prop}":{bad}}}}}"#);
+        assert!(
+            convert_layer(
+                &StyleRegistry::experimental_builtins(),
+                &Convertible::from(&parse_json(&bad_json)),
+                &mut Error::default(),
+            )
+            .is_none(),
+            "{prop}: {bad}"
+        );
+    }
+}

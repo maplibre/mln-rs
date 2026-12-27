@@ -19,8 +19,9 @@ use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
 use crate::layer::{LayoutSet, PaintSet, PropertyScope};
+use crate::property::map::PropertyMapValue;
 use crate::property::transition::PropertyTransition;
-use crate::property::value::StyleValue;
+use crate::property::value::{PropertyValue, StyleValue};
 
 /// One property in a [`PropertyTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +334,49 @@ impl<V: StyleValue> StyleValueField for V {
 
     fn apply(&mut self, value: Box<dyn Any>) {
         if let Ok(value) = value.downcast::<V>() {
+            *self = *value;
+        }
+    }
+}
+
+impl<T> StyleValueField for PropertyMapValue<T>
+where
+    PropertyValue<T>: StyleValue<Type = T>,
+    T: Clone + std::fmt::Debug + Default + crate::expression::ValueConverter + PartialEq + 'static,
+{
+    fn style_property(&self) -> StyleProperty {
+        PropertyMapValue::style_property(self)
+    }
+
+    fn differs(&self, other: &dyn Any, checks: ValueChecks) -> bool {
+        let Some(other) = other.downcast_ref::<Self>() else {
+            return false;
+        };
+        if checks.any && self != other {
+            return true;
+        }
+        checks.data_driven && self.has_data_driven_property_difference(other)
+    }
+
+    fn parse_if_changed(
+        &self,
+        value: &Convertible<'_>,
+        info: &PropertyInfo,
+        functions: &Arc<Functions>,
+        error: &mut Option<Error>,
+    ) -> Option<Box<dyn Any>> {
+        match PropertyMapValue::<T>::convert(value, info, functions) {
+            Ok(parsed) if *self != parsed => Some(Box::new(parsed)),
+            Ok(_) => None,
+            Err(e) => {
+                *error = Some(e);
+                None
+            }
+        }
+    }
+
+    fn apply(&mut self, value: Box<dyn Any>) {
+        if let Ok(value) = value.downcast::<Self>() {
             *self = *value;
         }
     }

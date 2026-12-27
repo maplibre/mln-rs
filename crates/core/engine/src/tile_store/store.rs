@@ -179,6 +179,7 @@ impl StoreContext {
         let atlases = TileAtlases {
             glyphs: glyph_page.lease,
             images: image_page.lease,
+            vector: glyph_page.vector_lease,
             pattern_positions: image_page.patterns.clone(),
         };
         let resolved = Resolved {

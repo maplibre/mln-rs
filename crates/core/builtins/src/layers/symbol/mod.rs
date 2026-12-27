@@ -30,6 +30,7 @@ pub mod programs;
 pub(crate) mod projection;
 pub(crate) mod quads;
 pub mod ubo;
+mod vector_colr;
 mod wgsl;
 
 /// Adds the `symbol` layer type. Fails when an earlier registration took its

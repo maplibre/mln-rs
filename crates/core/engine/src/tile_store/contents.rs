@@ -21,6 +21,7 @@ use crate::draw::context::Context;
 use crate::draw::dynamic_texture_atlas::{AtlasLease, BinUse, DynamicTextureAtlas};
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::tile_render_data::TileAtlasTextures;
+use crate::draw::vector_glyph_atlas::VectorLease;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageType;
 use crate::layer::binders::{PaintStep, RepaintTile};
@@ -293,6 +294,7 @@ impl LayoutResult {
 pub(crate) struct TileAtlases {
     pub(crate) glyphs: AtlasLease,
     pub(crate) images: AtlasLease,
+    pub(crate) vector: VectorLease,
     /// Where the layout's patterns are, which drawing them and feature state
     /// read.
     pub(crate) pattern_positions: ImagePositions,
@@ -357,7 +359,7 @@ impl Answer {
                 };
                 for (text, &scale_mask) in texts {
                     if let Some(result) = shaped.get(text) {
-                        let kept = shaping.entry(font_stack.clone()).or_default().entry(*key).or_default();
+                        let kept = shaping.entry(font_stack.clone()).or_default().entry(key.clone()).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
                         for glyph in &result.glyphs {
                             keep(stack_hash, glyph.id, scale_mask);
@@ -420,8 +422,10 @@ impl Answer {
         };
         let glyph_lease = atlas.retain(&atlases.glyphs, keep_bin);
         let image_lease = atlas.retain(&atlases.images, keep_bin);
+        let vector_lease = atlas.retain_vector(&atlases.vector);
         let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
-        let atlases = TileAtlases { glyphs: glyph_lease, images: image_lease, pattern_positions: patterns };
+        let atlases =
+            TileAtlases { glyphs: glyph_lease, images: image_lease, vector: vector_lease, pattern_positions: patterns };
         Some(Answer {
             resolved: Arc::new(resolved),
             atlases: Some(Rc::new(atlases)),
@@ -487,7 +491,7 @@ pub(crate) struct RenderedFeatureQuery<'a> {
 impl GeometryContents {
     pub(crate) fn new(result: LayoutResult, answer: Answer, deps: Dependencies) -> Self {
         let textures = answer.atlases.as_ref().map_or_else(TileAtlasTextures::default, |atlases| {
-            TileAtlasTextures::new(atlases.glyphs.page(), atlases.images.page())
+            TileAtlasTextures::new(atlases.glyphs.page(), atlases.images.page(), !atlases.vector.is_empty())
         });
         GeometryContents {
             result,

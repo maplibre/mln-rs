@@ -124,6 +124,7 @@ impl GlyphCache {
         sy.to_bits().hash(&mut hasher);
         metrics.paint.hash(&mut hasher);
         glyph.bitmap.is_color().hash(&mut hasher);
+        glyph.bitmap.is_vector().hash(&mut hasher);
         let size = glyph.bitmap.size();
         size.width.hash(&mut hasher);
         size.height.hash(&mut hasher);

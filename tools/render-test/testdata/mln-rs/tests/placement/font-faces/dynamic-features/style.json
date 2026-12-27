@@ -1,0 +1,57 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 380,
+      "height": 84,
+      "pixelRatio": 2,
+      "description": "One font face draws two features in a single symbol layer. Layout-time text-font-feature-settings disables fi ligatures and enables full-width forms on the right feature only."
+    }
+  },
+  "font-faces": {
+    "Serif": "local://font/NotoSerifCJKjp-Regular.woff2"
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {"label": "fine", "wide": false},
+            "geometry": {"type": "Point", "coordinates": [-70, 0]}
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {"label": "fine", "wide": true},
+            "geometry": {"type": "Point", "coordinates": [50, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#f1f5fa"}},
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": ["get", "label"],
+        "text-font": ["Serif"],
+        "text-size": 40,
+        "text-allow-overlap": true,
+        "org.maplibre.mlnrs:text-font-feature-settings": {
+          "liga": ["case", ["get", "wide"], 0, 1],
+          "fwid": ["case", ["get", "wide"], 1, 0]
+        }
+      },
+      "paint": {
+        "text-color": ["case", ["get", "wide"], "#1768ba", "#183452"]
+      }
+    }
+  ]
+}

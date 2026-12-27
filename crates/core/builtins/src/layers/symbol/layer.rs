@@ -56,6 +56,7 @@ const ROW_BUFFER: VerticesBinding = programs::SYMBOL_SDF_BUFFER.vertices_binding
 const GROUND_DEPTH_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("ground_depth");
 const TEXTURE_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("texture");
 const TEXTURE_ICON_SLOT: TextureSlot = programs::SYMBOL_TEXT_AND_ICON.texture_slot("texture_icon");
+const VECTOR_GLYPHS_SLOT: TextureSlot = programs::SYMBOL_TEXT_AND_VECTOR.texture_slot("vector_glyphs");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SymbolType {
@@ -65,10 +66,12 @@ pub(crate) enum SymbolType {
 }
 
 impl SymbolType {
-    fn program(self, has_text_images: bool, buffer: bool) -> &'static Program {
-        match (self, has_text_images, buffer) {
-            (Self::Text, true, true) => &programs::SYMBOL_TEXT_AND_ICON_BUFFER,
-            (Self::Text, true, false) => &programs::SYMBOL_TEXT_AND_ICON,
+    fn program(self, text_images: TextImages, buffer: bool) -> &'static Program {
+        match (self, text_images, buffer) {
+            (Self::Text, images, true) if images.has_vector() => &programs::SYMBOL_TEXT_AND_VECTOR_BUFFER,
+            (Self::Text, images, false) if images.has_vector() => &programs::SYMBOL_TEXT_AND_VECTOR,
+            (Self::Text, images, true) if images != TextImages::None => &programs::SYMBOL_TEXT_AND_ICON_BUFFER,
+            (Self::Text, images, false) if images != TextImages::None => &programs::SYMBOL_TEXT_AND_ICON,
             (Self::IconRGBA, _, true) => &programs::SYMBOL_ICON_BUFFER,
             (Self::IconRGBA, _, false) => &programs::SYMBOL_ICON,
             (_, _, true) => &programs::SYMBOL_SDF_BUFFER,
@@ -616,25 +619,30 @@ impl RenderSymbolLayer {
         let size_binder = if is_text { &bucket.text_size_binder } else { &bucket.icon_size_binder };
         let size = size_binder.evaluate_for_zoom(state.zoom());
 
-        let (fill_color_t, halo_color_t, opacity_t, halo_width_t, halo_blur_t) = if is_text {
-            let b = &paint_properties.text_binders;
-            (
-                b.text_color.interpolation_factor(zoom),
-                b.text_halo_color.interpolation_factor(zoom),
-                b.text_opacity.interpolation_factor(zoom),
-                b.text_halo_width.interpolation_factor(zoom),
-                b.text_halo_blur.interpolation_factor(zoom),
-            )
-        } else {
-            let b = &paint_properties.icon_binders;
-            (
-                b.icon_color.interpolation_factor(zoom),
-                b.icon_halo_color.interpolation_factor(zoom),
-                b.icon_opacity.interpolation_factor(zoom),
-                b.icon_halo_width.interpolation_factor(zoom),
-                b.icon_halo_blur.interpolation_factor(zoom),
-            )
-        };
+        let (fill_color_t, halo_color_t, opacity_t, halo_width_t, halo_blur_t, palette_t, palette_row_layout) =
+            if is_text {
+                let b = &paint_properties.text_binders;
+                (
+                    b.text_color.interpolation_factor(zoom),
+                    b.text_halo_color.interpolation_factor(zoom),
+                    b.text_opacity.interpolation_factor(zoom),
+                    b.text_halo_width.interpolation_factor(zoom),
+                    b.text_halo_blur.interpolation_factor(zoom),
+                    b.palette_t(zoom),
+                    b.palette_row_layout(),
+                )
+            } else {
+                let b = &paint_properties.icon_binders;
+                (
+                    b.icon_color.interpolation_factor(zoom),
+                    b.icon_halo_color.interpolation_factor(zoom),
+                    b.icon_opacity.interpolation_factor(zoom),
+                    b.icon_halo_width.interpolation_factor(zoom),
+                    b.icon_halo_blur.interpolation_factor(zoom),
+                    [0.0; 4],
+                    0,
+                )
+            };
 
         let drawable = SymbolDrawableUBO {
             label_plane_matrix: label_plane_matrix.as_mat4().to_cols_array(),
@@ -666,6 +674,11 @@ impl RenderSymbolLayer {
             translation: tile_translation,
             gamma_scale,
             draws_halo: i32::from(data.halo),
+            palette_t,
+            palette_row_layout,
+            pad_vec0: 0.0,
+            pad_vec1: 0.0,
+            pad_vec2: 0.0,
         };
         Some((drawable, projection))
     }
@@ -729,6 +742,11 @@ fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluate
         icon_halo_width: *evaluated.icon_halo_width.uniform(),
         icon_halo_blur: *evaluated.icon_halo_blur.uniform(),
         pad2: 0.0,
+        palette_override_indices: *evaluated.text_palette_override_indices.uniform(),
+        palette_override_color_0: evaluated.text_palette_override_0.uniform().to_premultiplied(),
+        palette_override_color_1: evaluated.text_palette_override_1.uniform().to_premultiplied(),
+        palette_override_color_2: evaluated.text_palette_override_2.uniform().to_premultiplied(),
+        palette_override_color_3: evaluated.text_palette_override_3.uniform().to_premultiplied(),
     }
 }
 
@@ -772,7 +790,8 @@ impl Layer for RenderSymbolLayer {
             || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::default_icon_halo_color()).alpha() > 0.0;
         let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::default_text_color()).alpha()
             > 0.0
-            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0;
+            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0
+            || evaluated.text_palette_override_indices.uniform().iter().any(|&i| i >= 0.0);
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity)
@@ -796,10 +815,15 @@ impl Layer for RenderSymbolLayer {
         let paint = &cx.values.evaluated.paint;
         let buffer = cx.res.caps().binds_vertex_buffers;
         if has_text {
-            let uniforms = SymbolTextBinders::uniforms(paint);
+            let uniforms = SymbolTextBinders::text_uniforms_for(paint);
             let source_only = SymbolTextBinders::source_rows_for(paint);
-            for mixed in [false, true] {
-                let program = SymbolType::Text.program(mixed, buffer);
+            for images in [TextImages::None, TextImages::FixedColor] {
+                let program = SymbolType::Text.program(images, buffer);
+                let key = cx.res.shader_key(program, uniforms, projection);
+                cx.add(row_shader(key, source_only));
+            }
+            if !cx.values.transitioning.text_palette_override_indices.is_undefined() {
+                let program = SymbolType::Text.program(TextImages::VectorFixedColor, buffer);
                 let key = cx.res.shader_key(program, uniforms, projection);
                 cx.add(row_shader(key, source_only));
             }
@@ -807,10 +831,11 @@ impl Layer for RenderSymbolLayer {
         if has_icon {
             let uniforms = SymbolIconBinders::uniforms(paint);
             let source_only = SymbolIconBinders::source_rows_for(paint);
-            let key = cx.res.shader_key(SymbolType::IconRGBA.program(false, buffer), uniforms, projection);
+            let key = cx.res.shader_key(SymbolType::IconRGBA.program(TextImages::None, buffer), uniforms, projection);
             cx.add(row_shader(key, source_only));
             if sdf_icon {
-                let key = cx.res.shader_key(SymbolType::IconSDF.program(false, buffer), uniforms, projection);
+                let key =
+                    cx.res.shader_key(SymbolType::IconSDF.program(TextImages::None, buffer), uniforms, projection);
                 cx.add(row_shader(key, source_only));
             }
         }
@@ -1007,8 +1032,8 @@ impl Layer for RenderSymbolLayer {
 
             let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
-            let text_fill = evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0
-                || bucket.text_images == TextImages::FixedColor;
+            let text_fill =
+                evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0 || bucket.text_images.has_fixed_color();
 
             let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
@@ -1034,11 +1059,10 @@ impl Layer for RenderSymbolLayer {
             let shared = if let Some(shared) = slot {
                 shared
             } else {
-                let program =
-                    group.kind.program(bucket.text_images != TextImages::None, cx.res.caps().binds_vertex_buffers);
+                let program = group.kind.program(bucket.text_images, cx.res.caps().binds_vertex_buffers);
                 let (uniforms, source_only, row_layout, values) = if is_text {
                     let b = &bucket_paint_properties.text_binders;
-                    (b.row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
+                    (b.text_row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
                 } else {
                     let b = &bucket_paint_properties.icon_binders;
                     (b.row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
@@ -1069,6 +1093,7 @@ impl Layer for RenderSymbolLayer {
                         atlases,
                         TEXTURE_ICON_SLOT,
                         TEXTURE_SLOT,
+                        bucket.text_images.has_vector().then_some(VECTOR_GLYPHS_SLOT),
                         values.alignment.rotation,
                         text_size_is_zoom_constant,
                     )

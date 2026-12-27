@@ -497,3 +497,105 @@ const SDF_PX: f32 = 8.0;
 ",
     ),
 };
+
+macro_rules! text_and_vector_branch {
+    () => {
+        concat!(
+            r"    let vcolr_uv_step = vec2<f32>(
+        length(vec2<f32>(dpdx(in.tex.x), dpdy(in.tex.x))),
+        length(vec2<f32>(dpdx(in.tex.y), dpdy(in.tex.y)))
+    );
+    if (in.planes == 0x80000000u) {
+        let fg_lin = vcolr_premul_srgb_to_straight_linear(fill_color);
+        let ov_idx = vec4<i32>(props.palette_override_indices);
+        var shaded = vcolr_eval_glyph(
+            in.tex,
+            vcolr_uv_step,
+            in.blob_offset,
+            fg_lin,
+            ov_idx,
+            vcolr_unpack_override(in.pal_colors.x),
+            vcolr_unpack_override(in.pal_colors.y),
+            vcolr_unpack_override(in.pal_colors.z),
+            vcolr_unpack_override(in.pal_colors.w)
+        );
+        shaded *= opacity;
+#ifdef PROJECTION_GLOBE
+        let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+        let ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
+    }
+",
+            text_and_icon_branch!(),
+        )
+    };
+}
+
+pub(crate) const SYMBOL_TEXT_AND_VECTOR: WgslSource = WgslSource {
+    vertex: Some(concat!(
+        r"
+fn vcolr_pack_rgba8(c: vec4<f32>) -> u32 {
+    let q = vec4<u32>(clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + 0.5);
+    return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
+}
+",
+        symbol_vertex! {
+            varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n    @location(10) @interpolate(flat) blob_offset: u32,\n    @location(13) @interpolate(flat) pal_colors: vec4<u32>,\n"),
+            params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
+            early_cull: text_and_icon_cull!(),
+            pos_offset: "a_offset / 32.0 * fontScale",
+            texsize: "select(select(drawable.texsize, drawable.texsize_icon, is_icon), vec2<f32>(1.0), is_icon && in.pixeloffset.w != 0)",
+            tail: symbol_sdf_vertex_tail!(r"    let is_vector = is_icon && in.pixeloffset.w != 0;
+    if (is_vector) {
+        out.tex = a_tex;
+        out.tex_origin = vec2<f32>(0.0);
+        out.planes = 0x80000000u;
+        out.plane_step = 0.0;
+    } else {
+        out.planes = select(0u, max(1u, u32(in.pixeloffset.x) | (u32(in.pixeloffset.y) << 15u)), is_icon);
+        out.plane_step = f32(in.pixeloffset.z) / texsize.y;
+    }
+    out.blob_offset = u32(in.tex_origin.x) | (u32(in.tex_origin.y) << 16u);
+    var po0 = props.palette_override_color_0;
+    var po1 = props.palette_override_color_1;
+    var po2 = props.palette_override_color_2;
+    var po3 = props.palette_override_color_3;
+#ifndef HAS_UNIFORM_u_palette_overrides
+    let prl = drawable.palette_row_layout;
+    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(in.feature, prl, 4u, drawable.palette_t.x); }
+    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(in.feature, prl, 8u, drawable.palette_t.y); }
+    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(in.feature, prl, 12u, drawable.palette_t.z); }
+    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(in.feature, prl, 16u, drawable.palette_t.w); }
+#endif
+    out.pal_colors = vec4<u32>(vcolr_pack_rgba8(po0), vcolr_pack_rgba8(po1), vcolr_pack_rgba8(po2), vcolr_pack_rgba8(po3));
+"),
+        },
+    )),
+    fragment: Some(concat!(
+        super::vector_colr::wgsl::helpers!(),
+        r"
+fn vcolr_unpack_override(p: u32) -> vec4<f32> {
+    let c = vec4<f32>(
+        f32(p & 255u),
+        f32((p >> 8u) & 255u),
+        f32((p >> 16u) & 255u),
+        f32((p >> 24u) & 255u)
+    ) / 255.0;
+    return vcolr_premul_srgb_to_straight_linear(c);
+}
+",
+        symbol_sdf_fragment! {
+            varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n    @location(10) @interpolate(flat) blob_offset: u32,\n    @location(13) @interpolate(flat) pal_colors: vec4<u32>,\n"),
+            icon_branch: text_and_vector_branch!(),
+            sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
+        },
+    )),
+    prelude: Some(
+        r"
+const c_offscreen_degenerate_triangle_location: f32 = -2.0;
+const SDF_PX: f32 = 8.0;
+",
+    ),
+};

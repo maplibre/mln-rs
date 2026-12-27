@@ -44,6 +44,54 @@ zero-based index (default `0`) or by background (`"light"` or `"dark"`). Set
 replace individual palette entries by index. The foreground uses the layer's
 `text-color`.
 
+### Per-feature font overrides
+
+To vary OpenType axes or features per feature without duplicating `font-faces`
+entries, set `org.maplibre.mlnrs:text-font-variation-settings` and
+`org.maplibre.mlnrs:text-font-feature-settings` in a `symbol` layer's `layout`.
+Both accept objects mapping 4-character tags to numeric constants or data-driven
+expressions, merged on top of the font face's own settings at tile layout time.
+
+For vector color fonts (`COLRv0`/`COLRv1`), set
+`org.maplibre.mlnrs:text-palette-overrides` in a `symbol` layer's `paint` to
+override up to four `CPAL` palette indices dynamically per feature, across zoom
+levels, on `feature-state`, or with smooth transitions
+(`org.maplibre.mlnrs:text-palette-overrides-transition`). Palette index `65535`
+remains controlled by `text-color`.
+
+```json
+{
+  "id": "labels",
+  "type": "symbol",
+  "source": "places",
+  "layout": {
+    "text-field": ["get", "label"],
+    "text-font": ["Variable"],
+    "org.maplibre.mlnrs:text-font-variation-settings": {
+      "wght": ["interpolate", ["linear"], ["get", "rank"], 1, 800, 5, 400],
+      "FILL": ["case", ["get", "important"], 1, 0]
+    },
+    "org.maplibre.mlnrs:text-font-feature-settings": {
+      "tnum": 1,
+      "liga": ["case", ["get", "spaced"], 0, 1]
+    }
+  },
+  "paint": {
+    "text-color": ["get", "body"],
+    "org.maplibre.mlnrs:text-palette-overrides": {
+      "0": [
+        "case",
+        ["boolean", ["feature-state", "selected"], false],
+        "#fff3b0",
+        ["get", "ring"]
+      ],
+      "1": ["get", "accent"]
+    },
+    "org.maplibre.mlnrs:text-palette-overrides-transition": { "duration": 300 }
+  }
+}
+```
+
 ## Symbol collisions
 
 To let pins overlap street names while keeping the pins apart, set

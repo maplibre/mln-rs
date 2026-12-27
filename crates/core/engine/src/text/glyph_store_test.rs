@@ -28,7 +28,7 @@ use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
     FontData, FontFace, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphIDs, GlyphMetrics, GlyphPaint, GlyphRange,
-    TextOrientation, face_type, glyph_range,
+    ShapeKey, TextOrientation, face_type, glyph_range,
 };
 use crate::text::glyph_cache::GlyphCache;
 use crate::text::local_fonts::{FontChooser, LocalGlyphRasterizer, LocalGlyphs};
@@ -369,7 +369,7 @@ fn system_text(text: &str) -> GlyphDependencies {
     let text: Vec<char> = text.chars().collect();
     let shapes = VecMap::from([(
         test_stack(),
-        VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text, 0)]))]),
+        VecMap::from([(ShapeKey::new(GlyphFont::SYSTEM, TextOrientation::Horizontal), BTreeMap::from([(text, 0)]))]),
     )]);
     GlyphDependencies { shapes, ..Default::default() }
 }
@@ -386,7 +386,7 @@ fn glyph(answer: &ResolvedGlyphs, c: char) -> Option<Arc<Glyph>> {
 
 /// The glyphs `text` was shaped as with fonts of `font` in `answer`.
 fn shaped(answer: &ResolvedGlyphs, font: GlyphFont, text: &[char]) -> Vec<GlyphID> {
-    answer.shaping[&test_stack()][&(font, TextOrientation::Horizontal)][&text.to_vec()]
+    answer.shaping[&test_stack()][&ShapeKey::new(font, TextOrientation::Horizontal)][&text.to_vec()]
         .glyphs
         .iter()
         .map(|glyph| glyph.id)
@@ -733,7 +733,10 @@ fn font_face_dependencies() -> GlyphDependencies {
     let ids: GlyphIDs = BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]);
     let shapes = VecMap::from([(
         test_stack(),
-        VecMap::from([((font_face(), TextOrientation::Horizontal), BTreeMap::from([(FACE_TEXT.to_vec(), 0)]))]),
+        VecMap::from([(
+            ShapeKey::new(font_face(), TextOrientation::Horizontal),
+            BTreeMap::from([(FACE_TEXT.to_vec(), 0)]),
+        )]),
     )]);
     GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), shapes }
 }
@@ -813,7 +816,10 @@ fn shaped_text_is_shared_until_its_face_loads() {
     fixture.respond(fails_first_then(b"font".to_vec()));
     engine.report(&Ok(()));
     let shaping = |answer: &ResolvedGlyphs| {
-        Arc::clone(&answer.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()])
+        Arc::clone(
+            &answer.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)]
+                [&FACE_TEXT.to_vec()],
+        )
     };
 
     let failed = fixture.answered(font_face_dependencies());
@@ -1392,14 +1398,16 @@ fn pbf_range_loads_preserve_shape_cache() {
     engine.report(&Ok(()));
 
     let first = fixture.answered(font_face_dependencies());
-    let first_shaped =
-        Arc::clone(&first.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()]);
+    let first_shaped = Arc::clone(
+        &first.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
+    );
 
     // Loading a PBF glyph range bumps `revision`, not `shaping_revision`.
     fixture.answered(dependencies(&['a']));
     let second = fixture.answered(font_face_dependencies());
-    let second_shaped =
-        Arc::clone(&second.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()]);
+    let second_shaped = Arc::clone(
+        &second.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
+    );
     assert!(Arc::ptr_eq(&first_shaped, &second_shaped));
 }
 
@@ -1423,8 +1431,8 @@ fn font_face_shaper_and_shaping_are_shared_across_font_stacks() {
 
     assert_eq!(engine.loads(), 1);
     assert!(Arc::ptr_eq(
-        &first.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
-        &second.shaping[&other_stack][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
+        &first.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
+        &second.shaping[&other_stack][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()],
     ));
 }
 
@@ -1438,12 +1446,12 @@ fn upright_and_horizontal_shapings_of_a_text_stay_apart() {
     engine.report(&Ok(()));
 
     let mut deps = font_face_dependencies();
-    let texts = deps.shapes[&test_stack()][&(font_face(), TextOrientation::Horizontal)].clone();
-    deps.shapes.get_mut(&test_stack()).unwrap().insert((font_face(), TextOrientation::Upright), texts);
+    let texts = deps.shapes[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)].clone();
+    deps.shapes.get_mut(&test_stack()).unwrap().insert(ShapeKey::new(font_face(), TextOrientation::Upright), texts);
     let answer = fixture.answered(deps);
 
     let advances = |orientation| -> Vec<f32> {
-        let shaped = &answer.shaping[&test_stack()][&(font_face(), orientation)][&FACE_TEXT.to_vec()];
+        let shaped = &answer.shaping[&test_stack()][&ShapeKey::new(font_face(), orientation)][&FACE_TEXT.to_vec()];
         shaped.glyphs.iter().map(|glyph| glyph.adjust.advance).collect()
     };
     assert_eq!(advances(TextOrientation::Horizontal), [10.0, 10.0]);
@@ -1630,7 +1638,8 @@ fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
     // `SHAPE_CACHE_TEXTS` (8192) and trigger a mid-batch cache clear.
     let first = fixture.answered(font_face_dependencies());
     assert_ne!(
-        first.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()].glyphs,
+        first.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()]
+            .glyphs,
         []
     );
 
@@ -1641,10 +1650,13 @@ fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
     }
     let deps = GlyphDependencies {
         glyphs: VecMap::from([(test_stack(), BTreeMap::from([(GlyphID::with_type(0, font_face()), 0)]))]),
-        shapes: VecMap::from([(test_stack(), VecMap::from([((font_face(), TextOrientation::Horizontal), texts)]))]),
+        shapes: VecMap::from([(
+            test_stack(),
+            VecMap::from([(ShapeKey::new(font_face(), TextOrientation::Horizontal), texts)]),
+        )]),
     };
     let answer = fixture.answered(deps);
-    let shaped = &answer.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)];
+    let shaped = &answer.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)];
     assert_eq!(shaped.len(), 8201);
     assert!(
         shaped.values().all(|entry| !entry.glyphs.is_empty()),
@@ -1663,7 +1675,8 @@ fn replacing_font_faces_reloads_shapers_for_retained_stacks() {
 
     let first = fixture.answered(font_face_dependencies());
     assert_ne!(
-        first.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()].glyphs,
+        first.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()]
+            .glyphs,
         []
     );
     assert_eq!(engine.loads(), 1);
@@ -1678,7 +1691,8 @@ fn replacing_font_faces_reloads_shapers_for_retained_stacks() {
     let second = fixture.answered(font_face_dependencies());
     assert_eq!(engine.loads(), 2);
     assert_ne!(
-        second.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()].glyphs,
+        second.shaping[&test_stack()][&ShapeKey::new(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()]
+            .glyphs,
         []
     );
 }
@@ -1854,7 +1868,7 @@ fn color_dependencies(scales: u8) -> GlyphDependencies {
     deps.shapes
         .entry(test_stack())
         .or_default()
-        .entry((font_face(), TextOrientation::Horizontal))
+        .entry(ShapeKey::new(font_face(), TextOrientation::Horizontal))
         .or_default()
         .insert(vec!['a'], scales);
     deps
@@ -2144,12 +2158,16 @@ fn missing_mark_in_primary_face_falls_back_whole_cluster_per_font_stack() {
         glyphs: VecMap::from([(stack.clone(), BTreeMap::from([(GlyphID::with_type(0, primary_font), 0)]))]),
         shapes: VecMap::from([(
             stack.clone(),
-            VecMap::from([((primary_font, TextOrientation::Horizontal), BTreeMap::from([(text.clone(), 0)]))]),
+            VecMap::from([(
+                ShapeKey::new(primary_font, TextOrientation::Horizontal),
+                BTreeMap::from([(text.clone(), 0)]),
+            )]),
         )]),
     };
 
     let answer_a = fixture.answered(make_deps(&stack_a));
-    let glyphs_a: Vec<GlyphID> = answer_a.shaping[&stack_a][&(primary_font, TextOrientation::Horizontal)][&text]
+    let glyphs_a: Vec<GlyphID> = answer_a.shaping[&stack_a][&ShapeKey::new(primary_font, TextOrientation::Horizontal)]
+        [&text]
         .glyphs
         .iter()
         .map(|g| g.id)
@@ -2167,7 +2185,8 @@ fn missing_mark_in_primary_face_falls_back_whole_cluster_per_font_stack() {
     // A second stack sharing `Limited` but using `FallbackB` gets FallbackB's
     // glyphs rather than reusing stack A's cached shaping.
     let answer_b = fixture.answered(make_deps(&stack_b));
-    let glyphs_b: Vec<GlyphID> = answer_b.shaping[&stack_b][&(primary_font, TextOrientation::Horizontal)][&text]
+    let glyphs_b: Vec<GlyphID> = answer_b.shaping[&stack_b][&ShapeKey::new(primary_font, TextOrientation::Horizontal)]
+        [&text]
         .glyphs
         .iter()
         .map(|g| g.id)
@@ -2180,4 +2199,129 @@ fn missing_mark_in_primary_face_falls_back_whole_cluster_per_font_stack() {
             GlyphID::with_type(0x0301, fb_b_font),
         ]
     );
+}
+
+#[test]
+fn font_overrides_derive_shapers_without_refetching() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use mln_style::font_face::FontVariation;
+
+    use crate::text::FontOverrides;
+    use crate::text::font_face_engine::FontFaceLoadOptions;
+
+    struct RecordingEngine {
+        loads: Arc<Mutex<Vec<(GlyphFont, FontFaceLoadOptions)>>>,
+    }
+
+    struct RecordingShaper {
+        font: GlyphFont,
+        advance: f32,
+    }
+
+    impl FontFaceShaper for RecordingShaper {
+        fn shape(&self, text: &[char], _: ShapeDirection, _: Option<&str>, shaped: &mut ShapedText) {
+            for (i, &c) in text.iter().enumerate() {
+                shaped.glyphs.push(ShapedGlyph {
+                    id: GlyphID::with_type(c as u16, self.font),
+                    cluster: i as u16,
+                    flags: GlyphFlags::NONE,
+                    adjust: GlyphAdjust::new(0.0, 0.0, self.advance),
+                });
+            }
+        }
+
+        fn glyph_of(&self, c: char) -> Option<GlyphID> {
+            Some(GlyphID::with_type(c as u16, self.font))
+        }
+
+        fn rasterize(&self, glyph: GlyphID) -> Glyph {
+            Glyph { id: glyph, ..Default::default() }
+        }
+    }
+
+    impl FontFaceEngine for RecordingEngine {
+        fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
+            ready(Ok(()));
+        }
+
+        fn load(&self, font: GlyphFont, data: FontData, weight: u16, italic: bool) -> Option<Box<dyn FontFaceShaper>> {
+            self.load_with_options(font, data, &FontFaceLoadOptions { weight, italic, ..Default::default() })
+        }
+
+        fn load_with_options(
+            &self,
+            font: GlyphFont,
+            _data: FontData,
+            options: &FontFaceLoadOptions,
+        ) -> Option<Box<dyn FontFaceShaper>> {
+            self.loads.lock().push((font, options.clone()));
+            let wght = options.variations.iter().find(|v| v.tag == *b"wght").map_or(400.0, |v| v.value());
+            let fwid = options.features.iter().find(|(t, _)| t == b"fwid").map_or(0, |&(_, v)| v);
+            let advance = wght / 40.0 + fwid as f32 * 5.0;
+            Some(Box::new(RecordingShaper { font, advance }))
+        }
+    }
+
+    let loads = Arc::new(Mutex::new(Vec::new()));
+    let style_face = mln_style::font_face::FontFace {
+        name: "VarFace".into(),
+        url: "https://example.com/var-override-test.ttf".into(),
+        ranges: vec![(0, 0x0010_FFFF)],
+        variations: vec![FontVariation::new(*b"wght", 400.0).unwrap()],
+        features: vec![(*b"liga", 1)],
+        ..Default::default()
+    };
+    let face = FontFace::from(&style_face);
+    let base_font = face.font;
+
+    let fixture = Fixture::with_all(
+        LocalGlyphs::default(),
+        ResponseType::Synchronous,
+        Arc::default(),
+        Arc::new(RecordingEngine { loads: Arc::clone(&loads) }),
+    );
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
+    fixture.glyphs().set_url("");
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let fetches_cb = Arc::clone(&fetches);
+    fixture.respond(move |_| {
+        fetches_cb.fetch_add(1, Ordering::Relaxed);
+        Some(data(Arc::new(b"font-bytes".to_vec())))
+    });
+
+    let stack = vec!["VarFace".to_owned()];
+    let text: Vec<char> = "AB".chars().collect();
+    let bold_wide =
+        FontOverrides { variations: vec![FontVariation::new(*b"wght", 800.0).unwrap()], features: vec![(*b"fwid", 1)] };
+    let key_base = ShapeKey::new(base_font, TextOrientation::Horizontal);
+    let key_bold = ShapeKey::with_overrides(base_font, TextOrientation::Horizontal, bold_wide);
+
+    let deps = GlyphDependencies {
+        glyphs: VecMap::from([(stack.clone(), BTreeMap::from([(GlyphID::with_type(0, base_font), 0)]))]),
+        shapes: VecMap::from([(
+            stack.clone(),
+            VecMap::from([
+                (key_base.clone(), BTreeMap::from([(text.clone(), 0)])),
+                (key_bold.clone(), BTreeMap::from([(text.clone(), 0)])),
+            ]),
+        )]),
+    };
+
+    let answer = fixture.answered(deps);
+    // Only one network fetch for the shared font file.
+    assert_eq!(fetches.load(Ordering::Relaxed), 1);
+
+    let shaped_base = &answer.shaping[&stack][&key_base][&text];
+    let shaped_bold = &answer.shaping[&stack][&key_bold][&text];
+    assert_eq!(shaped_base.glyphs[0].id.font, base_font);
+    assert_ne!(shaped_bold.glyphs[0].id.font, base_font);
+    assert_eq!(shaped_base.glyphs[0].adjust.advance, 10.0);
+    assert_eq!(shaped_bold.glyphs[0].adjust.advance, 25.0);
+
+    // Base face's `liga: 1` was preserved alongside the override's `fwid: 1` and `wght: 800`.
+    let recorded = loads.lock();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[1].1.variations, vec![FontVariation::new(*b"wght", 800.0).unwrap()]);
+    assert_eq!(recorded[1].1.features, vec![(*b"fwid", 1), (*b"liga", 1)]);
 }

@@ -6,13 +6,17 @@ use std::num::NonZeroU16;
 use mln_style::size::Size;
 use rstest::rstest;
 
-use crate::text::Shaper;
 use crate::text::face::Face;
 use crate::text::font_face_engine::FontFaceShaper;
 use crate::text::glyph::{FontPalette, Glyph, GlyphFont};
+use crate::text::{Shaper, colr};
 
 fn shaper(font: &[u8]) -> Shaper {
     Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec())
+}
+
+fn face(font: &[u8]) -> Face {
+    Face::new(font.to_vec(), 400.0, false)
 }
 
 #[test]
@@ -29,7 +33,7 @@ fn a_mixed_batch_preserves_the_bitmap_format_of_each_glyph() {
     let ids = ['M', 'V'].map(|c| font.glyph_of(c).unwrap());
     let batch = font.rasterize_sdf_batch(&ids);
     assert!(batch[0].bitmap.as_alpha().is_some());
-    assert!(batch[1].bitmap.as_color().is_some());
+    assert!(batch[1].bitmap.as_vector().is_some());
 }
 
 #[test]
@@ -47,24 +51,26 @@ fn palette_selection_uses_background_flags_and_falls_back_to_the_first_palette()
 }
 
 #[test]
-fn a_composite_applies_its_outer_clip_once() {
+fn cpu_fallback_composite_applies_its_outer_clip_once() {
     // K clips two paints at 510 units. The edge covers 0.48 of pixel 24,
     // so its alpha is about 122. Applying the clip twice would give 59.
-    let font = shaper(include_bytes!("../../../tests/fixtures/colr-clip.ttf"));
-    let glyph = font.rasterize_color_glyph(font.glyph_of('K').unwrap(), 2);
+    let bytes = include_bytes!("../../../tests/fixtures/colr-clip.ttf");
+    let id = shaper(bytes).glyph_of('K').unwrap();
+    let glyph = colr::rasterize_color_glyph(&face(bytes), id, 2).unwrap();
     let image = glyph.bitmap.as_color().unwrap();
     let alpha = image.data[(24 * image.size.width as usize + 24) * 4 + 3];
     assert!((110..=140).contains(&alpha));
 }
 
 #[test]
-fn rounding_the_two_parts_of_a_gradient_preserves_total_opacity() {
+fn cpu_fallback_rounding_the_two_parts_of_a_gradient_preserves_total_opacity() {
     // B fades from foreground to blue over 875 units. At 24 px per em the
     // middle sample splits exactly in half before rounding to bytes.
-    let font = shaper(include_bytes!("../../../tests/fixtures/colr-weights.ttf"));
-    let id = font.glyph_of('B').unwrap();
+    let bytes = include_bytes!("../../../tests/fixtures/colr-weights.ttf");
+    let id = shaper(bytes).glyph_of('B').unwrap();
+    let f = face(bytes);
     for scale in [1, 2] {
-        let glyph = font.rasterize_color_glyph(id, scale);
+        let glyph = colr::rasterize_color_glyph(&f, id, scale).unwrap();
         let image = glyph.bitmap.as_color().unwrap();
         let pixels = image.data.as_chunks::<4>().0;
         let width = image.size.width as usize;
@@ -84,18 +90,26 @@ fn rounding_the_two_parts_of_a_gradient_preserves_total_opacity() {
 }
 
 #[test]
-fn raster_scale_changes_resolution_and_preserves_layout_size() {
-    let font = shaper(include_bytes!("../../../tests/fixtures/colr-scale.ttf"));
+fn vector_color_glyph_is_scale_independent_and_cpu_fallback_scales_bitmap() {
+    let bytes = include_bytes!("../../../tests/fixtures/colr-scale.ttf");
+    let font = shaper(bytes);
     let square = font.glyph_of('S').unwrap();
+    let v1 = font.rasterize_color_glyph(square, 1);
+    let v8 = font.rasterize_color_glyph(square, 8);
+    assert!(v1.bitmap.as_vector().is_some());
+    assert_eq!(v1.bitmap, v8.bitmap);
+    assert_eq!((v1.metrics.width, v1.metrics.height), (24, 24));
+
+    let f = face(bytes);
     for scale in [1, 2, 4, 8] {
-        let glyph = font.rasterize_color_glyph(square, scale);
+        let glyph = colr::rasterize_color_glyph(&f, square, scale).unwrap();
         let side = 24 * u32::from(scale);
         assert_eq!(glyph.bitmap.size(), Size::new(side, side));
         assert_eq!(glyph.metrics.texture_scale, [f32::from(scale); 2]);
         assert_eq!((glyph.metrics.width, glyph.metrics.height), (24, 24));
     }
-    // W is four em wide and would require a 768 px bitmap at 8x.
-    let wide = font.rasterize_color_glyph(font.glyph_of('W').unwrap(), 8);
+    // W is four em wide and would require a 768 px bitmap at 8x on CPU.
+    let wide = colr::rasterize_color_glyph(&f, font.glyph_of('W').unwrap(), 8).unwrap();
     assert!((500..=Glyph::MAX_COLOR_DIMENSION).contains(&wide.bitmap.size().width));
     assert_eq!(wide.metrics.texture_scale[0], wide.metrics.texture_scale[1]);
     assert_eq!(wide.metrics.width, 96);

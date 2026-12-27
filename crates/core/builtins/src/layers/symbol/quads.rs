@@ -28,6 +28,8 @@ pub(crate) struct SymbolQuad {
     /// is the shared group center.
     pub(crate) glyph_center_x: f32,
     pub(crate) is_sdf: bool,
+    /// Whether the quad draws a GPU vector `COLR` blob from `vector_glyphs`.
+    pub(crate) is_vector: bool,
     /// The glyph's ordered color planes, or zero for a single image.
     pub(crate) color_planes: u32,
     pub(crate) section_index: usize,
@@ -192,6 +194,7 @@ pub(crate) fn icon_quads(
             glyph_offset: Vec2::ZERO,
             glyph_center_x: 0.0,
             is_sdf: image.sdf,
+            is_vector: false,
             color_planes: 0,
             section_index: 0,
             min_font_scale,
@@ -380,6 +383,7 @@ pub(crate) fn glyph_quads(
                     glyph_offset,
                     glyph_center_x,
                     is_sdf,
+                    is_vector: glyph.metrics.paint.is_vector(),
                     color_planes: glyph.metrics.paint.planes(),
                     section_index: glyph.section_index,
                     min_font_scale: Vec2::ZERO,

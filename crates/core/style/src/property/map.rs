@@ -121,6 +121,23 @@ where
             .map_or(Dependency::NONE, |map| map.values().fold(Dependency::NONE, |acc, v| acc | v.dependencies()))
     }
 
+    #[must_use]
+    #[inline(never)]
+    pub fn evaluate(
+        &self,
+        evaluation: Evaluation<T>,
+        parameters: &PropertyEvaluationParameters,
+        default: &T,
+    ) -> EvaluatedMap<T> {
+        let mut entries = VecMap::new();
+        if let Some(map) = self.entries() {
+            for (key, value) in map {
+                entries.insert(key.clone(), value.evaluate(evaluation, parameters, default.clone()));
+            }
+        }
+        EvaluatedMap { entries }
+    }
+
     pub fn collect_global_state_refs(&self, refs: &mut VecSet<String>) {
         if let Some(map) = self.entries() {
             for value in map.values() {

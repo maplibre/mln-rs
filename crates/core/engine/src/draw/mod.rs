@@ -57,6 +57,7 @@ pub(crate) mod texture2d;
 pub(crate) mod tile_render_data;
 pub(crate) mod uniform_buffer;
 pub(crate) mod upload;
+pub(crate) mod vector_glyph_atlas;
 pub(crate) mod vertex;
 pub(crate) mod vertex_attribute;
 pub(crate) mod vertices;

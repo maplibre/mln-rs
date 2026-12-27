@@ -51,6 +51,19 @@ pub struct SymbolLayoutProperties<S: Stage = Unevaluated> {
         default = vec!["default".to_owned()]
     )]
     pub symbol_collision_groups: S::Unevaluated<Vec<String>>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-font-feature-settings",
+        data_driven,
+        interpolated = false,
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub text_font_feature_settings: S::MapOf<f32>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-font-variation-settings",
+        data_driven,
+        default = crate::interpolate::NO_NUMBER
+    )]
+    pub text_font_variation_settings: S::MapOf<f32>,
     #[property(default = false)]
     pub symbol_avoid_edges: S::Of<bool>,
     #[property(default = SymbolHeightAnchorType::Ground)]
@@ -138,6 +151,39 @@ pub struct SymbolPaintProperties<S: Stage = Transitionable> {
     pub icon_translate_anchor: S::Of<TranslateAnchorType>,
     #[property(name = "org.maplibre.mlnrs:symbol-lighting-mix", default = 0.0_f32)]
     pub symbol_lighting_mix: S::Of<f32>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-palette-override-0",
+        data_driven,
+        default = Color::default()
+    )]
+    pub text_palette_override_0: S::Of<Color>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-palette-override-1",
+        data_driven,
+        default = Color::default()
+    )]
+    pub text_palette_override_1: S::Of<Color>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-palette-override-2",
+        data_driven,
+        default = Color::default()
+    )]
+    pub text_palette_override_2: S::Of<Color>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-palette-override-3",
+        data_driven,
+        default = Color::default()
+    )]
+    pub text_palette_override_3: S::Of<Color>,
+    #[property(
+        name = "org.maplibre.mlnrs:text-palette-override-indices",
+        interpolated = false,
+        default = [-1.0_f32,
+        -1.0_f32,
+        -1.0_f32,
+        -1.0_f32]
+    )]
+    pub text_palette_override_indices: S::Of<[f32; 4]>,
     #[property(data_driven, overridable, default = Color::black())]
     pub text_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]

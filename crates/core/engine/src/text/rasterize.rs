@@ -234,6 +234,9 @@ fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
 }
 
 pub(crate) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8) -> Glyph {
+    if let Some(vector) = crate::text::gpu_colr::encode_color_glyph(face, glyph) {
+        return vector;
+    }
     if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale) {
         return color;
     }

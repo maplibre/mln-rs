@@ -8,7 +8,7 @@ use mln_style::types::VerticalAlign;
 
 use crate::log_target;
 use crate::text::font_stack::FontStack;
-use crate::text::glyph::{DEFAULT_COLOR_SCALE, GlyphFont};
+use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontOverrides, GlyphFont};
 use crate::text::shaper::{ShapeDirection, ShapedText};
 
 /// The index of a section of a [`TaggedString`]. A label in the device's
@@ -55,6 +55,8 @@ pub struct SectionOptions {
     /// Target physical scale bucket (`1`, `2`, `4`, or `8`) for any color
     /// glyphs in this section.
     pub color_scale: u8,
+    /// Per-feature OpenType variation axis and feature overrides for this run.
+    pub font_overrides: FontOverrides,
 }
 
 impl SectionOptions {
@@ -71,6 +73,7 @@ impl SectionOptions {
             text_color,
             vertical_align: VerticalAlign::Bottom,
             color_scale: DEFAULT_COLOR_SCALE,
+            font_overrides: FontOverrides::default(),
         }
     }
 }

@@ -15,7 +15,7 @@ use crate::types::{EvaluatedType, camelize, evaluated_type};
 /// color its walls', and a draped ground layer's lighting mix inherits
 /// `light.org.maplibre.mlnrs:ground-lighting-mix`. Their default says so, for
 /// an unset property and for an expression that gives no value alike.
-const NO_VALUE: [&str; 9] = [
+const NO_VALUE: [&str; 11] = [
     "fill-extrusion-roof-color",
     "fill-extrusion-roof-direction",
     "fill-extrusion-roof-height",
@@ -25,6 +25,8 @@ const NO_VALUE: [&str; 9] = [
     "org.maplibre.mlnrs:raster-lighting-mix",
     "org.maplibre.mlnrs:hillshade-lighting-mix",
     "org.maplibre.mlnrs:color-relief-lighting-mix",
+    "org.maplibre.mlnrs:text-font-variation-settings",
+    "org.maplibre.mlnrs:text-font-feature-settings",
 ];
 
 /// The default of `property`, as a Rust expression of its evaluated type.

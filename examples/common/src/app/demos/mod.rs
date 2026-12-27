@@ -2,6 +2,7 @@
 
 mod aerial_video;
 mod city_flights;
+mod color_shields;
 mod data_driven;
 mod drone_flight;
 mod elevated_streets;
@@ -38,6 +39,7 @@ pub(super) fn gallery() -> Vec<Entry> {
         Entry::of::<starfield::Starfield>(),
         Entry::of::<image_effects::ImageEffects>(),
         Entry::of::<data_driven::DataDriven>(),
+        Entry::of::<color_shields::ColorShields>(),
         Entry::of::<true_width::TrueWidth>(),
         Entry::of::<street_names::StreetNames>(),
         Entry::of::<open_now::OpenNow>(),
@@ -130,6 +132,9 @@ mod tests {
 
         let data_driven = data_driven::DataDriven::default();
         Style::from_json(style_reg, &data_driven.build_style_json()).expect("data-driven style parses");
+
+        let color_shields = color_shields::ColorShields::default();
+        Style::from_json(style_reg, &color_shields.build_style_json()).expect("color-shields style parses");
 
         let true_width = true_width::TrueWidth::default();
         Style::from_json(style_reg, &true_width.build_style_json()).expect("true-width style parses");

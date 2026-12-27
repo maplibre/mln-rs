@@ -71,7 +71,7 @@ impl WireMetrics {
             f64::from(m.advance),
             f64::from(sx),
             f64::from(sy),
-            f64::from(m.paint.planes()),
+            f64::from(m.paint.raw()),
             f64::from(self.bitmap.width),
             f64::from(self.bitmap.height),
         ]
@@ -150,6 +150,25 @@ mod tests {
         };
         assert_eq!(metrics.encode(), [10.0, 14.0, -1.5, -20.0, 11.0, 4.0, 2.0, 152_917.0, 16.0, 20.0]);
         assert_eq!(WireMetrics::decode(metrics.encode()), metrics);
+    }
+
+    #[test]
+    fn metrics_record_preserves_vector_paint_tags() {
+        for paint in [GlyphPaint::SDF, GlyphPaint::FIXED, GlyphPaint::VECTOR_FIXED, GlyphPaint::VECTOR_FOREGROUND] {
+            let metrics = WireMetrics {
+                metrics: GlyphMetrics {
+                    width: 24,
+                    height: 24,
+                    left: 0.0,
+                    top: -20.0,
+                    advance: 24,
+                    texture_scale: [1.0, 1.0],
+                    paint,
+                },
+                bitmap: Size::new(42, 1),
+            };
+            assert_eq!(WireMetrics::decode(metrics.encode()), metrics);
+        }
     }
 
     #[test]

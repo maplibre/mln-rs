@@ -6,7 +6,8 @@ use crate::color::Color;
 /// The first and last code points of a range that a font face draws.
 pub type FontFaceRange = (u32, u32);
 
-pub(crate) fn valid_font_tag(tag: [u8; 4]) -> bool {
+#[must_use]
+pub fn valid_font_tag(tag: [u8; 4]) -> bool {
     tag.iter().all(|b| (b' '..=b'~').contains(b))
 }
 
@@ -17,12 +18,32 @@ pub struct FontVariation {
     value: f32,
 }
 
-// Construction and wire decoding both exclude NaN.
+// Construction and wire decoding both exclude NaN and normalize `-0.0` to `0.0`.
 impl Eq for FontVariation {}
+
+impl PartialOrd for FontVariation {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FontVariation {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.tag.cmp(&other.tag).then_with(|| self.value.total_cmp(&other.value))
+    }
+}
+
+impl std::hash::Hash for FontVariation {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.tag.hash(state);
+        self.value.to_bits().hash(state);
+    }
+}
 
 impl FontVariation {
     #[must_use]
     pub fn new(tag: [u8; 4], value: f32) -> Option<Self> {
+        let value = if value == 0.0 { 0.0 } else { value };
         (value.is_finite() && valid_font_tag(tag)).then_some(Self { tag, value })
     }
 

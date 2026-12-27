@@ -788,10 +788,17 @@ fn shape_lines(
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
         let paint = glyph.metrics.paint;
-        if paint.is_color() {
-            images = images.max(if paint.has_fixed_color() { TextImages::FixedColor } else { TextImages::Foreground });
+        if paint.is_vector() {
+            images = images.combine(if paint.has_fixed_color() {
+                TextImages::VectorFixedColor
+            } else {
+                TextImages::VectorForeground
+            });
+        } else if paint.is_color() {
+            images =
+                images.combine(if paint.has_fixed_color() { TextImages::FixedColor } else { TextImages::Foreground });
         } else if matches!(glyph.content, PositionedContent::Image(_)) {
-            images = images.max(TextImages::Inline);
+            images = images.combine(TextImages::Inline);
         }
     }
 

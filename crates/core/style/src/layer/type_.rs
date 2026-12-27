@@ -796,6 +796,107 @@ pub(super) fn set_experimental_roof_shape(
     Some(Ok(()))
 }
 
+/// Parses `"org.maplibre.mlnrs:text-palette-overrides"` (`{ "<cpal_index>": <ColorExpression> }`)
+/// and its `"-transition"` onto up to 4 data-driven paint override slots on `Symbol`.
+pub(super) fn set_experimental_text_palette_overrides(
+    style: &mut Arc<dyn ErasedLayerStyle>,
+    is_transition: bool,
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+) -> Option<Result<(), crate::conversion::Error>> {
+    use crate::color::Color;
+    use crate::conversion::{Converter as _, Error};
+    use crate::layers::Symbol;
+    use crate::property::table::PropertyInfo;
+
+    const MAX_SLOTS: usize = 4;
+    const FOREGROUND_PALETTE_INDEX: u16 = 0xFFFF;
+    const COLOR_INFO: PropertyInfo =
+        PropertyInfo::paint("org.maplibre.mlnrs:text-palette-overrides").data_driven().interpolated();
+
+    let mut slot = ErasedSlot::<Symbol>(style, PhantomData);
+    let current = slot.get()?;
+
+    if is_transition {
+        let mut error = Error::default();
+        let Some(transition) = PropertyTransition::convert(value, &mut error) else {
+            return Some(Err(error));
+        };
+        let p = &current.paint;
+        if p.text_palette_override_0.options == transition
+            && p.text_palette_override_1.options == transition
+            && p.text_palette_override_2.options == transition
+            && p.text_palette_override_3.options == transition
+        {
+            return Some(Ok(()));
+        }
+        let paint = &mut slot.make_mut()?.paint;
+        paint.text_palette_override_0.options = transition;
+        paint.text_palette_override_1.options = transition;
+        paint.text_palette_override_2.options = transition;
+        paint.text_palette_override_3.options = transition;
+        return Some(Ok(()));
+    }
+
+    let mut indices = [-1.0_f32; MAX_SLOTS];
+    let mut values: [PropertyValue<Color>; MAX_SLOTS] = Default::default();
+
+    if !value.is_undefined() {
+        if !value.is_object() {
+            return Some(Err(Error::new("value must be an object mapping CPAL palette indices to colors")));
+        }
+        let mut entries: Vec<(u16, PropertyValue<Color>)> = Vec::new();
+        if let Some(error) = value.each_member(|key, member| {
+            let Ok(index) = key.parse::<u16>() else {
+                return Some(Error::new(format!("'{key}' is not a valid CPAL palette index")));
+            };
+            if index == FOREGROUND_PALETTE_INDEX {
+                return Some(Error::new("palette index 65535 is controlled by 'text-color'"));
+            }
+            match PropertyValue::<Color>::parse(member, &COLOR_INFO, functions, true) {
+                Ok(PropertyValue::Undefined) => None,
+                Ok(converted) => {
+                    entries.push((index, converted));
+                    None
+                }
+                Err(err) => Some(Error::new(format!("{key}: {}", err.message))),
+            }
+        }) {
+            return Some(Err(error));
+        }
+        entries.sort_by_key(|(idx, _)| *idx);
+        if entries.len() > MAX_SLOTS {
+            return Some(Err(Error::new(format!(
+                "at most {MAX_SLOTS} dynamic text-palette-overrides are supported per layer"
+            ))));
+        }
+        for (slot_idx, (cpal_idx, val)) in entries.into_iter().enumerate() {
+            indices[slot_idx] = f32::from(cpal_idx);
+            values[slot_idx] = val;
+        }
+    }
+
+    let next_indices =
+        if indices.iter().all(|&i| i < 0.0) { PropertyValue::Undefined } else { PropertyValue::Constant(indices) };
+    let [v0, v1, v2, v3] = values;
+    let p = &current.paint;
+    if p.text_palette_override_indices.value == next_indices
+        && p.text_palette_override_0.value == v0
+        && p.text_palette_override_1.value == v1
+        && p.text_palette_override_2.value == v2
+        && p.text_palette_override_3.value == v3
+    {
+        return Some(Ok(()));
+    }
+    let paint = &mut slot.make_mut()?.paint;
+    paint.text_palette_override_indices.value = next_indices;
+    paint.text_palette_override_0.value = v0;
+    paint.text_palette_override_1.value = v1;
+    paint.text_palette_override_2.value = v2;
+    paint.text_palette_override_3.value = v3;
+    Some(Ok(()))
+}
+
 /// An erased style that is a `LayerStyle<T>`, as the slot that property
 /// changes copy and change it in.
 struct ErasedSlot<'a, T>(&'a mut Arc<dyn ErasedLayerStyle>, PhantomData<fn() -> T>);

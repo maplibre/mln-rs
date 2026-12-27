@@ -1,0 +1,95 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 440,
+      "height": 130,
+      "description": "Four route shields share one COLRv1 font face and vector blob while dynamically overriding CPAL indices per feature and via feature-state.",
+      "operations": [
+        ["wait"],
+        ["setFeatureState", {"source": "points", "id": 3}, {"selected": true}],
+        ["wait"]
+      ]
+    }
+  },
+  "font-faces": {"Shields": "local://glyphs/shields.ttf"},
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {
+              "route": "#12",
+              "body": "#1854ad",
+              "ring": "#ffffff",
+              "cap": "#db3244",
+              "border": "#162f50"
+            },
+            "geometry": {"type": "Point", "coordinates": [-105, 0]}
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {
+              "route": "#34",
+              "body": "#00805e",
+              "ring": "#fefae0",
+              "cap": "#ee9a34",
+              "border": "#153e36"
+            },
+            "geometry": {"type": "Point", "coordinates": [-35, 0]}
+          },
+          {
+            "type": "Feature",
+            "id": 3,
+            "properties": {
+              "route": "#23",
+              "body": "#3a0ca3",
+              "ring": "#ffffff",
+              "cap": "#db3244",
+              "border": "#162f50"
+            },
+            "geometry": {"type": "Point", "coordinates": [35, 0]}
+          },
+          {
+            "type": "Feature",
+            "id": 4,
+            "properties": {
+              "route": "#41",
+              "body": "#2b2d42",
+              "ring": "#edf2f4",
+              "cap": "#ef233c",
+              "border": "#8d99ae"
+            },
+            "geometry": {"type": "Point", "coordinates": [105, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "shields",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": ["get", "route"],
+        "text-font": ["Shields"],
+        "text-size": 80,
+        "text-allow-overlap": true
+      },
+      "paint": {
+        "text-color": ["get", "body"],
+        "org.maplibre.mlnrs:text-palette-overrides": {
+          "0": ["case", ["boolean", ["feature-state", "selected"], false], "#fff3b0", ["get", "ring"]],
+          "1": ["case", ["boolean", ["feature-state", "selected"], false], "#ff006e", ["get", "cap"]],
+          "2": ["case", ["boolean", ["feature-state", "selected"], false], "#00f5d4", ["get", "border"]]
+        }
+      }
+    }
+  ]
+}

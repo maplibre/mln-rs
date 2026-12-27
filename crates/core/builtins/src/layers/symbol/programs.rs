@@ -179,3 +179,72 @@ pub static SYMBOL_TEXT_AND_ICON_BUFFER: Program = Program {
         .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndIconBufferShader.br")),
     ..SYMBOL_TEXT_AND_ICON
 };
+
+/// The GPU vector `COLRv0`/`COLRv1` glyph atlas (`Rgba32Float`).
+const VECTOR_GLYPHS: ProgramTexture = ProgramTexture::texels("vector_glyphs", Stages::Fragment);
+
+/// `SYMBOL_SDF_PROPERTIES` plus one flag telling whether any dynamic CPAL
+/// palette override reads from per-feature `FeatureRows`.
+const SYMBOL_VECTOR_PROPERTIES: &[Property] = &[
+    Property::new("opacity"),
+    Property::new("fill_color"),
+    Property::new("halo_color"),
+    Property::new("halo_width"),
+    Property::new("halo_blur"),
+    Property::new("palette_overrides"),
+];
+
+pub static SYMBOL_TEXT_AND_VECTOR: Program = Program {
+    name: "SymbolTextAndVectorShader",
+    buffers: SYMBOL_BUFFERS,
+    paint_params: Some(Stages::Both),
+    projection: Projection::PerDraw,
+    clip_layer_depth: true,
+    attributes: &[
+        SYMBOL_POS_OFFSET,
+        SYMBOL_DATA,
+        SYMBOL_PIXEL_OFFSET,
+        SYMBOL_PROJECTED_POS,
+        SYMBOL_FADE_OPACITY,
+        SYMBOL_TEX_ORIGIN,
+        SYMBOL_HEIGHT_OFFSET,
+        FEATURE,
+    ],
+    instance_attributes: &[],
+    textures: &[
+        SYMBOL_TEXTURE,
+        ProgramTexture::new("texture_icon", Stages::Fragment),
+        GROUND_DEPTH,
+        ROW_TEXTURE,
+        VECTOR_GLYPHS,
+    ],
+    properties: SYMBOL_VECTOR_PROPERTIES,
+    defines: DEFINES,
+    sources: Sources::NONE
+        .vertex_prelude(&rows::TEXTURE)
+        .defines(DEFINES)
+        .wgsl(&wgsl::SYMBOL_TEXT_AND_VECTOR)
+        .msl(&msl::SYMBOL_TEXT_AND_VECTOR)
+        .hlsl(&hlsl::SYMBOL_TEXT_AND_VECTOR)
+        .glsl(&glsl::SYMBOL_TEXT_AND_VECTOR)
+        .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndVectorShader.br"))
+        .glsl_es(&glsl::SYMBOL_TEXT_AND_VECTOR_ES),
+};
+
+pub static SYMBOL_TEXT_AND_VECTOR_BUFFER: Program = Program {
+    name: "SymbolTextAndVectorBufferShader",
+    buffers: &[SYMBOL_TEXT_AND_VECTOR.buffers[0], SYMBOL_TEXT_AND_VECTOR.buffers[1], ROW_BUFFER],
+    textures: &[
+        SYMBOL_TEXTURE,
+        ProgramTexture::new("texture_icon", Stages::Fragment),
+        GROUND_DEPTH,
+        ProgramTexture::UNUSED,
+        VECTOR_GLYPHS,
+    ],
+    sources: SYMBOL_TEXT_AND_VECTOR
+        .sources
+        .vertex_prelude(&rows::BUFFER)
+        .without_glsl_es()
+        .spirv(mln_gfx::include_spirv!("../../spirv/SymbolTextAndVectorBufferShader.br")),
+    ..SYMBOL_TEXT_AND_VECTOR
+};

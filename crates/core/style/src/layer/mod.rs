@@ -222,25 +222,61 @@ impl Layer {
         {
             return Some(result);
         }
+        if scope != Some(PropertyScope::Layout)
+            && self.layer_type.name() == "symbol"
+            && (name == "org.maplibre.mlnrs:text-palette-overrides"
+                || name == "org.maplibre.mlnrs:text-palette-overrides-transition")
+        {
+            if !self.parser.experimental_style {
+                return Some(Err(Error::new(format!(
+                    "layer '{}': enable experimental style features to use '{name}'",
+                    self.id()
+                ))));
+            }
+            if let Some(result) = type_::set_experimental_text_palette_overrides(
+                &mut self.style,
+                name.ends_with("-transition"),
+                value,
+                &self.parser.functions,
+            ) {
+                return Some(result);
+            }
+        }
         if !self.parser.experimental_style {
             let layer_kind = self.layer_type.name();
             let base = name.strip_suffix("-transition").unwrap_or(name);
             let blocked_layout = scope != Some(PropertyScope::Paint)
-                && ((name == "org.maplibre.mlnrs:symbol-collision-groups" && layer_kind == "symbol")
+                && (((name == "org.maplibre.mlnrs:symbol-collision-groups"
+                    || name == "org.maplibre.mlnrs:text-font-variation-settings"
+                    || name == "org.maplibre.mlnrs:text-font-feature-settings")
+                    && layer_kind == "symbol")
                     || (name == "org.maplibre.mlnrs:line-pitch-alignment" && layer_kind == "line")
                     || (name == "org.maplibre.mlnrs:fill-extrusion-roof-orientation"
                         && layer_kind == "fill-extrusion"));
             let blocked_paint = scope != Some(PropertyScope::Layout)
-                && base
+                && ((base
                     .strip_prefix("org.maplibre.mlnrs:")
                     .and_then(|rest| rest.strip_suffix("-lighting-mix"))
-                    .is_some_and(|kind| kind == layer_kind && kind != "fill-extrusion");
+                    .is_some_and(|kind| kind == layer_kind && kind != "fill-extrusion"))
+                    || (layer_kind == "symbol" && base.starts_with("org.maplibre.mlnrs:text-palette-override")));
             if blocked_layout || blocked_paint {
                 return Some(Err(Error::new(format!(
                     "layer '{}': enable experimental style features to use '{name}'",
                     self.id()
                 ))));
             }
+        }
+        if scope != Some(PropertyScope::Paint)
+            && self.layer_type.name() == "symbol"
+            && (name == "org.maplibre.mlnrs:text-font-variation-settings"
+                || name == "org.maplibre.mlnrs:text-font-feature-settings")
+            && value.is_object()
+            && let Some(err) = value.each_member(|key, _| {
+                let valid = <[u8; 4]>::try_from(key.as_bytes()).is_ok_and(crate::font_face::valid_font_tag);
+                (!valid).then(|| Error::new(format!("'{key}' is not a valid 4-character OpenType tag")))
+            })
+        {
+            return Some(Err(err));
         }
         match self.layer_type.set_property(&mut self.style, name, scope, value, &self.parser.functions) {
             Ok(()) => Some(Ok(())),

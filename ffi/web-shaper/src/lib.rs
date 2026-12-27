@@ -98,7 +98,7 @@ impl Face {
     /// `Uint8Array`.
     pub fn rasterize(&self, code: u16) -> js_sys::Array {
         let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
-        let metrics = WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.size() }.encode();
+        let metrics = WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.wire_size() }.encode();
         let metrics = js_sys::Float64Array::from(&metrics[..]);
         let bitmap = js_sys::Uint8Array::from(glyph.bitmap.data());
         js_sys::Array::of2(&metrics, &bitmap)
@@ -168,7 +168,7 @@ fn encode_batch(glyphs: impl ExactSizeIterator<Item = Glyph>) -> js_sys::Array {
     let mut scratch = SdfScratch::default();
     for glyph in glyphs {
         let glyph = to_sdf_with(glyph, &mut scratch);
-        metrics.extend(WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.size() }.encode());
+        metrics.extend(WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.wire_size() }.encode());
         bitmaps.extend_from_slice(glyph.bitmap.data());
     }
     let metrics = js_sys::Float64Array::from(&metrics[..]);

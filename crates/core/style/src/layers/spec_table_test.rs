@@ -66,6 +66,19 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::paint("icon-translate").interpolated(),
             PropertyInfo::paint("icon-translate-anchor"),
             PropertyInfo::paint("org.maplibre.mlnrs:symbol-lighting-mix").interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-0")
+                .data_driven()
+                .interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-1")
+                .data_driven()
+                .interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-2")
+                .data_driven()
+                .interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-3")
+                .data_driven()
+                .interpolated(),
+            PropertyInfo::paint("org.maplibre.mlnrs:text-palette-override-indices"),
             PropertyInfo::paint("text-color").data_driven().overridable().interpolated(),
             PropertyInfo::paint("text-halo-blur").data_driven().interpolated(),
             PropertyInfo::paint("text-halo-color").data_driven().interpolated(),
@@ -89,6 +102,11 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 12] = [
             PropertyInfo::layout("icon-text-fit"),
             PropertyInfo::layout("icon-text-fit-padding").interpolated(),
             PropertyInfo::layout("org.maplibre.mlnrs:symbol-collision-groups"),
+            PropertyInfo::layout("org.maplibre.mlnrs:text-font-feature-settings")
+                .data_driven(),
+            PropertyInfo::layout("org.maplibre.mlnrs:text-font-variation-settings")
+                .data_driven()
+                .interpolated(),
             PropertyInfo::layout("symbol-avoid-edges"),
             PropertyInfo::layout("symbol-height-anchor"),
             PropertyInfo::layout("symbol-height-offset").data_driven().interpolated(),

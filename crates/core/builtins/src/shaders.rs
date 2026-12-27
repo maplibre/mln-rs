@@ -168,6 +168,10 @@ pub static PROGRAMS: &[&Program] = &[
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
     #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_VECTOR,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_VECTOR_BUFFER,
 ];
 
 const CONFORMANCE: &[&Program] = &[
@@ -239,6 +243,10 @@ pub static STANDING: &[&Program] = &[
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
     #[cfg(feature = "layer-symbol")]
     &symbol::programs::SYMBOL_TEXT_AND_ICON_BUFFER,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_VECTOR,
+    #[cfg(feature = "layer-symbol")]
+    &symbol::programs::SYMBOL_TEXT_AND_VECTOR_BUFFER,
 ];
 
 /// Every program a map of the built-ins draws with: the engine's

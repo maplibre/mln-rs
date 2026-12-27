@@ -18,8 +18,10 @@ use crate::layers::symbol::alignment::Alignment;
 pub(crate) struct AtlasBinding {
     glyph: Option<Texture>,
     icon: Option<Texture>,
+    vector: Option<Texture>,
     icon_slot: Option<TextureSlot>,
     glyph_slot: Option<TextureSlot>,
+    vector_slot: Option<TextureSlot>,
     is_text: bool,
     always_linear_icons: bool,
     map_aligned: bool,
@@ -27,13 +29,20 @@ pub(crate) struct AtlasBinding {
 }
 
 impl AtlasBinding {
-    fn base(atlases: &TileAtlasTextures, icon_slot: Option<TextureSlot>, glyph_slot: Option<TextureSlot>) -> Self {
+    fn base(
+        atlases: &TileAtlasTextures,
+        icon_slot: Option<TextureSlot>,
+        glyph_slot: Option<TextureSlot>,
+        vector_slot: Option<TextureSlot>,
+    ) -> Self {
         debug_assert_ne!(icon_slot, glyph_slot);
         AtlasBinding {
             glyph: atlases.glyph().cloned(),
             icon: atlases.icon().cloned(),
+            vector: atlases.vector().cloned(),
             icon_slot,
             glyph_slot,
+            vector_slot,
             is_text: false,
             always_linear_icons: false,
             map_aligned: false,
@@ -45,16 +54,17 @@ impl AtlasBinding {
     #[cfg(any(feature = "layer-fill", feature = "layer-fill-extrusion", feature = "layer-line"))]
     #[must_use]
     pub(crate) fn pattern(atlases: &TileAtlasTextures, slot: TextureSlot, linear: bool) -> Self {
-        AtlasBinding { always_linear_icons: linear, ..Self::base(atlases, None, Some(slot)) }
+        AtlasBinding { always_linear_icons: linear, ..Self::base(atlases, None, Some(slot), None) }
     }
 
-    /// The binding of a tile's glyph and icon atlas textures for a text draw.
+    /// The binding of a tile's glyph, icon, and optional vector glyph atlas textures for a text draw.
     #[cfg(feature = "layer-symbol")]
     #[must_use]
     pub(crate) fn text(
         atlases: &TileAtlasTextures,
         icon_slot: TextureSlot,
         glyph_slot: TextureSlot,
+        vector_slot: Option<TextureSlot>,
         rotation: Alignment,
         text_size_is_zoom_constant: bool,
     ) -> Self {
@@ -62,7 +72,7 @@ impl AtlasBinding {
             is_text: true,
             map_aligned: rotation == Alignment::Map,
             text_size_is_zoom_constant,
-            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot))
+            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot), vector_slot)
         }
     }
 
@@ -79,7 +89,7 @@ impl AtlasBinding {
         AtlasBinding {
             always_linear_icons: always_linear,
             map_aligned: rotation == Alignment::Map,
-            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot))
+            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot), None)
         }
     }
 
@@ -88,7 +98,11 @@ impl AtlasBinding {
     #[must_use]
     pub(crate) fn textures(&self, shader: &ShaderKey) -> Textures {
         let mut textures = Textures::default();
-        self.set_textures(self.samples_icon(shader.program()), |slot, texture, _| textures[slot] = texture.cloned());
+        let program = shader.program();
+        self.set_textures(self.samples_icon(program), |slot, texture, _| textures[slot] = texture.cloned());
+        if let Some(slot) = self.vector_slot.filter(|&s| Self::samples_slot(program, s)) {
+            textures[slot] = self.vector.clone();
+        }
         textures
     }
 
@@ -111,10 +125,14 @@ impl AtlasBinding {
         let glyph_sampler = sampler(TextureFilterType::Linear);
         let icon_sampler =
             sampler(if linear_filter_for_icons { TextureFilterType::Linear } else { TextureFilterType::Nearest });
-        self.set_textures(self.samples_icon(mesh.program()), |slot, texture, is_glyph| {
+        let program = mesh.program();
+        self.set_textures(self.samples_icon(program), |slot, texture, is_glyph| {
             mesh.set_texture(res, slot, texture);
             mesh.set_sampler(res, slot, Some(if is_glyph { glyph_sampler } else { icon_sampler }));
         });
+        if let Some(slot) = self.vector_slot.filter(|&s| Self::samples_slot(program, s)) {
+            mesh.set_texture(res, slot, self.vector.as_ref());
+        }
     }
 
     /// Sets the atlases' textures, those of a program that samples the icon
@@ -137,7 +155,10 @@ impl AtlasBinding {
 
     /// Whether `program` samples the icon texture.
     fn samples_icon(&self, program: &Program) -> bool {
-        let textures = program.textures;
-        self.icon_slot.is_some_and(|slot| textures.get(slot.index()).is_some_and(|texture| !texture.is_unused()))
+        self.icon_slot.is_some_and(|slot| Self::samples_slot(program, slot))
+    }
+
+    fn samples_slot(program: &Program, slot: TextureSlot) -> bool {
+        program.textures.get(slot.index()).is_some_and(|texture| !texture.is_unused())
     }
 }

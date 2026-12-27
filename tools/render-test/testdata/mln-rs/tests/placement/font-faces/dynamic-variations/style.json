@@ -1,0 +1,66 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 380,
+      "height": 84,
+      "pixelRatio": 2,
+      "description": "One variable+COLRv1 font face draws two features in a single symbol layer. Layout-time text-font-variation-settings widens HI and fills the diamond and pin on the right, while paint-time text-palette-overrides recolors the selected pin via feature-state.",
+      "operations": [
+        ["wait"],
+        ["setFeatureState", {"source": "points", "id": 2}, {"selected": true}],
+        ["wait"]
+      ]
+    }
+  },
+  "font-faces": {
+    "Variable": "local://glyphs/variable.ttf"
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {"label": "HI◆P", "wght": 400, "fill": 0},
+            "geometry": {"type": "Point", "coordinates": [-60, 0]}
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {"label": "HI◆P", "wght": 800, "fill": 1},
+            "geometry": {"type": "Point", "coordinates": [60, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "#f1f5fa"}},
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": ["get", "label"],
+        "text-font": ["Variable"],
+        "text-size": 46,
+        "text-allow-overlap": true,
+        "org.maplibre.mlnrs:text-font-variation-settings": {
+          "wght": ["get", "wght"],
+          "FILL": ["get", "fill"]
+        }
+      },
+      "paint": {
+        "text-color": "#183452",
+        "org.maplibre.mlnrs:text-palette-overrides": {
+          "0": ["case", ["boolean", ["feature-state", "selected"], false], "#db3244", "#2b6cb0"],
+          "1": ["case", ["boolean", ["feature-state", "selected"], false], "#fff3b0", "#e2e8f0"]
+        }
+      }
+    }
+  ]
+}

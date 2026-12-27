@@ -15,7 +15,7 @@ use mln_engine::draw::{Pass, Passes};
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
-use mln_engine::text::glyph::{GlyphFont, GlyphID, TextImages, color_scale_bucket};
+use mln_engine::text::glyph::{FontOverrides, GlyphFont, GlyphID, ShapeKey, TextImages, color_scale_bucket};
 use mln_engine::text::shaping::upright_characters;
 use mln_engine::text::tagged_string::{Section, SectionOptions};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
@@ -341,6 +341,46 @@ impl SymbolLayout {
         };
         let uniform_text_sizes =
             this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()).then(|| text_sizes(None));
+        let eval_font_overrides = |feature: Option<&dyn GeometryTileFeature>| -> FontOverrides {
+            if layout.text_font_variation_settings.entries.is_empty()
+                && layout.text_font_feature_settings.entries.is_empty()
+            {
+                return FontOverrides::default();
+            }
+            let ctx = EvaluationContext::with_zoom_feature(zoom, feature)
+                .with_canonical_tile_id(Some(&canonical_id))
+                .with_world(Some(world));
+            let mut variations = Vec::new();
+            for (tag_str, evaluated) in &layout.text_font_variation_settings.entries {
+                let raw = evaluated.evaluate(&ctx);
+                if raw.is_finite()
+                    && raw > mln_style::interpolate::NO_NUMBER
+                    && let Ok(tag) = <[u8; 4]>::try_from(tag_str.as_bytes())
+                    && let Some(variation) =
+                        mln_style::font_face::FontVariation::new(tag, FontOverrides::quantize_variation(raw))
+                {
+                    variations.push(variation);
+                }
+            }
+            variations.sort_unstable_by_key(|v| v.tag);
+            let mut features = Vec::new();
+            for (tag_str, evaluated) in &layout.text_font_feature_settings.entries {
+                let raw = evaluated.evaluate(&ctx);
+                if raw.is_finite()
+                    && raw > mln_style::interpolate::NO_NUMBER
+                    && raw >= 0.0
+                    && let Ok(tag) = <[u8; 4]>::try_from(tag_str.as_bytes())
+                    && mln_style::font_face::valid_font_tag(tag)
+                {
+                    features.push((tag, raw.round().min(u32::MAX as f32) as u32));
+                }
+            }
+            features.sort_unstable_by_key(|&(tag, _)| tag);
+            FontOverrides { variations, features }
+        };
+        let uniform_font_overrides = (layout.text_font_variation_settings.is_constant()
+            && layout.text_font_feature_settings.is_constant())
+        .then(|| eval_font_overrides(None));
         let context = cx.filter_context().with_font_faces(font_faces.map(|faces| &**faces));
         let selection = cx.select(&geometry_layer, context);
         let mut glyph_type_tables = GlyphTypeTables::new(font_faces.cloned(), cx.has_glyphs());
@@ -370,6 +410,10 @@ impl SymbolLayout {
                 };
                 let [current, next] = ft.text_sizes;
                 let feature_text_size = current.max(next);
+                let feature_font_overrides: Cow<'_, FontOverrides> = match &uniform_font_overrides {
+                    Some(uniform) => Cow::Borrowed(uniform),
+                    None => Cow::Owned(eval_font_overrides(Some(feature))),
+                };
 
                 let mut formatted_text = TaggedString::default();
                 // Vertical layout reads the runs of a label that stands
@@ -436,13 +480,18 @@ impl SymbolLayout {
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
                             options.color_scale = color_scale;
+                            options.font_overrides = feature_font_overrides.as_ref().clone();
                             formatted_text.add_text_section(sub_string, options);
                             if sub_string_type != GlyphFont::FontPBF {
                                 *cx.glyphs()
                                     .shapes
                                     .entry(section_font_stack.to_vec())
                                     .or_default()
-                                    .entry((sub_string_type, TextOrientation::Horizontal))
+                                    .entry(ShapeKey::with_overrides(
+                                        sub_string_type,
+                                        TextOrientation::Horizontal,
+                                        feature_font_overrides.as_ref().clone(),
+                                    ))
                                     .or_default()
                                     .entry(sub_string.clone())
                                     .or_default() |= color_scale;
@@ -483,7 +532,11 @@ impl SymbolLayout {
                                 .shapes
                                 .entry(section.font_stack.clone())
                                 .or_default()
-                                .entry((section.font, orientation))
+                                .entry(ShapeKey::with_overrides(
+                                    section.font,
+                                    orientation,
+                                    section.font_overrides.clone(),
+                                ))
                                 .or_default()
                                 .entry(formatted_text.text()[range].to_vec())
                                 .or_default() |= section.color_scale;
@@ -620,7 +673,7 @@ impl Layout<Symbol> for SymbolLayout {
 
     fn render_passes(layer: &EvaluatedLayer<Symbol>, bucket: &SymbolBucket) -> Passes {
         // A font's own colors remain visible even with transparent text-color.
-        if bucket.text_images == TextImages::FixedColor && layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
+        if bucket.text_images.has_fixed_color() && layer.paint.text_opacity.constant_or(&1.0) > 0.0 {
             layer.render_passes | Passes::only(Pass::Translucent)
         } else {
             layer.render_passes

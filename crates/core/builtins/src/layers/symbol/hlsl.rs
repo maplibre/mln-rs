@@ -463,3 +463,100 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
     ],
     fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],
 };
+
+macro_rules! text_and_vector_branch {
+    () => {
+        concat!(
+            r"    float2 vcolr_uv_step = float2(
+        length(float2(ddx(input.tex.x), ddy(input.tex.x))),
+        length(float2(ddx(input.tex.y), ddy(input.tex.y)))
+    );
+    if (input.planes == 0x80000000u) {
+        float4 fg_lin = vcolr_premul_srgb_to_straight_linear(fill_color);
+        int4 ov_idx = int4(props.palette_override_indices);
+        float4 shaded = vcolr_eval_glyph(
+            input.tex,
+            vcolr_uv_step,
+            input.blob_offset,
+            fg_lin,
+            ov_idx,
+            vcolr_unpack_override(input.pal_colors.x),
+            vcolr_unpack_override(input.pal_colors.y),
+            vcolr_unpack_override(input.pal_colors.z),
+            vcolr_unpack_override(input.pal_colors.w)
+        );
+        shaded *= opacity;
+#ifdef PROJECTION_GLOBE
+        float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+        float ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
+    }
+",
+            text_and_icon_branch!(),
+        )
+    };
+}
+
+pub(crate) const SYMBOL_TEXT_AND_VECTOR: HlslSource = HlslSource {
+    shared: symbol_sdf_varyings!(
+        "    nointerpolation uint planes : TEXCOORD10;\n    nointerpolation float plane_step : TEXCOORD6;\n    nointerpolation uint blob_offset : TEXCOORD13;\n    nointerpolation uint4 pal_colors : TEXCOORD14;\n"
+    ),
+    vertex: &[
+        UNPACK_OPACITY,
+        GROUND_VISIBILITY,
+        r"
+uint vcolr_pack_rgba8(float4 c) {
+    uint4 q = uint4(saturate(c) * 255.0 + 0.5);
+    return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
+}
+",
+        symbol_vertex! {
+            header: "#define SDF_PX 8.0\n",
+            params: "VertexInput input, uint instance_id : SV_InstanceID",
+            early_cull: text_and_icon_cull!(),
+            pos_offset: "a_offset / 32.0 * fontScale",
+            texsize: "(is_icon && input.a_pixeloffset.w != 0) ? float2(1.0, 1.0) : (is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize)",
+            tail: symbol_sdf_vertex_tail!(r"    bool is_vector = is_icon && input.a_pixeloffset.w != 0;
+    if (is_vector) {
+        output.tex = a_tex;
+        output.tex_origin = float2(0.0, 0.0);
+        output.planes = 0x80000000u;
+        output.plane_step = 0.0;
+    } else {
+        output.planes = is_icon ? max(1u, uint(input.a_pixeloffset.x) | (uint(input.a_pixeloffset.y) << 15u)) : 0u;
+        output.plane_step = float(input.a_pixeloffset.z) / texsize.y;
+    }
+    output.blob_offset = uint(input.a_tex_origin.x) | (uint(input.a_tex_origin.y) << 16u);
+    float4 po0 = props.palette_override_color_0;
+    float4 po1 = props.palette_override_color_1;
+    float4 po2 = props.palette_override_color_2;
+    float4 po3 = props.palette_override_color_3;
+#if !defined(HAS_UNIFORM_u_palette_overrides)
+    uint prl = drawableVector[ubo_index].palette_row_layout;
+    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(ROW_DATA, input.a_feature, prl, 4u, drawableVector[ubo_index].palette_t.x); }
+    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(ROW_DATA, input.a_feature, prl, 8u, drawableVector[ubo_index].palette_t.y); }
+    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(ROW_DATA, input.a_feature, prl, 12u, drawableVector[ubo_index].palette_t.z); }
+    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(ROW_DATA, input.a_feature, prl, 16u, drawableVector[ubo_index].palette_t.w); }
+#endif
+    output.pal_colors = uint4(vcolr_pack_rgba8(po0), vcolr_pack_rgba8(po1), vcolr_pack_rgba8(po2), vcolr_pack_rgba8(po3));
+"),
+        },
+    ],
+    fragment: &[
+        super::vector_colr::hlsl::HELPERS,
+        r"
+float4 vcolr_unpack_override(uint p) {
+    float4 c = float4(
+        float(p & 255u),
+        float((p >> 8u) & 255u),
+        float((p >> 16u) & 255u),
+        float((p >> 24u) & 255u)
+    ) / 255.0;
+    return vcolr_premul_srgb_to_straight_linear(c);
+}
+",
+        symbol_sdf_fragment!(text_and_vector_branch!()),
+    ],
+};

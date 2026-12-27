@@ -6,6 +6,11 @@ use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 const SYMBOL_DECLARATIONS: GlslEsDeclarations =
     GlslEsDeclarations { highp_samplers: &["ground_depth", "feature_rows"], ..GlslEsDeclarations::DEFAULT };
 
+const SYMBOL_VECTOR_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    highp_samplers: &["ground_depth", "feature_rows", "vector_glyphs"],
+    ..GlslEsDeclarations::DEFAULT
+};
+
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
     () => {
@@ -496,3 +501,116 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
 };
 
 pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_DECLARATIONS);
+
+macro_rules! text_and_vector_branch {
+    () => {
+        concat!(
+            r"    highp vec2 vcolr_uv_step = vec2(
+        length(vec2(dFdx(v_tex.x), dFdy(v_tex.x))),
+        length(vec2(dFdx(v_tex.y), dFdy(v_tex.y)))
+    );
+    if (v_planes == 0x80000000u) {
+        highp vec4 fg_lin = vcolr_premul_srgb_to_straight_linear(fill_color);
+        highp ivec4 ov_idx = ivec4(props.palette_override_indices);
+        highp vec4 shaded = vcolr_eval_glyph(
+            v_tex,
+            vcolr_uv_step,
+            v_blob_offset,
+            fg_lin,
+            ov_idx,
+            vcolr_unpack_override(v_pal_colors.x),
+            vcolr_unpack_override(v_pal_colors.y),
+            vcolr_unpack_override(v_pal_colors.z),
+            vcolr_unpack_override(v_pal_colors.w)
+        );
+        shaded *= opacity;
+        fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
+        return;
+    }
+",
+            text_and_icon_branch!(),
+        )
+    };
+}
+
+pub(crate) const SYMBOL_TEXT_AND_VECTOR: GlslSource = GlslSource {
+    vertex: concat!(
+        r"
+highp uint vcolr_pack_rgba8(highp vec4 c) {
+    highp uvec4 q = uvec4(clamp(c, vec4(0.0), vec4(1.0)) * 255.0 + 0.5);
+    return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
+}
+",
+        symbol_vertex! {
+            decls: concat!(
+                "#define SDF_PX 8.0\n",
+                symbol_sdf_varyings!(
+                    "out",
+                    "MLN_LOC(8) flat out highp uint v_planes;\nMLN_LOC(6) flat out highp float v_plane_step;\nMLN_LOC(10) flat out highp uint v_blob_offset;\nMLN_LOC(12) flat out highp uvec4 v_pal_colors;\n"
+                ),
+            ),
+            early_cull: text_and_icon_cull!(),
+            pos_offset: "a_offset / 32.0 * fontScale",
+            texsize: "(is_icon && int(a_pixeloffset.w) != 0) ? vec2(1.0) : (is_icon ? MLN_ELEM(drawableVector).texsize_icon : MLN_ELEM(drawableVector).texsize)",
+            tail: symbol_sdf_vertex_tail!(r"    bool is_vector = is_icon && int(a_pixeloffset.w) != 0;
+    if (is_vector) {
+        v_tex = a_tex;
+        v_tex_origin = vec2(0.0);
+        v_planes = 0x80000000u;
+        v_plane_step = 0.0;
+    } else {
+        v_planes = is_icon ? max(1u, uint(a_pixeloffset.x) | (uint(a_pixeloffset.y) << 15u)) : 0u;
+        v_plane_step = float(a_pixeloffset.z) / texsize.y;
+    }
+    v_blob_offset = uint(a_tex_origin.x) | (uint(a_tex_origin.y) << 16u);
+    highp uvec4 pal = uvec4(
+        vcolr_pack_rgba8(props.palette_override_color_0),
+        vcolr_pack_rgba8(props.palette_override_color_1),
+        vcolr_pack_rgba8(props.palette_override_color_2),
+        vcolr_pack_rgba8(props.palette_override_color_3)
+    );
+#if !defined(HAS_UNIFORM_u_palette_overrides)
+    highp uint prl = MLN_ELEM(drawableVector).palette_row_layout;
+    highp uint pal_mask = (prl >> 20u) & 15u;
+    for (highp uint pi = 0u; pi < 4u && pal_mask != 0u; pi++) {
+        if ((pal_mask & 1u) != 0u) {
+            highp float pt = pi < 2u
+                ? (pi == 0u ? MLN_ELEM(drawableVector).palette_t.x : MLN_ELEM(drawableVector).palette_t.y)
+                : (pi == 2u ? MLN_ELEM(drawableVector).palette_t.z : MLN_ELEM(drawableVector).palette_t.w);
+            highp uint pal_word = vcolr_pack_rgba8(row_color(uint(a_feature), prl, 4u + pi * 4u, pt));
+            if (pi == 0u) { pal.x = pal_word; }
+            else if (pi == 1u) { pal.y = pal_word; }
+            else if (pi == 2u) { pal.z = pal_word; }
+            else { pal.w = pal_word; }
+        }
+        pal_mask >>= 1u;
+    }
+#endif
+    v_pal_colors = pal;
+"),
+        },
+    ),
+    fragment: concat!(
+        super::vector_colr::glsl::helpers!(),
+        r"
+highp vec4 vcolr_unpack_override(highp uint p) {
+    highp vec4 c = vec4(
+        float(p & 255u),
+        float((p >> 8u) & 255u),
+        float((p >> 16u) & 255u),
+        float((p >> 24u) & 255u)
+    ) / 255.0;
+    return vcolr_premul_srgb_to_straight_linear(c);
+}
+",
+        symbol_sdf_fragment! {
+            decls: symbol_sdf_varyings!(
+                "in",
+                "MLN_LOC(8) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\nMLN_LOC(10) flat in highp uint v_blob_offset;\nMLN_LOC(12) flat in highp uvec4 v_pal_colors;\n"
+            ),
+            icon_branch: text_and_vector_branch!(),
+        },
+    ),
+};
+
+pub(crate) const SYMBOL_TEXT_AND_VECTOR_ES: GlslEsSource = SYMBOL_TEXT_AND_VECTOR.es(&SYMBOL_VECTOR_DECLARATIONS);

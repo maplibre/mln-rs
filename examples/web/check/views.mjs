@@ -52,6 +52,10 @@ const VIEWS = [
     id: "placement/is-supported-script/font-faces-layout",
     name: "is-supported-script/font-faces-layout",
   },
+  {
+    id: "placement/color-font/dynamic-palette-uniform-text",
+    name: "color-font/dynamic-palette-uniform-text",
+  },
   // 3D terrain: the test's hillshade draped over its DEM, which the assets
   // have only four z12 tiles of, looking up a slope to the sky, with fog over
   // the far ground. It tilts past the map's default limit of 60°, as far as

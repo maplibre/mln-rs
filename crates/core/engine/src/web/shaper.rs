@@ -278,16 +278,10 @@ impl FontFaceShaper for ShaperFace {
         let Some(WireMetrics { metrics, bitmap: size }) = WireMetrics::decode_one(&metrics) else {
             return empty;
         };
-        let channels = if metrics.paint.is_color() { 4usize } else { 1usize };
-        let expected_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
-        if bitmap.len() != expected_len {
+        let bitmap = decode_wire_bitmap(&metrics, size, &bitmap).unwrap_or_default();
+        if matches!(bitmap, GlyphBitmap::Alpha(ref img) if img.size != size) {
             return empty;
         }
-        let bitmap = if metrics.paint.is_color() {
-            GlyphBitmap::Color(PremultipliedImage::from_vec(size, bitmap))
-        } else {
-            GlyphBitmap::Alpha(AlphaImage::from_vec(size, bitmap))
-        };
         Glyph { id: glyph, bitmap, metrics }
     }
 
@@ -370,20 +364,48 @@ fn decode_batch(ids: impl ExactSizeIterator<Item = GlyphID>, parts: Result<js_sy
     let mut out = Vec::with_capacity(ids.len());
     for (glyph_id, &record) in ids.zip(WireMetrics::records(&metrics)) {
         let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
-        let channels = if metrics.paint.is_color() { 4usize } else { 1usize };
+        let channels = if metrics.paint.is_vector() {
+            16usize
+        } else if metrics.paint.is_color() {
+            4usize
+        } else {
+            1usize
+        };
         let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
         let bitmap_end = bitmap_offset.saturating_add(byte_len);
-        let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-            Some(slice) if metrics.paint.is_color() => {
-                GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
-            }
-            Some(slice) => GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())),
-            None => GlyphBitmap::default(),
-        };
+        let bitmap = bitmaps
+            .get(bitmap_offset..bitmap_end)
+            .and_then(|slice| decode_wire_bitmap(&metrics, size, slice))
+            .unwrap_or_default();
         bitmap_offset = bitmap_end;
         out.push(Glyph { id: glyph_id, bitmap, metrics });
     }
     out
+}
+
+fn decode_wire_bitmap(
+    metrics: &crate::text::glyph::GlyphMetrics,
+    size: mln_style::size::Size,
+    slice: &[u8],
+) -> Option<GlyphBitmap> {
+    if metrics.paint.is_vector() {
+        let texel_count = (size.width as usize).saturating_mul(size.height as usize);
+        if slice.len() != texel_count.saturating_mul(16) {
+            return None;
+        }
+        let mut texels = Vec::with_capacity(texel_count);
+        for chunk in slice.as_chunks::<16>().0 {
+            let f = |i: usize| f32::from_le_bytes([chunk[i], chunk[i + 1], chunk[i + 2], chunk[i + 3]]);
+            texels.push([f(0), f(4), f(8), f(12)]);
+        }
+        Some(GlyphBitmap::Vector(crate::text::gpu_colr::GpuColrBlob { texels }))
+    } else if metrics.paint.is_color() {
+        let expected = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(4);
+        (slice.len() == expected).then(|| GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec())))
+    } else {
+        let expected = (size.width as usize).saturating_mul(size.height as usize);
+        (slice.len() == expected).then(|| GlyphBitmap::Alpha(AlphaImage::from_vec(size, slice.to_vec())))
+    }
 }
 
 impl Drop for ShaperFace {

@@ -142,6 +142,15 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
         }
         "color" => EvaluatedType::Color,
         "padding" => EvaluatedType::Padding,
+        "map" => evaluated_type_of(&TypeQuery {
+            name: q.name,
+            kind: q.value.unwrap_or_else(|| panic!("{name}: map without a value type")),
+            value: None,
+            length: None,
+            period: None,
+            units: None,
+            light: q.light,
+        }),
         "array" => {
             let element = evaluated_type_of(&TypeQuery {
                 name: q.name,

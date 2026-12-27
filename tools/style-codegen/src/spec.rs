@@ -121,6 +121,28 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
         "doc": "The collision groups the layer is in, by name. Its symbols collide with those of the layers that share a group with it."
     });
 
+    spec["layout_symbol"]["org.maplibre.mlnrs:text-font-variation-settings"] = json!({
+        "type": "map",
+        "value": "number",
+        "property-type": "data-driven",
+        "expression": {
+            "interpolated": true,
+            "parameters": ["zoom", "feature"]
+        },
+        "doc": "OpenType variation axis overrides (4-character axis tags mapped to numeric values or expressions), layered on top of the font face's variation settings at tile layout time."
+    });
+
+    spec["layout_symbol"]["org.maplibre.mlnrs:text-font-feature-settings"] = json!({
+        "type": "map",
+        "value": "number",
+        "property-type": "data-driven",
+        "expression": {
+            "interpolated": false,
+            "parameters": ["zoom", "feature"]
+        },
+        "doc": "OpenType feature overrides (4-character feature tags mapped to non-negative integer values or expressions), layered on top of the font face's feature settings at tile layout time."
+    });
+
     spec["layout_fill-extrusion"]["org.maplibre.mlnrs:fill-extrusion-roof-orientation"] = json!({
         "type": "enum",
         "values": {
@@ -246,6 +268,33 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
             "doc": "How strongly global lighting affects this layer (0 = unlit, 1 = fully lit)."
         });
     }
+
+    for slot in 0..4 {
+        let prop = format!("org.maplibre.mlnrs:text-palette-override-{slot}");
+        spec["paint_symbol"][&prop] = json!({
+            "type": "color",
+            "property-type": "data-driven",
+            "default": "rgba(0, 0, 0, 0)",
+            "expression": {
+                "interpolated": true,
+                "parameters": ["zoom", "feature", "feature-state"]
+            },
+            "transition": true,
+            "doc": "Dynamic CPAL color-font palette override slot populated from `org.maplibre.mlnrs:text-palette-overrides`."
+        });
+    }
+    spec["paint_symbol"]["org.maplibre.mlnrs:text-palette-override-indices"] = json!({
+        "type": "array",
+        "value": "number",
+        "length": 4,
+        "default": [-1, -1, -1, -1],
+        "property-type": "data-constant",
+        "expression": {
+            "interpolated": false,
+            "parameters": ["zoom"]
+        },
+        "doc": "CPAL palette indices mapped to the four `org.maplibre.mlnrs:text-palette-override-*` slots (`-1` when unused)."
+    });
 
     Ok(spec)
 }

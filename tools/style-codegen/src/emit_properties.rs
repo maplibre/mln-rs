@@ -120,6 +120,8 @@ fn field(property: &Property, scope: Scope) -> TokenStream {
         let stage_ty = if scope == Scope::Layout && UNEVALUATED_LAYOUT.contains(&unqualified.unwrap_or(&property.name))
         {
             quote! { S::Unevaluated<#t> }
+        } else if property.kind() == "map" {
+            quote! { S::MapOf<#t> }
         } else {
             quote! { S::Of<#t> }
         };

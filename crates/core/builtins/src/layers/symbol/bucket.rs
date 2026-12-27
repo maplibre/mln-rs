@@ -68,6 +68,10 @@ mln_engine::paint_property_binders!(
         text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         text_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
+        text_palette_override_0: PaintPropertyBinder<Color> => ["palette_0"],
+        text_palette_override_1: PaintPropertyBinder<Color> => ["palette_1"],
+        text_palette_override_2: PaintPropertyBinder<Color> => ["palette_2"],
+        text_palette_override_3: PaintPropertyBinder<Color> => ["palette_3"],
     }
 );
 
@@ -84,6 +88,79 @@ impl SymbolTextBinders {
                 (&self.text_halo_blur, 0),
             ],
         )
+    }
+
+    /// Packs the `FeatureRows` stride (bits 0..3), 4-bit offsets for dynamic
+    /// palette override slots 0..3 (bits 4..19), and a 4-bit per-feature mask
+    /// (bits 20..23).
+    pub(crate) fn palette_row_layout(&self) -> u32 {
+        let rows = &self.interleaved_vertex_buffer;
+        let unit = if self.source_rows() { 4 } else { 8 };
+        let mut packed = (rows.stride / mln_engine::draw::rows::ROW_ALIGNMENT) as u32;
+        let slots: [&dyn mln_engine::layer::binders::PaintPropertyBinderBase; 4] = [
+            &self.text_palette_override_0,
+            &self.text_palette_override_1,
+            &self.text_palette_override_2,
+            &self.text_palette_override_3,
+        ];
+        for (i, binder) in slots.iter().enumerate() {
+            if binder.binder_vertex_count(rows) > 0
+                && let Some((_, bytes)) = binder.attribute(rows, 0)
+            {
+                packed |= (bytes / unit) << (4 * (i + 1));
+                packed |= 1u32 << (20 + i);
+            }
+        }
+        packed
+    }
+
+    pub(crate) fn palette_t(&self, zoom: f32) -> [f32; 4] {
+        [
+            self.text_palette_override_0.interpolation_factor(zoom),
+            self.text_palette_override_1.interpolation_factor(zoom),
+            self.text_palette_override_2.interpolation_factor(zoom),
+            self.text_palette_override_3.interpolation_factor(zoom),
+        ]
+    }
+
+    pub(crate) fn text_uniforms_for(
+        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
+    ) -> mln_engine::draw::Uniforms {
+        let mut uniforms = Self::uniforms(evaluated);
+        // Only mark `palette_overrides` uniform when every other text paint
+        // property is also uniform, so `PerVertex` draws share one pipeline
+        // specialization regardless of whether palette overrides use rows
+        // (`palette_row_layout` bits 20..23 already gate each slot's read).
+        if evaluated.text_palette_override_0.is_constant()
+            && evaluated.text_palette_override_1.is_constant()
+            && evaluated.text_palette_override_2.is_constant()
+            && evaluated.text_palette_override_3.is_constant()
+            && uniforms.contains("opacity")
+            && uniforms.contains("fill_color")
+            && uniforms.contains("halo_color")
+            && uniforms.contains("halo_width")
+            && uniforms.contains("halo_blur")
+        {
+            uniforms.insert("palette_overrides");
+        }
+        uniforms
+    }
+
+    pub(crate) fn text_row_uniforms(
+        &self,
+        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
+    ) -> mln_engine::draw::Uniforms {
+        let mut uniforms = self.row_uniforms(evaluated);
+        if (self.palette_row_layout() & 0x00F0_0000) == 0
+            && uniforms.contains("opacity")
+            && uniforms.contains("fill_color")
+            && uniforms.contains("halo_color")
+            && uniforms.contains("halo_width")
+            && uniforms.contains("halo_blur")
+        {
+            uniforms.insert("palette_overrides");
+        }
+        uniforms
     }
 }
 
@@ -774,7 +851,9 @@ impl SymbolBucket {
             a2: [tex[0], tex[1], (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)), pack(size.max)],
             // Text has no stretched-icon offsets. Reuse their attribute
             // for the plane types and the padded height of one plane.
-            a3: if quad.color_planes > 1 {
+            a3: if quad.is_vector {
+                [0, 0, 0, 1]
+            } else if quad.color_planes > 1 {
                 [(quad.color_planes & 0x7fff) as i16, (quad.color_planes >> 15) as i16, quad.tex.h as i16, 0]
             } else {
                 [

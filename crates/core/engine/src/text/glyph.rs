@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use crate::text::atlas::RectU16;
 use crate::text::font_face_engine::FontFaceLoadOptions;
 use crate::text::font_stack::FontStack;
+use crate::text::gpu_colr::GpuColrBlob;
 use crate::text::tagged_string::FontStackHash;
 
 /// Where a glyph comes from: glyph PBFs, or a font file that shapes text,
@@ -202,12 +203,22 @@ impl GlyphPaint {
     pub const SDF: Self = Self(NonZeroU32::MAX);
     /// A single RGBA bitmap with its own colors.
     pub const FIXED: Self = Self(NonZeroU32::MIN);
+    /// A GPU vector `COLR` blob with at least one CPAL palette layer.
+    pub const VECTOR_FIXED: Self = Self(NonZeroU32::new(0x8000_0001).unwrap());
+    /// A GPU vector `COLR` blob whose layers all use the foreground color (`0xFFFF`).
+    pub const VECTOR_FOREGROUND: Self = Self(NonZeroU32::new(0x8000_0002).unwrap());
 
     pub(crate) fn from_planes(planes: u32) -> Self {
         NonZeroU32::new(planes).map_or(Self::SDF, Self)
     }
 
-    /// Whether the glyph draws from the RGBA atlas.
+    /// Whether the glyph draws as a GPU-evaluated vector `COLR` blob.
+    #[must_use]
+    pub const fn is_vector(self) -> bool {
+        self.0.get() != Self::SDF.0.get() && (self.0.get() & 0x8000_0000) != 0
+    }
+
+    /// Whether the glyph draws as a color glyph (RGBA atlas or GPU vector).
     #[must_use]
     pub fn is_color(self) -> bool {
         self != Self::SDF
@@ -219,18 +230,25 @@ impl GlyphPaint {
         (self.planes().max(1).ilog2() / 2 + 1) as u16
     }
 
-    /// Whether any plane can draw even with a transparent text color.
+    /// Whether any layer can draw even with a transparent text color.
     #[must_use]
     pub fn has_fixed_color(self) -> bool {
-        self.planes() & 0x5555_5555 != 0
+        if self.is_vector() { self == Self::VECTOR_FIXED } else { self.planes() & 0x5555_5555 != 0 }
     }
 
-    /// Zero for an SDF. Color glyphs have two bits per RGBA atlas plane,
-    /// bottom paint first. 1 is fixed color, 2 is foreground coverage,
-    /// 3 adds the next plane's foreground weight to a gradient's fixed
-    /// contribution before compositing.
+    /// Zero for an SDF or GPU vector glyph. RGBA color glyphs have two bits per
+    /// atlas plane, bottom paint first. 1 is fixed color, 2 is foreground
+    /// coverage, 3 adds the next plane's foreground weight to a gradient's
+    /// fixed contribution before compositing.
     #[must_use]
     pub const fn planes(self) -> u32 {
+        if self.0.get() == Self::SDF.0.get() || self.is_vector() { 0 } else { self.0.get() }
+    }
+
+    /// Wire representation passed across `ffi/web-shaper`: `0` for SDF,
+    /// otherwise the raw non-zero tag (preserving GPU vector paint tags).
+    #[must_use]
+    pub(crate) const fn raw(self) -> u32 {
         if self.0.get() == Self::SDF.0.get() { 0 } else { self.0.get() }
     }
 }
@@ -274,15 +292,17 @@ impl GlyphMetrics {
     }
 }
 
-/// A glyph's pixel data: a single-channel coverage or SDF bitmap, or a
-/// premultiplied RGBA color bitmap.
+/// A glyph's pixel or vector data: a single-channel coverage/SDF bitmap,
+/// a premultiplied RGBA color bitmap, or an encoded GPU vector `COLR` blob.
 #[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
 pub enum GlyphBitmap {
     /// Coverage before SDF conversion, or a signed distance field with border
     /// (`Glyph::BORDER_SIZE`).
     Alpha(AlphaImage),
-    /// Premultiplied RGBA pixels of a color glyph (`COLRv0`/`COLRv1`).
+    /// Premultiplied RGBA pixels of a color glyph (`sbix`, `CBDT`, or CPU `COLR` fallback).
     Color(PremultipliedImage),
+    /// Scale-independent `COLRv0`/`COLRv1` Slug + paint blob for GPU evaluation.
+    Vector(GpuColrBlob),
 }
 
 impl Default for GlyphBitmap {
@@ -297,6 +317,7 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => image.valid(),
             GlyphBitmap::Color(image) => image.valid(),
+            GlyphBitmap::Vector(blob) => !blob.is_empty(),
         }
     }
 
@@ -305,6 +326,19 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => image.size,
             GlyphBitmap::Color(image) => image.size,
+            GlyphBitmap::Vector(_) => Size::default(),
+        }
+    }
+
+    /// Dimensions encoded in [`WireMetrics`](crate::text::font_face_wire::WireMetrics)
+    /// across the `ffi/web-shaper` boundary: pixel dimensions for raster
+    /// bitmaps, or `(texels, 1)` for a 16-byte-per-texel vector blob.
+    #[must_use]
+    pub fn wire_size(&self) -> Size {
+        match self {
+            GlyphBitmap::Alpha(image) => image.size,
+            GlyphBitmap::Color(image) => image.size,
+            GlyphBitmap::Vector(blob) => Size::new(blob.texels.len() as u32, 1),
         }
     }
 
@@ -313,27 +347,41 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => &image.data,
             GlyphBitmap::Color(image) => &image.data,
+            GlyphBitmap::Vector(blob) => bytemuck::cast_slice(&blob.texels),
         }
     }
 
     #[must_use]
     pub fn is_color(&self) -> bool {
-        matches!(self, GlyphBitmap::Color(_))
+        matches!(self, GlyphBitmap::Color(_) | GlyphBitmap::Vector(_))
+    }
+
+    #[must_use]
+    pub fn is_vector(&self) -> bool {
+        matches!(self, GlyphBitmap::Vector(_))
     }
 
     #[must_use]
     pub fn as_alpha(&self) -> Option<&AlphaImage> {
         match self {
             GlyphBitmap::Alpha(image) => Some(image),
-            GlyphBitmap::Color(_) => None,
+            GlyphBitmap::Color(_) | GlyphBitmap::Vector(_) => None,
         }
     }
 
     #[must_use]
     pub fn as_color(&self) -> Option<&PremultipliedImage> {
         match self {
-            GlyphBitmap::Alpha(_) => None,
+            GlyphBitmap::Alpha(_) | GlyphBitmap::Vector(_) => None,
             GlyphBitmap::Color(image) => Some(image),
+        }
+    }
+
+    #[must_use]
+    pub fn as_vector(&self) -> Option<&GpuColrBlob> {
+        match self {
+            GlyphBitmap::Vector(blob) => Some(blob),
+            GlyphBitmap::Alpha(_) | GlyphBitmap::Color(_) => None,
         }
     }
 }
@@ -460,8 +508,7 @@ impl Bounds {
     }
 }
 
-/// What text needs from the image atlas. Each variant needs everything
-/// the preceding ones do, so the maximum covers a whole group of labels.
+/// What text needs from the image and vector atlases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, mln_wire::Wire)]
 pub enum TextImages {
     #[default]
@@ -472,6 +519,40 @@ pub enum TextImages {
     Foreground,
     /// A glyph with its own colors can draw even with transparent text-color.
     FixedColor,
+    /// GPU vector color glyphs whose layers all use `text-color` (`0xFFFF`).
+    VectorForeground,
+    /// GPU vector color glyphs (possibly alongside inline images) with at least
+    /// one fixed CPAL color layer that draws even with transparent text-color.
+    VectorFixedColor,
+}
+
+impl TextImages {
+    /// Whether any glyph uses the GPU vector color-glyph atlas.
+    #[must_use]
+    pub const fn has_vector(self) -> bool {
+        matches!(self, Self::VectorForeground | Self::VectorFixedColor)
+    }
+
+    /// Whether any glyph has its own fixed colors (can draw with transparent `text-color`).
+    #[must_use]
+    pub const fn has_fixed_color(self) -> bool {
+        matches!(self, Self::FixedColor | Self::VectorFixedColor)
+    }
+
+    /// Combines requirements from two labels or glyphs, preserving both
+    /// fixed-color and GPU-vector needs.
+    #[must_use]
+    pub fn combine(self, other: Self) -> Self {
+        let has_vector = self.has_vector() || other.has_vector();
+        let has_fixed = self.has_fixed_color() || other.has_fixed_color();
+        if has_vector {
+            if has_fixed { Self::VectorFixedColor } else { Self::VectorForeground }
+        } else if self >= other {
+            self
+        } else {
+            other
+        }
+    }
 }
 
 /// A label's text, broken into lines and placed glyph by glyph.
@@ -787,15 +868,98 @@ pub enum TextOrientation {
     Upright,
 }
 
+/// Per-feature layout overrides for OpenType variation axes and features,
+/// layered on top of a font face's own `font-variation-settings` and
+/// `font-feature-settings`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
+pub struct FontOverrides {
+    /// Quantized variation axis overrides, sorted by tag.
+    pub variations: Vec<mln_style::font_face::FontVariation>,
+    /// OpenType feature overrides (`0` disables, `>= 1` enables/selects), sorted by tag.
+    pub features: Vec<([u8; 4], u32)>,
+}
+
+impl FontOverrides {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.variations.is_empty() && self.features.is_empty()
+    }
+
+    /// Quantizes a variation coordinate so continuous expressions share cached
+    /// shapers and atlas glyphs while keeping common axis steps exact:
+    /// 1/16 steps for `|v| <= 16` (e.g. `FILL`/`ital`/`slnt`), 0.5 steps for
+    /// `|v| <= 100` (e.g. `wdth`/`opsz`), and integer steps above `100` (e.g. `wght`).
+    #[must_use]
+    pub fn quantize_variation(value: f32) -> f32 {
+        let abs = value.abs();
+        let snapped = if abs <= 16.0 {
+            (value * 16.0).round() / 16.0
+        } else if abs <= 100.0 {
+            (value * 2.0).round() / 2.0
+        } else {
+            value.round()
+        };
+        if snapped == 0.0 { 0.0 } else { snapped }
+    }
+
+    /// Returns a copy of `base` with these variation and feature overrides
+    /// merged on top (matching tags replace the face's setting).
+    #[must_use]
+    pub(crate) fn apply_to(&self, base: &FontFaceLoadOptions) -> FontFaceLoadOptions {
+        let mut merged = base.clone();
+        if !self.variations.is_empty() {
+            for &override_var in &self.variations {
+                if let Some(existing) = merged.variations.iter_mut().find(|v| v.tag == override_var.tag) {
+                    *existing = override_var;
+                } else {
+                    merged.variations.push(override_var);
+                }
+            }
+            merged.variations.sort_unstable_by_key(|v| v.tag);
+        }
+        if !self.features.is_empty() {
+            for &(tag, val) in &self.features {
+                if let Some(existing) = merged.features.iter_mut().find(|(t, _)| *t == tag) {
+                    existing.1 = val;
+                } else {
+                    merged.features.push((tag, val));
+                }
+            }
+            merged.features.sort_unstable_by_key(|&(tag, _)| tag);
+        }
+        merged
+    }
+}
+
+/// Key for a font-face shaping run: its base font face, writing orientation,
+/// and any per-feature layout variation/feature overrides.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
+pub struct ShapeKey {
+    pub font: GlyphFont,
+    pub orientation: TextOrientation,
+    pub overrides: FontOverrides,
+}
+
+impl ShapeKey {
+    #[must_use]
+    pub fn new(font: GlyphFont, orientation: TextOrientation) -> Self {
+        Self { font, orientation, overrides: FontOverrides::default() }
+    }
+
+    #[must_use]
+    pub fn with_overrides(font: GlyphFont, orientation: TextOrientation, overrides: FontOverrides) -> Self {
+        Self { font, orientation, overrides }
+    }
+}
+
 /// The texts that each font face of each font stack shapes, in each
-/// orientation, along with a bitmask of requested color scale buckets
-/// (`1 | 2 | 4 | 8`) for any color glyphs those strings produce.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, u8>>>;
+/// orientation and override set, along with a bitmask of requested color scale
+/// buckets (`1 | 2 | 4 | 8`) for any color glyphs those strings produce.
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<ShapeKey, BTreeMap<Vec<char>, u8>>>;
 
 /// Each font-face text of each font stack, shaped by its face in its
-/// orientation: what `ShapeRequests` resolve to.
-pub type ShapeResults =
-    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
+/// orientation and override set: what `ShapeRequests` resolve to.
+pub type ShapeResults = VecMap<FontStack, VecMap<ShapeKey, BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
 /// Glyphs and texts requested by a layout, each with a bitmask of the
 /// scale buckets at which a color glyph is needed.
@@ -907,7 +1071,12 @@ pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> Glyp
     face_type_with_options(url, font, ranges, &FontFaceLoadOptions::default())
 }
 
-fn face_type_with_options(url: &str, font: &str, ranges: &[FontFaceRange], options: &FontFaceLoadOptions) -> GlyphFont {
+pub(crate) fn face_type_with_options(
+    url: &str,
+    font: &str,
+    ranges: &[FontFaceRange],
+    options: &FontFaceLoadOptions,
+) -> GlyphFont {
     let mut types = FACE_TYPES.lock();
     let found = types
         .types
@@ -935,6 +1104,41 @@ mod tests {
         let outline = FontFace::from(&face).font;
         face.variations.push(mln_style::font_face::FontVariation::new(*b"FILL", 1.0).unwrap());
         assert_ne!(outline, FontFace::from(&face).font);
+    }
+
+    #[test]
+    fn font_overrides_quantize_and_merge_over_base_options() {
+        use mln_style::font_face::FontVariation;
+
+        assert_eq!(FontOverrides::quantize_variation(-0.0), 0.0);
+        assert_eq!(FontOverrides::quantize_variation(0.5), 0.5);
+        assert_eq!(FontOverrides::quantize_variation(0.3333), 0.3125);
+        assert_eq!(FontOverrides::quantize_variation(-7.5), -7.5);
+        assert_eq!(FontOverrides::quantize_variation(87.6), 87.5);
+        assert_eq!(FontOverrides::quantize_variation(541.4), 541.0);
+
+        let base = FontFaceLoadOptions {
+            variations: vec![FontVariation::new(*b"FILL", 0.0).unwrap(), FontVariation::new(*b"wght", 400.0).unwrap()],
+            features: vec![(*b"liga", 1), (*b"tnum", 1)],
+            ..Default::default()
+        };
+        let overrides = FontOverrides {
+            variations: vec![
+                FontVariation::new(*b"wdth", 110.0).unwrap(),
+                FontVariation::new(*b"wght", 700.0).unwrap(),
+            ],
+            features: vec![(*b"fwid", 1), (*b"liga", 0)],
+        };
+        let merged = overrides.apply_to(&base);
+        assert_eq!(
+            merged.variations,
+            vec![
+                FontVariation::new(*b"FILL", 0.0).unwrap(),
+                FontVariation::new(*b"wdth", 110.0).unwrap(),
+                FontVariation::new(*b"wght", 700.0).unwrap(),
+            ]
+        );
+        assert_eq!(merged.features, vec![(*b"fwid", 1), (*b"liga", 0), (*b"tnum", 1)]);
     }
 
     #[test]

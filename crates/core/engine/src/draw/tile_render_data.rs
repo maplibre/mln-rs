@@ -8,14 +8,24 @@ use crate::draw::store::Texture;
 pub struct TileAtlasTextures {
     glyph_page: Option<PageId>,
     icon_page: Option<PageId>,
+    has_vector: bool,
     glyph: Option<Texture>,
     icon: Option<Texture>,
+    vector: Option<Texture>,
 }
 
 impl TileAtlasTextures {
-    /// The textures of the pages `glyph` and `icon`, which `resolve` finds.
-    pub(crate) fn new(glyph: PageId, icon: PageId) -> Self {
-        TileAtlasTextures { glyph_page: Some(glyph), icon_page: Some(icon), glyph: None, icon: None }
+    /// The textures of the pages `glyph` and `icon` (and optionally the vector
+    /// glyph atlas), which `resolve` finds.
+    pub(crate) fn new(glyph: PageId, icon: PageId, has_vector: bool) -> Self {
+        TileAtlasTextures {
+            glyph_page: Some(glyph),
+            icon_page: Some(icon),
+            has_vector,
+            glyph: None,
+            icon: None,
+            vector: None,
+        }
     }
 
     /// Finds the pages' textures in `atlas`, once it uploaded them.
@@ -25,6 +35,9 @@ impl TileAtlasTextures {
         }
         if self.icon.is_none() {
             self.icon = self.icon_page.and_then(|page| atlas.page_texture(page)).cloned();
+        }
+        if self.has_vector && self.vector.is_none() {
+            self.vector = atlas.vector_texture().cloned();
         }
     }
 
@@ -38,5 +51,11 @@ impl TileAtlasTextures {
     #[must_use]
     pub fn icon(&self) -> Option<&Texture> {
         self.icon.as_ref()
+    }
+
+    /// The GPU vector color-glyph atlas texture, once uploaded.
+    #[must_use]
+    pub fn vector(&self) -> Option<&Texture> {
+        self.vector.as_ref()
     }
 }

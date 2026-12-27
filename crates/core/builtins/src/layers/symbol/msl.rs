@@ -230,7 +230,7 @@ FragmentStage vertex vertexMain(",
     const float2 texsize = ",
             $texsize,
             r";
-    const float2 tex_origin = float2(vertx.tex_origin);
+    float2 tex_origin = float2(vertx.tex_origin);
 ",
             $tail,
             r"
@@ -504,6 +504,97 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
             result: symbol_sdf_result!("        .planes = is_icon ? max(1u, uint(vertx.pixeloffset.x) | (uint(vertx.pixeloffset.y) << 15u)) : 0u,\n        .plane_step = float(vertx.pixeloffset.z) / texsize.y,\n"),
         },
         symbol_sdf_fragment!(text_and_icon_branch!()),
+    ),
+    fast_math: true,
+};
+
+macro_rules! text_and_vector_branch {
+    () => {
+        concat!(
+            r"    const float2 vcolr_uv_step = float2(
+        length(float2(dfdx(in.tex.x), dfdy(in.tex.x))),
+        length(float2(dfdx(in.tex.y), dfdy(in.tex.y)))
+    );
+    if (in.planes == 0x80000000u) {
+        const float4 fg_lin = vcolr_premul_srgb_to_straight_linear(float4(fill_color));
+        const int4 ov_idx = int4(props.palette_override_indices);
+        float4 shaded = vcolr_eval_glyph(
+            vector_glyphs,
+            in.tex,
+            vcolr_uv_step,
+            in.blob_offset,
+            fg_lin,
+            ov_idx,
+            vcolr_unpack_override(in.pal_colors.x),
+            vcolr_unpack_override(in.pal_colors.y),
+            vcolr_unpack_override(in.pal_colors.z),
+            vcolr_unpack_override(in.pal_colors.w)
+        );
+        shaded *= opacity;
+#if defined(PROJECTION_GLOBE)
+        const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+        const float ndotl = paintParams.light_ambient.w;
+#endif
+        return half4(mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix, paintParams), in.anchor_inv_w, in.position.xy, paintParams));
+    }
+",
+            text_and_icon_branch!(),
+        )
+    };
+}
+
+pub(crate) const SYMBOL_TEXT_AND_VECTOR: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: concat!(
+        super::vector_colr::msl::helpers!(),
+        r"
+uint vcolr_pack_rgba8(float4 c) {
+    uint4 q = uint4(clamp(c, float4(0.0), float4(1.0)) * 255.0 + 0.5);
+    return q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u);
+}
+
+float4 vcolr_unpack_override(uint p) {
+    float4 c = float4(
+        float(p & 255u),
+        float((p >> 8u) & 255u),
+        float((p >> 16u) & 255u),
+        float((p >> 24u) & 255u)
+    ) / 255.0;
+    return vcolr_premul_srgb_to_straight_linear(c);
+}
+",
+        symbol_vertex! {
+            stage: symbol_sdf_stage!("    uint planes [[flat]];\n    float plane_step [[flat]];\n    uint blob_offset [[flat]];\n    uint4 pal_colors [[flat]];\n"),
+            params: "thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS",
+            early_cull: text_and_icon_cull!(),
+            pos_offset: "a_offset / 32.0 * fontScale",
+            texsize: "(is_icon && vertx.pixeloffset.w != 0) ? float2(1.0) : (is_icon ? drawable.texsize_icon : drawable.texsize)",
+            tail: concat!(
+                symbol_sdf_vertex_tail!(),
+                r"    const bool is_vector = is_icon && vertx.pixeloffset.w != 0;
+    if (is_vector) { tex_origin = float2(0.0); }
+    float4 po0 = props.palette_override_color_0;
+    float4 po1 = props.palette_override_color_1;
+    float4 po2 = props.palette_override_color_2;
+    float4 po3 = props.palette_override_color_3;
+#if !defined(HAS_UNIFORM_u_palette_overrides)
+    const uint prl = drawable.palette_row_layout;
+    if ((prl & (1u << 20u)) != 0u) { po0 = row_color(ROW_DATA, vertx.feature, prl, 4u, drawable.palette_t.x); }
+    if ((prl & (1u << 21u)) != 0u) { po1 = row_color(ROW_DATA, vertx.feature, prl, 8u, drawable.palette_t.y); }
+    if ((prl & (1u << 22u)) != 0u) { po2 = row_color(ROW_DATA, vertx.feature, prl, 12u, drawable.palette_t.z); }
+    if ((prl & (1u << 23u)) != 0u) { po3 = row_color(ROW_DATA, vertx.feature, prl, 16u, drawable.palette_t.w); }
+#endif
+",
+            ),
+            result: symbol_sdf_result!(r"        .planes       = is_vector ? 0x80000000u : (is_icon ? max(1u, uint(vertx.pixeloffset.x) | (uint(vertx.pixeloffset.y) << 15u)) : 0u),
+        .plane_step   = is_vector ? 0.0 : float(vertx.pixeloffset.z) / texsize.y,
+        .blob_offset  = uint(vertx.tex_origin.x) | (uint(vertx.tex_origin.y) << 16u),
+        .pal_colors   = uint4(vcolr_pack_rgba8(po0), vcolr_pack_rgba8(po1), vcolr_pack_rgba8(po2), vcolr_pack_rgba8(po3)),
+"),
+        },
+        symbol_sdf_fragment!(text_and_vector_branch!()),
     ),
     fast_math: true,
 };

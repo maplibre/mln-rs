@@ -249,6 +249,34 @@ impl Scene<'_> {
     fn bearing_for_heading_at(&self, lat_lng: &mln_style::geo::LatLng, heading_deg: f64) -> Option<f64> {
         self.map.view_converter().bearing_for_heading_at(lat_lng, heading_deg)
     }
+
+    fn set_fallback_font_faces(&mut self, faces: mln_engine::text::glyph::FontFaces) {
+        self.map.set_fallback_font_face_list(faces);
+    }
+
+    fn set_feature_state(&mut self, source_id: &str, feature_id: &str, state: mln_engine::map::FeatureState) {
+        let selector = mln_engine::map::FeatureStateSelector::feature(
+            source_id,
+            mln_style::feature::Identifier::String(feature_id.to_owned()),
+        );
+        log_err(self.map.set_feature_state(&selector, state).map(|_| ()));
+    }
+
+    fn remove_feature_state(&mut self, source_id: &str, feature_id: &str, key: &str) {
+        let selector = mln_engine::map::FeatureStateSelector::feature(
+            source_id,
+            mln_style::feature::Identifier::String(feature_id.to_owned()),
+        )
+        .with_state_key(key.to_owned());
+        log_err(self.map.remove_feature_state(&selector).map(|_| ()));
+    }
+
+    fn query_layer_at(&mut self, screen: mln_engine::geo::ScreenCoordinate, layer: &str) -> Vec<QueryHit> {
+        let options = RenderedQueryOptions::new(Some(vec![layer.to_owned()]), None);
+        self.map
+            .query_rendered_features(&RenderedQueryGeometry::Point(screen), &options)
+            .map_or_default(|features| features.iter().map(QueryHit::from_feature).collect())
+    }
 }
 
 pub(super) fn log_err(result: Result<(), Error>) {

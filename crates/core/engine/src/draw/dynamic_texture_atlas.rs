@@ -19,6 +19,7 @@ use mln_style::size::Size;
 #[cfg(test)]
 use super::dynamic_texture::QueuedPixels;
 use super::dynamic_texture::{DynamicTexture, DynamicTextureBinId, TextureHandle};
+use super::vector_glyph_atlas::{VectorGlyphAtlas, VectorHandle, VectorLease};
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
 use crate::image::image_store::{ImageDependencies, ImageMap, ImageType};
@@ -172,6 +173,7 @@ impl Drop for AtlasLease {
 pub(crate) struct GlyphPage {
     pub(crate) positions: GlyphPositions,
     pub(crate) lease: AtlasLease,
+    pub(crate) vector_lease: VectorLease,
     /// True when the tile's combined alpha or RGBA assets exceeded the atlas
     /// page budget so collective misses should not be reused by a later layout
     /// with fewer dependencies.
@@ -291,6 +293,7 @@ pub(crate) struct DynamicTextureAtlas {
     image_allocation_keys: HashMap<BinKey, ImageAllocationKey>,
     glyph_allocations: HashMap<GlyphAllocationKey, GlyphAllocation>,
     glyph_allocation_keys: HashMap<BinKey, GlyphAllocationKey>,
+    vector: VectorGlyphAtlas,
     releases: Sender<Release>,
     released: Receiver<Release>,
 }
@@ -315,9 +318,18 @@ impl DynamicTextureAtlas {
             image_allocation_keys: HashMap::default(),
             glyph_allocations: HashMap::default(),
             glyph_allocation_keys: HashMap::default(),
+            vector: VectorGlyphAtlas::default(),
             releases,
             released,
         }
+    }
+
+    pub(crate) fn retain_vector(&mut self, lease: &VectorLease) -> VectorLease {
+        self.vector.retain(lease)
+    }
+
+    pub(crate) fn vector_texture(&self) -> Option<&Texture> {
+        self.vector.texture()
     }
 
     fn lease(&self, page: &Page, texture_handles: Vec<TextureHandle>, uses: Vec<BinUse>) -> AtlasLease {
@@ -388,6 +400,7 @@ impl DynamicTextureAtlas {
         let mut positions = GlyphPositions::new();
         let mut alpha_drawn = Vec::new();
         let mut color_drawn = Vec::new();
+        let mut vector_drawn = Vec::new();
         let unscaled =
             glyphs.iter().flat_map(|(&stack, ids)| ids.iter().map(move |(&id, glyph)| (stack, id, 0, glyph.as_ref())));
         let scaled = color_glyphs
@@ -401,6 +414,8 @@ impl DynamicTextureAtlas {
             let item = TileGlyph { stack, id, scale, glyph };
             if !glyph.bitmap.valid() {
                 item.place(&mut positions, Some(RectU16::default()));
+            } else if glyph.bitmap.is_vector() {
+                vector_drawn.push(item);
             } else if !glyph.bitmap.is_color() {
                 alpha_drawn.push(item);
             } else {
@@ -419,6 +434,23 @@ impl DynamicTextureAtlas {
                 }
             }
         }
+
+        let mut vector_handles: Vec<VectorHandle> = Vec::with_capacity(vector_drawn.len());
+        let mut vector_failed = false;
+        for item in &vector_drawn {
+            if let Some(handle) = self.vector.reserve(item.glyph) {
+                let w = u16::try_from(item.glyph.metrics.width.saturating_add(2)).unwrap_or(u16::MAX);
+                let h = u16::try_from(item.glyph.metrics.height.saturating_add(2)).unwrap_or(u16::MAX);
+                let rect = RectU16 { x: (handle.offset & 0xFFFF) as u16, y: (handle.offset >> 16) as u16, w, h };
+                item.place(&mut positions, Some(rect));
+                vector_handles.push(handle);
+            } else {
+                item.place(&mut positions, None);
+                vector_failed = true;
+            }
+        }
+        let vector_lease =
+            if vector_handles.is_empty() { self.vector.empty_lease() } else { self.vector.lease(vector_handles) };
 
         let (glyph_lease, alpha_failed) = if alpha_drawn.is_empty() {
             (self.dummy_lease(TexturePixelType::Alpha), false)
@@ -455,7 +487,15 @@ impl DynamicTextureAtlas {
         };
 
         let (image_page, rgba_failed) = self.pack_rgba_page(icons, patterns, &color_drawn, &mut positions);
-        (GlyphPage { positions, lease: glyph_lease, overflowed: alpha_failed || rgba_failed }, image_page)
+        (
+            GlyphPage {
+                positions,
+                lease: glyph_lease,
+                vector_lease,
+                overflowed: alpha_failed || rgba_failed || vector_failed,
+            },
+            image_page,
+        )
     }
 
     /// Packs `icons` and `patterns` into one page.
@@ -681,6 +721,7 @@ impl DynamicTextureAtlas {
     /// Frees the bins of the leases dropped since, and the pages left
     /// without bins.
     pub(crate) fn free_released(&mut self) {
+        self.vector.free_released();
         let mut freed = false;
         while let Ok((page, texture_handles)) = self.released.try_recv() {
             if let Some(index) = self.pages.iter().position(|candidate| candidate.id == page) {
@@ -758,6 +799,7 @@ impl DynamicTextureAtlas {
     /// Makes the pages' GPU textures and uploads what was queued for them.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         self.free_released();
+        self.vector.upload(gpu, context);
         for page in self.pages.iter_mut().chain(&mut self.dummies) {
             page.texture.upload(gpu, context);
         }

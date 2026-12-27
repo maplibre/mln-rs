@@ -6,7 +6,7 @@ use mln_engine::text::constants::ONE_EM;
 use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::{Section, SectionIndex};
-use mln_engine::text::{ShapeResults, ShapedText, TaggedString, TextOrientation, starts_right_to_left};
+use mln_engine::text::{ShapeKey, ShapeResults, ShapedText, TaggedString, TextOrientation, starts_right_to_left};
 use mln_engine::tile::TileLayer;
 use mln_style::error::Error;
 use mln_style::feature::GeometryTileFeature;
@@ -392,9 +392,9 @@ impl SymbolLayout {
             }
 
             let text = shaped_text_orientations.any_horizontal();
-            self.text_images = self.text_images.max(shaped_text_orientations.vertical.images);
+            self.text_images = self.text_images.combine(shaped_text_orientations.vertical.images);
             if let Some(text) = text {
-                self.text_images = self.text_images.max(text.images);
+                self.text_images = self.text_images.combine(text.images);
             }
             if text.is_some() || shaped_icon.is_some() {
                 let shaped = ShapedFeature {
@@ -480,9 +480,10 @@ fn with_shaping(
         if section.font == GlyphFont::FontPBF {
             shaped_string.add_text_section(sub_string, section.clone());
         } else {
+            let key = ShapeKey::with_overrides(section.font, orientation, section.font_overrides.clone());
             let shaped = results
                 .get(&section.font_stack)
-                .and_then(|types| types.get(&(section.font, orientation)))
+                .and_then(|types| types.get(&key))
                 .and_then(|strings| strings.get(sub_string))
                 .unwrap_or(unshaped);
             match orientation {

@@ -173,6 +173,7 @@ impl Kind {
 enum FieldType {
     Of(Type),
     Unevaluated(Type),
+    MapOf(Type),
     ColorRamp,
     Derived(Type),
 }
@@ -372,7 +373,7 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         (FieldType::Derived(_), None) => {
             return Err(Error::new_spanned(&field, "an `S::Derived<T>` field needs `#[property(derived_from = ..)]`"));
         }
-        (FieldType::Of(_) | FieldType::Unevaluated(_) | FieldType::ColorRamp, Some(source)) => {
+        (FieldType::Of(_) | FieldType::Unevaluated(_) | FieldType::MapOf(_) | FieldType::ColorRamp, Some(source)) => {
             return Err(Error::new_spanned(source, "only an `S::Derived<T>` field is derived from another"));
         }
         (FieldType::Derived(_), Some(_)) => {
@@ -394,6 +395,9 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         }
         (Scope::Paint, FieldType::Unevaluated(_)) => {
             return Err(Error::new_spanned(&input.ty, "a paint set has no `S::Unevaluated<T>` field"));
+        }
+        (Scope::Paint, FieldType::MapOf(_)) => {
+            return Err(Error::new_spanned(&input.ty, "a paint set has no `S::MapOf<T>` field"));
         }
         _ => {}
     }
@@ -434,6 +438,8 @@ fn field_type(ty: &Type, stage: &Ident) -> syn::Result<FieldType> {
         Ok(FieldType::Of(argument()?))
     } else if last.ident == "Unevaluated" {
         Ok(FieldType::Unevaluated(argument()?))
+    } else if last.ident == "MapOf" {
+        Ok(FieldType::MapOf(argument()?))
     } else if last.ident == "Derived" {
         Ok(FieldType::Derived(argument()?))
     } else if last.ident == "ColorRamp" && last.arguments.is_none() {
@@ -504,7 +510,9 @@ fn expand(set: &PropertySet) -> TokenStream2 {
 /// The type of a property's values.
 fn value_type(krate: &TokenStream2, property: &Property) -> TokenStream2 {
     match &property.field_type {
-        FieldType::Of(ty) | FieldType::Unevaluated(ty) | FieldType::Derived(ty) => quote! { #ty },
+        FieldType::Of(ty) | FieldType::Unevaluated(ty) | FieldType::MapOf(ty) | FieldType::Derived(ty) => {
+            quote! { #ty }
+        }
         FieldType::ColorRamp => quote! { #krate::color::Color },
     }
 }
@@ -539,6 +547,30 @@ fn defaults(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
 fn evaluated_methods(krate: &TokenStream2, properties: &[&Property], value: &TokenStream2) -> TokenStream2 {
     let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
     let refs = if fields.is_empty() { format_ident!("_refs") } else { format_ident!("refs") };
+    let global_state_stmts = properties.iter().map(|property| {
+        let field = &property.field;
+        if matches!(property.field_type, FieldType::MapOf(_)) {
+            quote! { self.#field #value.collect_global_state_refs(#refs); }
+        } else {
+            quote! {
+                if let ::core::option::Option::Some(property_refs) = self.#field #value.global_state_refs() {
+                    #refs.extend(property_refs.iter().cloned());
+                }
+            }
+        }
+    });
+    let host_fn_stmts = properties.iter().map(|property| {
+        let field = &property.field;
+        if matches!(property.field_type, FieldType::MapOf(_)) {
+            quote! { self.#field #value.collect_host_function_refs(#refs); }
+        } else {
+            quote! {
+                if let ::core::option::Option::Some(property_refs) = self.#field #value.host_function_refs() {
+                    #refs.extend(property_refs.iter().cloned());
+                }
+            }
+        }
+    });
     quote! {
         /// The combined dependencies of the values.
         pub fn dependencies(&self) -> #krate::expression::Dependency {
@@ -547,16 +579,12 @@ fn evaluated_methods(krate: &TokenStream2, properties: &[&Property], value: &Tok
 
         /// Adds the global-state keys that the values read to `refs`.
         pub fn collect_global_state_refs(&self, #refs: &mut #krate::collections::VecSet<::std::string::String>) {
-            #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.global_state_refs() {
-                #refs.extend(property_refs.iter().cloned());
-            })*
+            #(#global_state_stmts)*
         }
 
         /// Adds the host functions that the values call to `refs`.
         pub fn collect_host_function_refs(&self, #refs: &mut #krate::collections::VecSet<::std::string::String>) {
-            #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.host_function_refs() {
-                #refs.extend(property_refs.iter().cloned());
-            })*
+            #(#host_fn_stmts)*
         }
     }
 }
@@ -883,12 +911,18 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
     let params_ident = if evaluated.is_empty() { format_ident!("_parameters") } else { format_ident!("parameters") };
     let evaluate_fields = properties.iter().map(|property| {
         let field = &property.field;
-        if let FieldType::Unevaluated(_) = property.field_type {
-            quote! { #field: () }
-        } else {
-            let evaluation = evaluation(krate, property);
-            let default_fn = default_fn(property);
-            quote! { #field: self.#field.evaluate(#evaluation, #params_ident, Self::#default_fn()) }
+        match property.field_type {
+            FieldType::Unevaluated(_) => quote! { #field: () },
+            FieldType::MapOf(_) => {
+                let evaluation = evaluation(krate, property);
+                let default_fn = default_fn(property);
+                quote! { #field: self.#field.evaluate(#evaluation, #params_ident, &Self::#default_fn()) }
+            }
+            _ => {
+                let evaluation = evaluation(krate, property);
+                let default_fn = default_fn(property);
+                quote! { #field: self.#field.evaluate(#evaluation, #params_ident, Self::#default_fn()) }
+            }
         }
     });
 

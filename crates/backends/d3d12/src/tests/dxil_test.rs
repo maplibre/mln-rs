@@ -55,8 +55,10 @@ fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
                     || [
                         "SymbolSDFShader",
                         "SymbolTextAndIconShader",
+                        "SymbolTextAndVectorShader",
                         "SymbolSDFBufferShader",
                         "SymbolTextAndIconBufferShader",
+                        "SymbolTextAndVectorBufferShader",
                     ]
                     .contains(&program.name);
                 assert_eq!(compiled.reads_draw_offsets, reads, "{} {projection:?}", program.name);

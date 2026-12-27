@@ -32,6 +32,14 @@ uniform_block! {
         /// Whether the draw's first instance draws the halos, before the
         /// next draws the fills.
         pub draws_halo: i32,
+        pub palette_t: [f32; 4],
+        /// Packed row layout for dynamic vector-font palette overrides:
+        /// stride in bits 0..4, per-slot offsets in bits 4..20, and a 4-bit
+        /// per-feature mask in bits 20..24.
+        pub palette_row_layout: u32,
+        pub pad_vec0: f32,
+        pub pad_vec1: f32,
+        pub pad_vec2: f32,
     }
 }
 
@@ -51,5 +59,11 @@ uniform_block! {
         pub icon_halo_width: f32,
         pub icon_halo_blur: f32,
         pub pad2: f32,
+        /// Up to four overridden CPAL palette indices (`-1.0` when unused).
+        pub palette_override_indices: [f32; 4],
+        pub palette_override_color_0: [f32; 4],
+        pub palette_override_color_1: [f32; 4],
+        pub palette_override_color_2: [f32; 4],
+        pub palette_override_color_3: [f32; 4],
     }
 }
