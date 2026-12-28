@@ -17,7 +17,7 @@ use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id}
 use mln_engine::placement::Overlap;
 use mln_engine::text::glyph::{GlyphFont, GlyphID, TextImages, color_scale_bucket};
 use mln_engine::text::shaping::upright_characters;
-use mln_engine::text::tagged_string::{Section, SectionOptions};
+use mln_engine::text::tagged_string::{Section, SectionOptions, glyph_stack_hash};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
 use mln_engine::tile::cut::{AncestorFeature, Uncut};
 use mln_style::collections::VecMap;
@@ -435,6 +435,10 @@ impl SymbolLayout {
                                 sub_string_type,
                                 section.text_color,
                             );
+                            if sub_string_type == GlyphFont::FontPBF && ft.text_language.is_some() {
+                                options.font_stack_hash =
+                                    glyph_stack_hash(&options.font_stack, ft.text_language.as_deref());
+                            }
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
                             options.color_scale = color_scale;
@@ -513,9 +517,9 @@ impl SymbolLayout {
                     if section.font == GlyphFont::FontPBF {
                         let verticalize = can_verticalize_text || (this.allow_vertical_placement && allows_vertical);
                         // Glyph PBFs have no glyphs beyond the BMP.
-                        cx.glyphs().record_pbf_glyphs(
-                            &section.font_stack,
-                            section.color_scale,
+                        cx.glyphs().record_section_glyphs(
+                            section,
+                            ft.text_language.as_ref(),
                             chars.iter().flat_map(|&c| {
                                 GlyphID::from_char(c).into_iter().chain(
                                     verticalize
@@ -525,11 +529,10 @@ impl SymbolLayout {
                             }),
                         );
                     } else {
-                        let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
                         // A face's glyph 0 stands for its font file; the
                         // device's fonts have none to load.
                         if section.font != GlyphFont::SYSTEM {
-                            dependencies.insert(GlyphID::with_type(0, section.font), 0);
+                            cx.glyphs().record_section_glyphs(section, None, [GlyphID::with_type(0, section.font)]);
                         }
                         this.has_font_text = true;
                     }
@@ -740,7 +743,7 @@ mod tests {
         let deps = TileLayout::discover(&registry, &style, "source", |_| true, (0, 0, 0), &data).unwrap();
 
         let stack = vec!["Test".to_owned()];
-        let scales = &deps.glyphs[&stack];
+        let scales = &deps.glyphs[&glyph_stack_hash(&stack, None)].ids;
         let gid_a = GlyphID::from_char('A').unwrap();
         let gid_cjk = GlyphID::from_char('中').unwrap();
         let gid_paren = GlyphID::from_char('（').unwrap();
@@ -782,7 +785,7 @@ mod tests {
             id: Identifier::Uint(1),
         }]));
         let deps = TileLayout::discover(&registry, &style, "source", |_| true, (9, 0, 0), &data).unwrap();
-        let scales = &deps.glyphs[&vec!["Test".to_owned()]];
+        let scales = &deps.glyphs[&glyph_stack_hash(&["Test".to_owned()], None)].ids;
         assert_eq!(scales[&GlyphID::from_char('A').unwrap()], 8);
     }
 }

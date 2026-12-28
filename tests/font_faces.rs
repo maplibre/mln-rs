@@ -170,3 +170,45 @@ fn a_feature_state_change_while_the_font_loads_reaches_the_first_label() {
     assert!(!map.events.iter().any(|event| matches!(event, MapEvent::LoadingFailed(_))));
     assert_eq!(crate::support::center_pixel(&map.image()), [0, 255, 0, 255]);
 }
+
+#[test]
+fn individual_fallback_glyphs_use_each_labels_language() {
+    let mut builder = mln_engine::RegistryBuilder::new();
+    mln_builtins::register_builtins(&mut builder).unwrap();
+    builder.enable_experimental_style();
+    let mut map = StillMap::new(StillOptions {
+        registry: Some(builder.build()),
+        map: MapOptions {
+            system_fonts: false,
+            local_ideographs: false,
+            text_language: Some("sr".to_owned()),
+            ..MapOptions::default()
+        },
+        ..StillOptions::default()
+    });
+    let requests = serve(&map.context, |_| Response::ok(Arc::new(Vec::new())));
+    let face = FontFace::fallback("serbian", vec![(0x400, 0x4FF)]).with_data(SERBIAN_FORMS.to_vec().into());
+    map.map.set_fallback_font_face_list(vec![face]);
+    map.load_json(
+        r#"{
+        "version": 8,
+        "glyphs": "local://{fontstack}/{range}.pbf",
+        "sources": {"points": {"type": "geojson", "data": {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"lang": "ru"}, "geometry": {"type": "Point", "coordinates": [-45, 0]}},
+            {"type": "Feature", "properties": {"lang": ""}, "geometry": {"type": "Point", "coordinates": [45, 0]}}
+        ]}}},
+        "layers": [{"id": "label", "type": "symbol", "source": "points", "layout": {
+            "text-field": "б", "text-font": ["Any Font"], "text-size": 96,
+            "org.maplibre.mlnrs:text-language": ["get", "lang"]
+        }}]
+    }"#,
+    );
+    let image = map.render();
+    assert!(requests.all().iter().any(|(_, url)| url.ends_with(".pbf")));
+    let (russian, serbian): (Vec<_>, Vec<_>) =
+        image.data.chunks_exact(256 * 4).map(|row| row.split_at(128 * 4)).unzip();
+    for half in [&russian, &serbian] {
+        assert!(half.iter().any(|row| row.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 200)));
+    }
+    assert!(russian != serbian);
+}
