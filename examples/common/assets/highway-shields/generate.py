@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import argparse
 import collections
+import copy
 import glob
 import json
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +86,59 @@ def recolor_rgba(rgba: tuple[int, int, int, int], lighten: tuple[int, int, int, 
     return tuple(max(0, min(255, int(round(255 - (rgba[i] / 255) * (255 - hi[i]) - (1 - rgba[i] / 255) * (255 - lo[i]))))) for i in range(3)) + (rgba[3],)  # type: ignore[return-value]
 
 
+SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+SHAPE_TAGS = {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}
+
+
+def _parse_style(style: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in style.split(";"):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def _format_style(props: dict[str, str]) -> str:
+    return ";".join(f"{k}:{v}" for k, v in props.items())
+
+
+def _split_paint_order(elem: ET.Element, inherited_stroke_first: bool = False) -> None:
+    """Split elements with `paint-order: stroke ...` into stroke-then-fill siblings for picosvg."""
+    i = 0
+    while i < len(elem):
+        child = elem[i]
+        style = _parse_style(child.attrib.get("style", ""))
+        po = style.get("paint-order", child.attrib.get("paint-order", "")).strip().lower()
+        stroke_first = po.startswith("stroke") if po else inherited_stroke_first
+        tag = child.tag.split("}")[-1]
+        if tag in SHAPE_TAGS and stroke_first:
+            stroke_el, fill_el = copy.deepcopy(child), copy.deepcopy(child)
+            stroke_el.attrib.pop("id", None)
+            for clone, mode in ((stroke_el, "stroke"), (fill_el, "fill")):
+                clone.attrib.pop("paint-order", None)
+                st = _parse_style(clone.attrib.get("style", ""))
+                st.pop("paint-order", None)
+                if mode == "stroke":
+                    st["fill"] = "none"
+                    clone.attrib.pop("fill", None)
+                else:
+                    for k in ("stroke", "stroke-width", "stroke-opacity", "stroke-dasharray"):
+                        st.pop(k, None)
+                        clone.attrib.pop(k, None)
+                    st["stroke"] = "none"
+                clone.attrib["style"] = _format_style(st)
+            elem.remove(child)
+            elem.insert(i, stroke_el)
+            elem.insert(i + 1, fill_el)
+            i += 2
+        else:
+            _split_paint_order(child, stroke_first)
+            i += 1
+
+
 def preprocess_svg(raw: str) -> str:
     if "<svg:svg" in raw:
         raw = raw.replace("<svg:", "<").replace("</svg:", "</")
@@ -95,7 +150,12 @@ def preprocess_svg(raw: str) -> str:
     raw = re.sub(r'stroke-width(\s*[:=]\s*"?)([0-9.]+)px', r"stroke-width\1\2", raw)
     ids = set(re.findall(r'\bid="([^"]+)"', raw))
     raw = re.sub(r'<use\b[^>]*?(?:xlink:)?href="#([^"]+)"[^>]*/>', lambda m: m.group(0) if m.group(1) in ids else "", raw)
-    return re.sub(r'\s+clip-path="url\(#([^)]+)\)"', lambda m: m.group(0) if m.group(1) in ids else "", raw)
+    raw = re.sub(r'\s+clip-path="url\(#([^)]+)\)"', lambda m: m.group(0) if m.group(1) in ids else "", raw)
+    if "paint-order" in raw:
+        root = ET.fromstring(raw)
+        _split_paint_order(root)
+        raw = ET.tostring(root, encoding="unicode")
+    return raw
 
 
 def svg_to_layers(svg_str: str) -> tuple[list[tuple[tuple[int, int, int, int], list[tuple[str, tuple[float, ...]]]]], float, float, float, float]:

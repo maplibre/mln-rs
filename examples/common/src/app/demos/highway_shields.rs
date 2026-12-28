@@ -142,6 +142,45 @@ fn rewrite_poi_newlines(expr: &mut Value) {
     }
 }
 
+/// Wraps a POI `text-field` expression with a leading color-font icon span,
+/// preserving top-level `["step", ["zoom"], ...]` branches as required by the
+/// style spec.
+fn wrap_poi_text(icon_expr: &Value, orig_text: &Value, icon_scale: f64) -> Value {
+    if let Some(arr) = orig_text.as_array()
+        && arr.len() >= 3
+        && arr[0] == "step"
+        && arr[1] == json!(["zoom"])
+    {
+        let mut out = Vec::with_capacity(arr.len());
+        out.push(arr[0].clone());
+        out.push(arr[1].clone());
+        out.push(wrap_poi_text(icon_expr, &arr[2], icon_scale));
+        for [stop, branch] in arr[3..].as_chunks::<2>().0 {
+            out.push(stop.clone());
+            out.push(wrap_poi_text(icon_expr, branch, icon_scale));
+        }
+        return Value::Array(out);
+    }
+    let token_expr = json!(["concat", icon_expr, FIELD_SEP]);
+    let icon_fmt = json!({ "text-font": ["literal", [FONT_NAME]], "font-scale": icon_scale });
+    let empty_icon = format!("poi{FIELD_SEP}poi{FIELD_SEP}");
+    json!([
+        "let",
+        "poi_icon",
+        token_expr,
+        "poi_text",
+        ["coalesce", orig_text, ""],
+        [
+            "case",
+            ["any", ["==", ["var", "poi_icon"], ""], ["==", ["var", "poi_icon"], empty_icon]],
+            "",
+            ["==", ["var", "poi_text"], ""],
+            ["format", ["var", "poi_icon"], icon_fmt],
+            ["format", ["var", "poi_icon"], icon_fmt, "\n", {}, ["var", "poi_text"], {}]
+        ]
+    ])
+}
+
 /// Moves a POI or airport layer's dynamic `icon-image` into `text-field` as a
 /// formatted color-font span tinted by the layer's `text-color` (`0xFFFF`).
 fn patch_poi_layer(layout: &mut serde_json::Map<String, Value>, icon_scale: f64) {
@@ -154,28 +193,8 @@ fn patch_poi_layer(layout: &mut serde_json::Map<String, Value>, icon_scale: f64)
     layout.insert("text-anchor".to_owned(), json!("center"));
     layout.insert("text-justify".to_owned(), json!("center"));
     rewrite_poi_newlines(&mut icon_expr);
-    let token_expr = json!(["concat", icon_expr, FIELD_SEP]);
     let orig_text = layout.get("text-field").cloned().unwrap_or_else(|| json!(""));
-    let icon_fmt = json!({ "text-font": ["literal", [FONT_NAME]], "font-scale": icon_scale });
-    let empty_icon = format!("poi{FIELD_SEP}poi{FIELD_SEP}");
-    layout.insert(
-        "text-field".to_owned(),
-        json!([
-            "let",
-            "poi_icon",
-            token_expr,
-            "poi_text",
-            ["coalesce", orig_text, ""],
-            [
-                "case",
-                ["any", ["==", ["var", "poi_icon"], ""], ["==", ["var", "poi_icon"], empty_icon]],
-                "",
-                ["==", ["var", "poi_text"], ""],
-                ["format", ["var", "poi_icon"], icon_fmt],
-                ["format", ["var", "poi_icon"], icon_fmt, "\n", {}, ["var", "poi_text"], {}]
-            ]
-        ]),
-    );
+    layout.insert("text-field".to_owned(), wrap_poi_text(&icon_expr, &orig_text, icon_scale));
 }
 
 impl HighwayShields {
@@ -205,9 +224,9 @@ impl HighwayShields {
                     layout.insert("text-size".to_owned(), shield_text_size(self.zoom_scale));
                     layout.insert("text-letter-spacing".to_owned(), json!(0));
                 }
-                "airport_ref_label" => patch_poi_layer(layout, 1.5),
-                "airport_label" => patch_poi_layer(layout, 1.4),
-                "poi" => patch_poi_layer(layout, 1.35),
+                "airport_ref_label" => patch_poi_layer(layout, 1.8),
+                "airport_label" => patch_poi_layer(layout, 1.7),
+                "poi" => patch_poi_layer(layout, 1.6),
                 _ => {}
             }
         }
@@ -371,7 +390,7 @@ mod tests {
                     "layout": {
                         "text-font": ["Americana-Regular"],
                         "icon-optional": false,
-                        "text-field": ["coalesce", ["get", "name"], ""],
+                        "text-field": ["step", ["zoom"], "", 16, ["coalesce", ["get", "name"], ""]],
                         "icon-image": [
                             "concat",
                             "poi\n",
