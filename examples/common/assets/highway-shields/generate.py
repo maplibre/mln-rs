@@ -581,7 +581,19 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
             f"  sub @RNORM_{cid} @REF' lookup ref_norm_{cid};",
         ]
     fea += ["lookup ref_color useExtension {", *color_rules, "} ref_color;"]
-    fea += ["feature rlig { lookup pfx_split; lookup net_ligs; lookup cleanup_pfx; lookup net_fallback; lookup cleanup_sep; lookup suppress; lookup adapt_width; lookup ref_color; } rlig;"]
+    # A ligature spans the shield and its closing delimiter, skipping the
+    # reference glyphs so they keep their outlines and positions in the same
+    # cluster. Leave a delimiter for the length-dependent GPOS lookups.
+    fea += [
+        "table GDEF { GlyphClassDef @REF_ALL, @ALL_SH, , ; } GDEF;",
+        "lookup split_end { sub eat_trail by field_sep eat_trail; } split_end;",
+        "lookup mark_end { sub @REF_ALL eat_trail' lookup split_end; } mark_end;",
+        "lookup close_shield {",
+        "  lookupflag IgnoreBaseGlyphs;",
+        *(f"  sub {g} field_sep by {g};" for g in sorted(needs_ref_sh)),
+        "} close_shield;",
+    ]
+    fea += ["feature rlig { lookup pfx_split; lookup net_ligs; lookup cleanup_pfx; lookup net_fallback; lookup cleanup_sep; lookup suppress; lookup adapt_width; lookup ref_color; lookup mark_end; lookup close_shield; } rlig;"]
 
     # GPOS: vertical padding centering + exact horizontal centering per (width, ref length).
     sh_by_dy, sh_by_w = collections.defaultdict(list), collections.defaultdict(list)
