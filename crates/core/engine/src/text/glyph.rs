@@ -815,15 +815,23 @@ pub struct GlyphDependencies {
 }
 
 impl GlyphDependencies {
-    /// Request the glyphs of a section under its atlas key. Font file
-    /// dependencies have no language override or color scale.
+    /// Request a section's glyphs and give the section the same atlas key.
+    /// Only individual glyphs need language in their key. Shaping already
+    /// selects distinct glyph IDs for localized forms.
     pub fn record_section_glyphs(
         &mut self,
-        section: &SectionOptions,
+        section: &mut SectionOptions,
         language: Option<&Arc<str>>,
         gids: impl IntoIterator<Item = GlyphID>,
     ) {
-        let scale = if section.font == GlyphFont::FontPBF { section.color_scale } else { 0 };
+        let (language, scale) = if section.font == GlyphFont::FontPBF {
+            if let Some(language) = language {
+                section.font_stack_hash = glyph_stack_hash(&section.font_stack, Some(language));
+            }
+            (language, section.color_scale)
+        } else {
+            (None, 0)
+        };
         self.record_glyphs(section.font_stack_hash, &section.font_stack, language, scale, gids);
     }
 

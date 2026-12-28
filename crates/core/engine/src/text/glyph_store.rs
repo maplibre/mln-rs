@@ -1632,23 +1632,6 @@ impl GlyphStore {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn glyph(&self, font_stack: &FontStack, glyph_id: GlyphID) -> Arc<Glyph> {
-        if glyph_id.font != GlyphFont::FontPBF {
-            return self.face_glyphs.get(&glyph_id).cloned().flatten().unwrap_or_else(|| Arc::new(Glyph::default()));
-        }
-        self.entries
-            .get(font_stack)
-            .and_then(|entry| {
-                match entry.local.get(&None).and_then(|cache| cache.glyphs.get(&glyph_id)).map(|glyph| &glyph.source) {
-                    Some(LocalSource::Monochrome(glyph)) => Some(Arc::clone(glyph)),
-                    Some(LocalSource::Color(_)) => None,
-                    None => entry.pbf(glyph_id),
-                }
-            })
-            .unwrap_or_default()
-    }
-
     /// Shapes text from font files and rasterizes local glyphs in `language`,
     /// a BCP 47 tag, from now on: `None` for the fonts' default forms.
     pub(crate) fn set_language(&mut self, language: Option<&str>) {

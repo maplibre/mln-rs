@@ -307,8 +307,7 @@ impl Fixture {
         self.glyphs().set_url(GLYPHS);
         let mut deps = GlyphDependencies::default();
         deps.record_pbf_glyphs(font_stack, 0, [gid(c)]);
-        self.answered(deps);
-        self.glyphs().glyph(font_stack, gid(c))
+        self.answered(deps).glyphs[&font_stack_hash(font_stack)][&gid(c)].clone().expect("fixture glyph")
     }
 
     /// The glyph events the store reported, in order, with their font
@@ -1736,8 +1735,7 @@ fn label_languages_share_pbf_glyphs_and_cache_separate_local_forms() {
     let mut deps = dependencies(&['a', '中']);
     for language in ["ja", "zh-Hant"] {
         let mut section = crate::text::SectionOptions::new(1.0, stack.clone(), GlyphFont::FontPBF, None);
-        section.font_stack_hash = glyph_stack_hash(&stack, Some(language));
-        deps.record_section_glyphs(&section, Some(&Arc::from(language)), [gid('a'), gid('中')]);
+        deps.record_section_glyphs(&mut section, Some(&Arc::from(language)), [gid('a'), gid('中')]);
     }
     let first = fixture.answered(deps.clone());
     let pbf = glyph(&first, 'a').unwrap();
