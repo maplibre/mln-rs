@@ -3,7 +3,12 @@
 // Each little-endian word occupies one unfiltered RGBA8 texel.
 fn pathWord(origin: vec2i, i: u32) -> u32 {
     let xy: vec2i = origin + vec2i(i32(i & 31u), i32(i >> 5u));
-    return pack4x8unorm(textureLoad(texture_icon, xy, 0));
+    // Reconstruct two little-endian halfwords in parallel. At 2^23
+    // the spacing of f32 values is one, so adding it rounds each
+    // normalized byte pair into the low 16 bits of the mantissa.
+    let bytes = textureLoad(texture_icon, xy, 0);
+    let halves = bitcast<vec2u>(bytes.xz * 255.0 + bytes.yw * 65280.0 + 8388608.0);
+    return (halves.x & 65535u) | (halves.y << 16u);
 }
 
 // Each group has prefix and suffix masks for twelve bands on each
@@ -82,6 +87,10 @@ fn pathCoverage(origin: vec2i, base: u32, p: vec2f, scale: vec2f) -> f32 {
     let header: u32 = pathWord(origin, base);
     let count: u32 = header & 65535u;
     let bands: vec2f = vec2f(f32((header >> 16u) & 255u), f32(header >> 24u)) / 32.0;
+    // Only the standalone outline starts at zero and fits inside
+    // the twelve bands. COLR clips can extend beyond either edge.
+    let edge = vec2f(0.5) / scale;
+    if (base == 0u && (any(p < -edge) || any((p - edge) * bands > vec2f(12.0)))) { return 0.0; }
     let h: vec2f = ray(origin, base, count, bands, p, scale.x, false);
     let v: vec2f = ray(origin, base, count, bands, p, scale.y, true);
     let combined: f32 = abs(h.x * h.y - v.x * v.y) / max(h.y + v.y, 0.00001526);
@@ -285,7 +294,11 @@ fn pathPaint(origin: vec2i, p: vec2f, scale: vec2f, color: vec4f) -> vec4f {
         let arg: u32 = (inst >> 8u) & 255u;
         let end: u32 = inst >> 16u;
         if (op == 0u || end <= pc) { break; }
-        if (op == 1u || op == 3u) {
+        if (op == 9u) {
+            let coverage = pathCoverage(origin, pc + 3u, p, scale);
+            let src = paintColor(origin, pc + 1u, tint) * (mask * coverage);
+            dst = src + dst * (1.0 - src.a);
+        } else if (op == 1u || op == 3u) {
             masks[depth] = mask;
             if (op == 1u) {
                 mask *= pathCoverage(origin,pc+1u,p,scale);

@@ -340,6 +340,19 @@ impl Painter<'_> {
         self.depth = self.depth.saturating_sub(1);
     }
 
+    fn glyph_path(&mut self, glyph: GlyphId) -> Path {
+        let mut path = Path::default();
+        let mut sink = TransformSink::new(&mut path, self.transform());
+        if self
+            .outlines
+            .get(glyph)
+            .is_none_or(|outline| outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut sink).is_err())
+        {
+            self.invalid = true;
+        }
+        path
+    }
+
     fn clip(&mut self, mut path: Path) {
         self.push();
         self.emit(1, 0, |p| {
@@ -387,16 +400,29 @@ impl PaintSink for Painter<'_> {
         }
     }
     fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        let mut path = Path::default();
-        let mut sink = TransformSink::new(&mut path, self.transform());
-        if self
-            .outlines
-            .get(glyph)
-            .is_none_or(|outline| outline.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut sink).is_err())
-        {
-            self.invalid = true;
-        }
+        let path = self.glyph_path(glyph);
         self.clip(path);
+    }
+    fn fill_glyph(&mut self, glyph: GlyphId, brush_transform: Option<Matrix<f32>>, brush: Brush<'_>) {
+        // A solid brush is independent of its transform. Emit the color
+        // and path together so a simple fill needs no clip stack entry.
+        if let Brush::Solid { palette_index, alpha } = brush {
+            let mut path = self.glyph_path(glyph);
+            self.emit(9, 0, |p| {
+                p.color(palette_index, alpha, 0.0);
+                p.invalid |= path.encode(&mut p.words).is_none();
+            });
+            return;
+        }
+        self.push_clip_glyph(glyph);
+        if let Some(transform) = brush_transform {
+            self.push_transform(transform);
+            self.fill(brush);
+            self.pop_transform();
+        } else {
+            self.fill(brush);
+        }
+        self.pop_clip();
     }
     fn push_clip_box(&mut self, b: BoundingBox<f32>) {
         let mut path = Path::default();

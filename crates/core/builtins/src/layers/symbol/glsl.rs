@@ -543,6 +543,7 @@ precision highp int;
 #define PATH_PARAMS
 #define PATH_ARGS
 #define PATH_LOAD(xy) texelFetch(u_texture_icon, xy, 0)
+#define PATH_UINT2 floatBitsToUint
 #define PATH_FLOAT uintBitsToFloat
 #if defined(GL_ES) || __VERSION__ >= 420
 #define pathHalf unpackHalf2x16
@@ -560,12 +561,12 @@ vec2 pathHalf(uint pair) { return vec2(pathScalar(pair), pathScalar(pair >> 16u)
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
-#define uint4 uvec4
+#define uint2 uvec2
 #define int2 ivec2
 // ES 3.0 lacks findLSB. An isolated bit converts exactly to a power of two.
 uint pathBit(uint mask) { return (floatBitsToUint(float(mask & (0u-mask))) >> 23u) - 127u; }
 #define atan2 atan
-", include_str!("outline.inc"), symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n")),
+", include_str!("outline.shader"), symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n")),
         icon_branch: text_and_icon_branch!(),
     },
 };

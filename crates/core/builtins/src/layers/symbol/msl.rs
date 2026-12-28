@@ -557,10 +557,11 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
 #define PATH_PARAMS texture2d<float> atlas,
 #define PATH_ARGS atlas,
 #define PATH_LOAD(xy) atlas.read(uint2(xy))
+#define PATH_UINT2 as_type<uint2>
 #define PATH_FLOAT as_type<float>
 float2 pathHalf(uint word) { return float2(as_type<half2>(word)); }
 ",
-        include_str!("outline.inc"),
+        include_str!("outline.shader"),
         symbol_sdf_fragment!(text_and_icon_branch!()),
     ),
     fast_math: true,

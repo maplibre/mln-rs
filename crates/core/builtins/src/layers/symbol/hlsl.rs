@@ -516,12 +516,13 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
 #define PATH_PARAMS
 #define PATH_ARGS
 #define PATH_LOAD(xy) texture_icon_texture.Load(int3(xy,0))
+#define PATH_UINT2 asuint
 #define PATH_FLOAT asfloat
 #define mix lerp
 #define fract frac
 float2 pathHalf(uint word) { return f16tof32(uint2(word & 65535u, word >> 16u)); }
 ",
-        include_str!("outline.inc"),
+        include_str!("outline.shader"),
         symbol_sdf_fragment!(text_and_icon_branch!()),
     ],
 };

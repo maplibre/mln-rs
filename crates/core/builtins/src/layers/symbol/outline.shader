@@ -3,8 +3,12 @@
 // Each little-endian word occupies one unfiltered RGBA8 texel.
 uint pathWord(PATH_PARAMS int2 origin, uint i) {
     int2 xy = origin + int2(int(i & 31u), int(i >> 5u));
-    uint4 bytes = uint4(round(PATH_LOAD(xy) * 255.0));
-    return bytes.r | (bytes.g << 8u) | (bytes.b << 16u) | (bytes.a << 24u);
+    // Reconstruct two little-endian halfwords in parallel. At 2^23
+    // the spacing of f32 values is one, so adding it rounds each
+    // normalized byte pair into the low 16 bits of the mantissa.
+    float4 bytes = PATH_LOAD(xy);
+    uint2 halves = PATH_UINT2(bytes.xz * 255.0 + bytes.yw * 65280.0 + 8388608.0);
+    return (halves.x & 65535u) | (halves.y << 16u);
 }
 
 // Each group has prefix and suffix masks for twelve bands on each
@@ -83,6 +87,11 @@ float pathCoverage(PATH_PARAMS int2 origin, uint base, float2 p, float2 scale) {
     uint header = pathWord(PATH_ARGS origin, base);
     uint count = header & 65535u;
     float2 bands = float2(float((header >> 16u) & 255u), float(header >> 24u)) / 32.0;
+    // Only the standalone outline starts at zero and fits inside
+    // the twelve bands. COLR clips can extend beyond either edge.
+    float2 edge = float2(0.5, 0.5) / scale;
+    if (base == 0u && (p.x < -edge.x || p.y < -edge.y ||
+                       (p.x - edge.x) * bands.x > 12.0 || (p.y - edge.y) * bands.y > 12.0)) { return 0.0; }
     float2 h = ray(PATH_ARGS origin, base, count, bands, p, scale.x, false);
     float2 v = ray(PATH_ARGS origin, base, count, bands, p, scale.y, true);
     float combined = abs(h.x * h.y - v.x * v.y) / max(h.y + v.y, 0.00001526);
@@ -286,7 +295,11 @@ float4 pathPaint(PATH_PARAMS int2 origin, float2 p, float2 scale, float4 color) 
         uint arg = (inst >> 8u) & 255u;
         uint end = inst >> 16u;
         if (op == 0u || end <= pc) { break; }
-        if (op == 1u || op == 3u) {
+        if (op == 9u) {
+            float coverage = pathCoverage(PATH_ARGS origin, pc + 3u, p, scale);
+            float4 src = paintColor(PATH_ARGS origin, pc + 1u, tint) * (mask * coverage);
+            dst = src + dst * (1.0 - src.a);
+        } else if (op == 1u || op == 3u) {
             masks[depth] = mask;
             if (op == 1u) {
                 mask *= pathCoverage(PATH_ARGS origin,pc+1u,p,scale);
