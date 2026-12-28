@@ -70,6 +70,7 @@ struct IngestBudget {
     upload_units: usize,
     elapsed: Duration,
     used_in_update: bool,
+    notified_backlog: bool,
 }
 
 impl IngestBudget {
@@ -78,6 +79,7 @@ impl IngestBudget {
         self.upload_units = 0;
         self.elapsed = Duration::ZERO;
         self.used_in_update = false;
+        self.notified_backlog = false;
     }
 
     fn exhausted(&self) -> bool {
@@ -585,9 +587,11 @@ impl TileStore {
         {
             self.apply_tile_reply(reply, true);
         }
-        if !self.pending_replies.is_empty() && !self.ctx.events.iter().any(|event| matches!(event, StoreEvent::Changed))
-        {
-            self.ctx.changed();
+        if !self.pending_replies.is_empty() && !self.ingest_budget.notified_backlog {
+            self.ingest_budget.notified_backlog = true;
+            if !self.ctx.events.iter().any(|event| matches!(event, StoreEvent::Changed)) {
+                self.ctx.changed();
+            }
         }
         self.ctx.layer_resources.sweep();
         self.glyphs_recovered();

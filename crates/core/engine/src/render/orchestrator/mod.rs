@@ -291,6 +291,7 @@ impl RenderOrchestrator {
             Frame::new(&update_parameters.view, update_parameters.camera_moving, update_parameters.time_point);
         frame.background_color = update_parameters.clear_color;
         frame.transform.tile_projections = std::mem::take(&mut self.tile_projections);
+        let camera_changed = self.last_camera.is_some_and(|prev| prev != update_parameters.view.camera_context());
         let mut clock = self.advance_clock(update_parameters);
         let style = &update_parameters.style;
 
@@ -300,7 +301,6 @@ impl RenderOrchestrator {
 
         // What arrived for the tiles before the sources update, so that a
         // tile laid out since the last update renders in this one.
-        let camera_changed = self.last_camera.is_some_and(|prev| prev != update_parameters.view.camera_context());
         let budget_ingest = clock.continuous
             && update_parameters.still_image.is_none()
             && (self.initial_load_complete || update_parameters.camera_moving || camera_changed);
