@@ -446,6 +446,7 @@ impl TileStore {
     /// as an abandoned target that keeps its GPU objects).
     #[cfg(target_family = "wasm")]
     pub(crate) fn release_workers(&mut self) {
+        self.drop_pending_replies();
         self.ctx.jobs.set_workers(Box::new(crate::worker::tile_workers::InlineWorkers), &self.ctx.inbox);
     }
 
@@ -540,6 +541,7 @@ impl TileStore {
 
     fn drop_pending_replies(&mut self) {
         for reply in self.pending_replies.drain(..) {
+            let _ = self.ctx.jobs.replied(&reply.id, reply.times);
             drop_on_workers(&self.ctx.pool, reply.body);
         }
     }
