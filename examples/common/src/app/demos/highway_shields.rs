@@ -75,18 +75,24 @@ impl Region {
     }
 }
 
+const SHIELD_SIZE: f64 = 22.0;
+
 pub(crate) struct HighwayShields {
     region: Region,
     shields: bool,
-    size: f64,
+    zoom_scale: bool,
     request: Option<u64>,
     americana: Option<Value>,
 }
 
 impl Default for HighwayShields {
     fn default() -> Self {
-        Self { region: Region::WashingtonDc, shields: true, size: 22.0, request: None, americana: None }
+        Self { region: Region::WashingtonDc, shields: true, zoom_scale: false, request: None, americana: None }
     }
+}
+
+fn shield_text_size(zoom_scale: bool) -> Value {
+    if zoom_scale { json!(["interpolate", ["linear"], ["zoom"], 6, 16, 10, 22, 14, 34]) } else { json!(SHIELD_SIZE) }
 }
 
 /// Mechanically unwraps Americana's `["image", ["concat", "shield", "\n", net, "\n", ref, ...]]`
@@ -196,7 +202,7 @@ impl HighwayShields {
                         unwrap_shield_images(text_field);
                     }
                     layout.insert("text-font".to_owned(), json!([FONT_NAME]));
-                    layout.insert("text-size".to_owned(), json!(self.size));
+                    layout.insert("text-size".to_owned(), shield_text_size(self.zoom_scale));
                     layout.insert("text-letter-spacing".to_owned(), json!(0));
                 }
                 "airport_ref_label" => patch_poi_layer(layout, 1.5),
@@ -250,9 +256,9 @@ impl Demo for HighwayShields {
             self.load(cx, false);
         }
         if self.shields
-            && let Some(cx) = ui.slider("size", "Shield size", &mut self.size, 16.0..=36.0, 2.0, " px")
+            && let Some(cx) = ui.switch("zoom-scale", "Zoom-scaled shields", &mut self.zoom_scale)
         {
-            cx.set_layer_property(SHIELD_LAYER, "text-size", &json!(self.size).to_string());
+            cx.set_layer_property(SHIELD_LAYER, "text-size", &shield_text_size(self.zoom_scale).to_string());
         }
         if let Some((key, cx)) = ui.places(
             "region",
