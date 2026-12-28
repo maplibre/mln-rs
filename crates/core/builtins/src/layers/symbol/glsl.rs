@@ -3,10 +3,8 @@
 
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
-const SYMBOL_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    highp_samplers: &["ground_depth", "feature_rows", "texture_icon"],
-    ..GlslEsDeclarations::DEFAULT
-};
+const SYMBOL_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { highp_samplers: &["ground_depth", "feature_rows"], ..GlslEsDeclarations::DEFAULT };
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -546,7 +544,19 @@ precision highp int;
 #define PATH_ARGS
 #define PATH_LOAD(xy) texelFetch(u_texture_icon, xy, 0)
 #define PATH_FLOAT uintBitsToFloat
+#if defined(GL_ES) || __VERSION__ >= 420
 #define pathHalf unpackHalf2x16
+#else
+// Desktop GLSL 3.30 lacks unpackHalf2x16. Rebase normal exponents
+// from 15 to 127 and scale subnormal mantissas in units of 2^-24.
+float pathScalar(uint bits) {
+    uint magnitude = bits & 0x7fffu;
+    float value = magnitude < 1024u ? float(magnitude) / 16777216.0
+                                    : uintBitsToFloat((magnitude << 13u) + (112u << 23u));
+    return (bits & 0x8000u) == 0u ? value : -value;
+}
+vec2 pathHalf(uint pair) { return vec2(pathScalar(pair), pathScalar(pair >> 16u)); }
+#endif
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
@@ -560,4 +570,7 @@ uint pathBit(uint mask) { return (floatBitsToUint(float(mask & (0u-mask))) >> 23
     },
 };
 
-pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_DECLARATIONS);
+pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&GlslEsDeclarations {
+    highp_samplers: &["ground_depth", "feature_rows", "texture_icon"],
+    ..GlslEsDeclarations::DEFAULT
+});
