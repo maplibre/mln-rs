@@ -111,7 +111,6 @@ use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::PatternLayout;
-use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
 use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
@@ -380,9 +379,12 @@ struct SharedGeometry<'a> {
 }
 
 /// Whether the walls draw as instances of the static quad, rather than as
-/// quads of their own, which a device that rasterizes on the CPU draws.
+/// quads of their own. CPU rasterizers run their vertex pipeline once per
+/// instance, and devices without storage-buffer vertex pulling (WebGL 2 /
+/// OpenGL ES) would otherwise issue hundreds of thousands of 4-vertex
+/// instances per frame, under-utilizing wide mobile GPU warps.
 pub(crate) fn instanced_walls(caps: &Caps) -> bool {
-    !caps.cpu_rasterizer
+    caps.binds_vertex_buffers && !caps.cpu_rasterizer
 }
 
 /// How a layer's walls draw.
@@ -652,9 +654,6 @@ pub(crate) struct RenderFillExtrusionLayer {
     static_data_vertices: Option<VertexBuffer>,
     /// The triangle strip of the wall quad, which the instanced walls draw.
     strip_indices: Option<IndexBuffer>,
-    /// The triangles of walls four vertices apart
-    /// ([`Resources::quad_indexes`]), which the others draw.
-    wall_indices: Option<IndexBuffer>,
     /// The target the ground's occlusion draws into, while the layer
     /// darkens the ground.
     occlusion_target: Option<OcclusionTarget>,
@@ -722,12 +721,7 @@ impl Layer for RenderFillExtrusionLayer {
     const VOLUME: bool = true;
 
     fn new(_values: &LayerValues<FillExtrusion>) -> Self {
-        RenderFillExtrusionLayer {
-            static_data_vertices: None,
-            strip_indices: None,
-            wall_indices: None,
-            occlusion_target: None,
-        }
+        RenderFillExtrusionLayer { static_data_vertices: None, strip_indices: None, occlusion_target: None }
     }
 
     /// A tile's draws are built for what the layer's ambient occlusion
@@ -971,9 +965,10 @@ impl Layer for RenderFillExtrusionLayer {
                     draw.mesh.set_color_mode(res, extrusion_color_mode(opaque));
                 }
                 let frame_draw = Draw {
-                    // By priority, then in the order the meshes were made: a
-                    // mesh's seq stays far below 2^56.
-                    order: (draw.priority << 56) + draw.mesh.seq(),
+                    // Group all roofs before all walls within each priority pass
+                    // to avoid alternating pipelines/programs across tiles; a
+                    // mesh's seq stays far below 2^54.
+                    order: (draw.priority << 56) + (i64::from(draw.walls) << 54) + draw.mesh.seq(),
                     opaque,
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
@@ -1003,7 +998,7 @@ impl Layer for RenderFillExtrusionLayer {
                         atlases.bind(&caster.mesh, res, cx.frame);
                     }
                     let caster_draw = Draw {
-                        order: caster.mesh.seq(),
+                        order: (i64::from(caster.walls) << 54) + caster.mesh.seq(),
                         opaque: true,
                         depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                         clip: false,
@@ -1214,20 +1209,31 @@ impl TileBuilder<'_> {
         let uniforms = binders.row_uniforms(evaluated);
         let row_layout = binders.row_layout(self.has_pattern) | u32::from(indexed) << 31;
         let mut wall_vertices: Vec<VertexBinding> = Vec::new();
-        let (wall_instances, wall_vertex_count, wall_ranges) = if let Some(quad_vertices) = &quads {
+        let (wall_instances, wall_vertex_count, wall_indexes, wall_ranges) = if let Some(quad_vertices) = &quads {
             if let Some(quad_vertices) = quad_vertices {
                 wall_vertices.extend(read_wall_quads(quad_vertices, indexed));
             }
             wall_vertices.extend(wall_roofs);
-            (None, 4 * walls, quads_ranges(walls))
+            let indexes = (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
+            let ranges: Vec<DrawRange> = bucket.wall_segments.iter().map(SegmentBase::range).collect();
+            (None, 4 * walls, indexes, ranges)
         } else if self.walls == Walls::Pulled {
-            (None, 4 * walls, pulled_quads_ranges(walls))
+            let indexes = (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
+            let ranges: Vec<DrawRange> = bucket
+                .wall_segments
+                .iter()
+                .map(|segment| {
+                    let range = segment.range();
+                    DrawRange { base_vertex: 0, first_instance: range.base_vertex as u32 / 4, ..range }
+                })
+                .collect();
+            (None, 4 * walls, indexes, ranges)
         } else {
             let (corners, outline) = read_wall_instances(self.static_vertices, &vertices, indexed);
             wall_vertices.push(corners);
             let instances: Vec<VertexBinding> = outline.into_iter().chain(wall_roofs).collect();
             let ranges = vec![crate::layers::fill_extrusion::fill_extrusion_segment(walls).range()];
-            (Some(instances), self.static_vertices.count(), ranges)
+            (Some(instances), self.static_vertices.count(), Some(self.static_indices.clone()), ranges)
         };
 
         // A pattern draws over the color, and a bucket laid out for a color
@@ -1317,16 +1323,20 @@ impl TileBuilder<'_> {
                 ));
             }
         }
-        // A tile with one vertex has no wall.
-        let walls_geometry = SharedGeometry {
-            vertices: &wall_vertices,
-            instances: wall_instances.as_deref(),
-            vertex_count: wall_vertex_count,
-            mode: if self.walls == Walls::Instanced { DrawMode::TriangleStrip() } else { DrawMode::Triangles() },
-            indexes: self.static_indices,
-            ranges: &wall_ranges,
-        };
-        if walls > 0 && wall_vertex_count > 0 {
+        // A tile with one vertex or only discarded boundary edges has no wall.
+        if let Some(wall_indexes) = &wall_indexes
+            && walls > 0
+            && wall_vertex_count > 0
+            && !wall_ranges.is_empty()
+        {
+            let walls_geometry = SharedGeometry {
+                vertices: &wall_vertices,
+                instances: wall_instances.as_deref(),
+                vertex_count: wall_vertex_count,
+                mode: if self.walls == Walls::Instanced { DrawMode::TriangleStrip() } else { DrawMode::Triangles() },
+                indexes: wall_indexes,
+                ranges: &wall_ranges,
+            };
             if self.depth_pass {
                 draws.push(extrusion_draw(
                     res,
@@ -1613,13 +1623,9 @@ impl RenderFillExtrusionLayer {
         let static_vertices = &*self
             .static_data_vertices
             .get_or_insert_with(|| res.vertices(&crate::layers::fill_extrusion::fill_extrusion_vertices()));
-        let static_indices = if walls == Walls::Instanced {
-            &*self
-                .strip_indices
-                .get_or_insert_with(|| res.indexes(&crate::layers::fill_extrusion::fill_extrusion_strip_indices()))
-        } else {
-            &*self.wall_indices.get_or_insert_with(|| res.quad_indexes())
-        };
+        let static_indices = &*self
+            .strip_indices
+            .get_or_insert_with(|| res.indexes(&crate::layers::fill_extrusion::fill_extrusion_strip_indices()));
         let builder = TileBuilder {
             projection_variant,
             walls,
