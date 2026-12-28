@@ -21,7 +21,6 @@ const MAX_CURVES: usize = LIMIT / 3;
 #[derive(Default)]
 pub(super) struct Path {
     curves: Vec<[Vec2; 3]>,
-    indices: Vec<(f32, u32)>,
     start: Option<Vec2>,
     at: Vec2,
     invalid: bool,
@@ -77,53 +76,70 @@ impl Path {
         .then_some((lo, hi))
     }
 
-    /// Header, horizontal and vertical band ranges, three half-float
-    /// pairs per curve, then lists of curve offsets. The shader can stop
-    /// at the first curve whose far edge is behind the sample.
+    /// Packed count and band scales, three half-float pairs per curve,
+    /// then (for paths with more than four curves) a spatial
+    /// index for each group of 32 curves. A bit in a prefix mask means
+    /// the control box starts at or before that band. Suffix masks
+    /// select boxes ending at or beyond it. Their intersections select
+    /// ray candidates and curves within reach of an arbitrary halo.
     pub(super) fn encode(&mut self, words: &mut Vec<u32>) -> Option<()> {
         self.close();
-        if self.invalid || words.len() + 3 * self.curves.len() + 34 > LIMIT {
+        let count = self.curves.len();
+        let groups = if count <= 4 { 0 } else { count.div_ceil(32) };
+        if self.invalid || words.len() + 1 + 3 * count + MASK_WORDS * groups > LIMIT {
             return None;
         }
-        let start = words.len();
-        let bands = (self.curves.len() / 4).clamp(1, 16);
-        words.push(self.curves.len() as u32 | ((bands as u32) << 16));
-        words.resize(words.len() + 2 * bands, 0);
-        let base = words.len();
+        let header = words.len();
+        words.push(count as u32);
+        let mut extent = Vec2::ONE;
         for p in self.curves.iter_mut().flatten() {
             let [x, y] = p.to_array().map(f16::from_f32);
             if !x.is_finite() || !y.is_finite() {
                 return None;
             }
             *p = Vec2::new(x.to_f32(), y.to_f32());
+            extent = extent.max(*p);
             words.push(u32::from(x.to_bits()) | (u32::from(y.to_bits()) << 16));
         }
-        let indices = &mut self.indices;
-        for axis in 0..2 {
-            for band in 0..bands {
-                indices.clear();
-                let span = SDF_FONT_SIZE as f32 / bands as f32;
-                let low = if band == 0 { f32::NEG_INFINITY } else { band as f32 * span - 0.025 };
-                let high = if band + 1 == bands { f32::INFINITY } else { (band + 1) as f32 * span + 0.025 };
-                for (index, &[a, b, c]) in self.curves.iter().enumerate() {
-                    let lo = a.min(b).min(c)[1 - axis];
-                    let hi = a.max(b).max(c);
-                    if lo < hi[1 - axis] && lo <= high && hi[1 - axis] >= low {
-                        indices.push((hi[axis], (base + index * 3) as u32));
-                    }
-                }
-                indices.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-                if words.len() + indices.len().div_ceil(2) > LIMIT {
-                    return None;
-                }
-                words[start + 1 + axis * bands + band] = words.len() as u32 | ((indices.len() as u32) << 16);
-                for pair in indices.chunks(2) {
-                    words.push(pair[0].1 | (pair.get(1).map_or(0, |v| v.1) << 16));
-                }
-            }
+        // Fit all bands to this path. Store the same fixed-point factors
+        // the shader uses so both agree on boundaries, even at high zoom.
+        let scale = (Vec2::splat(BANDS as f32 * 32.0) / extent).clamp(Vec2::ONE, Vec2::splat(255.0)).floor();
+        words[header] |= (scale.x as u32) << 16 | (scale.y as u32) << 24;
+        for curves in self.curves.chunks(32).take(groups) {
+            words.extend(curve_masks(curves, scale / 32.0));
         }
         Some(())
     }
+}
+
+const BANDS: usize = 12;
+const MASK_WORDS: usize = 4 * BANDS + 2;
+
+// The outer bands extend to infinity for transformed contours.
+// Overlap boundaries slightly to cover shader rounding.
+fn curve_masks(curves: &[[Vec2; 3]], scale: Vec2) -> [u32; MASK_WORDS] {
+    let band = |x: f32| (x as usize).min(BANDS - 1);
+    let mut masks = [0; MASK_WORDS];
+    for (i, &[a, b, c]) in curves.iter().enumerate() {
+        let lo = a.min(b).min(c) * scale;
+        let hi = a.max(b).max(c) * scale;
+        for axis in 0..2 {
+            // A segment parallel to a ray cannot cross it, but can
+            // contribute to a halo, even if its control box is flat.
+            if lo[axis] < hi[axis] {
+                masks[4 * BANDS + axis] |= 1 << i;
+            }
+            masks[2 * BANDS * axis + band(lo[axis] - 0.025)] |= 1 << i;
+            masks[2 * BANDS * axis + BANDS + band(hi[axis] + 0.025)] |= 1 << i;
+        }
+    }
+    for axis in masks.as_chunks_mut::<{ 2 * BANDS }>().0 {
+        for i in 1..BANDS {
+            axis[i] |= axis[i - 1];
+            axis[2 * BANDS - 1 - i] |= axis[2 * BANDS - i];
+        }
+    }
+    masks
 }
 
 impl PathSink for Path {
@@ -179,7 +195,7 @@ pub(super) fn glyph(face: &Face, id: GlyphID, scale: u8) -> Glyph {
         return glyph;
     }
     // A map may need thousands of different glyphs from a single face.
-    // Reuse the curve, band and program buffers across those glyphs.
+    // Reuse the curve and program buffers across those glyphs.
     thread_local! {
         static SCRATCH: Cell<(Path, Vec<u32>)> = Cell::default();
     }
@@ -226,9 +242,8 @@ pub(super) fn area(glyph: &Glyph) -> u64 {
     assert_eq!(glyph.metrics.paint, GlyphPaint::OUTLINE);
     let words = glyph.bitmap.data().as_chunks::<4>().0;
     let header = u32::from_le_bytes(words[0]);
-    let offset = 1 + (header >> 16) as usize * 2;
     let mut sum = 0.0;
-    for curve in words[offset..].as_chunks::<3>().0.iter().take((header & 65535) as usize) {
+    for curve in words[1..].as_chunks::<3>().0.iter().take((header & 65535) as usize) {
         let [a, b, c] = curve
             .map(|[x, y, z, w]| Vec2::new(f16::from_le_bytes([x, y]).to_f32(), f16::from_le_bytes([z, w]).to_f32()));
         sum += 2.0 * (a.perp_dot(b) + b.perp_dot(c)) + a.perp_dot(c);
@@ -239,6 +254,31 @@ pub(super) fn area(glyph: &Glyph) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn halo_candidates_include_flat_edges_that_cannot_cross_a_ray() {
+        let mut curves = [[Vec2::splat(20.0); 3]; 32];
+        curves[0] = [Vec2::new(-5.0, 4.0), Vec2::new(2.0, 4.0), Vec2::new(9.0, 4.0)];
+        curves[31] = [Vec2::new(6.0, 0.0), Vec2::new(6.0, 3.0), Vec2::new(6.0, 30.0)];
+        let masks = curve_masks(&curves, Vec2::ONE);
+        // The box spans bands 5 to 7 horizontally and 3 to 5 vertically.
+        let halo = masks[7] & masks[BANDS + 5] & masks[2 * BANDS + 5] & masks[3 * BANDS + 3];
+        assert_eq!(halo, 1 | (1 << 31));
+        assert_eq!(halo & masks[4 * BANDS], 1);
+        assert_eq!(halo & masks[4 * BANDS + 1], 1 << 31);
+    }
+
+    #[test]
+    fn mask_boundaries_include_both_adjacent_bands_and_the_outer_ranges() {
+        let curve = [Vec2::new(-9.0, 12.0), Vec2::new(10.0, 30.0), Vec2::new(12.0, 90.0)];
+        let masks = curve_masks(&[curve], Vec2::splat(0.5));
+        assert_eq!(masks[0], 1);
+        assert_eq!(masks[BANDS + 6], 1);
+        assert_eq!(masks[BANDS + 7], 0);
+        assert_eq!(masks[2 * BANDS + 4], 0);
+        assert_eq!(masks[2 * BANDS + 5], 1);
+        assert_eq!(masks[4 * BANDS - 1], 1);
+    }
 
     #[test]
     fn oversized_and_nonfinite_contours_cannot_address_another_glyph() {

@@ -501,6 +501,8 @@ pub enum TextImages {
     None,
     /// Inline images use the image atlas alongside the glyph atlas.
     Inline,
+    /// Monochrome paths sample the image atlas without a color paint program.
+    Outline,
     /// Color glyphs also need linear filtering at a constant text size.
     Foreground,
     /// A glyph with its own colors can draw even with transparent text-color.

@@ -402,7 +402,7 @@ macro_rules! text_and_icon_branch {
     float2 scale = float2(1.0,1.0) / max(fwidth(local), float2(0.00001,0.00001));
     if (input.planes >= 0x20000000u && input.planes <= 0x20000002u) {
         int2 origin = int2(round(input.tex_origin * drawableVector[ubo_index].texsize_icon));
-        float4 shaded;
+        float4 shaded = float4(0.0,0.0,0.0,0.0);
         if (input.planes == 0x20000000u) {
             float2 p = local - 8.0;
             float cov = pathCoverage(origin,0u,p,scale);
@@ -410,8 +410,10 @@ macro_rules! text_and_icon_branch {
             if (input.is_halo != 0) {
                 shaded = float4(halo_color) * pathHalo(origin,p,6.0-8.0*float(input.halo_edge),max(8.0*float(input.gamma_scaled),0.0001),cov);
             }
+#ifdef COLOR_PAINT
         } else {
             shaded = pathPaint(origin,local-1.0,scale,float4(fill_color));
+#endif
         }
         shaded *= opacity;
 #ifdef PROJECTION_GLOBE
@@ -510,6 +512,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
     ],
     fragment: &[
         r"
+#define pathBit firstbitlow
 #define PATH_PARAMS
 #define PATH_ARGS
 #define PATH_LOAD(xy) texture_icon_texture.Load(int3(xy,0))

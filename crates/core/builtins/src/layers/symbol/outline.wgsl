@@ -6,47 +6,70 @@ fn pathWord(origin: vec2i, i: u32) -> u32 {
     return pack4x8unorm(textureLoad(texture_icon, xy, 0));
 }
 
-fn ray(origin: vec2i, hdr: u32, p: vec2f, scale: f32, vertical: bool) -> vec2f {
-    let range: u32 = pathWord(origin, hdr);
+// Each group has prefix and suffix masks for twelve bands on each
+// axis followed by two masks of non-flat curves. A ray tests one
+// band and a half-plane, a halo tests a box. Up to four curves are
+// cheaper to visit directly, so those paths have no masks.
+fn pathBand(x: f32) -> u32 {
+    return u32(clamp(x, 0.0, 11.0));
+}
+
+fn ray(origin: vec2i, base: u32, count: u32, bands: vec2f, p: vec2f, scale: f32, vertical: bool) -> vec2f {
     var winding: f32 = 0.0;
     var weight: f32 = 0.0;
     var nearWinding: f32 = 0.0;
     var farWinding: f32 = 0.0;
-    for (var i: u32 = 0u; i < (range >> 16u); i++) {
-        let pair: u32 = pathWord(origin, (range & 65535u) + (i >> 1u));
-        let first: u32 = (pair >> ((i & 1u) * 16u)) & 65535u;
-        var a: vec2f = unpack2x16float(pathWord(origin, first)) - p;
-        var b: vec2f = unpack2x16float(pathWord(origin, first + 1u)) - p;
-        var c: vec2f = unpack2x16float(pathWord(origin, first + 2u)) - p;
-        if (vertical) { a = a.yx; b = b.yx; c = c.yx; }
-        if (max(a.x, max(b.x, c.x)) * scale < -0.5) { break; }
+    var band: u32 = 24u + pathBand(p.y * bands.y);
+    var forward: u32 = 12u + pathBand((p.x - 0.5 / scale) * bands.x);
+    var nonflat: u32 = 49u;
+    if (vertical) {
+        nonflat = 48u;
+        band = pathBand(p.x * bands.x);
+        forward = 36u + pathBand((p.y - 0.5 / scale) * bands.y);
+    }
+    for (var group: u32 = 0u; group < count; group += 32u) {
+        var mask: u32 = (1u << (count & 31u)) - 1u;
+        if (count > 4u) {
+            let words: u32 = base + 1u + 3u * count + (group >> 5u) * 50u;
+            mask = pathWord(origin, words + band) & pathWord(origin, words + band + 12u) &
+                   pathWord(origin, words + forward) & pathWord(origin, words + nonflat);
+        }
+        while (mask != 0u) {
+            let first: u32 = base + 1u + 3u * (group + firstTrailingBit(mask));
+            mask &= mask - 1u;
+            var a: vec2f = unpack2x16float(pathWord(origin, first)) - p;
+            var b: vec2f = unpack2x16float(pathWord(origin, first + 1u)) - p;
+            var c: vec2f = unpack2x16float(pathWord(origin, first + 2u)) - p;
+            if (vertical) { a = a.yx; b = b.yx; c = c.yx; }
+            if (max(a.x, max(b.x, c.x)) * scale < -0.5) { continue; }
 
-        // Determine eligibility from the signs before solving. Testing
-        // rounded roots against [0,1] can lose crossings at shared ends.
-        let signs: u32 = u32(a.y < 0.0) | (u32(b.y < 0.0) << 1u) | (u32(c.y < 0.0) << 2u);
-        let code: u32 = (0x2e74u >> signs) & 257u;
-        if (code == 0u) { continue; }
-        let q: vec2f = (a - b) + (c - b);
-        let r: vec2f = a - b;
-        var t: vec2f = vec2f(0.0);
-        if (abs(q.y) < 0.00001) {
-            t = vec2f(0.5 * a.y / r.y);
-        } else {
-            let d: f32 = sqrt(max(0.0, r.y * r.y - q.y * a.y));
-            t = (vec2f(r.y) + vec2f(-d, d)) / q.y;
-        }
-        let x: vec2f = ((q.x * t - vec2f(2.0 * r.x)) * t + vec2f(a.x)) * scale;
-        if ((code & 1u) != 0u) {
-            if (x.x > -0.5) { nearWinding += 1.0; }
-            if (x.x > 0.5) { farWinding += 1.0; }
-            winding += clamp(x.x + 0.5, 0.0, 1.0);
-            weight = max(weight, 1.0 - 2.0 * abs(x.x));
-        }
-        if (code > 1u) {
-            if (x.y > -0.5) { nearWinding -= 1.0; }
-            if (x.y > 0.5) { farWinding -= 1.0; }
-            winding -= clamp(x.y + 0.5, 0.0, 1.0);
-            weight = max(weight, 1.0 - 2.0 * abs(x.y));
+            // Determine eligibility from the signs before solving. Testing
+            // rounded roots against [0,1] can lose crossings at shared ends.
+            let signs: u32 = u32(a.y < 0.0) | (u32(b.y < 0.0) << 1u) | (u32(c.y < 0.0) << 2u);
+            let code: u32 = (0x2e74u >> signs) & 257u;
+            if (code == 0u) { continue; }
+            let q: vec2f = (a - b) + (c - b);
+            let r: vec2f = a - b;
+            var t: vec2f = vec2f(0.0);
+            if (abs(q.y) < 0.00001) {
+                t = vec2f(0.5 * a.y / r.y);
+            } else {
+                let d: f32 = sqrt(max(0.0, r.y * r.y - q.y * a.y));
+                t = (vec2f(r.y) + vec2f(-d, d)) / q.y;
+            }
+            let x: vec2f = ((q.x * t - vec2f(2.0 * r.x)) * t + vec2f(a.x)) * scale;
+            if ((code & 1u) != 0u) {
+                if (x.x > -0.5) { nearWinding += 1.0; }
+                if (x.x > 0.5) { farWinding += 1.0; }
+                winding += clamp(x.x + 0.5, 0.0, 1.0);
+                weight = max(weight, 1.0 - 2.0 * abs(x.x));
+            }
+            if (code > 1u) {
+                if (x.y > -0.5) { nearWinding -= 1.0; }
+                if (x.y > 0.5) { farWinding -= 1.0; }
+                winding -= clamp(x.y + 0.5, 0.0, 1.0);
+                weight = max(weight, 1.0 - 2.0 * abs(x.y));
+            }
         }
     }
     // Oppositely wound contours can share an edge. If both sides
@@ -56,10 +79,11 @@ fn ray(origin: vec2i, hdr: u32, p: vec2f, scale: f32, vertical: bool) -> vec2f {
 }
 
 fn pathCoverage(origin: vec2i, base: u32, p: vec2f, scale: vec2f) -> f32 {
-    let n: u32 = pathWord(origin, base) >> 16u;
-    let band: vec2f = clamp(p * (f32(n) / 24.0), vec2f(0.0), vec2f(f32(n) - 1.0));
-    let h: vec2f = ray(origin, base + 1u + u32(band.y), p, scale.x, false);
-    let v: vec2f = ray(origin, base + 1u + n + u32(band.x), p, scale.y, true);
+    let header: u32 = pathWord(origin, base);
+    let count: u32 = header & 65535u;
+    let bands: vec2f = vec2f(f32((header >> 16u) & 255u), f32(header >> 24u)) / 32.0;
+    let h: vec2f = ray(origin, base, count, bands, p, scale.x, false);
+    let v: vec2f = ray(origin, base, count, bands, p, scale.y, true);
     let combined: f32 = abs(h.x * h.y - v.x * v.y) / max(h.y + v.y, 0.00001526);
     return min(1.0, max(combined, min(abs(h.x), abs(v.x))));
 }
@@ -68,33 +92,47 @@ fn pathCoverage(origin: vec2i, base: u32, p: vec2f, scale: vec2f) -> f32 {
 // before approximating their curves by short chords.
 fn pathHalo(origin: vec2i, p: vec2f, radius: f32, feather: f32, coverage: f32) -> f32 {
     if (coverage >= 1.0) { return 0.0; }
-    let hdr: u32 = pathWord(origin, 0u);
-    let start: u32 = 1u + 2u * (hdr >> 16u);
-    var best: f32 = (radius + feather) * (radius + feather);
-    for (var i: u32 = 0u; i < (hdr & 65535u); i++) {
-        let k: u32 = start + 3u * i;
-        let a: vec2f = unpack2x16float(pathWord(origin, k)) - p;
-        let b: vec2f = unpack2x16float(pathWord(origin, k + 1u)) - p;
-        let c: vec2f = unpack2x16float(pathWord(origin, k + 2u)) - p;
-        let boxDist: vec2f = max(vec2f(0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
-        if (dot(boxDist, boxDist) >= best) { continue; }
-        var steps: u32 = 1u;
-        if (dot(c-b,c-b) > 0.0) {
-            steps = u32(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+    let header: u32 = pathWord(origin, 0u);
+    let count: u32 = header & 65535u;
+    let bands: vec2f = vec2f(f32((header >> 16u) & 255u), f32(header >> 24u)) / 32.0;
+    let reach: f32 = radius + feather;
+    var best: f32 = reach * reach;
+    for (var group: u32 = 0u; group < count; group += 32u) {
+        var mask: u32 = (1u << (count & 31u)) - 1u;
+        if (count > 4u) {
+            let words: u32 = 1u + 3u * count + (group >> 5u) * 50u;
+            mask = pathWord(origin, words + pathBand((p.x + reach) * bands.x)) &
+                   pathWord(origin, words + 12u + pathBand((p.x - reach) * bands.x)) &
+                   pathWord(origin, words + 24u + pathBand((p.y + reach) * bands.y)) &
+                   pathWord(origin, words + 36u + pathBand((p.y - reach) * bands.y));
         }
-        var prev: vec2f = a;
-        for (var j: u32 = 1u; j <= steps; j++) {
-            let t: f32 = f32(j) / f32(steps);
-            let next: vec2f = mix(mix(a,b,t),mix(b,c,t),t);
-            let delta: vec2f = next - prev;
-            let nearPt: vec2f = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
-            best = min(best, dot(nearPt,nearPt));
-            prev = next;
+        while (mask != 0u) {
+            let k: u32 = 1u + 3u * (group + firstTrailingBit(mask));
+            mask &= mask - 1u;
+            let a: vec2f = unpack2x16float(pathWord(origin, k)) - p;
+            let b: vec2f = unpack2x16float(pathWord(origin, k + 1u)) - p;
+            let c: vec2f = unpack2x16float(pathWord(origin, k + 2u)) - p;
+            let boxDist: vec2f = max(vec2f(0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
+            if (dot(boxDist, boxDist) >= best) { continue; }
+            var steps: u32 = 1u;
+            if (dot(c-b,c-b) > 0.0) {
+                steps = u32(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+            }
+            var prev: vec2f = a;
+            for (var j: u32 = 1u; j <= steps; j++) {
+                let t: f32 = f32(j) / f32(steps);
+                let next: vec2f = mix(mix(a,b,t),mix(b,c,t),t);
+                let delta: vec2f = next - prev;
+                let nearPt: vec2f = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
+                best = min(best, dot(nearPt,nearPt));
+                prev = next;
+            }
         }
     }
     return min(1.0 - coverage, 1.0 - smoothstep(radius - feather, radius + feather, sqrt(best)));
 }
 
+#ifdef COLOR_PAINT
 fn linearChannel(c: f32) -> f32 {
     if (c <= 0.04045) { return c / 12.92; }
     return pow((c + 0.055) / 1.055, 2.4);
@@ -276,3 +314,4 @@ fn pathPaint(origin: vec2i, p: vec2f, scale: vec2f, color: vec4f) -> vec4f {
     let c: vec3f = dst.rgb / max(dst.a,1e-7);
     return vec4f(encodeChannel(c.r),encodeChannel(c.g),encodeChannel(c.b),1.0)*dst.a;
 }
+#endif

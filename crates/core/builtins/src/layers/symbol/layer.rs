@@ -818,7 +818,11 @@ impl Layer for RenderSymbolLayer {
             for mixed in [false, true] {
                 let program = SymbolType::Text.program(mixed, buffer);
                 let key = cx.res.shader_key(program, uniforms, projection);
-                cx.add(row_shader(key, source_only));
+                let key = row_shader(key, source_only);
+                if mixed {
+                    cx.add(key.clone().with_define(programs::COLOR_PAINT));
+                }
+                cx.add(key);
             }
         }
         if has_icon {
@@ -1060,7 +1064,12 @@ impl Layer for RenderSymbolLayer {
                     let b = &bucket_paint_properties.icon_binders;
                     (b.row_uniforms(evaluated), b.source_rows(), b.row_layout(), &b.interleaved_vertex_buffer)
                 };
-                let shader = row_shader(cx.res.shader_key(program, uniforms, projection), source_only);
+                let mut shader = row_shader(cx.res.shader_key(program, uniforms, projection), source_only);
+                // Keep the paint interpreter's per-fragment clip and layer
+                // stacks out of the common monochrome shader.
+                if is_text && bucket.text_images >= TextImages::Foreground {
+                    shader = shader.with_define(programs::COLOR_PAINT);
+                }
                 let indexed = shader.includes(Variants::PerVertex);
                 let geometry = render_data.geometry();
                 if indexed && rows.is_none() {
@@ -1080,7 +1089,7 @@ impl Layer for RenderSymbolLayer {
             let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
             let draw_atlases = if is_text {
                 tile_atlases.text.get_or_insert_with(|| {
-                    let text_size_is_zoom_constant = bucket.text_images < TextImages::Foreground
+                    let text_size_is_zoom_constant = bucket.text_images < TextImages::Outline
                         && bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
                     AtlasBinding::text(
                         atlases,

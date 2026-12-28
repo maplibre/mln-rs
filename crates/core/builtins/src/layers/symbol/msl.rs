@@ -394,7 +394,7 @@ macro_rules! text_and_icon_branch {
     float2 scale = float2(1.0,1.0) / max(fwidth(local), float2(0.00001,0.00001));
     if (in.planes >= 0x20000000u && in.planes <= 0x20000002u) {
         int2 origin = int2(round(in.tex_origin * drawable.texsize_icon));
-        float4 shaded;
+        float4 shaded = float4(0.0,0.0,0.0,0.0);
         if (in.planes == 0x20000000u) {
             float2 p = local - 8.0;
             float cov = pathCoverage(texture_icon, origin,0u,p,scale);
@@ -402,8 +402,10 @@ macro_rules! text_and_icon_branch {
             if (in.is_halo) {
                 shaded = float4(halo_color) * pathHalo(texture_icon, origin,p,6.0-8.0*float(in.halo_edge),max(8.0*float(in.gamma_scaled),0.0001),cov);
             }
+#ifdef COLOR_PAINT
         } else {
             shaded = pathPaint(texture_icon, origin,local-1.0,scale,float4(fill_color));
+#endif
         }
         shaded *= opacity;
 #if defined(PROJECTION_GLOBE)
@@ -551,6 +553,7 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
             result: symbol_sdf_result!("        .planes = is_icon ? max(1u, uint(vertx.pixeloffset.x) | (uint(vertx.pixeloffset.y) << 15u)) : 0u,\n        .plane_step = float(vertx.pixeloffset.z) / texsize.y,\n"),
         },
         r"
+#define pathBit ctz
 #define PATH_PARAMS texture2d<float> atlas,
 #define PATH_ARGS atlas,
 #define PATH_LOAD(xy) atlas.read(uint2(xy))

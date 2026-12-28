@@ -392,7 +392,7 @@ macro_rules! text_and_icon_branch {
     vec2 scale = vec2(1.0,1.0) / max(fwidth(local), vec2(0.00001,0.00001));
     if (v_planes >= 0x20000000u && v_planes <= 0x20000002u) {
         ivec2 origin = ivec2(round(v_tex_origin * MLN_drawableVector_texsize_icon));
-        vec4 shaded;
+        vec4 shaded = vec4(0.0);
         if (v_planes == 0x20000000u) {
             vec2 p = local - 8.0;
             float cov = pathCoverage(origin,0u,p,scale);
@@ -400,8 +400,10 @@ macro_rules! text_and_icon_branch {
             if (v_is_halo != 0) {
                 shaded = vec4(halo_color) * pathHalo(origin,p,6.0-8.0*float(v_halo_edge),max(8.0*float(v_gamma_scaled),0.0001),cov);
             }
+#ifdef COLOR_PAINT
         } else {
             shaded = pathPaint(origin,local-1.0,scale,vec4(fill_color));
+#endif
         }
         shaded *= opacity;
         fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
@@ -550,6 +552,8 @@ precision highp int;
 #define float4 vec4
 #define uint4 uvec4
 #define int2 ivec2
+// ES 3.0 lacks findLSB. An isolated bit converts exactly to a power of two.
+uint pathBit(uint mask) { return (floatBitsToUint(float(mask & (0u-mask))) >> 23u) - 127u; }
 #define atan2 atan
 ", include_str!("outline.inc"), symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n")),
         icon_branch: text_and_icon_branch!(),

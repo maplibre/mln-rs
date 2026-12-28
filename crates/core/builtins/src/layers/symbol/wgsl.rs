@@ -441,8 +441,10 @@ macro_rules! text_and_icon_branch {
             if (in.is_halo != 0u) {
                 shaded = halo_color * pathHalo(origin,p,6.0-8.0*in.halo_edge,max(8.0*in.gamma_scaled,0.0001),cov);
             }
+#ifdef COLOR_PAINT
         } else {
             shaded = pathPaint(origin,local-vec2f(1.0),scale,fill_color);
+#endif
         }
 #ifdef PROJECTION_GLOBE
         let ndotl = mln_globe_ndotl(in.globe_normal);

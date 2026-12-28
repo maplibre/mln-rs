@@ -137,6 +137,9 @@ pub static SYMBOL_SDF_BUFFER: Program = Program {
     ..SYMBOL_SDF
 };
 
+const TEXT_DEFINES: &[&str] = &["SOURCE_ROWS", "COLOR_PAINT"];
+pub(crate) const COLOR_PAINT: Define = SYMBOL_TEXT_AND_ICON.define("COLOR_PAINT");
+
 pub static SYMBOL_TEXT_AND_ICON: Program = Program {
     name: "SymbolTextAndIconShader",
     buffers: SYMBOL_BUFFERS,
@@ -156,10 +159,10 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
     instance_attributes: &[],
     textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH, ROW_TEXTURE],
     properties: SYMBOL_SDF_PROPERTIES,
-    defines: DEFINES,
+    defines: TEXT_DEFINES,
     sources: Sources::NONE
         .vertex_prelude(&rows::TEXTURE)
-        .defines(DEFINES)
+        .defines(TEXT_DEFINES)
         .wgsl(&wgsl::SYMBOL_TEXT_AND_ICON)
         .msl(&msl::SYMBOL_TEXT_AND_ICON)
         .hlsl(&hlsl::SYMBOL_TEXT_AND_ICON)

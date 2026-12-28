@@ -788,7 +788,9 @@ fn shape_lines(
         glyph.y += shift.y;
         verticalizable |= glyph.vertical;
         let paint = glyph.metrics.paint;
-        if paint.is_color() {
+        if paint == GlyphPaint::OUTLINE {
+            images = images.max(TextImages::Outline);
+        } else if paint.is_color() {
             images = images.max(if paint.has_fixed_color() { TextImages::FixedColor } else { TextImages::Foreground });
         } else if matches!(glyph.content, PositionedContent::Image(_)) {
             images = images.max(TextImages::Inline);

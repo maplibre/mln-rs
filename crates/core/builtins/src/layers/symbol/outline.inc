@@ -7,47 +7,70 @@ uint pathWord(PATH_PARAMS int2 origin, uint i) {
     return bytes.r | (bytes.g << 8u) | (bytes.b << 16u) | (bytes.a << 24u);
 }
 
-float2 ray(PATH_PARAMS int2 origin, uint hdr, float2 p, float scale, bool vertical) {
-    uint range = pathWord(PATH_ARGS origin, hdr);
+// Each group has prefix and suffix masks for twelve bands on each
+// axis followed by two masks of non-flat curves. A ray tests one
+// band and a half-plane, a halo tests a box. Up to four curves are
+// cheaper to visit directly, so those paths have no masks.
+uint pathBand(float x) {
+    return uint(clamp(x, 0.0, 11.0));
+}
+
+float2 ray(PATH_PARAMS int2 origin, uint base, uint count, float2 bands, float2 p, float scale, bool vertical) {
     float winding = 0.0;
     float weight = 0.0;
     float nearWinding = 0.0;
     float farWinding = 0.0;
-    for (uint i = 0u; i < (range >> 16u); i++) {
-        uint pair = pathWord(PATH_ARGS origin, (range & 65535u) + (i >> 1u));
-        uint first = (pair >> ((i & 1u) * 16u)) & 65535u;
-        float2 a = pathHalf(pathWord(PATH_ARGS origin, first)) - p;
-        float2 b = pathHalf(pathWord(PATH_ARGS origin, first + 1u)) - p;
-        float2 c = pathHalf(pathWord(PATH_ARGS origin, first + 2u)) - p;
-        if (vertical) { a = a.yx; b = b.yx; c = c.yx; }
-        if (max(a.x, max(b.x, c.x)) * scale < -0.5) { break; }
+    uint band = 24u + pathBand(p.y * bands.y);
+    uint forward = 12u + pathBand((p.x - 0.5 / scale) * bands.x);
+    uint nonflat = 49u;
+    if (vertical) {
+        nonflat = 48u;
+        band = pathBand(p.x * bands.x);
+        forward = 36u + pathBand((p.y - 0.5 / scale) * bands.y);
+    }
+    for (uint group = 0u; group < count; group += 32u) {
+        uint mask = (1u << (count & 31u)) - 1u;
+        if (count > 4u) {
+            uint words = base + 1u + 3u * count + (group >> 5u) * 50u;
+            mask = pathWord(PATH_ARGS origin, words + band) & pathWord(PATH_ARGS origin, words + band + 12u) &
+                   pathWord(PATH_ARGS origin, words + forward) & pathWord(PATH_ARGS origin, words + nonflat);
+        }
+        while (mask != 0u) {
+            uint first = base + 1u + 3u * (group + pathBit(mask));
+            mask &= mask - 1u;
+            float2 a = pathHalf(pathWord(PATH_ARGS origin, first)) - p;
+            float2 b = pathHalf(pathWord(PATH_ARGS origin, first + 1u)) - p;
+            float2 c = pathHalf(pathWord(PATH_ARGS origin, first + 2u)) - p;
+            if (vertical) { a = a.yx; b = b.yx; c = c.yx; }
+            if (max(a.x, max(b.x, c.x)) * scale < -0.5) { continue; }
 
-        // Determine eligibility from the signs before solving. Testing
-        // rounded roots against [0,1] can lose crossings at shared ends.
-        uint signs = (a.y < 0.0 ? 1u : 0u) | ((b.y < 0.0 ? 1u : 0u) << 1u) | ((c.y < 0.0 ? 1u : 0u) << 2u);
-        uint code = (0x2e74u >> signs) & 257u;
-        if (code == 0u) { continue; }
-        float2 q = (a - b) + (c - b);
-        float2 r = a - b;
-        float2 t = float2(0.0,0.0);
-        if (abs(q.y) < 0.00001) {
-            t = float2(0.5,0.5) * (a.y / r.y);
-        } else {
-            float d = sqrt(max(0.0, r.y * r.y - q.y * a.y));
-            t = (r.yy + float2(-d, d)) / q.y;
-        }
-        float2 x = ((q.x * t - (2.0 * r.xx)) * t + a.xx) * scale;
-        if ((code & 1u) != 0u) {
-            if (x.x > -0.5) { nearWinding += 1.0; }
-            if (x.x > 0.5) { farWinding += 1.0; }
-            winding += clamp(x.x + 0.5, 0.0, 1.0);
-            weight = max(weight, 1.0 - 2.0 * abs(x.x));
-        }
-        if (code > 1u) {
-            if (x.y > -0.5) { nearWinding -= 1.0; }
-            if (x.y > 0.5) { farWinding -= 1.0; }
-            winding -= clamp(x.y + 0.5, 0.0, 1.0);
-            weight = max(weight, 1.0 - 2.0 * abs(x.y));
+            // Determine eligibility from the signs before solving. Testing
+            // rounded roots against [0,1] can lose crossings at shared ends.
+            uint signs = (a.y < 0.0 ? 1u : 0u) | ((b.y < 0.0 ? 1u : 0u) << 1u) | ((c.y < 0.0 ? 1u : 0u) << 2u);
+            uint code = (0x2e74u >> signs) & 257u;
+            if (code == 0u) { continue; }
+            float2 q = (a - b) + (c - b);
+            float2 r = a - b;
+            float2 t = float2(0.0,0.0);
+            if (abs(q.y) < 0.00001) {
+                t = float2(0.5,0.5) * (a.y / r.y);
+            } else {
+                float d = sqrt(max(0.0, r.y * r.y - q.y * a.y));
+                t = (r.yy + float2(-d, d)) / q.y;
+            }
+            float2 x = ((q.x * t - (2.0 * r.xx)) * t + a.xx) * scale;
+            if ((code & 1u) != 0u) {
+                if (x.x > -0.5) { nearWinding += 1.0; }
+                if (x.x > 0.5) { farWinding += 1.0; }
+                winding += clamp(x.x + 0.5, 0.0, 1.0);
+                weight = max(weight, 1.0 - 2.0 * abs(x.x));
+            }
+            if (code > 1u) {
+                if (x.y > -0.5) { nearWinding -= 1.0; }
+                if (x.y > 0.5) { farWinding -= 1.0; }
+                winding -= clamp(x.y + 0.5, 0.0, 1.0);
+                weight = max(weight, 1.0 - 2.0 * abs(x.y));
+            }
         }
     }
     // Oppositely wound contours can share an edge. If both sides
@@ -57,10 +80,11 @@ float2 ray(PATH_PARAMS int2 origin, uint hdr, float2 p, float scale, bool vertic
 }
 
 float pathCoverage(PATH_PARAMS int2 origin, uint base, float2 p, float2 scale) {
-    uint n = pathWord(PATH_ARGS origin, base) >> 16u;
-    float2 band = clamp(p * (float(n) / 24.0), float2(0.0,0.0), float2(1.0,1.0) * (float(n) - 1.0));
-    float2 h = ray(PATH_ARGS origin, base + 1u + uint(band.y), p, scale.x, false);
-    float2 v = ray(PATH_ARGS origin, base + 1u + n + uint(band.x), p, scale.y, true);
+    uint header = pathWord(PATH_ARGS origin, base);
+    uint count = header & 65535u;
+    float2 bands = float2(float((header >> 16u) & 255u), float(header >> 24u)) / 32.0;
+    float2 h = ray(PATH_ARGS origin, base, count, bands, p, scale.x, false);
+    float2 v = ray(PATH_ARGS origin, base, count, bands, p, scale.y, true);
     float combined = abs(h.x * h.y - v.x * v.y) / max(h.y + v.y, 0.00001526);
     return min(1.0, max(combined, min(abs(h.x), abs(v.x))));
 }
@@ -69,33 +93,47 @@ float pathCoverage(PATH_PARAMS int2 origin, uint base, float2 p, float2 scale) {
 // before approximating their curves by short chords.
 float pathHalo(PATH_PARAMS int2 origin, float2 p, float radius, float feather, float coverage) {
     if (coverage >= 1.0) { return 0.0; }
-    uint hdr = pathWord(PATH_ARGS origin, 0u);
-    uint start = 1u + 2u * (hdr >> 16u);
-    float best = (radius + feather) * (radius + feather);
-    for (uint i = 0u; i < (hdr & 65535u); i++) {
-        uint k = start + 3u * i;
-        float2 a = pathHalf(pathWord(PATH_ARGS origin, k)) - p;
-        float2 b = pathHalf(pathWord(PATH_ARGS origin, k + 1u)) - p;
-        float2 c = pathHalf(pathWord(PATH_ARGS origin, k + 2u)) - p;
-        float2 boxDist = max(float2(0.0,0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
-        if (dot(boxDist, boxDist) >= best) { continue; }
-        uint steps = 1u;
-        if (dot(c-b,c-b) > 0.0) {
-            steps = uint(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+    uint header = pathWord(PATH_ARGS origin, 0u);
+    uint count = header & 65535u;
+    float2 bands = float2(float((header >> 16u) & 255u), float(header >> 24u)) / 32.0;
+    float reach = radius + feather;
+    float best = reach * reach;
+    for (uint group = 0u; group < count; group += 32u) {
+        uint mask = (1u << (count & 31u)) - 1u;
+        if (count > 4u) {
+            uint words = 1u + 3u * count + (group >> 5u) * 50u;
+            mask = pathWord(PATH_ARGS origin, words + pathBand((p.x + reach) * bands.x)) &
+                   pathWord(PATH_ARGS origin, words + 12u + pathBand((p.x - reach) * bands.x)) &
+                   pathWord(PATH_ARGS origin, words + 24u + pathBand((p.y + reach) * bands.y)) &
+                   pathWord(PATH_ARGS origin, words + 36u + pathBand((p.y - reach) * bands.y));
         }
-        float2 prev = a;
-        for (uint j = 1u; j <= steps; j++) {
-            float t = float(j) / float(steps);
-            float2 next = mix(mix(a,b,t),mix(b,c,t),t);
-            float2 delta = next - prev;
-            float2 nearPt = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
-            best = min(best, dot(nearPt,nearPt));
-            prev = next;
+        while (mask != 0u) {
+            uint k = 1u + 3u * (group + pathBit(mask));
+            mask &= mask - 1u;
+            float2 a = pathHalf(pathWord(PATH_ARGS origin, k)) - p;
+            float2 b = pathHalf(pathWord(PATH_ARGS origin, k + 1u)) - p;
+            float2 c = pathHalf(pathWord(PATH_ARGS origin, k + 2u)) - p;
+            float2 boxDist = max(float2(0.0,0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
+            if (dot(boxDist, boxDist) >= best) { continue; }
+            uint steps = 1u;
+            if (dot(c-b,c-b) > 0.0) {
+                steps = uint(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+            }
+            float2 prev = a;
+            for (uint j = 1u; j <= steps; j++) {
+                float t = float(j) / float(steps);
+                float2 next = mix(mix(a,b,t),mix(b,c,t),t);
+                float2 delta = next - prev;
+                float2 nearPt = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
+                best = min(best, dot(nearPt,nearPt));
+                prev = next;
+            }
         }
     }
     return min(1.0 - coverage, 1.0 - smoothstep(radius - feather, radius + feather, sqrt(best)));
 }
 
+#ifdef COLOR_PAINT
 float linearChannel(float c) {
     if (c <= 0.04045) { return c / 12.92; }
     return pow((c + 0.055) / 1.055, 2.4);
@@ -277,3 +315,4 @@ float4 pathPaint(PATH_PARAMS int2 origin, float2 p, float2 scale, float4 color) 
     float3 c = dst.rgb / max(dst.a,1e-7);
     return float4(encodeChannel(c.r),encodeChannel(c.g),encodeChannel(c.b),1.0)*dst.a;
 }
+#endif
