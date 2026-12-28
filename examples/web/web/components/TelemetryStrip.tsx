@@ -221,28 +221,16 @@ export const TelemetryStrip = memo(function TelemetryStrip({
                   1,
                   Math.min(64, (s.interval / maxMs) * 64),
                 );
-                const y = 64 - intervalH;
                 return (
-                  <g key={`i-${idx}`}>
-                    <rect
-                      x={x}
-                      y={y}
-                      width={1.6}
-                      height={intervalH}
-                      fill={hitch ? "var(--signal)" : "var(--ink-muted)"}
-                      opacity={hitch ? 0.45 : 0.18}
-                    />
-                    {hitch && (
-                      <rect
-                        x={x}
-                        y={y}
-                        width={1.6}
-                        height={Math.min(2, intervalH)}
-                        fill="var(--signal)"
-                        opacity={0.95}
-                      />
-                    )}
-                  </g>
+                  <rect
+                    key={`i-${idx}`}
+                    x={x}
+                    y={64 - intervalH}
+                    width={1.6}
+                    height={intervalH}
+                    fill={hitch ? "var(--signal)" : "var(--ink-muted)"}
+                    opacity={hitch ? 0.45 : 0.18}
+                  />
                 );
               })}
               {budgetMs !== null && budgetMs <= maxMs && (
@@ -260,7 +248,7 @@ export const TelemetryStrip = memo(function TelemetryStrip({
               {samples.map((s, idx) => {
                 let yCursor = 64;
                 const x = (MAX_SAMPLES - samples.length + idx) * 2;
-                return s.phases.map((p, pi) => {
+                const phaseRects = s.phases.map((p, pi) => {
                   if (p <= 0.01) return null;
                   const h = Math.max(0.6, (p / maxMs) * 64);
                   const nextY = Math.max(0, yCursor - h);
@@ -278,6 +266,28 @@ export const TelemetryStrip = memo(function TelemetryStrip({
                     />
                   );
                 });
+                const hitch = isHitchSample(s, budgetMs);
+                const capY = hitch
+                  ? Math.min(
+                      64 - Math.max(1, Math.min(64, (s.interval / maxMs) * 64)),
+                      yCursor,
+                    )
+                  : 64;
+                return (
+                  <g key={`p-${idx}`}>
+                    {phaseRects}
+                    {hitch && (
+                      <rect
+                        x={x}
+                        y={capY}
+                        width={1.6}
+                        height={Math.min(2, 64 - capY)}
+                        fill="var(--signal)"
+                        opacity={0.95}
+                      />
+                    )}
+                  </g>
+                );
               })}
             </svg>
           </div>
