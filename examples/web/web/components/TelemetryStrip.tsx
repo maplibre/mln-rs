@@ -292,23 +292,46 @@ export const TelemetryStrip = memo(function TelemetryStrip({
             </svg>
           </div>
 
-          <div className="mt-2 flex items-center gap-3 text-[11px] text-ink-muted">
-            {PHASES.map((phase, idx) => (
-              <span key={phase} className="flex items-center gap-1">
-                <span
-                  className="inline-block size-2 rounded-full"
-                  style={{ background: PHASE_COLORS[idx] }}
-                />
-                {phase}
-              </span>
-            ))}
-            <span className="flex items-center gap-1">
+          <div className="mt-2 space-y-1 text-[11px] text-ink-muted">
+            <div className="flex items-center gap-3">
+              {PHASES.map((phase, idx) => (
+                <span key={phase} className="flex items-center gap-1">
+                  <span
+                    className="inline-block size-2 rounded-full"
+                    style={{ background: PHASE_COLORS[idx] }}
+                  />
+                  {phase}
+                </span>
+              ))}
+            </div>
+            <div className="flex items-center gap-3">
               <span
-                className="inline-block size-2 rounded-full"
-                style={{ background: "var(--signal)" }}
-              />
-              hitch
-            </span>
+                className="flex items-center gap-1"
+                title="Total frame-to-frame interval"
+              >
+                <span
+                  className="inline-block h-2.5 w-1.5 rounded-[1px]"
+                  style={{ background: "var(--ink-muted)", opacity: 0.3 }}
+                />
+                frame interval
+              </span>
+              <span
+                className="flex items-center gap-1"
+                title={`Frame interval over ${thresholdMs.toFixed(1)} ms`}
+              >
+                <span className="relative inline-block h-2.5 w-1.5 overflow-hidden rounded-[1px]">
+                  <span
+                    className="absolute inset-0"
+                    style={{ background: "var(--signal)", opacity: 0.45 }}
+                  />
+                  <span
+                    className="absolute inset-x-0 top-0 h-[2px]"
+                    style={{ background: "var(--signal)" }}
+                  />
+                </span>
+                over budget
+              </span>
+            </div>
           </div>
 
           <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t border-rule pt-2.5">
