@@ -481,7 +481,15 @@ export function createMapRuntime({ webgl2, post }: MapRuntimeHost): MapRuntime {
           canvas instanceof HTMLCanvasElement &&
           typeof canvas.transferControlToOffscreen === "function"
         ) {
-          canvas = canvas.transferControlToOffscreen();
+          let transferred: OffscreenCanvas;
+          try {
+            transferred = canvas.transferControlToOffscreen();
+          } catch {
+            // Canvas already has an established (e.g. lost) context; preserve
+            // the original NotSupportedError for backend fallback.
+            throw error;
+          }
+          canvas = transferred;
           map = await openMap(canvas);
         } else {
           throw error;

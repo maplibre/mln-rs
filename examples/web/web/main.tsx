@@ -816,6 +816,12 @@ onFromMap = (data: FromMap) => {
   }
 };
 
+window.addEventListener("error", (event) => {
+  if (globalThis.mlnPanic !== undefined) {
+    event.preventDefault();
+    mapRuntime.fatal("map", event.error ?? event.message);
+  }
+});
 window.addEventListener("unhandledrejection", (event) => {
   if (globalThis.mlnPanic !== undefined) {
     event.preventDefault();
