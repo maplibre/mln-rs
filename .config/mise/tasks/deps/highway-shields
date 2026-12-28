@@ -33,10 +33,11 @@ trap 'rm -rf "$work" "$lock"' EXIT
 americana_commit=e966d14e3f913dc03e5daac91c2dee74e019f85e
 shield_gen_version=0.2.1
 
-curl -fsSL "https://americanamap.org/shields.json" -o "$work/shields.json"
-curl -fsSL "https://github.com/osm-americana/openstreetmap-americana/archive/${americana_commit}.tar.gz" \
+curl_opts=(--fail --silent --show-error --location --retry 5 --retry-delay 2 --retry-all-errors)
+curl "${curl_opts[@]}" "https://americanamap.org/shields.json" -o "$work/shields.json"
+curl "${curl_opts[@]}" "https://github.com/osm-americana/openstreetmap-americana/archive/${americana_commit}.tar.gz" \
     | tar -xz -C "$work" --strip-components=1 "openstreetmap-americana-${americana_commit}/icons"
-curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf" \
+curl "${curl_opts[@]}" "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf" \
     -o "$work/NotoSans.ttf"
 
 cat >"$work/package.json" <<EOF
