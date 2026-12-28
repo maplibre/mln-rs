@@ -45,8 +45,8 @@ FOREGROUND_PALETTE_INDEX = 0xFFFF
 RECREATIONAL_NETWORKS = [f"{a}{b}n" for a in "lrni" for b in "chimpw"]
 
 REF_CHARS = (
-    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/.+&'()#"
-    "ÄÖÜÉÈÊÁÀÂÍÓÚÑÇŁŚŻŹĆŃŠČŽŘĚŮĄĘäöüéèêáàâíóúñçłśżźćńščžřěůąę"
+    " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-/.+&'()#"
+    "ÄÖÜÉÈÊÁÀÂÍÓÚÑÇŁŚŻŹĆŃŠČŽŘĚŮĄĘÅÆØÎÏÔÒÙÛäöüéèêáàâíóúñçłśżźćńščžřěůąęåæøîïôòùû"
     "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЭЮЯ"
 )
 
@@ -437,6 +437,7 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
     # Generate declarative OpenType feature file (.fea) compiled by fontTools.feaLib.
     non_sep = sorted({g for g in c2g.values() if g != "route_sep"} | {".notdef"})
     net_chars = sorted({g for g in non_sep if g != "field_sep"})
+    non_ref = sorted(set(net_chars) - set(ref_in))
     cls = lambda name, items: f"@{name} = [{' '.join(items)}];"
     fea = ["languagesystem DFLT dflt;", "languagesystem latn dflt;"]
     fea += [
@@ -444,6 +445,7 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
         cls("REF_ALL", all_ref_out),
         cls("NON_SEP", non_sep),
         cls("NET_CHAR", net_chars),
+        cls("NON_REF", non_ref),
         cls("DEAD_CASCADE", non_sep + ["route_sep", "eat_trail"]),
         cls("ALL_SH", sorted(all_sh)),
         cls("NOTEXT", sorted(notext_sh)),
@@ -484,10 +486,11 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
         "lookup to_eat_trail { sub @NON_SEP by eat_trail; } to_eat_trail;",
         "lookup suppress useExtension {",
         "  sub @NEEDS_REF' lookup to_eat_dead eat_trail;" if needs_ref_sh else "",
-        "  sub @NEEDS_REF' lookup to_eat_dead .notdef;" if needs_ref_sh else "",
+        "  sub @NEEDS_REF' lookup to_eat_dead @NON_REF;" if needs_ref_sh else "",
+        "  sub @NEEDS_REF' lookup to_eat_dead u0020 eat_trail;" if needs_ref_sh else "",
         "  sub @NOTEXT @NON_SEP' lookup to_eat_trail;" if notext_sh else "",
-        "  sub @REF .notdef' lookup to_eat_trail;",
-        "  sub @ALL_SH @REF @REF @REF @REF @REF @NON_SEP' lookup to_eat_trail;",
+        "  sub @REF @NON_REF' lookup to_eat_trail;",
+        "  sub @ALL_SH @REF @REF @REF @REF @REF @REF @NON_SEP' lookup to_eat_trail;",
         "  sub eat_trail @NON_SEP' lookup to_eat_trail;",
         "  sub eat_dead @DEAD_CASCADE' lookup to_eat_dead;",
         "} suppress;",
@@ -532,7 +535,7 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
     for dy, slist in sorted(sh_by_dy.items()):
         cname = f"SH_DY_{'m' if dy < 0 else 'p'}{abs(dy)}"
         fea.append(cls(cname, sorted(slist)))
-        for p in range(5):
+        for p in range(6):
             dy_rules.append(f"  pos @{cname} {' '.join(['@REF_ALL'] * p)} @REF_ALL' <0 {dy} 0 0>;")
     fea += ["lookup pos_dy useExtension {", *dy_rules, "} pos_dy;"]
 
@@ -540,7 +543,7 @@ def compile_font(shields_path: Path, shapes_path: Path, icons_dir: Path, font_pa
     for w, slist in sorted(sh_by_w.items()):
         cname = f"SH_W{w}"
         fea.append(cls(cname, sorted(slist)))
-        for n in (1, 2, 3, 4, 5):
+        for n in (1, 2, 3, 4, 5, 6):
             adv = ADV_NORMAL if n <= 2 else ADV_NARROW
             x0 = int(round((w - n * adv) / 2))
             d_sh, d_last = -(w - x0), w - x0 - n * adv
