@@ -290,6 +290,7 @@ impl RenderOrchestrator {
         let Some(pass) = self.shadow_pass.pass(gpu, parameters.context) else {
             return;
         };
+        let skips_before = parameters.context.pending_build_skips();
         // Full [0, 1] depth range and translucent-only selection so both opaque
         // and translucent casters render in a single depth-only pass.
         let mut state = crate::render::paint_parameters::PassState::new(
@@ -305,6 +306,8 @@ impl RenderOrchestrator {
         }) {
             self.shadow_pass.invalidate();
             parameters.context.fail(format!("Rendering the shadow map pass failed: {error}"));
+        } else if parameters.context.pending_build_skips() != skips_before {
+            self.shadow_pass.invalidate();
         } else {
             self.shadow_pass.finish_pass();
         }

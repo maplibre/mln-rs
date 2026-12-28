@@ -504,6 +504,7 @@ impl RenderTerrain {
             self.ground_depth.invalidate();
             return;
         };
+        let skips_before = parameters.context.pending_build_skips();
         let state = crate::render::paint_parameters::PassState::new(
             crate::render::pass::Pass::Translucent,
             crate::render::paint_parameters::LayerDepthLayout::default(),
@@ -514,6 +515,8 @@ impl RenderTerrain {
         }) {
             self.ground_depth.invalidate();
             parameters.context.fail(format!("Rendering the ground's pass failed: {error}"));
+        } else if parameters.context.pending_build_skips() != skips_before {
+            self.ground_depth.invalidate();
         } else if let Some(elevation) = &self.elevation {
             self.ground_depth.mark_rendered(
                 parameters.view().clone(),

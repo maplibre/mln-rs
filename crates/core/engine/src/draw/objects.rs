@@ -591,12 +591,16 @@ impl DrawObjects {
         drawn.is_ok()
     }
 
-    /// The shader the objects draw with, made through `gpu` on first use.
-    fn shader_id(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<ShaderId, GpuError> {
-        match self.shader_id {
-            Some(id) => Ok(id),
-            None => Ok(*self.shader_id.insert(context.shader(gpu, &self.shader)?)),
+    /// The shader the objects draw with, made through `gpu` on first use, or
+    /// `Ok(None)` when non-blocking builds are active and it is still compiling.
+    fn shader_id(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<Option<ShaderId>, GpuError> {
+        if let Some(id) = self.shader_id {
+            return Ok(Some(id));
         }
+        let Some(id) = context.try_shader(gpu, &self.shader)? else {
+            return Ok(None);
+        };
+        Ok(Some(*self.shader_id.insert(id)))
     }
 
     /// The pipeline the objects drew with in `variant`, or the key of the
@@ -648,7 +652,9 @@ impl DrawObjects {
         if self.draws_nothing(ranges) {
             return Ok(());
         }
-        let shader_id = self.shader_id(gpu, context)?;
+        let Some(shader_id) = self.shader_id(gpu, context)? else {
+            return Ok(());
+        };
         let variant = PipelineVariant {
             primitive: self.mode.kind,
             depth: pass.depth,
@@ -691,7 +697,9 @@ impl DrawObjects {
         if self.draws_nothing(at_ranges.as_ref()) {
             return Ok(());
         }
-        let shader_id = self.shader_id(gpu, context)?;
+        let Some(shader_id) = self.shader_id(gpu, context)? else {
+            return Ok(());
+        };
         let mode = self.mode;
         let variant = PipelineVariant {
             primitive: mode.kind,

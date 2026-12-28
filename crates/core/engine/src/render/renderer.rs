@@ -773,6 +773,9 @@ impl Encoder {
         let wants_msaa = requested_samples > 1 && !image.keeps_depth && image.targets.color.is_some();
         let composites_with_frame_depth = (wants_msaa && image.targets.depth_stencil.is_some())
             || (image.depth_stencil.is_some() && image.depth_attachable_to_any_color);
+        self.context.begin_nonblocking_builds(
+            update_parameters.mode == crate::MapMode::Continuous && update_parameters.still_image.is_none(),
+        );
         let mut parameters = PaintParameters::new(
             &mut self.context,
             &mut self.clip_masks,
@@ -948,13 +951,18 @@ impl Encoder {
             parameters.context.fail(format!("Ending the frame's pass failed: {error}"));
         }
         let error = parameters.context.device().take_failure().map(Error::failed);
+        let pending_builds = parameters.context.end_nonblocking_builds();
         drop(parameters);
 
         self.timings.layers = layers_updated - uploaded;
         self.timings.upload = (uploaded - start) + (layers_uploaded - layers_updated);
         self.frame_transform = Some(frame_transform);
-        let repaint = frame.repaint.merge(orchestrator.terrain().drape_repaint()).merge(prepare_repaint);
-        let mode = if frame.loaded && sources_ready { RenderMode::Full } else { RenderMode::Partial };
+        let mut repaint = frame.repaint.merge(orchestrator.terrain().drape_repaint()).merge(prepare_repaint);
+        if pending_builds {
+            repaint = repaint.merge(Repaint::Now);
+        }
+        let mode =
+            if frame.loaded && sources_ready && !pending_builds { RenderMode::Full } else { RenderMode::Partial };
         let (placement_changed, started, symbols_started) =
             (frame.placement_changed, frame.started, frame.symbols_started);
         orchestrator.recycle_tile_projections(frame);

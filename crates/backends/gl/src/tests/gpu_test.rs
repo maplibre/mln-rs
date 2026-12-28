@@ -704,6 +704,34 @@ fn a_program_that_does_not_build_is_refused_with_the_log_of_the_step_that_failed
 }
 
 #[test]
+fn try_create_shader_completes_valid_and_refuses_invalid_programs() {
+    let Some(mut gpu) = gpu() else {
+        return;
+    };
+    let poll = |gpu: &mut GlGpu, key: &ShaderKey| -> Result<ShaderId, GpuError> {
+        loop {
+            if let Some(id) = gpu.try_create_shader(key)? {
+                return Ok(id);
+            }
+            std::thread::yield_now();
+        }
+    };
+
+    let valid = ShaderKey::new(&BACKGROUND);
+    drop(gpu.prepare_shader(&valid));
+    let shader = poll(&mut gpu, &valid).expect("valid program completes");
+    gpu.destroy(ResourceId::Shader(shader)).unwrap();
+
+    let uncompiled = poll(&mut gpu, &ShaderKey::new(&UNCOMPILED)).unwrap_err();
+    assert!(matches!(uncompiled, GpuError::Invalid(ref msg) if msg.starts_with("UncompiledShader doesn't compile: ")));
+
+    let unlinked_key = ShaderKey::new(&UNLINKED);
+    drop(gpu.prepare_shader(&unlinked_key));
+    let unlinked = poll(&mut gpu, &unlinked_key).unwrap_err();
+    assert!(matches!(unlinked, GpuError::Invalid(ref msg) if msg.starts_with("UnlinkedShader doesn't link: ")));
+}
+
+#[test]
 fn dynamic_images_match_the_row_order_of_static_uploads() {
     let Some(mut gpu) = gpu() else { return };
     let size = Size::new(2, 2);

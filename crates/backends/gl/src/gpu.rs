@@ -949,8 +949,12 @@ impl GlGpu {
                 shader_tile_clip: false,
                 sample_counts,
             };
-            let builds_ahead = (has("KHR_parallel_shader_compile") || has("ARB_parallel_shader_compile"))
-                && !quirks.builds_inside_calls;
+            #[cfg(target_family = "wasm")]
+            let has_parallel_compile =
+                context.webgl2().get_extension("KHR_parallel_shader_compile").ok().flatten().is_some();
+            #[cfg(not(target_family = "wasm"))]
+            let has_parallel_compile = has("KHR_parallel_shader_compile") || has("ARB_parallel_shader_compile");
+            let builds_ahead = has_parallel_compile && !quirks.builds_inside_calls;
             #[cfg(not(target_family = "wasm"))]
             if builds_ahead {
                 // As many threads as the driver has for it: some start with
@@ -2278,6 +2282,37 @@ impl Gpu for GlGpu {
             }
         })?;
         Ok(self.shaders.insert(program))
+    }
+
+    fn try_create_shader(&mut self, key: &ShaderKey) -> Result<Option<ShaderId>, GpuError> {
+        if !self.builds_ahead {
+            return self.create_shader(key).map(Some);
+        }
+        #[cfg(target_family = "wasm")]
+        if self.context.lost() {
+            return self.create_shader(key).map(Some);
+        }
+        let highp_fragment = self.highp_fragment();
+        let complete = {
+            let mut current = self.enter();
+            let gpu = &mut *current;
+            let object = if let Some(build) = gpu.prepared.get(key) {
+                build.object
+            } else {
+                let build = gpu.start_build(key, highp_fragment)?;
+                let object = build.object;
+                gpu.prepared.insert(key.clone(), build);
+                object
+            };
+            // SAFETY: `self.builds_ahead` is only true when
+            // `KHR_parallel_shader_compile` or `ARB_parallel_shader_compile`
+            // is enabled on this context, and `object` is a live program.
+            unsafe { gpu.context.gl().get_program_completion_status(object) }
+        };
+        if !complete {
+            return Ok(None);
+        }
+        self.create_shader(key).map(Some)
     }
 
     fn prepares_shaders(&self) -> bool {

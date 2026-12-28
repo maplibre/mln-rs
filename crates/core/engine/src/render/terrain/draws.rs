@@ -332,7 +332,13 @@ impl TerrainDraws {
         let surface_shader = context.shader_key(&programs::TERRAIN, Uniforms::default(), variant);
         let depth_shader = context.shader_key(&programs::TERRAIN_DEPTH, Uniforms::default(), variant);
         let shaders = [surface_shader, depth_shader];
-        let mut check = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ()));
+        let mut ready = true;
+        let mut check = shaders.iter().try_for_each(|shader| {
+            if context.try_shader(gpu, shader)?.is_none() {
+                ready = false;
+            }
+            Ok(())
+        });
         if check.is_ok() && (shadows || lighting) {
             let mut active = shaders[0].clone();
             if shadows {
@@ -341,7 +347,11 @@ impl TerrainDraws {
             if lighting {
                 active = active.with_define(TERRAIN_LIGHTING);
             }
-            check = context.shader(gpu, &active).map(|_| ());
+            check = context.try_shader(gpu, &active).map(|id| {
+                if id.is_none() {
+                    ready = false;
+                }
+            });
         }
         if let Err(error) = check {
             if !self.failed {
@@ -351,7 +361,7 @@ impl TerrainDraws {
             return None;
         }
         self.failed = false;
-        Some(shaders)
+        ready.then_some(shaders)
     }
 
     /// Uploads the meshes of the frame's draws.

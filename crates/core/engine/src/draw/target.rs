@@ -129,6 +129,7 @@ impl Target {
                 return;
             }
         };
+        let skips_before = parameters.context.pending_build_skips();
         let state = crate::render::paint_parameters::PassState::new(
             Pass::Opaque,
             crate::render::paint_parameters::LayerDepthLayout::for_groups(1, parameters.needs_horizon_depth_span()),
@@ -144,7 +145,7 @@ impl Target {
             drawn
         });
         let drawn = match result {
-            Ok(drawn) => drawn,
+            Ok(drawn) => drawn && parameters.context.pending_build_skips() == skips_before,
             Err(error) => {
                 parameters.context.fail(format!("Rendering a render target's pass failed: {error}"));
                 false

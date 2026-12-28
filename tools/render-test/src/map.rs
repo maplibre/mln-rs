@@ -332,6 +332,10 @@ impl EngineMap {
             if frame.mode == RenderMode::Full {
                 return Ok(());
             }
+            if frame.needs_repaint {
+                idle_frames = 0;
+                std::thread::yield_now();
+            }
         }
     }
 

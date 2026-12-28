@@ -99,7 +99,7 @@ fn main() -> @location(0) vec4<f32> {
 
 /// The tests' layers' program, of WebGPU alone: a mesh of tile positions in
 /// one color.
-static TEST: Program = Program {
+pub(crate) static TEST: Program = Program {
     name: "TestShader",
     buffers: &[ProgramBuffer::uniform::<TestPropsUBO>("props", 0, Stages::Fragment)],
     paint_params: None,
@@ -137,7 +137,7 @@ fn square(res: &mut Resources<'_>, projection_variant: ProjectionVariant) -> Mes
 }
 
 /// The square of a tile, of `shader`, a variant of the test program.
-fn square_of(res: &mut Resources<'_>, shader: ShaderKey) -> Mesh {
+pub(crate) fn square_of(res: &mut Resources<'_>, shader: ShaderKey) -> Mesh {
     let vertices = RenderStaticData::tile_vertices();
     let vertices: Vec<TestVertex> = vertices.into_iter().map(|pos| TestVertex { pos }).collect();
     let buffer = res.vertices(&vertices);

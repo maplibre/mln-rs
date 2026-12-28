@@ -553,10 +553,10 @@ impl LayerComposite {
         };
         let shader_id = match self.shader_id {
             Some(id) => id,
-            None => match context.shader(gpu, shader) {
-                Ok(id) => *self.shader_id.insert(id),
-                // A shader that fails here fails again in the composite.
-                Err(_) => return,
+            None => match context.try_shader(gpu, shader) {
+                Ok(Some(id)) => *self.shader_id.insert(id),
+                // A shader still compiling or failing here is retried in the composite.
+                Ok(None) | Err(_) => return,
             },
         };
         context.prepare_pipeline(gpu, quad_pipeline_key(shader_id, blend, depth, frame), spawn);
@@ -577,10 +577,10 @@ impl LayerComposite {
         let targets = TargetFormats::single(Some(frame.formats.color), None);
         let shader_id = match self.shader_id {
             Some(id) => id,
-            None => match context.shader(gpu, shader) {
-                Ok(id) => *self.shader_id.insert(id),
-                // A shader that fails here fails again in the copy.
-                Err(_) => return,
+            None => match context.try_shader(gpu, shader) {
+                Ok(Some(id)) => *self.shader_id.insert(id),
+                // A shader still compiling or failing here is retried in the copy.
+                Ok(None) | Err(_) => return,
             },
         };
         let key = quad_pipeline_key(shader_id, BlendFunction::Replace, DepthMode::disabled(), targets);
@@ -678,7 +678,10 @@ impl LayerComposite {
         let DrawTarget { targets, scissor } = draw_target;
         let shader_id = match self.shader_id {
             Some(id) => id,
-            None => *self.shader_id.insert(context.shader(gpu, shader)?),
+            None => match context.try_shader(gpu, shader)? {
+                Some(id) => *self.shader_id.insert(id),
+                None => return Ok(()),
+            },
         };
 
         // The pipeline before the bindings, which can cost less after it

@@ -275,10 +275,10 @@ impl ClipMasks {
         }
         let shader_id = match self.shader_id {
             Some(id) => id,
-            None => match context.shader(gpu, shader) {
-                Ok(id) => *self.shader_id.insert(id),
-                // A shader that fails here fails again in the draw.
-                Err(_) => return,
+            None => match context.try_shader(gpu, shader) {
+                Ok(Some(id)) => *self.shader_id.insert(id),
+                // A shader still compiling or failing here is retried in the draw.
+                Ok(None) | Err(_) => return,
             },
         };
         if let Some(id) = context.prepare_pipeline(gpu, pipeline_key(shader_id, self.cull(), targets), spawn) {
@@ -305,7 +305,10 @@ impl ClipMasks {
         let targets = target.targets;
         let shader_id = match self.shader_id {
             Some(id) => id,
-            None => *self.shader_id.insert(context.shader(gpu, shader)?),
+            None => match context.try_shader(gpu, shader)? {
+                Some(id) => *self.shader_id.insert(id),
+                None => return Ok(()),
+            },
         };
 
         // The pipeline before the bindings, which can cost less after it
@@ -375,7 +378,9 @@ impl ClipMasks {
         let Some(clear) = &mut self.clear else {
             return Ok(());
         };
-        let shader = context.shader(gpu, &clear.shader)?;
+        let Some(shader) = context.try_shader(gpu, &clear.shader)? else {
+            return Ok(());
+        };
         // Before the bindings, as in `draw_in`.
         let pipeline = context.pipeline(gpu, &pipeline_key(shader, CullFaceMode::disabled(), target.targets))?;
         let made = context.global_uniform_buffers().epoch();

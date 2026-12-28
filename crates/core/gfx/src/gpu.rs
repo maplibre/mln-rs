@@ -1360,6 +1360,13 @@ pub trait Gpu {
     /// Compiles the program of `key`. Fails with [`GpuError::Unsupported`]
     /// for a program the backend has no source for.
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError>;
+    /// Like [`create_shader`](Self::create_shader), but returns `Ok(None)`
+    /// without blocking when the backend supports non-blocking completion
+    /// queries and `key`'s build is still in flight. Backends without
+    /// non-blocking polling compile synchronously via `create_shader`.
+    fn try_create_shader(&mut self, key: &ShaderKey) -> Result<Option<ShaderId>, GpuError> {
+        self.create_shader(key).map(Some)
+    }
     /// Starts compiling the program of `key` ahead of a
     /// [`create_shader`](Self::create_shader) of it, for a caller that
     /// expects to draw with it: returns the part of the compile the backend

@@ -92,6 +92,14 @@ pub(crate) struct FakeGpu {
     pipeline_jobs_ran: Arc<AtomicUsize>,
     /// What fails to build from now on, and with what error.
     failing: Option<(Build, GpuError)>,
+    /// Whether `try_create_shader` reports shaders as still compiling until
+    /// completed via [`complete_shaders`](Self::complete_shaders) or
+    /// [`complete_shaders_matching`](Self::complete_shaders_matching).
+    defer_shaders: bool,
+    /// Shaders currently deferred by `try_create_shader`.
+    deferred_shaders: HashSet<ShaderKey>,
+    /// Shaders promoted to ready while `defer_shaders` stays active.
+    completed_shaders: HashSet<ShaderKey>,
     buffers: SlotMap<BufferId, BufferInfo>,
     /// The bytes written to each buffer, zeros where nothing was.
     buffer_bytes: HashMap<BufferId, Vec<u8>>,
@@ -189,6 +197,34 @@ impl FakeGpu {
     /// Makes every build of `what` fail with `error` from now on.
     pub(crate) fn fail_builds(&mut self, what: Build, error: GpuError) {
         self.failing = Some((what, error));
+    }
+
+    /// Configures whether [`Gpu::try_create_shader`] defers shader creation
+    /// until completed.
+    pub(crate) fn defer_shaders(&mut self, defer: bool) {
+        self.defer_shaders = defer;
+        if !defer {
+            self.deferred_shaders.clear();
+            self.completed_shaders.clear();
+        }
+    }
+
+    /// Marks all deferred shaders complete and disables further deferral.
+    pub(crate) fn complete_shaders(&mut self) {
+        self.defer_shaders(false);
+    }
+
+    /// Marks deferred shaders matching `predicate` complete while keeping
+    /// non-matching shaders deferred.
+    pub(crate) fn complete_shaders_matching(&mut self, mut predicate: impl FnMut(&ShaderKey) -> bool) {
+        self.deferred_shaders.retain(|key| {
+            if predicate(key) {
+                self.completed_shaders.insert(key.clone());
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Makes it prepare no pipelines from now on
@@ -355,6 +391,15 @@ impl Gpu for FakeGpu {
         self.build_failure(Build::Shaders)?;
         self.shaders_made += 1;
         Ok(self.shaders.insert(()))
+    }
+
+    fn try_create_shader(&mut self, key: &ShaderKey) -> Result<Option<ShaderId>, GpuError> {
+        if self.defer_shaders && !self.completed_shaders.contains(key) {
+            self.deferred_shaders.insert(key.clone());
+            return Ok(None);
+        }
+        self.deferred_shaders.remove(key);
+        self.create_shader(key).map(Some)
     }
 
     fn prepares_shaders(&self) -> bool {

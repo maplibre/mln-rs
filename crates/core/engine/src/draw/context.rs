@@ -54,6 +54,16 @@ pub struct Context {
     /// The keys whose compiles [`prepare_shaders`](Self::prepare_shaders)
     /// started, until [`release_shaders`](Self::release_shaders).
     prepared: HashSet<ShaderKey>,
+    /// Whether draws in the current frame poll shader builds non-blockingly
+    /// instead of stalling on in-flight compiles.
+    nonblocking_builds: bool,
+    /// Shaders found still compiling in the current frame; checked once per
+    /// frame rather than re-polling the GPU on every draw.
+    pending_shaders: HashSet<ShaderKey>,
+    /// Monotonic counter incremented each time a draw skips a deferred build.
+    /// Cached passes compare snapshots before and after drawing so incomplete
+    /// results are never cached.
+    pending_build_skips: u32,
     /// Why the shader of each key that the backend refused to build failed,
     /// until [`forget_failed_builds`](Self::forget_failed_builds).
     failed_shaders: HashMap<ShaderKey, GpuError>,
@@ -108,6 +118,9 @@ impl Context {
             samplers: HashMap::default(),
             shaders: HashMap::default(),
             prepared: HashSet::default(),
+            nonblocking_builds: false,
+            pending_shaders: HashSet::default(),
+            pending_build_skips: 0,
             failed_shaders: HashMap::default(),
             pipelines: HashMap::default(),
             prepared_pipelines: HashSet::default(),
@@ -533,19 +546,62 @@ impl Context {
         }
     }
 
+    /// Configures whether draws in this frame poll shader builds
+    /// non-blockingly and resets the per-frame pending set.
+    pub(crate) fn begin_nonblocking_builds(&mut self, nonblocking: bool) {
+        self.nonblocking_builds = nonblocking;
+        self.pending_shaders.clear();
+    }
+
+    /// Ends this frame's non-blocking build window and returns whether any
+    /// build was deferred during the frame.
+    pub(crate) fn end_nonblocking_builds(&mut self) -> bool {
+        self.nonblocking_builds = false;
+        let had_pending = !self.pending_shaders.is_empty();
+        self.pending_shaders.clear();
+        had_pending
+    }
+
+    /// Monotonic count of draws skipped because a deferred build was not ready.
+    #[must_use]
+    pub(crate) fn pending_build_skips(&self) -> u32 {
+        self.pending_build_skips
+    }
+
     /// The shader of `key`, made through `gpu` on first use. A shader that
     /// the backend refuses to build fails the same way at each later use,
     /// without another build, until
     /// [`forget_failed_builds`](Self::forget_failed_builds); one that fails
     /// for lack of memory is built again at the next use.
     pub(crate) fn shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<ShaderId, GpuError> {
+        self.shader_in(gpu, key, false)?
+            .ok_or_else(|| GpuError::Invalid("synchronous shader build returned none".to_owned()))
+    }
+
+    /// Like [`shader`](Self::shader), but returns `Ok(None)` without blocking
+    /// while non-blocking builds are active and the backend reports `key`'s
+    /// compile is still in flight.
+    pub(crate) fn try_shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<Option<ShaderId>, GpuError> {
+        self.shader_in(gpu, key, self.nonblocking_builds)
+    }
+
+    fn shader_in(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        key: &ShaderKey,
+        nonblocking: bool,
+    ) -> Result<Option<ShaderId>, GpuError> {
         if let Some(&shader) = self.shaders.get(key) {
-            return Ok(shader);
+            return Ok(Some(shader));
         }
         if let Some(error) = self.failed_shaders.get(key) {
             return Err(error.clone());
         }
-        let was_prepared = self.prepared.remove(key);
+        if nonblocking && self.pending_shaders.contains(key) {
+            self.pending_build_skips = self.pending_build_skips.wrapping_add(1);
+            return Ok(None);
+        }
+        let was_prepared = self.prepared.contains(key);
         if gpu.prepares_shaders() && !was_prepared {
             tracing::debug!(
                 target: log_target::RENDER,
@@ -554,13 +610,27 @@ impl Context {
                 "A draw compiles a shader that no layer prepared"
             );
         }
-        let shader = gpu.create_shader(key).inspect_err(|error| {
-            if refused(error) {
-                self.failed_shaders.insert(key.clone(), error.clone());
+        let result = if nonblocking { gpu.try_create_shader(key) } else { gpu.create_shader(key).map(Some) };
+        match result {
+            Ok(Some(shader)) => {
+                self.prepared.remove(key);
+                self.shaders.insert(key.clone(), shader);
+                Ok(Some(shader))
             }
-        })?;
-        self.shaders.insert(key.clone(), shader);
-        Ok(shader)
+            Ok(None) => {
+                self.prepared.insert(key.clone());
+                self.pending_shaders.insert(key.clone());
+                self.pending_build_skips = self.pending_build_skips.wrapping_add(1);
+                Ok(None)
+            }
+            Err(error) => {
+                self.prepared.remove(key);
+                if refused(&error) {
+                    self.failed_shaders.insert(key.clone(), error.clone());
+                }
+                Err(error)
+            }
+        }
     }
 
     /// The buffers every draw binds, at the ids they bind at, which the
@@ -714,6 +784,7 @@ impl Context {
     /// the backend refused to build. Draws made later make new ones.
     pub(crate) fn release_shaders(&mut self) {
         self.prepared.clear();
+        self.pending_shaders.clear();
         self.prepared_pipelines.clear();
         self.forget_failed_builds();
         let queue = &self.device.queue;

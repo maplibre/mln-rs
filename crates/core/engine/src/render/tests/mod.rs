@@ -89,7 +89,7 @@ pub(super) fn style_of(json: &str) -> Style {
     style_with_registry(&crate::tests::registry(), json)
 }
 
-fn style_with_registry(registry: &crate::Registry, json: &str) -> Style {
+pub(super) fn style_with_registry(registry: &crate::Registry, json: &str) -> Style {
     let parsed = Style::from_json(registry.style(), json).expect("the style");
     let mut style = Style::new(Arc::clone(registry.style()));
     for source in parsed.sources().iter() {

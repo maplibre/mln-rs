@@ -1453,6 +1453,10 @@ impl Drapes {
                     continue;
                 };
                 let (depth_stencil, size) = (depth_stencil.id(), Size::new(*side, *side));
+                // Snapshot before dependent target passes too so a deferred
+                // prepare shader (e.g. hillshade) prevents caching a drape
+                // drawn from an incomplete target.
+                let skips_before = parameters.context.pending_build_skips();
                 // The targets of the layers' draws, which they sample.
                 for layer in layers.iter_mut() {
                     layer.draws.render_targets(gpu, parameters);
@@ -1526,7 +1530,9 @@ impl Drapes {
                     .and_then(|presented| presented);
                 match drawn_pass.and_then(|()| parameters.context.generate_mipmaps(gpu, texture)) {
                     Ok(()) => {
-                        *drawn = Some(std::mem::take(key));
+                        if parameters.context.pending_build_skips() == skips_before {
+                            *drawn = Some(std::mem::take(key));
+                        }
                         parameters.context.rendering_stats().terrain.drapes_drawn += 1;
                     }
                     Err(error) => parameters.context.fail(format!("Drawing a drape failed: {error}")),
