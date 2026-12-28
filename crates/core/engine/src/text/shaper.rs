@@ -286,16 +286,20 @@ impl Shaper {
         Some(GlyphID::with_type(self.face.glyph_of(c)?, self.font))
     }
 
-    /// The glyph's coverage at 24 px, before the signed distance field, or its
-    /// default-scale color bitmap.
+    /// Whether this glyph needs a bitmap chosen at the label's physical size.
+    #[must_use]
+    pub fn needs_strike(&self, glyph: GlyphID) -> bool {
+        self.face.needs_strike(glyph.code)
+    }
+
+    /// A scale-independent outline or a default-scale embedded bitmap.
     #[must_use]
     pub fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
         self.face.rasterize_glyph(glyph)
     }
 
-    /// Rasterizes a color glyph at the requested physical scale bucket (`1`,
-    /// `2`, `4`, or `8`), falling back to monochrome coverage if the glyph has
-    /// no color definition.
+    /// Selects an embedded bitmap at the requested physical scale bucket.
+    /// Outline glyphs share their representation across all scales.
     #[must_use]
     pub fn rasterize_color_glyph(&self, glyph: GlyphID, scale: u8) -> Glyph {
         self.face.rasterize_color_glyph(glyph, scale)

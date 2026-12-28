@@ -192,7 +192,7 @@ pub(crate) fn color_scales(mask: u8) -> impl Iterator<Item = u8> {
     COLOR_SCALE_BUCKETS.into_iter().filter(move |scale| mask & scale != 0)
 }
 
-/// An SDF or a stack of color planes. Leaving zero unused keeps
+/// An SDF, a vector program or a stack of color planes. Leaving zero unused keeps
 /// `Option<GlyphPosition>` the same size as `GlyphPosition` in the atlas.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, mln_wire::Wire)]
 pub struct GlyphPaint(NonZeroU32);
@@ -202,6 +202,28 @@ impl GlyphPaint {
     pub const SDF: Self = Self(NonZeroU32::MAX);
     /// A single RGBA bitmap with its own colors.
     pub const FIXED: Self = Self(NonZeroU32::MIN);
+
+    // A plane stack has no empty pairs below the highest nonzero pair. These
+    // sentinels fit the two 15-bit vertex fields and preserve the low
+    // fixed-color bit used to decide whether a transparent fill can draw.
+    /// A path filled with the text color.
+    pub const OUTLINE: Self = Self(NonZeroU32::new(0x2000_0000).unwrap());
+    /// A paint graph containing palette colors.
+    pub const PAINTED: Self = Self(NonZeroU32::new(0x2000_0001).unwrap());
+
+    /// A paint graph using only the text foreground.
+    pub const FOREGROUND: Self = Self(NonZeroU32::new(0x2000_0002).unwrap());
+
+    #[must_use]
+    pub fn is_vector(self) -> bool {
+        matches!(self, Self::OUTLINE | Self::PAINTED | Self::FOREGROUND)
+    }
+
+    /// Room for the outline's halo and anti-aliasing, in layout units.
+    #[must_use]
+    pub fn vector_padding(self) -> u16 {
+        if self == Self::OUTLINE { 8 } else { 1 }
+    }
 
     pub(crate) fn from_planes(planes: u32) -> Self {
         NonZeroU32::new(planes).map_or(Self::SDF, Self)
@@ -216,6 +238,9 @@ impl GlyphPaint {
     /// Number of equally sized planes in the padded atlas rectangle.
     #[must_use]
     pub fn plane_count(self) -> u16 {
+        if self.is_vector() {
+            return 1;
+        }
         (self.planes().max(1).ilog2() / 2 + 1) as u16
     }
 
@@ -225,7 +250,7 @@ impl GlyphPaint {
         self.planes() & 0x5555_5555 != 0
     }
 
-    /// Zero for an SDF. Color glyphs have two bits per RGBA atlas plane,
+    /// The vector tag, zero for an SDF, or two bits per RGBA atlas plane,
     /// bottom paint first. 1 is fixed color, 2 is foreground coverage,
     /// 3 adds the next plane's foreground weight to a gradient's fixed
     /// contribution before compositing.
@@ -244,7 +269,7 @@ pub struct GlyphMetrics {
     pub advance: u32,
     /// Horizontal and vertical ratios of bitmap texels to logical 24 px/em
     /// glyph units (`[1.0, 1.0]` for standard 24 px SDF glyphs, `[2.0, 2.0]`
-    /// for 48 px local glyphs, `[s, s]` for demand-scaled `COLR` glyphs, or
+    /// for 48 px local glyphs, or
     /// `[ppem_x / 24.0, ppem_y / 24.0]` for bitmap color strikes).
     pub texture_scale: [f32; 2],
     pub paint: GlyphPaint,
@@ -274,15 +299,16 @@ impl GlyphMetrics {
     }
 }
 
-/// A glyph's pixel data: a single-channel coverage or SDF bitmap, or a
-/// premultiplied RGBA color bitmap.
+/// The bytes uploaded to an atlas for one glyph.
 #[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
 pub enum GlyphBitmap {
     /// Coverage before SDF conversion, or a signed distance field with border
     /// (`Glyph::BORDER_SIZE`).
     Alpha(AlphaImage),
-    /// Premultiplied RGBA pixels of a color glyph (`COLRv0`/`COLRv1`).
+    /// Premultiplied RGBA pixels of a bitmap strike.
     Color(PremultipliedImage),
+    /// Packed curve and paint words in an RGBA8 atlas rectangle.
+    Vector { size: Size, data: Vec<u8> },
 }
 
 impl Default for GlyphBitmap {
@@ -297,6 +323,12 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => image.valid(),
             GlyphBitmap::Color(image) => image.valid(),
+            GlyphBitmap::Vector { size, data } => {
+                size.width > 0
+                    && size.height > 0
+                    && u64::from(size.width) * u64::from(size.height) == (data.len() / 4) as u64
+                    && data.len().is_multiple_of(4)
+            }
         }
     }
 
@@ -305,6 +337,7 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => image.size,
             GlyphBitmap::Color(image) => image.size,
+            GlyphBitmap::Vector { size, .. } => *size,
         }
     }
 
@@ -313,37 +346,37 @@ impl GlyphBitmap {
         match self {
             GlyphBitmap::Alpha(image) => &image.data,
             GlyphBitmap::Color(image) => &image.data,
+            GlyphBitmap::Vector { data, .. } => data,
         }
     }
 
     #[must_use]
     pub fn is_color(&self) -> bool {
-        matches!(self, GlyphBitmap::Color(_))
+        !matches!(self, GlyphBitmap::Alpha(_))
     }
 
     #[must_use]
     pub fn as_alpha(&self) -> Option<&AlphaImage> {
         match self {
             GlyphBitmap::Alpha(image) => Some(image),
-            GlyphBitmap::Color(_) => None,
+            GlyphBitmap::Color(_) | GlyphBitmap::Vector { .. } => None,
         }
     }
 
     #[must_use]
     pub fn as_color(&self) -> Option<&PremultipliedImage> {
         match self {
-            GlyphBitmap::Alpha(_) => None,
+            GlyphBitmap::Alpha(_) | GlyphBitmap::Vector { .. } => None,
             GlyphBitmap::Color(image) => Some(image),
         }
     }
 }
 
-/// A glyph's bitmap and metrics.
+/// A glyph's atlas data and metrics.
 #[derive(Clone, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct Glyph {
     pub id: GlyphID,
-    /// A signed distance field of the glyph with a border (`BORDER_SIZE`), or
-    /// premultiplied RGBA pixels for a color glyph.
+    /// The atlas payload. Its size can differ from the drawn bounds.
     pub bitmap: GlyphBitmap,
     pub metrics: GlyphMetrics,
 }
@@ -823,7 +856,7 @@ pub struct GlyphPosition {
     pub metrics: GlyphLayout,
 }
 
-/// The monochrome glyphs of a layout's font stacks: `None` for one that no
+/// The scale-independent glyphs of a layout's font stacks: `None` for one that no
 /// font has, or whose range failed to load.
 pub type MonochromeGlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Option<GlyphPosition>>>;
 
@@ -833,8 +866,8 @@ pub type MonochromeGlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Opti
 /// atlas.
 pub type ColorGlyphPositions = VecMap<FontStackHash, BTreeMap<(GlyphID, u8), Option<GlyphPosition>>>;
 
-/// All atlas glyph positions for a layout: monochrome SDF glyphs on the alpha
-/// atlas page and RGBA color glyphs on the RGBA image page.
+/// All atlas glyph positions for a layout. SDFs use the alpha page,
+/// vector programs and embedded bitmaps use the RGBA page.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct GlyphPositions {
     pub glyphs: MonochromeGlyphPositions,

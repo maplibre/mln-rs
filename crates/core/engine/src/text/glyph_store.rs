@@ -355,10 +355,10 @@ impl ColorGlyphCache {
 
 /// What a tile's glyph dependencies resolved to.
 pub(crate) struct ResolvedGlyphs {
-    /// The monochrome glyphs, the shaped glyphs of font-face text included:
+    /// The scale-independent glyphs, including painted paths:
     /// `None` for one that no font has or whose range failed.
     pub(crate) glyphs: GlyphMap,
-    /// The RGBA color glyphs (`COLR`/`sbix`/`CBDT`), keyed by `(GlyphID, scale)`.
+    /// The RGBA color glyphs (`sbix`/`CBDT`), keyed by `(GlyphID, scale)`.
     pub(crate) color_glyphs: ColorGlyphMap,
     /// The shaping of the font-face text.
     pub(crate) shaping: ShapeResults,
@@ -415,10 +415,10 @@ pub(crate) struct GlyphStore {
     /// request each answers.
     deferred_responses: Vec<(FontData, FontStack, GlyphRange, u64)>,
     shapers: Shapers,
-    /// A face glyph is either an SDF shared by all sizes or a color glyph
+    /// A face glyph is either shared by all sizes or a bitmap strike
     /// (`None`) whose bitmaps live in the bounded cache below.
     face_glyphs: HashMap<GlyphID, Option<Arc<Glyph>>>,
-    /// Color glyphs (`COLR`/`sbix`/`CBDT`) rasterized from font faces and
+    /// Color glyphs (`sbix`/`CBDT`) rasterized from font faces and
     /// device fonts, keyed by `(GlyphID, scale)` in a byte-bounded LRU cache
     /// shared across font stacks.
     color_glyphs: ColorGlyphCache,
@@ -1151,9 +1151,8 @@ impl GlyphStore {
         ShapeOutcome::Ready(results)
     }
 
-    /// Classifies and batch-rasterizes new glyphs produced by `shaping`,
-    /// populating monochrome glyphs into `glyphs` and RGBA requests into
-    /// `colors`.
+    /// Prepares scale-independent glyphs together and defers bitmap strikes
+    /// until their requested sizes are known.
     fn rasterize_shaped_glyphs(
         &mut self,
         shaping: &ShapeResults,

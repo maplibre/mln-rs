@@ -278,6 +278,9 @@ pub(crate) fn glyph_quads(
                         let buf = f32::from(ImagePosition::PADDING) / image.pixel_ratio;
                         ([buf, buf], image.pixel_ratio, image.sdf, Some(image.display_size()[0] as u32))
                     }
+                    PositionedContent::Glyph(_) if glyph.metrics.paint.is_vector() => {
+                        ([f32::from(glyph.metrics.paint.vector_padding()); 2], 1.0, false, None)
+                    }
                     PositionedContent::Glyph(_) if glyph.metrics.paint.is_color() => {
                         let padding = f32::from(ImagePosition::PADDING);
                         ([padding / scale_x, padding / scale_y], 1.0, false, None)

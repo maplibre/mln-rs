@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU16;
 
-use crate::text::glyph::{Glyph, GlyphFont};
+use crate::text::glyph::GlyphFont;
 use crate::text::{ShapeDirection, ShapedText, Shaper};
 
 const UNPOSITIONED_MARKS: &[u8] = include_bytes!("../../../tests/fixtures/unpositioned-marks.ttf");
@@ -18,15 +18,13 @@ fn inked_rows(text: &str) -> Vec<(f32, f32)> {
     let text: Vec<char> = text.chars().collect();
     let mut shaped = ShapedText::default();
     shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
-    let border = f32::from(Glyph::BORDER_SIZE);
     shaped
         .glyphs
         .iter()
         .map(|glyph| {
             let metrics = shaper.rasterize_glyph(glyph.id).metrics;
-            // The bitmap has a border on each side, and y offsets grow down.
-            let top = metrics.top - border - glyph.adjust.y_offset;
-            (top - (metrics.height as f32 - 2.0 * border), top)
+            let top = metrics.top - glyph.adjust.y_offset;
+            (top - metrics.height as f32, top)
         })
         .collect()
 }

@@ -3,8 +3,10 @@
 
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
-const SYMBOL_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["ground_depth", "feature_rows"], ..GlslEsDeclarations::DEFAULT };
+const SYMBOL_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    highp_samplers: &["ground_depth", "feature_rows", "texture_icon"],
+    ..GlslEsDeclarations::DEFAULT
+};
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -53,6 +55,7 @@ macro_rules! symbol_vertex {
         decls: $decls:expr,
         early_cull: $early_cull:expr,
         pos_offset: $pos_offset:expr,
+        $(inset: $inset:expr,)?
         texsize: $texsize:expr,
         tail: $tail:expr,
     ) => {
@@ -221,8 +224,9 @@ void main() {
     }
 #endif
     vec2 posOffset = ",
-            $pos_offset,
-            r";
+            $pos_offset, ";",
+            $($inset,)?
+            r"
     // Write `gl_Position` once: Intel HD 4000/4600 ANGLE drivers miscompile
     // multiple assignments to `gl_Position`.
     vec4 pos = MLN_drawableVector_coord_matrix * vec4(projected_pos.xy / projected_pos.w + rotation_matrix * posOffset * projectionScaling, z, 1.0);
@@ -372,8 +376,8 @@ macro_rules! text_and_icon_cull {
         concat!(
             symbol_sdf_instance!(),
             r"    bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
-    if (is_halo && is_icon) {
+    // Only monochrome outlines in the RGBA atlas draw a halo.
+    if (is_halo && is_icon && (int(a_pixeloffset.y) != 16384 || int(a_pixeloffset.x) != 0)) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
     }
@@ -384,7 +388,26 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (v_planes != 0u) {
+        r"    vec2 local = v_tex * MLN_drawableVector_texsize_icon;
+    vec2 scale = vec2(1.0,1.0) / max(fwidth(local), vec2(0.00001,0.00001));
+    if (v_planes >= 0x20000000u && v_planes <= 0x20000002u) {
+        ivec2 origin = ivec2(round(v_tex_origin * MLN_drawableVector_texsize_icon));
+        vec4 shaded;
+        if (v_planes == 0x20000000u) {
+            vec2 p = local - 8.0;
+            float cov = pathCoverage(origin,0u,p,scale);
+            shaded = vec4(fill_color) * cov;
+            if (v_is_halo != 0) {
+                shaded = vec4(halo_color) * pathHalo(origin,p,6.0-8.0*float(v_halo_edge),max(8.0*float(v_gamma_scaled),0.0001),cov);
+            }
+        } else {
+            shaded = pathPaint(origin,local-1.0,scale,vec4(fill_color));
+        }
+        shaded *= opacity;
+        fragColor = mln_fog(mln_light(shaded, v_anchor.y, props.lighting_mix), v_anchor.x);
+        return;
+    }
+    if (v_planes != 0u) {
         highp vec4 texel = textureLod(u_texture_icon, uv, 0.0);
         highp vec4 shaded = v_planes == 2u ? vec4(fill_color) * texel.a : texel;
         if (v_planes > 2u) {
@@ -486,11 +509,49 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
         ),
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
+        inset: r"
+    // Screen-aligned outlines need only a one-pixel fringe beyond
+    // the paint. Retain the full margin under perspective.
+    if (is_icon && int(a_pixeloffset.y) == 16384 && int(a_pixeloffset.x) == 0 && pitch_with_map == 0) {
+        float pad = 1.0 / paintParams.pixel_ratio;
+        if (is_halo) {
+#if defined(HAS_UNIFORM_u_halo_width)
+            pad += props.text_halo_width;
+#else
+            pad = 8.0 * fontScale;
+#endif
+#if defined(HAS_UNIFORM_u_halo_blur)
+            pad += 1.19 * props.text_halo_blur;
+#else
+            pad = 8.0 * fontScale;
+#endif
+        }
+        float inset = max(0.0, 8.0 - pad / max(fontScale, 0.0001));
+        posOffset += vec2(a_pixeloffset.zw) * (inset * fontScale / 1024.0);
+        a_tex += sign(vec2(a_tex_origin) + 0.5 - a_tex) * inset;
+    }
+",
         texsize: "is_icon ? MLN_drawableVector_texsize_icon : MLN_drawableVector_texsize",
         tail: symbol_sdf_vertex_tail!("    v_planes = is_icon ? max(1u, uint(a_pixeloffset.x) | (uint(a_pixeloffset.y) << 15u)) : 0u;\n    v_plane_step = float(a_pixeloffset.z) / texsize.y;\n"),
     },
     fragment: symbol_sdf_fragment! {
-        decls: symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n"),
+        decls: concat!(r"
+#ifdef GL_ES
+precision highp float;
+precision highp int;
+#endif
+#define PATH_PARAMS
+#define PATH_ARGS
+#define PATH_LOAD(xy) texelFetch(u_texture_icon, xy, 0)
+#define PATH_FLOAT uintBitsToFloat
+#define pathHalf unpackHalf2x16
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define uint4 uvec4
+#define int2 ivec2
+#define atan2 atan
+", include_str!("outline.inc"), symbol_sdf_varyings!("in", "MLN_LOC(10) flat in highp uint v_planes;\nMLN_LOC(6) flat in highp float v_plane_step;\n")),
         icon_branch: text_and_icon_branch!(),
     },
 };

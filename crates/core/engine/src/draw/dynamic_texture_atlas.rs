@@ -126,7 +126,20 @@ impl TileGlyph<'_> {
     }
 
     fn place(&self, positions: &mut GlyphPositions, rect: Option<RectU16>) {
-        let position = rect.map(|rect| GlyphPosition { rect, metrics: self.glyph.metrics.into() });
+        let position = rect.map(|mut rect| {
+            let metrics = self.glyph.metrics;
+            if metrics.paint.is_vector() && rect.w != 0 {
+                // Only the origin addresses the packed data. The interpolated
+                // coordinates span the glyph in layout units, including its
+                // halo (up to a quarter em) and antialiasing fringe.
+                rect.x += 1;
+                rect.y += 1;
+                let padding = 2 * metrics.paint.vector_padding();
+                rect.w = (metrics.width as u16).saturating_add(padding);
+                rect.h = (metrics.height as u16).saturating_add(padding);
+            }
+            GlyphPosition { rect, metrics: metrics.into() }
+        });
         if self.scale == 0 {
             positions.glyphs.entry(self.stack).or_default().insert(self.id, position);
         } else {

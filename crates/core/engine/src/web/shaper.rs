@@ -283,7 +283,9 @@ impl FontFaceShaper for ShaperFace {
         if bitmap.len() != expected_len {
             return empty;
         }
-        let bitmap = if metrics.paint.is_color() {
+        let bitmap = if metrics.paint.is_vector() {
+            GlyphBitmap::Vector { size, data: bitmap }
+        } else if metrics.paint.is_color() {
             GlyphBitmap::Color(PremultipliedImage::from_vec(size, bitmap))
         } else {
             GlyphBitmap::Alpha(AlphaImage::from_vec(size, bitmap))
@@ -374,6 +376,7 @@ fn decode_batch(ids: impl ExactSizeIterator<Item = GlyphID>, parts: Result<js_sy
         let byte_len = (size.width as usize).saturating_mul(size.height as usize).saturating_mul(channels);
         let bitmap_end = bitmap_offset.saturating_add(byte_len);
         let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
+            Some(slice) if metrics.paint.is_vector() => GlyphBitmap::Vector { size, data: slice.to_vec() },
             Some(slice) if metrics.paint.is_color() => {
                 GlyphBitmap::Color(PremultipliedImage::from_vec(size, slice.to_vec()))
             }

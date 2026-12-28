@@ -266,7 +266,7 @@ mod tests {
                 println!("{c} for {name:?}: {:?}", glyph.as_ref().map(|glyph| glyph.metrics));
                 if let Some(glyph) = glyph {
                     assert!(glyph.metrics.advance > 0, "{c} for {name:?}");
-                    assert!(glyph.bitmap.data().iter().any(|&alpha| alpha > 0), "{c} for {name:?}");
+                    assert!(glyph.bitmap.valid(), "{c} for {name:?}");
                 }
             }
         }
@@ -281,7 +281,7 @@ mod tests {
             let Some((family, _)) = picked.flatten() else { continue };
             let ink = |name: &str| {
                 let glyph = chosen_glyph(&[name], c)?;
-                Some(glyph.bitmap.data().iter().map(|&alpha| u64::from(alpha)).sum::<u64>())
+                Some(crate::text::outline::area(&glyph))
             };
             let named = |name: &str| {
                 let found =

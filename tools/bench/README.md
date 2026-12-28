@@ -78,8 +78,8 @@ its sizes are the ones it uses.
 | `micro/geojson/cut/large`                    | What does cutting the world's tiles of zooms 0 to 4 from 258 countries' borders cost?                                                                   |
 | `micro/text/glyph-ranges/small`              | What does parsing 7 glyph ranges, those of a tile's labels in Latin script, cost?                                                                       |
 | `micro/text/glyph-ranges/large`              | What does parsing 99 glyph ranges, those of a tile's labels in Japanese script, cost?                                                                   |
-| `micro/text/glyph-sdf/sparse`                | What does drawing a sparse tile's Japanese glyphs from a font, as distance fields, cost?                                                                |
-| `micro/text/glyph-sdf/dense`                 | What does drawing a dense tile's Japanese glyphs from a font, as distance fields, cost?                                                                 |
+| `micro/text/glyph-sdf/sparse`                | What does preparing a sparse tile's Japanese glyphs for the atlas cost?                                                                                 |
+| `micro/text/glyph-sdf/dense`                 | What does preparing a dense tile's Japanese glyphs for the atlas cost?                                                                                  |
 | `micro/text/font-shape/sparse`               | What does shaping a sparse tile's Japanese labels with a font face cost?                                                                                |
 | `micro/text/font-shape/dense`                | What does shaping a dense tile's Japanese labels with a font face cost?                                                                                 |
 | `micro/text/shape/sparse`                    | What does shaping a sparse tile's labels into lines of glyphs cost?                                                                                     |

@@ -46,6 +46,7 @@ macro_rules! symbol_vertex {
         params: $params:expr,
         early_cull: $early_cull:expr,
         pos_offset: $pos_offset:expr,
+        $(inset: $inset:expr,)?
         texsize: $texsize:expr,
         tail: $tail:expr,
     ) => {
@@ -202,8 +203,9 @@ Varyings main(",
     }
 #endif
     float2 posOffset = ",
-            $pos_offset,
-            r";
+            $pos_offset, ";",
+            $($inset,)?
+            r"
     float4 pos = mul(drawableVector[ubo_index].coord_matrix, float4(projected_pos.xy / projected_pos.w + mul(rotation_matrix, posOffset) * projectionScaling, z, 1.0));
     if (pitch_with_map != 0) {
         pos = projectTileWithElevation(pos.xy, pos.z);
@@ -385,8 +387,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    bool is_halo = drawableVector[ubo_index].draws_halo != 0 && (instance_id + first_instance) == 0u;
     bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
-    if (is_halo && is_icon) {
+    // Only monochrome outlines in the RGBA atlas draw a halo.
+    if (is_halo && is_icon && (input.a_pixeloffset.y != 16384 || input.a_pixeloffset.x != 0)) {
         output.position = float4(-2.0, -2.0, -2.0, 1.0);
         return output;
     }
@@ -396,7 +398,30 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (input.planes != 0u) {
+        r"    float2 local = input.tex * drawableVector[ubo_index].texsize_icon;
+    float2 scale = float2(1.0,1.0) / max(fwidth(local), float2(0.00001,0.00001));
+    if (input.planes >= 0x20000000u && input.planes <= 0x20000002u) {
+        int2 origin = int2(round(input.tex_origin * drawableVector[ubo_index].texsize_icon));
+        float4 shaded;
+        if (input.planes == 0x20000000u) {
+            float2 p = local - 8.0;
+            float cov = pathCoverage(origin,0u,p,scale);
+            shaded = float4(fill_color) * cov;
+            if (input.is_halo != 0) {
+                shaded = float4(halo_color) * pathHalo(origin,p,6.0-8.0*float(input.halo_edge),max(8.0*float(input.gamma_scaled),0.0001),cov);
+            }
+        } else {
+            shaded = pathPaint(origin,local-1.0,scale,float4(fill_color));
+        }
+        shaded *= opacity;
+#ifdef PROJECTION_GLOBE
+        float ndotl = mln_globe_ndotl(input.globe_normal);
+#else
+        float ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix), input.anchor_inv_w, input.position.xy);
+    }
+    if (input.planes != 0u) {
         float4 texel = texture_icon_texture.SampleLevel(texture_icon_sampler, uv, 0.0);
         float4 shaded = input.planes == 2u ? float4(fill_color) * texel.a : texel;
         if (input.planes > 2u) {
@@ -457,9 +482,43 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: HlslSource = HlslSource {
             params: "VertexInput input, uint instance_id : SV_InstanceID",
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
+            inset: r"
+    // Screen-aligned outlines need only a one-pixel fringe beyond
+    // the paint. Retain the full margin under perspective.
+    if (is_icon && int(input.a_pixeloffset.y) == 16384 && int(input.a_pixeloffset.x) == 0 && pitch_with_map == 0) {
+        float pad = 1.0 / paintParams.pixel_ratio;
+        if (is_halo) {
+#if defined(HAS_UNIFORM_u_halo_width)
+            pad += props.text_halo_width;
+#else
+            pad = 8.0 * fontScale;
+#endif
+#if defined(HAS_UNIFORM_u_halo_blur)
+            pad += 1.19 * props.text_halo_blur;
+#else
+            pad = 8.0 * fontScale;
+#endif
+        }
+        float inset = max(0.0, 8.0 - pad / max(fontScale, 0.0001));
+        posOffset += float2(input.a_pixeloffset.zw) * (inset * fontScale / 1024.0);
+        a_tex += sign(float2(input.a_tex_origin) + 0.5 - a_tex) * inset;
+    }
+",
             texsize: "is_icon ? drawableVector[ubo_index].texsize_icon : drawableVector[ubo_index].texsize",
             tail: symbol_sdf_vertex_tail!("    output.planes = is_icon ? max(1u, uint(input.a_pixeloffset.x) | (uint(input.a_pixeloffset.y) << 15u)) : 0u;\n    output.plane_step = float(input.a_pixeloffset.z) / texsize.y;\n"),
         },
     ],
-    fragment: &[symbol_sdf_fragment!(text_and_icon_branch!())],
+    fragment: &[
+        r"
+#define PATH_PARAMS
+#define PATH_ARGS
+#define PATH_LOAD(xy) texture_icon_texture.Load(int3(xy,0))
+#define PATH_FLOAT asfloat
+#define mix lerp
+#define fract frac
+float2 pathHalf(uint word) { return f16tof32(uint2(word & 65535u, word >> 16u)); }
+",
+        include_str!("outline.inc"),
+        symbol_sdf_fragment!(text_and_icon_branch!()),
+    ],
 };

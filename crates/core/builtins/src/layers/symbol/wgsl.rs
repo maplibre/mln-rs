@@ -61,6 +61,7 @@ macro_rules! symbol_vertex {
         params: $params:expr,
         early_cull: $early_cull:expr,
         pos_offset: $pos_offset:expr,
+        $(inset: $inset:expr,)?
         texsize: $texsize:expr,
         tail: $tail:expr,
     ) => {
@@ -80,7 +81,7 @@ fn main(",
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
-    let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
+    var a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
     let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
     let a_size_min = floor(a_size.x * 0.5);
 ",
@@ -214,9 +215,10 @@ fn main(",
         projectionScaling = mix(projectionScaling, 1.0 / circumferenceRatioAtTileY(anchor_pos_tile_y, projection) * drawable.pitched_scale, projection.projection_transition);
     }
 #endif
-    let posOffset = ",
-            $pos_offset,
-            r";
+    var posOffset = ",
+            $pos_offset, ";",
+            $($inset,)?
+            r"
     var position = drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w + rotation_matrix * posOffset * projectionScaling, z, 1.0);
     if (drawable.pitch_with_map != 0) {
         position = projectTileWithElevation(position.xy, position.z, projection);
@@ -414,8 +416,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    let is_halo = drawable.draws_halo != 0 && instance_index == 0u;
     let is_icon = a_size.x - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
-    if (is_halo && is_icon) {
+    // Only monochrome outlines in the RGBA atlas draw a halo.
+    if (is_halo && is_icon && (in.pixeloffset.y != 16384 || in.pixeloffset.x != 0)) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location, 1.0);
@@ -427,7 +429,29 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (in.planes != 0u) {
+        r"    let local = in.tex * drawable.texsize_icon;
+    let scale = vec2f(1.0) / max(fwidth(local), vec2f(0.00001));
+    if (in.planes >= 0x20000000u && in.planes <= 0x20000002u) {
+        let origin = vec2i(round(in.tex_origin * drawable.texsize_icon));
+        var shaded = vec4f(0.0);
+        if (in.planes == 0x20000000u) {
+            let p = local - vec2f(8.0);
+            let cov = pathCoverage(origin,0u,p,scale);
+            shaded = fill_color * cov;
+            if (in.is_halo != 0u) {
+                shaded = halo_color * pathHalo(origin,p,6.0-8.0*in.halo_edge,max(8.0*in.gamma_scaled,0.0001),cov);
+            }
+        } else {
+            shaded = pathPaint(origin,local-vec2f(1.0),scale,fill_color);
+        }
+#ifdef PROJECTION_GLOBE
+        let ndotl = mln_globe_ndotl(in.globe_normal);
+#else
+        let ndotl = paintParams.light_ambient.w;
+#endif
+        return mln_fog_at(mln_light(shaded * opacity, ndotl, props.lighting_mix), in.anchor_inv_w, in.position.xy);
+    }
+    if (in.planes != 0u) {
         var texel = textureSampleLevel(texture_icon, texture_icon_sampler, uv, 0.0);
         var shaded = select(texel, fill_color * texel.a, in.planes == 2u);
         if (in.planes > 2u) {
@@ -482,14 +506,38 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
         params: "in: VertexInput, @builtin(instance_index) instance_index: u32",
         early_cull: text_and_icon_cull!(),
         pos_offset: "a_offset / 32.0 * fontScale",
+        inset: r"
+    // Screen-aligned outlines need only a one-pixel fringe beyond
+    // the paint. Retain the full margin under perspective.
+    if (is_icon && in.pixeloffset.y == 16384 && in.pixeloffset.x == 0 && drawable.pitch_with_map == 0) {
+        var pad = 1.0 / paintParams.pixel_ratio;
+        if (is_halo) {
+#ifdef HAS_UNIFORM_u_halo_width
+#ifdef HAS_UNIFORM_u_halo_blur
+            pad += props.text_halo_width + 1.19 * props.text_halo_blur;
+#else
+            pad = 8.0 * fontScale;
+#endif
+#else
+            pad = 8.0 * fontScale;
+#endif
+        }
+        let inset = max(0.0, 8.0 - pad / max(fontScale, 0.0001));
+        posOffset += vec2f(in.pixeloffset.zw) * (inset * fontScale / 1024.0);
+        a_tex += sign(vec2f(in.tex_origin) + vec2f(0.5) - a_tex) * inset;
+    }
+",
         texsize: "select(drawable.texsize, drawable.texsize_icon, is_icon)",
         tail: symbol_sdf_vertex_tail!("    out.planes = select(0u, max(1u, u32(in.pixeloffset.x) | (u32(in.pixeloffset.y) << 15u)), is_icon);\n    out.plane_step = f32(in.pixeloffset.z) / texsize.y;\n"),
     }),
-    fragment: Some(symbol_sdf_fragment! {
-        varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
-        icon_branch: text_and_icon_branch!(),
-        sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
-    }),
+    fragment: Some(concat!(
+        include_str!("outline.wgsl"),
+        symbol_sdf_fragment! {
+            varyings: symbol_varyings!(sdf, "    @location(8) @interpolate(flat) planes: u32,\n    @location(6) @interpolate(flat) plane_step: f32,\n"),
+            icon_branch: text_and_icon_branch!(),
+            sample_sdf: "textureSampleLevel(texture, texture_sampler, uv, 0.0)",
+        }
+    )),
     prelude: Some(
         r"
 const c_offscreen_degenerate_triangle_location: f32 = -2.0;

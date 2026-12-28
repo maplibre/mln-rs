@@ -1,7 +1,7 @@
 //! Text shaping and glyphs.
 //!
 //! Font faces shape with HarfRust and draw their glyphs from skrifa's
-//! hinted outlines (`shaper.rs`). Arabic text drawn with glyph PBFs takes
+//! outlines (`shaper.rs`). Arabic text drawn with glyph PBFs takes
 //! presentation forms instead (`arabic.rs`).
 //!
 //! Glyph requests (`glyph_store`), the font-face engine
@@ -34,7 +34,7 @@ pub(crate) mod glyph_store;
 mod line_breaks;
 pub mod local_fonts;
 #[cfg(feature = "font-face-shaper")]
-mod rasterize;
+mod outline;
 mod shaper;
 pub mod shaping;
 #[cfg(test)]

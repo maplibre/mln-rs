@@ -774,7 +774,20 @@ impl SymbolBucket {
             a2: [tex[0], tex[1], (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)), pack(size.max)],
             // Text has no stretched-icon offsets. Reuse their attribute
             // for the plane types and the padded height of one plane.
-            a3: if quad.color_planes > 1 {
+            a3: if quad.color_planes == mln_engine::text::glyph::GlyphPaint::OUTLINE.planes() {
+                // The two unused shorts hold this corner's displacement
+                // per unit of inset, including section scale and rotation.
+                let dx = (quad.tr - quad.tl) / f32::from(quad.tex.w);
+                let dy = (quad.bl - quad.tl) / f32::from(quad.tex.h);
+                let direction =
+                    (if tex[0] == quad.tex.x { dx } else { -dx }) + (if tex[1] == quad.tex.y { dy } else { -dy });
+                [
+                    0,
+                    (quad.color_planes >> 15) as i16,
+                    (direction.x * 1024.0).round() as i16,
+                    (direction.y * 1024.0).round() as i16,
+                ]
+            } else if quad.color_planes > 1 {
                 [(quad.color_planes & 0x7fff) as i16, (quad.color_planes >> 15) as i16, quad.tex.h as i16, 0]
             } else {
                 [

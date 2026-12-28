@@ -39,15 +39,14 @@ gl = ["dep:mln_gl", "mln_gl?/macos"]
 # workspace's packages depend on this crate without its default features,
 # and those that render natively (mln-rs-runtime, and mln-rs,
 # examples/desktop, tools/render-test and tools/bench) turn this one on. The browser build (examples/web) leaves it
-# off: HarfRust, skrifa and the glyph rasterizer go into its second module,
+# off: HarfRust, skrifa and the outline compiler go into its second module,
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = [
-  "dep:ab_glyph_rasterizer",
+  "dep:half",
   "dep:harfrust",
   "dep:png",
   "dep:skrifa",
   "dep:unicode-segmentation",
-  "dep:vello_common",
   "dep:wuff",
 ]
 # MapLibre Tiles (MLT), decoded with mlt-core. Without it, MLT sources draw
@@ -100,7 +99,6 @@ system-fonts = [
 stub-file-source = []
 
 [dependencies]
-ab_glyph_rasterizer = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 buffa.workspace = true
 bytes.workspace = true
@@ -111,6 +109,7 @@ geo-types.workspace = true
 geo-index.workspace = true
 geojson.workspace = true
 glam.workspace = true
+half = { workspace = true, optional = true }
 hashlink.workspace = true
 httpdate.workspace = true
 harfrust = { workspace = true, optional = true }
@@ -138,7 +137,6 @@ unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 unicode-properties.workspace = true
 unicode-segmentation = { workspace = true, optional = true }
-vello_common = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
 
 # Apple's platforms come with SQLite, and an app that links its own copy uses

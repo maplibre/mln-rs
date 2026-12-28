@@ -1,10 +1,10 @@
-// What GlyphStore shapes and rasterizes font files with: `Shaper`
+// How GlyphStore shapes and prepares glyphs from font files: `Shaper`
 // behind a trait, so that a host can load it elsewhere.
 //
 // Natively, and for any build with the `font-face-shaper` feature, the
 // engine is `Shaper` in-process, ready at once. The browser build
 // (examples/web) turns the feature off, which leaves HarfRust, skrifa and
-// the glyph rasterizer out of its module, and sets an engine that loads them
+// the outline compiler out of its module, and sets an engine that loads them
 // as a second wasm module the first time a style declares font faces
 // (ffi/web-shaper).
 
@@ -49,10 +49,10 @@ pub trait FontFaceShaper {
     /// that `rasterize` draws.
     fn glyph_of(&self, c: char) -> Option<GlyphID>;
 
-    /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
+    /// Prepares the glyph for the atlas. A coverage bitmap uses 24 px/em.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
 
-    /// Whether `glyph` is a color glyph (`COLR`, `sbix`, or `CBDT`).
+    /// Whether the glyph requires a scale-specific color bitmap.
     fn is_color_glyph(&self, _glyph: GlyphID) -> bool {
         false
     }
@@ -64,8 +64,7 @@ pub trait FontFaceShaper {
 
     /// Rasterizes a batch of color glyph requests `(glyph, scale)` into
     /// premultiplied RGBA bitmaps at each request's physical scale bucket
-    /// (`1, 2, 4, 8`). Any glyph that falls back to a monochrome outline is
-    /// SDF-transformed so the caller can route it directly to the alpha atlas.
+    /// (`1, 2, 4, 8`). A fallback may be a vector program or a distance field.
     fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
         requests.iter().map(|&(glyph_id, _)| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
@@ -83,9 +82,8 @@ pub trait FontFaceShaper {
             .collect()
     }
 
-    /// Rasterizes a batch of glyphs and converts each monochrome coverage
-    /// bitmap into a signed distance field, leaving color glyphs as RGBA,
-    /// returning one [`Glyph`] per entry in the same order.
+    /// Prepares one [`Glyph`] per entry in order. Coverage bitmaps become
+    /// distance fields. Vector programs and RGBA pixels pass through.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
         glyphs.iter().map(|&glyph_id| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
@@ -255,7 +253,7 @@ mod in_process {
         }
 
         fn is_color_glyph(&self, glyph: GlyphID) -> bool {
-            Shaper::is_color_glyph(self, glyph)
+            Shaper::needs_strike(self, glyph)
         }
 
         fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {

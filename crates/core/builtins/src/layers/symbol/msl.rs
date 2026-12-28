@@ -62,6 +62,7 @@ macro_rules! symbol_vertex {
         params: $params:expr,
         early_cull: $early_cull:expr,
         pos_offset: $pos_offset:expr,
+        $(inset: $inset:expr,)?
         texsize: $texsize:expr,
         tail: $tail:expr,
         result: $result:expr,
@@ -79,7 +80,7 @@ FragmentStage vertex vertexMain(",
             r") {
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
-    const float2 a_tex = float2(vertx.data.xy);
+    float2 a_tex = float2(vertx.data.xy);
     const float2 a_size = float2(vertx.data.zw);
     const float a_size_min = floor(a_size[0] * 0.5);
 ",
@@ -219,9 +220,10 @@ FragmentStage vertex vertexMain(",
     }
 #endif
 
-    const float2 posOffset = ",
-            $pos_offset,
-            r";
+    float2 posOffset = ",
+            $pos_offset, ";",
+            $($inset,)?
+            r"
     float4 position = drawable.coord_matrix * float4(projected_pos.xy / projected_pos.w + rotation_matrix * posOffset * projectionScaling, z, 1.0);
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
@@ -374,8 +376,8 @@ macro_rules! text_and_icon_cull {
     () => {
         r"    const bool is_halo = drawable.draws_halo && instance_id == 0;
     const bool is_icon = a_size[0] - 2.0 * a_size_min == 0.0;
-    // Inline RGBA icons and color glyphs have no halo; cull them during the halo pass.
-    if (is_halo && is_icon) {
+    // Only monochrome outlines in the RGBA atlas draw a halo.
+    if (is_halo && is_icon && (vertx.pixeloffset.y != 16384 || vertx.pixeloffset.x != 0)) {
         return {
             .position     = float4(c_offscreen_degenerate_triangle_location,
                                    c_offscreen_degenerate_triangle_location,
@@ -388,7 +390,30 @@ macro_rules! text_and_icon_cull {
 
 macro_rules! text_and_icon_branch {
     () => {
-        r"    if (in.planes != 0u) {
+        r"    float2 local = in.tex * drawable.texsize_icon;
+    float2 scale = float2(1.0,1.0) / max(fwidth(local), float2(0.00001,0.00001));
+    if (in.planes >= 0x20000000u && in.planes <= 0x20000002u) {
+        int2 origin = int2(round(in.tex_origin * drawable.texsize_icon));
+        float4 shaded;
+        if (in.planes == 0x20000000u) {
+            float2 p = local - 8.0;
+            float cov = pathCoverage(texture_icon, origin,0u,p,scale);
+            shaded = float4(fill_color) * cov;
+            if (in.is_halo) {
+                shaded = float4(halo_color) * pathHalo(texture_icon, origin,p,6.0-8.0*float(in.halo_edge),max(8.0*float(in.gamma_scaled),0.0001),cov);
+            }
+        } else {
+            shaded = pathPaint(texture_icon, origin,local-1.0,scale,float4(fill_color));
+        }
+        shaded *= opacity;
+#if defined(PROJECTION_GLOBE)
+        const float ndotl = mln_globe_ndotl(in.globe_normal, paintParams);
+#else
+        const float ndotl = paintParams.light_ambient.w;
+#endif
+        return half4(mln_fog_at(mln_light(shaded, ndotl, props.lighting_mix, paintParams), in.anchor_inv_w, in.position.xy, paintParams));
+    }
+    if (in.planes != 0u) {
         float4 texel = texture_icon.sample(texture_icon_sampler, uv, level(0.0));
         float4 shaded = in.planes == 2u ? float4(fill_color) * texel.a : texel;
         if (in.planes > 2u) {
@@ -499,10 +524,40 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
             params: "thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS",
             early_cull: text_and_icon_cull!(),
             pos_offset: "a_offset / 32.0 * fontScale",
+            inset: r"
+    // Screen-aligned outlines need only a one-pixel fringe beyond
+    // the paint. Retain the full margin under perspective.
+    if (is_icon && int(vertx.pixeloffset.y) == 16384 && int(vertx.pixeloffset.x) == 0 && !drawable.pitch_with_map) {
+        float pad = 1.0 / paintParams.pixel_ratio;
+        if (is_halo) {
+#if defined(HAS_UNIFORM_u_halo_width)
+            pad += props.text_halo_width;
+#else
+            pad = 8.0 * fontScale;
+#endif
+#if defined(HAS_UNIFORM_u_halo_blur)
+            pad += 1.19 * props.text_halo_blur;
+#else
+            pad = 8.0 * fontScale;
+#endif
+        }
+        float inset = max(0.0, 8.0 - pad / max(fontScale, 0.0001));
+        posOffset += float2(vertx.pixeloffset.zw) * (inset * fontScale / 1024.0);
+        a_tex += sign(float2(vertx.tex_origin) + 0.5 - a_tex) * inset;
+    }
+",
             texsize: "is_icon ? drawable.texsize_icon : drawable.texsize",
             tail: symbol_sdf_vertex_tail!(),
             result: symbol_sdf_result!("        .planes = is_icon ? max(1u, uint(vertx.pixeloffset.x) | (uint(vertx.pixeloffset.y) << 15u)) : 0u,\n        .plane_step = float(vertx.pixeloffset.z) / texsize.y,\n"),
         },
+        r"
+#define PATH_PARAMS texture2d<float> atlas,
+#define PATH_ARGS atlas,
+#define PATH_LOAD(xy) atlas.read(uint2(xy))
+#define PATH_FLOAT as_type<float>
+float2 pathHalf(uint word) { return float2(as_type<half2>(word)); }
+",
+        include_str!("outline.inc"),
         symbol_sdf_fragment!(text_and_icon_branch!()),
     ),
     fast_math: true,

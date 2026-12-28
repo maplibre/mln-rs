@@ -44,6 +44,8 @@ const VIEWS = [
   },
   { id: "placement/text-font/devanagari", name: "text-font/devanagari" },
   { id: "placement/text-font/khmer", name: "text-font/khmer" },
+  { id: "placement/color-font/gradients-and-clips", name: "color-font/gradients-and-clips" },
+  { id: "placement/color-font/inline", name: "color-font/inline" },
   {
     id: "placement/text-font/font-faces-bidi",
     name: "text-font/font-faces-bidi",

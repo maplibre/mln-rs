@@ -19,7 +19,7 @@ const REGULAR: &[u8] = include_bytes!("../../../tests/fixtures/cjk-400.otf");
 const THIN: &[u8] = include_bytes!("../../../tests/fixtures/cjk-100.otf");
 const KHMER: &[u8] = include_bytes!("../../../tests/fixtures/khmer.ttf");
 
-/// The positions and glyphs of "中A", shaped and rasterized.
+/// The positions and glyphs of "中A", shaped and prepared for drawing.
 fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec());
     assert!(shaper.valid());
@@ -31,9 +31,9 @@ fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
     (adjusts, glyphs)
 }
 
-/// The glyph's coverage: the sum of its alpha values.
+/// Area enclosed by the outline.
 fn ink(glyph: &Glyph) -> u64 {
-    glyph.bitmap.data().iter().map(|&alpha| u64::from(alpha)).sum()
+    crate::text::outline::area(glyph)
 }
 
 #[test]

@@ -1,7 +1,6 @@
 //! Text, as the labels of a city written in Japanese script need it: the
-//! glyph ranges of a style's font parsed, the glyphs that a font face draws
-//! turned into signed distance fields, and labels shaped into lines of
-//! positioned glyphs.
+//! glyph ranges of a style's font parsed, a font face's glyphs prepared
+//! for the atlas, and labels shaped into lines of positioned glyphs.
 //!
 //! The scenarios read the labels of a tile of the Tokyo tiles as Liberty
 //! writes them: a place's or a road's name in Latin script, then in
@@ -41,13 +40,13 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "micro/text/glyph-sdf/sparse",
         kind: Kind::Micro,
-        question: "What does drawing a sparse tile's Japanese glyphs from a font, as distance fields, cost?",
+        question: "What does preparing a sparse tile's Japanese glyphs for the atlas cost?",
         run: glyph_sdf_sparse,
     },
     Scenario {
         name: "micro/text/glyph-sdf/dense",
         kind: Kind::Micro,
-        question: "What does drawing a dense tile's Japanese glyphs from a font, as distance fields, cost?",
+        question: "What does preparing a dense tile's Japanese glyphs for the atlas cost?",
         run: glyph_sdf_dense,
     },
     Scenario {
@@ -185,9 +184,8 @@ fn parse_glyph_ranges(bench: &mut Bench, tile: LabelTile, repeats: u64) {
 /// The Japanese glyphs of the labels of a sparse tile of the Tokyo tiles
 /// ([`SPARSE`]), as a style whose font faces cover Japanese script draws
 /// them: each name in Japanese script shaped with Noto Sans JP to find its
-/// glyphs, then each glyph drawn once from the font's outline, as a bitmap
-/// of its coverage, and turned into a signed distance field. Only the
-/// drawing is measured.
+/// glyphs, then each distinct glyph prepared once for the atlas. Only the
+/// preparation is measured.
 fn glyph_sdf_sparse(bench: &mut Bench) {
     glyph_sdf(bench, SPARSE, 4);
 }

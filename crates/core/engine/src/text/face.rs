@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use skrifa::font::glyph::color::PaletteType;
-use skrifa::{Font, GlyphId, HintOptions, ScalerFont};
+use skrifa::{Font, GlyphId, ScalerFont};
 
 use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontData, FontPalette, Glyph, GlyphID};
 
@@ -16,7 +16,7 @@ pub(crate) struct Face {
     /// made at another weight), or `None` when the data
     /// holds no font this can read or the font maps no characters.
     font: Option<Font>,
-    /// The hinted glyph loader at `SDF_FONT_SIZE`, made on first use.
+    /// The outline loader at `SDF_FONT_SIZE`, made on first use.
     scaler: Arc<OnceLock<ScalerFont>>,
     has_bitmap_strikes: bool,
     /// Resolved OpenType `CPAL` palette (unpremultiplied sRGBA) after applying
@@ -111,14 +111,10 @@ impl Face {
         &self.resolved_palette
     }
 
-    /// The hinted glyph loader of a valid face: the font's own hinting, or
-    /// the autohinter for a font that has none.
+    /// Keep the outline independent of the screen size at which it is drawn.
     pub(crate) fn scaler(&self) -> Option<&ScalerFont> {
         let font = self.font.as_ref()?;
-        Some(
-            self.scaler
-                .get_or_init(|| ScalerFont::hinted(font.clone(), SDF_FONT_SIZE as f32, HintOptions::auto_fallback())),
-        )
+        Some(self.scaler.get_or_init(|| ScalerFont::unhinted(font.clone(), Some(SDF_FONT_SIZE as f32))))
     }
 
     /// Whether `index` is a color glyph (`COLRv0`, `COLRv1`, `sbix`, or
@@ -132,7 +128,15 @@ impl Face {
         if !self.resolved_palette.is_empty() && font.color_glyphs().get(id).is_some() {
             return true;
         }
-        self.has_bitmap_strikes && crate::text::colr::select_color_bitmap(font, id, None).is_some()
+        self.needs_strike(index)
+    }
+
+    pub(crate) fn needs_strike(&self, index: u16) -> bool {
+        let Some(font) = self.font() else { return false };
+        let id = GlyphId::new(u32::from(index));
+        self.has_bitmap_strikes
+            && (self.resolved_palette.is_empty() || font.color_glyphs().get(id).is_none())
+            && crate::text::colr::select_color_bitmap(font, id, None).is_some()
     }
 
     /// The index of the glyph the font maps `c` to, if the map can draw it:
@@ -161,12 +165,12 @@ impl Face {
 
     #[must_use]
     pub(crate) fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
-        crate::text::rasterize::rasterize_glyph_at_scale(self, glyph, DEFAULT_COLOR_SCALE)
+        crate::text::outline::glyph(self, glyph, DEFAULT_COLOR_SCALE)
     }
 
     #[must_use]
     pub(crate) fn rasterize_color_glyph(&self, glyph: GlyphID, scale: u8) -> Glyph {
-        crate::text::rasterize::rasterize_glyph_at_scale(self, glyph, scale)
+        crate::text::outline::glyph(self, glyph, scale)
     }
 }
 
