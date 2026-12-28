@@ -31,9 +31,9 @@ use mln_engine::camera::View;
 use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::layer::{BucketChanges, EvaluatedLayer, FrameTile};
 use mln_engine::placement::{
-    BucketKey, CollectCx, CollisionGroup, CollisionIndex, CommitCx, LaidBuckets, PlaceCx, Placed, PlacedSymbolData,
-    Placement, PlacingLayer, PrepareCx, Prepared, RetainedQueryData, Shape, SimpleIdentity, TestedShape, UpdateCx,
-    extract_departing_states,
+    BucketKey, CollectCx, CollisionGroup, CollisionIndex, CommitCx, LaidBuckets, PlaceCx, PlaceStep, Placed,
+    PlacedSymbolData, Placement, PlacingLayer, PrepareCx, Prepared, RetainedQueryData, Shape, SimpleIdentity,
+    TestedShape, UpdateCx, extract_departing_states,
 };
 pub(crate) use mln_engine::placement::{OpacityState, PlacedTile};
 use mln_engine::query::FeatureIndex;
@@ -377,9 +377,6 @@ pub(crate) struct Run {
     /// What the placement places, which holds, between placements, the
     /// allocations of what the last one replaced.
     next: Symbols,
-    /// What the placement it replaces placed, which it reads while it
-    /// places; `None` in a still image.
-    prev: Option<Symbols>,
     /// The placement's zoom.
     placement_zoom: f32,
     /// The view's pitch factor ([`PartCollision::pitch_factor`]).
@@ -391,6 +388,10 @@ pub(crate) struct Run {
     /// The cross-tile ids of the symbols placed, of the layer being placed
     /// or, in tile mode, across layers.
     seen_cross_tile_ids: HashSet<NonZeroU32>,
+    /// Resume position `(bucket_index, symbol_index)` within the current
+    /// layer when a continuous placement pauses; `None` before the layer
+    /// starts.
+    layer_cursor: Option<(usize, usize)>,
     /// The order to place the symbols of the bucket being placed in.
     order: Vec<usize>,
     /// The projected boxes of the symbol being placed, kept between
@@ -408,6 +409,9 @@ pub(crate) struct Placer<'a> {
     pub(crate) index: &'a mut CollisionIndex,
     pub(crate) records: Option<&'a mut Vec<PlacedSymbolData>>,
     pub(crate) tested: Option<&'a mut Vec<TestedShape>>,
+    /// The last committed placement's symbols in continuous mode, kept
+    /// undisturbed while a budgeted placement spans multiple frames.
+    pub(crate) prev: Option<&'a Symbols>,
     pub(crate) run: &'a mut Run,
     pub(crate) view: &'a View,
     pub(crate) ground: Option<&'a TerrainElevation>,
@@ -587,6 +591,7 @@ impl SymbolPlacement {
             index: cx.index,
             records: cx.records.as_deref_mut(),
             tested: cx.tested.as_deref_mut(),
+            prev: (cx.mode == MapMode::Continuous).then_some(&self.current),
             run: &mut self.run,
             view: cx.view,
             ground: cx.ground,
@@ -678,14 +683,14 @@ impl Placement for SymbolPlacement {
             );
         }
         self.collect_buckets(cx.buckets);
-        let current = std::mem::take(&mut self.current);
         let run = &mut self.run;
         run.next.clear();
-        run.prev = (cx.mode == MapMode::Continuous).then_some(current);
         run.placement_zoom = cx.view.zoom() as f32;
         run.pitch_factor = (cx.view.pitch().cos() * cx.view.camera_to_center_distance()) as f32;
         run.tile = (cx.mode == MapMode::Tile).then(TilePlacementState::default);
         run.seen_cross_tile_ids.clear();
+        run.layer_cursor = None;
+        run.order.clear();
     }
 
     fn place_crossing(&mut self, layers: &[PlacingLayer], cx: &mut PlaceCx<'_>) {
@@ -694,46 +699,81 @@ impl Placement for SymbolPlacement {
         placer.place_crossing(layers, buckets, bucket_states, store);
     }
 
-    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) {
+    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) -> PlaceStep {
         let store = cx.buckets;
+        let deadline = cx.deadline;
         let (mut placer, buckets, bucket_states) = self.placer(cx);
         // A symbol shows once per layer, and in tile mode once.
         let tile_mode = placer.run.tile.is_some();
         let mut seen_cross_tile_ids = std::mem::take(&mut placer.run.seen_cross_tile_ids);
-        if !tile_mode {
-            seen_cross_tile_ids.clear();
-        }
-        for placed in Self::layer_buckets(buckets, layer.position) {
+        let (mut bucket_cursor, mut symbol_cursor) = if let Some(cursor) = placer.run.layer_cursor {
+            cursor
+        } else {
+            if !tile_mode {
+                seen_cross_tile_ids.clear();
+            }
+            (0, 0)
+        };
+        let layer_buckets = Self::layer_buckets(buckets, layer.position);
+        let mut placed_in_call = 0usize;
+        let mut paused = false;
+        while let Some(placed) = layer_buckets.get(bucket_cursor) {
             if let Some(bucket) = store.get::<SymbolBucket>(&placed.data.bucket)
                 && let Some(state) = bucket_states.get(&(placed.bucket_id, placed.data.tile.id.wrap))
             {
                 let ctx = placer.context(&placed.data, bucket, state, layer.group);
-                placer.place_bucket(&ctx, &mut seen_cross_tile_ids);
+                if placer.place_bucket(
+                    &ctx,
+                    &mut seen_cross_tile_ids,
+                    &mut symbol_cursor,
+                    deadline,
+                    &mut placed_in_call,
+                ) == PlaceStep::Paused
+                {
+                    paused = true;
+                    break;
+                }
+            }
+            bucket_cursor += 1;
+            symbol_cursor = 0;
+            if bucket_cursor < layer_buckets.len()
+                && placed_in_call > 0
+                && deadline.is_some_and(|d| mln_style::time::Instant::now() >= d)
+            {
+                paused = true;
+                break;
             }
         }
         placer.run.seen_cross_tile_ids = seen_cross_tile_ids;
+        if paused {
+            placer.run.layer_cursor = Some((bucket_cursor, symbol_cursor));
+            PlaceStep::Paused
+        } else {
+            placer.run.layer_cursor = None;
+            PlaceStep::Complete
+        }
     }
 
     fn commit(&mut self, cx: &mut CommitCx<'_>) -> Placed {
         let run = &mut self.run;
         let mut next = std::mem::take(&mut run.next);
-        let placed = match run.prev.take() {
-            Some(mut prev) if cx.mode == MapMode::Continuous => {
-                let placed = next.continuous_commit(&prev, cx.fade);
-                std::mem::swap(&mut next.text_line_orientations, &mut prev.text_line_orientations);
-                std::mem::swap(&mut next.icon_line_orientations, &mut prev.icon_line_orientations);
-                next.text_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.text.is_hidden()));
-                next.icon_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.icon.is_hidden()));
-                // The next placement fills what this one replaced.
-                prev.clear();
-                run.next = prev;
-                placed
-            }
-            _ => {
-                next.static_commit();
-                Placed::default()
-            }
+        let placed = if cx.mode == MapMode::Continuous {
+            let mut prev = std::mem::take(&mut self.current);
+            let placed = next.continuous_commit(&prev, cx.fade);
+            std::mem::swap(&mut next.text_line_orientations, &mut prev.text_line_orientations);
+            std::mem::swap(&mut next.icon_line_orientations, &mut prev.icon_line_orientations);
+            next.text_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.text.is_hidden()));
+            next.icon_line_orientations.retain(|id, _| next.opacities.get(id).is_some_and(|o| !o.icon.is_hidden()));
+            // The next placement fills what this one replaced.
+            prev.clear();
+            run.next = prev;
+            placed
+        } else {
+            next.static_commit();
+            Placed::default()
         };
+        run.layer_cursor = None;
+        run.order.clear();
         self.current = next;
         for placed in &self.buckets {
             if let Some(bucket) = cx.buckets.get::<SymbolBucket>(&placed.data.bucket) {
@@ -751,6 +791,14 @@ impl Placement for SymbolPlacement {
             });
         }
         placed
+    }
+
+    fn abort(&mut self) {
+        self.run.next.clear();
+        self.run.seen_cross_tile_ids.clear();
+        self.run.order.clear();
+        self.run.layer_cursor = None;
+        self.buckets.clear();
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
@@ -870,12 +918,36 @@ impl<'a> Placer<'a> {
     }
 
     /// Places the symbols of `ctx`'s bucket that no bucket of their layer
-    /// placed before, by `seen_cross_tile_ids`.
-    fn place_bucket(&mut self, ctx: &PlacementContext<'_>, seen_cross_tile_ids: &mut HashSet<NonZeroU32>) {
+    /// placed before, by `seen_cross_tile_ids`, pausing mid-bucket when
+    /// `deadline` elapses after placing at least one chunk.
+    fn place_bucket(
+        &mut self,
+        ctx: &PlacementContext<'_>,
+        seen_cross_tile_ids: &mut HashSet<NonZeroU32>,
+        symbol_cursor: &mut usize,
+        deadline: Option<mln_style::time::Instant>,
+        placed_in_call: &mut usize,
+    ) -> PlaceStep {
+        const BUDGET_CHECK_STRIDE: usize = 64;
+
         let symbols = &ctx.bucket.symbol_instances;
         let mut order = std::mem::take(&mut self.run.order);
-        self.placement_order(ctx, &mut order);
-        for &index in &order {
+        if *symbol_cursor == 0 {
+            self.placement_order(ctx, &mut order);
+            // Queries read the bucket's features for as long as the placement
+            // shows its symbols.
+            let bucket_instance_id = ctx.state.bucket_instance_id;
+            self.index.retain(bucket_instance_id, || RetainedQueryData {
+                bucket_instance_id,
+                feature_index: ctx.data.feature_index.clone(),
+                tile_id: ctx.tile().overscaled_id,
+                source: ctx.data.bucket.source,
+                feature_sort_order: None,
+            });
+        }
+        let mut paused = false;
+        while let Some(&index) = order.get(*symbol_cursor) {
+            *symbol_cursor += 1;
             let Some(symbol) = symbols.get(index) else {
                 continue;
             };
@@ -884,6 +956,7 @@ impl<'a> Placer<'a> {
                 continue;
             }
             self.place_symbol(index, symbol, ctx);
+            *placed_in_call += 1;
             // A symbol of a tile held to fade out doesn't keep the tile that
             // replaces it from placing the symbol.
             if let Some(id) = cross_tile_id
@@ -891,19 +964,16 @@ impl<'a> Placer<'a> {
             {
                 seen_cross_tile_ids.insert(id);
             }
+            if (*placed_in_call).is_multiple_of(BUDGET_CHECK_STRIDE)
+                && *symbol_cursor < order.len()
+                && deadline.is_some_and(|d| mln_style::time::Instant::now() >= d)
+            {
+                paused = true;
+                break;
+            }
         }
         self.run.order = order;
-
-        // Queries read the bucket's features for as long as the placement
-        // shows its symbols.
-        let bucket_instance_id = ctx.state.bucket_instance_id;
-        self.index.retain(bucket_instance_id, || RetainedQueryData {
-            bucket_instance_id,
-            feature_index: ctx.data.feature_index.clone(),
-            tile_id: ctx.tile().overscaled_id,
-            source: ctx.data.bucket.source,
-            feature_sort_order: None,
-        });
+        if paused { PlaceStep::Paused } else { PlaceStep::Complete }
     }
 
     /// Puts the indices of the symbols of `ctx`'s bucket in `order`, in the
@@ -911,7 +981,7 @@ impl<'a> Placer<'a> {
     /// then the new ones, then those hidden before.
     fn placement_order(&self, ctx: &PlacementContext<'_>, order: &mut Vec<usize>) {
         ctx.bucket_symbols_into(order);
-        if let Some(prev) = &self.run.prev
+        if let Some(prev) = self.prev
             && ctx.view.pitch() != 0.0
         {
             let rank = |i: usize| match prev.symbol_placement(ctx.state.cross_tile_id(i)) {
@@ -973,8 +1043,15 @@ impl SymbolPlacement {
         self.sync_bucket_states(buckets, view.is_globe());
         let mut added = 0;
         for layer in self.layers[..self.active].iter().rev() {
-            let result =
-                index.index_layer(layer.id(), &layer.placement_data, view, None, buckets, &mut self.bucket_states, true);
+            let result = index.index_layer(
+                layer.id(),
+                &layer.placement_data,
+                view,
+                None,
+                buckets,
+                &mut self.bucket_states,
+                true,
+            );
             if result.buckets_added {
                 added += 1;
             }

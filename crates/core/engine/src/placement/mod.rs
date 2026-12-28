@@ -61,6 +61,8 @@ mod schedule;
 
 use std::time::Duration;
 
+use mln_style::time::Instant;
+
 pub(crate) use self::dynamic::DynamicPlacement;
 pub use self::grid::{Aabb, Shape};
 pub use self::index::{CollisionGroup, CollisionIndex, Item, Overlap, RetainedQueryData, next_bucket_instance_id};
@@ -158,8 +160,14 @@ pub trait Placement: Default + 'static {
 
     /// Places `layer`'s items: each shows where its shapes collide with
     /// nothing of the layer's [group](PlacingLayer::group) in `cx.index`,
-    /// which it then inserts them in.
-    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>);
+    /// which it then inserts them in. Returns [`PlaceStep::Paused`] if it
+    /// paused mid-layer because `cx.deadline` elapsed; the engine calls
+    /// `place` again for the same `layer` on the next frame.
+    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) -> PlaceStep;
+
+    /// Discards any in-progress placement started by [`begin`](Self::begin)
+    /// that will not be committed, leaving the current placement intact.
+    fn abort(&mut self) {}
 
     /// Ends the placement: it is now the current one. Returns what it
     /// changed of what shows.
@@ -216,6 +224,14 @@ pub struct PrepareCx<'a> {
     pub buckets: &'a dyn LaidBuckets,
 }
 
+/// Whether a [`Placement::place`] call finished its layer or paused mid-layer
+/// because the frame's continuous placement budget elapsed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceStep {
+    Complete,
+    Paused,
+}
+
 /// What a [`Placement`] reads and changes while it places.
 pub struct PlaceCx<'a> {
     /// The placement's shapes so far, which those placed now may not
@@ -238,6 +254,17 @@ pub struct PlaceCx<'a> {
     ///
     /// [`Evaluation::reads_collision_shapes`]: crate::layer::render_layer::Evaluation::reads_collision_shapes
     pub tested: Option<&'a mut Vec<TestedShape>>,
+    /// When set in continuous mode, placement may pause once `Instant::now()`
+    /// reaches this deadline and resume on the next frame.
+    pub deadline: Option<Instant>,
+}
+
+impl PlaceCx<'_> {
+    /// Whether the frame's placement time budget has elapsed.
+    #[must_use]
+    pub fn should_pause(&self) -> bool {
+        self.deadline.is_some_and(|deadline| Instant::now() >= deadline)
+    }
 }
 
 /// What a [`Placement::commit`] reads.

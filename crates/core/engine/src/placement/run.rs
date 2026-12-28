@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_style::expression::EvaluationContext;
 use mln_style::layer::{ErasedLayerStyle, layer_type_name};
@@ -13,9 +14,15 @@ use mln_style::time::Instant;
 use super::index::{CollisionGroups, Collisions};
 use super::schedule::{PlacementState, Placing};
 use super::{
-    CollectCx, CollisionGroup, CommitCx, LaidBuckets, PlaceCx, Placed, PlacedSymbolData, Placement,
+    CollectCx, CollisionGroup, CommitCx, LaidBuckets, PlaceCx, PlaceStep, Placed, PlacedSymbolData, Placement,
     PlacementController, PlacementInputs, PlacingLayer, PrepareCx, Prepared, TestedShape, UpdateCx,
 };
+
+/// Per-frame CPU budget for an in-progress continuous placement. Placement
+/// always makes forward progress each frame, pausing after this budget elapses
+/// and resuming on the next frame so heavy symbol passes do not stall a single
+/// frame.
+const CONTINUOUS_PLACEMENT_BUDGET: Duration = Duration::from_millis(2);
 use crate::Registry;
 use crate::camera::View;
 use crate::layer::layer_drawing::ChangedBuckets;
@@ -46,8 +53,9 @@ pub(crate) trait ErasedPlacement {
     fn prepare(&mut self, layers: &[PlacingLayer], cx: &mut PrepareCx<'_>) -> Prepared;
     fn begin(&mut self, cx: &mut PlaceCx<'_>);
     fn place_crossing(&mut self, layers: &[PlacingLayer], cx: &mut PlaceCx<'_>);
-    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>);
+    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) -> PlaceStep;
     fn commit(&mut self, cx: &mut CommitCx<'_>) -> Placed;
+    fn abort(&mut self);
     fn update(&mut self, cx: &mut UpdateCx<'_>);
     fn forget_buckets(&mut self);
     fn forget_placement(&mut self);
@@ -99,12 +107,16 @@ impl<P: Placement> ErasedPlacement for P {
         Placement::place_crossing(self, layers, cx);
     }
 
-    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) {
-        Placement::place(self, layer, cx);
+    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) -> PlaceStep {
+        Placement::place(self, layer, cx)
     }
 
     fn commit(&mut self, cx: &mut CommitCx<'_>) -> Placed {
         Placement::commit(self, cx)
+    }
+
+    fn abort(&mut self) {
+        Placement::abort(self);
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
@@ -143,6 +155,9 @@ struct FrameLayer {
 pub(crate) struct PlacedFrame {
     /// Whether the frame placed, or dropped the placement.
     pub(crate) changed: bool,
+    /// Whether a budgeted continuous placement paused and needs the next frame
+    /// to resume.
+    pub(crate) in_progress: bool,
     /// How far what shows has faded, which the frame's shaders fade on by.
     pub(crate) fade: f32,
     /// When the frame should draw again for a placement the schedule held
@@ -150,10 +165,23 @@ pub(crate) struct PlacedFrame {
     pub(crate) repaint_at: Option<Instant>,
 }
 
+/// A continuous placement paused between frames while it works through its
+/// snapshotted layer order within the per-frame budget.
+struct PendingPlacement {
+    placement: PlacementState,
+    order: Vec<(usize, PlacingLayer)>,
+    groups: Vec<CollisionGroup>,
+    next_layer: usize,
+}
+
 /// A renderer's placements: one participant of each placing layer type in
 /// its registry, the schedule, and the frame's placing layers.
 pub(crate) struct Placements {
     controller: PlacementController,
+    /// A continuous placement spanning multiple frames; while present,
+    /// `controller` keeps the last committed placement active for drawing and
+    /// queries.
+    pending: Option<PendingPlacement>,
     participants: Vec<Box<dyn ErasedPlacement>>,
     /// The frame's placing layers, bottom to top.
     layers: Vec<FrameLayer>,
@@ -185,6 +213,7 @@ impl Placements {
     fn with_participants(participants: Vec<Box<dyn ErasedPlacement>>) -> Self {
         Placements {
             controller: PlacementController::new(),
+            pending: None,
             placing: participants.iter().map(|_| Vec::new()).collect(),
             participants,
             layers: Vec::new(),
@@ -249,54 +278,76 @@ impl Placements {
 
         let time = update_parameters.time_point;
         let inputs = PlacementInputs::new(update_parameters, ground);
-        let mut placed = PlacedFrame { changed: false, fade: 1.0, repaint_at: None };
+        let mut placed = PlacedFrame { changed: false, in_progress: false, fade: 1.0, repaint_at: None };
         if update_parameters.mode == MapMode::Continuous {
-            for (participant, layers) in self.participants.iter_mut().zip(&self.placing) {
+            let mut empty_participant_in_pending = false;
+            for (index, (participant, layers)) in self.participants.iter_mut().zip(&self.placing).enumerate() {
                 if layers.is_empty() {
+                    if self.pending.as_ref().is_some_and(|p| p.order.iter().any(|&(p_idx, _)| p_idx == index)) {
+                        empty_participant_in_pending = true;
+                    }
                     participant.forget_buckets();
                     participant.forget_placement();
                 }
             }
+            if empty_participant_in_pending {
+                self.abort_pending();
+            }
             if self.layers.is_empty() {
+                self.abort_pending();
                 // Nothing places: drop the placement and its query data.
                 placed.changed = self.controller.reset();
                 return placed;
             }
-            // Placement runs again, at most once per update period, when it
-            // would place differently, and while the sources hold tiles that
-            // wait for placements to fade them out. Until it may, the frame
-            // says when, rather than asking for frames that would show the
-            // same. In a flat view, new items show soon; a tilted view
-            // places less often, for speed: its new items are mostly far
-            // away.
-            let period_override = (prepared.added && view.pitch() == 0.0).then_some(Prepared::SOON);
-            // A placement that didn't record the shapes it tested places
-            // again for a layer that reads them.
-            let unrecorded = self.record_tested && self.controller.placement().tested().is_none();
-            let stale =
-                self.controller.is_stale(&inputs) || prepared.changed || fading_tiles || unrecorded || self.regrouped();
-            let next_placement_at = self.controller.next_placement_at(&inputs, period_override);
-            let due = match (next_placement_at, time) {
-                (Some(at), Some(now)) => now >= at,
-                _ => true,
-            };
-            placed.changed = stale && due;
-            if placed.changed {
-                let prev = self.controller.take_placement();
-                let mut placement = PlacementState::create(inputs.clone(), time, Some(prev));
-                placement.record_tested(self.record_tested);
-                let placement = self.run(placement, buckets);
-                self.controller.set_placement(placement);
-                // A placement whose symbols haven't reached the end of their
-                // fade places again once due, so the frame says when.
-                if self.controller.is_stale(&inputs) {
-                    placed.repaint_at = self.controller.next_placement_at(&inputs, None);
+            let deadline = (time.is_some() && inputs.can_pause()).then(|| Instant::now() + CONTINUOUS_PLACEMENT_BUDGET);
+            // If an existing pending placement didn't record tested shapes and
+            // a debug layer now asks for them, restart with recording on.
+            if self.record_tested && self.pending.as_ref().is_some_and(|p| p.placement.tested().is_none()) {
+                self.abort_pending();
+            }
+            if self.pending.is_none() {
+                // Placement runs again, at most once per update period, when it
+                // would place differently, and while the sources hold tiles that
+                // wait for placements to fade them out. Until it may, the frame
+                // says when, rather than asking for frames that would show the
+                // same. In a flat view, new items show soon; a tilted view
+                // places less often, for speed: its new items are mostly far
+                // away.
+                let period_override = (prepared.added && view.pitch() == 0.0).then_some(Prepared::SOON);
+                // A placement that didn't record the shapes it tested places
+                // again for a layer that reads them.
+                let unrecorded = self.record_tested && self.controller.placement().tested().is_none();
+                let stale = self.controller.is_stale(&inputs)
+                    || prepared.changed
+                    || fading_tiles
+                    || unrecorded
+                    || self.regrouped();
+                let next_placement_at = self.controller.next_placement_at(&inputs, period_override);
+                let due = match (next_placement_at, time) {
+                    (Some(at), Some(now)) => now >= at,
+                    _ => true,
+                };
+                if stale && due {
+                    self.start_pending(inputs.clone(), time, buckets, deadline);
+                } else if stale {
+                    placed.repaint_at = next_placement_at;
                 }
-            } else if stale {
-                placed.repaint_at = next_placement_at;
+            }
+            if self.pending.is_some() {
+                if self.advance_pending(buckets, time, deadline) {
+                    placed.changed = true;
+                    // A placement whose symbols haven't reached the end of
+                    // their fade places again once due, so the frame says when.
+                    if self.controller.is_stale(&inputs) {
+                        placed.repaint_at = self.controller.next_placement_at(&inputs, None);
+                    }
+                } else {
+                    placed.in_progress = true;
+                }
             }
             placed.fade = self.controller.placement().fade(time);
         } else {
+            self.abort_pending();
             if self.layers.is_empty() {
                 // Nothing to place: drop the earlier image's placement, so
                 // queries don't find what it placed.
@@ -305,7 +356,8 @@ impl Placements {
                     participant.forget_placement();
                 }
             } else {
-                let mut placement = PlacementState::create(inputs, time, None);
+                let spare = self.controller.take_spare_collision_index();
+                let mut placement = PlacementState::create(inputs, time, spare);
                 placement.collect_records(self.collect_records);
                 placement.record_tested(self.record_tested);
                 let placement = self.run(placement, buckets);
@@ -340,6 +392,107 @@ impl Placements {
             || !self.order.iter().map(|(_, layer)| layer.group).eq(self.placed_groups.iter().copied())
     }
 
+    /// Starts a new continuous placement, initializing its collision index and
+    /// participants.
+    fn start_pending(
+        &mut self,
+        inputs: PlacementInputs,
+        time: Option<Instant>,
+        buckets: &dyn LaidBuckets,
+        deadline: Option<Instant>,
+    ) {
+        let spare = self.controller.take_spare_collision_index();
+        let mut placement = PlacementState::create(inputs, time, spare);
+        placement.record_tested(self.record_tested);
+        {
+            let Placing { index, inputs, records, tested } = placement.placing();
+            if let Some(inputs) = inputs {
+                index.set_collisions(&self.collisions);
+                let mut cx = PlaceCx {
+                    index,
+                    view: inputs.view(),
+                    mode: inputs.mode(),
+                    ground: inputs.ground(),
+                    buckets,
+                    records,
+                    tested,
+                    deadline,
+                };
+                for participant in &mut self.participants {
+                    participant.begin(&mut cx);
+                }
+            }
+        }
+        let groups = self.order.iter().map(|(_, layer)| layer.group).collect();
+        self.pending = Some(PendingPlacement { placement, order: self.order.clone(), groups, next_layer: 0 });
+    }
+
+    /// Advances the in-progress continuous placement up to `deadline`. Returns
+    /// `true` once all layers finish and the placement commits.
+    fn advance_pending(&mut self, buckets: &dyn LaidBuckets, time: Option<Instant>, deadline: Option<Instant>) -> bool {
+        let Some(mut pending) = self.pending.take() else {
+            return false;
+        };
+        let mut paused = false;
+        {
+            let Placing { index, inputs, records, tested } = pending.placement.placing();
+            if let Some(inputs) = inputs {
+                let mut cx = PlaceCx {
+                    index,
+                    view: inputs.view(),
+                    mode: inputs.mode(),
+                    ground: inputs.ground(),
+                    buckets,
+                    records,
+                    tested,
+                    deadline,
+                };
+                while pending.next_layer < pending.order.len() {
+                    let (participant, layer) = pending.order[pending.next_layer];
+                    match self.participants[participant].place(&layer, &mut cx) {
+                        PlaceStep::Complete => {
+                            pending.next_layer += 1;
+                            if cx.should_pause() {
+                                paused = true;
+                                break;
+                            }
+                        }
+                        PlaceStep::Paused => {
+                            paused = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if paused {
+            self.pending = Some(pending);
+            return false;
+        }
+        let prev = self.controller.placement();
+        let fade = pending.placement.commit_fade(Some(prev), time);
+        let mut placed = Placed::default();
+        for participant in &mut self.participants {
+            let mut cx = CommitCx { mode: MapMode::Continuous, fade, buckets };
+            placed |= participant.commit(&mut cx);
+        }
+        pending.placement.end_commit(Some(prev), placed);
+        self.placed_groups = pending.groups;
+        self.controller.set_placement(pending.placement);
+        true
+    }
+
+    /// Discards any paused continuous placement, recycling its collision index.
+    fn abort_pending(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        self.controller.recycle_collision_index(pending.placement.into_collision_index());
+        for participant in &mut self.participants {
+            participant.abort();
+        }
+    }
+
     /// [`run`] of the renderer's participants.
     fn run(&mut self, placement: PlacementState, buckets: &dyn LaidBuckets) -> PlacementState {
         let mut participants: Vec<&mut dyn ErasedPlacement> = self
@@ -349,7 +502,7 @@ impl Placements {
             .collect();
         self.placed_groups.clear();
         self.placed_groups.extend(self.order.iter().map(|(_, layer)| layer.group));
-        run(placement, &mut participants, &self.order, &self.placing, &self.collisions, buckets)
+        run(placement, None, &mut participants, &self.order, &self.placing, &self.collisions, buckets)
     }
 
     /// Brings the buckets of the frame's layers to the current placement:
@@ -373,6 +526,7 @@ impl Placements {
     /// Shifts wrap-keyed placement state across all participants when the
     /// camera's longitude wraps across the antimeridian.
     pub(crate) fn handle_wrap_jump(&mut self, wrap_delta: i16) {
+        self.abort_pending();
         for participant in &mut self.participants {
             participant.handle_wrap_jump(wrap_delta);
         }
@@ -391,6 +545,7 @@ impl Placements {
     /// Forgets what the participants keep of the renderer's buckets, which
     /// went.
     pub(crate) fn forget_buckets(&mut self) {
+        self.abort_pending();
         for participant in &mut self.participants {
             participant.forget_buckets();
             participant.forget_placement();
@@ -478,6 +633,7 @@ fn order_layers<'a>(
 /// collision groups collide as `collisions` says.
 fn run(
     mut placement: PlacementState,
+    prev: Option<&PlacementState>,
     participants: &mut [&mut dyn ErasedPlacement],
     order: &[(usize, PlacingLayer)],
     placing: &[Vec<PlacingLayer>],
@@ -492,7 +648,7 @@ fn run(
     let mode = inputs.mode();
     let view = inputs.view();
     {
-        let mut cx = PlaceCx { index, view, mode, ground: inputs.ground(), buckets, records, tested };
+        let mut cx = PlaceCx { index, view, mode, ground: inputs.ground(), buckets, records, tested, deadline: None };
         for participant in participants.iter_mut() {
             participant.begin(&mut cx);
         }
@@ -504,17 +660,17 @@ fn run(
             }
         }
         for (participant, layer) in order {
-            participants[*participant].place(layer, &mut cx);
+            let _ = participants[*participant].place(layer, &mut cx);
         }
     }
 
-    let fade = placement.commit_fade();
+    let fade = placement.commit_fade(prev, None);
     let mut placed = Placed::default();
     for participant in participants.iter_mut() {
         let mut cx = CommitCx { mode, fade, buckets };
         placed |= participant.commit(&mut cx);
     }
-    placement.end_commit(placed);
+    placement.end_commit(prev, placed);
     placement
 }
 
@@ -562,6 +718,161 @@ pub(crate) fn place_alone(
     let order: Vec<(usize, PlacingLayer)> = layers.iter().rev().map(|layer| (0, *layer)).collect();
     let inputs = PlacementInputs::new(update_parameters, None);
     let prev = PlacementState::new_default();
-    let placement = PlacementState::create(inputs, update_parameters.time_point, Some(prev));
-    run(placement, &mut [participant], &order, &[layers.to_vec()], &layers.collisions, buckets);
+    let placement = PlacementState::create(inputs, update_parameters.time_point, None);
+    run(placement, Some(&prev), &mut [participant], &order, &[layers.to_vec()], &layers.collisions, buckets);
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::Style;
+    use mln_style::color::Color;
+    use mln_style::layer::LayerStyle;
+    use mln_style::layers::Symbol;
+    use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+
+    use super::*;
+    use crate::draw::identity::SimpleIdentity;
+    use crate::layer::bucket::ErasedBucket;
+    use crate::map::TerrainOptions;
+    use crate::placement::BucketKey;
+    use crate::render::update_parameters::{HostExpressionEpochs, UpdateId};
+
+    struct EmptyBuckets;
+    impl LaidBuckets for EmptyBuckets {
+        fn id(&self, _key: &BucketKey) -> Option<SimpleIdentity> {
+            None
+        }
+        fn bucket(&self, _key: &BucketKey) -> Option<&dyn ErasedBucket> {
+            None
+        }
+    }
+
+    struct PausingParticipant {
+        pauses_remaining: usize,
+        aborts: usize,
+        commits: usize,
+    }
+
+    impl ErasedPlacement for PausingParticipant {
+        fn layer_type(&self) -> &'static str {
+            "symbol"
+        }
+        fn begin_frame(&mut self) {}
+        fn collect(
+            &mut self,
+            _key: usize,
+            _layer: &dyn RenderLayer,
+            _tiles: Option<FrameSourceTiles<'_>>,
+            _source: Option<SourceKey>,
+        ) -> bool {
+            false
+        }
+        fn prepare(&mut self, _layers: &[PlacingLayer], _cx: &mut PrepareCx<'_>) -> Prepared {
+            Prepared::default()
+        }
+        fn begin(&mut self, _cx: &mut PlaceCx<'_>) {}
+        fn place_crossing(&mut self, _layers: &[PlacingLayer], _cx: &mut PlaceCx<'_>) {}
+        fn place(&mut self, _layer: &PlacingLayer, _cx: &mut PlaceCx<'_>) -> PlaceStep {
+            if self.pauses_remaining > 0 {
+                self.pauses_remaining -= 1;
+                PlaceStep::Paused
+            } else {
+                PlaceStep::Complete
+            }
+        }
+        fn commit(&mut self, _cx: &mut CommitCx<'_>) -> Placed {
+            self.commits += 1;
+            Placed { changed: true, settled: true }
+        }
+        fn abort(&mut self) {
+            self.aborts += 1;
+        }
+        fn update(&mut self, _cx: &mut UpdateCx<'_>) {}
+        fn forget_buckets(&mut self) {}
+        fn forget_placement(&mut self) {}
+        fn handle_wrap_jump(&mut self, _wrap_delta: i16) {}
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    fn update_params(mode: MapMode, time: Option<Instant>) -> UpdateParameters {
+        UpdateParameters {
+            style_loaded: true,
+            mode,
+            pixel_ratio: 1.0,
+            time_point: time,
+            view: View::default(),
+            min_zoom: 0.0,
+            max_zoom: 22.0,
+            camera_moving: false,
+            style: Arc::new(Style::new(Arc::clone(crate::tests::registry().style()))),
+            image_frames: Arc::default(),
+            image_source_frames: Arc::default(),
+            font_faces: None,
+            sprite_loaded: true,
+            feature_states: Arc::default(),
+            file_source: None,
+            prefetch_zoom_delta: 0,
+            still_image: None,
+            update_id: UpdateId::default(),
+            cross_source_collisions: true,
+            fade_duration: Some(Duration::from_millis(300)),
+            fades: true,
+            terrain: TerrainOptions::default(),
+            elevation: None,
+            tile_lod_zoom_tolerance: 0.0,
+            tile_lod_zoom_shift: 0.0,
+            subdivision_granularity: SubdivisionGranularitySetting::default(),
+            host_expression_epochs: Arc::new(HostExpressionEpochs::default()),
+            clear_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
+            antialiasing_sample_count: 1,
+        }
+    }
+
+    #[test]
+    fn continuous_placement_pauses_resumes_and_aborts_cleanly() {
+        let mut placements = Placements::with_participants(vec![Box::new(PausingParticipant {
+            pauses_remaining: 1,
+            aborts: 0,
+            commits: 0,
+        })]);
+        let style: Arc<dyn ErasedLayerStyle> = Arc::new(LayerStyle::<Symbol>::new("s".to_owned(), "src".to_owned()));
+        let start = crate::tests::start_time();
+        let params = update_params(MapMode::Continuous, Some(start));
+
+        // Frame 1: pauses mid-layer without committing.
+        placements.layers.push(FrameLayer { participant: 0, key: 0, style: Arc::clone(&style) });
+        let first = placements.place(&params, None, &EmptyBuckets, false);
+        assert!(!first.changed);
+        assert!(first.in_progress);
+        assert_eq!(placements.commits(), 0);
+
+        // Frame 2: resumes and commits.
+        let second = placements.place(&params, None, &EmptyBuckets, false);
+        assert!(second.changed);
+        assert!(!second.in_progress);
+        assert_eq!(placements.commits(), 1);
+
+        // Start a paused placement, then abort via mode switch to Static.
+        let later = update_params(MapMode::Continuous, Some(start + Duration::from_secs(1)));
+        let mut placements = Placements::with_participants(vec![Box::new(PausingParticipant {
+            pauses_remaining: 2,
+            aborts: 0,
+            commits: 0,
+        })]);
+        placements.layers.push(FrameLayer { participant: 0, key: 0, style });
+        let paused = placements.place(&later, None, &EmptyBuckets, false);
+        assert!(paused.in_progress);
+        assert_eq!(placements.commits(), 0);
+
+        let static_params = update_params(MapMode::Static, None);
+        let static_frame = placements.place(&static_params, None, &EmptyBuckets, false);
+        assert!(static_frame.changed);
+        assert!(!static_frame.in_progress);
+        assert_eq!(placements.commits(), 1);
+        let participant = placements.participants[0].as_any().downcast_ref::<PausingParticipant>().unwrap();
+        assert_eq!(participant.aborts, 1);
+        assert_eq!(participant.commits, 1);
+    }
 }

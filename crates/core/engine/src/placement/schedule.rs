@@ -86,10 +86,23 @@ impl PlacementInputs {
     pub(crate) fn ground(&self) -> Option<&TerrainElevation> {
         self.ground.0.as_deref()
     }
+
+    /// Whether continuous placement for these inputs fades over a non-zero
+    /// duration and may therefore span multiple frames without delaying a
+    /// synchronous still or zero-fade update.
+    pub(crate) fn can_pause(&self) -> bool {
+        self.mode == MapMode::Continuous
+            && self.fades
+            && self.host_transition.placement_transitions
+            && self.fade_duration != Some(Duration::ZERO)
+    }
 }
 
 pub(crate) struct PlacementController {
     placement: PlacementState,
+    /// The collision index of the last replaced or aborted placement, reused
+    /// by the next placement to keep its grid allocations.
+    spare_collision_index: Option<CollisionIndex>,
     commits: u64,
 }
 
@@ -102,13 +115,24 @@ impl Default for PlacementController {
 impl PlacementController {
     #[must_use]
     pub(crate) fn new() -> Self {
-        PlacementController { placement: PlacementState::new_default(), commits: 0 }
+        PlacementController { placement: PlacementState::new_default(), spare_collision_index: None, commits: 0 }
     }
 
-    /// Commits `placement`.
+    /// Commits `placement`, recycling the replaced placement's collision index.
     pub(crate) fn set_placement(&mut self, placement: PlacementState) {
-        self.placement = placement;
+        let old = std::mem::replace(&mut self.placement, placement);
+        self.spare_collision_index = Some(old.into_collision_index());
         self.commits += 1;
+    }
+
+    /// Takes the recycled collision index for a new placement, if any.
+    pub(crate) fn take_spare_collision_index(&mut self) -> Option<CollisionIndex> {
+        self.spare_collision_index.take()
+    }
+
+    /// Returns an aborted placement's collision index to the spare slot.
+    pub(crate) fn recycle_collision_index(&mut self, index: CollisionIndex) {
+        self.spare_collision_index = Some(index);
     }
 
     /// How many placements the controller has committed, each reset to the
@@ -128,18 +152,13 @@ impl PlacementController {
         self.placement.inputs.as_ref() != Some(inputs) || !self.placement.settled
     }
 
-    /// Takes the current placement, for the next one to place against,
-    /// leaving the empty placement.
-    pub(crate) fn take_placement(&mut self) -> PlacementState {
-        std::mem::replace(&mut self.placement, PlacementState::new_default())
-    }
-
     /// Commits the empty placement; returns whether a placement of anything
     /// was discarded.
     pub(crate) fn reset(&mut self) -> bool {
         let changed = self.placement.inputs.is_some();
         if changed {
-            self.placement = PlacementState::new_default();
+            let old = std::mem::replace(&mut self.placement, PlacementState::new_default());
+            self.spare_collision_index = Some(old.into_collision_index());
         }
         self.commits += 1;
         changed
@@ -206,11 +225,6 @@ pub(crate) struct PlacementState {
     placement_zoom: f32,
     prev_zoom_out_fade: f32,
 
-    /// The placement this one replaces, which its commit reads and drops.
-    prev_placement: Option<Box<PlacementState>>,
-    /// The collision index of the placement this one replaced, which its
-    /// commit no longer reads; the next placement reuses its grids.
-    spare_collision_index: Option<CollisionIndex>,
     /// Everything that shows was at the end of its fade when the placement
     /// was made.
     settled: bool,
@@ -226,14 +240,10 @@ impl PlacementState {
     /// The initial placement of a `PlacementController`.
     #[must_use]
     pub(crate) fn new_default() -> Self {
-        PlacementState::new(None, CollisionIndex::new(&View::default(), MapMode::Static), None)
+        PlacementState::new(None, CollisionIndex::new(&View::default(), MapMode::Static))
     }
 
-    fn new(
-        inputs: Option<PlacementInputs>,
-        collision_index: CollisionIndex,
-        prev_placement: Option<PlacementState>,
-    ) -> Self {
+    fn new(inputs: Option<PlacementInputs>, collision_index: CollisionIndex) -> Self {
         PlacementState {
             collision_index,
             transition: inputs.as_ref().map_or_default(|inputs| inputs.transition),
@@ -242,8 +252,6 @@ impl PlacementState {
             commit_time: None,
             placement_zoom: inputs.as_ref().map_or(0.0, |inputs| inputs.view.zoom() as f32),
             prev_zoom_out_fade: 0.0,
-            prev_placement: prev_placement.map(Box::new),
-            spare_collision_index: None,
             settled: false,
             records: None,
             tested: None,
@@ -251,23 +259,19 @@ impl PlacementState {
         }
     }
 
-    /// A new placement from `inputs`, at `time_point`, the frame's time. In
-    /// continuous mode, `prev_placement` must be provided.
+    /// A new placement from `inputs`, at `time_point`, reusing `spare_index`'s
+    /// grid allocations when available.
     pub(crate) fn create(
         inputs: PlacementInputs,
         time_point: Option<Instant>,
-        prev_placement: Option<PlacementState>,
+        spare_index: Option<CollisionIndex>,
     ) -> PlacementState {
-        let mut prev_placement = match inputs.mode {
-            MapMode::Continuous => {
-                debug_assert!(prev_placement.is_some());
-                prev_placement
-            }
-            MapMode::Static | MapMode::Tile => None,
-        };
-        let spare_index = prev_placement.as_mut().and_then(|prev| prev.spare_collision_index.take());
         let collision_index = CollisionIndex::reusing(&inputs.view, inputs.mode, spare_index);
-        PlacementState { commit_time: time_point, ..PlacementState::new(Some(inputs), collision_index, prev_placement) }
+        PlacementState { commit_time: time_point, ..PlacementState::new(Some(inputs), collision_index) }
+    }
+
+    pub(crate) fn into_collision_index(self) -> CollisionIndex {
+        self.collision_index
     }
 
     pub(crate) fn collision_index(&self) -> &CollisionIndex {
@@ -291,13 +295,14 @@ impl PlacementState {
         }
     }
 
-    /// How far the fade of the placement this one replaces had come at this
-    /// one's commit: 1 for a still image's.
-    pub(crate) fn commit_fade(&mut self) -> f32 {
+    /// How far the fade of `prev`, the placement this one replaces, had come
+    /// at `commit_time`: 1 for a still image's.
+    pub(crate) fn commit_fade(&mut self, prev: Option<&PlacementState>, commit_time: Option<Instant>) -> f32 {
+        self.commit_time = commit_time;
         if self.mode() != MapMode::Continuous {
             return 1.0;
         }
-        let Some(prev) = &self.prev_placement else {
+        let Some(prev) = prev else {
             debug_assert!(false, "a continuous placement replaces one");
             return 1.0;
         };
@@ -307,17 +312,13 @@ impl PlacementState {
 
     /// Ends the commit of a placement that changed what shows as `placed`
     /// says: a continuous map's fade starts again where it changed.
-    pub(crate) fn end_commit(&mut self, placed: Placed) {
+    pub(crate) fn end_commit(&mut self, prev: Option<&PlacementState>, placed: Placed) {
         if self.mode() != MapMode::Continuous {
             self.fade_start_time = self.commit_time;
             return;
         }
-        let Some(prev) = self.prev_placement.take() else {
-            return;
-        };
-        self.fade_start_time = if placed.changed { self.commit_time } else { prev.fade_start_time };
+        self.fade_start_time = if placed.changed { self.commit_time } else { prev.and_then(|p| p.fade_start_time) };
         self.settled = placed.settled;
-        self.spare_collision_index = Some(prev.collision_index);
     }
 
     fn mode(&self) -> MapMode {
@@ -424,10 +425,11 @@ mod tests {
     /// The placement from `inputs` at `time`, after `controller`'s, which
     /// changed what shows and is settled as `placed` says.
     fn place(controller: &mut PlacementController, time: Instant, placed: Placed) {
-        let prev = controller.take_placement();
-        let mut placement = PlacementState::create(inputs(), Some(time), Some(prev));
-        placement.commit_fade();
-        placement.end_commit(placed);
+        let spare = controller.take_spare_collision_index();
+        let mut placement = PlacementState::create(inputs(), Some(time), spare);
+        let prev = controller.placement();
+        placement.commit_fade(Some(prev), Some(time));
+        placement.end_commit(Some(prev), placed);
         controller.set_placement(placement);
     }
 
@@ -439,11 +441,12 @@ mod tests {
         let start = crate::tests::start_time();
         let fade_at_50ms = |fade_duration, fades| {
             let mut controller = PlacementController::new();
-            let prev = controller.take_placement();
+            let spare = controller.take_spare_collision_index();
             let inputs = PlacementInputs { fade_duration, fades, ..inputs() };
-            let mut placement = PlacementState::create(inputs.clone(), Some(start), Some(prev));
-            placement.commit_fade();
-            placement.end_commit(Placed { changed: true, settled: false });
+            let mut placement = PlacementState::create(inputs.clone(), Some(start), spare);
+            let prev = controller.placement();
+            placement.commit_fade(Some(prev), Some(start));
+            placement.end_commit(Some(prev), Placed { changed: true, settled: false });
             controller.set_placement(placement);
             let period = controller.next_placement_at(&inputs, None).map(|at| at - start);
             // A shorter period overrides it; a longer one doesn't.

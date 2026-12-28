@@ -28,7 +28,7 @@ use super::point_box::{
 };
 use super::run::ErasedPlacement;
 use super::{
-    BucketKey, CommitCx, PlaceCx, Placed, PlacingLayer, PrepareCx, Prepared, TestedShape, UpdateCx,
+    BucketKey, CommitCx, PlaceCx, PlaceStep, Placed, PlacingLayer, PrepareCx, Prepared, TestedShape, UpdateCx,
     extract_departing_states,
 };
 use crate::camera::{TileProjector, View};
@@ -121,7 +121,6 @@ struct RunPlacement {
 
 #[derive(Default)]
 struct PlacementRun {
-    prev: Option<HashMap<ItemKey, OpacityState>>,
     next: HashMap<ItemKey, RunPlacement>,
     cross_tile_winners: HashMap<CrossTileId, (u32, usize)>,
     crossing_handled: HashSet<(u32, usize)>,
@@ -133,6 +132,9 @@ pub(crate) struct DynamicPlacement {
     layers: Vec<DynamicLayerFrame>,
     active: usize,
     buckets: Vec<PlacedDynamicBucket>,
+    /// Snapshotted buckets of the placement started by `begin`, kept stable
+    /// across frames while a continuous placement is paused.
+    run_buckets: Vec<PlacedDynamicBucket>,
     placed: Option<Vec<PlacedDynamicBucket>>,
     /// Per-world-copy placement state keyed by `(bucket_id, wrap)`.
     bucket_states: HashMap<(SimpleIdentity, i16), PlacedDynamicBucketState>,
@@ -153,6 +155,7 @@ impl DynamicPlacement {
             layers: Vec::new(),
             active: 0,
             buckets: Vec::new(),
+            run_buckets: Vec::new(),
             placed: None,
             bucket_states: HashMap::default(),
             active_bucket_states: HashSet::default(),
@@ -503,9 +506,9 @@ impl ErasedPlacement for DynamicPlacement {
         Prepared { added, changed }
     }
 
-    fn begin(&mut self, cx: &mut PlaceCx<'_>) {
-        let current = std::mem::take(&mut self.current);
-        self.run.prev = (cx.mode == MapMode::Continuous).then_some(current);
+    fn begin(&mut self, _cx: &mut PlaceCx<'_>) {
+        self.run_buckets.clear();
+        self.run_buckets.extend_from_slice(&self.buckets);
         self.run.next.clear();
         self.run.cross_tile_winners.clear();
         self.run.crossing_handled.clear();
@@ -517,10 +520,10 @@ impl ErasedPlacement for DynamicPlacement {
         }
         for placing in layers {
             let group = placing.group;
-            let start = self.buckets.partition_point(|bucket| bucket.layer < placing.position);
-            let end = self.buckets.partition_point(|bucket| bucket.layer <= placing.position);
+            let start = self.run_buckets.partition_point(|bucket| bucket.layer < placing.position);
+            let end = self.run_buckets.partition_point(|bucket| bucket.layer <= placing.position);
             let mut crossing: Vec<(i32, usize, usize, usize, EvaluatedBox)> = Vec::new();
-            for (b_offset, placed_bucket) in self.buckets[start..end].iter().enumerate() {
+            for (b_offset, placed_bucket) in self.run_buckets[start..end].iter().enumerate() {
                 if placed_bucket.data.tile.hold_for_fade {
                     continue;
                 }
@@ -552,7 +555,7 @@ impl ErasedPlacement for DynamicPlacement {
             }
             sort::sort_by_key(&mut crossing, |&(min_len, b_idx, _, sort_idx, _)| (min_len, b_idx, sort_idx));
             for (_, b_idx, item_index, sort_index, ev) in crossing {
-                let Some(placed_bucket) = self.buckets.get(b_idx) else {
+                let Some(placed_bucket) = self.run_buckets.get(b_idx) else {
                     continue;
                 };
                 let Some(bucket) = cx.buckets.get::<DynamicBucket>(&placed_bucket.data.bucket) else {
@@ -574,11 +577,11 @@ impl ErasedPlacement for DynamicPlacement {
         }
     }
 
-    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) {
-        let start = self.buckets.partition_point(|bucket| bucket.layer < layer.position);
-        let end = self.buckets.partition_point(|bucket| bucket.layer <= layer.position);
+    fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) -> PlaceStep {
+        let start = self.run_buckets.partition_point(|bucket| bucket.layer < layer.position);
+        let end = self.run_buckets.partition_point(|bucket| bucket.layer <= layer.position);
         for b_idx in start..end {
-            let Some(placed_bucket) = self.buckets.get(b_idx) else {
+            let Some(placed_bucket) = self.run_buckets.get(b_idx) else {
                 continue;
             };
             let Some(bucket) = cx.buckets.get::<DynamicBucket>(&placed_bucket.data.bucket) else {
@@ -626,12 +629,13 @@ impl ErasedPlacement for DynamicPlacement {
                 );
             }
         }
+        PlaceStep::Complete
     }
 
     fn commit(&mut self, cx: &mut CommitCx<'_>) -> Placed {
-        let prev_map = self.run.prev.take().unwrap_or_default();
-        let next_run = std::mem::take(&mut self.run.next);
         let continuous = cx.mode == MapMode::Continuous;
+        let prev_map = if continuous { std::mem::take(&mut self.current) } else { HashMap::default() };
+        let next_run = std::mem::take(&mut self.run.next);
         let mut next_current: HashMap<ItemKey, OpacityState> = HashMap::default();
         next_current.reserve(next_run.len());
 
@@ -686,15 +690,24 @@ impl ErasedPlacement for DynamicPlacement {
                 }
                 let still_visible =
                     next_current.get(&ItemKey::CrossTile(cross_key)).is_some_and(|state| state.opacity > 0.0);
-                if still_visible && self.buckets.iter().any(|bucket| bucket.instance_id == prev_owner.0) {
+                if still_visible && self.run_buckets.iter().any(|bucket| bucket.instance_id == prev_owner.0) {
                     next_winners.insert(cross_key, prev_owner);
                 }
             }
         }
         self.current = next_current;
         self.cross_tile_winners = next_winners;
-        self.placed = Some(self.buckets.clone());
+        let placed = self.placed.get_or_insert_with(Vec::new);
+        std::mem::swap(placed, &mut self.run_buckets);
+        self.run_buckets.clear();
         Placed { changed, settled }
+    }
+
+    fn abort(&mut self) {
+        self.run_buckets.clear();
+        self.run.next.clear();
+        self.run.cross_tile_winners.clear();
+        self.run.crossing_handled.clear();
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
@@ -904,6 +917,7 @@ mod tests {
                 buckets: &*buckets,
                 records: None,
                 tested: None,
+                deadline: None,
             };
             placement.begin(&mut place_cx);
             for layer in layers {

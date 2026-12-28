@@ -171,7 +171,7 @@ impl Placer<'_> {
         let vertical_symbol = text.runs.vertical.and_then(|i| bucket.text.placed_symbols.get(i as usize));
         let label = LabelRun {
             symbol: run,
-            previous: self.run.prev.as_ref().and_then(|prev| prev.text_line_orientations.get(&id).copied()),
+            previous: self.prev.and_then(|prev| prev.text_line_orientations.get(&id).copied()),
             vertical_symbol,
             pools: &bucket.text.pools,
             font_size: evaluate_size_for_feature(&ctx.text_size, run),
@@ -217,7 +217,7 @@ impl Placer<'_> {
             });
             // A label that didn't place fades from where it was.
             if !placed.result.placed
-                && let Some(offset) = self.run.prev.as_ref().and_then(|prev| prev.variable_offsets.get(&id)).copied()
+                && let Some(offset) = self.prev.and_then(|prev| prev.variable_offsets.get(&id)).copied()
             {
                 self.run.next.variable_offsets.insert(id, offset);
             }
@@ -227,7 +227,7 @@ impl Placer<'_> {
         };
         if ctx.bucket.allow_vertical_placement
             && !placed.result.placed
-            && let Some(prev) = self.run.prev.as_ref().and_then(|prev| prev.placed_orientations.get(&id)).copied()
+            && let Some(prev) = self.prev.and_then(|prev| prev.placed_orientations.get(&id)).copied()
         {
             self.run.next.placed_orientations.insert(id, prev);
         }
@@ -265,9 +265,7 @@ impl Placer<'_> {
         mut anchors: smallvec::SmallVec<[SymbolAnchorType; 9]>,
         ctx: &PlacementContext<'_>,
     ) -> smallvec::SmallVec<[SymbolAnchorType; 9]> {
-        let Some(prev_anchor) =
-            self.run.prev.as_ref().and_then(|prev| prev.variable_offsets.get(&id)).map(|o| o.anchor)
-        else {
+        let Some(prev_anchor) = self.prev.and_then(|prev| prev.variable_offsets.get(&id)).map(|o| o.anchor) else {
             return anchors;
         };
         let Some(pos) = anchors.iter().position(|&anchor| anchor == prev_anchor) else {
@@ -386,7 +384,7 @@ impl Placer<'_> {
         };
         let label = LabelRun {
             symbol: run,
-            previous: self.run.prev.as_ref().and_then(|prev| prev.icon_line_orientations.get(&id).copied()),
+            previous: self.prev.and_then(|prev| prev.icon_line_orientations.get(&id).copied()),
             vertical_symbol: None,
             pools: &buffer.pools,
             font_size: evaluate_size_for_feature(&ctx.icon_size, run),
