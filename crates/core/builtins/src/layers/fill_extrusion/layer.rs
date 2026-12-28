@@ -34,14 +34,13 @@
 // Its draws are of the programs' variants that read it, and its walls are
 // never pulled: a program has no slot left to read that vector from.
 //
-// A translucent layer blends only its nearest surface over each pixel, at
-// that extrusion's opacity. Where the layer composite's texture can draw
-// with the frame's depth, the layer draws into it once, unblended, so that
-// the nearest surface's color replaces those behind it, and composites at
-// the opacity its extrusions share. Elsewhere, and with a pattern, whose texels may be
-// translucent themselves, it draws into the frame's depth first and then in
-// color where that depth is its own. An extrusion at opacity 0 draws
-// nothing, so it hides nothing behind it.
+// A translucent or patterned layer blends only its nearest surface over each
+// pixel, at that extrusion's opacity: it draws into the frame's depth first
+// and then in color where that depth is its own, using a stencil value so no
+// pixel blends twice. Keeping the layer in the main render pass avoids an
+// offscreen full-screen composite texture and mid-pass depth/stencil store and
+// reload passes on mobile TBDR GPUs. An extrusion at opacity 0 draws nothing,
+// so it hides nothing behind it.
 //
 // Wall occlusion attenuates ambient light near the ground. Its shaders
 // (`WALL_OCCLUSION_DEFINE`) combine the lights per fragment so the height
@@ -54,8 +53,7 @@
 // quads over it, so that the walls of a corner or of an alley darken the
 // ground between them once. The same quads then draw onto the frame, after
 // the layer's extrusions, which hide them, and darken it by what the target
-// holds at each pixel, once a pixel. That draws straight onto the frame, so a
-// layer that darkens the ground doesn't composite.
+// holds at each pixel, once a pixel.
 //
 // Over terrain, whose surface isn't the plane the quads lie on, the frame is
 // each drape of the layers under the layer, which the surface then shows: the
@@ -74,8 +72,8 @@ use mln_engine::draw::projection::{SCENE_DEPTH_SETBACK, TileMatrix, TileTransfor
 use mln_engine::draw::rows::FeatureRows;
 use mln_engine::draw::shadow::{FrameShadow, globe_light_position, light_position};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
-    Target, Texture, Textures, Uniforms, VertexAttribute, VertexBinding, VertexBuffer,
+    Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources, Target,
+    Texture, Textures, Uniforms, VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, GroundDepth, Hit, Layer, LayerValues, OnTerrain,
@@ -97,9 +95,7 @@ use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionPaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::property::value::PropertyValue;
-use mln_style::types::{
-    FillExtrusionRoofOrientationType, FillExtrusionRoofShapeType, LayerBlendType, TranslateAnchorType,
-};
+use mln_style::types::{FillExtrusionRoofOrientationType, FillExtrusionRoofShapeType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill_extrusion::bucket::{
@@ -168,12 +164,8 @@ pub(crate) struct ExtrusionTile {
     /// Texture ID currently bound at `SHADOW_MAP_SLOT` on receiver meshes.
     shadow_map_id: Option<u64>,
     /// Whether the draws were built to draw opaque ([`opaque`]): in color
-    /// only, straight onto the frame. They draw in the opaque pass while the
-    /// layer stays opaque, and blend otherwise.
+    /// only, with no depth prepass.
     opaque: bool,
-    /// Whether the draws were built for a frame-depth composite pass (unblended
-    /// color writes with no depth prepass).
-    composites: bool,
     /// How the tile's walls draw.
     walls: Walls,
     /// Shared by the roof, walls, shadows and both ground occlusion passes.
@@ -686,22 +678,6 @@ fn extrusion_color_mode(opaque: bool) -> ColorMode {
     if opaque { ColorMode::unblended() } else { ColorMode::alpha_blended() }
 }
 
-/// The composite the layer of the values `evaluated`, with or without a
-/// pattern, draws into in `frame`: one at a constant
-/// `fill-extrusion-opacity`, where it is translucent without a pattern, the
-/// composite's texture can draw with the frame's depth, and the layer
-/// doesn't darken the ground (`occludes`), which draws straight onto the
-/// frame.
-fn composite(
-    evaluated: &EvaluatedLayer<FillExtrusion>,
-    has_pattern: bool,
-    frame: &LayerFrame<'_>,
-    occludes: Occludes,
-) -> Option<Composite> {
-    let composites = translucent(evaluated) && !has_pattern && frame.composites_with_frame_depth && !occludes.ground;
-    composites.then_some(Composite { opacity: opacity(evaluated), blend: LayerBlendType::Normal, frame_depth: true })
-}
-
 impl Layer for RenderFillExtrusionLayer {
     type Style = FillExtrusion;
     type Input = Features<PatternLayout<FillExtrusionLayoutSpec>>;
@@ -725,8 +701,7 @@ impl Layer for RenderFillExtrusionLayer {
     }
 
     /// A tile's draws are built for what the layer's ambient occlusion
-    /// darkens and whether translucent extrusions draw via a frame-depth
-    /// composite.
+    /// darkens and whether the layer draws opaque or needs a depth prepass.
     fn keeps(&self, cx: &TileCx<'_, '_, Self>, tile: &ExtrusionTile) -> bool {
         let occludes = Occludes::of(&cx.values.evaluated, tile.stands);
         if tile.occludes != occludes {
@@ -736,7 +711,7 @@ impl Layer for RenderFillExtrusionLayer {
             return true;
         }
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
-        tile.composites == composite(&cx.values.evaluated, has_pattern, cx.frame, occludes).is_some()
+        tile.opaque == opaque(&cx.values.evaluated, has_pattern)
     }
 
     /// The layer may draw in the opaque pass where it is opaque
@@ -784,9 +759,8 @@ impl Layer for RenderFillExtrusionLayer {
 
     /// The roofs' shader and the walls', of the variant that reads the
     /// constant paint values from uniforms, by elevation where the color
-    /// reads it, and that darkens the walls where the layer does, the
-    /// composite's where they composite, and the ground occlusion's where
-    /// the layer darkens the ground.
+    /// reads it, and that darkens the walls where the layer does, and the
+    /// ground occlusion's where the layer darkens the ground.
     fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let uniforms = FillExtrusionBinders::uniforms(&cx.values.evaluated.paint);
@@ -822,10 +796,6 @@ impl Layer for RenderFillExtrusionLayer {
                 add_with_partial(cx, depth_walls);
             }
         }
-        // Where the frame's depth composites, as `composite` says.
-        if translucent(&cx.values.evaluated) && !has_pattern && !occludes.ground {
-            cx.add_composite();
-        }
         // The ground's occlusion draws in the frame's projection, or over
         // terrain in a drape's.
         let drapes = cx.projection.stands() && Occlusion::of(&cx.values.evaluated).darkens_ground();
@@ -850,7 +820,6 @@ impl Layer for RenderFillExtrusionLayer {
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let layer = &*cx.values.evaluated;
         let occludes = Occludes::of(layer, cx.base.projection_variant.stands());
-        let composite = composite(layer, has_pattern, cx.frame, occludes);
         Some(self.build_tile(
             &mut cx.res,
             render_data,
@@ -858,7 +827,6 @@ impl Layer for RenderFillExtrusionLayer {
             layer,
             cx.base.projection_variant,
             has_pattern,
-            composite.is_some(),
             occludes,
             cx.frame.shadow.as_deref().map(FrameShadow::map),
         ))
@@ -878,7 +846,6 @@ impl Layer for RenderFillExtrusionLayer {
         let opacity = opacity(layer);
         let projection_variant = cx.base.projection_variant;
         let occludes = Occludes::of(layer, projection_variant.stands());
-        let composite = composite(layer, has_pattern, cx.frame, occludes);
         let layer_opaque = opaque(layer, has_pattern);
 
         let layer_id = cx.base.style.base().id.as_str();
@@ -917,7 +884,6 @@ impl Layer for RenderFillExtrusionLayer {
                     layer,
                     projection_variant,
                     has_pattern,
-                    composite.is_some(),
                     occludes,
                     shadow.map(FrameShadow::map),
                 );
@@ -944,9 +910,6 @@ impl Layer for RenderFillExtrusionLayer {
                 !in_drape,
                 cx.frame,
             );
-            // A tile built opaque draws in color alone, which blends again
-            // while the layer is translucent.
-            let opaque = cached.opaque && layer_opaque;
             if !in_drape
                 && let Some(shadow) = shadow
                 && cached.shadow_map_id != Some(shadow.map().id())
@@ -961,15 +924,12 @@ impl Layer for RenderFillExtrusionLayer {
             for draw in cached.draws.iter().filter(|_| !in_drape) {
                 draw.mesh.set_shader_define(res, programs::PARTIAL_TILE, clip);
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
-                if cached.opaque {
-                    draw.mesh.set_color_mode(res, extrusion_color_mode(opaque));
-                }
                 let frame_draw = Draw {
                     // Group all roofs before all walls within each priority pass
                     // to avoid alternating pipelines/programs across tiles; a
                     // mesh's seq stays far below 2^54.
                     order: (draw.priority << 56) + (i64::from(draw.walls) << 54) + draw.mesh.seq(),
-                    opaque,
+                    opaque: layer_opaque,
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
@@ -1057,11 +1017,8 @@ impl Layer for RenderFillExtrusionLayer {
         }
 
         let (light, state) = (cx.frame.light, cx.frame.view);
-        // The composite has the opacity every extrusion shares, so the
-        // draws into it leave it out.
-        let opacity = if composite.is_some() { 1.0 } else { opacity };
         let props = Self::props(layer, light, state, opacity, shadow);
-        out.main().composite(composite).block(&props);
+        out.main().block(&props);
         if cast_shadow {
             out.shadow().block(&props);
         }
@@ -1136,11 +1093,8 @@ struct TileBuilder<'a> {
     has_pattern: bool,
     /// Whether the layer draws into depth before it draws in color.
     depth_pass: bool,
-    /// Whether the layer draws into its composite, where the nearest
-    /// surface's color replaces the others rather than blends over them.
-    composites: bool,
-    /// Whether the layer is opaque ([`opaque`]), which neither draws into
-    /// depth first nor composites.
+    /// Whether the layer is opaque ([`opaque`]), which doesn't draw into depth
+    /// first.
     opaque: bool,
     /// What the layer's ambient occlusion darkens.
     occludes: Occludes,
@@ -1173,7 +1127,6 @@ impl TileBuilder<'_> {
                 has_shadows: self.shadow_map.is_some(),
                 shadow_map_id: self.shadow_map.map(Texture::id),
                 opaque: self.opaque,
-                composites: self.composites,
                 walls: self.walls,
                 rows: None,
                 row_layout: 0,
@@ -1214,11 +1167,13 @@ impl TileBuilder<'_> {
                 wall_vertices.extend(read_wall_quads(quad_vertices, indexed));
             }
             wall_vertices.extend(wall_roofs);
-            let indexes = (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
+            let indexes =
+                (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
             let ranges: Vec<DrawRange> = bucket.wall_segments.iter().map(SegmentBase::range).collect();
             (None, 4 * walls, indexes, ranges)
         } else if self.walls == Walls::Pulled {
-            let indexes = (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
+            let indexes =
+                (!bucket.wall_segments.is_empty()).then(|| bucket_indexes(geometry, &bucket.wall_indices)).flatten();
             let ranges: Vec<DrawRange> = bucket
                 .wall_segments
                 .iter()
@@ -1261,7 +1216,7 @@ impl TileBuilder<'_> {
             (shader.clone(), wall_shader.clone())
         };
         let elevation_colors = elevation_colors.map(|colors| colors.texture(res));
-        let color = Some(extrusion_color_mode(self.composites || self.opaque));
+        let color = Some(extrusion_color_mode(self.opaque));
 
         let roof = if indexed {
             VertexBinding::of::<ExtrusionRowVertex>(&vertices)
@@ -1398,7 +1353,6 @@ impl TileBuilder<'_> {
             has_shadows,
             shadow_map_id: self.shadow_map.map(Texture::id),
             opaque: self.opaque,
-            composites: self.composites,
             walls: self.walls,
             rows,
             row_layout,
@@ -1615,7 +1569,6 @@ impl RenderFillExtrusionLayer {
         layer: &EvaluatedLayer<FillExtrusion>,
         projection_variant: ProjectionVariant,
         has_pattern: bool,
-        composites: bool,
         occludes: Occludes,
         shadow_map: Option<&Texture>,
     ) -> ExtrusionTile {
@@ -1632,10 +1585,9 @@ impl RenderFillExtrusionLayer {
             static_vertices,
             static_indices,
             has_pattern,
-            // The layer draws into depth before it draws in color where it
-            // is translucent or has a pattern, unless it composites.
-            depth_pass: !composites && (translucent(layer) || has_pattern),
-            composites,
+            // The layer draws into depth before it draws in color where it is
+            // translucent or has a pattern.
+            depth_pass: translucent(layer) || has_pattern,
             opaque: opaque(layer, has_pattern),
             occludes,
             shadow_map,
