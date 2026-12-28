@@ -251,14 +251,28 @@ impl RenderTerrain {
     }
 
     /// Makes the surface's shader on `gpu` in `context` for the update of
-    /// `parameters`, before [`update`], if its style has terrain. A backend
+    /// `parameters`, before [`update`], if its style has terrain. Returns
+    /// whether terrain shaders are available (or not needed). A backend
     /// that fails to make it draws no terrain.
     ///
     /// [`update`]: Self::update
-    pub(crate) fn make_shader(&mut self, gpu: &mut dyn Gpu, context: &mut Context, parameters: &UpdateParameters) {
+    pub(crate) fn make_shader(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        parameters: &UpdateParameters,
+    ) -> bool {
         if parameters.style.terrain().is_some() && parameters.mode != MapMode::Tile {
-            self.draws.shaders(gpu, context, &parameters.view, false, false);
+            self.draws.shaders(gpu, context, &parameters.view, false, false).is_some()
+        } else {
+            true
         }
+    }
+
+    /// Whether the backend failed to make the surface's shader on the last
+    /// attempt, so that terrain draws nothing until it succeeds again.
+    pub(crate) fn failed(&self) -> bool {
+        self.draws.failed()
     }
 
     /// Binds each terrain tile's DEM, once the sources have updated, from
@@ -409,9 +423,9 @@ impl RenderTerrain {
         stacks: &DrapeStacks,
         layers: &mut [Box<dyn crate::layer::render_layer::RenderLayer>],
         (depth_first, ground): (bool, bool),
-    ) {
+    ) -> Repaint {
         let cover = self.cover.as_ref().zip(self.dems.as_ref());
-        self.draws.update(gpu, parameters, cover, self.surface, (&self.drapes, stacks, layers), (depth_first, ground));
+        self.draws.update(gpu, parameters, cover, self.surface, (&self.drapes, stacks, layers), (depth_first, ground))
     }
 
     /// Follow-up repaint needed for any deferred drapes from the last frame.

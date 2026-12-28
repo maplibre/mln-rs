@@ -411,7 +411,11 @@ impl Renderer {
     pub fn update(&mut self, gpu: &mut dyn Gpu, update_parameters: &Arc<UpdateParameters>) -> Option<UpdatedFrame> {
         let orchestrator = &mut self.orchestrator;
         // Whether terrain draws depends on whether the backend has its shader.
-        orchestrator.terrain().make_shader(gpu, &mut self.encoder.context, update_parameters);
+        // Backends that prepare shaders compile terrain shaders alongside layer
+        // shaders in `prepare_shaders` unless a previous attempt failed.
+        if !gpu.prepares_shaders() || orchestrator.terrain().failed() {
+            orchestrator.terrain().make_shader(gpu, &mut self.encoder.context, update_parameters);
+        }
         let frame = orchestrator.update(update_parameters);
         report(orchestrator, self.events.as_ref(), &mut self.pending_events);
         let encoder = &mut self.encoder;
@@ -429,7 +433,16 @@ impl Renderer {
                 update_parameters.mode != crate::MapMode::Tile,
             );
         }
-        let frame = frame?;
+        let mut frame = frame?;
+        if frame.terrain
+            && (update_parameters.mode != crate::MapMode::Continuous || update_parameters.still_image.is_some())
+            && !orchestrator.terrain().make_shader(gpu, &mut encoder.context, update_parameters)
+        {
+            orchestrator.recycle_tile_projections(frame);
+            let retry = orchestrator.update(update_parameters);
+            report(orchestrator, self.events.as_ref(), &mut self.pending_events);
+            frame = retry?;
+        }
         Some(UpdatedFrame { frame, parameters: Arc::clone(update_parameters), updated: Instant::now() })
     }
 

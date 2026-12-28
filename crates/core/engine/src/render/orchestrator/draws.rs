@@ -752,13 +752,16 @@ impl RenderOrchestrator {
             &globe_cover,
         );
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
-        self.terrain.update_draws(
+        let terrain_repaint = self.terrain.update_draws(
             gpu,
             paint_parameters,
             &self.stacks,
             &mut self.layers,
             (needs_depth && surface, ground),
         );
+        if continuous {
+            prepared = prepared.merge(terrain_repaint);
+        }
         prepared
     }
 }

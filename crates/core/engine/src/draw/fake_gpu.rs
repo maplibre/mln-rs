@@ -191,6 +191,11 @@ impl FakeGpu {
         self.failing = Some((what, error));
     }
 
+    /// Stops failing builds configured with [`fail_builds`](Self::fail_builds).
+    pub(crate) fn clear_build_failure(&mut self) {
+        self.failing = None;
+    }
+
     /// Makes it prepare no pipelines from now on
     /// ([`Gpu::prepares_pipelines`]).
     pub(crate) fn prepare_no_pipelines(&mut self) {

@@ -26,6 +26,7 @@ use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeAr
 use crate::draw::vertices::VertexBuffer;
 use crate::layer::layer_drawing::TileMap;
 use crate::log_target;
+use crate::render::events::Repaint;
 use crate::render::light::GroundLight;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::shadow::SHADOWS_DEFINE;
@@ -103,7 +104,8 @@ impl TerrainDraws {
         surface: Surface,
         (drapes, lights, layers): (&Drapes, &DrapeStacks, &mut [Box<dyn crate::layer::render_layer::RenderLayer>]),
         (depth_first, ground): (bool, bool),
-    ) {
+    ) -> Repaint {
+        let was_failed = self.failed;
         let stacks = drapes.stacks();
         let draws = stacks > 0 || ground;
         let has_shadows = parameters.shadow.as_deref().is_some_and(|shadow| shadow.params().ground_darkening > 1e-5);
@@ -117,7 +119,7 @@ impl TerrainDraws {
             self.ground = None;
             self.meshes.clear();
             self.built_for = None;
-            return;
+            return if !was_failed && self.failed { Repaint::Now } else { Repaint::Idle };
         };
 
         let mut stack_shadings: smallvec::SmallVec<[Option<&mut dyn super::SurfaceShading>; 4]> =
@@ -307,6 +309,7 @@ impl TerrainDraws {
             }
             frame.finish(gpu, context, None, []);
         }
+        Repaint::Idle
     }
 
     /// Whether the backend failed to make the surface's shader the last

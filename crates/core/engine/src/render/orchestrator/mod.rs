@@ -579,16 +579,22 @@ impl RenderOrchestrator {
                 ));
             }
         }
-        if terrain {
-            let lighting = *light.ground_lighting_mix.uniform() > 0.0;
-            if shadows || lighting {
-                let mut key = context.shader_key(&crate::render::terrain::programs::TERRAIN, uniforms, frame_variant);
+        let wants_terrain = terrain
+            || (allow_shadows
+                && !self.terrain.failed()
+                && self.style.as_ref().is_some_and(|style| style.terrain().is_some()));
+        if wants_terrain {
+            let surface = context.shader_key(&crate::render::terrain::programs::TERRAIN, uniforms, frame_variant);
+            keys.push(surface.clone());
+            keys.push(context.shader_key(&crate::render::terrain::programs::TERRAIN_DEPTH, uniforms, frame_variant));
+            if shadows || ground_lighting {
+                let mut key = surface;
                 if shadows {
                     key = key.with_define(
                         crate::render::terrain::programs::TERRAIN.define(crate::render::shadow::SHADOWS_DEFINE),
                     );
                 }
-                if lighting {
+                if ground_lighting {
                     key = key.with_define(
                         crate::render::terrain::programs::TERRAIN
                             .define(crate::render::terrain::programs::LIGHTING_DEFINE),
