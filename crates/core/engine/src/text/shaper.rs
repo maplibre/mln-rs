@@ -309,9 +309,19 @@ impl Shaper {
         language: Option<&Language>,
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
-        Arc::clone(plans.entry((script, direction, language.cloned())).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &self.features))
-        }))
+        let key = (script, direction, language.cloned());
+        if let Some(plan) = plans.get(&key) {
+            return Arc::clone(plan);
+        }
+        // A language can come from each feature, so the number of plans for
+        // a single script and direction is unbounded.
+        if plans.len() >= 256 {
+            plans.clear();
+        }
+        let plan =
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &self.features));
+        plans.insert(key, Arc::clone(&plan));
+        plan
     }
 
     /// Appends the glyphs of `text`, one run of one direction in logical
