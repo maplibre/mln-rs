@@ -1,15 +1,15 @@
 //! Showcase: "Highway shields" on OpenStreetMap Americana.
 //!
-//! Fetches Americana's live style and replaces its `highway-shield` layer's
-//! `["image", ...]` calls with a single OpenType COLR/GSUB/GPOS color font
-//! (`americana-shields.woff2`) that turns Americana's route tokens directly into
-//! multi-color highway shields worldwide without `styleimagemissing`.
+//! Fetches Americana's live style and replaces its `styleimagemissing` route
+//! shields (`highway-shield`) and POI/airport icons (`poi`, `airport_label`,
+//! `airport_ref_label`) with one OpenType COLR/GSUB/GPOS color font
+//! (`americana-shields.woff2`).
 
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_style::geo::LatLng;
 use serde_json::{Value, json};
 
-use crate::app::{Base, Demo, DemoInfo, Scene, Ui};
+use crate::app::{Base, Demo, DemoInfo, PlaceItem, Scene, Ui};
 use crate::catalog::{StyleSource, style_for};
 
 const FONT_NAME: &str = "Americana-Shields";
@@ -29,6 +29,33 @@ enum Region {
 }
 
 impl Region {
+    const ALL: [Self; 5] = [Self::WashingtonDc, Self::LosAngeles, Self::Toronto, Self::Brussels, Self::Tokyo];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::WashingtonDc => "dc",
+            Self::LosAngeles => "la",
+            Self::Toronto => "toronto",
+            Self::Brussels => "brussels",
+            Self::Tokyo => "tokyo",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.key() == key)
+    }
+
+    fn place_item(self) -> PlaceItem {
+        let (title, subtitle) = match self {
+            Self::WashingtonDc => ("Washington, D.C.", "Interstates, US Highways & MD/VA routes"),
+            Self::LosAngeles => ("Los Angeles", "California spades, 3-digit Interstates & US-101"),
+            Self::Toronto => ("Toronto", "Ontario King's Highways, QEW & ETR 407"),
+            Self::Brussels => ("Brussels", "European E-roads & Benelux motorways"),
+            Self::Tokyo => ("Tokyo", "Japanese Expressways, National & Shuto routes"),
+        };
+        PlaceItem::new(self.key(), title, subtitle)
+    }
+
     fn camera(self) -> CameraOptions {
         let (lat, lon, zoom) = match self {
             Self::WashingtonDc => (38.905, -77.04, 10.6),
@@ -44,16 +71,6 @@ impl Region {
             pitch: Some(0.0),
             roll: Some(0.0),
             ..Default::default()
-        }
-    }
-
-    fn summary(self) -> &'static str {
-        match self {
-            Self::WashingtonDc => "Interstates, US Highways & MD/VA state routes",
-            Self::LosAngeles => "California spades, 3-digit Interstates & US-101",
-            Self::Toronto => "Ontario King's Highways, QEW & Trans-Canada",
-            Self::Brussels => "European E-roads, Belgian & Benelux motorways",
-            Self::Tokyo => "Japanese Expressways, National & Prefectural routes",
         }
     }
 }
@@ -103,6 +120,58 @@ fn unwrap_shield_images(expr: &mut Value) {
     }
 }
 
+/// Replaces `\n` with `FIELD_SEP` inside every string literal of a POI `icon-image`
+/// expression so HarfBuzz shapes `poi\u{E001}sprite=...\u{E001}color=...` on one line.
+fn rewrite_poi_newlines(expr: &mut Value) {
+    match expr {
+        Value::String(s) if s.contains('\n') => {
+            *s = s.replace('\n', FIELD_SEP);
+        }
+        Value::Array(arr) => {
+            for item in arr.iter_mut() {
+                rewrite_poi_newlines(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Moves a POI or airport layer's dynamic `icon-image` into `text-field` as a
+/// formatted color-font span tinted by the layer's `text-color` (`0xFFFF`).
+fn patch_poi_layer(layout: &mut serde_json::Map<String, Value>, icon_scale: f64) {
+    let Some(mut icon_expr) = layout.remove("icon-image") else {
+        return;
+    };
+    layout.remove("icon-optional");
+    layout.remove("text-variable-anchor");
+    layout.remove("text-radial-offset");
+    layout.insert("text-anchor".to_owned(), json!("center"));
+    layout.insert("text-justify".to_owned(), json!("center"));
+    rewrite_poi_newlines(&mut icon_expr);
+    let token_expr = json!(["concat", icon_expr, FIELD_SEP]);
+    let orig_text = layout.get("text-field").cloned().unwrap_or_else(|| json!(""));
+    let icon_fmt = json!({ "text-font": ["literal", [FONT_NAME]], "font-scale": icon_scale });
+    let empty_icon = format!("poi{FIELD_SEP}poi{FIELD_SEP}");
+    layout.insert(
+        "text-field".to_owned(),
+        json!([
+            "let",
+            "poi_icon",
+            token_expr,
+            "poi_text",
+            ["coalesce", orig_text, ""],
+            [
+                "case",
+                ["any", ["==", ["var", "poi_icon"], ""], ["==", ["var", "poi_icon"], empty_icon]],
+                "",
+                ["==", ["var", "poi_text"], ""],
+                ["format", ["var", "poi_icon"], icon_fmt],
+                ["format", ["var", "poi_icon"], icon_fmt, "\n", {}, ["var", "poi_text"], {}]
+            ]
+        ]),
+    );
+}
+
 impl HighwayShields {
     fn patch_style(&self, mut style: Value, font_url: &str) -> Option<Value> {
         if !self.shields {
@@ -114,16 +183,27 @@ impl HighwayShields {
         font_faces.insert(FONT_NAME.to_owned(), json!(font_url));
 
         let layers = root.get_mut("layers")?.as_array_mut()?;
-        if let Some(layer) = layers.iter_mut().find(|l| l.get("id").and_then(Value::as_str) == Some(SHIELD_LAYER))
-            && let Some(layout) = layer.get_mut("layout").and_then(Value::as_object_mut)
-        {
-            if let Some(text_field) = layout.get_mut("text-field") {
-                unwrap_shield_images(text_field);
+        for layer in layers.iter_mut() {
+            let Some(id) = layer.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            let Some(layout) = layer.get_mut("layout").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            match id.as_str() {
+                SHIELD_LAYER => {
+                    if let Some(text_field) = layout.get_mut("text-field") {
+                        unwrap_shield_images(text_field);
+                    }
+                    layout.insert("text-font".to_owned(), json!([FONT_NAME]));
+                    layout.insert("text-size".to_owned(), json!(self.size));
+                    layout.insert("text-letter-spacing".to_owned(), json!(0));
+                }
+                "airport_ref_label" => patch_poi_layer(layout, 1.5),
+                "airport_label" => patch_poi_layer(layout, 1.4),
+                "poi" => patch_poi_layer(layout, 1.35),
+                _ => {}
             }
-            layout.insert("text-font".to_owned(), json!([FONT_NAME]));
-            layout.insert("text-size".to_owned(), json!(self.size));
-            layout.insert("text-letter-spacing".to_owned(), json!(0));
-            layout.insert("text-rotation-alignment".to_owned(), json!("viewport"));
         }
         Some(style)
     }
@@ -151,7 +231,7 @@ impl Demo for HighwayShields {
             id: "highway-shields",
             title: "Highway shields",
             icon: "shield",
-            description: "Worldwide route shields drawn by one color font on Americana.",
+            description: "Worldwide route shields and POI icons from one color font.",
             base: Base::Standalone,
         }
     }
@@ -166,25 +246,7 @@ impl Demo for HighwayShields {
             return;
         }
 
-        if let Some(cx) = ui.select(
-            "region",
-            "Region",
-            &mut self.region,
-            &[
-                (Region::WashingtonDc, "dc", "Washington, D.C."),
-                (Region::LosAngeles, "la", "Los Angeles"),
-                (Region::Toronto, "toronto", "Toronto"),
-                (Region::Brussels, "brussels", "Brussels"),
-                (Region::Tokyo, "tokyo", "Tokyo"),
-            ],
-        ) {
-            cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Jump,
-                camera: self.region.camera(),
-                ..Default::default()
-            });
-        }
-        if let Some(cx) = ui.switch("shields", "Color font shields", &mut self.shields) {
+        if let Some(cx) = ui.switch("shields", "Color font symbols", &mut self.shields) {
             self.load(cx, false);
         }
         if self.shields
@@ -192,7 +254,20 @@ impl Demo for HighwayShields {
         {
             cx.set_layer_property(SHIELD_LAYER, "text-size", &json!(self.size).to_string());
         }
-        ui.stat("region-info", self.region.summary());
+        if let Some((key, cx)) = ui.places(
+            "region",
+            "Regions",
+            Region::ALL.into_iter().map(Region::place_item).collect(),
+            Some(self.region.key().to_owned()),
+        ) && let Some(next) = Region::from_key(&key)
+        {
+            self.region = next;
+            cx.camera(CameraUpdate {
+                mode: CameraUpdateMode::Jump,
+                camera: self.region.camera(),
+                ..Default::default()
+            });
+        }
     }
 
     fn open(&mut self, cx: &mut Scene<'_>) {
@@ -262,6 +337,42 @@ mod tests {
                             ]
                         ]
                     }
+                },
+                {
+                    "id": "airport_ref_label",
+                    "type": "symbol",
+                    "source": "openmaptiles",
+                    "source-layer": "aerodrome_label",
+                    "layout": {
+                        "text-field": ["coalesce", ["get", "iata"], ["get", "icao"]],
+                        "text-font": ["Americana-Bold"],
+                        "text-size": 10,
+                        "icon-image": [
+                            "match",
+                            ["get", "class"],
+                            "military",
+                            "poi\nsprite=poi_military_plane\ncolor=hsl(273, 100%, 28%)",
+                            "poi\nsprite=poi_plane\ncolor=hsl(273, 100%, 28%)"
+                        ]
+                    },
+                    "paint": { "text-color": "hsl(250, 71%, 29%)" }
+                },
+                {
+                    "id": "poi",
+                    "type": "symbol",
+                    "source": "openmaptiles",
+                    "source-layer": "poi",
+                    "layout": {
+                        "text-font": ["Americana-Regular"],
+                        "icon-optional": false,
+                        "text-field": ["coalesce", ["get", "name"], ""],
+                        "icon-image": [
+                            "concat",
+                            "poi\n",
+                            ["match", ["get", "class"], "cafe", "sprite=poi_coffee_cup\ncolor=#bf5700", "poi"]
+                        ]
+                    },
+                    "paint": { "text-color": "#bf5700" }
                 }
             ]
         })
@@ -269,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn patches_americana_highway_shield_layer_with_color_font() {
+    fn patches_americana_shields_and_pois_with_color_font() {
         let context = Context::with_registry(&ContextOptions::default(), crate::registry()).unwrap();
         let mut map = context.create_map(MapOptions::default()).unwrap();
         let mut app = App::new();
@@ -297,11 +408,20 @@ mod tests {
         let shield = &parsed["layers"][1]["layout"];
         assert_eq!(shield["text-font"], json!([FONT_NAME]));
         assert_eq!(shield["text-letter-spacing"], json!(0));
-        assert_eq!(shield["text-rotation-alignment"], json!("viewport"));
+        assert_eq!(shield["text-rotation-alignment"], json!("viewport-glyph"));
         assert!(!shield["text-field"].to_string().contains("\"image\""));
         assert!(shield["text-field"].to_string().contains("route_1_network"));
         assert!(shield["text-field"].to_string().contains("route_1_ref"));
         assert!(!shield["text-field"].to_string().contains("route_1_name"));
+
+        let airport = &parsed["layers"][2]["layout"];
+        assert!(airport.get("icon-image").is_none());
+        assert!(airport["text-field"].to_string().contains("poi_plane"));
+
+        let poi = &parsed["layers"][3]["layout"];
+        assert!(poi.get("icon-image").is_none());
+        assert!(poi.get("icon-optional").is_none());
+        assert!(poi["text-field"].to_string().contains("poi_coffee_cup"));
 
         // Must parse cleanly against the app registry.
         let reg = crate::registry();
@@ -319,5 +439,6 @@ mod tests {
         let off_parsed: Value = serde_json::from_str(off_json).unwrap();
         assert!(off_parsed.get("font-faces").is_none());
         assert!(off_parsed["layers"][1]["layout"]["text-field"].to_string().contains("\"image\""));
+        assert!(off_parsed["layers"][2]["layout"].get("icon-image").is_some());
     }
 }

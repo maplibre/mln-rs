@@ -430,3 +430,50 @@ fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
     // An icon of no size keeps the text's size.
     assert_eq!(fit(IconTextFitType::Both, 0.0), fit(IconTextFitType::Both, 1.0));
 }
+
+#[test]
+fn overlaid_shaped_glyphs_share_a_group_while_separate_shields_do_not() {
+    let font = face_type("shaping-test-overlay", "font-stack", &[(0, 0xffff)]);
+    let logical = u("#95 #1AV");
+    let opts = SectionOptions::new(1.0, font_stack(), font, None);
+    let g = |code| GlyphID::with_type(code, font);
+    // Shield 1 (width 24, GPOS advance 5) + digits '9' (w 7, adv 7) + '5' (w 7, adv 12)
+    // + invisible separator (adv 8) + Shield 2 (width 24, adv 9) + digit '1' (w 7, adv 15)
+    // + kerned pair 'A' (w 10, adv 8) + 'V' (w 10, adv 10) whose centers do not overlap.
+    let shaped = Arc::new(ShapedText {
+        glyphs: vec![
+            ShapedGlyph { id: g(1), cluster: 0, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 5.0) },
+            ShapedGlyph { id: g(2), cluster: 1, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 7.0) },
+            ShapedGlyph { id: g(3), cluster: 2, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 12.0) },
+            ShapedGlyph { id: g(4), cluster: 3, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 8.0) },
+            ShapedGlyph { id: g(5), cluster: 4, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 9.0) },
+            ShapedGlyph { id: g(6), cluster: 5, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 15.0) },
+            ShapedGlyph { id: g(7), cluster: 6, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 8.0) },
+            ShapedGlyph { id: g(8), cluster: 7, flags: GlyphFlags::NONE, adjust: GlyphAdjust::new(0.0, 0.0, 10.0) },
+        ],
+    });
+    let mut string = TaggedString::default();
+    string.set_unshaped_text(logical.clone());
+    string.add_shaped_section(&shaped, false, 0..logical.len(), opts);
+
+    let mut positions = GlyphPositions::new();
+    let table = positions.glyphs.entry(font_stack_hash(&font_stack())).or_default();
+    for (code, adv) in [(1, 24), (2, 7), (3, 7), (5, 24), (6, 7), (7, 10), (8, 10)] {
+        table.insert(
+            g(code),
+            Some(GlyphPosition {
+                metrics: GlyphLayout { advance: adv, ..Default::default() },
+                rect: RectU16 { x: 0, y: 0, w: adv as u16, h: 20 },
+            }),
+        );
+    }
+    // Separator glyph (code 4) has no bitmap position (`None`), only advance.
+    let result = shape_text(
+        &string,
+        &options(TextWritingModeType::Horizontal, false, 4096.0),
+        &positions,
+        &ImagePositions::default(),
+    );
+    let groups: Vec<u32> = result.lines[0].glyphs.iter().map(|glyph| glyph.group).collect();
+    assert_eq!(groups, vec![0, 0, 0, 1, 1, 2, 3]);
+}

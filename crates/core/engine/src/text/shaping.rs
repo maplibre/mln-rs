@@ -559,6 +559,7 @@ impl LineShaper<'_> {
         let mut image_overflow = 0.0_f32;
         let mut cluster_advance = 0.0_f32;
         let mut group = 0_u32;
+        let mut group_span: Option<(usize, f32, f32)> = None;
         let mut prev_pbf: Option<(usize, char)> = None;
         let mut prev_shaped: Option<(usize, ShapedGlyph)> = None;
 
@@ -569,6 +570,7 @@ impl LineShaper<'_> {
             match c.section {
                 Section::Text(section) => {
                     cluster_advance = 0.0;
+                    group_span = None;
                     prev_shaped = None;
                     let Some(mut glyph) = c.glyph else {
                         prev_pbf = None;
@@ -619,6 +621,7 @@ impl LineShaper<'_> {
                     prev_pbf = None;
                     let (Some(glyph), Some(shaped)) = (c.glyph, c.shaped) else {
                         cluster_advance = 0.0;
+                        group_span = None;
                         prev_shaped = None;
                         continue;
                     };
@@ -630,11 +633,7 @@ impl LineShaper<'_> {
                     let logical =
                         self.unshaped.get(logical_range.start as usize..logical_range.end as usize).unwrap_or(&[]);
                     let stays_in_cluster = c.next_shaped.is_some_and(|next| shaped.cluster == next.cluster);
-                    same_group = !vertical
-                        && prev_shaped.is_some_and(|(prev_sec, prev)| {
-                            prev_sec == c.section_index
-                                && clusters_join_in_visual_order(logical, *direction, prev, shaped)
-                        });
+                    let prev = prev_shaped;
                     prev_shaped = Some((c.section_index, shaped));
 
                     let Some(position) = c.positions.lookup(glyph, section.color_scale) else {
@@ -662,6 +661,31 @@ impl LineShaper<'_> {
                     scale = section.scale;
                     offset = Vec2::new(shaped.adjust.x_offset, shaped.adjust.y_offset) * scale;
                     advance = shaped.adjust.advance;
+                    let glyph_x = x + offset.x;
+                    let glyph_right = glyph_x + metrics.advance as f32 * scale;
+                    let glyph_center = f32::midpoint(glyph_x, glyph_right);
+                    // Digits positioned inside a shield backdrop via GPOS share one
+                    // along-line placement group so curved roads keep them together.
+                    let overlaid_in_group = !vertical
+                        && group_span.is_some_and(|(sec, min_x, max_x)| {
+                            sec == c.section_index && glyph_center >= min_x && glyph_center <= max_x
+                        });
+                    same_group = !vertical
+                        && (overlaid_in_group
+                            || prev.is_some_and(|(prev_sec, prev_glyph)| {
+                                prev_sec == c.section_index
+                                    && clusters_join_in_visual_order(logical, *direction, prev_glyph, shaped)
+                            }));
+                    if vertical {
+                        group_span = None;
+                    } else if metrics.advance > 0 {
+                        group_span = match group_span {
+                            Some((sec, min_x, max_x)) if same_group && sec == c.section_index => {
+                                Some((sec, min_x.min(glyph_x), max_x.max(glyph_right)))
+                            }
+                            _ => Some((c.section_index, glyph_x, glyph_right)),
+                        };
+                    }
                     baseline_offset = content_size.baseline_offset(scale * ONE_EM, vertical, section.vertical_align);
                     vertical_advance = if shaped_upright { advance } else { ONE_EM };
                     cluster_advance += if vertical { vertical_advance } else { advance };
@@ -672,6 +696,7 @@ impl LineShaper<'_> {
                 }
                 Section::Image { id, vertical_align } => {
                     cluster_advance = 0.0;
+                    group_span = None;
                     prev_pbf = None;
                     prev_shaped = None;
                     same_group = false;
