@@ -123,19 +123,25 @@ fn pathHalo(origin: vec2i, p: vec2f, radius: f32, feather: f32, coverage: f32) -
             let c: vec2f = unpack2x16float(pathWord(origin, k + 2u)) - p;
             let boxDist: vec2f = max(vec2f(0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
             if (dot(boxDist, boxDist) >= best) { continue; }
+            // A quadratic's consecutive chords differ by a constant vector.
+            // Compute it once, then advance along the same subdivision by addition.
+            let bend = a - 2.0*b + c;
             var steps: u32 = 1u;
             if (dot(c-b,c-b) > 0.0) {
-                steps = u32(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+                steps = u32(clamp(ceil(sqrt(8.0 * length(bend))), 1.0, 16.0));
             }
-            var prev: vec2f = a;
-            for (var j: u32 = 1u; j <= steps; j++) {
-                let t: f32 = f32(j) / f32(steps);
-                let next: vec2f = mix(mix(a,b,t),mix(b,c,t),t);
-                let delta: vec2f = next - prev;
+            let dt = 1.0 / f32(steps);
+            let acceleration = 2.0 * bend * (dt * dt);
+            var delta = 2.0 * (b - a) * dt + 0.5 * acceleration;
+            var prev = a;
+            for (var j: u32 = 0u; j < steps; j++) {
                 let nearPt: vec2f = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
                 best = min(best, dot(nearPt,nearPt));
-                prev = next;
+                prev += delta;
+                delta += acceleration;
             }
+            // Closer curves can only increase halo opacity, capped by the unfilled fraction.
+            if (smoothstep(radius - feather, radius + feather, sqrt(best)) <= coverage) { return 1.0 - coverage; }
         }
     }
     return min(1.0 - coverage, 1.0 - smoothstep(radius - feather, radius + feather, sqrt(best)));

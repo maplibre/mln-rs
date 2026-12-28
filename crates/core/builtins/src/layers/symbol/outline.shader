@@ -124,19 +124,25 @@ float pathHalo(PATH_PARAMS int2 origin, float2 p, float radius, float feather, f
             float2 c = pathHalf(pathWord(PATH_ARGS origin, k + 2u)) - p;
             float2 boxDist = max(float2(0.0,0.0), max(min(a, min(b,c)), -max(a, max(b,c))));
             if (dot(boxDist, boxDist) >= best) { continue; }
+            // A quadratic's consecutive chords differ by a constant vector.
+            // Compute it once, then advance along the same subdivision by addition.
+            float2 bend = a - 2.0*b + c;
             uint steps = 1u;
             if (dot(c-b,c-b) > 0.0) {
-                steps = uint(clamp(ceil(sqrt(8.0 * length(a - 2.0*b + c))), 1.0, 16.0));
+                steps = uint(clamp(ceil(sqrt(8.0 * length(bend))), 1.0, 16.0));
             }
+            float dt = 1.0 / float(steps);
+            float2 acceleration = 2.0 * bend * (dt * dt);
+            float2 delta = 2.0 * (b - a) * dt + 0.5 * acceleration;
             float2 prev = a;
-            for (uint j = 1u; j <= steps; j++) {
-                float t = float(j) / float(steps);
-                float2 next = mix(mix(a,b,t),mix(b,c,t),t);
-                float2 delta = next - prev;
+            for (uint j = 0u; j < steps; j++) {
                 float2 nearPt = prev + delta * clamp(-dot(prev,delta) / max(dot(delta,delta), 1e-12), 0.0, 1.0);
                 best = min(best, dot(nearPt,nearPt));
-                prev = next;
+                prev += delta;
+                delta += acceleration;
             }
+            // Closer curves can only increase halo opacity, capped by the unfilled fraction.
+            if (smoothstep(radius - feather, radius + feather, sqrt(best)) <= coverage) { return 1.0 - coverage; }
         }
     }
     return min(1.0 - coverage, 1.0 - smoothstep(radius - feather, radius + feather, sqrt(best)));
