@@ -65,7 +65,10 @@ impl CrossTileSymbolIndex {
     /// Gives the symbols of the buckets the layer `id` places, `placed`, of
     /// `buckets`, their cross-tile ids in `bucket_states`, and forgets the
     /// buckets of the layer it no longer places. `ground` is the ground the
-    /// symbols stand on, where terrain draws.
+    /// symbols stand on, where terrain draws. When `refresh_overscaled` is
+    /// false, already-indexed overscaled buckets skip per-frame viewport
+    /// re-projection until the next placement starts.
+    #[expect(clippy::too_many_arguments, reason = "cross-tile indexing inputs")]
     pub(crate) fn index_layer(
         &mut self,
         id: &str,
@@ -74,6 +77,7 @@ impl CrossTileSymbolIndex {
         ground: Option<&TerrainElevation>,
         buckets: &dyn LaidBuckets,
         bucket_states: &mut HashMap<(SimpleIdentity, i16), SymbolPlacementState>,
+        refresh_overscaled: bool,
     ) -> AddLayerResult {
         let index = self.layers.get_or_insert_with(id, LayerIndex::default);
 
@@ -92,11 +96,11 @@ impl CrossTileSymbolIndex {
             if state.bucket_instance_id == 0 {
                 state.bucket_instance_id = mln_engine::placement::next_bucket_instance_id();
             }
-            let tile = &item.tile;
-            let projector = TileProjector::with_data(view, &tile.id, tile.projection);
-            let heights = SymbolHeights::new(ground, tile.id, &bucket.layout);
-            buckets_added |= index.add_bucket(tile.overscaled_id, &projector, bucket, state, &mut self.ids, heights);
-            self.current_bucket_ids.insert(state.bucket_instance_id);
+            if !self.current_bucket_ids.insert(state.bucket_instance_id) {
+                continue;
+            }
+            buckets_added |=
+                index.add_bucket(&item.tile, view, ground, bucket, state, &mut self.ids, refresh_overscaled);
         }
         let buckets_removed = index.remove_stale_buckets(&self.current_bucket_ids);
         AddLayerResult { buckets_added, buckets_removed }
@@ -160,19 +164,23 @@ impl LayerIndex {
         self.tiles.binary_search_by(|index| index.tile.cmp(tile))
     }
 
-    /// Gives `bucket`'s symbols, in `tile`, their ids in `state`, and indexes
-    /// them in place of the bucket indexed for `tile` before. Returns whether
-    /// that changed the index: not when the bucket is indexed already and no
-    /// symbol of it came into view or left it, standing at `heights`.
+    /// Gives `bucket`'s symbols, in `placed_tile`, their ids in `state`, and
+    /// indexes them in place of the bucket indexed for `placed_tile` before.
+    /// Returns whether that changed the index: not when the bucket is indexed
+    /// already and either `refresh_overscaled` is false or no symbol of it
+    /// came into view or left it.
+    #[expect(clippy::too_many_arguments, reason = "tile indexing inputs")]
     fn add_bucket(
         &mut self,
-        tile: OverscaledTileID,
-        projector: &TileProjector<'_>,
+        placed_tile: &super::PlacedTile,
+        view: &View,
+        ground: Option<&TerrainElevation>,
         bucket: &SymbolBucket,
         state: &mut SymbolPlacementState,
         ids: &mut IdAllocator,
-        heights: SymbolHeights<'_>,
+        refresh_overscaled: bool,
     ) -> bool {
+        let tile = placed_tile.overscaled_id;
         let previous = match self.position(&tile) {
             Ok(at) => Some(at),
             // During globe-to-Mercator blending, individual tiles can change
@@ -184,10 +192,12 @@ impl LayerIndex {
         if let Some(at) = previous
             && self.tiles[at].bucket_instance_id == state.bucket_instance_id
         {
-            if tile.overscale_factor() <= 1 && !state.has_uninitialized_symbols {
+            if !refresh_overscaled || (tile.overscale_factor() <= 1 && !state.has_uninitialized_symbols) {
                 return false;
             }
-            return self.update_viewport(at, projector, bucket, state, ids, heights);
+            let projector = TileProjector::with_data(view, &placed_tile.id, placed_tile.projection);
+            let heights = SymbolHeights::new(ground, placed_tile.id, &bucket.layout);
+            return self.update_viewport(at, &projector, bucket, state, ids, heights);
         }
         if let Some(existing) = previous.and_then(|at| self.tiles.get(at)) {
             // The new bucket replaces this one, and may take its ids. Its
@@ -205,15 +215,21 @@ impl LayerIndex {
         let mut unmatched: Vec<usize> = Vec::with_capacity(bucket.symbol_instances.len());
         state.has_uninitialized_symbols = false;
         let check_viewport = tile.overscale_factor() > 1;
-        for (i, symbol) in bucket.symbol_instances.iter().enumerate() {
-            // An overscaled tile might be only partly in view: the symbols
-            // out of view, where they stand, wait for a later add.
-            if check_viewport && !symbol_in_viewport(projector, heights, symbol) {
-                changed |= state.set_cross_tile_id(i, None);
-                state.has_uninitialized_symbols = true;
-            } else {
-                unmatched.push(i);
+        if check_viewport {
+            let projector = TileProjector::with_data(view, &placed_tile.id, placed_tile.projection);
+            let heights = SymbolHeights::new(ground, placed_tile.id, &bucket.layout);
+            for (i, symbol) in bucket.symbol_instances.iter().enumerate() {
+                // An overscaled tile might be only partly in view: the symbols
+                // out of view, where they stand, wait for a later add.
+                if symbol_in_viewport(&projector, heights, symbol) {
+                    unmatched.push(i);
+                } else {
+                    changed |= state.set_cross_tile_id(i, None);
+                    state.has_uninitialized_symbols = true;
+                }
             }
+        } else {
+            unmatched.extend(0..bucket.symbol_instances.len());
         }
         changed |= self.match_symbols(tile, bucket, state, unmatched, ids);
         if changed {
@@ -598,8 +614,15 @@ mod tests {
             bucket: &SymbolBucket,
             state: &mut SymbolPlacementState,
         ) -> bool {
-            let projector = TileProjector::new(&self.camera, &tile.to_unwrapped());
-            self.index.add_bucket(tile, &projector, bucket, state, &mut self.ids, SymbolHeights::default())
+            let id = tile.to_unwrapped();
+            let placed_tile = mln_engine::placement::PlacedTile {
+                overscaled_id: tile,
+                id,
+                matrix: glam::DMat4::IDENTITY,
+                projection: self.camera.projection_data(&id),
+                hold_for_fade: false,
+            };
+            self.index.add_bucket(&placed_tile, &self.camera, None, bucket, state, &mut self.ids, true)
         }
 
         fn keep_only(&mut self, buckets: &[u32]) -> bool {

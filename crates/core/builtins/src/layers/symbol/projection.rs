@@ -118,6 +118,10 @@ pub(crate) struct ProjectedPoint {
     pub(crate) occluded: bool,
 }
 
+impl ProjectedPoint {
+    const ZERO: Self = ProjectedPoint { point: Vec2::ZERO, camera_distance: 0.0, occluded: false };
+}
+
 impl From<ProjectedTilePoint> for ProjectedPoint {
     fn from(projected: ProjectedTilePoint) -> Self {
         ProjectedPoint {
@@ -441,10 +445,13 @@ impl WalkStep {
 /// Reusable scratch buffers for [`LinePlacer`], kept across labels and frames.
 #[derive(Default)]
 pub(crate) struct LinePlacerScratch {
-    projections: Vec<Option<ProjectedPoint>>,
+    /// Monotonic stamp identifying entries written for the current label so
+    /// [`LinePlacer::begin`] stays O(1) instead of clearing O(line.len()) slots.
+    generation: u32,
+    projections: Vec<(u32, ProjectedPoint)>,
     /// The heights of the ground under each vertex of the line, as the walk
     /// reaches them; none where the labels don't stand on the ground.
-    heights: Vec<Option<f32>>,
+    heights: Vec<(u32, f32)>,
     forward_steps: Vec<WalkStep>,
     backward_steps: Vec<WalkStep>,
 }
@@ -465,19 +472,32 @@ impl<'a, 's> LinePlacer<'a, 's> {
     /// Starts placing `label`, its glyphs `font_size` pixels in the label
     /// plane.
     pub(crate) fn begin(&mut self, label: LineLabel<'a>, font_size: f32) -> LabelPlacer<'_, 'a> {
-        self.scratch.projections.clear();
-        self.scratch.projections.resize(label.line.len(), None);
-        self.scratch.heights.clear();
-        if self.label_plane.heights.on_ground() {
-            self.scratch.heights.resize(label.line.len(), None);
+        self.scratch.generation = self.scratch.generation.wrapping_add(1);
+        if self.scratch.generation == 0 {
+            self.scratch.generation = 1;
+            self.scratch.projections.clear();
+            self.scratch.heights.clear();
         }
+        let line_len = label.line.len();
+        if self.scratch.projections.len() < line_len {
+            self.scratch.projections.resize(line_len, (0, ProjectedPoint::ZERO));
+        }
+        let heights_len = if self.label_plane.heights.on_ground() {
+            if self.scratch.heights.len() < line_len {
+                self.scratch.heights.resize(line_len, (0, 0.0));
+            }
+            line_len
+        } else {
+            0
+        };
         self.scratch.forward_steps.clear();
         self.scratch.backward_steps.clear();
         let font_scale = font_size / ONE_EM;
         LabelPlacer {
             label_plane: self.label_plane,
-            projections: &mut self.scratch.projections,
-            heights: &mut self.scratch.heights,
+            generation: self.scratch.generation,
+            projections: &mut self.scratch.projections[..line_len],
+            heights: &mut self.scratch.heights[..heights_len],
             forward_steps: &mut self.scratch.forward_steps,
             backward_steps: &mut self.scratch.backward_steps,
             anchor_height: self.label_plane.elevation(label.anchor),
@@ -494,9 +514,10 @@ impl<'a, 's> LinePlacer<'a, 's> {
 /// however many glyphs walk past it.
 pub(crate) struct LabelPlacer<'s, 'a> {
     label_plane: &'a LabelPlaneProjector<'a>,
-    projections: &'s mut [Option<ProjectedPoint>],
+    generation: u32,
+    projections: &'s mut [(u32, ProjectedPoint)],
     /// The heights of the ground under the line's vertices, and its anchor.
-    heights: &'s mut [Option<f32>],
+    heights: &'s mut [(u32, f32)],
     forward_steps: &'s mut Vec<WalkStep>,
     backward_steps: &'s mut Vec<WalkStep>,
     anchor_height: f32,
@@ -533,7 +554,15 @@ impl LabelPlacer<'_, '_> {
         let (mut prev_distance, mut prev_height) = (0.0, self.anchor_height);
         for index in vertices {
             let (label_plane, line) = (self.label_plane, self.label.line);
-            let height = *self.heights[index].get_or_insert_with(|| label_plane.elevation(tile_point(line[index])));
+            let height = match self.heights.get_mut(index) {
+                Some((stamp, cached)) if *stamp == self.generation => *cached,
+                Some(slot) => {
+                    let value = label_plane.elevation(tile_point(line[index]));
+                    *slot = (self.generation, value);
+                    value
+                }
+                None => label_plane.elevation(tile_point(line[index])),
+            };
             let vertex_distance = self.label.tile_distances.get(index).copied().unwrap_or_default();
             if vertex_distance >= distance {
                 let span = vertex_distance - prev_distance;
@@ -607,7 +636,7 @@ impl LabelPlacer<'_, '_> {
                     let distance_to_prev = step.path_end();
                     let start_extension = step.end_extension;
 
-                    let projected = project_vertex(label_plane, line, self.projections, index);
+                    let projected = project_vertex(label_plane, line, self.projections, self.generation, index);
                     self.occluded |= projected.occluded;
                     let current = if projected.camera_distance > 0.0 {
                         projected.point
@@ -624,7 +653,7 @@ impl LabelPlacer<'_, '_> {
                     // A truncated segment ends past the glyph, before any join.
                     let end_extension = match next_vertex {
                         Some(next) if side != 0.0 && cacheable => {
-                            let projected = project_vertex(label_plane, line, self.projections, next);
+                            let projected = project_vertex(label_plane, line, self.projections, self.generation, next);
                             let next_point = if projected.camera_distance > 0.0 {
                                 projected.point
                             } else {
@@ -867,10 +896,19 @@ fn project_truncated_segment(
 fn project_vertex(
     label_plane: &LabelPlaneProjector<'_>,
     line: &[GeometryCoordinate],
-    projections: &mut [Option<ProjectedPoint>],
+    projections: &mut [(u32, ProjectedPoint)],
+    generation: u32,
     index: usize,
 ) -> ProjectedPoint {
-    *projections[index].get_or_insert_with(|| label_plane.project(tile_point(line[index])))
+    match projections.get_mut(index) {
+        Some((stamp, cached)) if *stamp == generation => *cached,
+        Some(slot) => {
+            let projected = label_plane.project(tile_point(line[index]));
+            *slot = (generation, projected);
+            projected
+        }
+        None => label_plane.project(tile_point(line[index])),
+    }
 }
 
 /// How far past `current` the line offset `side` to the left of the segment

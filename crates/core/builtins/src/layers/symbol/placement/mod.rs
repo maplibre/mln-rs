@@ -654,6 +654,7 @@ impl Placement for SymbolPlacement {
                 cx.ground,
                 cx.buckets,
                 &mut self.bucket_states,
+                false,
             );
             layer.reindexed = result.buckets_added || result.buckets_removed;
             added |= result.buckets_added;
@@ -662,6 +663,20 @@ impl Placement for SymbolPlacement {
     }
 
     fn begin(&mut self, cx: &mut PlaceCx<'_>) {
+        for placing in self.placing.iter().rev() {
+            let Some(layer) = self.layers[..self.active].iter().find(|layer| layer.key == placing.key) else {
+                continue;
+            };
+            self.index.index_layer(
+                layer.id(),
+                &layer.placement_data,
+                cx.view,
+                cx.ground,
+                cx.buckets,
+                &mut self.bucket_states,
+                true,
+            );
+        }
         self.collect_buckets(cx.buckets);
         let current = std::mem::take(&mut self.current);
         let run = &mut self.run;
@@ -959,7 +974,7 @@ impl SymbolPlacement {
         let mut added = 0;
         for layer in self.layers[..self.active].iter().rev() {
             let result =
-                index.index_layer(layer.id(), &layer.placement_data, view, None, buckets, &mut self.bucket_states);
+                index.index_layer(layer.id(), &layer.placement_data, view, None, buckets, &mut self.bucket_states, true);
             if result.buckets_added {
                 added += 1;
             }
