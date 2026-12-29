@@ -16,6 +16,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::i18n;
 use mln_style::size::Size;
 use parking_lot::Mutex;
+use rstest::rstest;
 
 use super::{GlyphStore, GlyphUse, GlyphWait, ResolvedGlyphs};
 use crate::exec::pool::{Pool, TaskGroup};
@@ -756,12 +757,14 @@ fn face_codes(answer: &ResolvedGlyphs) -> Vec<u16> {
     shaped(answer, font_face(), &FACE_TEXT).iter().map(|glyph| glyph.code).collect()
 }
 
-#[test]
-fn text_joining_an_optional_icon_download_still_reports_a_resource_error() {
+#[rstest]
+#[case::same_stack("Icon")]
+#[case::alias("Label")]
+fn text_joining_an_optional_icon_download_still_reports_a_resource_error(#[case] text_stack: &str) {
     let fixture = font_face_fixture(&Arc::new(DeferredEngine::default()));
     fixture.respond(|_| Some(failure(Reason::Other)));
     let file_source = fixture.store.file_source.borrow();
-    for (usage, name) in [(GlyphUse::Sprite, "Icon"), (GlyphUse::Text, "Label")] {
+    for (usage, name) in [(GlyphUse::Sprite, "Icon"), (GlyphUse::Text, text_stack)] {
         let mut deps = GlyphDependencies::default();
         deps.record_pbf_glyphs(&[name.to_owned()], 0, [GlyphID::with_type(0, font_face())]);
         assert!(

@@ -10,7 +10,7 @@
   "font-faces": {
     "Signs": [
       {
-        "url": "local://glyphs/variable.ttf",
+        "url": "local://glyphs/icons.ttf",
         "unicode-range": ["U+25C6-25C6", "U+0048-0049"]
       },
       {
@@ -20,13 +20,13 @@
     ],
     "Paints": [
       {
-        "url": "local://glyphs/color.ttf",
+        "url": "local://glyphs/icons.ttf",
         "org.maplibre.mlnrs:override-colors": {
           "0": "#ff8800"
         }
       }
     ],
-    "Serif": "local://font/NotoSerifCJKjp-Regular.woff2"
+    "Symbols": "local://glyphs/icons.ttf"
   },
   "sprite": [
     {
@@ -40,11 +40,11 @@
       }
     },
     {
-      "id": "letters",
+      "id": "symbols",
       "org.maplibre.mlnrs:type": "font",
-      "org.maplibre.mlnrs:font": "Serif",
+      "org.maplibre.mlnrs:font": "Symbols",
       "org.maplibre.mlnrs:assets": {
-        "ligature": "fi"
+        "ligature": "pin"
       }
     },
     {
@@ -80,7 +80,7 @@
               "coordinates": [-28, 0]
             },
             "properties": {
-              "icon": "letters:ligature"
+              "icon": "symbols:ligature"
             }
           },
           {

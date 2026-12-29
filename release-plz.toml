@@ -63,6 +63,7 @@ changelog_include = [
   "mln-rs-plugin",
   "mln-rs-projections",
   "mln-rs-regex",
+  "mln-rs-sdf",
   "mln-rs-style",
   "mln-rs-style-derive",
   "mln-rs-vulkan",

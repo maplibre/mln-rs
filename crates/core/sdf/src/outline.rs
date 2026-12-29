@@ -57,7 +57,7 @@ fn draw_cubic(line: &mut impl FnMut(Point, Point), p0: Point, p1: Point, p2: Poi
 }
 
 /// Maps the contours into the bitmap and emits their straight edges.
-pub fn flatten(segments: &[Segment], to_bitmap: impl Fn(Point) -> Point, mut line: impl FnMut(Point, Point)) {
+fn flatten(segments: &[Segment], to_bitmap: impl Fn(Point) -> Point, mut line: impl FnMut(Point, Point)) {
     for segment in segments {
         match *segment {
             Segment::Line(a, b) => line(to_bitmap(a), to_bitmap(b)),
