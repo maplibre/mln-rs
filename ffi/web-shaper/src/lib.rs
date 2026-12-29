@@ -92,17 +92,6 @@ impl Face {
         codes.iter().copied().filter(|&code| self.is_color_glyph(code)).collect()
     }
 
-    /// Rasterizes the glyph `code` as `[metrics, bitmap]`, the metrics a
-    /// `Float64Array` of one [`WireMetrics`] record, the bitmap a
-    /// `Uint8Array`.
-    pub fn rasterize(&self, code: u16) -> js_sys::Array {
-        let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
-        let metrics = WireMetrics { metrics: glyph.metrics, bitmap: glyph.bitmap.size() }.encode();
-        let metrics = js_sys::Float64Array::from(&metrics[..]);
-        let bitmap = js_sys::Uint8Array::from(glyph.bitmap.data());
-        js_sys::Array::of2(&metrics, &bitmap)
-    }
-
     /// Shapes a batch of concatenated UTF-8 runs in `language`, as `shape`
     /// does, in one Wasm call, each in the direction `ShapeDirection::code`
     /// numbers, returning `[counts: Uint32Array, glyphs: Float32Array]` with

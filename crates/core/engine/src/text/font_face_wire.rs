@@ -114,13 +114,6 @@ impl WireMetrics {
     pub fn records(wire: &[f64]) -> &[[f64; Self::LEN]] {
         wire.as_chunks().0
     }
-
-    /// The one record `wire` holds: `None` unless it is exactly one record
-    /// long.
-    #[must_use]
-    pub fn decode_one(wire: &[f64]) -> Option<Self> {
-        <[f64; Self::LEN]>::try_from(wire).ok().map(Self::decode)
-    }
 }
 
 #[cfg(test)]
@@ -172,13 +165,5 @@ mod tests {
     fn records_leave_out_a_trailing_partial_record() {
         assert_eq!(WireGlyph::records(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]), &[[1.0, 2.0, 3.0, 4.0, 5.0]]);
         assert_eq!(WireMetrics::records(&[0.0; 19]).len(), 1);
-    }
-
-    #[test]
-    fn decode_one_needs_exactly_one_record() {
-        for len in [0, 9, 11, 20] {
-            assert_eq!(WireMetrics::decode_one(&vec![0.0; len]), None, "{len} values");
-        }
-        assert!(WireMetrics::decode_one(&[0.0; 10]).is_some());
     }
 }

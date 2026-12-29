@@ -661,7 +661,7 @@ impl FontFace {
     }
 
     fn with_options(name: &str, url: &str, ranges: Vec<FontFaceRange>, options: FontFaceLoadOptions) -> Self {
-        let font = face_type_with_options(url, name, &ranges, &options);
+        let font = face_type_with_options(url, name, &ranges, &options, 0);
         Self { font, name: name.to_owned(), url: url.to_owned(), ranges, data: None, options }
     }
 
@@ -684,7 +684,13 @@ impl FontFace {
 
     fn refresh_font_type(&mut self) {
         if self.font != GlyphFont::FontPBF && self.font != GlyphFont::SYSTEM {
-            self.font = face_type_with_options(&self.url, &self.name, &self.ranges, &self.options);
+            self.font = face_type_with_options(
+                &self.url,
+                &self.name,
+                &self.ranges,
+                &self.options,
+                self.data.as_ref().map_or(0, FontData::face_index),
+            );
         }
     }
 
@@ -724,7 +730,11 @@ impl FontFace {
     /// The URL is still used to tell fonts apart, so give each font its own.
     #[must_use]
     pub fn with_data(mut self, data: FontData) -> Self {
+        let changed = self.data.as_ref().map_or(0, FontData::face_index) != data.face_index();
         self.data = Some(data);
+        if changed {
+            self.refresh_font_type();
+        }
         self
     }
 }
@@ -934,7 +944,10 @@ impl<'a> StackGlyphs<'a> {
 /// Everything that distinguishes one face's cached glyphs from another's.
 struct FaceKey {
     url: String,
-    name: String,
+    face_index: u32,
+    // Names select a face. Named aliases can share its shaper and atlas bins,
+    // but a fallback can occupy a different position in the same stack.
+    fallback: bool,
     ranges: Vec<FontFaceRange>,
     options: FontFaceLoadOptions,
 }
@@ -950,22 +963,32 @@ static FACE_TYPES: Mutex<FaceTypes> = Mutex::new(FaceTypes { last: 0, types: Vec
 
 #[cfg(test)]
 pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> GlyphFont {
-    face_type_with_options(url, font, ranges, &FontFaceLoadOptions::default())
+    face_type_with_options(url, font, ranges, &FontFaceLoadOptions::default(), 0)
 }
 
-fn face_type_with_options(url: &str, font: &str, ranges: &[FontFaceRange], options: &FontFaceLoadOptions) -> GlyphFont {
+fn face_type_with_options(
+    url: &str,
+    font: &str,
+    ranges: &[FontFaceRange],
+    options: &FontFaceLoadOptions,
+    face_index: u32,
+) -> GlyphFont {
+    let fallback = font.is_empty();
     let mut types = FACE_TYPES.lock();
-    let found = types
-        .types
-        .iter()
-        .find(|(key, _)| key.url == url && key.name == font && key.ranges == ranges && &key.options == options);
+    let found = types.types.iter().find(|(key, _)| {
+        key.url == url
+            && key.face_index == face_index
+            && key.fallback == fallback
+            && key.ranges == ranges
+            && &key.options == options
+    });
     if let Some(&(_, id)) = found {
         return GlyphFont::Face(id);
     }
     // Neither 0 (`FontPBF`) nor `u16::MAX` (`SYSTEM`).
     types.last = if types.last >= u16::MAX - 1 { 1 } else { types.last + 1 };
     let id = NonZeroU16::new(types.last).unwrap_or(NonZeroU16::MIN);
-    let key = FaceKey { url: url.to_owned(), name: font.to_owned(), ranges: ranges.to_vec(), options: options.clone() };
+    let key = FaceKey { url: url.to_owned(), face_index, fallback, ranges: ranges.to_vec(), options: options.clone() };
     types.types.push((key, id));
     GlyphFont::Face(id)
 }
@@ -973,6 +996,21 @@ fn face_type_with_options(url: &str, font: &str, ranges: &[FontFaceRange], optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aliases_share_only_equivalent_font_instances() {
+        let url = "app://collection.ttc";
+        let first = FontFace::new("Heading", url, vec![]);
+        let alias = FontFace::new("Label", url, vec![]);
+        assert_eq!(first.font, alias.font);
+        assert_ne!(first.name, alias.name);
+        assert_ne!(first.font, FontFace::fallback(url, vec![]).font);
+        assert_ne!(first.font, FontFace::new("Label", url, vec![(0, 127)]).font);
+        assert_ne!(first.font, alias.clone().with_palette(FontPalette::Light).font);
+        let other = alias.with_data(FontData::default().with_face_index(1));
+        assert_ne!(first.font, other.font);
+        assert_eq!(first.font, other.with_data(FontData::default()).font);
+    }
 
     #[test]
     fn changing_axes_on_the_same_face_selects_different_cached_glyphs() {
