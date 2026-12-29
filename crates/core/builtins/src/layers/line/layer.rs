@@ -24,7 +24,7 @@ use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
-use mln_style::constants::{EXTENT, TILE_SIZE_D};
+use mln_style::constants::{EXTENT, TILE_SIZE, TILE_SIZE_D};
 use mln_style::expression::EvaluationContext;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
@@ -143,8 +143,19 @@ pub(crate) struct LineTile {
     mesh: Mesh,
     /// Shares the stroke buffers, with color writes disabled.
     depth: Option<Mesh>,
+    /// Index of this layer's binders inside the bucket's `paint_property_binders`.
+    binder_index: usize,
+    /// Whether any binder for this layer in this bucket interpolates across zoom.
+    has_composite_binders: bool,
+    /// Last zoom bits for which `cached_factors` was computed.
+    cached_zoom_bits: Option<u32>,
+    /// Cached `[color, blur, opacity, gapwidth, offset, width, floorwidth]` factors.
+    cached_factors: [f32; 7],
+    /// Whether `programs::TILE_CLIP` is currently enabled on `mesh`.
+    tile_clip: bool,
     map_aligned: bool,
     shadow_map: Option<u64>,
+    dash_texture: Option<u64>,
     /// Only ground-relative lines over terrain need a dynamic height buffer.
     ground: Option<Box<GroundHeights>>,
     rows: Option<FeatureRows>,
@@ -163,6 +174,22 @@ pub(crate) struct LineTile {
     color_ramp_version: Option<u64>,
 }
 
+fn line_binders_are_composite(binders: &LineBinders) -> bool {
+    binders.line_color.is_interpolated()
+        || binders.line_blur.is_interpolated()
+        || binders.line_opacity.is_interpolated()
+        || binders.line_gap_width.is_interpolated()
+        || binders.line_offset.is_interpolated()
+        || binders.line_width.is_interpolated()
+        || binders.line_floor_width.is_interpolated()
+}
+
+/// Exact `2^(-z)` for valid tile zooms (`0..=30`), avoiding a per-tile `powf`.
+#[inline]
+fn exp2_neg(z: u8) -> f32 {
+    if z <= 126 { f32::from_bits(u32::from(127 - z) << 23) } else { 2.0_f32.powi(-i32::from(z)) }
+}
+
 impl LineTile {
     fn meshes(&self) -> impl Iterator<Item = &Mesh> {
         std::iter::once(&self.mesh).chain(&self.depth)
@@ -174,6 +201,38 @@ impl LineTile {
             self.mesh.set_shader_define(res, programs::SHADOWS, map.is_some());
             self.mesh.set_texture(res, self.line_type.shadow_slot(), map);
         }
+    }
+
+    fn bind_dash_texture(&mut self, res: &mut Resources<'_>, texture: &Texture) {
+        let id = texture.id();
+        if self.dash_texture != Some(id) {
+            self.dash_texture = Some(id);
+            for mesh in self.meshes() {
+                mesh.set_texture(res, IMAGE_SLOT, Some(texture));
+            }
+        }
+    }
+
+    #[inline]
+    fn interpolation_factors(&mut self, binders: Option<&LineBinders>, zoom: f32, zoom_bits: u32) -> [f32; 7] {
+        if !self.has_composite_binders {
+            return [0.0; 7];
+        }
+        if self.cached_zoom_bits != Some(zoom_bits)
+            && let Some(binders) = binders
+        {
+            self.cached_zoom_bits = Some(zoom_bits);
+            self.cached_factors = [
+                binders.line_color.interpolation_factor(zoom),
+                binders.line_blur.interpolation_factor(zoom),
+                binders.line_opacity.interpolation_factor(zoom),
+                binders.line_gap_width.interpolation_factor(zoom),
+                binders.line_offset.interpolation_factor(zoom),
+                binders.line_width.interpolation_factor(zoom),
+                binders.line_floor_width.interpolation_factor(zoom),
+            ];
+        }
+        self.cached_factors
     }
 }
 
@@ -202,6 +261,9 @@ impl<'a> DepthPasses<'a> {
     }
 
     fn needs_mesh(cx: &TileCx<'_, '_, RenderLineLayer>, map_aligned: bool) -> bool {
+        if !cx.base.writes_late_depth && (!map_aligned || cx.frame.shadow.is_none()) {
+            return false;
+        }
         let passes = DepthPasses::new(&cx.values.evaluated.paint, cx.base.writes_late_depth, cx.frame);
         passes.scene || (map_aligned && passes.shadow.is_some())
     }
@@ -526,8 +588,9 @@ impl Layer for RenderLineLayer {
         if bucket.triangles.is_empty() {
             return None;
         }
-        let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
-        self.build_tile(cx, render_data, binders, &render_data.layer.paint, passes)
+        let binder_index = bucket.paint_property_binders.index_of(&cx.base.style.base().id)?;
+        let binders = bucket.paint_property_binders.get_at(binder_index)?;
+        self.build_tile(cx, render_data, binder_index, binders, &render_data.layer.paint, passes)
     }
 
     /// Pushes the frame's draws of the layer, those of each of its tiles.
@@ -537,7 +600,9 @@ impl Layer for RenderLineLayer {
         render_tiles: &[FrameTile<'_, RenderLineLayer>],
         out: &mut Draws,
     ) {
-        self.dashes.upload(&mut cx.res);
+        if !self.dashes.is_empty() {
+            self.dashes.upload(&mut cx.res);
+        }
         let paint = &cx.values.evaluated.paint;
         let raised = cx.base.raised;
         let opacity = *paint.line_layer_opacity.uniform();
@@ -545,7 +610,11 @@ impl Layer for RenderLineLayer {
         let shadow = cx.frame.shadow.as_deref().filter(|_| raised);
         let map = shadow.map(FrameShadow::map);
         let mut casts = false;
-        let depth_passes = DepthPasses::new(paint, cx.base.writes_late_depth, cx.frame);
+        let depth_passes = if cx.base.writes_late_depth || shadow.is_some() {
+            DepthPasses::new(paint, cx.base.writes_late_depth, cx.frame)
+        } else {
+            DepthPasses { scene: false, shadow: None }
+        };
         // On targets that can't share depth with a composite, a normal
         // blend can still test depth by applying opacity per fragment.
         let direct = raised && !cx.frame.composites_with_frame_depth && blend == LayerBlendType::Normal;
@@ -559,24 +628,45 @@ impl Layer for RenderLineLayer {
             && !cx.frame.is_drape()
             && !cx.frame.view.is_globe()
             && !cx.frame.terrain;
+        let transform = TileTransform {
+            translate: *paint.line_translate.uniform(),
+            anchor: *paint.line_translate_anchor.uniform(),
+            matrix: if raised && !cx.frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
+        };
+        let use_render_tile_proj = !raised && transform.translate == [0.0, 0.0] && transform.matrix == TileMatrix::Main;
+        let bias = if raised { -SCENE_DEPTH_SETBACK } else { 0.0 };
+        let zoom = cx.frame.view.zoom() as f32;
+        let frame_uniforms = LineFrameUniforms {
+            frame: cx.frame,
+            zoom,
+            zoom_bits: zoom.to_bits(),
+            int_zoom: cx.frame.view.integer_zoom(),
+            ratio_base: cx.frame.pixel_scale() as f32 * (TILE_SIZE as f32 / EXTENT as f32) * 2.0_f32.powf(zoom),
+        };
         for tile in render_tiles {
             if tile.mask().is_empty() {
                 continue;
             }
-            let tile_id = tile.draw_id();
-            let tile_clip = can_tile_clip && tile.mask().is_whole();
-
+            let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
+                continue;
+            };
             let Some(render_data) = tile.data_for_any_pass(passes) else {
                 continue;
             };
             let bucket = render_data.bucket;
-            let Some(binders) = bucket.paint_property_binders.get(&cx.base.style.base().id) else {
-                continue;
+            let needs_binders = changes.paint
+                || cached.has_composite_binders
+                || matches!(cached.line_type, LineType::Sdf | LineType::GradientSdf);
+            let binders = if needs_binders {
+                let Some(binders) = bucket.paint_property_binders.get_at(cached.binder_index) else {
+                    continue;
+                };
+                Some(binders)
+            } else {
+                None
             };
-
-            let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
-                continue;
-            };
+            let tile_id = tile.draw_id();
+            let tile_clip = can_tile_clip && tile.mask().is_whole();
             let res = &mut cx.res;
             if let (Some(cache), Some(ground)) = (&mut cached.ground, cx.frame.ground.as_deref())
                 && let Some(binding) = bucket.mesh.on_ground(cache, res, ground, tile_id.to_unwrapped())
@@ -585,29 +675,80 @@ impl Layer for RenderLineLayer {
                     mesh.bind_vertices(res, &binding);
                 }
             }
-            if !raised {
+            if !raised && cached.tile_clip != tile_clip {
+                cached.tile_clip = tile_clip;
                 cached.mesh.set_shader_define(res, programs::TILE_CLIP, tile_clip);
             }
             cached.receive(res, map);
             if changes.paint
-                && let Some(rows) = &cached.rows
+                && let Some(binders) = binders
             {
-                rows.update(res, &binders.interleaved_vertex_buffer);
+                cached.has_composite_binders = line_binders_are_composite(binders);
+                cached.cached_zoom_bits = None;
+                if let Some(rows) = &cached.rows {
+                    rows.update(res, &binders.interleaved_vertex_buffer);
+                }
             }
-            let mask = if raised { tile.mask() } else { &TileMask::Whole };
-            let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
-            let transform = TileTransform {
-                translate: *paint.line_translate.uniform(),
-                anchor: *paint.line_translate_anchor.uniform(),
-                matrix: if raised && !cx.frame.terrain { TileMatrix::NearClipped } else { TileMatrix::Main },
-            };
+            let unwrapped_id = tile_id.to_unwrapped();
+            if !raised && matches!(cached.line_type, LineType::Simple | LineType::Gradient) {
+                let ratio = frame_uniforms.ratio_base * exp2_neg(unwrapped_id.canonical.z);
+                let [color_t, blur_t, opacity_t, gapwidth_t, offset_t, width_t, _] =
+                    cached.interpolation_factors(binders, frame_uniforms.zoom, frame_uniforms.zoom_bits);
+                let cached_proj = if use_render_tile_proj { tile.base_projection_ubo(cx.frame) } else { None };
+                let computed_proj;
+                let projection = if let Some(proj) = cached_proj {
+                    proj
+                } else {
+                    computed_proj = tile_projection_ubo_with_depth(&unwrapped_id, cx.frame, transform, false, 0.0);
+                    &computed_proj
+                };
+                let draw = Draw {
+                    order: cached.mesh.seq(),
+                    opaque: cached.passes.contains(Pass::Opaque),
+                    clip: !tile_clip,
+                    depth: Draw::DEFAULT.depth,
+                };
+                out.main().push_at(
+                    &cached.mesh,
+                    tile_id,
+                    projection,
+                    draw,
+                    LineDrawableUBO {
+                        tile_part: [0.0, 0.0, 1.0, 1.0],
+                        shadow_flat: [0.0; 4],
+                        shadow_globe: [0.0; 4],
+                        ratio,
+                        color_t,
+                        blur_t,
+                        opacity_t,
+                        gapwidth_t,
+                        offset_t,
+                        width_t,
+                        ramp_height: bucket.clips.len() as f32,
+                        row_layout: cached.row_layout,
+                        pad1: 0.0,
+                        pad2: 0.0,
+                        pad3: 0.0,
+                    },
+                );
+                continue;
+            }
+            let uniform_tile = LineUniformTile { tile_id: unwrapped_id, bucket: render_data, binders };
             let receiver =
-                shadow.filter(|_| cached.map_aligned).map_or_default(|s| s.tile_receiver(&tile.tile_id, transform));
-            if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res, receiver) {
+                shadow.filter(|_| cached.map_aligned).map_or_default(|s| s.tile_receiver(&unwrapped_id, transform));
+            if let Some(blocks) =
+                self.uniforms(&cx.values.evaluated, &uniform_tile, cached, &frame_uniforms, res, receiver)
+            {
+                let cached_proj = if use_render_tile_proj { tile.base_projection_ubo(cx.frame) } else { None };
+                let computed_proj;
                 // Keep zero-height lines above the globe and a stroke
                 // above the depth of a casing drawn before a volume.
-                let bias = if raised { -SCENE_DEPTH_SETBACK } else { 0.0 };
-                let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, raised, bias);
+                let projection = if let Some(proj) = cached_proj {
+                    proj
+                } else {
+                    computed_proj = tile_projection_ubo_with_depth(&unwrapped_id, cx.frame, transform, raised, bias);
+                    &computed_proj
+                };
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
@@ -620,12 +761,13 @@ impl Layer for RenderLineLayer {
                         atlases.bind(mesh, res, cx.frame);
                     }
                 }
-                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
+                let mask = if raised { tile.mask() } else { &TileMask::Whole };
+                blocks.push(out.main(), &cached.mesh, tile_id, projection, draw, mask);
                 let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
                 if cached.map_aligned
                     && let (Some(shadow), Some(caster)) = (depth_passes.shadow, &cached.depth)
                 {
-                    let projection = shadow.caster_projection(&tile.tile_id, transform);
+                    let projection = shadow.caster_projection(&unwrapped_id, transform);
                     let cast = Draw { order: caster.seq(), opaque: true, depth, ..draw };
                     blocks.push(out.shadow(), caster, tile_id, &projection, cast, mask);
                     casts = true;
@@ -633,7 +775,7 @@ impl Layer for RenderLineLayer {
                 if depth_passes.scene
                     && let Some(mesh) = &cached.depth
                 {
-                    let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
+                    let projection = tile_projection_ubo_with_depth(&unwrapped_id, cx.frame, transform, true, 0.0);
                     blocks.push(out.late_depth(), mesh, tile_id, &projection, Draw { depth, ..draw }, mask);
                 }
             }
@@ -665,39 +807,46 @@ impl Layer for RenderLineLayer {
         }
     }
 
+    fn wants_update(&self, values: &LayerValues<Line>) -> bool {
+        !self.dashes.is_empty()
+            || (values.transitioning.line_pattern.is_undefined()
+                && (!values.transitioning.line_dasharray.is_undefined()
+                    || values.transitioning.line_dasharray.has_transition()))
+    }
+
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
     /// textures, then the layer's own, which the encode draws a dashed tile
     /// with when its bucket has no per-feature patterns, and drops the
     /// textures of the patterns that it added before and not now. A layer
     /// with a `line-pattern` draws no dashes.
     fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
-        let tiles = if cx.values.transitioning.line_pattern.is_undefined() { tiles } else { &[] };
-        for tile in tiles {
-            let Some(bucket) = tile.data() else {
-                continue;
-            };
-            let dasharray = bucket.layer.paint.line_dasharray.faded();
-            if dasharray.from.is_empty() {
-                continue;
-            }
-            let cap = dash_pattern_cap(bucket.bucket);
-            self.dashes.add(dasharray.from, dasharray.to, cap);
+        if !cx.values.transitioning.line_pattern.is_undefined() {
+            self.dashes.drop_unused();
+            return;
         }
-        // A dashed draw asks for the layer's pattern even where it is empty.
         let layer_dasharray = cx.values.evaluated.paint.line_dasharray.faded();
+        let layer_id = cx.values.style.base().id.as_str();
         for tile in tiles {
             let Some(bucket) = tile.data() else {
                 continue;
             };
             let laid_out = &bucket.layer.paint.line_dasharray;
-            let dashed = !laid_out.is_constant() || !laid_out.faded().from.is_empty();
+            let dasharray = laid_out.faded();
+            let has_from = !dasharray.from.is_empty();
+            if !has_from && laid_out.is_constant() {
+                continue;
+            }
+            let cap = dash_pattern_cap(bucket.bucket);
+            if has_from {
+                self.dashes.add(dasharray.from, dasharray.to, cap);
+            }
+            // A dashed draw asks for the layer's pattern even where it is empty.
             let per_feature = bucket
                 .bucket
                 .paint_property_binders
-                .get(&cx.values.style.base().id)
+                .get(layer_id)
                 .is_some_and(|binders| binders.line_dasharray.atlas().is_some());
-            if dashed && !per_feature {
-                let cap = dash_pattern_cap(bucket.bucket);
+            if !per_feature {
                 self.dashes.add(layer_dasharray.from, layer_dasharray.to, cap);
             }
         }
@@ -806,11 +955,20 @@ fn line_key(
     key
 }
 
+/// Frame-invariant zoom and scale factors hoisted out of the per-tile loop.
+struct LineFrameUniforms<'a, 'f> {
+    frame: &'a LayerFrame<'f>,
+    zoom: f32,
+    zoom_bits: u32,
+    int_zoom: u8,
+    ratio_base: f32,
+}
+
 /// The tile ID, bucket data and binders used to build a line tile's uniforms.
 struct LineUniformTile<'a> {
     tile_id: UnwrappedTileID,
     bucket: TileData<'a, RenderLineLayer>,
-    binders: &'a LineBinders,
+    binders: Option<&'a LineBinders>,
 }
 
 impl RenderLineLayer {
@@ -820,6 +978,7 @@ impl RenderLineLayer {
         &mut self,
         cx: &mut TileCx<'_, '_, Self>,
         tile_bucket: TileData<'_, RenderLineLayer>,
+        binder_index: usize,
         binders: &LineBinders,
         evaluated: &LinePaintProperties<PossiblyEvaluated>,
         passes: Passes,
@@ -952,13 +1111,20 @@ impl RenderLineLayer {
                 rows.bind(res, depth, ROW_BUFFER, ROW_TEXTURE);
             }
         }
+        let tile_clip = shape == LineShape::Flat && shader_tile_clip(res.caps(), cx.base.projection_variant);
         Some(LineTile {
             mesh,
             rows,
             row_layout: binders.row_layout(has_pattern),
             depth,
+            binder_index,
+            has_composite_binders: line_binders_are_composite(binders),
+            cached_zoom_bits: None,
+            cached_factors: [0.0; 7],
+            tile_clip,
             map_aligned,
             shadow_map: None,
+            dash_texture: None,
             ground,
             atlases,
             line_type,
@@ -1020,8 +1186,8 @@ impl RenderLineLayer {
         &self,
         layer: &EvaluatedLayer<Line>,
         tile: &LineUniformTile<'_>,
-        cached: &LineTile,
-        frame: &LayerFrame<'_>,
+        cached: &mut LineTile,
+        frame_uniforms: &LineFrameUniforms<'_, '_>,
         res: &mut Resources<'_>,
         receiver: mln_engine::draw::shadow::ShadowTileReceiver,
     ) -> Option<LineBlocks> {
@@ -1029,13 +1195,12 @@ impl RenderLineLayer {
         let line_atlas = &self.dashes;
         let evaluated = &layer.paint;
         let crossfade = layer.crossfade;
-        let state = frame.view;
-        let zoom = state.zoom() as f32;
-        let int_zoom = state.integer_zoom();
-        let pixel_scale = frame.pixel_scale() as f32;
+        let LineFrameUniforms { frame, zoom, zoom_bits, int_zoom, ratio_base } = *frame_uniforms;
 
-        let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
+        let ratio = ratio_base * exp2_neg(tile_id.canonical.z);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
+        let [color_t, blur_t, opacity_t, gapwidth_t, offset_t, width_t, floorwidth_t] =
+            cached.interpolation_factors(binders, zoom, zoom_bits);
 
         let blocks = match cached.line_type {
             LineType::Simple | LineType::Gradient => LineBlocks::Simple(LineDrawableUBO {
@@ -1043,12 +1208,12 @@ impl RenderLineLayer {
                 shadow_flat: receiver.flat,
                 shadow_globe: receiver.globe,
                 ratio,
-                color_t: binders.line_color.interpolation_factor(zoom),
-                blur_t: binders.line_blur.interpolation_factor(zoom),
-                opacity_t: binders.line_opacity.interpolation_factor(zoom),
-                gapwidth_t: binders.line_gap_width.interpolation_factor(zoom),
-                offset_t: binders.line_offset.interpolation_factor(zoom),
-                width_t: binders.line_width.interpolation_factor(zoom),
+                color_t,
+                blur_t,
+                opacity_t,
+                gapwidth_t,
+                offset_t,
+                width_t,
                 ramp_height,
                 row_layout: cached.row_layout,
                 pad1: 0.0,
@@ -1063,14 +1228,14 @@ impl RenderLineLayer {
                     shadow_flat: receiver.flat,
                     shadow_globe: receiver.globe,
                     ratio,
-                    blur_t: binders.line_blur.interpolation_factor(zoom),
-                    opacity_t: binders.line_opacity.interpolation_factor(zoom),
-                    gapwidth_t: binders.line_gap_width.interpolation_factor(zoom),
-                    offset_t: binders.line_offset.interpolation_factor(zoom),
-                    width_t: binders.line_width.interpolation_factor(zoom),
-                    pattern_from_t: binders.line_pattern.interpolation_factor(zoom).0,
-                    pattern_to_t: binders.line_pattern.interpolation_factor(zoom).1,
-                    floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
+                    blur_t,
+                    opacity_t,
+                    gapwidth_t,
+                    offset_t,
+                    width_t,
+                    pattern_from_t: 0.0,
+                    pattern_to_t: 0.0,
+                    floorwidth_t,
                     row_layout: cached.row_layout,
                     pad2: 0.0,
                     pad3: 0.0,
@@ -1093,6 +1258,7 @@ impl RenderLineLayer {
                 LineBlocks::Pattern(drawable, tile_props)
             }
             LineType::Sdf | LineType::GradientSdf => {
+                let binders = binders?;
                 let tile_ratio = |scale: f32| 1.0 / tile_id.pixels_to_tile_units(scale, f32::from(int_zoom));
                 let sdf = if let Some(atlas) = binders.line_dasharray.atlas() {
                     // Per-feature patterns don't fade from the zoom before:
@@ -1111,9 +1277,7 @@ impl RenderLineLayer {
                     let dasharray = evaluated.line_dasharray.faded();
                     let dash_pattern = line_atlas.get(dasharray.from, dasharray.to, cached.dash_cap)?;
                     let texture = dash_pattern.texture()?;
-                    for mesh in cached.meshes() {
-                        mesh.set_texture(res, IMAGE_SLOT, Some(texture));
-                    }
+                    cached.bind_dash_texture(res, texture);
 
                     let pos_a = dash_pattern.from();
                     let pos_b = dash_pattern.to();
@@ -1138,13 +1302,13 @@ impl RenderLineLayer {
                     tex_y_a_or_atlas_height: sdf.tex_y_a_or_atlas_height,
                     tex_y_b: sdf.tex_y_b,
                     ratio,
-                    color_t: binders.line_color.interpolation_factor(zoom),
-                    blur_t: binders.line_blur.interpolation_factor(zoom),
-                    opacity_t: binders.line_opacity.interpolation_factor(zoom),
-                    gapwidth_t: binders.line_gap_width.interpolation_factor(zoom),
-                    offset_t: binders.line_offset.interpolation_factor(zoom),
-                    width_t: binders.line_width.interpolation_factor(zoom),
-                    floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
+                    color_t,
+                    blur_t,
+                    opacity_t,
+                    gapwidth_t,
+                    offset_t,
+                    width_t,
+                    floorwidth_t,
                     row_layout: cached.row_layout,
                     ramp_height,
                 };
@@ -1217,5 +1381,12 @@ mod tests {
         assert_eq!(step_ramp_width(f64::INFINITY, 1, 4096), 4096);
         assert_eq!(step_ramp_width(f64::NAN, 1, 4096), BLENDED_RAMP_WIDTH);
         assert_eq!(step_ramp_width(f64::from(EXTENT), 1, 100), 100);
+    }
+
+    #[test]
+    fn exp2_neg_matches_powi_for_valid_tile_zooms() {
+        for z in 0..=30 {
+            assert_eq!(exp2_neg(z), 2.0_f32.powi(-i32::from(z)), "zoom {z}");
+        }
     }
 }

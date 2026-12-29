@@ -1341,6 +1341,19 @@ impl<P> LayerBinders<P> {
         self.layers.iter().find(|(layer, _)| layer == id).map(|(_, binders)| binders)
     }
 
+    /// The index of the layer `id` among the group's binders, if present.
+    #[must_use]
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.layers.iter().position(|(layer, _)| layer == id)
+    }
+
+    /// The binders at `index` (from [`index_of`](Self::index_of)), if in bounds.
+    #[inline]
+    #[must_use]
+    pub fn get_at(&self, index: usize) -> Option<&P> {
+        self.layers.get(index).map(|(_, binders)| binders)
+    }
+
     /// Each layer's binders.
     pub fn values(&self) -> impl Iterator<Item = &P> {
         self.layers.iter().map(|(_, binders)| binders)

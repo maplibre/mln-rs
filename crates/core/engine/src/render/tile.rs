@@ -10,10 +10,12 @@
 use std::time::Duration;
 
 use glam::{DMat4, Vec2};
+use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants;
 use mln_style::types::TranslateAnchorType;
 
 use crate::camera::{ProjectionData, View};
+use crate::draw::draws::LayerFrame;
 use crate::draw::identity::SimpleIdentity;
 use crate::layer::layer_drawing::MadeFrom;
 use crate::layer::render_layer::Layer;
@@ -33,6 +35,9 @@ pub struct RenderTile {
     pub(crate) id: UnwrappedTileID,
     /// The projection contract for this tile; `matrix` is its main matrix.
     pub(crate) projection: ProjectionData,
+    /// Cached `ProjectionUBO` for zero-translate main-matrix draws in the map frame.
+    projection_ubo: ProjectionUBO,
+    has_projection_ubo: bool,
     pub(crate) matrix: DMat4,
 
     /// The overscaled zoom level at which this tile's data was laid out
@@ -76,6 +81,8 @@ impl RenderTile {
         RenderTile {
             id,
             projection: ProjectionData::default(),
+            projection_ubo: ProjectionUBO::default(),
+            has_projection_ubo: false,
             // `set_projection` sets it.
             matrix: DMat4::ZERO,
             overscaled_z: data_id.overscaled_z,
@@ -152,6 +159,14 @@ impl RenderTile {
         &self.projection
     }
 
+    /// The cached zero-translate main-matrix [`ProjectionUBO`] computed when
+    /// the tile's projection is set, or `None` if projection has not been set.
+    #[inline]
+    #[must_use]
+    pub fn projection_ubo(&self) -> Option<&ProjectionUBO> {
+        self.has_projection_ubo.then_some(&self.projection_ubo)
+    }
+
     /// The tile's main matrix in the frame: its projection's.
     #[must_use]
     pub fn matrix(&self) -> &DMat4 {
@@ -168,6 +183,8 @@ impl RenderTile {
     /// Sets the tile's projection and its standard matrix for `transform`.
     pub(crate) fn set_projection(&mut self, transform: &TransformParameters) {
         self.projection = transform.view.projection_data_with(&self.id, &transform.proj_matrix);
+        self.projection_ubo = self.projection.ubo();
+        self.has_projection_ubo = true;
         self.matrix = self.projection.main_matrix;
     }
 }
@@ -427,6 +444,15 @@ impl<'a, T: Layer> FrameTile<'a, T> {
         self.tile
     }
 
+    /// The cached zero-translate main-matrix projection block for the map frame,
+    /// avoiding a per-layer `TileProjections` lock and lookup. Returns `None`
+    /// in drapes or when the tile is drawn in a different world copy.
+    #[inline]
+    #[must_use]
+    pub fn base_projection_ubo(&self, frame: &LayerFrame<'_>) -> Option<&'a ProjectionUBO> {
+        (!frame.is_drape() && self.wrap == self.tile.id.wrap).then(|| self.tile.projection_ubo()).flatten()
+    }
+
     /// What the tile holds for the layer, if anything.
     pub fn data(self) -> Option<TileData<'a, T>> {
         self.data
@@ -525,6 +551,37 @@ mod tests {
         ];
         for (tile, bounds, other, expected) in cases {
             assert_eq!(expected, overlaps(&tile, bounds, &other), "{bounds:?} of {tile:?} over {other:?}");
+        }
+    }
+
+    #[test]
+    fn render_tile_caches_zero_translate_projection_ubo() {
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, ViewProjection};
+        use crate::draw::projection::{TileTransform, tile_projection_ubo_for_transform};
+
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.set_limits(CameraLimits::fixed()).unwrap();
+        transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(mln_style::geo::LatLng::new(37.77, -122.42).unwrap()),
+            zoom: Some(14.0),
+            bearing: Some(35.0),
+            pitch: Some(60.0),
+            ..Default::default()
+        });
+        let mercator = transform.view().clone();
+        transform.set_projection(ViewProjection::vertical_perspective());
+        transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
+        let globe = transform.view().clone();
+
+        for (view, id) in [(mercator, tile(0, 14, 2620, 6333)), (globe, tile(0, 2, 0, 1))] {
+            let params = TransformParameters::new(&view);
+            let mut render_tile = RenderTile::of_tile_id(id, id.overscale_to(id.canonical.z), false);
+            assert!(render_tile.projection_ubo().is_none());
+            render_tile.set_projection(&params);
+            let expected = tile_projection_ubo_for_transform(&id, &params, TileTransform::NONE);
+            assert_eq!(render_tile.projection_ubo(), Some(&expected));
         }
     }
 }
