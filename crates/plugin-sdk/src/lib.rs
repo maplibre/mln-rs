@@ -19,10 +19,12 @@ pub mod program;
 pub mod projection;
 pub mod shaders;
 pub mod source;
+pub mod sprite;
 pub mod transform;
 pub mod types;
 
 pub use error::{Error, Result, Status};
+pub use sprite::{SpriteAsset, SpriteBitmap, SpriteCatalog, SpritePlugin};
 
 /// Embeds a generated Vulkan SPIR-V pack for in-tree plugins, or `None` while
 /// `tools/spirv` is generating the packs before they exist on disk.

@@ -371,7 +371,7 @@ impl Answer {
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
             positions
                 .iter()
-                .filter(|(id, _)| deps.images.get(*id) == Some(&kind))
+                .filter(|(id, _)| deps.images.get(*id).is_some_and(|request| request.kind == kind))
                 .map(|(id, position)| (id.clone(), position.clone()))
                 .collect()
         };

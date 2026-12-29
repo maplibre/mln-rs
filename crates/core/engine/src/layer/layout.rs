@@ -216,8 +216,18 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 
     /// Asks for the style's image `id`, as `kind`, unless it is asked for.
     pub fn need_image(&mut self, id: &str, kind: ImageType) {
-        if !self.parameters.image_dependencies.contains_key(id) {
-            self.parameters.image_dependencies.insert(id.to_owned(), kind);
+        self.need_image_at_scale(id, kind, 1.0);
+    }
+
+    /// Records physical pixels per logical image pixel. Only scalable
+    /// sprite providers use this hint.
+    pub fn need_image_at_scale(&mut self, id: &str, kind: ImageType, physical_scale: f32) {
+        let scale = crate::text::glyph::raster_scale_bucket(physical_scale);
+        let images = &mut *self.parameters.image_dependencies;
+        if let Some(request) = images.get_mut(id) {
+            request.scale = request.scale.max(scale);
+        } else {
+            images.insert(id.to_owned(), crate::image::image_store::ImageRequest { kind, scale });
         }
     }
 

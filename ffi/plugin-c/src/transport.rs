@@ -846,6 +846,8 @@ mod imp {
             | GuestOp::ProjectionForward
             | GuestOp::ProjectionInverse
             | GuestOp::MemberParse
+            | GuestOp::SpriteParse
+            | GuestOp::SpriteRasterize
             | GuestOp::FeatureTransformPlan
             | GuestOp::FeatureTransformRun => {
                 let reg = WASM_STATE

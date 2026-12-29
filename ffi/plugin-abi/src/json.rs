@@ -677,3 +677,27 @@ mod opt_base64 {
         }
     }
 }
+
+/// A file and an opaque string interpreted by the sprite plugin.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SpriteAssetJson {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub parameters: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SpriteCatalogJson {
+    #[serde(default)]
+    pub assets: Vec<(String, SpriteAssetJson)>,
+    pub template: Option<SpriteAssetJson>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SpriteBitmapJson {
+    pub width: u32,
+    pub height: u32,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+}

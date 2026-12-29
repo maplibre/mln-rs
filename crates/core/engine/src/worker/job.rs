@@ -562,7 +562,7 @@ fn layout(
                 {
                     missing_build_image = true;
                 }
-                deps.images.entry(name.clone()).or_insert(crate::image::image_store::ImageType::Icon);
+                deps.images.entry(name.clone()).or_insert(crate::image::image_store::ImageType::Icon.into());
                 deps.unavailable_images.insert(name);
             }
             if missing_build_image {

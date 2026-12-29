@@ -22,25 +22,47 @@ pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// Something that arrived for the tiles.
 pub(crate) enum TileEvent {
+    Sprite(crate::image::typed::Reply),
     /// A reply to tile load `load`, of its origin's reply type. It applies
     /// only while that load is the tile's latest.
-    Load { tile: TileKey, load: u64, reply: Box<dyn Any + Send> },
+    Load {
+        tile: TileKey,
+        load: u64,
+        reply: Box<dyn Any + Send>,
+    },
     /// The reply to job `id`, which ran on `lane`.
-    Reply { lane: Lane, id: JobId, body: ReplyBody, times: JobTimes },
+    Reply {
+        lane: Lane,
+        id: JobId,
+        body: ReplyBody,
+        times: JobTimes,
+    },
     /// The worker of `lane` is gone, with every job it had.
     LaneLost(Lane),
     /// What a remote worker instance sent, for the store's workers to read.
     Remote(RemoteEvent),
     /// The answer to the glyph store's request `id`, for a glyph range. It
     /// applies only while the range still waits for that request.
-    Glyphs { font_stack: FontStack, range: GlyphRange, id: u64, result: GlyphResult },
+    Glyphs {
+        font_stack: FontStack,
+        range: GlyphRange,
+        id: u64,
+        result: GlyphResult,
+    },
     /// The device's fonts for clusters of `font_stack` that the glyph store
     /// asked its chooser about. Each applies only while its cluster still
     /// waits for a choice.
-    DeviceFonts { font_stack: FontStack, faces: Vec<(Vec<char>, Option<FontFace>)> },
+    DeviceFonts {
+        font_stack: FontStack,
+        faces: Vec<(Vec<char>, Option<FontFace>)>,
+    },
     /// The answer to the layer resource store's load `id` of `url`. It
     /// applies only while that load is the URL's latest.
-    LayerResource { url: String, id: u64, result: LoadResult },
+    LayerResource {
+        url: String,
+        id: u64,
+        result: LoadResult,
+    },
 }
 
 /// The receiving end, which the tile store owns.

@@ -1217,7 +1217,7 @@ impl<'a> DynamicBuildCx<'a> {
     /// `StyleImageMissing` when absent and relayout when added or updated.
     pub fn depend_on_image(&mut self, name: &str) {
         if let Some(deps) = self.image_dependencies.as_deref_mut() {
-            deps.entry(name.to_owned()).or_insert(ImageType::Icon);
+            deps.entry(name.to_owned()).or_insert(ImageType::Icon.into());
         }
     }
 

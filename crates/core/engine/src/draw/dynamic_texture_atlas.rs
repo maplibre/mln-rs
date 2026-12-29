@@ -191,7 +191,7 @@ impl ImagePage {
         requested
             .iter()
             .filter_map(|(id, kind)| {
-                let positions = match kind {
+                let positions = match kind.kind {
                     ImageType::Icon => &self.icons,
                     ImageType::Pattern => &self.patterns,
                 };

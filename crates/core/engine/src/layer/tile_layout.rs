@@ -132,7 +132,7 @@ impl Dependencies {
             })
         });
         let images = self.images.iter().all(|(id, kind)| {
-            let positions = match kind {
+            let positions = match kind.kind {
                 ImageType::Icon => &resolved.icons,
                 ImageType::Pattern => &resolved.patterns,
             };
@@ -378,7 +378,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
     }
 
     for id in unavailable_images.into_inner() {
-        discovered.dependencies.images.entry(id.clone()).or_insert(ImageType::Icon);
+        discovered.dependencies.images.entry(id.clone()).or_insert(ImageType::Icon.into());
         discovered.dependencies.unavailable_images.insert(id);
     }
     Ok(discovered)

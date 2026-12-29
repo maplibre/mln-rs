@@ -1,16 +1,16 @@
 # mln-rs-plugin
 
 Safe, host-agnostic Rust SDK for writing MapLibre layer, source, expression
-function, projection, and style extension plugins (`LayerPlugin`,
+function, projection, sprite, and style extension plugins (`LayerPlugin`,
 `LayerInstance`, `SourcePlugin`, `ExpressionPlugin`, `ProjectionPlugin`,
-`StyleMember`, `FeatureTransform`).
+`SpritePlugin`, `StyleMember`, `FeatureTransform`).
 
 A plugin crate written against `mln_plugin` has zero dependencies on
 `mln_engine`, `mln_style`, `mln_gfx`, or `mln_c`, and can be used either:
 
 - directly in-process with `mln_engine::RegistryBuilder` (`add_layer_plugin`,
-  `add_expression_plugin`, `add_projection_plugin`) on native and Wasm targets,
-  or
+  `add_expression_plugin`, `add_projection_plugin`, `add_sprite_plugin`) on
+  native and Wasm targets, or
 - compiled into a standalone plugin module via `mln_plugin_c::export_plugin!`
   and loaded over the MapLibre Plugin ABI with
   `mln_registry_builder_load_plugin()`:
@@ -31,3 +31,23 @@ Fragment shaders that read the frame's paint parameters can call `mln_fog` to
 fade their colors toward the horizon on flat maps and 3D terrain. See
 `mln_plugin::shaders` for the depth convention and the helpers for ground
 visibility and shadows.
+
+## Sprite plugins
+
+Register a `SpritePlugin` with `add_sprite_plugin` and enable experimental style
+extensions on the registry builder. A sprite array entry selects its provider by
+`org.maplibre.mlnrs:type`. Its `id` is the prefix in `icon-image`, so
+`"marks:station"` asks the `marks` collection for `station`. Unqualified names
+use the `default` collection.
+
+The provider parses the entry into a `SpriteCatalog`. A named asset takes
+precedence over the optional URL template. The host substitutes the
+percent-encoded name for `{name}`, loads the file through the map's file source
+and passes the bytes and the asset's parameters to `rasterize` on a worker. An
+empty URL lets the plugin draw from parameters alone. The renderer can request a
+higher scale using the same bytes. Return the actual pixel ratio with the
+premultiplied RGBA8 pixels. A distance field keeps its original scale.
+
+An image added by the app takes precedence. A failed or absent asset follows the
+usual missing-image path. The host drops pending requests when a collection is
+replaced and discards late replies. A plugin must tolerate concurrent calls.

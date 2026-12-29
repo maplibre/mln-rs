@@ -353,15 +353,37 @@ impl Parser {
         } else if let Some(array) = value.as_array() {
             let mut sprite_ids = HashSet::default();
             for sprite_value in array {
-                if !sprite_value.is_object() {
+                let Some(object) = sprite_value.as_object() else {
                     tracing::warn!(target: log_target::PARSE_STYLE, "sprite child must be an object");
                     continue;
-                }
+                };
 
-                let mut error = Error::default();
-                let Some(sprite) = convert::<Sprite>(&Convertible::from(sprite_value), &mut error) else {
-                    tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
-                    continue;
+                let sprite = if let Some(value) = member(object, "org.maplibre.mlnrs:type") {
+                    let Some(kind) = value.as_str().filter(|kind| !kind.is_empty()) else {
+                        tracing::warn!(target: log_target::PARSE_STYLE, "Invalid sprite type");
+                        continue;
+                    };
+                    if !self.registry.experimental_style() {
+                        tracing::warn!(target: log_target::PARSE_STYLE, kind, "Experimental sprite type disabled");
+                        continue;
+                    }
+                    let Some(id) = sprite_value.get("id").as_str().filter(|id| !id.is_empty() && !id.contains(':'))
+                    else {
+                        tracing::warn!(target: log_target::PARSE_STYLE, "Invalid typed sprite id");
+                        continue;
+                    };
+                    let Ok(json) = serde_json::to_string(sprite_value) else { continue };
+                    let mut sprite = Sprite::new(id, sprite_value.get("url").as_str().unwrap_or_default());
+                    sprite.declaration =
+                        Some(Arc::new(crate::sprite::SpriteDeclaration { kind: kind.to_owned(), json }));
+                    sprite
+                } else {
+                    let mut error = Error::default();
+                    let Some(sprite) = convert::<Sprite>(&Convertible::from(sprite_value), &mut error) else {
+                        tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
+                        continue;
+                    };
+                    sprite
                 };
 
                 if sprite_ids.contains(&sprite.id) {

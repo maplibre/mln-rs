@@ -350,6 +350,12 @@ impl RenderOrchestrator {
         let previous_sources_by_id =
             sources_changed.then(|| std::mem::replace(&mut self.sources_by_id, sources_by_id(style.sources())));
         let style_changed = self.style.as_ref().is_none_or(|previous| !Arc::ptr_eq(previous, style));
+        if style_changed && self.style.as_ref().is_none_or(|old| old.sprites() != style.sprites()) {
+            let changed = self.tile_store.images_mut().set_sprites(style.sprites(), &self.registry);
+            if !changed.is_empty() {
+                self.tile_store.images_changed(&changed);
+            }
+        }
         self.style = Some(Arc::clone(style));
         let layers = Arc::clone(style.layer_list());
 

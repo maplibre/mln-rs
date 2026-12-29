@@ -548,7 +548,8 @@ impl StyleLoader {
         self.document_loaded = true;
         self.edited = false;
         self.sprites.clear();
-        self.sprite_list = parsed.sprites().to_vec();
+        // Plugin assets load with the tiles that ask for them.
+        self.sprite_list = parsed.sprites().iter().filter(|s| s.declaration.is_none()).cloned().collect();
         let mut sprite_events = Vec::new();
         if self.file_source.is_none() {
             self.sprites.push(SpriteLoad::new(None, 0));

@@ -136,6 +136,23 @@ fn sprite_is_a_url_or_an_array_of_them() {
     }
 }
 
+#[test]
+fn experimental_sprites_never_fall_through_to_a_sheet_url() {
+    let json = r#"{"version":8,"sprite":[
+        {"id":"bad","org.maplibre.mlnrs:type":false,"url":"invalid"},
+        {"id":"icons","org.maplibre.mlnrs:type":"test","url":"{name}"},
+        {"id":"map","url":"sheet"}
+    ]}"#;
+    let mut standard = Parser::new(&StyleRegistry::with_builtins());
+    standard.parse(json).unwrap();
+    assert_eq!(standard.sprites, [Sprite::new("map", "sheet")]);
+    let mut experimental = Parser::new(&StyleRegistry::experimental_builtins());
+    experimental.parse(json).unwrap();
+    assert_eq!(experimental.sprites.len(), 2);
+    assert_eq!(experimental.sprites[0].declaration.as_ref().unwrap().kind, "test");
+    assert_eq!(experimental.sprites[1], Sprite::new("map", "sheet"));
+}
+
 fn font_stacks(stacks: &[&[&str]]) -> VecSet<FontStack> {
     stacks.iter().map(|stack| stack.iter().map(|font| (*font).to_owned()).collect()).collect()
 }

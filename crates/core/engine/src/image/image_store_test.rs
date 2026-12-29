@@ -16,7 +16,7 @@ fn image(id: &str, size: u32, pixel_ratio: f32, sdf: bool) -> Arc<StyleImage> {
 }
 
 fn icons_of(ids: &[&str]) -> ImageDependencies {
-    ids.iter().map(|id| ((*id).to_owned(), ImageType::Icon)).collect()
+    ids.iter().map(|id| ((*id).to_owned(), ImageType::Icon.into())).collect()
 }
 
 fn ids(ids: &[&str]) -> HashSet<String> {
@@ -153,7 +153,7 @@ fn missing_images_are_asked_for_once_the_sprite_loads() {
     assert_eq!(missing(&mut store), Vec::<String>::new());
 
     // A new wait for more images asks for all it lacks.
-    wants.insert("post".to_owned(), ImageType::Icon);
+    wants.insert("post".to_owned(), ImageType::Icon.into());
     let mut wait = ImageWait::default();
     assert!(store.resolve(&wants, &mut wait).is_none());
     assert_eq!(missing(&mut store), ["post", "pre"]);
@@ -242,7 +242,7 @@ fn requested_images_in_use_stay_past_the_cache_size() {
     store.set_loaded(true);
     store.add_image(image("sprite", 16, 1.0, false));
     let mut wants = icons_of(&["sprite"]);
-    wants.extend((0..COUNT).map(|i| (format!("a{i}"), ImageType::Icon)));
+    wants.extend((0..COUNT).map(|i| (format!("a{i}"), ImageType::Icon.into())));
 
     // One tile's wait: asks for the missing images, which the app adds, and
     // resolves with all of them in the next update.
@@ -261,7 +261,7 @@ fn requested_images_in_use_stay_past_the_cache_size() {
     request(&mut store, &wants);
     assert_eq!(unused(&mut store, &keys(&wants)), Vec::<String>::new());
 
-    wants.extend((0..COUNT).map(|i| (format!("b{i}"), ImageType::Icon)));
+    wants.extend((0..COUNT).map(|i| (format!("b{i}"), ImageType::Icon.into())));
     request(&mut store, &wants);
     assert!(store.exceeds_cache_size_limit());
     assert_eq!(unused(&mut store, &keys(&wants)), Vec::<String>::new());

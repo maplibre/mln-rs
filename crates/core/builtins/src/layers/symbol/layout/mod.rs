@@ -392,6 +392,18 @@ impl SymbolLayout {
         };
         let uniform_text_sizes =
             this.text_size.as_expression().is_none_or(|e| e.is_feature_constant()).then(|| text_sizes(None));
+        let icon_scale = |feature: Option<&dyn GeometryTileFeature>| {
+            let mut size = 0.0_f32;
+            for z in [zoom, zoom + 1.0] {
+                let context = EvaluationContext::with_zoom_feature(z, feature)
+                    .with_canonical_tile_id(Some(&canonical_id))
+                    .with_world(Some(world));
+                size = size.max(evaluate_size(&this.icon_size, &context, SymbolLayoutProperties::default_icon_size()));
+            }
+            size * this.pixel_ratio
+        };
+        let uniform_icon_scale = (has_icon && this.icon_size.as_expression().is_none_or(|e| e.is_feature_constant()))
+            .then(|| icon_scale(None));
         let context = cx.filter_context().with_font_faces(font_faces.map(|faces| &**faces));
         let selection = cx.select(&geometry_layer, context);
         let mut glyph_type_tables = GlyphTypeTables::new(font_faces.cloned(), cx.has_glyphs());
@@ -449,7 +461,11 @@ impl SymbolLayout {
                         // An empty image name means no image, so it is not an image
                         // dependency.
                         if !image.is_empty() {
-                            cx.need_image(image.id(), ImageType::Icon);
+                            cx.need_image_at_scale(
+                                image.id(),
+                                ImageType::Icon,
+                                feature_text_size / 24.0 * this.pixel_ratio,
+                            );
                         }
                         formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
                         continue;
@@ -596,7 +612,8 @@ impl SymbolLayout {
                 // An empty icon name means no icon, so it is not an image
                 // dependency.
                 if !icon.is_empty() {
-                    cx.need_image(icon.id(), ImageType::Icon);
+                    let scale = uniform_icon_scale.unwrap_or_else(|| icon_scale(Some(feature)));
+                    cx.need_image_at_scale(icon.id(), ImageType::Icon, scale);
                     ft.icon = Some(icon);
                 }
             }

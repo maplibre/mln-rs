@@ -53,6 +53,7 @@ pub struct RegistryBuilder {
     members: Vec<Arc<dyn ErasedMember>>,
     feature_transforms: Vec<Arc<dyn FeatureTransformer>>,
     projections: VecMap<String, MapProjection>,
+    sprite_types: VecMap<String, Arc<dyn mln_plugin::SpritePlugin>>,
 }
 
 impl std::fmt::Debug for RegistryBuilder {
@@ -68,6 +69,7 @@ impl std::fmt::Debug for RegistryBuilder {
                 "feature_transforms",
                 &self.feature_transforms.iter().map(|transform| transform.name()).collect::<Vec<_>>(),
             )
+            .field("sprite_types", &self.sprite_types.keys().collect::<Vec<_>>())
             .field("projections", &self.projections.keys().collect::<Vec<_>>())
             .finish()
     }
@@ -143,6 +145,30 @@ impl RegistryBuilder {
     #[must_use]
     pub fn has_function(&self, name: &str) -> bool {
         self.functions.contains(name)
+    }
+
+    #[must_use]
+    pub fn has_sprite_type(&self, name: &str) -> bool {
+        self.sprite_types.contains_key(name)
+    }
+
+    /// Checks a sprite type name before staging an external registration.
+    pub fn validate_sprite_type(name: &str) -> mln_plugin::Result<()> {
+        if name.is_empty() || name.len() > 127 || name.chars().any(char::is_whitespace) || name.contains('\0') {
+            return Err(mln_plugin::Error::invalid_argument("invalid sprite type name"));
+        }
+        Ok(())
+    }
+
+    /// Registers a provider for an experimental sprite type.
+    pub fn add_sprite_plugin<P: mln_plugin::SpritePlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        let name = plugin.name();
+        Self::validate_sprite_type(name)?;
+        if self.has_sprite_type(name) {
+            return Err(mln_plugin::Error::already_exists(format!("sprite type '{name}' is already registered")));
+        }
+        self.sprite_types.insert(name.to_owned(), Arc::new(plugin));
+        Ok(())
     }
 
     /// Whether a projection named `name` has already been registered.
@@ -305,6 +331,7 @@ impl RegistryBuilder {
             members,
             feature_transforms,
             projections,
+            sprite_types,
         } = self;
         let projections = projections.into_iter().map(|(_, projection)| projection);
         Registry::new(
@@ -316,6 +343,7 @@ impl RegistryBuilder {
             members,
             feature_transforms,
             projections,
+            sprite_types,
         )
     }
 }
@@ -341,6 +369,10 @@ impl FeatureTransformer for StaticFeatureTransformer {
 }
 
 impl mln_plugin::PluginRegistrar for RegistryBuilder {
+    fn add_sprite_plugin<P: mln_plugin::SpritePlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_sprite_plugin(self, plugin)
+    }
+
     fn add_layer_plugin<P: mln_plugin::LayerPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
         RegistryBuilder::add_layer_plugin(self, plugin)
     }
@@ -387,6 +419,7 @@ fn style_half(layer_type: &Arc<dyn ErasedLayerType>) -> Arc<dyn ErasedStyleLayer
 /// registries filled by the same calls: they identify functions, layer
 /// types and source types by name.
 pub struct Registry {
+    sprite_types: VecMap<String, Arc<dyn mln_plugin::SpritePlugin>>,
     style: Arc<StyleRegistry>,
     layer_types: VecMap<Arc<str>, Arc<dyn ErasedLayerType>>,
     placing_types: VecMap<Arc<str>, PlacementFactory>,
@@ -411,6 +444,7 @@ impl Registry {
         members: Vec<Arc<dyn ErasedMember>>,
         feature_transforms: Vec<Arc<dyn FeatureTransformer>>,
         projections: impl IntoIterator<Item = MapProjection>,
+        sprite_types: VecMap<String, Arc<dyn mln_plugin::SpritePlugin>>,
     ) -> Arc<Registry> {
         let style_halves = layer_types.values().map(style_half);
         let style_source_halves = source_types.values().map(|source_type| source_type.style());
@@ -418,7 +452,19 @@ impl Registry {
         if experimental_style {
             style.enable_experimental_style();
         }
-        Arc::new(Registry { style: Arc::new(style), layer_types, placing_types, source_types, feature_transforms })
+        Arc::new(Registry {
+            sprite_types,
+            style: Arc::new(style),
+            layer_types,
+            placing_types,
+            source_types,
+            feature_transforms,
+        })
+    }
+
+    #[must_use]
+    pub fn sprite_type(&self, name: &str) -> Option<Arc<dyn mln_plugin::SpritePlugin>> {
+        self.sprite_types.get(name).cloned()
     }
 
     #[must_use]

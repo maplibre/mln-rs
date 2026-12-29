@@ -207,7 +207,11 @@ impl StoreContext {
         }
         let glyphs = self.glyphs.resolve(&needs.glyphs, &mut wait.glyphs, self.file_source.as_ref(), &self.inbox);
         self.collect_resource_events();
-        let images = self.images.resolve(&needs.images, &mut wait.images);
+        let images = if self.images.request_sprites(&needs.images, self.file_source.as_ref(), &self.pool, &self.inbox) {
+            None
+        } else {
+            self.images.resolve(&needs.images, &mut wait.images)
+        };
         self.collect_resource_events();
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         let layer_resources =
@@ -581,8 +585,12 @@ impl TileStore {
     pub(crate) fn receive(&mut self) {
         self.ctx.glyphs.update();
         self.ctx.collect_resource_events();
+        let mut sprites = HashSet::default();
         while let Some(event) = self.inbox.next() {
-            self.take(event);
+            self.take(event, &mut sprites);
+        }
+        if !sprites.is_empty() {
+            self.images_changed(&sprites);
         }
         while !self.ingest_budget.exhausted()
             && let Some(reply) = self.pending_replies.pop_front()
@@ -630,7 +638,7 @@ impl TileStore {
     }
 
     /// Takes in one event for the tiles.
-    fn take(&mut self, event: TileEvent) {
+    fn take(&mut self, event: TileEvent, sprites: &mut HashSet<String>) {
         match event {
             TileEvent::Load { tile, load, reply } => {
                 if let Some(source) = find(&mut self.sources, tile, |tile| tile.load.awaits(load)) {
@@ -668,7 +676,7 @@ impl TileStore {
             }
             TileEvent::Remote(event) => {
                 if let Some(event) = self.ctx.jobs.receive(event) {
-                    self.take(event);
+                    self.take(event, sprites);
                 }
             }
             TileEvent::Glyphs { font_stack, range, id, result } => {
@@ -677,6 +685,12 @@ impl TileStore {
             }
             TileEvent::DeviceFonts { font_stack, faces } => {
                 self.ctx.glyphs.take_device_fonts(&font_stack, faces);
+                self.ctx.collect_resource_events();
+            }
+            TileEvent::Sprite(reply) => {
+                if let Some(id) = self.ctx.images.receive_sprite(reply) {
+                    sprites.insert(id);
+                }
                 self.ctx.collect_resource_events();
             }
             TileEvent::LayerResource { url, id, result } => {

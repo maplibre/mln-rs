@@ -97,7 +97,7 @@ fn discover_records_what_the_layouts_need() {
         [GlyphID::from(u16::from(b'a')), GlyphID::from(u16::from(b'b'))]
     );
     let mut images: Vec<(&str, ImageType)> =
-        discovered.dependencies.images.iter().map(|(id, kind)| (id.as_str(), *kind)).collect();
+        discovered.dependencies.images.iter().map(|(id, kind)| (id.as_str(), kind.kind)).collect();
     images.sort_by_key(|(id, _)| *id);
     assert_eq!(images, [("marker", ImageType::Icon), ("missing", ImageType::Icon), ("stripes", ImageType::Pattern)]);
 }
@@ -252,7 +252,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     )]);
     let dependencies = Dependencies {
         glyphs,
-        images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
+        images: [("icon".to_owned(), ImageType::Icon.into()), ("pattern".to_owned(), ImageType::Pattern.into())]
             .into_iter()
             .collect(),
         unavailable_images: VecSet::new(),

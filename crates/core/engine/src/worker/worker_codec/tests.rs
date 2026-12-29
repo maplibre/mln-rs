@@ -146,7 +146,7 @@ fn answer(dependencies: &Dependencies) -> Resolved {
     .unwrap();
     let (mut icon_map, mut pattern_map) = (ImageMap::new(), ImageMap::new());
     for image in sprite {
-        match dependencies.images.get(&image.id) {
+        match dependencies.images.get(&image.id).map(|request| request.kind) {
             Some(ImageType::Icon) => icon_map.insert(image.id.clone(), image),
             Some(ImageType::Pattern) => pattern_map.insert(image.id.clone(), image),
             None => None,
@@ -639,7 +639,7 @@ fn answers_cross_without_pixels() {
     glyphs.record_pbf_glyphs(&["Open Sans Regular".to_owned()], 0, (0..256).map(crate::text::glyph::GlyphID::new));
     let dependencies = Dependencies {
         glyphs,
-        images: [("interstate_1".to_owned(), ImageType::Icon)].into_iter().collect(),
+        images: [("interstate_1".to_owned(), ImageType::Icon.into())].into_iter().collect(),
         unavailable_images: VecSet::new(),
         layer_resources: VecSet::new(),
     };

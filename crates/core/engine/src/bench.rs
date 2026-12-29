@@ -534,7 +534,7 @@ fn resolve(
     let (mut icons, mut patterns) = (ImageMap::new(), ImageMap::new());
     for (id, kind) in &dependencies.images {
         if let Some(image) = style.image(id) {
-            let map = match kind {
+            let map = match kind.kind {
                 ImageType::Icon => &mut icons,
                 ImageType::Pattern => &mut patterns,
             };

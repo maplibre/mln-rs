@@ -555,7 +555,7 @@ impl OfflineDownload {
 
         if !parser.sprites.is_empty() {
             // Always request 1x and @2x sprite images for portability.
-            for sprite in &parser.sprites {
+            for sprite in parser.sprites.iter().filter(|s| s.declaration.is_none()) {
                 let sprite_url = &sprite.sprite_url;
                 self.queue_resource(Resource::sprite_image(sprite_url, 1.0));
                 self.queue_resource(Resource::sprite_image(sprite_url, 2.0));

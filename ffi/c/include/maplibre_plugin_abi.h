@@ -244,6 +244,8 @@ typedef enum mln_plugin_host_op : uint32_t {
   MLN_PLUGIN_HOST_OP_REGISTER_PROJECTION = 0x0003u,
   MLN_PLUGIN_HOST_OP_REGISTER_MEMBER = 0x0004u,
   MLN_PLUGIN_HOST_OP_REGISTER_FEATURE_TRANSFORM = 0x0006u,
+  /** Registers a sprite type. The request is its UTF-8 name. */
+  MLN_PLUGIN_HOST_OP_REGISTER_SPRITE = 0x0007u,
   MLN_PLUGIN_HOST_OP_CLOCK_NOW_NS = 0x0010u,
 
   /* 0x0100: Shader programs & ground-height caches */
@@ -457,6 +459,17 @@ typedef enum mln_plugin_guest_op : uint32_t {
   MLN_PLUGIN_GUEST_OP_MEMBER_DESTROY_VALUE = 0x0402u,
   MLN_PLUGIN_GUEST_OP_FEATURE_TRANSFORM_PLAN = 0x0404u,
   MLN_PLUGIN_GUEST_OP_FEATURE_TRANSFORM_RUN = 0x0405u,
+
+  /** Parses one JSON sprite entry. Returns a JSON catalog with `assets`,
+   * an array of [name, asset] pairs, and an optional `template` asset.
+   * An asset has a string `url` and a string `parameters`. An empty URL
+   * supplies an empty file. A template URL contains the token `{name}`. */
+  MLN_PLUGIN_GUEST_OP_SPRITE_PARSE = 0x0501u,
+  /** The request starts with the scale byte (1, 2, 4 or 8), followed by
+   * UTF-8 asset parameters. The payload holds the file bytes. Return JSON
+   * with `width`, `height`, `pixel_ratio` and `sdf`, and tightly packed
+   * premultiplied RGBA8 pixels in the payload, top row first. */
+  MLN_PLUGIN_GUEST_OP_SPRITE_RASTERIZE = 0x0502u,
 } mln_plugin_guest_op;
 
 /* -------------------------------------------------------------------------
