@@ -30,6 +30,11 @@
             "type": "Feature",
             "geometry": { "type": "Point", "coordinates": [30, 0] },
             "properties": { "icon": "poi:star" }
+          },
+          {
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [0, 0] },
+            "properties": { "icon": "poi:absent" }
           }
         ]
       }

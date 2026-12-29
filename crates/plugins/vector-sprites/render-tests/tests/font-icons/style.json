@@ -25,7 +25,8 @@
       "org.maplibre.mlnrs:type": "font",
       "org.maplibre.mlnrs:font": "Signs",
       "org.maplibre.mlnrs:assets": {
-        "diamond": "◆"
+        "diamond": "◆",
+        "two": "HI"
       }
     },
     {
@@ -91,6 +92,11 @@
             "properties": {
               "icon": "paints:gradient"
             }
+          },
+          {
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [0, 0] },
+            "properties": { "icon": "signs:two" }
           }
         ]
       }

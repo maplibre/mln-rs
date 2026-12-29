@@ -76,6 +76,7 @@ pub struct Distances {
     squared: Vec<Vec4>,
     stride: usize,
     budget: usize,
+    scratch: SdfScratch,
 }
 
 impl Distances {
@@ -145,22 +146,24 @@ impl Distances {
         }
     }
 
-    fn finish(&self, width: usize, height: usize, coverage: &Rasterizer, radius: f32) -> Vec<u8> {
+    fn finish(&mut self, width: usize, height: usize, coverage: &Rasterizer, radius: f32) -> Vec<u8> {
         let mut bitmap = vec![0; width * height];
         // A contour inside another filled contour isn't an edge of the
         // silhouette. Measure the union in that case, including for fonts
         // that omit the overlap flag.
         let mut overlap = self.budget == 0;
-        coverage.for_each_pixel_2d(|x, y, alpha| {
-            let (x, y) = (x as usize, y as usize);
-            overlap |= alpha > 1.001;
-            let squared = self.squared[y * self.stride + x / 4][x % 4];
-            let distance = squared.sqrt().copysign(alpha - 0.5);
-            bitmap[y * width + x] = (255.0 * (0.75 + distance / radius)).round() as u8;
-        });
+        if !overlap {
+            coverage.for_each_pixel_2d(|x, y, alpha| {
+                let (x, y) = (x as usize, y as usize);
+                overlap |= alpha > 1.001;
+                let squared = self.squared[y * self.stride + x / 4][x % 4];
+                let distance = squared.sqrt().copysign(alpha - 0.5);
+                bitmap[y * width + x] = (255.0 * (0.75 + distance / radius)).round() as u8;
+            });
+        }
         if overlap {
             coverage.for_each_pixel(|i, alpha| bitmap[i] = (alpha * 255.0).round() as u8);
-            return transform(&bitmap, width, f64::from(radius), 0.25, &mut SdfScratch::new());
+            return transform(&bitmap, width, f64::from(radius), 0.25, &mut self.scratch);
         }
         bitmap
     }

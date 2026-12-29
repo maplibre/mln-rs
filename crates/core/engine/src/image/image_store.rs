@@ -210,7 +210,7 @@ impl ImageStore {
         glyphs: &mut crate::text::glyph_store::GlyphStore,
         glyph_wait: &mut crate::text::glyph_store::GlyphWait,
     ) -> Option<crate::text::glyph_store::GlyphRanges> {
-        let Some(sprites) = self.sprites.as_mut() else { return Some(Default::default()) };
+        let Some(sprites) = self.sprites.as_mut() else { return Some(VecSet::default()) };
         let mut batch = super::glyph::Batch::default();
         let waiting =
             sprites.request(wants, &self.images, &mut wait.sprite_failures, pool, cx, |id, mapping, scale| {

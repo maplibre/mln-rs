@@ -59,15 +59,16 @@ icon for each feature. The `default` collection accepts unqualified names.
 template. An asset can also contain inline SVG or a percent-encoded or base64
 `data:image/svg+xml` URI. Color icons use the SVG's intrinsic dimensions and
 rasterize at 1, 2, 4 or 8 times their logical size as display density and
-`icon-size` increase. A larger request reuses the downloaded file.
+`icon-size` increase. A larger request reuses the downloaded file. The provider
+reduces the sampling density if either side would exceed 1024 pixels.
 
 For tint and halo paint, set `org.maplibre.mlnrs:sdf` on the collection or `sdf`
 on an asset. The provider measures the distance to a single opaque filled
-outline at two texels per logical pixel. For strokes, masks and composited paths
-it measures the rendered silhouette. Keep room for halos inside the SVG
-viewport. Convert text to paths and embed geometry directly. The provider
-disables image references and font loading. It accepts up to 1 MiB of UTF-8
-input and a raster up to 1024 pixels on each side.
+outline at two texels per logical pixel. For larger viewports, strokes, masks
+and composited paths it measures the rendered silhouette. Keep room for halos
+inside the SVG viewport. Convert text to paths and embed geometry directly. The
+provider disables image references and font loading. It accepts up to 1 MiB of
+UTF-8 input and a raster up to 1024 pixels on each side.
 
 ### Font
 

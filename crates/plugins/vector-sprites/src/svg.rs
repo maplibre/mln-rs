@@ -99,12 +99,15 @@ fn render(xml: &str, sdf: bool, scale: u8) -> Result<SpriteBitmap> {
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(xml, &options).map_err(invalid)?;
-    let pixel_ratio = if sdf { 2.0 } else { f32::from(scale) };
-    let width = (tree.size().width().ceil() * pixel_ratio) as u32;
-    let height = (tree.size().height().ceil() * pixel_ratio) as u32;
-    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+    let w = tree.size().width().ceil() as u32;
+    let h = tree.size().height().ceil() as u32;
+    if w == 0 || h == 0 || w > 1024 || h > 1024 || scale == 0 {
         return Err(invalid("SVG dimensions outside 1..=1024 pixels"));
     }
+    // Reduce the sampling density, preserving the logical size of the icon.
+    let ratio = if sdf { 2 } else { u32::from(scale) }.min(1024 / w.max(h));
+    let (width, height) = (w * ratio, h * ratio);
+    let pixel_ratio = ratio as f32;
     let transform = tiny_skia::Transform::from_scale(pixel_ratio, pixel_ratio);
     let raster = || {
         let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| invalid("invalid SVG size"))?;
@@ -112,13 +115,15 @@ fn render(xml: &str, sdf: bool, scale: u8) -> Result<SpriteBitmap> {
         Ok(pixmap.take())
     };
     let pixels = if sdf {
-        let field = if let Some(segments) = outline(tree.root(), width, height) {
+        let field = if ratio == 2
+            && let Some(segments) = outline(tree.root(), width, height)
+        {
             let mut coverage = Rasterizer::new(width as usize, height as usize);
             Distances::default().draw(&mut coverage, pixel_ratio, &segments, |p| p)
         } else {
             // Composited silhouettes may have interior edges, masks or clipping.
             let alpha: Vec<_> = raster()?.into_iter().skip(3).step_by(4).collect();
-            mln_sdf::transform(&alpha, width as usize, 16.0, 0.25, &mut mln_sdf::SdfScratch::new())
+            mln_sdf::transform(&alpha, width as usize, 8.0 * f64::from(ratio), 0.25, &mut mln_sdf::SdfScratch::new())
         };
         field.into_iter().flat_map(|a| [a; 4]).collect()
     } else {
@@ -131,8 +136,11 @@ fn render(xml: &str, sdf: bool, scale: u8) -> Result<SpriteBitmap> {
 /// accept contours contained in the viewport, including their controls.
 fn outline(group: &usvg::Group, width: u32, height: u32) -> Option<Vec<Segment>> {
     use tiny_skia::PathSegment;
+    if group.should_isolate() {
+        return None;
+    }
     let path = match group.children() {
-        [usvg::Node::Group(child)] if !child.should_isolate() => return outline(child, width, height),
+        [usvg::Node::Group(child)] => return outline(child, width, height),
         [usvg::Node::Path(path)] if path.is_visible() => path,
         _ => return None,
     };
@@ -184,10 +192,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalid_documents_and_oversized_requests_fail() {
+    fn oversampling_is_bounded_but_invalid_and_oversized_documents_fail() {
         assert!(render("<svg>", false, 1).is_err());
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="24"/>"#;
-        assert!(render(svg, false, 8).is_err());
+        let image = render(svg, false, 8).unwrap();
+        assert_eq!((image.width, image.height, image.pixel_ratio), (1024, 96, 4.0));
+        assert!(render(&svg.replace("256", "2048"), false, 1).is_err());
         assert!(Svg.parse(r#"{"url":"https://example.org/icons.svg"}"#).is_err());
     }
 
