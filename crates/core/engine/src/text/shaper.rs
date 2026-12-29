@@ -291,7 +291,7 @@ impl Shaper {
     /// default-scale color bitmap.
     #[must_use]
     pub fn rasterize_glyph(&self, glyph: GlyphID) -> Glyph {
-        self.face.rasterize_glyph(glyph)
+        self.rasterize_color_glyph(glyph, crate::text::glyph::DEFAULT_COLOR_SCALE)
     }
 
     /// Rasterizes a color glyph at the requested physical scale bucket (`1`,
@@ -299,7 +299,16 @@ impl Shaper {
     /// no color definition.
     #[must_use]
     pub fn rasterize_color_glyph(&self, glyph: GlyphID, scale: u8) -> Glyph {
-        self.face.rasterize_color_glyph(glyph, scale)
+        use crate::text::rasterize::{Output, rasterize_glyph_at_scale};
+        rasterize_glyph_at_scale(&self.face, glyph, scale, Output::Coverage)
+    }
+
+    /// A glyph ready for the atlas. Only color bitmaps depend on the
+    /// requested scale. Outlines always produce a 48 px/em distance field.
+    #[must_use]
+    pub fn atlas_glyph(&self, glyph: GlyphID, color_scale: u8) -> Glyph {
+        use crate::text::rasterize::{Output, rasterize_glyph_at_scale};
+        rasterize_glyph_at_scale(&self.face, glyph, color_scale, Output::Atlas)
     }
 
     fn plan(

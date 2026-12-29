@@ -1,25 +1,18 @@
-//! A font face's glyph bitmaps: the glyph's hinted outline at
-//! `SDF_FONT_SIZE` from skrifa, or its outline from CoreText for a system
-//! font whose outlines skrifa doesn't read, filled by `ab_glyph_rasterizer`.
-//!
-//! The bitmap covers the outline's control box, points and control points
-//! alike, rounded out to whole pixels. A glyph whose outline flags
-//! overlapping contours is drawn at four times the size in both directions
-//! and averaged down, since adding up the contours' coverage would darken
-//! the pixels on the edges where they overlap.
-//!
-//! A glyph without an outline, such as a color emoji font's bitmap glyph,
-//! gives an empty glyph.
+//! A face supplies an outline in 24 px/em layout coordinates. The atlas
+//! takes a 48 px/em signed distance field measured from that outline.
+//! Callers requesting coverage get a 24 px/em bitmap, oversampled when
+//! the font flags overlapping contours. Both use the same flattened paths.
 
 use std::cell::Cell;
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
+use glam::Vec4;
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
 use skrifa::{DrawMemory, GlyphId, PathSink};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID};
+use crate::text::glyph::{Glyph, GlyphBitmap, GlyphID, GlyphPaint};
 
 /// One piece of an outline, in pixels with y up.
 #[derive(Clone, Copy)]
@@ -114,11 +107,11 @@ fn times(p: Point, k: f32) -> Point {
     point(p.x * k, p.y * k)
 }
 
-/// Adds a quadratic Bézier curve to `rasterizer` as lines: 2^k pieces of
+/// Emits a quadratic Bézier curve as 2^k lines of
 /// equal parameter steps, the fewest that keep the curve's second difference
 /// within a quarter pixel on each axis (a sixteenth of a pixel off the
 /// curve at most).
-fn draw_quad(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point) {
+fn draw_quad(line: &mut impl FnMut(Point, Point), p0: Point, p1: Point, p2: Point) {
     let a = p0 - times(p1, 2.0) + p2;
     let mut deviation = a.x.abs().max(a.y.abs());
     let mut pieces = 1u32;
@@ -131,25 +124,108 @@ fn draw_quad(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point) {
         let t = i as f32 / pieces as f32;
         let u = 1.0 - t;
         let to = if i == pieces { p2 } else { times(p0, u * u) + times(p1, 2.0 * u * t) + times(p2, t * t) };
-        rasterizer.draw_line(from, to);
+        line(from, to);
         from = to;
     }
 }
 
-/// Adds a cubic Bézier curve to `rasterizer` as lines, halving it until
+/// Emits a cubic Bézier curve as lines, halving it until
 /// both control points lie within half a pixel, on each axis, of where a
 /// straight line would put them.
-fn draw_cubic(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point, p3: Point, depth: u32) {
+fn draw_cubic(line: &mut impl FnMut(Point, Point), p0: Point, p1: Point, p2: Point, p3: Point, depth: u32) {
     let off = |v: Point| v.x.abs() > 0.5 || v.y.abs() > 0.5;
     if depth < 16 && (off(times(p3, 2.0) - times(p2, 3.0) + p0) || off(p3 - times(p1, 3.0) + times(p0, 2.0))) {
         let half = |a: Point, b: Point| times(a + b, 0.5);
         let (p01, p12, p23) = (half(p0, p1), half(p1, p2), half(p2, p3));
         let (p012, p123) = (half(p01, p12), half(p12, p23));
         let mid = half(p012, p123);
-        draw_cubic(rasterizer, p0, p01, p012, mid, depth + 1);
-        draw_cubic(rasterizer, mid, p123, p23, p3, depth + 1);
+        draw_cubic(line, p0, p01, p012, mid, depth + 1);
+        draw_cubic(line, mid, p123, p23, p3, depth + 1);
     } else {
-        rasterizer.draw_line(p0, p3);
+        line(p0, p3);
+    }
+}
+
+/// The atlas adds the last texel of the six-unit halo margin.
+const DENSITY: u32 = 2;
+const PAD: u32 = 6 * DENSITY - 1;
+const RADIUS: f32 = 8.0 * DENSITY as f32;
+
+/// Squared distances from texel centers to the closest part of the outline.
+/// Only segments within six layout units can affect the encoded value.
+#[derive(Default)]
+struct Distances {
+    squared: Vec<Vec4>,
+    stride: usize,
+    budget: usize,
+}
+
+impl Distances {
+    const REACH: f32 = (PAD + 1) as f32;
+
+    fn reset(&mut self, size: Size) {
+        self.stride = (size.width as usize).div_ceil(4);
+        self.squared.clear();
+        self.squared.resize(self.stride * size.height as usize, Vec4::splat(Self::REACH * Self::REACH));
+        // Cap work on pathological paths. Past this many distance comparisons
+        // the already accumulated coverage supplies a bounded-cost field.
+        self.budget = 2_000_000;
+    }
+
+    fn add_line(&mut self, a: Point, b: Point) {
+        let delta = b - a;
+        let len2 = delta.x * delta.x + delta.y * delta.y;
+        if len2 == 0.0 || self.budget == 0 {
+            return;
+        }
+        let inv = len2.recip();
+        let span = |a: f32, b: f32, limit: usize| {
+            let lo = (a.min(b) - Self::REACH - 0.5).ceil() as usize;
+            let hi = (a.max(b) + Self::REACH + 0.5).floor() as usize;
+            lo.min(limit)..hi.min(limit)
+        };
+        // Round out to four texels at a time. Beyond the search radius
+        // a segment cannot lower a stored distance.
+        let xs = span(a.x, b.x, self.stride * 4);
+        let xs = xs.start / 4..xs.end.div_ceil(4);
+        let ys = span(a.y, b.y, self.squared.len() / self.stride);
+        self.budget = self.budget.saturating_sub(4 * xs.len() * ys.len());
+        if self.budget == 0 {
+            return;
+        }
+        let first = Vec4::new(0.5, 1.5, 2.5, 3.5) + Vec4::splat((xs.start * 4) as f32 - a.x);
+        for y in ys {
+            let dy = Vec4::splat(y as f32 + 0.5 - a.y);
+            let row = y * self.stride;
+            let mut dx = first;
+            for distance in &mut self.squared[row + xs.start..row + xs.end] {
+                let t = ((dx * delta.x + dy * delta.y) * inv).clamp(Vec4::ZERO, Vec4::ONE);
+                let x = dx - t * delta.x;
+                let y = dy - t * delta.y;
+                *distance = distance.min(x * x + y * y);
+                dx += Vec4::splat(4.0);
+            }
+        }
+    }
+
+    fn finish(&self, size: Size, coverage: &Rasterizer) -> AlphaImage {
+        let mut bitmap = AlphaImage::new(size);
+        // A contour inside another filled contour isn't an edge of the
+        // silhouette. Measure the union in that case, including for fonts
+        // that omit the overlap flag.
+        let mut overlap = self.budget == 0;
+        coverage.for_each_pixel_2d(|x, y, alpha| {
+            let (x, y) = (x as usize, y as usize);
+            overlap |= alpha > 1.001;
+            let squared = self.squared[y * self.stride + x / 4][x % 4];
+            let distance = squared.sqrt().copysign(alpha - 0.5);
+            bitmap.data[y * size.width as usize + x] = (255.0 * (0.75 + distance / RADIUS)).round() as u8;
+        });
+        if overlap {
+            coverage.for_each_pixel(|i, alpha| bitmap.data[i] = (alpha * 255.0).round() as u8);
+            return crate::text::tiny_sdf::transform_raster_to_sdf(&bitmap, f64::from(RADIUS), 0.25);
+        }
+        bitmap
     }
 }
 
@@ -165,11 +241,17 @@ struct RasterScratch {
     outline: Outline,
     rasterizer: Rasterizer,
     coverage: Vec<f32>,
+    distances: Distances,
 }
 
 impl Default for RasterScratch {
     fn default() -> Self {
-        RasterScratch { outline: Outline::default(), rasterizer: Rasterizer::new(0, 0), coverage: Vec::new() }
+        RasterScratch {
+            outline: Outline::default(),
+            rasterizer: Rasterizer::new(0, 0),
+            coverage: Vec::new(),
+            distances: Distances::default(),
+        }
     }
 }
 
@@ -189,12 +271,16 @@ fn draw_outline(
 ) {
     let to_bitmap = |p: Point| point((p.x - left) * scale as f32, (top - p.y) * scale as f32);
     rasterizer.reset(width * scale, rows * scale);
+    flatten(segments, to_bitmap, |a, b| rasterizer.draw_line(a, b));
+}
+
+fn flatten(segments: &[Segment], to_bitmap: impl Fn(Point) -> Point, mut line: impl FnMut(Point, Point)) {
     for segment in segments {
         match *segment {
-            Segment::Line(a, b) => rasterizer.draw_line(to_bitmap(a), to_bitmap(b)),
-            Segment::Quad(a, b, c) => draw_quad(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
+            Segment::Line(a, b) => line(to_bitmap(a), to_bitmap(b)),
+            Segment::Quad(a, b, c) => draw_quad(&mut line, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
             Segment::Cubic(a, b, c, d) => {
-                draw_cubic(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
+                draw_cubic(&mut line, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
             }
         }
     }
@@ -233,7 +319,13 @@ fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
     Some((metrics.h_advance.unwrap_or(0.0), metrics.has_overlaps))
 }
 
-pub(crate) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8) -> Glyph {
+#[derive(Clone, Copy)]
+pub(super) enum Output {
+    Coverage,
+    Atlas,
+}
+
+pub(super) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8, output: Output) -> Glyph {
     if let Some(color) = crate::text::colr::rasterize_color_glyph(face, glyph, scale) {
         return color;
     }
@@ -242,13 +334,13 @@ pub(crate) fn rasterize_glyph_at_scale(face: &Face, glyph: GlyphID, scale: u8) -
     }
     RASTER_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
-        let result = rasterize_glyph_with(face, glyph, &mut scratch);
+        let result = rasterize_glyph_with(face, glyph, output, &mut scratch);
         cell.set(scratch);
         result
     })
 }
 
-fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch) -> Glyph {
+fn rasterize_glyph_with(face: &Face, glyph: GlyphID, output: Output, scratch: &mut RasterScratch) -> Glyph {
     let border = u32::from(Glyph::BORDER_SIZE);
     let mut fixed_metrics = Glyph { id: glyph, ..Glyph::default() };
 
@@ -268,6 +360,26 @@ fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch
     fixed_metrics.metrics.left = left as f32;
     fixed_metrics.metrics.top = (top - SDF_FONT_SIZE - border as i32) as f32;
     fixed_metrics.metrics.advance = advance as u32;
+
+    if matches!(output, Output::Atlas) {
+        if width == 0 || rows == 0 || scratch.outline.segments.is_empty() {
+            return fixed_metrics;
+        }
+        let size = Size::new(width * DENSITY + 2 * PAD, rows * DENSITY + 2 * PAD);
+        scratch.rasterizer.reset(size.width as usize, size.height as usize);
+        scratch.distances.reset(size);
+        let to_bitmap = |p: Point| {
+            point((p.x - left as f32) * DENSITY as f32 + PAD as f32, (top as f32 - p.y) * DENSITY as f32 + PAD as f32)
+        };
+        flatten(&scratch.outline.segments, to_bitmap, |a, b| {
+            scratch.rasterizer.draw_line(a, b);
+            scratch.distances.add_line(a, b);
+        });
+        fixed_metrics.metrics.texture_scale = [DENSITY as f32; 2];
+        fixed_metrics.metrics.paint = GlyphPaint::OUTLINE;
+        fixed_metrics.bitmap = GlyphBitmap::Alpha(scratch.distances.finish(size, &scratch.rasterizer));
+        return fixed_metrics;
+    }
 
     let mut bitmap = AlphaImage::new(size);
     if !scratch.outline.segments.is_empty() && width > 0 && rows > 0 {
@@ -309,6 +421,43 @@ mod tests {
     fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Segment> {
         let (a, b, c, d) = (point(x0, y0), point(x0, y1), point(x1, y1), point(x1, y0));
         vec![Segment::Line(a, b), Segment::Line(b, c), Segment::Line(c, d), Segment::Line(d, a)]
+    }
+
+    fn field(segments: &[Segment]) -> AlphaImage {
+        let mut distances = Distances::default();
+        let size = Size::new(48, 48);
+        distances.reset(size);
+        let mut coverage = Rasterizer::new(48, 48);
+        flatten(
+            segments,
+            |p| p,
+            |a, b| {
+                coverage.draw_line(a, b);
+                distances.add_line(a, b);
+            },
+        );
+        distances.finish(size, &coverage)
+    }
+
+    #[test]
+    fn distances_follow_the_subpixel_boundary_and_its_corners() {
+        let image = field(&square(14.25, 14.5, 32.0, 32.0));
+        let sample = |x: usize, y: usize| image.data[48 * y + x];
+        let encoded = |d: f32| (255.0 * (0.75 + d / 16.0)).round() as u8;
+        assert_eq!(sample(14, 20), encoded(0.25));
+        assert_eq!(sample(13, 20), encoded(-0.75));
+        assert_eq!(sample(13, 13), encoded(-1.25));
+        assert_eq!(sample(20, 14), encoded(0.0));
+        assert_eq!(sample(0, 20), 0);
+        assert_eq!(sample(20, 20), 255);
+    }
+
+    #[test]
+    fn filled_contours_have_no_internal_edges() {
+        let mut segments = square(8.0, 8.0, 26.0, 40.0);
+        segments.extend(square(22.0, 8.0, 40.0, 40.0));
+        let image = field(&segments);
+        assert!(image.data[24 * 48 + 16..24 * 48 + 32].iter().all(|&d| d == 255));
     }
 
     #[test]

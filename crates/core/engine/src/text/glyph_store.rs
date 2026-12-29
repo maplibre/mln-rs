@@ -943,7 +943,9 @@ impl GlyphStore {
             let source = if shaper.is_color_glyph(face_gid) {
                 LocalSource::Color(face_gid)
             } else {
-                let glyph = to_sdf_with(shaper.rasterize(face_gid), &mut SdfScratch::default());
+                let Some(glyph) = shaper.rasterize_sdf_batch(&[face_gid]).pop() else {
+                    return Source::Lacks { failed };
+                };
                 LocalSource::Monochrome(Arc::new(Glyph { id: glyph_id, ..glyph }))
             };
             let cache = entry.local.get_or_insert_with(&stack.language, Default::default);

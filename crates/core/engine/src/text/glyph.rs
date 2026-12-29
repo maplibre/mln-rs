@@ -200,6 +200,9 @@ pub struct GlyphPaint(NonZeroU32);
 impl GlyphPaint {
     /// A signed distance field in the alpha atlas.
     pub const SDF: Self = Self(NonZeroU32::MAX);
+    /// An outline field with two texels per layout unit and a six-unit
+    /// margin including atlas padding. Plane stacks use at most 30 bits.
+    pub const OUTLINE: Self = Self(NonZeroU32::new(1 << 30).unwrap());
     /// A single RGBA bitmap with its own colors.
     pub const FIXED: Self = Self(NonZeroU32::MIN);
 
@@ -210,7 +213,7 @@ impl GlyphPaint {
     /// Whether the glyph draws from the RGBA atlas.
     #[must_use]
     pub fn is_color(self) -> bool {
-        self != Self::SDF
+        self.planes() != 0
     }
 
     /// Number of equally sized planes in the padded atlas rectangle.
@@ -231,7 +234,7 @@ impl GlyphPaint {
     /// contribution before compositing.
     #[must_use]
     pub const fn planes(self) -> u32 {
-        if self.0.get() == Self::SDF.0.get() { 0 } else { self.0.get() }
+        if self.0.get() >= Self::OUTLINE.0.get() { 0 } else { self.0.get() }
     }
 }
 
@@ -278,8 +281,8 @@ impl GlyphMetrics {
 /// premultiplied RGBA color bitmap.
 #[derive(Clone, PartialEq, Debug, mln_wire::Wire)]
 pub enum GlyphBitmap {
-    /// Coverage before SDF conversion, or a signed distance field with border
-    /// (`Glyph::BORDER_SIZE`).
+    /// Coverage or a signed distance field. Outline fields have a wider
+    /// border than the three pixels in supplied PBFs.
     Alpha(AlphaImage),
     /// Premultiplied RGBA pixels of a color glyph (`COLRv0`/`COLRv1`).
     Color(PremultipliedImage),
@@ -342,8 +345,7 @@ impl GlyphBitmap {
 #[derive(Clone, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct Glyph {
     pub id: GlyphID,
-    /// A signed distance field of the glyph with a border (`BORDER_SIZE`), or
-    /// premultiplied RGBA pixels for a color glyph.
+    /// Coverage, signed distances or premultiplied RGBA color planes.
     pub bitmap: GlyphBitmap,
     pub metrics: GlyphMetrics,
 }

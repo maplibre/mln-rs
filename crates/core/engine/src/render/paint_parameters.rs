@@ -1161,7 +1161,7 @@ fn global_paint_params_ubo(
         pixel_ratio,
         map_zoom: view.zoom() as f32,
         shows_horizon: i32::from(view.shows_horizon()),
-        pad2: 0.0,
+        far_z: view.far_z() as f32,
         pad3: 0.0,
         fog_color: fog.fog_color,
         fog_horizon_color: fog.horizon_color,

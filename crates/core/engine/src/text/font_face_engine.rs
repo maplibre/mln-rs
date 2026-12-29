@@ -83,9 +83,9 @@ pub trait FontFaceShaper {
             .collect()
     }
 
-    /// Rasterizes a batch of glyphs and converts each monochrome coverage
-    /// bitmap into a signed distance field, leaving color glyphs as RGBA,
-    /// returning one [`Glyph`] per entry in the same order.
+    /// Returns one atlas-ready [`Glyph`] per entry in order. Monochrome
+    /// glyphs are signed distance fields, color glyphs are RGBA. Engines
+    /// with only coverage can use the default distance transform.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
         glyphs.iter().map(|&glyph_id| to_sdf_with(self.rasterize(glyph_id), &mut scratch)).collect()
@@ -187,8 +187,8 @@ mod in_process {
     use std::sync::Arc;
 
     use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
+    use crate::text::glyph::DEFAULT_COLOR_SCALE;
     use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
-    use crate::text::tiny_sdf::{SdfScratch, to_sdf_with};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.
@@ -258,12 +258,12 @@ mod in_process {
             Shaper::is_color_glyph(self, glyph)
         }
 
+        fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
+            glyphs.iter().map(|&id| self.atlas_glyph(id, DEFAULT_COLOR_SCALE)).collect()
+        }
+
         fn rasterize_color_batch(&self, requests: &[(GlyphID, u8)]) -> Vec<Glyph> {
-            let mut scratch = SdfScratch::default();
-            requests
-                .iter()
-                .map(|&(glyph_id, scale)| to_sdf_with(self.rasterize_color_glyph(glyph_id, scale), &mut scratch))
-                .collect()
+            requests.iter().map(|&(id, scale)| self.atlas_glyph(id, scale)).collect()
         }
     }
 }
