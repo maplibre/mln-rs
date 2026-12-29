@@ -15,8 +15,9 @@ use crate::exec::panic::catch;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::{ImageDependencies, ImageMap};
 use crate::storage::resource::encode_component;
-use crate::storage::{Data, FileSource, FileSourceExt as _, Request, Resource, ResponseBody};
-use crate::tile_store::inbox::{InboxSender, TileEvent};
+use crate::storage::{Data, FileSourceExt as _, Request, Resource, ResponseBody};
+use crate::tile_store::inbox::TileEvent;
+use crate::tile_store::layer_resources::LoadCx;
 use crate::{Registry, log_target};
 
 struct Collection {
@@ -36,6 +37,10 @@ impl Collection {
             return None;
         }
         let mut asset = self.template.clone()?;
+        // File and asset loaders decode the path before opening it.
+        if name.contains(['/', '\\']) && crate::layer::layer_resource::reads_local_files(&asset.url) {
+            return None;
+        }
         asset.url = asset.url.replace("{name}", &encode_component(name));
         Some(asset)
     }
@@ -46,11 +51,16 @@ struct Entry {
     // Keep the previous bitmap visible until its higher resolution is ready.
     image: Option<Arc<StyleImage>>,
     data: Option<Data>,
+    /// Highest successful demand, independent of a pending upgrade.
     scale: u8,
+    /// Failure serial for each of the four scale buckets. A tile waits
+    /// at most once for a failed scale. A later layout can try again.
+    failed: [u64; 4],
     pending: Option<Pending>,
 }
 
 struct Pending {
+    scale: u8,
     token: Arc<()>,
     _request: Option<Request>,
 }
@@ -66,6 +76,7 @@ pub(super) struct Sprites {
     collections: HashMap<String, Collection>,
     entries: HashMap<String, Entry>,
     pub(super) bytes: usize,
+    failures: u64,
 }
 
 impl Sprites {
@@ -104,27 +115,32 @@ impl Sprites {
         self.entries.keys()
     }
 
+    pub(super) fn scale(&self, id: &str) -> Option<u8> {
+        self.entries.get(id).map(|entry| entry.scale)
+    }
+
     /// Returns true when a tile still needs a reply. A failed request
     /// settles at its scale and permits the usual missing-image fallback.
     pub(super) fn request(
         &mut self,
         wants: &ImageDependencies,
         images: &ImageMap,
-        source: Option<&Arc<dyn FileSource>>,
+        since: &mut Option<u64>,
         pool: &TaskGroup,
-        inbox: &InboxSender,
+        cx: &LoadCx<'_>,
     ) -> bool {
+        let since = *since.get_or_insert(self.failures);
         let mut waiting = false;
         for (id, want) in wants {
             if images.contains_key(id) {
                 continue;
             }
             if let Some(entry) = self.entries.get(id) {
-                if entry.pending.is_some() {
-                    waiting = true;
+                if entry.scale >= want.scale || entry.failed_at(want.scale) > since {
                     continue;
                 }
-                if entry.scale >= want.scale || entry.image.as_ref().is_some_and(|image| image.sdf) {
+                if entry.pending.is_some() {
+                    waiting = true;
                     continue;
                 }
             }
@@ -140,7 +156,7 @@ impl Sprites {
             let token = Arc::new(());
             let pending_token = Arc::clone(&token);
             let plugin = Arc::clone(&collection.plugin);
-            let inbox = inbox.clone();
+            let inbox = cx.inbox.clone();
             let id = id.clone();
             let scale = want.scale;
             let pool = pool.clone();
@@ -161,7 +177,7 @@ impl Sprites {
             } else if asset.url.is_empty() {
                 draw(Ok(Arc::default()));
                 None
-            } else if let Some(source) = source {
+            } else if let Some(source) = cx.file_source {
                 let mut callback = Some(draw);
                 Some(source.request(&Resource::plugin(&asset.url), move |response| {
                     if response.is_not_modified() {
@@ -179,8 +195,7 @@ impl Sprites {
                 draw(Err(Error::failed("sprite has no file source")));
                 None
             };
-            entry.pending = Some(Pending { token: pending_token, _request: request });
-            entry.scale = scale;
+            entry.pending = Some(Pending { scale, token: pending_token, _request: request });
             waiting = true;
         }
         waiting
@@ -192,10 +207,17 @@ impl Sprites {
         if !Arc::ptr_eq(&entry.pending.as_ref()?.token, &reply.token) {
             return None;
         }
-        entry.pending = None;
+        let scale = entry.pending.take()?.scale;
+        if reply.result.is_err() {
+            self.failures += 1;
+            if let Some(at) = entry.failed.get_mut(scale.trailing_zeros() as usize) {
+                *at = self.failures;
+            }
+        }
         Some(reply.result.map(|(image, data)| {
+            entry.scale = if image.sdf { u8::MAX } else { scale };
             self.bytes -= entry.bytes();
-            entry.data = Some(data);
+            entry.data = (!image.sdf).then_some(data);
             entry.image = Some(Arc::new(image));
             self.bytes += entry.bytes();
         }))
@@ -214,6 +236,10 @@ impl Sprites {
 }
 
 impl Entry {
+    fn failed_at(&self, scale: u8) -> u64 {
+        self.failed.get(scale.trailing_zeros() as usize).copied().unwrap_or_default()
+    }
+
     fn bytes(&self) -> usize {
         self.data.as_ref().map_or(0, |data| data.len())
             + self.image.as_ref().and_then(|image| image.pixels()).map_or(0, PremultipliedImage::bytes)
@@ -240,8 +266,8 @@ mod tests {
     use crate::exec::pool::Pool;
     use crate::image::ImageType;
     use crate::image::image_store::ImageRequest;
-    use crate::storage::Response;
     use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+    use crate::storage::{FileSource, Response};
     use crate::tile_store::inbox::Inbox;
 
     struct Dots;
@@ -254,11 +280,17 @@ mod tests {
         fn parse(&self, _: &str) -> mln_plugin::Result<SpriteCatalog> {
             Ok(SpriteCatalog {
                 assets: vec![("red".into(), SpriteAsset { url: "asset://red".into(), parameters: String::new() })],
-                template: Some(SpriteAsset { url: "asset://dots/{name}".into(), parameters: String::new() }),
+                template: Some(SpriteAsset {
+                    url: "https://example.org/dots/{name}".into(),
+                    parameters: String::new(),
+                }),
             })
         }
 
         fn rasterize(&self, _: &str, data: &[u8], scale: u8) -> mln_plugin::Result<SpriteBitmap> {
+            if scale > 4 {
+                return Err(mln_plugin::Error::invalid_argument("image too large"));
+            }
             Ok(SpriteBitmap {
                 width: u32::from(scale),
                 height: u32::from(scale),
@@ -292,7 +324,13 @@ mod tests {
         let inbox = Inbox::new(Arc::new(|| {}));
         let request = |sprites: &mut Sprites, scale| {
             let wants = [("icons:red".into(), ImageRequest { kind: ImageType::Icon, scale })].into_iter().collect();
-            sprites.request(&wants, &ImageMap::new(), Some(&files), &pool, inbox.sender())
+            sprites.request(
+                &wants,
+                &ImageMap::new(),
+                &mut None,
+                &pool,
+                &LoadCx { file_source: Some(&files), inbox: inbox.sender() },
+            )
         };
         assert!(request(&mut sprites, 1));
         let (resource, responder) = source.take_newest().unwrap();
@@ -318,12 +356,18 @@ mod tests {
         let wants = [("icons:a/b?c".into(), ImageType::Icon.into())].into_iter().collect();
         let start = || {
             let mut store = sprites();
-            assert!(store.request(&wants, &ImageMap::new(), Some(&files), &pool, inbox.sender()));
+            assert!(store.request(
+                &wants,
+                &ImageMap::new(),
+                &mut None,
+                &pool,
+                &LoadCx { file_source: Some(&files), inbox: inbox.sender() }
+            ));
             store
         };
         let first = start();
         let (resource, responder) = source.take_newest().unwrap();
-        assert_eq!(resource.url, "asset://dots/a%2fb%3fc");
+        assert_eq!(resource.url, "https://example.org/dots/a%2fb%3fc");
         responder.send(Response::ok(Arc::new(vec![0; 4])));
         drop(first);
         let mut next = start();
@@ -332,6 +376,49 @@ mod tests {
         assert!(next.image("icons:a/b?c").is_none());
         drop(next);
         assert!(request.is_cancelled());
+    }
+
+    #[test]
+    fn local_file_templates_only_accept_single_path_components() {
+        let mut sprites = sprites();
+        let collection = sprites.collections.get_mut("icons").unwrap();
+        for scheme in ["file", "asset"] {
+            collection.template.as_mut().unwrap().url = format!("{scheme}:///dots/{{name}}");
+            assert!(collection.asset("..").is_none());
+            assert!(collection.asset("../red").is_none());
+            assert!(collection.asset(r"..\red").is_none());
+            assert!(collection.asset("blue dot").is_some());
+        }
+    }
+
+    #[test]
+    fn failed_demand_settles_once_and_allows_a_smaller_image_or_a_later_retry() {
+        let mut sprites = sprites();
+        let source = Arc::new(StubFileSource::new(ResponseType::Manual));
+        let files: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&source);
+        let pool = TaskGroup::new(&Pool::local());
+        let inbox = Inbox::new(Arc::new(|| {}));
+        let cx = LoadCx { file_source: Some(&files), inbox: inbox.sender() };
+        let request = |sprites: &mut Sprites, scale, since: &mut Option<u64>| {
+            let wants = [("icons:red".into(), ImageRequest { kind: ImageType::Icon, scale })].into_iter().collect();
+            sprites.request(&wants, &ImageMap::new(), since, &pool, &cx)
+        };
+        let mut wait = None;
+        assert!(request(&mut sprites, 8, &mut wait));
+        source.take_newest().unwrap().1.send(Response::ok(Arc::new(vec![0; 4])));
+        assert!(sprites.receive(reply(&inbox, &pool)).unwrap().is_err());
+        assert!(!request(&mut sprites, 8, &mut wait));
+        assert!(request(&mut sprites, 1, &mut None));
+        source.take_newest().unwrap().1.send(Response::ok(Arc::new(vec![0; 4])));
+        sprites.receive(reply(&inbox, &pool)).unwrap().unwrap();
+
+        let mut upgrade = None;
+        assert!(request(&mut sprites, 8, &mut upgrade));
+        assert!(sprites.receive(reply(&inbox, &pool)).unwrap().is_err());
+        assert!(!request(&mut sprites, 8, &mut upgrade));
+        assert_eq!(sprites.image("icons:red").unwrap().size(), Size::new(1, 1));
+        assert!(request(&mut sprites, 8, &mut None));
+        pool.wait();
     }
 
     #[test]

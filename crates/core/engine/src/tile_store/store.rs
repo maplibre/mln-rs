@@ -206,14 +206,12 @@ impl StoreContext {
             return None;
         }
         let glyphs = self.glyphs.resolve(&needs.glyphs, &mut wait.glyphs, self.file_source.as_ref(), &self.inbox);
-        self.collect_resource_events();
-        let images = if self.images.request_sprites(&needs.images, self.file_source.as_ref(), &self.pool, &self.inbox) {
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        let images = if self.images.request_sprites(&needs.images, &mut wait.images, &self.pool, &cx) {
             None
         } else {
             self.images.resolve(&needs.images, &mut wait.images)
         };
-        self.collect_resource_events();
-        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         let layer_resources =
             self.layer_resources.resolve(&needs.layer_resources, &mut wait.layer_resources, &self.registry, &cx);
         self.collect_resource_events();
@@ -222,8 +220,9 @@ impl StoreContext {
             return None;
         };
 
-        let (glyph_page, image_page) =
+        let (glyph_page, mut image_page) =
             self.atlas.pack_tile(&glyphs.glyphs, &glyphs.color_glyphs, &images.icons, &images.patterns);
+        let failed_sprite = self.images.record_scales(&needs.images, &mut image_page);
         let missing_images = image_page.missing(&needs.images);
         let atlases = TileAtlases {
             glyphs: glyph_page.lease,
@@ -245,6 +244,7 @@ impl StoreContext {
             failed_layer_resources: layer_resources.failed,
             held_layer_resources: std::mem::take(&mut wait.layer_resources.held),
             atlas_overflowed: glyph_page.overflowed,
+            failed_sprite,
         };
         Some(Resume { known: std::mem::take(needs), answer, images: Arc::clone(seen) })
     }
@@ -877,7 +877,7 @@ impl TileStore {
         }
     }
 
-    /// Retries the failed glyph ranges and tile loads.
+    /// Retries failed sprites, glyph ranges and tile loads.
     pub(crate) fn retry_failed(&mut self) {
         for key in &self.order {
             if let Some(source) = self.sources.get_mut(key) {
@@ -886,7 +886,7 @@ impl TileStore {
                     &mut self.ctx,
                     |_| true,
                     |tile| {
-                        tile.retry_failed_glyphs();
+                        tile.retry_failed_images_and_glyphs();
                     },
                 );
                 source.update_each(

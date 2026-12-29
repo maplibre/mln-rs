@@ -55,6 +55,7 @@ pub(crate) type ImageDependencies = HashMap<String, ImageRequest>;
 pub(crate) struct ImageWait {
     /// The update in which the wait found images missing and asked for them.
     asked: Option<u64>,
+    sprite_failures: Option<u64>,
 }
 
 /// What a tile's image dependencies resolved to. A requested image absent
@@ -197,11 +198,39 @@ impl ImageStore {
     pub(crate) fn request_sprites(
         &mut self,
         wants: &ImageDependencies,
-        source: Option<&Arc<dyn crate::storage::FileSource>>,
+        wait: &mut ImageWait,
         pool: &crate::exec::pool::TaskGroup,
-        inbox: &crate::tile_store::inbox::InboxSender,
+        cx: &crate::tile_store::layer_resources::LoadCx<'_>,
     ) -> bool {
-        self.sprites.as_mut().is_some_and(|sprites| sprites.request(wants, &self.images, source, pool, inbox))
+        self.sprites
+            .as_mut()
+            .is_some_and(|sprites| sprites.request(wants, &self.images, &mut wait.sprite_failures, pool, cx))
+    }
+
+    /// Tell the worker which scales its atlas answer satisfies. A failed
+    /// upgrade may use the old pixels for this layout only.
+    pub(crate) fn record_scales(
+        &self,
+        wants: &ImageDependencies,
+        page: &mut crate::draw::dynamic_texture_atlas::ImagePage,
+    ) -> bool {
+        let Some(sprites) = &self.sprites else { return false };
+        let mut failed = false;
+        for (id, want) in wants {
+            let Some(scale) = sprites.scale(id) else { continue };
+            if self.images.contains_key(id) {
+                continue;
+            }
+            failed |= scale < want.scale;
+            let positions = match want.kind {
+                ImageType::Icon => &mut page.icons,
+                ImageType::Pattern => &mut page.patterns,
+            };
+            if let Some(position) = positions.get_mut(id) {
+                position.max_scale = scale.max(want.scale);
+            }
+        }
+        failed
     }
 
     pub(crate) fn receive_sprite(&mut self, reply: super::typed::Reply) -> Option<String> {
@@ -210,7 +239,7 @@ impl ImageStore {
         self.revision += 1;
         if let Err(error) = result {
             tracing::warn!(target: log_target::STYLE, %id, error = %error, "Failed to draw sprite image");
-            self.events.push(RendererEvent::ResourceError(error));
+            // Optional images use StyleImageMissing. A resource error would abort a still render.
             return None;
         }
         if self.images.contains_key(&id) {
@@ -327,7 +356,12 @@ impl ImageStore {
     pub(crate) fn reduce_memory_use(&mut self, used: &HashSet<String>) {
         if let Some(sprites) = &mut self.sprites {
             sprites.evict(used, |id| {
-                if !self.images.contains_key(id) && Arc::make_mut(&mut self.available_images).remove(id) {
+                if self.images.contains_key(id) {
+                    return;
+                }
+                self.asked.remove(id);
+                self.requested.remove(id);
+                if Arc::make_mut(&mut self.available_images).remove(id) {
                     self.revision += 1;
                     self.images_version += 1;
                 }

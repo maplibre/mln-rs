@@ -313,10 +313,11 @@ pub(crate) struct Answer {
     /// while the installed tile is shown, so sibling tiles share the cached
     /// decode without re-fetching.
     pub(crate) held_layer_resources: VecMap<LayoutResourceKey, Arc<LayerResource>>,
-    /// True when the atlas ran out of space packing this answer's combined
-    /// dependencies, so a later layout with fewer dependencies re-packs
-    /// instead of reusing overflow-induced `None` entries.
+    /// Repack when a later layout may need fewer atlas bins.
     pub(crate) atlas_overflowed: bool,
+    /// A later layout should retry a failed sprite
+    /// instead of reusing this answer's missing or lower-resolution images.
+    pub(crate) failed_sprite: bool,
 }
 
 impl Answer {
@@ -431,6 +432,7 @@ impl Answer {
             failed_layer_resources,
             held_layer_resources,
             atlas_overflowed: self.atlas_overflowed,
+            failed_sprite: self.failed_sprite,
         })
     }
 }

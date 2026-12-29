@@ -17,6 +17,9 @@ pub struct ImagePosition {
     pub padded_rect: RectU16,
     pub pixel_ratio: f32,
     pub sdf: bool,
+    /// Largest raster demand this answer can satisfy. Fixed images
+    /// including SDFs are independent of the display scale.
+    pub(crate) max_scale: u8,
     pub stretch_x: ImageStretches,
     pub stretch_y: ImageStretches,
     pub content: Option<ImageContent>,
@@ -35,6 +38,7 @@ impl ImagePosition {
             padded_rect: rect,
             pixel_ratio: image.pixel_ratio,
             sdf: image.sdf,
+            max_scale: u8::MAX,
             stretch_x: image.stretch_x.clone(),
             stretch_y: image.stretch_y.clone(),
             content: image.content,

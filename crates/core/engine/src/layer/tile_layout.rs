@@ -136,7 +136,8 @@ impl Dependencies {
                 ImageType::Icon => &resolved.icons,
                 ImageType::Pattern => &resolved.patterns,
             };
-            positions.contains_key(id) || resolved.missing_images.contains(id)
+            positions.get(id).is_some_and(|position| position.max_scale >= kind.scale)
+                || resolved.missing_images.contains(id)
         });
         let layer_resources = self.layer_resources.iter().all(|key| resolved.layer_resources.contains_key(key));
         glyphs && shapes && images && layer_resources
