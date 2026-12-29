@@ -132,6 +132,8 @@ struct Rendered {
     /// For an entry the view left, held so that its symbols fade out, how
     /// many placements had committed when it left.
     held_since: Option<u64>,
+    /// A tile only the sun saw has no symbols to fade out.
+    shadow_only: bool,
     /// The time of the continuous update that started rendering the entry,
     /// since it last did, from which a layer that fades tiles in fades it.
     shown_since: Option<Instant>,
@@ -161,7 +163,15 @@ pub(crate) struct TileFade {
 
 impl Rendered {
     fn ideal(key: DataTileID) -> Self {
-        Rendered { key, held_since: None, shown_since: None, needs_rendering: false, fade: None, mask: TileMask::Whole }
+        Rendered {
+            key,
+            shadow_only: false,
+            held_since: None,
+            shown_since: None,
+            needs_rendering: false,
+            fade: None,
+            mask: TileMask::Whole,
+        }
     }
 
     fn is_held(&self) -> bool {
@@ -176,6 +186,7 @@ pub(crate) struct RenderedTile<'a> {
     pub(crate) slot: usize,
     /// The entry is no longer ideal, and stays so that its symbols fade out.
     pub(crate) hold_for_fade: bool,
+    pub(crate) shadow_only: bool,
     /// How the tile fades, while it does.
     pub(crate) fade: Option<TileFade>,
     /// The parts of the tile's extent drawn here.
@@ -194,6 +205,8 @@ pub(crate) struct SourceTiles {
     /// Whether the active world wraps horizontally across the antimeridian.
     world_wraps: bool,
     rendered: VecMap<UnwrappedTileID, Rendered>,
+    /// Scratch space for the sunward extension of this update's cover.
+    shadow_only: Vec<UnwrappedTileID>,
     /// Ideal regions whose search for a stand-in stopped without finding one,
     /// sorted by id, so coarser ancestors standing in for neighbors don't
     /// paint over them.
@@ -233,6 +246,7 @@ impl SourceTiles {
             cached_count: 0,
             world_wraps: true,
             rendered: VecMap::default(),
+            shadow_only: Vec::new(),
             occluders: Vec::new(),
             clip_occluders: Vec::new(),
             cache_enabled: true,
@@ -552,6 +566,7 @@ impl SourceTiles {
         let source_prefetch_zoom_delta = style_source.common().prefetch_zoom_delta;
         let max_parent_tile_overscale_factor = style_source.common().max_overscale_factor;
 
+        self.shadow_only.clear();
         let mut ideal_tiles: Vec<OverscaledTileID> = Vec::new();
         let mut pan_tiles: Vec<OverscaledTileID> = Vec::new();
 
@@ -620,7 +635,23 @@ impl SourceTiles {
                 }
             }
 
-            ideal_tiles = cover(&tile_cover_parameters, ideal_zoom as u8, Some(tile_zoom as u8));
+            ideal_tiles = if parameters.shadow_displacement != glam::DVec2::ZERO
+                && self.info.kind == TileKind::Geometry
+                && !view.is_globe()
+                && ideal_zoom > 0
+            {
+                super::tile_cover::shadow_tile_cover(
+                    &tile_cover_parameters,
+                    ideal_zoom as u8,
+                    zoom_range,
+                    info.overscale.then_some(tile_zoom as u8),
+                    parameters.terrain.map(|terrain| &terrain.ranges),
+                    parameters.shadow_displacement,
+                    &mut self.shadow_only,
+                )
+            } else {
+                cover(&tile_cover_parameters, ideal_zoom as u8, Some(tile_zoom as u8))
+            };
 
             // The globe cover leaves out the far side of the planet, so a
             // view turned there would find no parent to draw until its tiles
@@ -745,7 +776,8 @@ impl SourceTiles {
             // keep their start time and fade-in parent while it stays rendered.
             let shown_since = previous.map_or(parameters.time, |previous| previous.shown_since);
             let fade = previous.and_then(|previous| previous.fade).filter(|fade| fade.fade_in);
-            self.rendered.insert(id, Rendered { shown_since, fade, ..Rendered::ideal(key) });
+            let shadow_only = desired.shadow_only(id, &self.shadow_only);
+            self.rendered.insert(id, Rendered { shadow_only, shown_since, fade, ..Rendered::ideal(key) });
         }
 
         // An entry the view left stays, held, until enough placements have
@@ -756,7 +788,9 @@ impl SourceTiles {
                 scratch
                     .previously_rendered
                     .iter()
-                    .filter(|(id, _)| !self.rendered.contains_key(id) && !scratch.relocated_prev.contains(id))
+                    .filter(|(id, entry)| {
+                        !entry.shadow_only && !self.rendered.contains_key(id) && !scratch.relocated_prev.contains(id)
+                    })
                     .map(|(&id, entry)| (id, entry.key, entry.held_since)),
             );
         }
@@ -1183,7 +1217,15 @@ impl SourceTiles {
         self.rendered.iter().filter_map(|(id, entry)| {
             let slot = self.tiles.index_of(&entry.key)?;
             let tile = &self.tiles.get_index(slot)?.1.tile;
-            Some(RenderedTile { id, tile, slot, hold_for_fade: entry.is_held(), fade: entry.fade, mask: &entry.mask })
+            Some(RenderedTile {
+                id,
+                tile,
+                slot,
+                hold_for_fade: entry.is_held(),
+                shadow_only: entry.shadow_only,
+                fade: entry.fade,
+                mask: &entry.mask,
+            })
         })
     }
 

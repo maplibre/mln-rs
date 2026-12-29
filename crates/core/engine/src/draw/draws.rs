@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use mln_gfx::Size;
 use mln_gfx::depth_mode::DepthMode;
-use mln_gfx::gpu::{CompileJob, DepthState, Gpu, StencilState, TargetFormats};
+use mln_gfx::gpu::{CompileJob, DepthState, Gpu, Scissor, StencilState, TargetFormats};
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
 use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
@@ -46,7 +46,7 @@ use crate::render::layer_composite::{Composite, LayerComposite};
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, TransformParameters};
 use crate::render::pass::{Pass, Passes};
-use crate::render::shadow::FrameShadow;
+use crate::render::shadow::{CasterProjection, FrameShadow};
 use crate::render::terrain::FrameGround;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 
@@ -270,6 +270,7 @@ enum ClipDepthPatch {
 
 /// One of a group's draws as the engine draws it. Its uniform values are
 /// the entries at its index in the storage buffers of its group.
+#[derive(Clone)]
 struct GroupDraw {
     mesh: Mesh,
     /// The mesh's ranges it draws, `None` for all of them.
@@ -281,6 +282,8 @@ struct GroupDraw {
     clip: bool,
     /// How `ProjectionUBO::depth_offset` was patched by [`Group::upload`].
     clip_depth_patch: ClipDepthPatch,
+    near: bool,
+    far: bool,
 }
 
 /// Where a program's blocks of each draw are in the bytes a draw was pushed
@@ -310,6 +313,7 @@ impl ProgramBlocks {
 
 /// A draw as it was pushed: the index of its program's blocks, its
 /// projection, and where its blocks start in the pushes' bytes.
+#[derive(Clone, Copy)]
 struct Pushed {
     program: usize,
     projection: ProjectionUBO,
@@ -572,6 +576,8 @@ pub struct Group {
     /// The pushed draws' orders, each with the draw's index in `pending`.
     order: Vec<(i64, usize)>,
     pushes: Pushes,
+    /// First far draw after projection into a two-region shadow atlas.
+    cascade_split: Option<usize>,
 }
 
 impl Default for Group {
@@ -593,6 +599,7 @@ impl Default for Group {
             pending: Vec::new(),
             order: Vec::new(),
             pushes: Pushes::default(),
+            cascade_split: None,
         }
     }
 }
@@ -619,6 +626,23 @@ impl Group {
         blocks: B,
     ) -> &mut Self {
         self.add(mesh, None, Some(tile), Some(projection), draw, blocks)
+    }
+
+    /// Adds a bounded caster to the regions of the atlas that can see it.
+    pub fn push_caster_at<B: DrawBlocks>(
+        &mut self,
+        mesh: &Mesh,
+        tile: OverscaledTileID,
+        caster: &CasterProjection,
+        draw: Draw,
+        blocks: B,
+    ) -> &mut Self {
+        self.push_at(mesh, tile, &caster.projection, draw, blocks);
+        if let Some(Some(pending)) = self.pending.last_mut() {
+            pending.near = caster.near;
+            pending.far = caster.far;
+        }
+        self
     }
 
     /// Adds a draw of the ranges `ranges` of `mesh`, by their index among
@@ -662,6 +686,8 @@ impl Group {
             depth: draw.depth,
             clip: draw.clip,
             clip_depth_patch: ClipDepthPatch::None,
+            near: true,
+            far: true,
         }));
         self
     }
@@ -756,6 +782,8 @@ impl Group {
             depth: draw.depth,
             clip: draw.clip,
             clip_depth_patch: ClipDepthPatch::None,
+            near: true,
+            far: true,
         }));
         Ok(self)
     }
@@ -782,6 +810,7 @@ impl Group {
             depth.clear();
         }
         self.draws.clear();
+        self.cascade_split = None;
         self.projections.clear();
         self.projections_dirty = false;
         self.uploaded_clip_depth = None;
@@ -794,6 +823,67 @@ impl Group {
         self.pending.clear();
         self.order.clear();
         self.pushes.clear();
+    }
+
+    pub(crate) fn exclude_tiles(&mut self, tiles: &[OverscaledTileID]) {
+        self.order.retain(|&(_, i)| {
+            self.pending[i].as_ref().and_then(|draw| draw.tile).is_none_or(|tile| !tiles.contains(&tile))
+        });
+        if let Some(depth) = &mut self.late_depth {
+            depth.exclude_tiles(tiles);
+        }
+    }
+
+    /// Changes when the layer prepares new shadow draws. Retaining a
+    /// group's draws keeps this identity, including the projection.
+    pub(crate) fn caster_revision(&self) -> SimpleIdentity {
+        self.id
+    }
+
+    /// Fork just the projections and references to each draw's blocks.
+    /// Both views read the same geometry, textures and layer uniforms.
+    pub(crate) fn project_cascades(&mut self, enabled: bool) {
+        if !enabled {
+            self.cascade_split = None;
+            return;
+        }
+        self.order.sort_unstable();
+        let n = self.order.len();
+        let mut near_count = 0;
+        for i in 0..n {
+            let index = self.order[i].1;
+            let Some(draw) = &self.pending[index] else { continue };
+            let (near, far) = (draw.near, draw.far);
+            if far {
+                let mut pushed = self.pushes.pushed[index];
+                FrameShadow::atlas_projection(&mut pushed.projection, true);
+                self.order.push((0, self.pending.len()));
+                self.pushes.pushed.push(pushed);
+                self.pending.push(self.pending[index].clone());
+            }
+            if near {
+                FrameShadow::atlas_projection(&mut self.pushes.pushed[index].projection, false);
+                self.order[near_count] = (0, index);
+                near_count += 1;
+            }
+        }
+        self.order.drain(near_count..n);
+        self.cascade_split = Some(near_count);
+    }
+
+    pub(crate) fn render_casters(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) -> bool {
+        let whole = parameters.pass_state.scissor_rect;
+        if whole.width == whole.height {
+            return self.render(gpu, parameters);
+        }
+        let side = whole.height;
+        let n = self.cascade_split.unwrap_or(self.draws.len());
+        parameters.pass_state.scissor_rect = Scissor { width: side, ..whole };
+        let near = self.render_range(gpu, parameters, 0..n);
+        parameters.pass_state.scissor_rect = Scissor { x: side, y: side / 4, width: side / 2, height: side / 2 };
+        let far = self.render_range(gpu, parameters, n..self.draws.len());
+        parameters.pass_state.scissor_rect = whole;
+        near && far
     }
 
     /// Makes the pushed draws the frame's, in their order and in the order
@@ -814,7 +904,9 @@ impl Group {
                 self.late_depth = None;
             }
         }
-        self.order.sort_unstable();
+        if self.cascade_split.is_none() {
+            self.order.sort_unstable();
+        }
         if self.order.is_empty() {
             self.projections.clear();
         } else {
@@ -1038,7 +1130,11 @@ impl Group {
     /// ([`StencilRun`]). 3D draws that clip share one stencil value of their
     /// own. Returns whether no draw failed.
     pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) -> bool {
-        if self.draws.is_empty() || parameters.pass_target().is_none() {
+        self.render_range(gpu, parameters, 0..self.draws.len())
+    }
+
+    fn render_range(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, range: Range<usize>) -> bool {
+        if range.is_empty() || parameters.pass_target().is_none() {
             return true;
         }
         // A draw for both the opaque and the translucent pass draws in one:
@@ -1056,7 +1152,8 @@ impl Group {
             })
             .flatten();
         let drawing = composited.as_ref().is_none_or(Composited::draws);
-        let draws = if drawing { &self.draws[..] } else { &[] };
+        let first = range.start;
+        let draws = if drawing { &self.draws[range] } else { &[] };
         let pass = parameters.pass_state.pass;
         let in_pass =
             |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
@@ -1108,7 +1205,7 @@ impl Group {
                 debug_assert!(false, "a draw of a mesh the context doesn't have");
                 continue;
             };
-            let at = DrawAt { global_index: index as u32, ranges: draw.ranges.clone() };
+            let at = DrawAt { global_index: (first + index) as u32, ranges: draw.ranges.clone() };
             drawn &= objects.draw(gpu, parameters, &mut self.buffers, depth, stencil, at);
             parameters.context.put_mesh(&draw.mesh, objects);
         }
@@ -1327,6 +1424,12 @@ impl Draws {
         }
     }
 
+    pub(crate) fn project_cascades(&mut self) {
+        if let Some(group) = &mut self.shadow {
+            group.project_cascades(true);
+        }
+    }
+
     /// See [`Group::finish`], for every group: the draws into the frame's
     /// targets, which don't clip, first, whose targets then hold what the
     /// draws draw ([`Context::declare_target`]). The groups of the targets
@@ -1341,6 +1444,9 @@ impl Draws {
         self.finish_targets(gpu, context, paint_params);
         if let Some(shadow) = &mut self.shadow {
             debug_assert!(shadow.composite.is_none(), "shadow draws cannot composite");
+            // Only a retained set of draws can reuse the previous depth.
+            // Mesh identities alone do not track mutable buffers.
+            shadow.id = SimpleIdentity::new();
             shadow.finish(gpu, context, paint_params, []);
             if !shadow.draws() {
                 self.shadow = None;
@@ -1403,7 +1509,7 @@ impl Draws {
             && let Some(shadow) = &mut self.shadow
             && shadow.draws()
         {
-            shadow.render(gpu, parameters);
+            shadow.render_casters(gpu, parameters);
         }
     }
 

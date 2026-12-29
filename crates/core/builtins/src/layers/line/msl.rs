@@ -41,7 +41,7 @@ macro_rules! finish_raised_line {
     float4 surface = float4(color * (alpha * opacity));
     float4 lighting = mln_light(surface, ndotl, props.lighting_mix, paintParams);
 #if defined(SHADOWS)
-    float occlusion = shadow_occluded(in.shadow_coord, shadow.depth_bias, shadow_map, shadow_map_sampler);
+    float occlusion = shadow_occluded(in.shadow_coord, shadow.depth_bias, shadow.row0.w, ndotl > 0.0, true, shadow_map, shadow_map_sampler);
     float3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0, paintParams).rgb;
     float3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting.rgb = mix(lighting.rgb, shadowed, occlusion);

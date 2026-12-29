@@ -186,7 +186,7 @@ macro_rules! finish_raised_line {
     let surface = color * (alpha * opacity);
     var lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    let occlusion = shadow_occluded(in.v_shadow_coord, shadow.depth_bias);
+    let occlusion = shadow_occluded(in.v_shadow_coord, shadow.depth_bias, shadow.row0.w, ndotl > 0.0, true);
     let indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
     let shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting = vec4<f32>(mix(lighting.rgb, shadowed, occlusion), surface.a);

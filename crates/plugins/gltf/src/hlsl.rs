@@ -198,31 +198,28 @@ Varyings main(VertexInput input) {
     output.normal_esu = flat_normal;
 #endif
 #ifdef SHADOWS
-    float3 bias_enu = normal_enu * props.shadow_params.y;
-    float2 biased_tile_pos = tile_pos + frame_east * bias_enu.x + frame_north * bias_enu.y;
-    float biased_elev_m = elev_m + bias_enu.z;
     float4 s_flat = drawableVector[ubo_index].shadow_flat;
 #ifdef PROJECTION_GLOBE
-    float3 biased_sphere_offset = anchor_offset
-        + (east * (enu_m.x + bias_enu.x) + north * (enu_m.y + bias_enu.y) + up * biased_elev_m) / GLTF_GLOBE_RADIUS;
     float3 shadow_globe = drawableVector[ubo_index].shadow_globe.xyz + float3(
-        dot(props.shadow_globe_row0.xyz, biased_sphere_offset),
-        dot(props.shadow_globe_row1.xyz, biased_sphere_offset),
-        dot(props.shadow_globe_row2.xyz, biased_sphere_offset)
+        dot(props.shadow_globe_row0.xyz, sphere_offset),
+        dot(props.shadow_globe_row1.xyz, sphere_offset),
+        dot(props.shadow_globe_row2.xyz, sphere_offset)
     );
     if (MLN_PROJECTION.projection_transition > 0.999) {
         output.shadow_coord = shadow_globe;
     } else {
         float3 shadow_flat = float3(
-            s_flat.xy + biased_tile_pos * s_flat.zw + props.shadow_flat_z.xy * biased_elev_m,
-            props.shadow_flat_z.w + props.shadow_flat_z.z * biased_elev_m
+            s_flat.x + dot(tile_pos, s_flat.zw),
+            s_flat.y + (tile_pos.y * s_flat.z - tile_pos.x * s_flat.w) * props.shadow_flat_z.x + props.shadow_flat_z.y * elev_m,
+            props.shadow_flat_z.w + props.shadow_flat_z.z * elev_m
         );
         output.shadow_coord = lerp(shadow_flat, shadow_globe, MLN_PROJECTION.projection_transition);
     }
 #else
     output.shadow_coord = float3(
-        s_flat.xy + biased_tile_pos * s_flat.zw + props.shadow_flat_z.xy * biased_elev_m,
-        props.shadow_flat_z.w + props.shadow_flat_z.z * biased_elev_m
+        s_flat.x + dot(tile_pos, s_flat.zw),
+        s_flat.y + (tile_pos.y * s_flat.z - tile_pos.x * s_flat.w) * props.shadow_flat_z.x + props.shadow_flat_z.y * elev_m,
+        props.shadow_flat_z.w + props.shadow_flat_z.z * elev_m
     );
 #endif
 #endif
@@ -318,11 +315,8 @@ float4 main(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         float3 ambient = props.ambient_light.rgb + hemi * props.ambient_light.w;
         float direct = ndotl * props.light_dir.w;
 #ifdef SHADOWS
-        if (ndotl > 0.0) {
-            float bias = props.shadow_params.z + props.shadow_params.w * (1.0 - ndotl);
-            float occluded = shadow_occluded(input.shadow_coord, bias);
-            direct *= 1.0 - props.shadow_params.x * occluded;
-        }
+        float occluded = shadow_occluded(input.shadow_coord, props.shadow_params.z, props.shadow_globe_row0.w, ndotl > 0.0, true);
+        direct *= 1.0 - props.shadow_params.x * occluded;
 #endif
         lit_lin = base_rgb * (ambient + props.light_color.rgb * direct) + emissive_cutoff.xyz;
     }

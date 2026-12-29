@@ -172,86 +172,223 @@ highp float ground_visibility(highp vec4 clip, highp float view_height) {
 /// Shader `#define` flag enabling directional shadow-map sampling.
 pub const SHADOWS_DEFINE: &str = "SHADOWS";
 
-/// Unconditional WGSL `shadow_occluded(coord, bias)` helper body (shared with
+/// Unconditional WGSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` helper body (shared with
 /// `mln-engine`).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! shadow_sample_wgsl_body {
     () => {
         r"
-fn shadow_occluded(coord: vec3<f32>, bias: f32) -> f32 {
-    let in_bounds = coord.x > 0.0 && coord.x < 1.0
-        && coord.y > 0.0 && coord.y < 1.0
-        && coord.z > 0.0 && coord.z < 1.0;
-    let edge = min(min(coord.x, 1.0 - coord.x), min(coord.y, 1.0 - coord.y));
-    let border_fade = smoothstep(0.0, 0.06, edge);
-    let ref_z = clamp(coord.z - bias, 0.0, 1.0);
-    let uv = clamp(coord.xy, vec2<f32>(0.0), vec2<f32>(1.0));
-    let lit = textureSampleCompareLevel(shadow_map, shadow_map_sampler, uv, ref_z);
-    return select(0.0, (1.0 - lit) * border_fade, in_bounds);
+fn shadow_tap(uv: vec2<f32>, depth: f32, plane: vec2<f32>, offset: vec2<f32>, inv_size: vec2<f32>) -> f32 {
+    let at = uv + offset * inv_size;
+    let ref_z = clamp(depth + dot(plane, offset), 0.0, 1.0);
+    return 1.0 - textureSampleCompareLevel(shadow_map, shadow_map_sampler, at, ref_z);
+}
+
+fn shadow_occluded(coord: vec3<f32>, bias: f32, penumbra: f32, sunlit: bool, self_shadow: bool) -> f32 {
+    let dx = dpdx(coord);
+    let dy = dpdy(coord);
+    let p = coord.xy - vec2<f32>(0.5);
+    let edge = max(abs(p.x), abs(p.y));
+    if (!sunlit || coord.z <= 0.0 || coord.z >= 1.0 || edge >= 1.5) {
+        return 0.0;
+    }
+    let size = vec2<f32>(textureDimensions(shadow_map));
+    let inv_size = vec2<f32>(1.0) / size;
+    let side = size.y;
+    // Ground is absent from the depth map. Its curved mesh must not
+    // introduce a depth offset that changes with each triangle.
+    // Only surfaces that can shadow themselves need a slope correction.
+    let det = dx.x * dy.y - dx.y * dy.x;
+    let slope = vec2<f32>(dx.z * dy.y - dy.z * dx.y, dy.z * dx.x - dx.z * dy.x);
+    let raw_plane = slope * (sign(det) / max(abs(det), 1e-20) / side);
+    let plane = select(vec2<f32>(0.0), raw_plane, self_shadow);
+    // A linear comparison reads the four neighboring texel centers.
+    let margin = abs(plane.x) + abs(plane.y);
+    if (margin >= coord.z - bias) {
+        return 0.0;
+    }
+    let depth = coord.z - bias - margin;
+    let far_weight = smoothstep(0.43, 0.49, edge);
+    var far_shadow : f32 = 0.0;
+    if (far_weight > 0.0 && size.x > side) {
+        // Far square at the right, three times as wide on the map.
+        let far_uv = vec2<f32>(1.25, 0.5) + p / 6.0;
+        let far_depth = max(0.0, depth - 5.0 * margin);
+        let far_lit = textureSampleCompareLevel(shadow_map, shadow_map_sampler, far_uv * (side * inv_size), far_depth);
+        far_shadow = (1.0 - far_lit) * (1.0 - smoothstep(1.02, 1.48, edge));
+    }
+    if (far_weight >= 1.0) {
+        return far_shadow;
+    }
+    let uv = coord.xy * (side * inv_size);
+    // A second depth comparison estimates how much of the filter sees
+    // a blocker far enough away to cover more than one texel of sunlight.
+    var radius : f32 = 0.55;
+    if (depth > penumbra) {
+        let close_lit = textureSampleCompareLevel(shadow_map, shadow_map_sampler, uv, depth - penumbra);
+        radius += 0.4 * (1.0 - close_lit);
+    }
+    let a = vec2<f32>(radius, radius * 0.5);
+    let b = vec2<f32>(-a.y, a.x);
+    let near_shadow = 0.25 * (
+        shadow_tap(uv, depth, plane, a, inv_size) +
+        shadow_tap(uv, depth, plane, -a, inv_size) +
+        shadow_tap(uv, depth, plane, b, inv_size) +
+        shadow_tap(uv, depth, plane, -b, inv_size));
+    return mix(near_shadow, far_shadow, far_weight);
 }
 "
     };
 }
 
-/// WGSL `shadow_occluded(coord, bias)` fragment helper guarded by `#ifdef SHADOWS`.
+/// WGSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` fragment helper guarded by `#ifdef SHADOWS`.
 ///
 /// Requires a `shadow_map` depth-compare texture binding declared for `Variants::Defined("SHADOWS")`.
 pub const SHADOW_SAMPLE_WGSL: &str = concat!("\n#ifdef SHADOWS", shadow_sample_wgsl_body!(), "#endif\n");
 
-/// Unconditional MSL `shadow_occluded(coord, bias, map, map_sampler)` helper
+/// Unconditional MSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow, map, map_sampler)` helper
 /// body (shared with `mln-engine`).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! shadow_sample_msl_body {
     () => {
         r"
-static float shadow_occluded(
-    float3 coord,
-    float bias,
-    depth2d<float, access::sample> map,
-    sampler map_sampler
-) {
-    const bool in_bounds = coord.x > 0.0 && coord.x < 1.0
-        && coord.y > 0.0 && coord.y < 1.0
-        && coord.z > 0.0 && coord.z < 1.0;
-    const float edge = min(min(coord.x, 1.0 - coord.x), min(coord.y, 1.0 - coord.y));
-    const float border_fade = smoothstep(0.0, 0.06, edge);
-    const float ref_z = clamp(coord.z - bias, 0.0, 1.0);
-    const float2 uv = clamp(coord.xy, float2(0.0), float2(1.0));
-    const float lit = map.sample_compare(map_sampler, uv, ref_z);
-    return in_bounds ? (1.0 - lit) * border_fade : 0.0;
+static float shadow_tap(float2 uv, float depth, float2 plane, float2 offset, float2 inv_size, depth2d<float, access::sample> map, sampler map_sampler) {
+    float2 at = uv + offset * inv_size;
+    float ref_z = clamp(depth + dot(plane, offset), 0.0, 1.0);
+    return 1.0 - map.sample_compare(map_sampler, at, ref_z, level(0.0));
+}
+
+static float shadow_occluded(float3 coord, float bias, float penumbra, bool sunlit, bool self_shadow, depth2d<float, access::sample> map, sampler map_sampler) {
+    float3 dx = dfdx(coord);
+    float3 dy = dfdy(coord);
+    float2 p = coord.xy - float2(0.5);
+    float edge = max(abs(p.x), abs(p.y));
+    if (!sunlit || coord.z <= 0.0 || coord.z >= 1.0 || edge >= 1.5) {
+        return 0.0;
+    }
+    float2 size = float2(map.get_width(), map.get_height());
+    float2 inv_size = float2(1.0) / size;
+    float side = size.y;
+    // Ground is absent from the depth map. Its curved mesh must not
+    // introduce a depth offset that changes with each triangle.
+    // Only surfaces that can shadow themselves need a slope correction.
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float2 slope = float2(dx.z * dy.y - dy.z * dx.y, dy.z * dx.x - dx.z * dy.x);
+    float2 plane = self_shadow ? slope * (sign(det) / max(abs(det), 1e-20) / side) : float2(0.0, 0.0);
+    // A linear comparison reads the four neighboring texel centers.
+    float margin = abs(plane.x) + abs(plane.y);
+    if (margin >= coord.z - bias) {
+        return 0.0;
+    }
+    float depth = coord.z - bias - margin;
+    float far_weight = smoothstep(0.43, 0.49, edge);
+    float far_shadow = 0.0;
+    if (far_weight > 0.0 && size.x > side) {
+        // Far square at the right, three times as wide on the map.
+        float2 far_uv = float2(1.25, 0.5) + p / 6.0;
+        float far_depth = max(0.0, depth - 5.0 * margin);
+        float far_lit = map.sample_compare(map_sampler, far_uv * (side * inv_size), far_depth, level(0.0));
+        far_shadow = (1.0 - far_lit) * (1.0 - smoothstep(1.02, 1.48, edge));
+    }
+    if (far_weight >= 1.0) {
+        return far_shadow;
+    }
+    float2 uv = coord.xy * (side * inv_size);
+    // A second depth comparison estimates how much of the filter sees
+    // a blocker far enough away to cover more than one texel of sunlight.
+    float radius = 0.55;
+    if (depth > penumbra) {
+        float close_lit = map.sample_compare(map_sampler, uv, depth - penumbra, level(0.0));
+        radius += 0.4 * (1.0 - close_lit);
+    }
+    float2 a = float2(radius, radius * 0.5);
+    float2 b = float2(-a.y, a.x);
+    float near_shadow = 0.25 * (
+        shadow_tap(uv, depth, plane, a, inv_size, map, map_sampler) +
+        shadow_tap(uv, depth, plane, -a, inv_size, map, map_sampler) +
+        shadow_tap(uv, depth, plane, b, inv_size, map, map_sampler) +
+        shadow_tap(uv, depth, plane, -b, inv_size, map, map_sampler));
+    return mix(near_shadow, far_shadow, far_weight);
 }
 "
     };
 }
 
-/// MSL `shadow_occluded(coord, bias, map, map_sampler)` fragment helper guarded by `#if defined(SHADOWS)`.
+/// MSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow, map, map_sampler)` fragment helper guarded by `#if defined(SHADOWS)`.
 pub const SHADOW_SAMPLE_MSL: &str = concat!("\n#if defined(SHADOWS)", shadow_sample_msl_body!(), "#endif\n");
 
-/// Unconditional GLSL / GLSL ES `shadow_occluded(coord, bias)` helper body
+/// Unconditional GLSL / GLSL ES `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` helper body
 /// (shared with `mln-engine`).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! shadow_sample_glsl_body {
     () => {
         r"
-highp float shadow_occluded(highp vec3 coord, highp float bias) {
-    bool in_bounds = coord.x > 0.0 && coord.x < 1.0
-        && coord.y > 0.0 && coord.y < 1.0
-        && coord.z > 0.0 && coord.z < 1.0;
-    highp float edge = min(min(coord.x, 1.0 - coord.x), min(coord.y, 1.0 - coord.y));
-    highp float border_fade = smoothstep(0.0, 0.06, edge);
-    highp float ref_z = clamp(coord.z - bias, 0.0, 1.0);
-    highp vec2 uv = clamp(coord.xy, vec2(0.0), vec2(1.0));
-    highp float lit = MLN_SAMPLE_SHADOW(u_shadow_map, vec3(uv, ref_z));
-    return in_bounds ? (1.0 - lit) * border_fade : 0.0;
+highp float shadow_tap(highp vec2 uv, highp float depth, highp vec2 plane, highp vec2 offset, highp vec2 inv_size) {
+    highp vec2 at = uv + offset * inv_size;
+    highp float ref_z = clamp(depth + dot(plane, offset), 0.0, 1.0);
+    return 1.0 - MLN_SAMPLE_SHADOW(u_shadow_map, vec3(at, ref_z));
+}
+
+highp float shadow_occluded(highp vec3 coord, highp float bias, highp float penumbra, bool sunlit, bool self_shadow) {
+    highp vec3 dx = dFdx(coord);
+    highp vec3 dy = dFdy(coord);
+    highp vec2 p = coord.xy - vec2(0.5);
+    highp float edge = max(abs(p.x), abs(p.y));
+    if (!sunlit || coord.z <= 0.0 || coord.z >= 1.0 || edge >= 1.5) {
+        return 0.0;
+    }
+    highp vec2 size = vec2(textureSize(u_shadow_map, 0));
+    highp vec2 inv_size = vec2(1.0) / size;
+    highp float side = size.y;
+    // Ground is absent from the depth map. Its curved mesh must not
+    // introduce a depth offset that changes with each triangle.
+    // Only surfaces that can shadow themselves need a slope correction.
+    highp float det = dx.x * dy.y - dx.y * dy.x;
+    highp vec2 slope = vec2(dx.z * dy.y - dy.z * dx.y, dy.z * dx.x - dx.z * dy.x);
+    highp vec2 plane = self_shadow ? slope * (sign(det) / max(abs(det), 1e-20) / side) : vec2(0.0);
+    // A linear comparison reads the four neighboring texel centers.
+    highp float margin = abs(plane.x) + abs(plane.y);
+    if (margin >= coord.z - bias) {
+        return 0.0;
+    }
+    highp float depth = coord.z - bias - margin;
+    highp float far_weight = smoothstep(0.43, 0.49, edge);
+    highp float far_shadow = 0.0;
+    if (far_weight > 0.0 && size.x > side) {
+        // Far square at the right, three times as wide on the map.
+        highp vec2 far_uv = vec2(1.25, 0.5) + p / 6.0;
+        highp float far_depth = max(0.0, depth - 5.0 * margin);
+        highp float far_lit = MLN_SAMPLE_SHADOW(u_shadow_map, vec3(far_uv * (side * inv_size), far_depth));
+        far_shadow = (1.0 - far_lit) * (1.0 - smoothstep(1.02, 1.48, edge));
+    }
+    if (far_weight >= 1.0) {
+        return far_shadow;
+    }
+    highp vec2 uv = coord.xy * (side * inv_size);
+    // A second depth comparison estimates how much of the filter sees
+    // a blocker far enough away to cover more than one texel of sunlight.
+    highp float radius = 0.55;
+    if (depth > penumbra) {
+        highp float close_lit = MLN_SAMPLE_SHADOW(u_shadow_map, vec3(uv, depth - penumbra));
+        radius += 0.4 * (1.0 - close_lit);
+    }
+    highp vec2 a = vec2(radius, radius * 0.5);
+    highp vec2 b = vec2(-a.y, a.x);
+    highp float near_shadow = 0.25 * (
+        shadow_tap(uv, depth, plane, a, inv_size) +
+        shadow_tap(uv, depth, plane, -a, inv_size) +
+        shadow_tap(uv, depth, plane, b, inv_size) +
+        shadow_tap(uv, depth, plane, -b, inv_size));
+    return mix(near_shadow, far_shadow, far_weight);
 }
 "
     };
 }
 
-/// GLSL / GLSL ES `shadow_occluded(coord, bias)` fragment helper guarded by `#ifdef SHADOWS`.
+/// GLSL / GLSL ES `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` fragment helper guarded by `#ifdef SHADOWS`.
 ///
 /// Requires a `shadow_map` depth-compare texture binding declared for `Variants::Defined("SHADOWS")`.
 pub const SHADOW_SAMPLE_GLSL: &str = concat!("\n#ifdef SHADOWS", shadow_sample_glsl_body!(), "#endif\n");
@@ -303,29 +440,78 @@ float ground_visibility(float4 clip, float view_height) {
 #endif
 ";
 
-/// Unconditional HLSL `shadow_occluded(coord, bias)` helper body (shared with
+/// Unconditional HLSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` helper body (shared with
 /// `mln-engine`).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! shadow_sample_hlsl_body {
     () => {
         r"
-float shadow_occluded(float3 coord, float bias) {
-    bool in_bounds = coord.x > 0.0 && coord.x < 1.0
-        && coord.y > 0.0 && coord.y < 1.0
-        && coord.z > 0.0 && coord.z < 1.0;
-    float edge = min(min(coord.x, 1.0 - coord.x), min(coord.y, 1.0 - coord.y));
-    float border_fade = smoothstep(0.0, 0.06, edge);
-    float ref_z = clamp(coord.z - bias, 0.0, 1.0);
-    float2 uv = clamp(coord.xy, (float2)0.0, (float2)1.0);
-    float lit = shadow_map_texture.SampleCmpLevelZero(shadow_map_sampler, uv, ref_z);
-    return in_bounds ? (1.0 - lit) * border_fade : 0.0;
+float shadow_tap(float2 uv, float depth, float2 plane, float2 offset, float2 inv_size) {
+    float2 at = uv + offset * inv_size;
+    float ref_z = clamp(depth + dot(plane, offset), 0.0, 1.0);
+    return 1.0 - shadow_map_texture.SampleCmpLevelZero(shadow_map_sampler, at, ref_z);
+}
+
+float shadow_occluded(float3 coord, float bias, float penumbra, bool sunlit, bool self_shadow) {
+    float3 dx = ddx(coord);
+    float3 dy = ddy(coord);
+    float2 p = coord.xy - float2(0.5, 0.5);
+    float edge = max(abs(p.x), abs(p.y));
+    if (!sunlit || coord.z <= 0.0 || coord.z >= 1.0 || edge >= 1.5) {
+        return 0.0;
+    }
+    uint width, height;
+    shadow_map_texture.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 inv_size = float2(1.0, 1.0) / size;
+    float side = size.y;
+    // Ground is absent from the depth map. Its curved mesh must not
+    // introduce a depth offset that changes with each triangle.
+    // Only surfaces that can shadow themselves need a slope correction.
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float2 slope = float2(dx.z * dy.y - dy.z * dx.y, dy.z * dx.x - dx.z * dy.x);
+    float2 plane = self_shadow ? slope * (sign(det) / max(abs(det), 1e-20) / side) : float2(0.0, 0.0);
+    // A linear comparison reads the four neighboring texel centers.
+    float margin = abs(plane.x) + abs(plane.y);
+    if (margin >= coord.z - bias) {
+        return 0.0;
+    }
+    float depth = coord.z - bias - margin;
+    float far_weight = smoothstep(0.43, 0.49, edge);
+    float far_shadow = 0.0;
+    if (far_weight > 0.0 && size.x > side) {
+        // Far square at the right, three times as wide on the map.
+        float2 far_uv = float2(1.25, 0.5) + p / 6.0;
+        float far_depth = max(0.0, depth - 5.0 * margin);
+        float far_lit = shadow_map_texture.SampleCmpLevelZero(shadow_map_sampler, far_uv * (side * inv_size), far_depth);
+        far_shadow = (1.0 - far_lit) * (1.0 - smoothstep(1.02, 1.48, edge));
+    }
+    if (far_weight >= 1.0) {
+        return far_shadow;
+    }
+    float2 uv = coord.xy * (side * inv_size);
+    // A second depth comparison estimates how much of the filter sees
+    // a blocker far enough away to cover more than one texel of sunlight.
+    float radius = 0.55;
+    if (depth > penumbra) {
+        float close_lit = shadow_map_texture.SampleCmpLevelZero(shadow_map_sampler, uv, depth - penumbra);
+        radius += 0.4 * (1.0 - close_lit);
+    }
+    float2 a = float2(radius, radius * 0.5);
+    float2 b = float2(-a.y, a.x);
+    float near_shadow = 0.25 * (
+        shadow_tap(uv, depth, plane, a, inv_size) +
+        shadow_tap(uv, depth, plane, -a, inv_size) +
+        shadow_tap(uv, depth, plane, b, inv_size) +
+        shadow_tap(uv, depth, plane, -b, inv_size));
+    return lerp(near_shadow, far_shadow, far_weight);
 }
 "
     };
 }
 
-/// HLSL `shadow_occluded(coord, bias)` fragment helper guarded by `#ifdef SHADOWS`.
+/// HLSL `shadow_occluded(coord, bias, penumbra, sunlit, self_shadow)` fragment helper guarded by `#ifdef SHADOWS`.
 ///
 /// Requires a `shadow_map` depth-compare texture binding declared for `Variants::Defined("SHADOWS")`.
 pub const SHADOW_SAMPLE_HLSL: &str = concat!("\n#ifdef SHADOWS", shadow_sample_hlsl_body!(), "#endif\n");

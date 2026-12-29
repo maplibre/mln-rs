@@ -39,6 +39,7 @@ pub struct RenderTile {
     /// (`>= id.canonical.z`).
     overscaled_z: u8,
     tile_hold_for_fade: bool,
+    pub(crate) shadow_only: bool,
     /// Where the tile is among its source's, which finds its contents
     /// first; `None` for a tile that isn't among a source's.
     slot: Option<usize>,
@@ -80,6 +81,7 @@ impl RenderTile {
             matrix: DMat4::ZERO,
             overscaled_z: data_id.overscaled_z,
             tile_hold_for_fade: hold_for_fade,
+            shadow_only: false,
             slot: None,
             fade: None,
             fade_parent_only: false,
@@ -414,8 +416,13 @@ impl<'a, T: Layer> FrameTile<'a, T> {
         self.data.map(|data| <T::Input as Find<T::Style>>::made_from(data, &self.tile.mask))
     }
 
-    /// The parts of the tile's extent that should be drawn, omitting sub-tiles
-    /// covered by finer rendered tiles.
+    /// Whether only the sun sees this tile. Skip all camera draws for it.
+    #[must_use]
+    pub fn shadow_only(&self) -> bool {
+        self.tile.shadow_only
+    }
+
+    /// The parts of this tile outside finer tiles.
     #[must_use]
     pub fn mask(&self) -> &'a TileMask {
         &self.tile.mask

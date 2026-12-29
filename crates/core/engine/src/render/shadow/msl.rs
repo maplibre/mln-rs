@@ -35,13 +35,15 @@ static float3 shadow_coord_3d(
         return globe_pos;
     }
     const float3 flat_pos = float3(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation
     );
     return mix(flat_pos, globe_pos, projection.projection_transition);
 #else
     return float3(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation
     );
 #endif
@@ -79,6 +81,9 @@ pub(crate) const GROUND_SHADOW: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float3 shadow_coord;
+#ifdef PROJECTION_GLOBE
+    float3 globe_normal;
+#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -98,11 +103,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
             props.shadow_globe_row2.xyz,
             projection
         ),
+#ifdef PROJECTION_GLOBE
+        .globe_normal = globeSurfaceNormal(pos, pos, projection),
+#endif
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    const float occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w, shadow_map, shadow_map_sampler);
+#ifdef PROJECTION_GLOBE
+    float daylight = smoothstep(0.0, 0.15, mln_globe_ndotl(in.globe_normal, paintParams));
+#else
+    float daylight = 1.0;
+#endif
+    float occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w, props.shadow_globe_row0.w, daylight > 0.0, false, shadow_map, shadow_map_sampler);
+    occluded *= daylight;
     const float3 factor = float3(1.0) - props.shadow_params.rgb * occluded;
     return half4(half3(factor), 1.0h);
 }

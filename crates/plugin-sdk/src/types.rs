@@ -668,15 +668,15 @@ impl Default for LightInfo {
 pub struct ShadowParams {
     /// Effective shadow intensity in `[0, 1]`, faded near the horizon.
     pub intensity: f32,
-    /// Ground darkening factor matching a bright horizontal roof's directional share.
+    /// Fraction to subtract from unlit map colors in full shadow.
     pub ground_darkening: f32,
-    /// Receiver normal-offset bias in meters.
+    /// Reserved normal offset in meters, zero for surface-plane sampling.
     pub normal_bias_m: f32,
     /// Constant receiver depth bias in `[0, 1]` shadow-map depth units.
     pub depth_bias: f32,
-    /// Additional receiver depth bias scaled by `1 - N·L`.
+    /// Reserved slope offset, zero for surface-plane sampling.
     pub slope_bias: f32,
-    /// Reciprocal of the shadow map resolution (`1.0 / map_size`).
+    /// Reciprocal of the near shadow map width, also the atlas height.
     pub texel_size: f32,
 }
 
@@ -691,15 +691,16 @@ impl ShadowParams {
 /// Per-frame affine shadow receiver transform shared by all tiles of a frame.
 ///
 /// Paired with [`ShadowTileReceiver`]:
-/// - Flat Mercator: `u = flat.x + pos.x * flat.z + flat_z.x * elev`,
-///   `v = flat.y + pos.y * flat.w + flat_z.y * elev`,
+/// - Flat Mercator: `u = flat.x + dot(pos, flat.zw)`,
+///   `v = flat.y + (pos.y * flat.z - pos.x * flat.w) * flat_z.x + flat_z.y * elev`,
 ///   `depth = flat_z.w + flat_z.z * elev`.
 /// - Globe: `coord = globe.xyz + vec3(dot(globe_rows[0].xyz, offset), dot(globe_rows[1].xyz, offset), dot(globe_rows[2].xyz, offset))`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShadowFrameReceiver {
-    /// `[shear_u, shear_v, z_scale, z_offset]` for flat Mercator elevation terms.
+    /// `[foreshortening, v_per_meter, z_scale, z_offset]` for flat Mercator elevation terms.
     pub flat_z: [f32; 4],
-    /// Rows 0..2 of the globe shadow linear 3×3 transform (`w = 0`).
+    /// Rows of the globe shadow transform in xyz. Pass `globe_rows[0][3]`
+    /// to the shadow sampler as the depth of a one-texel penumbra.
     pub globe_rows: [[f32; 4]; 3],
 }
 
@@ -707,7 +708,7 @@ pub struct ShadowFrameReceiver {
 /// [`ShadowFrameReceiver`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShadowTileReceiver {
-    /// `[u_offset, v_offset, u_scale, v_scale]` for flat Mercator tile coordinates.
+    /// `[u_offset, v_offset, du_dx, du_dy]` for flat Mercator tile coordinates.
     pub flat: [f32; 4],
     /// `[origin_u, origin_v, origin_z, 0.0]` for globe anchor-relative offsets.
     pub globe: [f32; 4],

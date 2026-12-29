@@ -34,13 +34,15 @@ highp vec3 shadow_coord_3d(
         return globe_pos;
     }
     highp vec3 flat_pos = vec3(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation
     );
     return mix(flat_pos, globe_pos, MLN_PROJECTION_projection_transition);
 #else
     return vec3(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation
     );
 #endif
@@ -73,10 +75,16 @@ pub(crate) const GROUND_SHADOW: GlslSource = GlslSource {
         crate::shadow_glsl_project_body!(),
         r"
 MLN_LOC(0) out highp vec3 v_shadow_coord;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(1) out highp vec3 v_globe_normal;
+#endif
 
 void main() {
     highp vec2 pos = vec2(a_pos);
     gl_Position = projectTileFor3D(pos, 0.0);
+#ifdef PROJECTION_GLOBE
+    v_globe_normal = globeSurfaceNormal(pos, pos);
+#endif
     v_shadow_coord = shadow_coord_3d(
         pos,
         0.0,
@@ -94,9 +102,18 @@ void main() {
         shadow_sample_glsl_body!(),
         r"
 MLN_LOC(0) in highp vec3 v_shadow_coord;
+#ifdef PROJECTION_GLOBE
+MLN_LOC(1) in highp vec3 v_globe_normal;
+#endif
 
 void main() {
-    highp float occluded = shadow_occluded(v_shadow_coord, props.shadow_params.w);
+#ifdef PROJECTION_GLOBE
+    highp float daylight = smoothstep(0.0, 0.15, mln_globe_ndotl(v_globe_normal));
+#else
+    highp float daylight = 1.0;
+#endif
+    highp float occluded = shadow_occluded(v_shadow_coord, props.shadow_params.w, props.shadow_globe_row0.w, daylight > 0.0, false);
+    occluded *= daylight;
     highp vec3 factor = vec3(1.0) - props.shadow_params.rgb * occluded;
     fragColor = vec4(factor, 1.0);
 }

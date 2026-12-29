@@ -921,7 +921,7 @@ impl Layer for RenderFillExtrusionLayer {
             }
             let clip = !tile.mask().is_whole();
             // A drape holds the ground, not what stands on it.
-            for draw in cached.draws.iter().filter(|_| !in_drape) {
+            for draw in cached.draws.iter().filter(|_| !in_drape && !tile.shadow_only()) {
                 draw.mesh.set_shader_define(res, programs::PARTIAL_TILE, clip);
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
                 let frame_draw = Draw {
@@ -950,8 +950,11 @@ impl Layer for RenderFillExtrusionLayer {
                     }
                 }
             }
-            if !in_drape && let Some(shadow) = shadow {
-                let caster_proj = shadow.caster_projection(&tile_id.to_unwrapped(), uniforms.transform);
+            if !in_drape
+                && let Some(shadow) = shadow
+                && let Some(caster_proj) =
+                    shadow.bounded_caster(&tile_id.to_unwrapped(), uniforms.transform, bucket.position_bounds)
+            {
                 for caster in &cached.shadow_casters {
                     caster.mesh.set_shader_define(res, programs::PARTIAL_TILE, clip);
                     if let Some(atlases) = &caster.atlases {
@@ -966,15 +969,24 @@ impl Layer for RenderFillExtrusionLayer {
                     let pattern = has_pattern.then(|| uniforms.tile_props(&caster.mesh, res));
                     for drawable in uniforms.drawables(tile.mask()) {
                         if let Some(props) = pattern {
-                            out.shadow().push_at(&caster.mesh, tile_id, &caster_proj, caster_draw, (drawable, props));
+                            out.shadow().push_caster_at(
+                                &caster.mesh,
+                                tile_id,
+                                &caster_proj,
+                                caster_draw,
+                                (drawable, props),
+                            );
                         } else {
-                            out.shadow().push_at(&caster.mesh, tile_id, &caster_proj, caster_draw, drawable);
+                            out.shadow().push_caster_at(&caster.mesh, tile_id, &caster_proj, caster_draw, drawable);
                         }
                         cast_shadow = true;
                     }
                 }
             }
 
+            if tile.shadow_only() {
+                continue;
+            }
             let Some(target) = &occlusion_target else {
                 // The drapes' draws stay through the map's frame.
                 if !occlusion.darkens_ground() {

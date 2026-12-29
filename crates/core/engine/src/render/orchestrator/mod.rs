@@ -193,7 +193,7 @@ impl RenderOrchestrator {
         self.draw_frame_state = None;
     }
 
-    /// Invalidates cached offscreen passes (empty shadow clear state and static
+    /// Invalidates cached offscreen passes (shadow atlas and static
     /// ground depth) after a failed render or submission.
     pub(crate) fn invalidate_cached_passes(&mut self) {
         self.shadow_pass.invalidate();
@@ -589,7 +589,7 @@ impl RenderOrchestrator {
         let shadows = allow_shadows
             && *light.shadow_intensity.uniform() > 0.0
             && *light.intensity.uniform() > 0.0
-            && self.layers.iter().any(|layer| layer.is_renderable() && layer.casts_shadow());
+            && (terrain || self.layers.iter().any(|layer| layer.is_renderable() && layer.casts_shadow()));
         let ground_lighting = *light.ground_lighting_mix.uniform() > 0.0;
         let env = crate::layer::render_layer::ShaderEnv { globe, terrain, shadows, ground_lighting };
         for layer in self.layers.iter_mut().filter(|layer| layer.is_renderable()) {

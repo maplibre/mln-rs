@@ -24,7 +24,7 @@ const FINISH_RAISED_LINE: &str = concat!(
     float4 surface = color * (alpha * opacity);
     float4 lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    float occlusion = shadow_occluded(input.shadow_coord, shadow.depth_bias);
+    float occlusion = shadow_occluded(input.shadow_coord, shadow.depth_bias, shadow.row0.w, ndotl > 0.0, true);
     float3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
     float3 shadowed = lerp(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting.rgb = lerp(lighting.rgb, shadowed, occlusion);

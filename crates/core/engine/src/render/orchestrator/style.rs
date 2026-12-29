@@ -885,7 +885,8 @@ impl RenderOrchestrator {
         else {
             return;
         };
-        let tile_parameters = TileParameters {
+        let mut tile_parameters = TileParameters {
+            shadow_displacement: glam::DVec2::ZERO,
             pixel_ratio: update_parameters.pixel_ratio,
             view: &update_parameters.view,
             min_zoom: update_parameters.min_zoom,
@@ -971,6 +972,12 @@ impl RenderOrchestrator {
                 }
                 if zoom_fits_layer {
                     source_needs_rendering = true;
+                    if layer.casts_shadow() && update_parameters.mode != MapMode::Tile {
+                        tile_parameters.shadow_displacement = crate::render::shadow::fit::shadow_displacement(
+                            self.render_light.evaluated(),
+                            &update_parameters.view,
+                        );
+                    }
                     will_render[index] = true;
                     let evaluation = layer.base().evaluation;
                     if evaluation.min_elevation < source_min_elevation {

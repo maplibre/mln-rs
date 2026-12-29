@@ -3,16 +3,18 @@
 
 use std::rc::Rc;
 
-use glam::DMat4;
+use glam::{DMat4, Vec2};
 use mln_gfx::Size;
 use mln_gfx::gpu::{DepthStencilAttachment, Gpu, StoreOp, TargetFormats, TextureFormat};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
+use smallvec::SmallVec;
 
 use super::fit::{ShadowFit, ShadowFrameReceiver, ShadowParams, ShadowTileReceiver};
 use crate::camera::View;
 use crate::draw::context::Context;
+use crate::draw::identity::SimpleIdentity;
 use crate::draw::projection::TileTransform;
 use crate::draw::store::{Texture, TextureKey};
 use crate::render::light::EvaluatedLight;
@@ -27,8 +29,18 @@ const SHADOW_FORMAT: TextureFormat = TextureFormat::Depth16Unorm;
 /// Default shadow map resolution on full-sized hardware-accelerated frames.
 const DEFAULT_MAP_SIZE: u32 = 2048;
 
+/// Limit depth storage to 6.75 MiB on narrow, high-density screens.
+const COMPACT_MAP_SIZE: u32 = 1536;
+
 /// Reduced shadow map resolution for small viewports or CPU rasterizers.
 const SMALL_MAP_SIZE: u32 = 1024;
+
+/// Projection and the parts of the atlas a bounded caster can reach.
+pub struct CasterProjection {
+    pub(crate) projection: ProjectionUBO,
+    pub(crate) near: bool,
+    pub(crate) far: bool,
+}
 
 /// A frame's active shadow map, fitted light frustum, and tile-matrix helpers.
 ///
@@ -63,10 +75,43 @@ impl FrameShadow {
         self.fit.caster_projection(tile_id, &self.view, transform)
     }
 
+    /// Which atlas regions a tile's buffered geometry can touch over the
+    /// entire range of heights. Only a flat map has affine tile coordinates.
+    #[must_use]
+    pub fn bounded_caster(
+        &self,
+        tile_id: &UnwrappedTileID,
+        transform: TileTransform,
+        (min, max): ([i16; 2], [i16; 2]),
+    ) -> Option<CasterProjection> {
+        let projection = self.caster_projection(tile_id, transform);
+        if self.view.is_globe() {
+            return Some(CasterProjection { projection, near: true, far: true });
+        }
+        let m = &projection.matrix;
+        let lo = Vec2::from_array(min.map(f32::from));
+        let hi = Vec2::from_array(max.map(f32::from));
+        let x = Vec2::new(m[0], m[1]);
+        let y = Vec2::new(m[4], m[5]);
+        let z = Vec2::new(m[8], m[9]);
+        let [_, _, slope, intercept] = self.fit.frame_receiver.flat_z;
+        let center_z = (0.5 - intercept) / slope;
+        let center =
+            Vec2::new(m[12], m[13]) + x * f32::midpoint(lo.x, hi.x) + y * f32::midpoint(lo.y, hi.y) + z * center_z;
+        let radius = x.abs() * ((hi.x - lo.x) * 0.5) + y.abs() * ((hi.y - lo.y) * 0.5) + z.abs() * (0.5 / slope.abs());
+        let inner = (center.abs() - radius).max_element();
+        let outer = (center.abs() + radius).max_element();
+        let near = inner <= 1.0;
+        // The far sampler blends in at 0.86 in clip coordinates. Leave
+        // room for its linear footprint on either side of the overlap.
+        let far = self.cascades() && inner <= super::fit::FAR_SCALE as f32 && outer >= 0.84;
+        (near || far).then_some(CasterProjection { projection, near, far })
+    }
+
     /// The depth bias that keeps a flat surface from shadowing itself.
     #[must_use]
     pub fn receiver_bias(&self) -> f32 {
-        self.fit.receiver_bias
+        self.fit.params.depth_bias
     }
 
     /// Per-frame affine shadow receiver transform shared by all tiles.
@@ -87,6 +132,27 @@ impl FrameShadow {
         &self.fit
     }
 
+    pub(crate) fn cascades(&self) -> bool {
+        self.fit.cascades
+    }
+
+    /// Map the near projection to the left square of the atlas and the
+    /// concentric far projection to the smaller square on the right.
+    pub(crate) fn atlas_projection(projection: &mut ProjectionUBO, far: bool) {
+        let (x, y, translate) = if far {
+            let scale = 1.0 / super::fit::FAR_SCALE as f32;
+            (scale / 3.0, scale / 2.0, 2.0 / 3.0)
+        } else {
+            (2.0 / 3.0, 1.0, -1.0 / 3.0)
+        };
+        for matrix in [&mut projection.matrix, &mut projection.fallback_matrix] {
+            for column in matrix.as_chunks_mut::<4>().0 {
+                column[0] = x * column[0] + translate * column[3];
+                column[1] *= y;
+            }
+        }
+    }
+
     /// Monotonic epoch incremented whenever the shadow map texture or fitted
     /// frustum changes, for `RETAIN_DRAWS` invalidation.
     pub(crate) fn epoch(&self) -> u64 {
@@ -94,18 +160,26 @@ impl FrameShadow {
     }
 }
 
+/// Terrain keeps its identity while the same tiles read the same
+/// elevation images with the same decoding and exaggeration.
+#[derive(PartialEq)]
+struct Casters {
+    terrain: Option<u64>,
+    groups: SmallVec<[SimpleIdentity; 4]>,
+}
+
 /// Owns the renderer's shadow map texture across frames and builds the
 /// depth-only shadow pass when shadows are active.
 #[derive(Default)]
 pub(crate) struct ShadowPass {
-    texture: Option<(Texture, u32)>,
-    last_fit: Option<(ShadowFit, TextureKey)>,
+    texture: Option<(Texture, Size)>,
+    last_fit: Option<(ShadowFit, TextureKey, f64, f64)>,
     epoch: u64,
-    active_size: Option<u32>,
+    active_size: Option<Size>,
     has_casters: bool,
-    /// Whether `texture` already holds cleared (empty) depth from a previous
-    /// pass with no casters, so subsequent empty frames can skip the pass.
-    cleared_empty: bool,
+    /// Revisions of all retained caster groups, including the empty set.
+    requested: Option<Casters>,
+    rendered: Option<Casters>,
 }
 
 impl ShadowPass {
@@ -135,14 +209,23 @@ impl ShadowPass {
             return None;
         }
         let caps = *context.caps();
-        let target_size = if caps.cpu_rasterizer || renderable_size.width.max(renderable_size.height) <= 512 {
+        // With no elevated features, the coarser terrain grid sets the
+        // useful resolution. Save the bandwidth of the full city atlas.
+        let terrain_only = ground.is_some() && content_elevation_m == (0.0, 0.0);
+        let target_size = if terrain_only
+            || caps.cpu_rasterizer
+            || caps.max_texture_size < DEFAULT_MAP_SIZE * 3 / 2
+            || renderable_size.width.max(renderable_size.height) <= 512
+        {
             SMALL_MAP_SIZE
+        } else if view.size().width.min(view.size().height) <= 512 {
+            COMPACT_MAP_SIZE
         } else {
             DEFAULT_MAP_SIZE
         }
         .min(caps.max_texture_size);
 
-        let Some(fit) = ShadowFit::compute(
+        let Some(mut fit) = ShadowFit::compute(
             view,
             light,
             proj_matrix,
@@ -156,41 +239,47 @@ impl ShadowPass {
             return None;
         };
 
-        let map = self.texture(context, target_size);
+        fit.cascades &= target_size % 4 == 0 && target_size + target_size / 2 <= caps.max_texture_size;
+        let width = if fit.cascades { target_size + target_size / 2 } else { target_size };
+        let size = Size::new(width, target_size);
+        let map = self.texture(context, size);
         let key = map.key();
         let changed = match &self.last_fit {
-            Some((prev_fit, prev_key)) => *prev_fit != fit || *prev_key != key,
+            Some((prev_fit, prev_key, scale, transition)) => {
+                *prev_fit != fit
+                    || *prev_key != key
+                    || *scale != view.scale()
+                    || *transition != view.projection_transition()
+            }
             None => true,
         };
         if changed {
             self.epoch = self.epoch.wrapping_add(1);
-            self.last_fit = Some((fit.clone(), key));
+            self.last_fit = Some((fit.clone(), key, view.scale(), view.projection_transition()));
+            self.invalidate();
         }
-        self.active_size = Some(target_size);
+        self.active_size = Some(size);
         self.has_casters = true;
+        self.requested = None;
 
         Some(Rc::new(FrameShadow { map, fit, view: view.clone(), epoch: self.epoch }))
     }
 
-    /// Records whether any layer emitted shadow-caster draws for this frame.
-    pub(crate) fn set_has_casters(&mut self, has_casters: bool) {
-        self.has_casters = has_casters;
-        if has_casters {
-            self.cleared_empty = false;
-        }
+    /// Track the exact draws that produce the atlas, independent of
+    /// camera-only work such as label placement and fading.
+    pub(crate) fn set_casters(&mut self, terrain: Option<u64>, groups: SmallVec<[SimpleIdentity; 4]>) -> bool {
+        self.has_casters = terrain.is_some() || !groups.is_empty();
+        self.requested = Some(Casters { terrain, groups });
+        self.has_casters
     }
 
-    /// Records that the shadow pass encoded cleanly. When no casters drew,
-    /// the shadow map now holds cleared depth so subsequent empty frames can
-    /// skip the pass.
     pub(crate) fn finish_pass(&mut self) {
-        self.cleared_empty = !self.has_casters;
+        self.rendered = self.requested.take();
     }
 
-    /// Marks the shadow map's contents unknown (e.g. after a failed render or
-    /// submission) so the next empty frame clears it again.
+    /// A failed submission leaves the contents of the atlas unknown.
     pub(crate) fn invalidate(&mut self) {
-        self.cleared_empty = false;
+        self.rendered = None;
     }
 
     /// Target formats of the depth-only shadow pass when active and casting.
@@ -201,10 +290,10 @@ impl ShadowPass {
 
     /// Begins the depth-only shadow pass descriptor, creating the GPU texture if
     /// needed. Returns `None` if shadows are inactive, texture creation fails,
-    /// or there are no casters and the shadow map is already cleared empty.
+    /// or a previous frame rendered the same set of retained draws.
     pub(crate) fn pass(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Option<OpenPass> {
         let size = self.active_size?;
-        if !self.has_casters && self.cleared_empty {
+        if self.requested.is_some() && self.requested == self.rendered {
             return None;
         }
         let (texture, _) = self.texture.as_ref()?;
@@ -219,7 +308,7 @@ impl ShadowPass {
             label: "shadow map",
             color: None,
             depth_stencil: Some(DepthStencilAttachment::cleared(depth_id, StoreOp::Store)),
-            size: Size::new(size, size),
+            size,
             targets: TargetFormats::single(None, Some(SHADOW_FORMAT)),
         })
     }
@@ -233,16 +322,16 @@ impl ShadowPass {
         self.texture = None;
         self.active_size = None;
         self.has_casters = false;
-        self.cleared_empty = false;
+        self.invalidate();
     }
 
-    fn texture(&mut self, context: &mut Context, size: u32) -> Texture {
+    fn texture(&mut self, context: &mut Context, size: Size) -> Texture {
         match &self.texture {
             Some((texture, made)) if *made == size => texture.clone(),
             _ => {
-                self.cleared_empty = false;
+                self.invalidate();
                 let texture = context.add_texture_with(|texture| {
-                    texture.set_size(Size::new(size, size));
+                    texture.set_size(size);
                     texture.set_format(SHADOW_FORMAT);
                     texture.set_render_target();
                     texture.set_sampler(SamplerState {
@@ -340,24 +429,29 @@ mod tests {
         let mut pass = ShadowPass::default();
         let light = eval_light(0.6, 1.0);
 
-        // Small viewport -> 1024^2 Depth16Unorm
+        // Small viewport, 1024 and 512 squares
         let (view_sm, proj_sm) = test_view(256, 256);
         let frame_sm = pass
             .update(&mut context, &view_sm, &light, &proj_sm, Size::new(256, 256), None, (0.0, 30.0), true)
             .expect("active shadow");
         assert_eq!(frame_sm.params().texel_size, 1.0 / SMALL_MAP_SIZE as f32);
         let open = pass.pass(&mut gpu, &mut context).expect("shadow pass");
-        assert_eq!(open.size, Size::new(SMALL_MAP_SIZE, SMALL_MAP_SIZE));
+        assert_eq!(open.size, Size::new(SMALL_MAP_SIZE * 3 / 2, SMALL_MAP_SIZE));
         assert_eq!(open.targets, TargetFormats::single(None, Some(TextureFormat::Depth16Unorm)));
 
-        // Full viewport -> 2048^2 Depth16Unorm
+        let (phone, proj) = test_view(390, 844);
+        pass.update(&mut context, &phone, &light, &proj, Size::new(1170, 2532), None, (0.0, 30.0), true);
+        let open = pass.pass(&mut gpu, &mut context).expect("shadow pass");
+        assert_eq!(open.size, Size::new(2304, 1536));
+
+        // Full viewport, 2048 and 1024 squares
         let (view_lg, proj_lg) = test_view(1024, 768);
         let frame_lg = pass
             .update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
             .expect("active shadow");
         assert_eq!(frame_lg.params().texel_size, 1.0 / DEFAULT_MAP_SIZE as f32);
         let open = pass.pass(&mut gpu, &mut context).expect("shadow pass");
-        assert_eq!(open.size, Size::new(DEFAULT_MAP_SIZE, DEFAULT_MAP_SIZE));
+        assert_eq!(open.size, Size::new(DEFAULT_MAP_SIZE * 3 / 2, DEFAULT_MAP_SIZE));
 
         // Disabling releases the texture and bumps epoch
         let prev_epoch = frame_lg.epoch();
@@ -376,6 +470,36 @@ mod tests {
     }
 
     #[test]
+    fn retained_casters_reuse_depth_until_the_draws_or_texture_change() {
+        let mut gpu = FakeGpu::default();
+        let mut context = Context::new(*gpu.caps());
+        let mut pass = ShadowPass::default();
+        let (view, proj) = test_view(800, 600);
+        let light = eval_light(0.6, 1.0);
+        let mut draws = |group, side, terrain| {
+            pass.update(&mut context, &view, &light, &proj, Size::new(side, side), None, (0.0, 100.0), true);
+            pass.set_casters(terrain, smallvec::smallvec![group]);
+            let needed = pass.pass(&mut gpu, &mut context).is_some();
+            if needed {
+                pass.finish_pass();
+            }
+            needed
+        };
+        let first = SimpleIdentity::new();
+        let changed = SimpleIdentity::new();
+        assert!(draws(first, 800, None));
+        assert!(!draws(first, 800, None));
+        assert!(draws(changed, 800, None));
+        assert!(draws(changed, 256, None));
+        assert!(draws(changed, 256, Some(1)));
+        assert!(!draws(changed, 256, Some(1)));
+        assert!(draws(changed, 256, Some(2)));
+        assert!(draws(first, 256, Some(2)));
+        assert!(draws(changed, 256, None));
+        context.tear_down(&mut gpu);
+    }
+
+    #[test]
     fn empty_shadow_pass_clears_once_and_skips_until_casters_or_invalidation() {
         let mut gpu = FakeGpu::default();
         let mut context = Context::new(*gpu.caps());
@@ -389,7 +513,7 @@ mod tests {
             pass.update(&mut context, &view_sm, &light, &proj_sm, Size::new(256, 256), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.targets().is_none());
         assert!(pass.pass(&mut gpu, &mut context).is_some());
         pass.finish_pass();
@@ -399,7 +523,7 @@ mod tests {
             pass.update(&mut context, &view_sm, &light, &proj_sm, Size::new(256, 256), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_none());
 
         // Recreating the texture at a new size forces one clear again.
@@ -407,7 +531,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_some());
         pass.finish_pass();
 
@@ -415,7 +539,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_none());
 
         // Failed submit invalidates the cleared-empty state.
@@ -424,7 +548,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_some());
         pass.finish_pass();
 
@@ -433,7 +557,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(true);
+        pass.set_casters(Some(1), SmallVec::new());
         assert!(pass.targets().is_some());
         assert!(pass.pass(&mut gpu, &mut context).is_some());
         pass.finish_pass();
@@ -442,7 +566,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_some());
         pass.finish_pass();
 
@@ -450,7 +574,7 @@ mod tests {
             pass.update(&mut context, &view_lg, &light, &proj_lg, Size::new(1024, 768), None, (0.0, 30.0), true)
                 .is_some()
         );
-        pass.set_has_casters(false);
+        pass.set_casters(None, SmallVec::new());
         assert!(pass.pass(&mut gpu, &mut context).is_none());
 
         context.tear_down(&mut gpu);

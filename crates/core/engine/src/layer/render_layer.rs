@@ -306,11 +306,11 @@ impl<'a> LayerUpdateParameters<'a> {
     /// The source's tiles, and their indexes in `order`; `None` for a layer
     /// without a source.
     #[must_use]
-    pub(crate) fn tiles(&self, order: TileOrder) -> Option<(FrameSourceTiles<'a>, &'a [usize])> {
+    pub(crate) fn tiles(&self, order: TileOrder, casters: bool) -> Option<(FrameSourceTiles<'a>, &'a [usize])> {
         let source = self.source?;
         Some((
             FrameSourceTiles::new(source.render_tiles(), self.contents, &[], self.occluders),
-            source.tile_order(order),
+            source.tile_order(order, casters),
         ))
     }
 }
@@ -1309,7 +1309,8 @@ impl<L: Layer> Hosted<L> {
             tiles,
             draws,
         );
-        finish_layer_draws(draws, gpu, parameters, tiles.iter().map(|tile| tile.draw_id().to_unwrapped()), occluders);
+        let camera_tiles = tiles.iter().filter(|tile| !tile.shadow_only()).map(|tile| tile.draw_id().to_unwrapped());
+        finish_layer_draws(draws, gpu, parameters, camera_tiles, occluders);
         if is_map {
             // Keep dirty while any tile is fading so the first frame after
             // expiry rebuilds with final opacity instead of reusing a partial fade.
@@ -1331,6 +1332,9 @@ pub(crate) fn finish_layer_draws(
     occluders: &[UnwrappedTileID],
 ) {
     let paint_params = parameters.own_paint_params();
+    if parameters.shadow.as_deref().is_some_and(crate::render::shadow::FrameShadow::cascades) {
+        draws.project_cascades();
+    }
     if occluders.is_empty() {
         draws.finish(gpu, parameters.context, paint_params.as_ref(), draw_tiles);
     } else {
@@ -1756,13 +1760,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
+        let casts_shadow = self.casts_shadow();
         let Hosted { base, values, tiles: map, picked, draws_dirty, layer, .. } = self;
         if !has_tiles::<L>() {
             layer.update(UpdateCx { values, parameters, picked, draws_dirty }, &[]);
             return;
         }
         let start = parameters.found.len();
-        let tiles = match parameters.tiles(L::TILE_ORDER) {
+        let tiles = match parameters.tiles(L::TILE_ORDER, casts_shadow) {
             Some((tiles, order)) => tiles.find::<L>(order, &base.style.base().id, parameters.found),
             None => FrameTiles::new(),
         };

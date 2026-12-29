@@ -217,31 +217,28 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 
 #if defined(SHADOWS)
-    const float3 bias_enu = normal_enu * props.shadow_params.y;
-    const float2 biased_tile_pos = tile_pos + frame_east * bias_enu.x + frame_north * bias_enu.y;
-    const float biased_elev_m = elev_m + bias_enu.z;
     float3 shadow_coord;
 #if defined(PROJECTION_GLOBE)
-    const float3 biased_sphere_offset = anchor_offset
-        + (east * (enu_m.x + bias_enu.x) + north * (enu_m.y + bias_enu.y) + up * biased_elev_m) / GLTF_GLOBE_RADIUS;
     const float3 shadow_globe = drawable.shadow_globe.xyz + float3(
-        dot(props.shadow_globe_row0.xyz, biased_sphere_offset),
-        dot(props.shadow_globe_row1.xyz, biased_sphere_offset),
-        dot(props.shadow_globe_row2.xyz, biased_sphere_offset)
+        dot(props.shadow_globe_row0.xyz, sphere_offset),
+        dot(props.shadow_globe_row1.xyz, sphere_offset),
+        dot(props.shadow_globe_row2.xyz, sphere_offset)
     );
     if (projection.projection_transition > 0.999) {
         shadow_coord = shadow_globe;
     } else {
         const float3 shadow_flat = float3(
-            drawable.shadow_flat.xy + biased_tile_pos * drawable.shadow_flat.zw + props.shadow_flat_z.xy * biased_elev_m,
-            props.shadow_flat_z.w + props.shadow_flat_z.z * biased_elev_m
+            drawable.shadow_flat.x + dot(tile_pos, drawable.shadow_flat.zw),
+            drawable.shadow_flat.y + (tile_pos.y * drawable.shadow_flat.z - tile_pos.x * drawable.shadow_flat.w) * props.shadow_flat_z.x + props.shadow_flat_z.y * elev_m,
+            props.shadow_flat_z.w + props.shadow_flat_z.z * elev_m
         );
         shadow_coord = mix(shadow_flat, shadow_globe, projection.projection_transition);
     }
 #else
     shadow_coord = float3(
-        drawable.shadow_flat.xy + biased_tile_pos * drawable.shadow_flat.zw + props.shadow_flat_z.xy * biased_elev_m,
-        props.shadow_flat_z.w + props.shadow_flat_z.z * biased_elev_m
+        drawable.shadow_flat.x + dot(tile_pos, drawable.shadow_flat.zw),
+        drawable.shadow_flat.y + (tile_pos.y * drawable.shadow_flat.z - tile_pos.x * drawable.shadow_flat.w) * props.shadow_flat_z.x + props.shadow_flat_z.y * elev_m,
+        props.shadow_flat_z.w + props.shadow_flat_z.z * elev_m
     );
 #endif
 #endif
@@ -311,11 +308,8 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]], bool front_facing [[f
         const float3 ambient = props.ambient_light.rgb + hemi * props.ambient_light.w;
         float direct = ndotl * props.light_dir.w;
 #if defined(SHADOWS)
-        if (ndotl > 0.0) {
-            const float bias = props.shadow_params.z + props.shadow_params.w * (1.0 - ndotl);
-            const float occluded = shadow_occluded(in.shadow_coord, bias, shadow_map, shadow_map_sampler);
-            direct *= 1.0 - props.shadow_params.x * occluded;
-        }
+        const float occluded = shadow_occluded(in.shadow_coord, props.shadow_params.z, props.shadow_globe_row0.w, ndotl > 0.0, true, shadow_map, shadow_map_sampler);
+        direct *= 1.0 - props.shadow_params.x * occluded;
 #endif
         lit_lin = base_rgb * (ambient + props.light_color.rgb * direct) + drawable.emissive_and_cutoff.xyz;
     }

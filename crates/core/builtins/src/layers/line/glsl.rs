@@ -110,7 +110,7 @@ macro_rules! finish_raised_line {
     highp vec4 surface = color * (alpha * opacity);
     highp vec4 lighting = mln_light(surface, ndotl, props.lighting_mix);
 #ifdef SHADOWS
-    highp float occlusion = shadow_occluded(v_shadow_coord, shadow.depth_bias);
+    highp float occlusion = shadow_occluded(v_shadow_coord, shadow.depth_bias, shadow.row0.w, ndotl > 0.0, true);
     highp vec3 indirect = mln_light(surface, ndotl * (1.0 - shadow.intensity), 1.0).rgb;
     highp vec3 shadowed = mix(surface.rgb * (1.0 - shadow.ground_darkening), indirect, props.lighting_mix);
     lighting.rgb = mix(lighting.rgb, shadowed, occlusion);

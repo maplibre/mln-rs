@@ -88,6 +88,9 @@ impl RenderOrchestrator {
             });
         }
         if let Some(shadow_targets) = self.shadow_pass.targets() {
+            if let Some(group) = self.terrain.shadow_group() {
+                group.prepare_pipelines(gpu, context, layer_composite, shadow_targets, false, spawn);
+            }
             for layer in &self.layers {
                 layer.visit_shadow_group(&mut |group| {
                     group.prepare_pipelines(gpu, context, layer_composite, shadow_targets, false, spawn);
@@ -299,6 +302,9 @@ impl RenderOrchestrator {
         );
         state.opaque_pass_cutoff = u32::MAX;
         if let Err(error) = parameters.with_pass(gpu, pass, state, |gpu, parameters| {
+            if let Some(group) = self.terrain.shadow_group_mut() {
+                group.render_casters(gpu, parameters);
+            }
             for layer in &mut self.layers {
                 layer.render_shadows(gpu, parameters);
             }
@@ -551,7 +557,7 @@ impl RenderOrchestrator {
         let shadow_wanted = update_parameters.mode != MapMode::Tile
             && *paint_parameters.light.shadow_intensity.uniform() > 0.0
             && *paint_parameters.light.intensity.uniform() > 0.0
-            && layers().any(RenderLayer::casts_shadow);
+            && (frame.terrain || layers().any(RenderLayer::casts_shadow));
         let content_elevation_m = if shadow_wanted {
             let (mut content, raised) = self.content_elevation(frame);
             for source in frame
@@ -648,17 +654,16 @@ impl RenderOrchestrator {
             self.shared.finish_frame();
         }
         if paint_parameters.shadow.is_some() {
-            let mut has_shadow_casters = false;
+            let mut casters = SmallVec::new();
             for layer in &self.layers {
                 layer.visit_shadow_group(&mut |group| {
-                    has_shadow_casters |= group.draws();
+                    if group.draws() {
+                        casters.push(group.caster_revision());
+                    }
                 });
-                if has_shadow_casters {
-                    break;
-                }
             }
-            self.shadow_pass.set_has_casters(has_shadow_casters);
-            if !has_shadow_casters {
+            let terrain = self.terrain.ground().map(|ground| ground.id());
+            if !self.shadow_pass.set_casters(terrain, casters) {
                 paint_parameters.shadow = None;
             }
         }

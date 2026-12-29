@@ -594,6 +594,7 @@ impl Layer for RenderLineLayer {
             {
                 rows.update(res, &binders.interleaved_vertex_buffer);
             }
+            let shadow_only = tile.shadow_only();
             let mask = if raised { tile.mask() } else { &TileMask::Whole };
             let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
             let transform = TileTransform {
@@ -620,7 +621,9 @@ impl Layer for RenderLineLayer {
                         atlases.bind(mesh, res, cx.frame);
                     }
                 }
-                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
+                if !shadow_only {
+                    blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, mask);
+                }
                 let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
                 if cached.map_aligned
                     && let (Some(shadow), Some(caster)) = (depth_passes.shadow, &cached.depth)
@@ -631,6 +634,7 @@ impl Layer for RenderLineLayer {
                     casts = true;
                 }
                 if depth_passes.scene
+                    && !shadow_only
                     && let Some(mesh) = &cached.depth
                 {
                     let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);

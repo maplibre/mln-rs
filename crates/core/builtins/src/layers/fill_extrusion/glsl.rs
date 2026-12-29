@@ -260,12 +260,9 @@ vec2 light_of(vec3 normal, vec3 light, float t, float base, float height) {
 
 #ifdef SHADOWS
 highp vec4 extrusion_shadow_coord(highp vec2 pos, highp float z, vec3 normal, float ndotl) {
-    highp float bias_m = props.shadow_params.y;
-    highp vec2 biased_pos = pos - normal.xy * (bias_m * MLN_drawableVector_shadow_globe.w);
-    highp float biased_z = z + normal.z * bias_m;
     highp vec3 coord = shadow_coord_3d(
-        biased_pos,
-        biased_z,
+        pos,
+        z,
         MLN_drawableVector_shadow_flat,
         props.shadow_flat_z,
         MLN_drawableVector_shadow_globe.xyz,
@@ -374,11 +371,7 @@ void main() {
     r"
 #endif
 #ifdef SHADOWS
-    highp float shadow_weight = 0.0;
-    if (v_shadow_coord.w > 0.0) {
-        highp float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - v_shadow_coord.w);
-        shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, shadow_bias);
-    }
+    highp float shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, props.shadow_params.z, props.shadow_globe_row0.w, v_shadow_coord.w > 0.0, true);
 #endif
 #ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
@@ -737,15 +730,12 @@ void main() {
 
     highp vec4 lighting = v_lighting;
 #ifdef SHADOWS
-    if (v_shadow_coord.w > 0.0) {
-        highp float shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - v_shadow_coord.w);
-        highp float shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, shadow_bias);
+    highp float shadow_weight = props.shadow_params.x * shadow_occluded(v_shadow_coord.xyz, props.shadow_params.z, props.shadow_globe_row0.w, v_shadow_coord.w > 0.0, true);
 #ifdef WALL_OCCLUSION
-        lighting.x *= 1.0 - shadow_weight;
+    lighting.x *= 1.0 - shadow_weight;
 #else
-        lighting = mix(lighting, v_shadow_lighting, shadow_weight);
+    lighting = mix(lighting, v_shadow_lighting, shadow_weight);
 #endif
-    }
 #endif
 #ifdef WALL_OCCLUSION
     highp vec3 lit = lit_color(vec3(1.0), lighting.z, lighting.x, lighting.y, wall_occlusion(v_wall_height));
@@ -893,13 +883,10 @@ void main() {
 #endif
 #endif
 #ifdef SHADOWS
-    highp float bias_m = props.shadow_params.y;
-    highp vec2 biased_pos = pos - normal.xy * (bias_m * MLN_drawableVector_shadow_globe.w);
-    highp float biased_z = z + normal.z * bias_m;
     v_shadow_coord = vec4(
         shadow_coord_3d(
-            biased_pos,
-            biased_z,
+            pos,
+            z,
             MLN_drawableVector_shadow_flat,
             props.shadow_flat_z,
             MLN_drawableVector_shadow_globe.xyz,
@@ -1085,13 +1072,10 @@ void main() {
 #endif
 #endif
 #ifdef SHADOWS
-    highp float bias_m = props.shadow_params.y;
-    highp vec2 biased_pos = at - normal.xy * (bias_m * MLN_drawableVector_shadow_globe.w);
-    highp float biased_z = z + normal.z * bias_m;
     v_shadow_coord = vec4(
         shadow_coord_3d(
-            biased_pos,
-            biased_z,
+            at,
+            z,
             MLN_drawableVector_shadow_flat,
             props.shadow_flat_z,
             MLN_drawableVector_shadow_globe.xyz,

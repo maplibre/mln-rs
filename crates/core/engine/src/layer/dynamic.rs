@@ -1818,11 +1818,20 @@ impl DynamicHosted {
         let mut cx =
             DynamicPrepareCx { base, values, tiles: map, picked, res, frame: &frame, images, targets, paint_resources };
         instance.prepare(&mut cx, tiles, draws);
+        // Plugins submit both camera and light draws for each tile. Keep
+        // offscreen tiles out of camera passes without changing their ABI.
+        if base.evaluation.casts_shadow {
+            let extra: SmallVec<[_; 8]> =
+                tiles.iter().filter(|t| t.tile.shadow_only).map(DynamicFrameTile::draw_id).collect();
+            if !extra.is_empty() {
+                draws.main().exclude_tiles(&extra);
+            }
+        }
         crate::layer::render_layer::finish_layer_draws(
             draws,
             gpu,
             parameters,
-            tiles.iter().map(|tile| tile.draw_id().to_unwrapped()),
+            tiles.iter().filter(|t| !t.tile.shadow_only).map(|tile| tile.draw_id().to_unwrapped()),
             occluders,
         );
     }
@@ -1906,7 +1915,9 @@ impl RenderLayer for DynamicHosted {
             .get_by_layer_type(layer_type.style_type().name())
             .and_then(|p| p.downcast_ref::<DynamicPlacement>());
         let mut frame_tiles: SmallVec<[DynamicFrameTile<'_>; 64]> = SmallVec::new();
-        if let Some((source_tiles, order)) = parameters.tiles(layer_type.config().tile_order) {
+        if let Some((source_tiles, order)) =
+            parameters.tiles(layer_type.config().tile_order, base.evaluation.casts_shadow && placement.is_none())
+        {
             let layer_id = base.style.base().id.as_str();
             for &index in order {
                 let Some(tile) = source_tiles.tile(index) else { continue };

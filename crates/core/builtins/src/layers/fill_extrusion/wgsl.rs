@@ -120,15 +120,12 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     var lighting = in.lighting;
 #ifdef SHADOWS
-    if (in.shadow_coord.w > 0.0) {
-        let shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - in.shadow_coord.w);
-        let shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, shadow_bias);
+    let shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, props.shadow_params.z, props.shadow_globe_row0.w, in.shadow_coord.w > 0.0, true);
 #ifdef WALL_OCCLUSION
-        lighting.x *= 1.0 - shadow_weight;
+    lighting.x *= 1.0 - shadow_weight;
 #else
-        lighting = mix(lighting, in.shadow_lighting, shadow_weight);
+    lighting = mix(lighting, in.shadow_lighting, shadow_weight);
 #endif
-    }
 #endif
 #ifdef WALL_OCCLUSION
     let lit = lit_color(vec3<f32>(1.0), lighting.z, lighting.x, lighting.y, wall_occlusion(in.wall_height));
@@ -216,11 +213,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     r"
 #endif
 #ifdef SHADOWS
-    var shadow_weight = 0.0;
-    if (in.shadow_coord.w > 0.0) {
-        let shadow_bias = props.shadow_params.z + props.shadow_params.w * (1.0 - in.shadow_coord.w);
-        shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, shadow_bias);
-    }
+    let shadow_weight = props.shadow_params.x * shadow_occluded(in.shadow_coord.xyz, props.shadow_params.z, props.shadow_globe_row0.w, in.shadow_coord.w > 0.0, true);
 #endif
 #ifdef WALL_OCCLUSION
 #ifdef ELEVATION_COLOR
@@ -304,7 +297,7 @@ fn light_at(pos: vec2<f32>, projection: ProjectionUBO) -> vec3<f32> {
 }
 
 /// `extrusion_shadow_coord`, the vertex shadow coordinate for a fill extrusion
-/// surface with normal bias applied.
+/// surface at its actual elevation.
 macro_rules! extrusion_shadow_coord {
     () => {
         concat!(
@@ -319,12 +312,9 @@ fn extrusion_shadow_coord(
     drawable: FillExtrusionDrawableUBO,
     projection: ProjectionUBO,
 ) -> vec4<f32> {
-    let bias_m = props.shadow_params.y;
-    let biased_pos = pos - normal.xy * (bias_m * drawable.shadow_globe.w);
-    let biased_z = z + normal.z * bias_m;
     let coord = shadow_coord_3d(
-        biased_pos,
-        biased_z,
+        pos,
+        z,
         drawable.shadow_flat,
         props.shadow_flat_z,
         drawable.shadow_globe.xyz,

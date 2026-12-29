@@ -35,13 +35,15 @@ fn shadow_coord_3d(
         return globe_pos;
     }
     let flat_pos = vec3<f32>(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation,
     );
     return mix(flat_pos, globe_pos, projection.projection_transition);
 #else
     return vec3<f32>(
-        shadow_flat.xy + pos * shadow_flat.zw + shadow_flat_z.xy * elevation,
+        shadow_flat.x + dot(pos, shadow_flat.zw),
+        shadow_flat.y + (pos.y * shadow_flat.z - pos.x * shadow_flat.w) * shadow_flat_z.x + shadow_flat_z.y * elevation,
         shadow_flat_z.w + shadow_flat_z.z * elevation,
     );
 #endif
@@ -76,6 +78,9 @@ pub(crate) const GROUND_SHADOW: WgslSource = WgslSource {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) shadow_coord: vec3<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(1) globe_normal: vec3<f32>,
+#endif
 };
 
 @vertex
@@ -96,6 +101,9 @@ fn main(in: VertexInput) -> VertexOutput {
         props.shadow_globe_row2.xyz,
         projection,
     );
+    #ifdef PROJECTION_GLOBE
+    out.globe_normal = globeSurfaceNormal(pos, pos, projection);
+#endif
     return out;
 }
 "
@@ -105,12 +113,20 @@ fn main(in: VertexInput) -> VertexOutput {
         r"
 struct FragmentInput {
     @location(0) shadow_coord: vec3<f32>,
+#ifdef PROJECTION_GLOBE
+    @location(1) globe_normal: vec3<f32>,
+#endif
 };
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w);
-    let factor = vec3<f32>(1.0) - props.shadow_params.rgb * occluded;
+#ifdef PROJECTION_GLOBE
+    let daylight = smoothstep(0.0, 0.15, mln_globe_ndotl(in.globe_normal));
+#else
+    let daylight = 1.0;
+#endif
+    let occluded = shadow_occluded(in.shadow_coord, props.shadow_params.w, props.shadow_globe_row0.w, daylight > 0.0, false);
+    let factor = vec3<f32>(1.0) - props.shadow_params.rgb * (occluded * daylight);
     return vec4<f32>(factor, 1.0);
 }
 "
