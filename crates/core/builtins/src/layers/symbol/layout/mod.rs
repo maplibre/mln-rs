@@ -465,11 +465,10 @@ impl SymbolLayout {
                         // An empty image name means no image, so it is not an image
                         // dependency.
                         if !image.is_empty() {
-                            cx.need_image_at_scale(
-                                image.id(),
-                                ImageType::Icon,
-                                feature_text_size / 24.0 * this.pixel_ratio,
-                            );
+                            // An inline image starts at its intrinsic size at the bucket zoom.
+                            // Only the change in text size scales it over this zoom interval.
+                            let scale = if current > 0.0 { feature_text_size / current } else { 1.0 };
+                            cx.need_image_at_scale(image.id(), ImageType::Icon, scale * this.pixel_ratio);
                         }
                         formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
                         continue;
