@@ -50,6 +50,9 @@ pub struct RenderTile {
     /// The parts of the tile's extent that should be drawn, omitting sub-tiles
     /// covered by finer rendered tiles.
     pub(crate) mask: TileMask,
+    /// Cached [`TileMask::stamp`] of `mask`, computed once when the render tile
+    /// is constructed so every layer reads it in O(1).
+    mask_stamp: u64,
 }
 
 /// How a render tile fades
@@ -84,6 +87,7 @@ impl RenderTile {
             fade: None,
             fade_parent_only: false,
             mask: TileMask::Whole,
+            mask_stamp: 0,
         }
     }
 
@@ -95,7 +99,8 @@ impl RenderTile {
 
     /// Sets the tile's draw mask.
     pub(crate) fn with_mask(self, mask: TileMask) -> Self {
-        RenderTile { mask, ..self }
+        let mask_stamp = mask.stamp();
+        RenderTile { mask, mask_stamp, ..self }
     }
 
     /// The layer's translation in tile units, rotated for its anchor.
@@ -419,6 +424,12 @@ impl<'a, T: Layer> FrameTile<'a, T> {
     #[must_use]
     pub fn mask(&self) -> &'a TileMask {
         &self.tile.mask
+    }
+
+    /// Cached 64-bit stamp of [`mask`](Self::mask).
+    #[must_use]
+    pub(crate) fn mask_stamp(self) -> u64 {
+        self.tile.mask_stamp
     }
 
     /// The tile as the frame draws it.

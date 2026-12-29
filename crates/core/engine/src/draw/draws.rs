@@ -40,6 +40,7 @@ use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::objects::{DrawAt, DrawBuffers, DrawObjects, Mesh, PipelinePass};
+use crate::draw::projection::{TileTransform, tile_projection_ubo};
 use crate::draw::target::Target;
 use crate::placement::TestedShape;
 use crate::render::layer_composite::{Composite, LayerComposite};
@@ -309,10 +310,12 @@ impl ProgramBlocks {
 }
 
 /// A draw as it was pushed: the index of its program's blocks, its
-/// projection, and where its blocks start in the pushes' bytes.
+/// projection, optional refreshable tile transform, and where its blocks start
+/// in the pushes' bytes.
 struct Pushed {
     program: usize,
     projection: ProjectionUBO,
+    tile_transform: Option<TileTransform>,
     blocks: usize,
 }
 
@@ -353,6 +356,7 @@ impl Pushes {
         &mut self,
         program: &'static Program,
         projection: Option<&ProjectionUBO>,
+        tile_transform: Option<TileTransform>,
         start: usize,
         layouts: &'static [&'static Block],
     ) {
@@ -374,7 +378,12 @@ impl Pushes {
             self.programs.push(ProgramBlocks::of(program));
             self.programs.len() - 1
         });
-        self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
+        self.pushed.push(Pushed {
+            program: index,
+            projection: projection.copied().unwrap_or_default(),
+            tile_transform,
+            blocks: start,
+        });
     }
 
     /// Adds a draw of `program` with `projection`, whose already-validated
@@ -384,7 +393,12 @@ impl Pushes {
             self.programs.push(ProgramBlocks::of(program));
             self.programs.len() - 1
         });
-        self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
+        self.pushed.push(Pushed {
+            program: index,
+            projection: projection.copied().unwrap_or_default(),
+            tile_transform: None,
+            blocks: start,
+        });
     }
 
     /// Makes `bytes` the value of the shared block of the layout `layout`.
@@ -547,6 +561,9 @@ pub struct Group {
     /// The per-draw projections in drawing order, written to `PROJECTION_ID`
     /// during [`upload`](Self::upload) once the pass's layer depth is known.
     projections: Vec<ProjectionUBO>,
+    /// Per-draw [`TileTransform`]s in drawing order when every draw in the
+    /// group was pushed with [`push_tile`](Self::push_tile); empty otherwise.
+    tile_transforms: Vec<TileTransform>,
     /// Whether `projections` changed since the last [`upload`](Self::upload).
     projections_dirty: bool,
     /// The `clip_depth` that `PROJECTION_ID` was last uploaded with.
@@ -591,6 +608,7 @@ impl Default for Group {
             draws: Vec::new(),
             buffers: DrawBuffers::default(),
             projections: Vec::new(),
+            tile_transforms: Vec::new(),
             projections_dirty: false,
             uploaded_clip_depth: None,
             meshes_dirty: false,
@@ -615,7 +633,7 @@ impl Group {
     /// that the mesh's program reads, in its order. The draw's projection,
     /// where its program reads one, is zeros.
     pub fn push<B: DrawBlocks>(&mut self, mesh: &Mesh, draw: Draw, blocks: B) -> &mut Self {
-        self.add(mesh, None, None, None, draw, blocks)
+        self.add(mesh, None, None, None, None, draw, blocks)
     }
 
     /// Adds a draw of `mesh` of the tile `tile` with `projection`, as
@@ -630,7 +648,31 @@ impl Group {
         draw: Draw,
         blocks: B,
     ) -> &mut Self {
-        self.add(mesh, None, Some(tile), Some(projection), draw, blocks)
+        self.add(mesh, None, Some(tile), Some(projection), None, draw, blocks)
+    }
+
+    /// Adds a draw of `mesh` of `tile`, computing its projection from `frame`
+    /// and `transform` and recording `transform` so retained draws can refresh
+    /// their projections across camera-pose changes without re-running
+    /// [`Layer::prepare`](crate::layer::Layer::prepare).
+    pub fn push_tile<B: DrawBlocks>(
+        &mut self,
+        mesh: &Mesh,
+        tile: OverscaledTileID,
+        frame: &LayerFrame<'_>,
+        transform: TileTransform,
+        draw: Draw,
+        blocks: B,
+    ) -> &mut Self {
+        let projection = match (self.pending.last().and_then(Option::as_ref), self.pushes.pushed.last()) {
+            (Some(prev_draw), Some(prev_pushed))
+                if prev_draw.tile == Some(tile) && prev_pushed.tile_transform == Some(transform) =>
+            {
+                prev_pushed.projection
+            }
+            _ => tile_projection_ubo(&tile.to_unwrapped(), frame, transform),
+        };
+        self.add(mesh, None, Some(tile), Some(&projection), Some(transform), draw, blocks)
     }
 
     /// Adds a draw of the ranges `ranges` of `mesh`, by their index among
@@ -646,15 +688,20 @@ impl Group {
         draw: Draw,
         blocks: B,
     ) -> &mut Self {
-        self.add(mesh, Some(ranges), Some(tile), Some(projection), draw, blocks)
+        self.add(mesh, Some(ranges), Some(tile), Some(projection), None, draw, blocks)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal draw builder combining optional range, tile, projection, and transform"
+    )]
     fn add<B: DrawBlocks>(
         &mut self,
         mesh: &Mesh,
         ranges: Option<Range<usize>>,
         tile: Option<OverscaledTileID>,
         projection: Option<&ProjectionUBO>,
+        tile_transform: Option<TileTransform>,
         draw: Draw,
         blocks: B,
     ) -> &mut Self {
@@ -664,7 +711,7 @@ impl Group {
         );
         let start = self.pushes.bytes.len();
         blocks.each_bytes(|block| self.pushes.bytes.extend_from_slice(block));
-        self.pushes.push(mesh.program(), projection, start, B::BLOCKS);
+        self.pushes.push(mesh.program(), projection, tile_transform, start, B::BLOCKS);
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
@@ -795,6 +842,7 @@ impl Group {
         }
         self.draws.clear();
         self.projections.clear();
+        self.tile_transforms.clear();
         self.projections_dirty = false;
         self.uploaded_clip_depth = None;
         self.meshes_dirty = false;
@@ -832,10 +880,17 @@ impl Group {
         if !self.order.is_sorted() {
             self.order.sort_unstable();
         }
+        self.tile_transforms.clear();
         if self.order.is_empty() {
             self.projections.clear();
         } else {
             self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
+            if !self.projections.is_empty()
+                && self.order.iter().all(|&(_, index)| self.pushes.pushed[index].tile_transform.is_some())
+            {
+                self.tile_transforms
+                    .extend(self.order.iter().filter_map(|&(_, index)| self.pushes.pushed[index].tile_transform));
+            }
         }
         let Group { draws, pending, order, stencil_tiles, stencil_runs, .. } = self;
         draws.clear();
@@ -911,6 +966,51 @@ impl Group {
     #[cfg(test)]
     pub(crate) fn meshes(&self) -> impl Iterator<Item = &Mesh> {
         self.draws.iter().map(|draw| &draw.mesh)
+    }
+
+    /// Recomputes every per-draw projection in place from `frame` using the
+    /// [`TileTransform`] recorded by [`push_tile`](Self::push_tile), marking
+    /// projections dirty for [`upload`](Self::upload) without rebuilding draws
+    /// or rewriting other uniform/storage buffers.
+    ///
+    /// Returns `false` if this group has late-depth draws or any draw lacks a
+    /// recorded [`TileTransform`], signaling the caller to rebuild draws.
+    pub(crate) fn refresh_projections(&mut self, frame: &LayerFrame<'_>) -> bool {
+        if self.late_depth.is_some() {
+            return false;
+        }
+        if self.projections.is_empty() {
+            return true;
+        }
+        if self.draws.len() != self.projections.len() || self.tile_transforms.len() != self.projections.len() {
+            return false;
+        }
+        let mut last: Option<(UnwrappedTileID, TileTransform, ProjectionUBO)> = None;
+        for ((draw, projection), &transform) in
+            self.draws.iter_mut().zip(&mut self.projections).zip(&self.tile_transforms)
+        {
+            let Some(tile) = draw.tile else {
+                return false;
+            };
+            let unwrapped = tile.to_unwrapped();
+            let ubo = match last {
+                Some((cached_tile, cached_transform, cached_ubo))
+                    if cached_tile == unwrapped && cached_transform == transform =>
+                {
+                    cached_ubo
+                }
+                _ => {
+                    let computed = tile_projection_ubo(&unwrapped, frame, transform);
+                    last = Some((unwrapped, transform, computed));
+                    computed
+                }
+            };
+            *projection = ubo;
+            draw.clip_depth_patch = ClipDepthPatch::None;
+        }
+        self.projections_dirty = true;
+        self.uploaded_clip_depth = None;
+        true
     }
 
     /// Writes the per-draw projections (patching `depth_offset` for draws
@@ -1370,6 +1470,12 @@ impl Draws {
         self.frame_targets > 0
     }
 
+    /// Whether the main group currently clips any draw to tile stencil masks.
+    #[must_use]
+    pub(crate) fn clips_tiles(&self) -> bool {
+        self.main.stencil_tiles().is_some()
+    }
+
     /// Whether the draws lend backend commands at any point in the frame.
     #[must_use]
     pub(crate) fn lends_any(&self) -> bool {
@@ -1462,6 +1568,17 @@ impl Draws {
         {
             visit(shadow);
         }
+    }
+
+    /// Refreshes per-draw projections in place for retained map draws across a
+    /// camera-pose change. Returns `false` if the layer has shadow-caster or
+    /// offscreen-target draws or if any main-group draw lacks a recorded
+    /// [`TileTransform`].
+    pub(crate) fn refresh_projections(&mut self, frame: &LayerFrame<'_>) -> bool {
+        if self.shadow.is_some() || self.frame_targets > 0 {
+            return false;
+        }
+        self.main.refresh_projections(frame)
     }
 
     /// Uploads the meshes of the groups' draws: those into the frame's
@@ -1883,6 +2000,114 @@ mod tests {
             group.upload(gpu, context, None);
             assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::None);
             assert_eq!(group.projections[0].depth_offset, 0.25);
+        });
+    }
+
+    #[test]
+    fn refresh_projections_updates_tile_draws_and_reapplies_clip_depth() {
+        use crate::camera::transform::Transform;
+        use crate::camera::{CameraOptions, ConstrainMode};
+        use crate::render::light::EvaluatedLight;
+        use crate::render::paint_parameters::TransformParameters;
+
+        with_context(|gpu, context| {
+            fn make_frame<'a>(
+                view: &'a View,
+                tp: &'a TransformParameters,
+                light: &'a EvaluatedLight,
+                clip_depth: crate::camera::ClipDepthRange,
+            ) -> LayerFrame<'a> {
+                LayerFrame {
+                    view,
+                    transform_params: tp,
+                    camera_moving: true,
+                    light,
+                    pixel_ratio: 1.0,
+                    renderable_size: Size::new(512, 512),
+                    pixels_to_gl_units: [2.0 / 512.0, -2.0 / 512.0],
+                    terrain: false,
+                    fog: false,
+                    composites_with_frame_depth: false,
+                    ground: None,
+                    shadow: None,
+                    time_point: None,
+                    placement_fade: 1.0,
+                    collision_shapes: &[],
+                    clip_depth,
+                    into: DrawsInto::Map,
+                }
+            }
+
+            let mesh = test_mesh(context, &TEST_CLIP_DEPTH_PROGRAM);
+            let tile = OverscaledTileID::new(12, 0, mln_style::tile_id::CanonicalTileID::new(12, 655, 1583));
+            let transform_cfg = TileTransform {
+                translate: [8.0, -4.0],
+                anchor: mln_style::types::TranslateAnchorType::Viewport,
+                ..TileTransform::NONE
+            };
+            let light = EvaluatedLight::default();
+            let clip_depth = context.caps().clip_depth;
+
+            let mut cam = Transform::new(ConstrainMode::HeightOnly);
+            cam.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
+            cam.resize(mln_style::size::Size::new(512, 512)).unwrap();
+            cam.jump_to(&CameraOptions {
+                center: Some(mln_style::geo::LatLng::new(37.77, -122.42).unwrap()),
+                zoom: Some(12.0),
+                bearing: Some(15.0),
+                pitch: Some(30.0),
+                ..Default::default()
+            });
+            let view1 = cam.view().clone();
+            let tp1 = TransformParameters::new(&view1);
+            let frame1 = make_frame(&view1, &tp1, &light, clip_depth);
+
+            let mut group = Group::default();
+            let depth = ClipLayerDepth { depth_range_size: 0.9, current_layer: 3 };
+            group.push_tile(
+                &mesh,
+                tile,
+                &frame1,
+                transform_cfg,
+                Draw {
+                    order: 0,
+                    depth: Depth::Layer { sub_layer: SubLayer::L1, mask: DepthMaskType::ReadOnly },
+                    ..Draw::DEFAULT
+                },
+                (),
+            );
+            group.finish(gpu, context, None, []);
+            group.upload(gpu, context, Some(depth));
+
+            // Change pose (bearing + pitch + center) and refresh projections in place.
+            cam.jump_to(&CameraOptions {
+                center: Some(mln_style::geo::LatLng::new(37.78, -122.41).unwrap()),
+                bearing: Some(120.0),
+                pitch: Some(60.0),
+                ..Default::default()
+            });
+            let view2 = cam.view().clone();
+            let tp2 = TransformParameters::new(&view2);
+            let frame2 = make_frame(&view2, &tp2, &light, clip_depth);
+
+            assert!(group.refresh_projections(&frame2));
+            let expected = tile_projection_ubo(&tile.to_unwrapped(), &frame2, transform_cfg);
+            assert_eq!(group.projections[0], expected);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::None);
+
+            // Upload re-applies clip layer depth onto the refreshed projection.
+            group.upload(gpu, context, Some(depth));
+            let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, SubLayer::L1);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::FixedViewport);
+            assert_eq!(group.projections[0].depth_offset, expected_z);
+            assert_eq!(group.projections[0].matrix, expected.matrix);
+            assert_eq!(group.projections[0].translate, expected.translate);
+
+            // A draw pushed with push_at (no TileTransform) signals fallback to rebuild.
+            let mut fixed_group = Group::default();
+            fixed_group.push_at(&mesh, tile, &expected, Draw::DEFAULT, ());
+            fixed_group.finish(gpu, context, None, []);
+            assert!(!fixed_group.refresh_projections(&frame2));
         });
     }
 

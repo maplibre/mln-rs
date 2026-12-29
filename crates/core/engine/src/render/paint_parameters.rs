@@ -354,9 +354,13 @@ pub struct PaintParameters<'a> {
 /// its previous frame's draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DrawFrameEpochs {
-    /// Camera view, target size, pixel ratio, moving flag, terrain flag,
-    /// frame depth compositing, or a failed previous submission.
+    /// Non-pose camera view (zoom, size, fov, projection, etc.), pixel scale,
+    /// target size, pixel ratio, moving flag, terrain flag, frame depth
+    /// compositing, or a failed previous submission.
     pub(crate) base: u64,
+    /// Camera pose (center, bearing, pitch, roll) changed (also advances
+    /// whenever `base` advances).
+    pub(crate) pose: u64,
     /// Evaluated light changed.
     pub(crate) light: u64,
     /// Terrain ground elevation or depth texture changed.

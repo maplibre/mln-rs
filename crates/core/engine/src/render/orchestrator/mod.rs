@@ -62,6 +62,7 @@ const JOBS_WITHOUT_THREADS: usize = 8;
 /// [`DrawFrameEpochs`] once per frame rather than per layer.
 pub(super) struct DrawFrameState {
     pub(super) view: View,
+    pub(super) pixel_scale_bits: u64,
     pub(super) pixel_ratio_bits: u32,
     pub(super) renderable_size: mln_gfx::Size,
     pub(super) camera_moving: bool,
@@ -190,6 +191,7 @@ impl RenderOrchestrator {
     /// failed frame submission.
     pub(crate) fn invalidate_layer_draws(&mut self) {
         self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+        self.draw_epochs.pose = self.draw_epochs.pose.wrapping_add(1);
         self.draw_frame_state = None;
     }
 

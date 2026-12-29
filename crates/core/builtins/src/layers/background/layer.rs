@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use mln_engine::draw::globe::tile_mesh;
-use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::projection::TileTransform;
 use mln_engine::draw::{
     Depth, Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, PatternLease, Resources,
     SubLayer, Textures, Uniforms, VertexBuffer,
@@ -14,7 +14,6 @@ use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::image::StyleImage;
@@ -144,17 +143,15 @@ impl RenderBackgroundLayer {
         })
     }
 
-    /// The block of the draw of `tile_id` (for a pattern layer), and its projection.
-    fn uniforms(
+    /// The block of the draw of `tile_id` (for a pattern layer).
+    fn pattern_drawable(
         tile_id: &OverscaledTileID,
         pattern: bool,
         frame: &LayerFrame<'_>,
-    ) -> (Option<BackgroundPatternDrawableUBO>, ProjectionUBO) {
-        let tile_id = tile_id.to_unwrapped();
-        let projection = tile_projection_ubo(&tile_id, frame, TileTransform::NONE);
-        let draw_ubo = pattern.then(|| {
-            let state = frame.view;
-            let int_zoom = state.integer_zoom();
+    ) -> Option<BackgroundPatternDrawableUBO> {
+        pattern.then(|| {
+            let tile_id = tile_id.to_unwrapped();
+            let int_zoom = frame.view.integer_zoom();
             let (pixel_coord_upper, pixel_coord_lower) = pattern_pixel_coord(&tile_id, int_zoom);
             let pix_to_tile = tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
             BackgroundPatternDrawableUBO {
@@ -165,8 +162,7 @@ impl RenderBackgroundLayer {
                 pad2: 0.0,
                 pad3: 0.0,
             }
-        });
-        (draw_ubo, projection)
+        })
     }
 }
 
@@ -179,6 +175,7 @@ impl Layer for RenderBackgroundLayer {
     type Style = Background;
     type Input = NoTiles;
     const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
     fn crossfades(values: &LayerValues<Background>) -> bool {
         !values.transitioning.background_pattern.is_undefined()
             || values.transitioning.background_pattern.has_transition()
@@ -268,12 +265,12 @@ impl Layer for RenderBackgroundLayer {
                 ..Draw::DEFAULT
             };
             let group = out.main();
-            match Self::uniforms(&tile_id, has_pattern, frame) {
-                (None, projection) => {
-                    group.push_at(&cached.mesh, tile_id, &projection, draw, ());
+            match Self::pattern_drawable(&tile_id, has_pattern, frame) {
+                None => {
+                    group.push_tile(&cached.mesh, tile_id, frame, TileTransform::NONE, draw, ());
                 }
-                (Some(block), projection) => {
-                    group.push_at(&cached.mesh, tile_id, &projection, draw, block);
+                Some(block) => {
+                    group.push_tile(&cached.mesh, tile_id, frame, TileTransform::NONE, draw, block);
                 }
             }
         }

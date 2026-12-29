@@ -295,6 +295,38 @@ impl View {
         &self.0.params
     }
 
+    /// Whether `self` and `other` agree on everything except camera pose
+    /// (center, bearing, pitch, roll).
+    #[must_use]
+    pub(crate) fn same_non_pose(&self, other: &Self) -> bool {
+        let ViewParams {
+            size,
+            padding,
+            frustum_offset,
+            north_orientation,
+            center_clamped_to_ground,
+            camera_projection,
+            projection,
+            pose: Pose { focus, center_point: _, center_altitude, scale, bearing: _, pitch: _, roll: _, fov },
+            terrain_min_elevation,
+            min_content_elevation,
+        } = self.params();
+        let other = other.params();
+        *size == other.size
+            && *padding == other.padding
+            && *frustum_offset == other.frustum_offset
+            && *north_orientation == other.north_orientation
+            && *center_clamped_to_ground == other.center_clamped_to_ground
+            && *camera_projection == other.camera_projection
+            && *projection == other.projection
+            && *terrain_min_elevation == other.terrain_min_elevation
+            && *min_content_elevation == other.min_content_elevation
+            && *focus == other.pose.focus
+            && *center_altitude == other.pose.center_altitude
+            && *scale == other.pose.scale
+            && *fov == other.pose.fov
+    }
+
     /// This view with its far plane extended to cover content down to
     /// `min_content_elevation` meters below ground (0 or lower).
     #[must_use]

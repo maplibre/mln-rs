@@ -1,4 +1,4 @@
-use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::projection::TileTransform;
 use mln_engine::draw::rows::FeatureRows;
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
@@ -12,7 +12,6 @@ use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
-use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{Program, Variants};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
@@ -292,13 +291,21 @@ enum FillBlocks {
 
 impl FillBlocks {
     /// Pushes `draw` of `mesh` of the tile `tile`, with the blocks and
-    /// `projection`, into `group`.
-    fn push(self, group: &mut Group, mesh: &Mesh, tile: OverscaledTileID, projection: &ProjectionUBO, draw: Draw) {
+    /// `transform`, into `group`.
+    fn push(
+        self,
+        group: &mut Group,
+        mesh: &Mesh,
+        tile: OverscaledTileID,
+        frame: &LayerFrame<'_>,
+        transform: TileTransform,
+        draw: Draw,
+    ) {
         match self {
-            FillBlocks::Fill(drawable) => group.push_at(mesh, tile, projection, draw, drawable),
-            FillBlocks::Outline(drawable) => group.push_at(mesh, tile, projection, draw, drawable),
+            FillBlocks::Fill(drawable) => group.push_tile(mesh, tile, frame, transform, draw, drawable),
+            FillBlocks::Outline(drawable) => group.push_tile(mesh, tile, frame, transform, draw, drawable),
             FillBlocks::Pattern(drawable, tile_props) => {
-                group.push_at(mesh, tile, projection, draw, (drawable, tile_props))
+                group.push_tile(mesh, tile, frame, transform, draw, (drawable, tile_props))
             }
         };
     }
@@ -536,7 +543,7 @@ pub(crate) struct RenderFillLayer {
 /// Uniform data computed once per tile and shared across its fill and outline
 /// draws.
 struct FillTileUniforms<'t> {
-    projection: ProjectionUBO,
+    transform: TileTransform,
     zoom: f32,
     corner_distance: f32,
     opacity_t: f32,
@@ -546,7 +553,7 @@ struct FillTileUniforms<'t> {
 }
 
 impl<'t> FillTileUniforms<'t> {
-    /// Computes the per-tile projection, corner distance, and (for pattern
+    /// Computes the per-tile transform, corner distance, and (for pattern
     /// layers) pattern coordinate and atlas-lookup uniforms once.
     fn new(
         layer_id: &str,
@@ -564,15 +571,11 @@ impl<'t> FillTileUniforms<'t> {
             * bucket.bucket.units_per_meter) as f32;
         let opacity_t = binders.fill_opacity.interpolation_factor(zoom);
 
-        let projection = tile_projection_ubo(
-            &tile_id,
-            frame,
-            TileTransform {
-                translate: *evaluated.fill_translate.uniform(),
-                anchor: *evaluated.fill_translate_anchor.uniform(),
-                ..TileTransform::NONE
-            },
-        );
+        let transform = TileTransform {
+            translate: *evaluated.fill_translate.uniform(),
+            anchor: *evaluated.fill_translate_anchor.uniform(),
+            ..TileTransform::NONE
+        };
 
         let row_layout = cached.row_layout;
         let pattern = cached.pattern.then(|| {
@@ -611,7 +614,7 @@ impl<'t> FillTileUniforms<'t> {
             (drawable, tile_props)
         });
 
-        FillTileUniforms { projection, zoom, corner_distance, opacity_t, binders, row_layout, pattern }
+        FillTileUniforms { transform, zoom, corner_distance, opacity_t, binders, row_layout, pattern }
     }
 
     /// The blocks of `draw`, the fill or the `outline`. `None` for a pattern
@@ -669,6 +672,7 @@ impl Layer for RenderFillLayer {
     type Style = Fill;
     type Input = Features<PatternLayout<FillLayoutSpec>>;
     const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
     fn crossfades(values: &LayerValues<Fill>) -> bool {
         !values.transitioning.fill_pattern.is_undefined() || values.transitioning.fill_pattern.has_transition()
     }
@@ -866,7 +870,7 @@ impl Layer for RenderFillLayer {
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, &mut cx.res, cx.frame);
                 }
-                blocks.push(out.main(), &draw.mesh, tile_id, &uniforms.projection, tile_draw);
+                blocks.push(out.main(), &draw.mesh, tile_id, cx.frame, uniforms.transform, tile_draw);
             }
         }
 

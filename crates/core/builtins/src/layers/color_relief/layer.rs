@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use half::f16;
 use half::slice::HalfFloatSliceExt as _;
-use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
+use mln_engine::draw::projection::TileTransform;
 use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
     DemContents, DemTiles, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -399,6 +399,7 @@ impl Layer for RenderColorReliefLayer {
     type Tile = ReliefTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
 
     fn new(values: &LayerValues<ColorRelief>) -> Self {
         let mut layer = RenderColorReliefLayer {
@@ -559,10 +560,9 @@ impl Layer for RenderColorReliefLayer {
             for (slot, texture) in textures {
                 cached.mesh.set_texture(res, slot, Some(texture));
             }
-            let projection = tile_projection_ubo(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
             cached.mesh.set_color_mode(res, color_mode);
             let draw = Draw { order: cached.mesh.seq(), ..draw };
-            out.main().push_at(&cached.mesh, tile_id, &projection, draw, cached.tile_props);
+            out.main().push_tile(&cached.mesh, tile_id, cx.frame, TileTransform::NONE, draw, cached.tile_props);
         }
 
         let props = ColorReliefEvaluatedPropsUBO {

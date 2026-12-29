@@ -97,8 +97,11 @@ impl ChangedBuckets {
 /// generations of their mask or mesh and of their DEM's border.
 pub(crate) type MadeFrom = (SimpleIdentity, [u64; 2]);
 
+/// Sentinel mask stamp distinct from every value [`TileMask::stamp`] can
+/// return (`0` for `Whole`, `1` for `Empty`, and `>= 1 << 63` for `Parts`).
+const UNSET_MASK_STAMP: u64 = 2;
+
 /// What the engine keeps of a tile a layer draws, whatever the layer's type.
-#[derive(Default)]
 struct TileState {
     /// What the tile's value was made from, `None` until the engine first
     /// sees the tile show the layer something.
@@ -108,6 +111,20 @@ struct TileState {
     /// Whether `Layer::tile` has already been called for the current
     /// `made_from` and layer evaluation (including when it returned `None`).
     tile_built: bool,
+    /// The tile's last observed [`TileMask::stamp`](crate::tile_store::tile_mask::TileMask::stamp),
+    /// or [`UNSET_MASK_STAMP`] before the tile has been checked.
+    mask_stamp: u64,
+}
+
+impl Default for TileState {
+    fn default() -> Self {
+        TileState {
+            made_from: None,
+            changes: BucketChanges::default(),
+            tile_built: false,
+            mask_stamp: UNSET_MASK_STAMP,
+        }
+    }
 }
 
 /// The frame's tiles a layer draws, in id order, each with its
@@ -448,6 +465,17 @@ impl<'a, T> TileEntry<'a, T> {
     /// Records that `Layer::tile` has been called for this tile.
     pub(crate) fn mark_tile_built(&mut self) {
         self.state.tile_built = true;
+    }
+
+    /// Records the tile's current draw mask stamp, returning whether it
+    /// changed since the previous frame.
+    pub(crate) fn update_mask(&mut self, stamp: u64) -> bool {
+        if self.state.mask_stamp == stamp {
+            false
+        } else {
+            self.state.mask_stamp = stamp;
+            true
+        }
     }
 
     /// Whether the tile's bucket has pending vertex-data changes.

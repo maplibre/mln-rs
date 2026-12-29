@@ -453,6 +453,7 @@ impl RenderOrchestrator {
     /// Compares this frame's draw-wide inputs against the previous frame and
     /// advances the corresponding epochs in `self.draw_epochs`.
     fn advance_draw_epochs(&mut self, paint_parameters: &PaintParameters<'_>) {
+        let pixel_scale_bits = paint_parameters.transform_params.pixel_scale.to_bits();
         let pixel_ratio_bits = paint_parameters.pixel_ratio.to_bits();
         let current_ground = paint_parameters.ground.as_ref().map(|ground| {
             (std::sync::Arc::downgrade(ground.elevation()), ground.depth().map(crate::draw::store::Shared::key))
@@ -472,20 +473,26 @@ impl RenderOrchestrator {
         };
         let current_shadow_epoch = paint_parameters.shadow.as_ref().map_or(0, |shadow| shadow.epoch());
         if let Some(prev) = &mut self.draw_frame_state {
-            if prev.view != *paint_parameters.view()
+            let base_changed = !prev.view.same_non_pose(paint_parameters.view())
+                || prev.pixel_scale_bits != pixel_scale_bits
                 || prev.pixel_ratio_bits != pixel_ratio_bits
                 || prev.renderable_size != paint_parameters.renderable_size
                 || prev.camera_moving != paint_parameters.camera_moving
                 || prev.terrain != paint_parameters.terrain
-                || prev.composites_with_frame_depth != paint_parameters.composites_with_frame_depth
-            {
+                || prev.composites_with_frame_depth != paint_parameters.composites_with_frame_depth;
+            let view_changed = base_changed || prev.view != *paint_parameters.view();
+            if base_changed {
                 self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
-                prev.view = paint_parameters.view().clone();
+                prev.pixel_scale_bits = pixel_scale_bits;
                 prev.pixel_ratio_bits = pixel_ratio_bits;
                 prev.renderable_size = paint_parameters.renderable_size;
                 prev.camera_moving = paint_parameters.camera_moving;
                 prev.terrain = paint_parameters.terrain;
                 prev.composites_with_frame_depth = paint_parameters.composites_with_frame_depth;
+            }
+            if view_changed {
+                self.draw_epochs.pose = self.draw_epochs.pose.wrapping_add(1);
+                prev.view = paint_parameters.view().clone();
             }
             if !same_ground(&prev.ground) {
                 self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
@@ -497,10 +504,12 @@ impl RenderOrchestrator {
             }
         } else {
             self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+            self.draw_epochs.pose = self.draw_epochs.pose.wrapping_add(1);
             self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
             self.draw_epochs.shadow = self.draw_epochs.shadow.wrapping_add(1);
             self.draw_frame_state = Some(super::DrawFrameState {
                 view: paint_parameters.view().clone(),
+                pixel_scale_bits,
                 pixel_ratio_bits,
                 renderable_size: paint_parameters.renderable_size,
                 camera_moving: paint_parameters.camera_moving,

@@ -123,6 +123,38 @@ impl Layer for RetainedProbeLayer {
     }
 }
 
+/// A probe layer that also retains draws across camera-pose changes
+/// (`RETAIN_ACROSS_POSE = true`).
+struct PoseRetainedProbeStyle;
+
+impl StyleLayerType for PoseRetainedProbeStyle {
+    const INFO: LayerTypeInfo = LayerTypeInfo::borrowed("test.pose-retained-probe", SourceKind::None, false);
+
+    type LayoutProperties = NoProperties;
+    type PaintProperties = NoProperties;
+    type Extra = ProbeHandle;
+}
+
+struct PoseRetainedProbeLayer {
+    state: ProbeHandle,
+}
+
+impl Layer for PoseRetainedProbeLayer {
+    type Style = PoseRetainedProbeStyle;
+    type Input = NoTiles;
+    type Tile = ();
+    const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
+
+    fn new(values: &LayerValues<Self::Style>) -> Self {
+        PoseRetainedProbeLayer { state: values.style.extra.clone() }
+    }
+
+    fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], _out: &mut Draws) {
+        self.state.0.lock().prepare_times.push(cx.frame.time_point());
+    }
+}
+
 /// A raster-tiled layer with `RETAIN_DRAWS = true` and a 300ms tile fade,
 /// recording each `prepare` call's observed opacity (`fade.shown` or `1.0`).
 struct FadingRasterStyle;
@@ -207,6 +239,7 @@ impl Harness {
         mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
         builder.add_layer_type::<ProbeLayer>().unwrap();
         builder.add_layer_type::<RetainedProbeLayer>().unwrap();
+        builder.add_layer_type::<PoseRetainedProbeLayer>().unwrap();
         builder.add_layer_type::<DefaultEvalLayer>().unwrap();
         let registry = builder.build();
         let renderer = TestRenderer::with_registry(Size::new(64, 64), Arc::clone(&registry), &crate::tests::pool());
@@ -408,6 +441,48 @@ fn retained_draws_skip_prepare_until_frame_or_layer_changes() {
     harness.frame(MapMode::Continuous, Some(t4));
     harness.set_visibility("retained", VisibilityType::Visible);
     harness.frame(MapMode::Continuous, Some(t4));
+    assert_eq!(handle.0.lock().prepare_times.len(), 3);
+}
+
+#[test]
+fn pose_retained_draws_skip_prepare_across_pose_and_invalidate_on_zoom_or_restyle() {
+    let mut harness = Harness::new();
+    let handle = ProbeHandle::default();
+    let mut layer_style = LayerStyle::<PoseRetainedProbeStyle>::new("pose-retained".to_owned(), String::new());
+    layer_style.extra = handle.clone();
+    let layer = StyleLayer::from_style(Arc::new(layer_style), harness.registry.style());
+    harness.style.apply(Edit::AddLayer { layer, before: None }).unwrap();
+
+    let start = crate::tests::start_time();
+    harness.frame(MapMode::Continuous, Some(start));
+    assert_eq!(handle.0.lock().prepare_times.len(), 1);
+
+    // Changing center, bearing, pitch, and roll keeps retained draws without re-preparing.
+    harness.transform.jump_to(&CameraOptions {
+        center: Some(mln_style::geo::LatLng::new(10.0, 20.0).unwrap()),
+        bearing: Some(45.0),
+        pitch: Some(50.0),
+        roll: Some(5.0),
+        ..Default::default()
+    });
+    harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(16)));
+    assert_eq!(handle.0.lock().prepare_times.len(), 1);
+
+    // Changing zoom invalidates retained draws and re-runs prepare.
+    harness.transform.jump_to(&CameraOptions { zoom: Some(3.0), ..Default::default() });
+    harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(32)));
+    assert_eq!(handle.0.lock().prepare_times.len(), 2);
+
+    // Subsequent pose change at the new zoom skips prepare again.
+    harness.transform.jump_to(&CameraOptions { bearing: Some(180.0), pitch: Some(60.0), ..Default::default() });
+    harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(48)));
+    assert_eq!(handle.0.lock().prepare_times.len(), 2);
+
+    // Restyling invalidates retained draws.
+    harness.set_visibility("pose-retained", VisibilityType::None);
+    harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(64)));
+    harness.set_visibility("pose-retained", VisibilityType::Visible);
+    harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(80)));
     assert_eq!(handle.0.lock().prepare_times.len(), 3);
 }
 

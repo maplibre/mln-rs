@@ -17,6 +17,7 @@ use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{ShaderKey, TextureFormat};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
+use mln_gfx::shaders::block::DrawBlocks;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Variants;
 use mln_gfx::texture2d::SamplerState;
@@ -208,6 +209,28 @@ impl<'a> DepthPasses<'a> {
     }
 }
 
+/// How a line draw supplies its projection: a precomputed UBO for raised/depth
+/// draws, or a [`TileTransform`] recorded via [`Group::push_tile`] for
+/// pose-retained planar draws.
+#[derive(Clone, Copy)]
+enum LineProjection<'a> {
+    Explicit(&'a ProjectionUBO),
+    Tile(&'a LayerFrame<'a>, TileTransform),
+}
+
+impl LineProjection<'_> {
+    fn push<B: DrawBlocks>(self, group: &mut Group, mesh: &Mesh, tile: OverscaledTileID, draw: Draw, blocks: B) {
+        match self {
+            Self::Explicit(projection) => {
+                group.push_at(mesh, tile, projection, draw, blocks);
+            }
+            Self::Tile(frame, transform) => {
+                group.push_tile(mesh, tile, frame, transform, draw, blocks);
+            }
+        }
+    }
+}
+
 /// The blocks of a draw, of the program of its line type.
 #[derive(Clone, Copy)]
 enum LineBlocks {
@@ -224,7 +247,7 @@ impl LineBlocks {
         group: &mut Group,
         mesh: &Mesh,
         tile: OverscaledTileID,
-        projection: &ProjectionUBO,
+        projection: LineProjection<'_>,
         draw: Draw,
         clips: &[TileClip],
     ) {
@@ -234,19 +257,19 @@ impl LineBlocks {
                     drawable.tile_part = clip.part;
                     drawable.tile_mask_0 = clip.mask_0;
                     drawable.tile_mask_1 = clip.mask_1;
-                    group.push_at(mesh, tile, projection, draw, drawable);
+                    projection.push(group, mesh, tile, draw, drawable);
                 }
                 LineBlocks::Pattern(mut drawable, props) => {
                     drawable.tile_part = clip.part;
                     drawable.tile_mask_0 = clip.mask_0;
                     drawable.tile_mask_1 = clip.mask_1;
-                    group.push_at(mesh, tile, projection, draw, (drawable, props));
+                    projection.push(group, mesh, tile, draw, (drawable, props));
                 }
                 LineBlocks::Sdf(mut drawable, props) => {
                     drawable.tile_part = clip.part;
                     drawable.tile_mask_0 = clip.mask_0;
                     drawable.tile_mask_1 = clip.mask_1;
-                    group.push_at(mesh, tile, projection, draw, (drawable, props));
+                    projection.push(group, mesh, tile, draw, (drawable, props));
                 }
             }
         }
@@ -420,6 +443,7 @@ impl Layer for RenderLineLayer {
     type Style = Line;
     type Input = Features<PatternLayout<LineLayoutSpec>>;
     const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
     fn crossfades(values: &LayerValues<Line>) -> bool {
         !values.transitioning.line_pattern.is_undefined()
             || values.transitioning.line_pattern.has_transition()
@@ -613,10 +637,6 @@ impl Layer for RenderLineLayer {
             let receiver =
                 shadow.filter(|_| cached.map_aligned).map_or_default(|s| s.tile_receiver(&tile.tile_id, transform));
             if let Some(blocks) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res, receiver) {
-                // Keep zero-height lines above the globe and a stroke
-                // above the depth of a casing drawn before a volume.
-                let bias = if raised { -SCENE_DEPTH_SETBACK } else { 0.0 };
-                let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, raised, bias);
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
@@ -629,21 +649,43 @@ impl Layer for RenderLineLayer {
                         atlases.bind(mesh, res, cx.frame);
                     }
                 }
-                blocks.push(out.main(), &cached.mesh, tile_id, &projection, draw, &clips);
+                if raised {
+                    // Keep zero-height lines above the globe and a stroke
+                    // above the depth of a casing drawn before a volume.
+                    let projection =
+                        tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, -SCENE_DEPTH_SETBACK);
+                    blocks.push(out.main(), &cached.mesh, tile_id, LineProjection::Explicit(&projection), draw, &clips);
+                } else {
+                    blocks.push(
+                        out.main(),
+                        &cached.mesh,
+                        tile_id,
+                        LineProjection::Tile(cx.frame, transform),
+                        draw,
+                        &clips,
+                    );
+                }
                 let depth = Depth::Volume { mask: DepthMaskType::ReadWrite };
                 if cached.map_aligned
                     && let (Some(shadow), Some(caster)) = (depth_passes.shadow, &cached.depth)
                 {
                     let projection = shadow.caster_projection(&tile.tile_id, transform);
                     let cast = Draw { order: caster.seq(), opaque: true, depth, ..draw };
-                    blocks.push(out.shadow(), caster, tile_id, &projection, cast, &clips);
+                    blocks.push(out.shadow(), caster, tile_id, LineProjection::Explicit(&projection), cast, &clips);
                     casts = true;
                 }
                 if depth_passes.scene
                     && let Some(mesh) = &cached.depth
                 {
                     let projection = tile_projection_ubo_with_depth(&tile.tile_id, cx.frame, transform, true, 0.0);
-                    blocks.push(out.late_depth(), mesh, tile_id, &projection, Draw { depth, ..draw }, &clips);
+                    blocks.push(
+                        out.late_depth(),
+                        mesh,
+                        tile_id,
+                        LineProjection::Explicit(&projection),
+                        Draw { depth, ..draw },
+                        &clips,
+                    );
                 }
             }
         }
@@ -686,7 +728,7 @@ impl Layer for RenderLineLayer {
     /// with when its bucket has no per-feature patterns, and drops the
     /// textures of the patterns that it added before and not now. A layer
     /// with a `line-pattern` draws no dashes.
-    fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
+    fn update(&mut self, mut cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
         if !cx.values.transitioning.line_pattern.is_undefined() {
             self.dashes.drop_unused();
             return;
@@ -718,6 +760,9 @@ impl Layer for RenderLineLayer {
             }
         }
         self.dashes.drop_unused();
+        if self.dashes.has_pending_upload() {
+            cx.mark_draws_dirty();
+        }
     }
 
     // query

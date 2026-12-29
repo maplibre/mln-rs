@@ -961,6 +961,19 @@ pub trait Layer: Sized + 'static {
     /// shared targets, or external state).
     const RETAIN_DRAWS: bool = false;
 
+    /// Whether the engine may retain the layer's planar map draws across
+    /// camera-pose changes (center, bearing, pitch, roll) when zoom, viewport
+    /// size, projection, evaluated properties, tiles, and tile masks stay the
+    /// same, refreshing per-draw tile projections in place instead of
+    /// re-running [`prepare`](Self::prepare).
+    ///
+    /// Layers opting in must also set [`RETAIN_DRAWS`](Self::RETAIN_DRAWS) to
+    /// `true`, use [`TileOrder::ById`], push planar draws with
+    /// [`Group::push_tile`](crate::draw::Group::push_tile), and produce UBOs,
+    /// shader defines, and draw order independent of camera pose and shadow
+    /// frustums. Raised layers automatically fall back to full rebuilds.
+    const RETAIN_ACROSS_POSE: bool = false;
+
     /// The layer of the values `values`, before they transition.
     fn new(values: &LayerValues<Self::Style>) -> Self;
 
@@ -1162,6 +1175,8 @@ pub(crate) struct Hosted<L: Layer> {
     draws_dirty: bool,
     /// The relevant frame epochs that `draws` was last prepared against.
     prepared_epochs: Option<DrawFrameEpochs>,
+    /// The frame's camera-pose epoch that `draws`'s projections currently match.
+    prepared_pose_epoch: u64,
     /// The uncovered-region occluders last merged into `draws`'s stencil masks.
     clip_occluders: Vec<UnwrappedTileID>,
     /// The shader environment whose shaders the layer added while active
@@ -1188,6 +1203,7 @@ impl<L: Layer> Hosted<L> {
             draws: Draws::default(),
             draws_dirty: true,
             prepared_epochs: None,
+            prepared_pose_epoch: 0,
             clip_occluders: Vec::new(),
             shaders_added: None,
             deferred_shaders_added: None,
@@ -1196,12 +1212,16 @@ impl<L: Layer> Hosted<L> {
     }
 
     /// The subset of `epochs` that affect layers of type `L`.
-    fn relevant_epochs(&self, epochs: DrawFrameEpochs) -> DrawFrameEpochs {
+    /// When `pose_retained` is true, pose and shadow-frustum epochs are
+    /// excluded because camera-pose changes refresh per-draw projections in
+    /// place and planar pose-retained layers do not read the shadow frustum.
+    fn relevant_epochs(&self, epochs: DrawFrameEpochs, pose_retained: bool) -> DrawFrameEpochs {
         DrawFrameEpochs {
             base: epochs.base,
+            pose: if pose_retained { 0 } else { epochs.pose },
             light: epochs.light,
             ground: if self.terrain().stands() { epochs.ground } else { 0 },
-            shadow: epochs.shadow,
+            shadow: if pose_retained { 0 } else { epochs.shadow },
             images: epochs.images,
         }
     }
@@ -1279,6 +1299,9 @@ impl<L: Layer> Hosted<L> {
             if entry.show(tile.made_from()) {
                 changed = true;
             }
+            if L::RETAIN_DRAWS && entry.update_mask(tile.mask_stamp()) {
+                changed = true;
+            }
             if entry.has_changes() {
                 changed = true;
             }
@@ -1320,7 +1343,12 @@ impl<L: Layer> Hosted<L> {
         into: DrawsFor<'_>,
         stores: FrameStores<'_>,
     ) {
-        let epochs = self.relevant_epochs(parameters.draw_epochs);
+        let pose_retained = L::RETAIN_DRAWS && L::RETAIN_ACROSS_POSE && !self.base.raised;
+        debug_assert!(
+            !pose_retained || L::TILE_ORDER == TileOrder::ById,
+            "RETAIN_ACROSS_POSE requires TileOrder::ById"
+        );
+        let epochs = self.relevant_epochs(parameters.draw_epochs, pose_retained);
         let is_map = matches!(into, DrawsFor::Map(_));
         let can_retain = L::RETAIN_DRAWS
             && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
@@ -1340,6 +1368,7 @@ impl<L: Layer> Hosted<L> {
                         self.draws.begin();
                         self.draws_dirty = false;
                         self.prepared_epochs = Some(epochs);
+                        self.prepared_pose_epoch = parameters.draw_epochs.pose;
                         self.clip_occluders.clear();
                     }
                     DrawsFor::Drape(draws, _) => draws.begin(),
@@ -1350,7 +1379,13 @@ impl<L: Layer> Hosted<L> {
         let frame = parameters.frame();
         let (tiles_changed, has_fading_tile) = self.ready_tiles(gpu, parameters.context, &frame, tiles, can_retain);
         if can_retain && !tiles_changed {
-            return;
+            if self.prepared_pose_epoch == parameters.draw_epochs.pose {
+                return;
+            }
+            if pose_retained && self.draws.refresh_projections(&frame) {
+                self.prepared_pose_epoch = parameters.draw_epochs.pose;
+                return;
+            }
         }
         let Hosted { base, values, tiles: map, picked, draws, layer, .. } = self;
         let (draws, picked, targets) = match into {
@@ -1380,6 +1415,7 @@ impl<L: Layer> Hosted<L> {
             // expiry rebuilds with final opacity instead of reusing a partial fade.
             self.draws_dirty = has_fading_tile;
             self.prepared_epochs = Some(epochs);
+            self.prepared_pose_epoch = parameters.draw_epochs.pose;
             self.clip_occluders.clear();
             self.clip_occluders.extend_from_slice(occluders);
         }
@@ -1835,11 +1871,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
-        let Hosted { base, values, tiles: map, picked, draws_dirty, layer, .. } = self;
+        let Hosted { base, values, tiles: map, picked, draws, draws_dirty, layer, .. } = self;
         if !has_tiles::<L>() {
             layer.update(UpdateCx { values, parameters, picked, draws_dirty }, &[]);
             return;
         }
+        let ignore_empty_tiles = L::RETAIN_DRAWS && L::RETAIN_ACROSS_POSE && !base.raised && !draws.clips_tiles();
         let start = parameters.found.len();
         let prev_passes = base.passes;
         base.passes = base.evaluation.passes();
@@ -1864,11 +1901,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             if base.passes != prev_passes {
                 *draws_dirty = true;
             }
-            if map.set_tiles(
-                parameters.found[start..]
-                    .iter()
-                    .filter_map(|found| source_tiles.tile(found.tile).map(RenderTile::overscaled_tile_id)),
-            ) {
+            if map.set_tiles(parameters.found[start..].iter().filter_map(|found| {
+                let tile = source_tiles.tile(found.tile)?;
+                (!ignore_empty_tiles || found.view.is_some() || tile.fade.is_some()).then(|| tile.overscaled_tile_id())
+            })) {
                 *draws_dirty = true;
             }
             return;
@@ -1896,7 +1932,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             *draws_dirty = true;
         }
         layer.update(UpdateCx { values, parameters, picked, draws_dirty }, &tiles);
-        if map.set_tiles(tiles.iter().map(|tile| tile.id())) {
+        if map.set_tiles(
+            tiles
+                .iter()
+                .filter(|tile| !ignore_empty_tiles || tile.data().is_some() || tile.fade().is_some())
+                .map(|tile| tile.id()),
+        ) {
             *draws_dirty = true;
         }
     }

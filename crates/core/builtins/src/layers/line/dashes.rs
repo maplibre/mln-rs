@@ -420,6 +420,12 @@ impl LineAtlas {
         self.textures.is_empty()
     }
 
+    /// Whether any dash pattern texture has not yet been uploaded to the GPU.
+    #[must_use]
+    pub(crate) fn has_pending_upload(&self) -> bool {
+        self.textures.iter().any(|entry| entry.texture.image.is_some())
+    }
+
     /// The texture of the dash patterns `from` and `to` with `cap` ends,
     /// made if the atlas has none, which the next upload uploads. The next
     /// `drop_unused` keeps it.

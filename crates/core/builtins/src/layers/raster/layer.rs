@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use mln_engine::draw::projection::{TileMatrix, TileTransform, tile_projection_ubo};
+use mln_engine::draw::projection::{TileMatrix, TileTransform};
 use mln_engine::draw::{
     Composite, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
 };
@@ -20,10 +20,9 @@ use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
     RasterLayoutVertex, RasterTile, RasterTiles, ShadersCx, TileCx, TileData, TileFade,
 };
-use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
+use mln_engine::tile::OverscaledTileID;
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::TextureSlot;
-use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
@@ -152,17 +151,12 @@ impl RenderRasterLayer {
 }
 
 impl RenderRasterLayer {
-    /// The block and the projection of a draw of `tile_id`, which fades as
-    /// `fade` says.
-    fn uniforms(tile_id: &UnwrappedTileID, fade: Fade, frame: &LayerFrame<'_>) -> (RasterDrawableUBO, ProjectionUBO) {
-        let projection = tile_projection_ubo(
-            tile_id,
-            frame,
-            TileTransform {
-                matrix: if frame.camera_moving { TileMatrix::Main } else { TileMatrix::PixelAligned },
-                ..TileTransform::NONE
-            },
-        );
+    /// The block and the tile transform of a draw, which fades as `fade` says.
+    fn uniforms(fade: Fade, frame: &LayerFrame<'_>) -> (RasterDrawableUBO, TileTransform) {
+        let transform = TileTransform {
+            matrix: if frame.camera_moving { TileMatrix::Main } else { TileMatrix::PixelAligned },
+            ..TileTransform::NONE
+        };
         let drawable = RasterDrawableUBO {
             tl_parent: fade.tl_parent,
             scale_parent: fade.scale_parent,
@@ -170,7 +164,7 @@ impl RenderRasterLayer {
             fade_opacity: fade.opacity,
             ..Default::default()
         };
-        (drawable, projection)
+        (drawable, transform)
     }
 
     /// The texture of `image`, the image of the tile `parent` that a tile
@@ -236,8 +230,8 @@ fn raster_draw(
 ) {
     let (color_mode, draw) = opaque_2d(opaque, mesh.seq());
     mesh.set_color_mode(res, color_mode);
-    let (drawable, projection) = RenderRasterLayer::uniforms(&tile_id.to_unwrapped(), fade, frame);
-    group.push_at(mesh, tile_id, &projection, draw, drawable);
+    let (drawable, transform) = RenderRasterLayer::uniforms(fade, frame);
+    group.push_tile(mesh, tile_id, frame, transform, draw, drawable);
 }
 
 /// How a draw of a tile fades: how much of its parent's image it shows,
@@ -326,6 +320,7 @@ impl Layer for RenderRasterLayer {
     type Tile = ImageDraw;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const RETAIN_DRAWS: bool = true;
+    const RETAIN_ACROSS_POSE: bool = true;
 
     fn new(_values: &LayerValues<Raster>) -> Self {
         RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }
