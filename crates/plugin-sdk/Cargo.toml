@@ -19,7 +19,12 @@ include.workspace = true
 [lib]
 name = "mln_plugin"
 
+[features]
+# Standalone hosts and guests exchange the same values that direct calls use.
+wire = ["dep:mln_wire"]
+
 [dependencies]
+mln_wire = { workspace = true, optional = true }
 
 [lints]
 workspace = true

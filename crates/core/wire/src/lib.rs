@@ -229,6 +229,14 @@ impl Writer<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error(&'static str);
 
+impl Error {
+    /// The reason the reader rejected the input.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        self.0
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0)
@@ -387,8 +395,19 @@ pub fn read_into<T: Wire>(slot: &mut T, r: &mut Reader<'_>) -> Option<()> {
 }
 
 /// Writes a varint.
+#[inline]
+pub fn write_varint(w: &mut Writer<'_>, value: u64) {
+    // Most RPC lengths and handles fit in a byte. Keep one shared loop on
+    // Wasm, where inlining the common case across the renderer costs code size.
+    if cfg!(not(target_family = "wasm")) && value < 128 {
+        w.push(value as u8);
+    } else {
+        write_varint_bytes(w, value);
+    }
+}
+
 #[inline(never)]
-pub fn write_varint(w: &mut Writer<'_>, mut value: u64) {
+fn write_varint_bytes(w: &mut Writer<'_>, mut value: u64) {
     while value >= 0x80 {
         w.push((value as u8) | 0x80);
         value >>= 7;
@@ -402,7 +421,7 @@ pub fn write_tag(w: &mut Writer<'_>, tag: u32) {
     if tag < 0x80 {
         w.push(tag as u8);
     } else {
-        write_varint(w, u64::from(tag));
+        write_varint_bytes(w, u64::from(tag));
     }
 }
 
@@ -440,27 +459,33 @@ pub fn from_slice_in<T: Wire>(bytes: &[u8], mut context: impl Context) -> Result
 }
 
 impl Wire for u8 {
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn write(&self, w: &mut Writer<'_>) {
         w.push(*self);
     }
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         r.byte()
     }
 }
 
 impl Wire for i8 {
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn write(&self, w: &mut Writer<'_>) {
         w.push(*self as u8);
     }
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(r.byte()? as i8)
     }
 }
 
 impl Wire for bool {
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn write(&self, w: &mut Writer<'_>) {
         w.push(u8::from(*self));
     }
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         match r.byte()? {
             0 => Some(false),
@@ -473,9 +498,11 @@ impl Wire for bool {
 macro_rules! unsigned {
     ($($t:ty: $to_u64:expr),+) => {$(
         impl Wire for $t {
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn write(&self, w: &mut Writer<'_>) {
                 write_varint(w, $to_u64(*self));
             }
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn read(r: &mut Reader<'_>) -> Option<Self> {
                 let value = r.varint()?;
                 <$t>::try_from(value).ok().or_else(|| r.fail("integer out of range"))
@@ -488,10 +515,12 @@ unsigned!(u16: u64::from, u32: u64::from, u64: std::convert::identity, usize: |v
 macro_rules! signed {
     ($($t:ty: $to_i64:expr),+) => {$(
         impl Wire for $t {
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn write(&self, w: &mut Writer<'_>) {
                 let value: i64 = $to_i64(*self);
                 write_varint(w, ((value << 1) ^ (value >> 63)) as u64);
             }
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn read(r: &mut Reader<'_>) -> Option<Self> {
                 let value = r.varint()?;
                 let value = ((value >> 1) as i64) ^ -((value & 1) as i64);
@@ -506,9 +535,11 @@ macro_rules! non_zero {
     ($($t:ty),+) => {$(
         /// As the integer, which can't be zero.
         impl Wire for std::num::NonZero<$t> {
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn write(&self, w: &mut Writer<'_>) {
                 self.get().write(w);
             }
+            #[cfg_attr(not(target_family = "wasm"), inline)]
             fn read(r: &mut Reader<'_>) -> Option<Self> {
                 let value = <$t>::read(r)?;
                 Self::new(value).or_else(|| r.fail("zero for a non-zero integer"))
@@ -519,18 +550,22 @@ macro_rules! non_zero {
 non_zero!(u8, u16, u32, u64, usize);
 
 impl Wire for f32 {
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn write(&self, w: &mut Writer<'_>) {
         w.extend_from_slice(&self.to_le_bytes());
     }
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(f32::from_le_bytes(r.array()?))
     }
 }
 
 impl Wire for f64 {
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn write(&self, w: &mut Writer<'_>) {
         w.extend_from_slice(&self.to_le_bytes());
     }
+    #[cfg_attr(not(target_family = "wasm"), inline)]
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(f64::from_le_bytes(r.array()?))
     }

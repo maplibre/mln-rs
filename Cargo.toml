@@ -11,6 +11,7 @@ members = [
   "crates/plugin-sdk",
   "crates/plugins/*",
   "ffi/*",
+  "bindings/*",
   "examples/*",
   "tools/bench",
   "tools/bench/workload",
@@ -73,6 +74,7 @@ mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = 
 mln_plugin_abi = { package = "mln-rs-plugin-abi", path = "ffi/plugin-abi" }
 mln_projections = { package = "mln-rs-projections", path = "crates/plugins/projections", version = "=0.0.28" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.28" }
+mln_rpc = { package = "mln-rs-rpc", path = "ffi/rpc", default-features = false }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one. Internal FFI runtime; not published.
 mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", default-features = false }

@@ -340,6 +340,7 @@ impl Default for LayerDesc<'_> {
 
 /// Output of [`LayerInstance::evaluate`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Evaluation {
     pub passes: RenderPasses,
     pub solid_color: Option<Color>,
@@ -395,6 +396,7 @@ pub enum Hit {
 
 /// Compositing blend mode for a draw group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum LayerBlend {
     #[default]
     Normal,
@@ -418,6 +420,7 @@ pub enum LayerBlend {
 
 /// Compositing configuration for a [`DrawGroup`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Composite {
     pub opacity: f32,
     pub blend: LayerBlend,

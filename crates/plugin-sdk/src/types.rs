@@ -5,6 +5,7 @@ use core::num::NonZeroU64;
 
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Color {
     pub r: f32,
     pub g: f32,
@@ -44,6 +45,7 @@ impl Color {
 
 /// Two-component float vector.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct Vec2 {
     pub x: f32,
     pub y: f32,
@@ -70,6 +72,7 @@ impl From<Vec2> for [f32; 2] {
 
 /// Geographic coordinate in WGS84 degrees.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct LatLng {
     pub latitude: f64,
     pub longitude: f64,
@@ -116,6 +119,7 @@ pub struct LatLngBounds {
 /// Screen-space coordinate in logical pixels from top-left.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct ScreenPoint {
     pub x: f64,
     pub y: f64,
@@ -127,6 +131,7 @@ pub const TILE_EXTENT: i32 = 8192;
 /// Tile-space integer point.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct PointI16 {
     pub x: i16,
     pub y: i16,
@@ -156,6 +161,7 @@ impl CanonicalTileId {
 
 /// Overscaled and wrapped tile coordinate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct TileId {
     pub overscaled_z: u32,
     pub wrap: i32,
@@ -165,6 +171,17 @@ pub struct TileId {
 }
 
 impl TileId {
+    /// Whether the tile lies within its zoom level and fits the renderer's tile matrix.
+    #[must_use]
+    pub fn is_valid(self) -> bool {
+        self.canonical_z <= 32
+            && self.overscaled_z >= self.canonical_z
+            && u8::try_from(self.overscaled_z).is_ok()
+            && i16::try_from(self.wrap).is_ok()
+            && u64::from(self.canonical_x) < 1_u64 << self.canonical_z
+            && u64::from(self.canonical_y) < 1_u64 << self.canonical_z
+    }
+
     #[must_use]
     pub const fn canonical(self) -> CanonicalTileId {
         CanonicalTileId { z: self.canonical_z, x: self.canonical_x, y: self.canonical_y }
@@ -258,6 +275,7 @@ impl IndexStreamId {
 /// One indexed draw call range within a mesh.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct DrawRange {
     pub first_index: u32,
     pub index_count: u32,
@@ -276,6 +294,7 @@ impl DrawRange {
 /// Per-draw tile projection uniform block.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct ProjectionUbo {
     pub matrix: [f32; 16],
     pub fallback_matrix: [f32; 16],
@@ -382,6 +401,7 @@ pub enum ProjectionVariant {
 
 /// Translate anchor or pitch alignment frame of reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum Alignment {
     Map,
     Viewport,
@@ -403,6 +423,18 @@ pub enum FeatureId {
     U64(u64),
     I64(i64),
     String(String),
+}
+
+impl From<f64> for FeatureId {
+    /// Preserve exact integers and use the decimal text for all other IDs.
+    fn from(value: f64) -> Self {
+        const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
+        if value.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&value) {
+            if value >= 0.0 { Self::U64(value as u64) } else { Self::I64(value as i64) }
+        } else {
+            Self::String(value.to_string())
+        }
+    }
 }
 
 /// Metadata of a CPU-side style image stored in the map's image store.
@@ -432,6 +464,17 @@ pub enum RenderPass {
 /// A set of render passes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RenderPasses(u32);
+
+#[cfg(feature = "wire")]
+impl mln_wire::Wire for RenderPasses {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        self.bits().write(w);
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        Self::from_bits(u32::read(r)?).or_else(|| r.fail("unknown render pass bits"))
+    }
+}
 
 impl RenderPasses {
     pub const NONE: Self = Self(0);
@@ -713,6 +756,7 @@ pub struct ShadowTileReceiver {
 
 /// How a placing layer's collision shapes overlap shapes placed before them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum OverlapMode {
     /// Collides with every previously placed shape in the collision group.
     #[default]
@@ -747,6 +791,7 @@ pub struct CollisionItem {
 /// Per-frame placement parameters returned by [`LayerInstance::evaluate`](crate::LayerInstance::evaluate)
 /// for layers with [`LayerDesc::participates_in_placement`](crate::LayerDesc::participates_in_placement).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct PlacementParams {
     pub overlap: OverlapMode,
     pub ignore_placement: bool,
@@ -902,6 +947,7 @@ pub enum DrawMode {
 /// One of the depth steps a 2D layer owns; a lower one draws beneath a higher
 /// one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum SubLayer {
     L0,
     L1,
@@ -910,6 +956,7 @@ pub enum SubLayer {
 
 /// Depth testing mode for a draw call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub enum DepthMode {
     Layer { sub_layer: SubLayer, write: bool },
     Off,
@@ -924,6 +971,7 @@ impl Default for DepthMode {
 
 /// Per-draw submission options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "wire", derive(mln_wire::Wire))]
 pub struct DrawOptions {
     pub order: i64,
     pub opaque: bool,

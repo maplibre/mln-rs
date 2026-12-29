@@ -3,6 +3,10 @@
 //!
 //! Attributes:
 //!
+//! - `#[wire(schema = path)]` describes a message using the schema module's
+//!   `Message` trait and `Type`. A field can refine its description with
+//!   `#[wire(describe = path)]`, a type implementing `Describe<FieldType>`.
+//!   A field or variant can specify a platform constraint with `#[wire(requires = path)]`.
 //! - `#[wire(bound = "...")]` on the type replaces the `T: Wire` bound that
 //!   each type parameter gets otherwise.
 //! - `#[wire(crate = path)]` on the type names the `mln_wire` crate by
@@ -51,13 +55,19 @@ enum FieldMode {
     Skip { default: Option<Path> },
 }
 
-fn field_mode(attrs: &[syn::Attribute]) -> syn::Result<FieldMode> {
+fn field_options(attrs: &[syn::Attribute]) -> syn::Result<(FieldMode, Option<Path>, Option<Path>)> {
+    let mut requires = None;
+    let mut describe = None;
     let mut with: Option<Path> = None;
     let mut skip = false;
     let mut default: Option<Path> = None;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("wire")) {
         attr.parse_nested_meta(|meta| {
-            let repeated = if meta.path.is_ident("with") {
+            let repeated = if meta.path.is_ident("describe") {
+                describe.replace(meta.value()?.parse()?).is_some()
+            } else if meta.path.is_ident("requires") {
+                requires.replace(meta.value()?.parse()?).is_some()
+            } else if meta.path.is_ident("with") {
                 with.replace(meta.value()?.parse::<LitStr>()?.parse()?).is_some()
             } else if meta.path.is_ident("skip") {
                 std::mem::replace(&mut skip, true)
@@ -69,13 +79,18 @@ fn field_mode(attrs: &[syn::Attribute]) -> syn::Result<FieldMode> {
             if repeated { Err(meta.error("repeated attribute")) } else { Ok(()) }
         })?;
     }
-    match (with, skip, default) {
+    let mode = match (with, skip, default) {
         (None, false, None) => Ok(FieldMode::Wire),
         (Some(with), false, None) => Ok(FieldMode::With(with)),
         (None, true, default) => Ok(FieldMode::Skip { default }),
         (Some(with), true, _) => Err(syn::Error::new_spanned(with, "`with` has no effect on a field with `skip`")),
         (_, false, Some(default)) => Err(syn::Error::new_spanned(default, "`default` has no effect without `skip`")),
-    }
+    }?;
+    Ok((mode, describe, requires))
+}
+
+fn field_mode(attrs: &[syn::Attribute]) -> syn::Result<FieldMode> {
+    Ok(field_options(attrs)?.0)
 }
 
 #[derive(Default)]
@@ -83,6 +98,7 @@ struct ContainerAttrs {
     bound: Option<Vec<WherePredicate>>,
     default: bool,
     krate: Option<Path>,
+    schema: Option<Path>,
 }
 
 fn container_attrs(attrs: &[syn::Attribute]) -> syn::Result<ContainerAttrs> {
@@ -91,6 +107,9 @@ fn container_attrs(attrs: &[syn::Attribute]) -> syn::Result<ContainerAttrs> {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("default") {
                 result.default = true;
+                Ok(())
+            } else if meta.path.is_ident("schema") {
+                result.schema = Some(meta.value()?.parse()?);
                 Ok(())
             } else if meta.path.is_ident("crate") {
                 result.krate = Some(meta.value()?.parse()?);
@@ -216,8 +235,51 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
 
+    let docs = |attrs: &[syn::Attribute]| {
+        attrs
+            .iter()
+            .filter_map(|attr| {
+                let syn::Meta::NameValue(meta) = &attr.meta else { return None };
+                if !meta.path.is_ident("doc") {
+                    return None;
+                }
+                let syn::Expr::Lit(expr) = &meta.value else { return None };
+                let syn::Lit::Str(line) = &expr.lit else { return None };
+                Some(line.value().trim().to_owned())
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut members = Vec::new();
+    let describe = |field: &syn::Field, schema: &Path| {
+        let (mode, refine, requires) = field_options(&field.attrs)?;
+        if !matches!(mode, FieldMode::Wire) {
+            return Err(syn::Error::new_spanned(field, "schema requires the declared wire codec"));
+        }
+        let ty = &field.ty;
+        let description = if let Some(path) = refine {
+            quote!(<#path as #schema::Describe<#ty>>::TYPE)
+        } else {
+            quote!(<#ty as #schema::Message>::TYPE)
+        };
+        Ok((description, requires))
+    };
+    let constraint = |requires: Option<Path>| {
+        requires
+            .map_or_else(|| quote!(::core::option::Option::None), |path| quote!(::core::option::Option::Some(#path)))
+    };
     let (write, read) = match &input.data {
         Data::Struct(data) => {
+            if let Some(schema) = &container.schema {
+                for field in &data.fields {
+                    let key =
+                        field.ident.as_ref().ok_or_else(|| syn::Error::new_spanned(field, "expected named field"))?;
+                    let (ty, requires) = describe(field, schema)?;
+                    let platform = constraint(requires);
+                    let doc = docs(&field.attrs);
+                    members.push(quote!((stringify!(#key), #ty, #doc, #platform)));
+                }
+            }
             let bindings: Vec<TokenStream2> = data
                 .fields
                 .iter()
@@ -274,6 +336,32 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     u32::try_from(index).map_err(|_| syn::Error::new(Span::call_site(), "too many variants"))?;
                 let cfgs: Vec<_> = variant.attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect();
                 let variant_name = &variant.ident;
+                if let Some(schema) = &container.schema {
+                    let ty = match &variant.fields {
+                        Fields::Unit => quote!(None),
+                        Fields::Unnamed(f) if f.unnamed.len() == 1 => {
+                            let (ty, requires) = describe(&f.unnamed[0], schema)?;
+                            if let Some(path) = requires {
+                                return Err(syn::Error::new_spanned(path, "put the requirement on the variant"));
+                            }
+                            quote!(Some(#ty))
+                        }
+                        _ => return Err(syn::Error::new_spanned(variant, "expected one payload or none")),
+                    };
+                    let doc = docs(&variant.attrs);
+                    let mut requires = None;
+                    for attr in variant.attrs.iter().filter(|attr| attr.path().is_ident("wire")) {
+                        attr.parse_nested_meta(|meta| {
+                            if !meta.path.is_ident("requires") || requires.is_some() {
+                                return Err(meta.error("expected one variant requirement"));
+                            }
+                            requires = Some(meta.value()?.parse::<Path>()?);
+                            Ok(())
+                        })?;
+                    }
+                    let constraint = constraint(requires);
+                    members.push(quote!((stringify!(#variant_name),#ty,#doc,#constraint)));
+                }
                 let names = bindings(&variant.fields);
                 let pattern = pattern(&variant.fields, &names);
                 let borrowed: Vec<TokenStream2> = names.iter().map(|name| quote! { #name }).collect();
@@ -325,7 +413,18 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         Data::Union(_) => return Err(syn::Error::new(Span::call_site(), "unions can't derive Wire")),
     };
 
+    let metadata = container.schema.map(|schema| {
+        let doc = docs(&input.attrs);
+        let shape = if matches!(input.data, Data::Struct(_)) { quote!(Record) } else { quote!(Variants) };
+        quote! {
+            #[automatically_derived]
+            impl #impl_generics #schema::Message for #name #type_generics #where_clause {
+                const TYPE: #schema::Type = #schema::Type::#shape(stringify!(#name), #doc, &[#(#members),*]);
+            }
+        }
+    });
     Ok(quote! {
+        #metadata
         #[automatically_derived]
         impl #impl_generics #wire::Wire for #name #type_generics #where_clause {
             #[allow(unused_variables)]

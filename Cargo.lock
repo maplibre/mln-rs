@@ -2529,6 +2529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binding-compiler"
+version = "0.0.28"
+dependencies = [
+ "heck",
+ "mln-rs-rpc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-builtins"
 version = "0.0.28"
 dependencies = [
@@ -3026,6 +3036,9 @@ dependencies = [
 [[package]]
 name = "mln-rs-plugin"
 version = "0.0.28"
+dependencies = [
+ "mln-rs-wire",
+]
 
 [[package]]
 name = "mln-rs-plugin-abi"
@@ -3104,6 +3117,15 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mln-rs-rpc"
+version = "0.0.28"
+dependencies = [
+ "mln-rs-plugin",
+ "mln-rs-wire",
+ "serde",
 ]
 
 [[package]]

@@ -1,0 +1,21 @@
+[package]
+name = "mln-rs-binding-compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Compile application RPC declarations into a binding model"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "mln_bindgen"
+
+[dependencies]
+heck = "0.5"
+mln_rpc = { workspace = true, features = ["bindings"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
