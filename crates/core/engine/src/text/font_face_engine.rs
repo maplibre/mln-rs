@@ -187,8 +187,7 @@ mod in_process {
     use std::sync::Arc;
 
     use super::{FontFaceEngine, FontFaceLoadOptions, FontFaceShaper};
-    use crate::text::glyph::DEFAULT_COLOR_SCALE;
-    use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+    use crate::text::glyph::{DEFAULT_COLOR_SCALE, FontData, Glyph, GlyphFont, GlyphID};
     use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.

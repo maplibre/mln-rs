@@ -12,8 +12,7 @@
 use std::num::NonZeroU16;
 
 use mln_engine::text::font_face_wire::{WireGlyph, WireMetrics};
-use mln_engine::text::glyph::DEFAULT_COLOR_SCALE;
-use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use mln_engine::text::glyph::{DEFAULT_COLOR_SCALE, FontData, Glyph, GlyphFont, GlyphID};
 use mln_engine::text::{ShapeDirection, ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
 
