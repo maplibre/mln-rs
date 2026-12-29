@@ -53,13 +53,19 @@ icon for each feature. The `default` collection accepts unqualified names.
 }
 ```
 
+An [inline image](render-tests/tests/inline-fields/style.json) in a formatted
+`text-field` keeps its intrinsic size at the tile zoom. Distance fields use
+`text-color` and the text halo. Full-color images keep their own colors.
+
 ### SVG
 
 `places:bank` loads its named URL. `places:school` substitutes `school` in the
 template. An asset can also contain inline SVG or a percent-encoded or base64
 `data:image/svg+xml` URI. Color icons use the SVG's intrinsic dimensions and
 rasterize at 1, 2, 4 or 8 times their logical size as display density and
-`icon-size` increase. A larger request reuses the downloaded file. The provider
+`icon-size` increase. When `icon-text-fit` stretches an icon, the renderer uses
+the [fitted bounds](render-tests/tests/fitted-raster/style.json) to request more
+pixels if needed. Larger requests reuse the downloaded file. The provider
 reduces the sampling density if either side would exceed 1024 pixels.
 
 For tint and halo paint, set `org.maplibre.mlnrs:sdf` on the collection or `sdf`
