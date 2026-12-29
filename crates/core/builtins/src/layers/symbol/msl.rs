@@ -279,7 +279,7 @@ macro_rules! symbol_sdf_offset {
     if (outline) {
         float max_gamma = drawable.pitch_with_map ? paintParams.far_z / drawable.gamma_scale : 1.0;
         float extent = (is_halo ? halo_width : 0.0) + max_gamma * (EDGE_GAMMA * SDF_PX + (is_halo ? 1.19 * halo_blur : 0.0));
-        float inset = max(0.0, 5.5 - extent / max(fontScale, 0.001)) * 2.0;
+        float inset = max(0.0, 5.25 - extent / max(fontScale, 0.001)) * (4.0 / 3.0);
         posOffset += offset.xy * (fontScale * inset / 2048.0);
         a_tex += offset.zw * inset;
     } else if (!drawable.is_text_prop) {

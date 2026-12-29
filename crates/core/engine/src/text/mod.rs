@@ -1,7 +1,7 @@
 //! Text shaping and glyphs.
 //!
 //! HarfRust shapes font faces at 24 px/em. The atlas stores monochrome
-//! outlines as 48 px/em distance fields and color glyphs as bitmaps at
+//! outlines as 32 px/em distance fields and color glyphs as bitmaps at
 //! the requested scale. Arabic text drawn with glyph PBFs takes
 //! presentation forms (`arabic.rs`).
 //!

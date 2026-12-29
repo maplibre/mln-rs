@@ -153,7 +153,7 @@ mod tests {
     fn the_atlas_distinguishes_outline_fields_from_platform_coverage() {
         for paint in [GlyphPaint::OUTLINE, GlyphPaint::SDF] {
             let glyph = WireMetrics {
-                metrics: GlyphMetrics { paint, texture_scale: [2.0; 2], ..GlyphMetrics::default() },
+                metrics: GlyphMetrics { paint, texture_scale: [4.0 / 3.0; 2], ..GlyphMetrics::default() },
                 bitmap: Size::new(42, 52),
             };
             assert_eq!(WireMetrics::decode(glyph.encode()), glyph);

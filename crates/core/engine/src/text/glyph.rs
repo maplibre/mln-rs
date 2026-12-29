@@ -200,8 +200,8 @@ pub struct GlyphPaint(NonZeroU32);
 impl GlyphPaint {
     /// A signed distance field in the alpha atlas.
     pub const SDF: Self = Self(NonZeroU32::MAX);
-    /// An outline field with two texels per layout unit and a six-unit
-    /// margin including atlas padding. Plane stacks use at most 30 bits.
+    /// A 32 px/em outline field with a six-unit margin including atlas
+    /// padding. Plane stacks use at most 30 bits.
     pub const OUTLINE: Self = Self(NonZeroU32::new(1 << 30).unwrap());
     /// A single RGBA bitmap with its own colors.
     pub const FIXED: Self = Self(NonZeroU32::MIN);
@@ -246,8 +246,8 @@ pub struct GlyphMetrics {
     pub top: f32,
     pub advance: u32,
     /// Horizontal and vertical ratios of bitmap texels to logical 24 px/em
-    /// glyph units (`[1.0, 1.0]` for standard 24 px SDF glyphs, `[2.0, 2.0]`
-    /// for 48 px local glyphs, `[s, s]` for demand-scaled `COLR` glyphs, or
+    /// glyph units (`[1.0; 2]` for standard 24 px SDF glyphs, `[4.0 / 3.0; 2]`
+    /// for 32 px local outlines, `[s, s]` for demand-scaled `COLR` glyphs, or
     /// `[ppem_x / 24.0, ppem_y / 24.0]` for bitmap color strikes).
     pub texture_scale: [f32; 2],
     pub paint: GlyphPaint,

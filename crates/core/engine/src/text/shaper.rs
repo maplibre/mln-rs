@@ -288,7 +288,7 @@ impl Shaper {
     }
 
     /// A glyph ready for the atlas. Only color bitmaps depend on the
-    /// requested scale. Outlines always produce a 48 px/em distance field.
+    /// requested scale. Outlines always produce a 32 px/em distance field.
     #[must_use]
     pub fn atlas_glyph(&self, glyph: GlyphID, color_scale: u8) -> Glyph {
         crate::text::rasterize::atlas_glyph(&self.face, glyph, color_scale)

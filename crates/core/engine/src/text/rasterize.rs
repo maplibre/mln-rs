@@ -1,5 +1,5 @@
 //! A face supplies an outline in 24 px/em layout coordinates. The atlas
-//! takes a 48 px/em signed distance field measured from that outline.
+//! takes a 32 px/em signed distance field measured from that outline.
 
 use std::cell::Cell;
 
@@ -143,10 +143,10 @@ fn draw_cubic(line: &mut impl FnMut(Point, Point), p0: Point, p1: Point, p2: Poi
     }
 }
 
+const DENSITY: f32 = 32.0 / SDF_FONT_SIZE as f32;
 /// The atlas adds the last texel of the six-unit halo margin.
-const DENSITY: u32 = 2;
-const PAD: u32 = 6 * DENSITY - 1;
-const RADIUS: f32 = 8.0 * DENSITY as f32;
+const PAD: u32 = (6.0 * DENSITY) as u32 - 1;
+const RADIUS: f32 = 8.0 * DENSITY;
 
 /// Squared distances from texel centers to the closest part of the outline.
 /// Only segments within six layout units can affect the encoded value.
@@ -314,17 +314,17 @@ fn outline_glyph(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch) -> Gl
     if width == 0 || rows == 0 || scratch.outline.segments.is_empty() {
         return fixed_metrics;
     }
-    let size = Size::new(width * DENSITY + 2 * PAD, rows * DENSITY + 2 * PAD);
+    let texels = |length: u32| (length as f32 * DENSITY).ceil() as u32 + 2 * PAD;
+    let size = Size::new(texels(width), texels(rows));
     scratch.rasterizer.reset(size.width as usize, size.height as usize);
     scratch.distances.reset(size);
-    let to_bitmap = |p: Point| {
-        point((p.x - left as f32) * DENSITY as f32 + PAD as f32, (top as f32 - p.y) * DENSITY as f32 + PAD as f32)
-    };
+    let to_bitmap =
+        |p: Point| point((p.x - left as f32) * DENSITY + PAD as f32, (top as f32 - p.y) * DENSITY + PAD as f32);
     flatten(&scratch.outline.segments, to_bitmap, |a, b| {
         scratch.rasterizer.draw_line(a, b);
         scratch.distances.add_line(a, b);
     });
-    fixed_metrics.metrics.texture_scale = [DENSITY as f32; 2];
+    fixed_metrics.metrics.texture_scale = [DENSITY; 2];
     fixed_metrics.metrics.paint = GlyphPaint::OUTLINE;
     fixed_metrics.bitmap = GlyphBitmap::Alpha(scratch.distances.finish(size, &scratch.rasterizer));
 
@@ -360,7 +360,7 @@ mod tests {
     fn distances_follow_the_subpixel_boundary_and_its_corners() {
         let image = field(&square(14.25, 14.5, 32.0, 32.0));
         let sample = |x: usize, y: usize| image.data[48 * y + x];
-        let encoded = |d: f32| (255.0 * (0.75 + d / 16.0)).round() as u8;
+        let encoded = |d: f32| (255.0 * (0.75 + d / (8.0 * 32.0 / 24.0))).round() as u8;
         assert_eq!(sample(14, 20), encoded(0.25));
         assert_eq!(sample(13, 20), encoded(-0.75));
         assert_eq!(sample(13, 13), encoded(-1.25));

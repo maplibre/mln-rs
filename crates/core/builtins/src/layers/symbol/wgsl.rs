@@ -268,7 +268,7 @@ macro_rules! symbol_sdf_offset {
     if (outline) {
         let max_gamma = select(1.0, paintParams.far_z / drawable.gamma_scale, pitch_with_map);
         let extent = select(0.0, halo_width, is_halo) + max_gamma * (EDGE_GAMMA * SDF_PX + select(0.0, 1.19 * halo_blur, is_halo));
-        let inset = max(0.0, 5.5 - extent / max(fontScale, 0.001)) * 2.0;
+        let inset = max(0.0, 5.25 - extent / max(fontScale, 0.001)) * (4.0 / 3.0);
         posOffset += offset.xy * (fontScale * inset / 2048.0);
         a_tex += offset.zw * inset;
     } else if (drawable.is_text_prop == 0) {

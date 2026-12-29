@@ -775,7 +775,8 @@ impl SymbolBucket {
             a2: [tex[0], tex[1], (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)), pack(size.max)],
             // Text has no stretched-icon offsets. For outline fields, store
             // the inward diagonal in both rotated label and atlas space.
-            // The vertex shader trims the margin for each fill and halo.
+            // The shader can trim 5.25 of the six layout units for each
+            // fill and halo, leaving one texel for filtering at 32 px/em.
             a3: if quad.paint == GlyphPaint::OUTLINE {
                 let x = if tex[0] == quad.tex.x { 1 } else { -1 };
                 let y = if tex[1] == quad.tex.y { 1 } else { -1 };
