@@ -40,7 +40,7 @@ use crate::source::erased::ErasedOrigin;
 use crate::source::source_state::SourceFeatureState;
 use crate::source::{Cover, TileKind};
 use crate::storage::FileSource;
-use crate::text::glyph_store::GlyphStore;
+use crate::text::glyph_store::{GlyphStore, GlyphUse};
 use crate::tile::cut::{Ancestor, Cut, CutData};
 use crate::tile::{DataTileID, TileData};
 use crate::tile_store::contents::{Answer, Contents, TileAtlases};
@@ -205,7 +205,13 @@ impl StoreContext {
         if wait.revisions == Some(revisions) {
             return None;
         }
-        let glyphs = self.glyphs.resolve(&needs.glyphs, &mut wait.glyphs, self.file_source.as_ref(), &self.inbox);
+        let glyphs = self.glyphs.resolve(
+            &needs.glyphs,
+            &mut wait.glyphs,
+            self.file_source.as_ref(),
+            &self.inbox,
+            GlyphUse::Text,
+        );
         let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
         let images = self
             .images

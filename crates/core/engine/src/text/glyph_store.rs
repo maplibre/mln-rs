@@ -111,6 +111,7 @@ enum RangeState {
         #[expect(dead_code, reason = "dropping the request cancels it")]
         request: Option<Request>,
         retry: bool,
+        required: bool,
     },
     /// Parsed: the glyphs of a glyph PBF, or `None` for a font file or a
     /// response without content.
@@ -298,6 +299,20 @@ enum ShapeOutcome {
 struct EngineReadiness {
     result: Option<Result<(), String>>,
     waiting: bool,
+}
+
+/// A font download can be shared. Text requires the file, while a
+/// sprite alone can fall back to the app's missing-image handler.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GlyphUse {
+    Text,
+    Sprite,
+}
+
+#[derive(Clone, Copy)]
+struct Demand {
+    since: u64,
+    required: bool,
 }
 
 /// One wait for glyphs, across the resolves it takes. A range that failed
@@ -648,8 +663,10 @@ impl GlyphStore {
         wait: &mut GlyphWait,
         file_source: Option<&Arc<dyn FileSource>>,
         inbox: &InboxSender,
+        usage: GlyphUse,
     ) -> Option<ResolvedGlyphs> {
-        let resolved = self.resolve_inner(dependencies, wait, file_source, inbox);
+        let demand = Demand { since: *wait.since.get_or_insert(self.failures), required: usage == GlyphUse::Text };
+        let resolved = self.resolve_inner(dependencies, wait, file_source, inbox, demand);
         // The result now owns the full batch, even if it exceeds the budget.
         // Amortize pruning the weak indexes over a cache's worth of evictions.
         self.evicted_since_sweep += self.monochrome.evict_excess();
@@ -687,8 +704,9 @@ impl GlyphStore {
         wait: &mut GlyphWait,
         file_source: Option<&Arc<dyn FileSource>>,
         inbox: &InboxSender,
+        demand: Demand,
     ) -> Option<ResolvedGlyphs> {
-        let since = *wait.since.get_or_insert(self.failures);
+        let since = demand.since;
         let mut failed = GlyphRanges::default();
         let shaping = loop {
             let mut waits = false;
@@ -745,12 +763,15 @@ impl GlyphStore {
                 if range.font != GlyphFont::FontPBF && self.shapers.contains_key(&range.font) {
                     continue;
                 }
-                match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)) {
+                match self.entries.get_mut(font_stack).and_then(|entry| entry.ranges.get_mut(&range)) {
                     Some(RangeState::Loaded(_)) => {}
                     Some(RangeState::Failed { at }) if *at > since => {
                         failed.insert((font_stack.clone(), range));
                     }
-                    Some(RangeState::Loading { .. }) => waits = true,
+                    Some(RangeState::Loading { required, .. }) => {
+                        *required |= demand.required;
+                        waits = true;
+                    }
                     // Never requested, or failed before this wait began.
                     _ => to_request.push((font_stack.clone(), range)),
                 }
@@ -764,7 +785,7 @@ impl GlyphStore {
                     // and needs to fall back to its PBF range.
                     continue;
                 }
-                match self.shape_requests(&dependencies.shapes, since, &mut failed) {
+                match self.shape_requests(&dependencies.shapes, demand, &mut failed) {
                     ShapeOutcome::Ready(shaping) => break shaping,
                     ShapeOutcome::Needs { ranges, waits: shape_waits } => {
                         if ranges.is_empty() {
@@ -785,18 +806,20 @@ impl GlyphStore {
                 // The whole file serves every stack that names this face.
                 // A failure or eviction wakes the other stacks to retry.
                 if range.font != GlyphFont::FontPBF
-                    && self
-                        .entries
-                        .values()
-                        .any(|entry| matches!(entry.ranges.get(&range), Some(RangeState::Loading { .. })))
+                    && let Some(required) =
+                        self.entries.values_mut().find_map(|entry| match entry.ranges.get_mut(&range) {
+                            Some(RangeState::Loading { required, .. }) => Some(required),
+                            _ => None,
+                        })
                 {
+                    *required |= demand.required;
                     waits = true;
                     continue;
                 }
                 if let Some(data) = self.face(range.font).and_then(|face| face.data.clone()) {
                     self.load_held(&font_stack, range, data);
                 } else if let Some(file_source) = file_source {
-                    self.request_range(&font_stack, range, file_source, inbox);
+                    self.request_range(&font_stack, range, file_source, inbox, demand.required);
                 } else {
                     waits = true;
                     continue;
@@ -1112,7 +1135,7 @@ impl GlyphStore {
     /// Shapes each requested font-face and system-font text in one pass,
     /// returning any unloaded fallback font faces that must be fetched when a
     /// primary face produces `.notdef` glyphs.
-    fn shape_requests(&mut self, requests: &ShapeRequests, since: u64, failed: &mut GlyphRanges) -> ShapeOutcome {
+    fn shape_requests(&mut self, requests: &ShapeRequests, demand: Demand, failed: &mut GlyphRanges) -> ShapeOutcome {
         if self.shape_cache.revision != self.shaping_revision {
             self.shape_cache.clear(self.shaping_revision);
         }
@@ -1213,7 +1236,7 @@ impl GlyphStore {
                                         language,
                                         &part,
                                         &fallbacks,
-                                        since,
+                                        demand,
                                         failed,
                                         &mut cacheable,
                                         &mut needed,
@@ -1441,7 +1464,7 @@ impl GlyphStore {
         language: Option<&str>,
         primary_shaped: &ShapedText,
         fallbacks: &[GlyphFont],
-        since: u64,
+        demand: Demand,
         failed: &mut GlyphRanges,
         cacheable: &mut bool,
         needed: &mut Vec<(FontStack, GlyphRange)>,
@@ -1483,13 +1506,14 @@ impl GlyphStore {
                     }
 
                     let fb_range = glyph_range(GlyphID::with_type(0, candidate));
-                    match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&fb_range)) {
+                    match self.entries.get_mut(font_stack).and_then(|entry| entry.ranges.get_mut(&fb_range)) {
                         Some(RangeState::Loaded(_)) => {}
-                        Some(RangeState::Failed { at }) if *at > since => {
+                        Some(RangeState::Failed { at }) if *at > demand.since => {
                             failed.insert((font_stack.clone(), fb_range));
                             *cacheable = false;
                         }
-                        Some(RangeState::Loading { .. }) => {
+                        Some(RangeState::Loading { required, .. }) => {
+                            *required |= demand.required;
                             *waits = true;
                             pending = true;
                             break;
@@ -1553,7 +1577,7 @@ impl GlyphStore {
         self.requests += 1;
         let id = self.requests;
         let retry = self.has_failed(font_stack, range);
-        self.set_range(font_stack, range, RangeState::Loading { id, request: None, retry });
+        self.set_range(font_stack, range, RangeState::Loading { id, request: None, retry, required: true });
         self.events.push(RendererEvent::GlyphsRequested { font_stack: font_stack.clone(), range });
         self.process_data(Ok(Some(GlyphData::Font(data))), font_stack, range, id);
     }
@@ -1564,6 +1588,7 @@ impl GlyphStore {
         range: GlyphRange,
         file_source: &Arc<dyn FileSource>,
         inbox: &InboxSender,
+        required: bool,
     ) {
         self.requests += 1;
         let id = self.requests;
@@ -1623,7 +1648,7 @@ impl GlyphStore {
         });
         let retry = self.has_failed(font_stack, range);
         file_source.load(&resource, responder);
-        self.set_range(font_stack, range, RangeState::Loading { id, request: Some(req), retry });
+        self.set_range(font_stack, range, RangeState::Loading { id, request: Some(req), retry, required });
     }
 
     /// Whether `font_stack`'s `range` failed to load, or is loading again
@@ -1664,6 +1689,10 @@ impl GlyphStore {
             self.shaping_revision += 1;
         }
         if let Some(error) = error {
+            let required = matches!(
+                self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)),
+                Some(RangeState::Loading { required: true, .. })
+            );
             self.failures += 1;
             self.set_range(font_stack, range, RangeState::Failed { at: self.failures });
             let range_name = if range.font == GlyphFont::FontPBF {
@@ -1683,7 +1712,9 @@ impl GlyphStore {
                 range,
                 error: error.clone(),
             });
-            self.events.push(RendererEvent::ResourceError(error));
+            if required {
+                self.events.push(RendererEvent::ResourceError(error));
+            }
         } else {
             if range.font == GlyphFont::FontPBF {
                 if self.has_failed(font_stack, range) {

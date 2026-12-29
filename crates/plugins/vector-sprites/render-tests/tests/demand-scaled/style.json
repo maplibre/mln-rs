@@ -5,7 +5,11 @@
       "width": 256,
       "height": 128,
       "description": "A live icon-size edit upgrades the same atlas image to the largest feature demand.",
-      "operations": [["wait"], ["setLayoutProperty", "icons", "icon-size", ["get", "scale"]], ["wait"]]
+      "operations": [
+        ["wait"],
+        ["setLayoutProperty", "icons", "icon-size", ["get", "scale"]],
+        ["wait"]
+      ]
     }
   },
   "center": [0, 0],

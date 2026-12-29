@@ -8,7 +8,7 @@ use crate::text::glyph::{
     Glyph, GlyphBitmap, GlyphDependencies, GlyphFont, GlyphID, GlyphPaint, TextOrientation, linear_to_srgb,
     srgb_to_linear, to_u8,
 };
-use crate::text::glyph_store::{GlyphRanges, GlyphStore, GlyphWait, ResolvedGlyphs};
+use crate::text::glyph_store::{GlyphRanges, GlyphStore, GlyphUse, GlyphWait, ResolvedGlyphs};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile_store::layer_resources::LoadCx;
 
@@ -52,15 +52,15 @@ impl Batch {
         if self.requests.is_empty() {
             return Some(GlyphRanges::default());
         }
-        let resolved = store.resolve(&self.dependencies, wait, cx.file_source, cx.inbox)?;
+        let resolved = store.resolve(&self.dependencies, wait, cx.file_source, cx.inbox, GlyphUse::Sprite)?;
         let mut pending = false;
         for request in self.requests {
             // A failed font download is retried by the glyph store. It says
             // nothing about whether the text can shape to a single glyph.
-            if resolved.failed.iter().any(|(stack, _)| stack == &request.stack) {
+            let bitmap = request.glyph(&resolved).and_then(bitmap);
+            if bitmap.is_none() && resolved.failed.iter().any(|(stack, _)| stack == &request.stack) {
                 continue;
             }
-            let bitmap = request.glyph(&resolved).and_then(bitmap);
             sprites.supply_glyph(request.id, request.scale, bitmap, cx.inbox);
             pending = true;
         }

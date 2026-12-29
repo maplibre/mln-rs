@@ -168,6 +168,10 @@ impl ImageStore {
         self.images.get(id).or_else(|| self.sprites.as_ref()?.image(id))
     }
 
+    pub(crate) fn sprite_fonts(&self) -> impl Iterator<Item = &String> {
+        self.sprites.iter().flat_map(|sprites| sprites.fonts.iter())
+    }
+
     pub(crate) fn set_sprites(
         &mut self,
         sprites: &[mln_style::sprite::Sprite],

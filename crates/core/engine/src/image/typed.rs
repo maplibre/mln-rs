@@ -75,6 +75,7 @@ pub(crate) struct Reply {
 #[derive(Default)]
 pub(super) struct Sprites {
     collections: HashMap<String, Collection>,
+    pub(super) fonts: HashSet<String>,
     entries: HashMap<String, Entry>,
     pub(super) bytes: usize,
     failures: u64,
@@ -100,6 +101,11 @@ impl Sprites {
             if catalog.template.as_ref().is_some_and(|asset| !asset.url.contains("{name}")) {
                 tracing::warn!(target: log_target::STYLE, id = %sprite.id, "Sprite URL template lacks a name token");
                 continue;
+            }
+            for (_, glyph) in &catalog.glyphs {
+                if !store.fonts.contains(&glyph.font) {
+                    store.fonts.insert(glyph.font.clone());
+                }
             }
             let collection = Collection {
                 plugin,
