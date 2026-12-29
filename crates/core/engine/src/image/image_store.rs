@@ -195,6 +195,10 @@ impl ImageStore {
         changed
     }
 
+    pub(crate) fn has_sprite_providers(&self) -> bool {
+        self.sprites.is_some()
+    }
+
     pub(crate) fn request_sprites(
         &mut self,
         wants: &ImageDependencies,

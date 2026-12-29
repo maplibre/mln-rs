@@ -597,6 +597,7 @@ fn a_panicking_native_job_fails() {
             mode: MapMode::Static,
             pixel_ratio: 1.0,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
+            has_sprite_providers: false,
             first_load: true,
         },
         resolved: Arc::default(),

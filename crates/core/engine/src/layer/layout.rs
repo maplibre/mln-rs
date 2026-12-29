@@ -81,6 +81,7 @@ pub struct LayoutParameters<'a> {
     pub(crate) font_faces: Option<&'a Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
     pub(crate) glyph_pbfs: bool,
+    pub(crate) has_sprite_providers: bool,
     pub(crate) glyph_dependencies: &'a mut GlyphDependencies,
     pub(crate) image_dependencies: &'a mut ImageDependencies,
     pub(crate) layer_resource_dependencies: &'a mut VecSet<LayoutResourceKey>,
@@ -165,6 +166,12 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
         self.parameters.glyph_pbfs
     }
 
+    /// Whether this style has sprite providers that may use raster scale hints.
+    #[must_use]
+    pub fn has_sprite_providers(&self) -> bool {
+        self.parameters.has_sprite_providers
+    }
+
     /// The images that exist, which `image` expressions branch on.
     #[must_use]
     pub fn available_images(&self) -> &'a VecSet<String> {
@@ -216,24 +223,28 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 
     /// Asks for the style's image `id`, as `kind`, unless it is asked for.
     pub fn need_image(&mut self, id: &str, kind: ImageType) {
-        self.need_image_at_scale(id, kind, 1.0);
+        request_image(self.parameters.image_dependencies, id, kind, 1);
     }
 
     /// Records physical pixels per logical image pixel. Only scalable
     /// sprite providers use this hint.
     pub fn need_image_at_scale(&mut self, id: &str, kind: ImageType, physical_scale: f32) {
-        let scale = crate::text::glyph::raster_scale_bucket(physical_scale);
-        let images = &mut *self.parameters.image_dependencies;
-        if let Some(request) = images.get_mut(id) {
-            request.scale = request.scale.max(scale);
-        } else {
-            images.insert(id.to_owned(), crate::image::image_store::ImageRequest { kind, scale });
-        }
+        let scale =
+            if self.has_sprite_providers() { crate::text::glyph::raster_scale_bucket(physical_scale) } else { 1 };
+        request_image(self.parameters.image_dependencies, id, kind, scale);
     }
 
     /// The glyphs and shapings the layout asks for.
     pub fn glyphs(&mut self) -> &mut GlyphDependencies {
         self.parameters.glyph_dependencies
+    }
+}
+
+fn request_image(images: &mut ImageDependencies, id: &str, kind: ImageType, scale: u8) {
+    if let Some(request) = images.get_mut(id) {
+        request.scale = request.scale.max(scale);
+    } else {
+        images.insert(id.to_owned(), crate::image::image_store::ImageRequest { kind, scale });
     }
 }
 
@@ -328,6 +339,7 @@ pub struct BuildCx<'a, T: StyleLayerType> {
     pub(crate) tile_layers: &'a dyn LayerSource,
     pub(crate) resolved: Option<&'a Resolved>,
     pub(crate) feature_index: &'a mut FeatureIndexBuilder,
+    pub(crate) image_dependencies: &'a mut ImageDependencies,
 }
 
 impl<'a, T: StyleLayerType> BuildCx<'a, T> {
@@ -397,6 +409,13 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
     #[must_use]
     pub fn resolved(&self) -> Option<&'a Resolved> {
         self.resolved
+    }
+
+    /// Refines the demand for an icon whose final size depends on resolved
+    /// resources, such as the text it stretches to fit.
+    pub fn need_icon_at_scale(&mut self, id: &str, physical_scale: f32) {
+        let scale = crate::text::glyph::raster_scale_bucket(physical_scale);
+        request_image(self.image_dependencies, id, ImageType::Icon, scale);
     }
 
     /// Where the resolved patterns are, or none.

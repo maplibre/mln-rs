@@ -547,13 +547,13 @@ fn layout(
         Ok(built) => {
             let mut missing_build_image = false;
             for (name, kind) in built.image_dependencies {
-                if !available_images.contains(&name)
-                    && !resolved.icons.contains_key(&name)
-                    && !resolved.missing_images.contains(&name)
-                {
+                if let Some(icon) = resolved.icons.get(&name) {
+                    missing_build_image |= icon.max_scale < kind.scale;
+                } else if !available_images.contains(&name) && !resolved.missing_images.contains(&name) {
                     missing_build_image = true;
                 }
-                deps.images.entry(name).or_insert(kind);
+                let request = deps.images.entry(name).or_insert(kind);
+                request.scale = request.scale.max(kind.scale);
             }
             for name in built.unavailable_images.into_inner() {
                 if !available_images.contains(&name)

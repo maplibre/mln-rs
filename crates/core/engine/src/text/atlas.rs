@@ -74,6 +74,12 @@ impl ImagePosition {
         [tl[0], tl[1], br[0], br[1]]
     }
 
+    /// Whether a sprite provider can supply a denser raster for this image.
+    #[must_use]
+    pub fn is_scalable(&self) -> bool {
+        self.max_scale != u8::MAX
+    }
+
     /// The image's size in pixels: its texels inside the padding, over its
     /// pixel ratio.
     #[must_use]

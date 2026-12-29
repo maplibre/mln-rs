@@ -214,7 +214,7 @@ impl SymbolLayout {
         tile_feature: &Feature<'_>,
         mut shaped: ShapedFeature,
         icons: &ImagePositions,
-        writer: &mut BucketWriter<'_>,
+        writer: &mut BucketWriter<'_, '_>,
         scratch: &mut SymbolBuildScratch,
     ) -> Result<(), Error> {
         const GLYPH_SIZE: f32 = 24.0;
@@ -258,8 +258,16 @@ impl SymbolLayout {
         {
             let icon_text_fit_padding = *layout.icon_text_fit_padding.uniform();
             let icon_offset = shaped.icon_offset;
-            let fit = |icon: &mut PositionedIcon, text: &Shaping| {
+            let mut fit = |icon: &mut PositionedIcon, text: &Shaping| {
                 icon.fit_to_text(text, icon_text_fit, icon_text_fit_padding, icon_offset, font_scale, icon_size);
+                if icon.image.is_scalable()
+                    && let Some(image) = &feature.icon
+                {
+                    let [width, height] = icon.image.display_size();
+                    let bounds = icon.text_fit_bounds();
+                    let stretch = (bounds.width() / width).max(bounds.height() / height);
+                    writer.cx.need_icon_at_scale(&image.id, stretch * image.scale);
+                }
             };
             if self.allow_vertical_placement && !shaped.text.vertical.is_empty() {
                 let mut vertical = icon.clone();
@@ -430,7 +438,7 @@ impl SymbolLayout {
         symbols: &FeatureSymbols<'_>,
         geometry: &GeometryCollection,
         quads: &SymbolQuadSet,
-        writer: &mut BucketWriter<'_>,
+        writer: &mut BucketWriter<'_, '_>,
         anchors: &mut AnchorScratch,
     ) -> bool {
         let cut = whole.cut;

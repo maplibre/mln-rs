@@ -177,6 +177,7 @@ impl TileLayout {
                 mode: MapMode::Continuous,
                 pixel_ratio: 1.0,
                 subdivision_granularity: style.projection().subdivision_granularity(),
+                has_sprite_providers: false,
                 first_load: true,
             },
             resolved: Arc::default(),

@@ -668,7 +668,11 @@ impl<'a> TileMut<'a> {
                     available_images: Arc::clone(&images),
                     data: input,
                     aux_tiles: job_aux_tiles,
-                    params: LayoutParams { first_load: shown.is_none(), ..layout.params },
+                    params: LayoutParams {
+                        first_load: shown.is_none(),
+                        has_sprite_providers: self.store.images.has_sprite_providers(),
+                        ..layout.params
+                    },
                     resolved: Arc::clone(&answer.resolved),
                 });
                 let id = JobId::Tile { tile, generation: layout.generation };
