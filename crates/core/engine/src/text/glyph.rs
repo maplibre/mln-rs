@@ -491,7 +491,7 @@ pub enum TextImages {
     None,
     /// Inline images use the image atlas alongside the glyph atlas.
     Inline,
-    /// Color glyphs also need linear filtering at a constant text size.
+    /// Inline distance fields and color glyphs need linear filtering even at a constant text size.
     Foreground,
     /// A glyph with its own colors can draw even with transparent text-color.
     FixedColor,
