@@ -142,8 +142,8 @@ page (main thread): WebMap: a context, its map and `<canvas>` target
 
 ## Size
 
-`mise run web:size` reports how much of the C library's browser package
-(`mise run c-web:build`) each crate and function takes, and the module's total
+`mise run web:size` reports how much of the Wasm transport
+(`mise run wasm:build`) each crate and function takes, and the module's total
 with brotli, and `mise run web:size main` how that changed from another commit.
 The package exports the whole C API, so all of it is linked, as for a host that
 ships it. `--json <path>` writes a JSON snapshot that can be opened or compared

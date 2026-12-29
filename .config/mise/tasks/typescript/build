@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Build the browser binding into target/typescript/<backend>"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for wasm:build"
+#USAGE arg "[backend]" default="webgpu" help="webgpu, or gl (WebGL2)"
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+pkg="$target/typescript/$usage_backend"
+mise run wasm:build --profile "$usage_profile" "$usage_backend"
+rm -rf "$pkg"
+cargo run -q -p mln-rs-typescript-gen -- "$pkg"
+cp bindings/typescript/{index.js,index.d.ts,owner.js,rpc.js,graphics.js,wire.js} crates/core/wire/src/json/json_wire.js "$pkg/"
+cp -R "$target/wasm/$usage_backend" "$pkg/raw"

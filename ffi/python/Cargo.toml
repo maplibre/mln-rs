@@ -1,0 +1,42 @@
+[package]
+name = "mln-rs-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "CPython transport for the application service"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_mln"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+# Cross-target workspace checks do not need a host Python installation.
+[features]
+extension = [
+  "dep:pyo3",
+  "dep:mln_bindgen",
+  "dep:pyo3-build-config",
+  "dep:mln_runtime",
+  "dep:mln_rpc",
+]
+
+[dependencies]
+mln_rpc = { workspace = true, features = ["application"], optional = true }
+mln_runtime = { workspace = true, features = [
+  "host",
+  "default",
+  "plugins",
+  "mlt",
+], optional = true }
+pyo3 = { version = "0.30.1", features = ["abi3-py310"], optional = true }
+
+[build-dependencies]
+mln_bindgen = { workspace = true, optional = true }
+pyo3-build-config = { version = "0.30.1", optional = true }
+
+[lints]
+workspace = true

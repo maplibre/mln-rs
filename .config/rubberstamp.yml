@@ -5,11 +5,10 @@ context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
   published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
-  `plugins/`), `ffi/` holds the C API (`c/`), plugin ABI (`plugin-abi/`), C
-  plugin adapter (`plugin-c/`), runtime (`runtime/`), and browser font-shaper
-  module (`web-shaper/`), `examples/` holds the desktop and browser apps,
-  `tools/` holds developer and test tooling, and `.config/mise/` defines build
-  and test tasks.
+  `plugins/`), `ffi/` holds the shared protocol and runtime, native and Wasm
+  transports and browser font shaper, `bindings/` holds the binding compiler,
+  clients and Rust plugin binding, `examples/` holds the apps, `tools/` holds
+  developer and test tooling, and `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
@@ -106,8 +105,16 @@ ci:
       covers: >-
         Linux x64 workspace and render tests on WebGPU (lavapipe), backend-only
         tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), the
-        native C ABI suite, and the C library linked against glibc 2.17. General
-        correctness check for shared Rust crates, rendering, and the C library.
+        native C ABI suite, Python and Zig binding tests, and the C library
+        linked against glibc 2.17.
+      rules:
+        - if:
+            files:
+              - bindings/compiler/**
+              - bindings/python/**
+              - bindings/zig/**
+              - .config/mise/tasks/bindings-check
+          then: apply
     linux-arm64:
       covers: >-
         Linux ARM64 workspace and render tests on WebGPU (lavapipe),
@@ -394,17 +401,24 @@ ci:
     web:
       covers: >-
         Browser WASM builds (WebGPU and WebGL2) checked in headless Chromium
-        against native renders, the C library's browser packages, TypeScript
-        typechecking, and web unit tests. Catches wasm32, browser WebGPU and
-        WebGL2 rendering, and JS/TS integration issues.
+        against native renders, the Wasm transport, TypeScript typechecking, and
+        web unit tests. Catches wasm32, browser WebGPU and WebGL2 rendering, and
+        JS/TS integration issues.
       rules:
         - if:
             files:
               - crates/backends/webgpu/**
               - crates/core/gfx/src/webgpu/**
               - ffi/web-shaper/**
-              - ffi/c/web-package/**
-              - ffi/c/web-check/**
+              - bindings/api.json
+              - bindings/compiler/**
+              - bindings/typescript/**
+              - .config/mise/tasks/typescript/**
+              - ffi/wasm/**
+              - ffi/rpc/**
+              - ffi/runtime/src/host/**
+              - bindings/rust/**
+              - .config/mise/tasks/wasm/**
               - examples/web/**
           then: apply
         - if:

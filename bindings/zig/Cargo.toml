@@ -1,0 +1,16 @@
+[package]
+name = "mln-rs-zig-gen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Zig bindings over the raw C ABI"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+heck = "0.5"
+mln_bindgen.workspace = true
+
+[lints]
+workspace = true

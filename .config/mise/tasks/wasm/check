@@ -1,8 +1,24 @@
 #!/usr/bin/env bash
-#MISE description="Check the raw Wasm package in Node"
+#MISE description="Check the raw Wasm package and TypeScript binding in Node and Chromium"
 #USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `web:build`"
 #USAGE arg "[backend]" default="webgpu" help="webgpu, or gl (WebGL2)"
+# Drives the browser binding and the raw graphics ABI from a Web Worker,
+# until a map with a GeoJSON layer and a separately compiled WebAssembly plugin
+# show on OffscreenCanvases, for several sessions in a row (ffi/wasm/check).
+# Needs the Chromium that examples/web's playwright-core pins (`pnpm -C
+# examples/web exec playwright-core install --no-shell chromium`).
 set -euo pipefail
 target="${CARGO_TARGET_DIR:-target}"
-mise run wasm:build --profile "$usage_profile" "$usage_backend"
+dir=$([[ "$usage_profile" == dev ]] && echo debug || echo "$usage_profile")
+mise run typescript:build --profile "$usage_profile" "$usage_backend"
 node ffi/wasm/check/transport.mjs "$target/wasm/$usage_backend"
+pkg="$target/typescript/$usage_backend"
+node bindings/typescript/client.test.mjs "$pkg"
+cp bindings/typescript/client.test.ts "$pkg/"
+trap 'rm -f "$pkg/client.test.ts"' EXIT
+examples/web/node_modules/.bin/tsc --strict --noEmit --module esnext --moduleResolution bundler --target esnext "$pkg/client.test.ts"
+cargo build -p mln-rs-plugin-guest --example dynamic_test_plugin --target wasm32-unknown-unknown --profile "$usage_profile"
+node ffi/wasm/check/check.mjs \
+  "$target/typescript/$usage_backend" \
+  "$usage_backend" \
+  "$target/wasm32-unknown-unknown/$dir/examples/dynamic_test_plugin.wasm"

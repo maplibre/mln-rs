@@ -397,6 +397,10 @@ jobs:
           C_ABI_JOBS: ${{ runner.os == 'macOS' && '1' || '0' }}
         run: mise run test:c-abi -- --jobs "$C_ABI_JOBS"
 
+      - name: Check application bindings
+        if: ${{ matrix.os == 'linux' && matrix.backend == 'vulkan' }}
+        run: mise run bindings-check
+
       - name: Upload test artifacts and coverage
         if: ${{ !cancelled() }}
         uses: $/.github/actions/upload-test-artifacts
@@ -560,8 +564,9 @@ jobs:
   # its cache database to the page with its tile workers in Web Workers, each
   # frame compared with the native runner's render of the same view
   # (lavapipe). Twice: the module that draws with WebGPU, and the one that
-  # draws with WebGL2 for browsers without it.
-  # The raw Wasm packages also run a transport check in Node.
+  # draws with WebGL2 for browsers without it. Then the Wasm transport and
+  # TypeScript binding. The Chromium is Playwright's build, pinned, and runs them all on
+  # the SwiftShader it bundles.
   web:
     name: web
     needs: [plan, spirv]
@@ -609,7 +614,18 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:build --profile release
 
-      - name: Check the Wasm packages
+      # A CJK font for the browser's sans-serif, in which the browser
+      # check draws its CJK label: the runner has none.
+      - name: Install a CJK font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
+
+      # Exercise the TypeScript binding and raw graphics ABI from a Web
+      # Worker (ffi/wasm/check) on both backends. WebGPU builds
+      # release so we measure the shipping Wasm transport. GL stays on
+      # dev-opt to avoid a second release build.
+      - name: Check the browser binding and Wasm packages
         env:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run:
@@ -649,8 +665,11 @@ jobs:
 
       # The page's TypeScript, against the modules' wasm-bindgen typings that
       # the browser demo build wrote.
-      - name: Typecheck the page
-        run: pnpm -C examples/web typecheck
+      - name: Typecheck the page and the browser binding
+        run: |
+          pnpm -C examples/web typecheck
+          examples/web/node_modules/.bin/tsc --noEmit --strict --target es2022 \
+            --module esnext --moduleResolution bundler target/typescript/{gl,webgpu}/index.d.ts
 
       # How the page reads a wheel event (web/wheel.ts), against each
       # browser's events.

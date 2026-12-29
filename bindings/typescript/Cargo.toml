@@ -1,0 +1,16 @@
+[package]
+name = "mln-rs-typescript-gen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Generate the browser binding from the application schema"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+mln_bindgen.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

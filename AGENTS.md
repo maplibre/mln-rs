@@ -14,18 +14,20 @@ correctness, not another renderer's code.
 - `src/`: the `mln-rs` facade crate.
 - `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
   `plugins/`).
-- `ffi/`: the C API (`c/`), plugin ABI (`plugin-abi/`), C plugin adapter
-  (`plugin-c/`), runtime (`runtime/`), and browser font-shaper module
-  (`web-shaper/`).
+- `ffi/`: the shared application and plugin protocol (`rpc/`), host runtime
+  (`runtime/`), native, browser and Python transports (`c/`, `wasm/`,
+  `python/`), and browser font shaper (`web-shaper/`).
+- `bindings/`: the shared binding compiler, application clients for TypeScript,
+  Python and Zig, and the Rust binding for standalone plugins.
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 
 ## The C API
 
 `ffi/c` holds mln-rs's C API: its headers, and the crate that implements them.
-maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. Read `ffi/c/README.md` before you design, change or review the C
-API.
+The binding compiler generates the application client alongside the other
+language bindings from the shared protocol. Read `ffi/c/README.md` before you
+design, change or review the C API.
 
 ## Library invariants
 
@@ -33,13 +35,13 @@ API.
   Avoid runtime `assert!` alongside the Clippy panic lints; `const` assertions
   are fine.
 - **FFI panic boundaries:** Every non-trivial `extern "C" fn`—C API exports,
-  plugin trampolines, and platform callbacks—catches panics (`export!`,
-  `catch_and_log`, `mln_engine::exec::panic::catch`, or `catch_unwind`) so Rust
-  never unwinds across FFI.
+  plugin trampolines, and platform callbacks—catches panics (`host::invoke`,
+  `export!`, `catch_and_log`, `mln_engine::exec::panic::catch`, or
+  `catch_unwind`) so Rust never unwinds across FFI.
 - **Structured logging:** Library crates log through `tracing` with an explicit
   `target: log_target::...` and a static message string with structured fields
-  (`ffi/c/src/logging.rs` routes events to C hosts by target), never `log::*` or
-  standard output/error macros.
+  (`ffi/runtime/src/host/logging.rs` routes events to C hosts by target), never
+  `log::*` or standard output/error macros.
 - **Portable clocks:** Crates that build for `wasm32-unknown-unknown` read
   clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
   which compiles on Wasm and panics at runtime.
@@ -104,8 +106,8 @@ the suite owns its own contracts:
   that must become an error rather than a panic. They sit beside the module they
   test; a package's `tests/` holds the tests that cross its modules or go
   through its public API.
-- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown, and
-  `mln_c`'s own the C API's contract.
+- `mln_runtime`'s tests own threads, sessions, frame pacing, teardown and host
+  services. The C ABI suite and browser checks exercise the transports.
 
 A test:
 
