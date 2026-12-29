@@ -9,7 +9,7 @@ use rstest::rstest;
 use crate::text::Shaper;
 use crate::text::face::Face;
 use crate::text::font_face_engine::FontFaceShaper;
-use crate::text::glyph::{FontPalette, Glyph, GlyphFont};
+use crate::text::glyph::{FontPalette, Glyph, GlyphFont, PaletteIndices};
 
 fn shaper(font: &[u8]) -> Shaper {
     Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec())
@@ -56,6 +56,16 @@ fn a_composite_applies_its_outer_clip_once() {
     let image = glyph.bitmap.as_color().unwrap();
     let alpha = image.data[(24 * image.size.width as usize + 24) * 4 + 3];
     assert!((110..=140).contains(&alpha));
+}
+
+#[test]
+fn isolated_palette_paint_keeps_the_base_palette_and_clip() {
+    let data = include_bytes!("../../../tests/fixtures/colr-clip.ttf");
+    let base = shaper(data);
+    let id = base.glyph_of('K').unwrap();
+    let glyph = base.palette_glyph(id, 2, PaletteIndices([0, 1, u16::MAX]));
+    assert_eq!(glyph.metrics.paint, crate::text::glyph::GlyphPaint::FIXED);
+    assert_eq!(glyph.bitmap.as_color().unwrap().data, base.atlas_glyph(id, 2).bitmap.as_color().unwrap().data);
 }
 
 #[test]

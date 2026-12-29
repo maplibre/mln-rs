@@ -196,3 +196,68 @@ fn symbol_height_anchor_defaults_to_the_ground() {
         assert_eq!(expected, evaluate(layout, zoom), "{layout} at {zoom}");
     }
 }
+
+#[test]
+fn palette_indices_are_validated_together_before_an_edit_takes_effect() {
+    use crate::expression::formatted::TEXT_OVERRIDE_COLORS;
+    let field = r##"["format", "a", {"org.maplibre.mlnrs:text-override-colors":{"4":"#afa"}}, "b", {}]"##;
+    let json = symbol(&format!(r#""text-field":{field}"#));
+    assert!(convert(&json).is_err());
+    let registry = StyleRegistry::experimental_builtins();
+    let mut layer = convert_layer(&registry, &Convertible::from(&parse_json(&json)), &mut Error::default()).unwrap();
+    let set = |layer: &mut Layer, json: &str| {
+        layer.set_property(TEXT_OVERRIDE_COLORS, &Convertible::from(&parse_json(json)), Some(PropertyScope::Paint))
+    };
+    assert!(set(&mut layer, r#"{"4":"blue", "0":["get","cap"], "42":"white"}"#).is_none());
+    let before = layer.serialize();
+    for invalid in [
+        r#"{"1":"red", "2":"blue", "3":"white"}"#,
+        r#"{"65535":"red"}"#,
+        r#"{"02":"red"}"#,
+        r#"{"00":null}"#,
+        r#"{"0":4}"#,
+        "[]",
+    ] {
+        assert!(set(&mut layer, invalid).is_some(), "{invalid}");
+        assert_eq!(layer.serialize(), before);
+    }
+    for invalid in [
+        r#"["format", "X", {"org.maplibre.mlnrs:text-override-colors":{"5":"red"}}]"#,
+        r#"["format", "X", {"org.maplibre.mlnrs:text-override-colors":{"00":"red"}}]"#,
+        r#"["format", ["image", "X"], {"org.maplibre.mlnrs:text-override-colors":{"4":"red"}}]"#,
+    ] {
+        assert!(
+            layer
+                .set_property("text-field", &Convertible::from(&parse_json(invalid)), Some(PropertyScope::Layout))
+                .is_some(),
+            "{invalid}"
+        );
+        assert_eq!(layer.serialize(), before);
+    }
+    let copy = convert_layer(&registry, &Convertible::from(&before), &mut Error::default()).unwrap();
+    assert_eq!(copy.serialize(), before);
+    assert!(set(&mut layer, r#"{"0":"green","42":"red","4":"pink"}"#).is_none());
+    assert!(!layer.style().relayout_difference(&**copy.style()));
+    assert!(set(&mut layer, r#"{"0":"green"}"#).is_none());
+    assert!(layer.style().relayout_difference(&**copy.style()));
+}
+
+#[test]
+fn palette_paint_and_its_transition_require_experimental_style() {
+    for (suffix, value) in [("", r#"{"0":"green"}"#), ("-transition", r#"{"duration":120}"#)] {
+        let json = format!(
+            r#"{{"id":"color","type":"symbol","source":"s","paint":{{"org.maplibre.mlnrs:text-override-colors{suffix}":{value}}}}}"#
+        );
+        assert!(convert(&json).is_err());
+        let layer = convert_layer(
+            &StyleRegistry::experimental_builtins(),
+            &Convertible::from(&parse_json(&json)),
+            &mut Error::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            layer.property(&format!("org.maplibre.mlnrs:text-override-colors{suffix}")).value(),
+            Value::Object(_)
+        ));
+    }
+}

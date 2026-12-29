@@ -137,6 +137,11 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
     /// the same for every feature.
     fn constants_mask(evaluated: &Self::PossiblyEvaluated) -> u64;
 
+    /// Whether each property, including individual map entries, has the same row layout.
+    fn has_same_constants(a: &Self::PossiblyEvaluated, b: &Self::PossiblyEvaluated) -> bool {
+        Self::constants_mask(a) == Self::constants_mask(b)
+    }
+
     /// Whether any field currently interpolates per-feature values.
     fn has_feature_transition(_evaluated: &Self::PossiblyEvaluated) -> bool {
         false
@@ -257,6 +262,12 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
 
     type LayoutProperties: LayoutSet;
     type PaintProperties: PaintSet;
+
+    /// The paint input for transitions. Section overrides depend on the layout
+    /// and must apply to each endpoint before constant folding.
+    fn paint_for_evaluation(style: &LayerStyle<Self>) -> Cow<'_, Self::PaintProperties> {
+        Cow::Borrowed(&style.paint)
+    }
 
     /// Data of a layer that isn't a property.
     type Extra: Clone + Default + Send + Sync + 'static;
@@ -784,6 +795,55 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
     fn read_style(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>> {
         Some(Arc::new(LayerStyle::<T>::read(r)?))
     }
+}
+
+/// The two halves of a symbol palette share a channel limit. Validate the
+/// parsed change against the other half before copying a shared style.
+pub(super) fn set_symbol_palette(
+    style: &mut Arc<dyn ErasedLayerStyle>,
+    name: &str,
+    scope: Option<PropertyScope>,
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+) -> Option<Result<(), crate::conversion::Error>> {
+    use crate::expression::formatted::validate_palette_key;
+    use crate::layers::Symbol;
+    use crate::layers::symbol_layer::validate_palette;
+    use crate::property::map::PropertyMapValue;
+
+    let mut slot = ErasedSlot::<Symbol>(style, PhantomData);
+    let current = slot.get()?;
+    let table = LayerStyle::<Symbol>::TABLE;
+    let info = table.info(table.find(name, scope)?);
+    let text = &current.layout.text_field;
+    let paint = &current.paint.text_override_colors.value;
+    if name == "text-field" {
+        let changed = PropertyValue::parse(value, info, functions, true).and_then(|field| {
+            validate_palette(&field, paint)?;
+            Ok(field)
+        });
+        match changed {
+            Ok(field) if field != *text => slot.make_mut()?.layout.text_field = field,
+            Err(error) => return Some(Err(error)),
+            Ok(_) => {}
+        }
+    } else {
+        if value.is_object()
+            && let Some(error) = value.each_member(|key, _| validate_palette_key(key).err())
+        {
+            return Some(Err(error));
+        }
+        let changed = PropertyMapValue::convert(value, info, functions).and_then(|colors| {
+            validate_palette(text, &colors)?;
+            Ok(colors)
+        });
+        match changed {
+            Ok(colors) if colors != *paint => slot.make_mut()?.paint.text_override_colors.value = colors,
+            Err(error) => return Some(Err(error)),
+            Ok(_) => {}
+        }
+    }
+    Some(Ok(()))
 }
 
 /// The same layout property accepts additional values in opted-in styles.

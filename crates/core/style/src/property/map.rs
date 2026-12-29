@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use crate::collections::{VecMap, VecSet};
 use crate::conversion::{Convertible, Error};
-use crate::expression::{Dependency, Functions, ValueConverter};
+use crate::expression::{Dependency, Functions, OverrideDefault, ValueConverter};
 use crate::feature::{Value, ValueObject};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::set::{TransitionableValue, TransitioningValue};
-use crate::property::table::{Kind, PropertyInfo, StyleProperty};
+use crate::property::table::{Kind, PropertyInfo, StyleProperty, StyleValueField};
 use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
 
@@ -86,7 +86,7 @@ where
         let mut obj = ValueObject::new();
         let mut has_expression = false;
         for (key, value) in map {
-            let prop = value.style_property();
+            let prop = StyleValue::style_property(value);
             if prop.kind() == Kind::Undefined {
                 continue;
             }
@@ -155,6 +155,43 @@ where
     T: Clone + Debug + Default + ValueConverter + PartialEq + 'static,
 {
     #[must_use]
+    pub fn as_property_field(&self) -> (&dyn StyleValueField, &PropertyTransition) {
+        (&self.value, &self.options)
+    }
+    pub fn as_property_field_mut(&mut self) -> (&mut dyn StyleValueField, &mut PropertyTransition) {
+        (&mut self.value, &mut self.options)
+    }
+
+    /// Indexed paint has no color for an absent key. Only keys present on both sides can interpolate.
+    #[must_use]
+    pub fn transition_rows(
+        &self,
+        parameters: &TransitionParameters,
+        mut prior: TransitioningMap<T>,
+    ) -> TransitioningMap<T> {
+        // A section-only key reserves a row, but other sections still use the font's baked color.
+        let section_only = |value: &PropertyValue<T>| {
+            value
+                .as_expression()
+                .and_then(|e| e.expression().as_format_section_override())
+                .is_some_and(|s| matches!(s.default_value(), OverrideDefault::Undefined))
+        };
+        let mut entries = VecMap::new();
+        if let Some(map) = self.value.entries() {
+            for (key, value) in map {
+                let entry = match prior.entries.remove(key) {
+                    Some(from) if !section_only(value) && !section_only(from.value()) => {
+                        TransitionableValue { value: value.clone(), options: self.options }.transition(parameters, from)
+                    }
+                    _ => TransitioningValue::new(value.clone()),
+                };
+                entries.insert(key.clone(), entry);
+            }
+        }
+        TransitioningMap { entries }
+    }
+
+    #[must_use]
     pub fn untransitioned(&self) -> TransitioningMap<T> {
         let mut entries = VecMap::new();
         if let Some(map) = self.value.entries() {
@@ -210,6 +247,43 @@ where
         self.entries.values().fold(Dependency::NONE, |acc, v| acc | v.value().dependencies())
     }
 
+    pub fn collect_global_state_refs(&self, refs: &mut VecSet<String>) {
+        for v in self.entries.values() {
+            if let Some(keys) = v.value().global_state_refs() {
+                refs.extend(keys.iter().cloned());
+            }
+        }
+    }
+    pub fn collect_host_function_refs(&self, refs: &mut VecSet<String>) {
+        for v in self.entries.values() {
+            if let Some(keys) = v.value().host_function_refs() {
+                refs.extend(keys.iter().cloned());
+            }
+        }
+    }
+
+    /// Preserve both endpoints of per-feature transitions for indexed paint rows.
+    pub fn evaluate_rows(
+        &mut self,
+        evaluation: Evaluation<T>,
+        parameters: &PropertyEvaluationParameters,
+        default: &T,
+        previous: Option<&EvaluatedMap<T>>,
+    ) -> EvaluatedMap<T> {
+        let entries = self
+            .entries
+            .iter_mut()
+            .map(|(key, entry)| {
+                let value = match previous.and_then(|map| map.get(key)) {
+                    Some(prev) => entry.evaluate_with_previous(evaluation, parameters, default.clone(), prev),
+                    None => entry.evaluate(evaluation, parameters, default.clone()),
+                };
+                (key.clone(), value)
+            })
+            .collect();
+        EvaluatedMap { entries }
+    }
+
     /// Evaluates every active key. When `omit_default` is true (used for
     /// absent sentinels such as [`Color::NONE`](crate::color::Color::NONE)),
     /// keys that evaluate to `Constant(default)` are omitted from the result.
@@ -246,6 +320,14 @@ pub struct EvaluatedMap<T> {
 }
 
 impl<T> EvaluatedMap<T> {
+    #[must_use]
+    pub fn same_for_layout(&self, other: &Self) -> bool
+    where
+        T: PartialEq,
+    {
+        self.entries.len() == other.entries.len()
+            && self.entries.iter().zip(&other.entries).all(|((a, x), (b, y))| a == b && x.same_for_layout(y))
+    }
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
         self.entries.keys().cloned().collect()
