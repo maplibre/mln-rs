@@ -1,6 +1,5 @@
 //! The [`Gpu`] interface directly on the browser's WebGPU API.
 
-use std::any::Any;
 use std::rc::{Rc, Weak};
 
 use mln_gfx::color_mode::BlendFunction;
@@ -1671,7 +1670,7 @@ impl Gpu for WebGpu {
         Ok(())
     }
 
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         self.flush_pass()?;
         let device = js::get_handle(self.device.id());
         let queue = js::get_handle(self.device.queue_id());
@@ -1797,3 +1796,6 @@ impl Gpu for WebGpu {
         Ok(Some(texels))
     }
 }
+
+impl mln_gfx::gpu::Commands for CustomLayerEncoder {}
+impl mln_gfx::gpu::Commands for CustomLayerPass {}

@@ -21,7 +21,6 @@
 //! pass's beginning. A test can make every shader or pipeline fail to build
 //! with an error ([`FakeGpu::fail_builds`]).
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -489,8 +488,10 @@ impl Gpu for FakeGpu {
         Ok(())
     }
 
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
-        f(&mut ());
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
+        struct FakeCommands;
+        impl mln_gfx::gpu::Commands for FakeCommands {}
+        f(&mut FakeCommands);
         Ok(())
     }
 

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mln_gfx::Size;
-use mln_gfx::gpu::Gpu;
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::types::TextureChannelDataType;
 use mln_style::collections::{VecMap, VecSet};
@@ -40,8 +40,7 @@ use mln_wire::{Reader, Wire, Writer, shared};
 use smallvec::SmallVec;
 
 use crate::camera::View;
-use crate::draw::context::Context;
-use crate::draw::draws::{DrawOrder, Draws, LayerFrame, LendAt, Lent};
+use crate::draw::draws::{Draws, LayerFrame, LendAt, Lent};
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::range::DrawRange;
 use crate::draw::resources::Resources;
@@ -53,7 +52,7 @@ use crate::image::image_store::{ImageDependencies, ImageStore, ImageType};
 use crate::layer::bucket::{Bucket, ErasedBucket, FeatureStates, Stored, Upload};
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryVec};
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets, MadeFrom, TileMap};
+use crate::layer::layer_drawing::{BucketChanges, MadeFrom, TileMap};
 use crate::layer::layer_resource::{
     DrawResourceRef, HeldResources, LayoutResource, LayoutResourceKey, PaintResources, ResourceDecodeBuilder,
 };
@@ -64,16 +63,15 @@ use crate::layer::paint_property_binder::{
     PaintPropertyBinderBase, bind_paint_property, paint_attributes,
 };
 use crate::layer::render_layer::{
-    DrapeTile, Evaluation, FrameSourceTiles, FrameStores, LayerUpdateParameters, OnTerrain, RenderLayer,
-    RenderLayerBase, SceneGeometry,
+    Evaluation, FrameSourceTiles, LayerExecutor, LayerHooks, LayerUpdateParameters, OnTerrain, Preparation,
+    RenderLayer, RenderLayerBase, ShaderEnv, TileView,
 };
 use crate::layer::tile_input::RasterTile;
 use crate::layer::tile_layout::{Built, Resolved};
 use crate::map::MapMode;
-use crate::placement::DynamicPlacement;
+use crate::placement::{DynamicPlacement, Placements};
 use crate::query::feature_index::{FeatureIndexBuilder, Hit, QueryRegion};
 use crate::render::events::Repaint;
-use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceShading, TerrainElevation, TileGround};
@@ -935,9 +933,13 @@ pub struct DynamicUpdateCx<'a, 'p> {
     picked: &'a mut Vec<OverscaledTileID>,
     picks_tiles: bool,
     elevation_bounds: &'a mut (f32, f32),
+    draws_dirty: &'a mut bool,
 }
 
 impl DynamicUpdateCx<'_, '_> {
+    pub fn invalidate_draws(&mut self) {
+        *self.draws_dirty = true;
+    }
     #[must_use]
     pub fn source_max_zoom(&self) -> Option<u8> {
         self.parameters.source.and_then(RenderSource::max_zoom)
@@ -1289,6 +1291,24 @@ pub trait DynamicLayerHandler: Send + Sync + 'static {
 
 /// Per-style-layer render-thread state for a [`DynamicLayerType`].
 pub trait DynamicLayerInstance: 'static {
+    /// Opt into reusing draws across frames with unchanged inputs. An update
+    /// that changes private state must invalidate them.
+    fn retain_draws(&self) -> bool {
+        false
+    }
+
+    /// Predict shader variants to compile before the first draw.
+    fn shaders(
+        &self,
+        _base: &RenderLayerBase,
+        _values: &DynamicLayerValues,
+        _res: Resources<'_>,
+        _projection: ProjectionVariant,
+        _env: ShaderEnv,
+        _keys: &mut Vec<ShaderKey>,
+    ) {
+    }
+
     fn evaluate(&mut self, _cx: &mut DynamicEvaluateCx<'_>) -> Evaluation {
         Evaluation::TRANSLUCENT
     }
@@ -1610,7 +1630,7 @@ impl ErasedLayerType for DynamicLayerType {
         if !DynamicStyleLayerType::ptr_eq(style.dynamic_type(), self.style_type()) {
             return None;
         }
-        Some(DynamicHosted::boxed(style, self.clone()))
+        Some(DynamicHooks::boxed(style, self.clone()))
     }
 
     fn needs_resources(&self, _group: &[Arc<dyn ErasedEvaluatedLayer>]) -> bool {
@@ -1729,28 +1749,13 @@ impl ErasedLayerType for DynamicLayerType {
     }
 }
 
-// ---------------------------------------------------------------------------
-// DynamicHosted (RenderLayer implementation)
-// ---------------------------------------------------------------------------
-
-enum DynamicDrawsFor<'d> {
-    Map(&'d mut SharedTargets),
-    Drape(&'d mut Draws, &'d OverscaledTileID),
-}
-
-/// Engine-side host of a [`DynamicLayerInstance`], implementing [`RenderLayer`].
-pub(crate) struct DynamicHosted {
+/// Runtime-registered layers supply their own tile data and style views to
+/// the same executor as built-in layers.
+struct DynamicHooks {
     layer_type: DynamicLayerType,
-    base: RenderLayerBase,
     values: DynamicLayerValues,
-    tiles: TileMap<Box<dyn Any>>,
-    picked: Vec<OverscaledTileID>,
-    draws: Draws,
     instance: Box<dyn DynamicLayerInstance>,
     paint_resources: PaintResources,
-    /// The revision of `paint_resources` that the tiles' values were made
-    /// with.
-    paint_revision: (u64, u64),
     /// The effective style-image version at which `base.image_dependencies`
     /// was collected. Keeping dependencies across frames of the same version
     /// lets plugins cache misses and lets cached terrain drapes skip
@@ -1761,161 +1766,96 @@ pub(crate) struct DynamicHosted {
     /// miss-caching plugins to re-declare their active images on the next
     /// `prepare()`.
     image_dependencies_epoch: u64,
-    offscreen_eviction_epoch: u64,
-    retain_offscreen: bool,
 }
 
-impl DynamicHosted {
-    fn new(style: Arc<DynamicLayerStyle>, layer_type: DynamicLayerType) -> Self {
+impl DynamicHooks {
+    fn boxed(style: Arc<DynamicLayerStyle>, layer_type: DynamicLayerType) -> Box<dyn RenderLayer> {
         let (base, values) = DynamicLayerValues::new(style, layer_type.clone());
         let instance = layer_type.handler().create_instance(&values);
-        DynamicHosted {
+        let hooks = Self {
             layer_type,
-            base,
             values,
-            tiles: TileMap::default(),
-            picked: Vec::new(),
-            draws: Draws::default(),
             instance,
             paint_resources: PaintResources::default(),
-            paint_revision: (0, 0),
             image_dependencies_version: None,
             image_dependencies_epoch: 0,
-            offscreen_eviction_epoch: 0,
-            retain_offscreen: true,
-        }
+        };
+        Box::new(LayerExecutor::from_hooks(base, hooks))
     }
 
-    fn reset_image_dependencies(&mut self) {
-        if !self.base.image_dependencies.is_empty() {
-            self.base.image_dependencies.clear();
+    fn reset_image_dependencies(&mut self, base: &mut RenderLayerBase) {
+        if !base.image_dependencies.is_empty() {
+            base.image_dependencies.clear();
             self.image_dependencies_version = None;
             self.image_dependencies_epoch = self.image_dependencies_epoch.wrapping_add(1);
         }
     }
 
-    fn boxed(style: Arc<DynamicLayerStyle>, layer_type: DynamicLayerType) -> Box<dyn RenderLayer> {
-        Box::new(Self::new(style, layer_type))
-    }
-
-    fn use_projection_variant(&mut self, variant: ProjectionVariant) {
-        if variant != self.base.projection_variant {
-            self.base.projection_variant = variant;
-            self.retire_draws();
-        }
-    }
-
-    fn retire_draws(&mut self) {
-        self.tiles.retire();
-        self.draws.clear();
-    }
-
-    fn ready_tiles(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        context: &mut Context,
-        frame: &LayerFrame<'_>,
-        tiles: &[DynamicFrameTile<'_>],
-    ) {
-        let DynamicHosted { layer_type, base, values, tiles: map, instance, paint_resources, paint_revision, .. } =
-            self;
-        // A tile's value may hold what the layer made of its layer-level
-        // resources, which the tile makes again once they change.
-        if paint_resources.revision() != *paint_revision {
-            *paint_revision = paint_resources.revision();
-            map.retire();
-        }
-        if !layer_type.has_tiles() {
-            for (_, mut entry) in map.entries() {
-                if entry.get().is_some_and(|value| !instance.keeps(values, value.as_ref())) {
-                    entry.retire();
-                }
-            }
-            return;
-        }
-        for tile in tiles {
-            let Some(mut entry) = map.entry(&tile.id()) else { continue };
-            entry.show(tile.made_from());
-            if entry.get().is_some_and(|value| !instance.keeps(values, value.as_ref())) {
-                entry.retire();
-            }
-            if entry.get().is_none() && tile.data().is_some() {
-                entry.take_changes();
-                let previous = entry.take_previous();
-                let res = Resources::new(&mut *gpu, &mut *context);
-                let mut cx = DynamicTileCx { base, values, res, frame, paint_resources };
-                entry.set(instance.tile(&mut cx, tile, previous));
-            }
-        }
-    }
-
-    fn draw(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
-        tiles: &[DynamicFrameTile<'_>],
-        occluders: &[UnwrappedTileID],
-        into: DynamicDrawsFor<'_>,
-        images: &ImageStore,
-    ) {
-        if self.values.evaluated.render_passes.is_empty() {
-            match into {
-                DynamicDrawsFor::Map(_) => self.draws.begin(),
-                DynamicDrawsFor::Drape(draws, _) => draws.begin(),
-            }
-            return;
-        }
-        let frame = parameters.frame();
-        self.ready_tiles(gpu, parameters.context, &frame, tiles);
-        let style_image_version = images.images_version().wrapping_add(self.image_dependencies_epoch);
-        if self.image_dependencies_version != Some(style_image_version) {
-            self.base.image_dependencies.clear();
-            self.image_dependencies_version = Some(style_image_version);
-        }
-        let DynamicHosted { base, values, tiles: map, picked, draws, instance, paint_resources, .. } = self;
-        let (draws, picked, targets) = match into {
-            DynamicDrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
-            DynamicDrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
-        };
-        draws.begin();
-        let res = Resources::new(&mut *gpu, &mut *parameters.context);
-        let mut cx = DynamicPrepareCx {
-            base,
-            values,
-            tiles: map,
-            picked,
-            res,
-            frame: &frame,
-            images,
-            targets,
-            paint_resources,
-            style_image_version,
-        };
-        instance.prepare(&mut cx, tiles, draws);
-        crate::layer::render_layer::finish_layer_draws(
-            draws,
-            gpu,
-            parameters,
-            tiles.iter().filter(|t| !t.tile.shadow_only).map(|tile| tile.draw_id().to_unwrapped()),
-            occluders,
-        );
-    }
-
-    fn lend_commands(
-        instance: &mut dyn DynamicLayerInstance,
-        gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
-        at: LendAt,
-    ) {
-        crate::layer::render_layer::lend_layer_commands(gpu, parameters, at, |lent| instance.lend(at, lent));
+    fn placement<'a>(&self, placements: &'a Placements) -> Option<&'a DynamicPlacement> {
+        placements.get_by_layer_type(self.layer_type.style_type().name()).and_then(|p| p.downcast_ref())
     }
 }
 
-impl RenderLayer for DynamicHosted {
-    fn base(&self) -> &RenderLayerBase {
-        &self.base
+impl<'a> DynamicFrameTile<'a> {
+    fn placed(
+        tile: &'a RenderTile,
+        wrap: i16,
+        data: DynamicTileData<'a>,
+        placement: Option<&'a DynamicPlacement>,
+    ) -> Self {
+        let (placement_version, placement_states) = match (data, placement) {
+            (DynamicTileData::Geometry { bucket_id, .. }, Some(placement)) => placement
+                .bucket_state(bucket_id, wrap)
+                .or_else(|| placement.bucket_state(bucket_id, tile.id.wrap))
+                .unwrap_or((0, &[])),
+            _ => (0, &[][..]),
+        };
+        Self { tile, wrap, data, placement_version, placement_states }
     }
+}
 
+impl TileView for DynamicFrameTile<'_> {
+    fn id(&self) -> OverscaledTileID {
+        self.id()
+    }
+    fn draw_id(&self) -> OverscaledTileID {
+        self.draw_id()
+    }
+    fn made_from(&self) -> Option<MadeFrom> {
+        self.made_from()
+    }
+    fn has_data(&self) -> bool {
+        self.data.is_some()
+    }
+    fn passes(&self) -> Passes {
+        self.render_passes()
+    }
+    fn shadow_only(&self) -> bool {
+        self.shadow_only()
+    }
+}
+
+impl LayerHooks for DynamicHooks {
+    type Tile = Box<dyn Any>;
+    type Frame<'a> = DynamicFrameTile<'a>;
+    fn has_tiles(&self) -> bool {
+        self.layer_type.has_tiles()
+    }
+    fn picks_tiles(&self) -> bool {
+        self.layer_type.config().picks_tiles
+    }
+    fn retain_draws(&self) -> bool {
+        self.instance.retain_draws()
+    }
+    fn terrain(&self) -> OnTerrain {
+        self.layer_type.config().terrain
+    }
+    fn volume(&self) -> bool {
+        self.layer_type.config().volume
+    }
+    fn routes(&self) -> bool {
+        !self.volume()
+    }
     fn tile_order(&self) -> TileOrder {
         self.layer_type.config().tile_order
     }
@@ -1924,35 +1864,42 @@ impl RenderLayer for DynamicHosted {
         !self.layer_type.config().data_only
     }
 
-    fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
-        self.retire_draws();
-        self.reset_image_dependencies();
+    fn clear_image_dependencies_on_update(&self) -> bool {
+        false
+    }
+
+    fn on_hidden(&mut self) {
+        self.image_dependencies_version = None;
+    }
+
+    fn restyle(&mut self, base: &mut RenderLayerBase, style: &Arc<dyn ErasedLayerStyle>) -> bool {
+        self.reset_image_dependencies(base);
         if let Some(recovered) = DynamicLayerStyle::recover(style)
             && DynamicStyleLayerType::ptr_eq(recovered.dynamic_type(), self.layer_type.style_type())
         {
             self.values.style = recovered;
-            self.base.style = Arc::clone(style);
+            return true;
         }
-        self.transition(parameters);
+        false
     }
-
-    fn transition(&mut self, parameters: &TransitionParameters) {
+    fn transition(&mut self, base: &mut RenderLayerBase, parameters: &TransitionParameters) {
         let prior = std::mem::take(&mut self.values.transitioning);
         self.values.transitioning = self.values.style.transitioned_paint(parameters, prior);
-        self.base.style_dependencies =
+        base.style_dependencies =
             self.values.transitioning.dependencies() | self.values.style.base().members().dependencies();
     }
 
-    fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
+    fn evaluate(&mut self, base: &mut RenderLayerBase, parameters: &PropertyEvaluationParameters) -> bool {
         let mut evaluated = self.values.evaluate(parameters);
         let mut cx = DynamicEvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated };
         let evaluation = self.instance.evaluate(&mut cx);
-        if !self.base.image_dependencies.is_empty() && evaluated.paint != self.values.evaluated.paint {
-            self.reset_image_dependencies();
+        if !base.image_dependencies.is_empty() && evaluated.paint != self.values.evaluated.paint {
+            self.reset_image_dependencies(base);
         }
-        self.base.passes = evaluation.passes();
-        self.base.evaluation = evaluation;
-        self.values.set_evaluated(&mut self.base, evaluated);
+        base.passes = evaluation.passes();
+        base.evaluation = evaluation;
+        self.values.set_evaluated(base, evaluated);
+        true
     }
 
     fn has_transition(&self) -> bool {
@@ -1963,245 +1910,133 @@ impl RenderLayer for DynamicHosted {
         false
     }
 
-    fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
-        let DynamicHosted {
-            layer_type,
+    fn find<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        order: &[usize],
+        id: &str,
+        placements: &'a Placements,
+        found: &mut Vec<FoundTile>,
+    ) -> SmallVec<[Self::Frame<'a>; 64]> {
+        let placement = self.placement(placements);
+        order
+            .iter()
+            .filter_map(|&index| {
+                let tile = source.tile(index)?;
+                let (data, view) = source
+                    .content(index)
+                    .and_then(|content| find_dynamic_tile_data(content, id, &self.layer_type))
+                    .map_or((DynamicTileData::None, None), |(data, place)| (data, Some(place)));
+                found.push(FoundTile { tile: index, view });
+                Some(DynamicFrameTile::placed(tile, tile.id.wrap, data, placement))
+            })
+            .collect()
+    }
+    fn at<'a>(
+        &self,
+        source: FrameSourceTiles<'a>,
+        found: Range<usize>,
+        _: &str,
+        placements: &'a Placements,
+        drape: Option<(UnwrappedTileID, bool)>,
+    ) -> SmallVec<[Self::Frame<'a>; 64]> {
+        let placement = self.placement(placements);
+        let found = source.found(found);
+        let at = |(&FoundTile { tile: index, view }, tile, wrap)| {
+            let data = source
+                .content(index)
+                .zip(view)
+                .and_then(|(content, place)| dynamic_tile_data_at(content, place, &self.layer_type))
+                .unwrap_or(DynamicTileData::None);
+            DynamicFrameTile::placed(tile, wrap, data, placement)
+        };
+        if let Some((tile, globe)) = drape {
+            source.overlaps(found, tile, globe).map(at).collect()
+        } else {
+            found
+                .iter()
+                .filter_map(|f| {
+                    let tile = source.tile(f.tile)?;
+                    Some(at((f, tile, tile.id.wrap)))
+                })
+                .collect()
+        }
+    }
+    fn update(
+        &mut self,
+        base: &mut RenderLayerBase,
+        parameters: &mut LayerUpdateParameters<'_>,
+        picked: &mut Vec<OverscaledTileID>,
+        draws_dirty: &mut bool,
+        tiles: &[Self::Frame<'_>],
+    ) {
+        base.elevation_bounds = (0.0, 0.0);
+        let mut cx = DynamicUpdateCx {
+            values: &self.values,
+            parameters,
+            picked,
+            picks_tiles: self.picks_tiles(),
+            elevation_bounds: &mut base.elevation_bounds,
+            draws_dirty,
+        };
+        self.instance.update(&mut cx, tiles);
+    }
+    fn shaders(
+        &mut self,
+        base: &RenderLayerBase,
+        res: Resources<'_>,
+        projection: ProjectionVariant,
+        env: ShaderEnv,
+        keys: &mut Vec<ShaderKey>,
+    ) {
+        self.instance.shaders(base, &self.values, res, projection, env, keys);
+    }
+    fn keeps<'a>(
+        &'a self,
+        _: &'a RenderLayerBase,
+        _: Resources<'a>,
+        _: &'a LayerFrame<'_>,
+        value: &Self::Tile,
+    ) -> bool {
+        self.instance.keeps(&self.values, value.as_ref())
+    }
+    fn tile<'a>(
+        &'a mut self,
+        base: &'a RenderLayerBase,
+        res: Resources<'a>,
+        frame: &'a LayerFrame<'_>,
+        tile: &Self::Frame<'_>,
+        previous: Option<Self::Tile>,
+    ) -> Option<Self::Tile> {
+        let mut cx = DynamicTileCx { base, values: &self.values, res, frame, paint_resources: &self.paint_resources };
+        self.instance.tile(&mut cx, tile, previous)
+    }
+    fn prepare<'a>(&'a mut self, cx: Preparation<'a, '_, Self::Tile>, tiles: &[Self::Frame<'_>], draws: &mut Draws) {
+        let Preparation { base, tiles: map, picked, res, frame, targets, stores } = cx;
+        let style_image_version = stores.images.images_version().wrapping_add(self.image_dependencies_epoch);
+        if self.image_dependencies_version != Some(style_image_version) {
+            base.image_dependencies.clear();
+            self.image_dependencies_version = Some(style_image_version);
+        }
+        let mut cx = DynamicPrepareCx {
             base,
-            values,
+            values: &self.values,
             tiles: map,
             picked,
-            instance,
-            offscreen_eviction_epoch,
-            retain_offscreen,
-            ..
-        } = self;
-        *retain_offscreen = parameters.retain_offscreen;
-        base.elevation_bounds = (0.0, 0.0);
-        let picks_tiles = layer_type.config().picks_tiles;
-        if !layer_type.has_tiles() {
-            if !parameters.retain_offscreen {
-                map.clear_offscreen();
-            }
-            let mut cx = DynamicUpdateCx {
-                values,
-                parameters,
-                picked,
-                picks_tiles,
-                elevation_bounds: &mut base.elevation_bounds,
-            };
-            instance.update(&mut cx, &[]);
-            return;
-        }
-        let start = parameters.found.len();
-        let placement = parameters
-            .placements
-            .get_by_layer_type(layer_type.style_type().name())
-            .and_then(|p| p.downcast_ref::<DynamicPlacement>());
-        let mut frame_tiles: SmallVec<[DynamicFrameTile<'_>; 64]> = SmallVec::new();
-        if let Some((source_tiles, order)) =
-            parameters.tiles(layer_type.config().tile_order, base.evaluation.casts_shadow)
-        {
-            let layer_id = base.style.base().id.as_str();
-            for &index in order {
-                let Some(tile) = source_tiles.tile(index) else { continue };
-                let found = source_tiles
-                    .content(index)
-                    .and_then(|content| find_dynamic_tile_data(content, layer_id, layer_type));
-                let (data, view) = match found {
-                    Some((data, place)) => (data, Some(place)),
-                    None => (DynamicTileData::None, None),
-                };
-                let (placement_version, placement_states) = match (data, placement) {
-                    (DynamicTileData::Geometry { bucket_id, .. }, Some(placement)) => {
-                        placement.bucket_state(bucket_id, tile.id.wrap).unwrap_or((0, &[]))
-                    }
-                    _ => (0, &[][..]),
-                };
-                base.passes |= data.render_passes();
-                frame_tiles.push(DynamicFrameTile {
-                    tile,
-                    wrap: tile.id.wrap,
-                    data,
-                    placement_version,
-                    placement_states,
-                });
-                parameters.found.push(FoundTile { tile: index, view });
-            }
-        }
-        base.set_found(start..parameters.found.len());
-        let mut cx =
-            DynamicUpdateCx { values, parameters, picked, picks_tiles, elevation_bounds: &mut base.elevation_bounds };
-        instance.update(&mut cx, &frame_tiles);
-        map.set_tiles_with_cache(frame_tiles.iter().map(DynamicFrameTile::id), parameters.retain_offscreen);
-        crate::layer::render_layer::prune_evicted_offscreen(map, parameters, offscreen_eviction_epoch);
+            res,
+            frame,
+            images: stores.images,
+            targets,
+            paint_resources: &self.paint_resources,
+            style_image_version,
+        };
+        self.instance.prepare(&mut cx, tiles, draws);
     }
-
-    fn update_draws(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
-        source: Option<FrameSourceTiles<'_>>,
-        targets: &mut SharedTargets,
-        stores: FrameStores<'_>,
-    ) {
-        let stands = self.layer_type.config().terrain.stands() && parameters.ground.is_some();
-        self.use_projection_variant(ProjectionVariant::new(parameters.view().is_globe(), stands));
-        if !self.layer_type.has_tiles() {
-            if self.layer_type.config().picks_tiles {
-                self.tiles.set_tiles_with_cache(self.picked.iter().copied(), self.retain_offscreen);
-            }
-            if self.layer_type.config().picks_tiles && self.tiles.is_empty() {
-                self.remove_frame_draws();
-            } else {
-                self.draw(gpu, parameters, &[], &[], DynamicDrawsFor::Map(targets), stores.images);
-            }
-            return;
-        }
-        let found_range = self.base.found();
-        let placement = stores
-            .placements
-            .get_by_layer_type(self.layer_type.style_type().name())
-            .and_then(|p| p.downcast_ref::<DynamicPlacement>());
-        match source.map(|source| (source, source.found(found_range))) {
-            Some((source, found)) if !found.is_empty() => {
-                let tiles: SmallVec<[DynamicFrameTile<'_>; 64]> = found
-                    .iter()
-                    .filter_map(|&FoundTile { tile: index, view }| {
-                        let render_tile = source.tile(index)?;
-                        let data = source
-                            .content(index)
-                            .zip(view)
-                            .and_then(|(content, place)| dynamic_tile_data_at(content, place, &self.layer_type))
-                            .unwrap_or(DynamicTileData::None);
-                        let (placement_version, placement_states) = match (data, placement) {
-                            (DynamicTileData::Geometry { bucket_id, .. }, Some(placement)) => {
-                                placement.bucket_state(bucket_id, render_tile.id.wrap).unwrap_or((0, &[]))
-                            }
-                            _ => (0, &[][..]),
-                        };
-                        Some(DynamicFrameTile {
-                            tile: render_tile,
-                            wrap: render_tile.id.wrap,
-                            data,
-                            placement_version,
-                            placement_states,
-                        })
-                    })
-                    .collect();
-                self.draw(gpu, parameters, &tiles, source.occluders(), DynamicDrawsFor::Map(targets), stores.images);
-            }
-            _ => self.remove_frame_draws(),
-        }
+    fn lend(&mut self, at: LendAt, lent: Lent<'_>) {
+        self.instance.lend(at, lent);
     }
-
-    fn terrain(&self) -> OnTerrain {
-        self.layer_type.config().terrain
-    }
-
-    fn geometry(&self) -> SceneGeometry {
-        if self.layer_type.config().volume { SceneGeometry::Volume } else { SceneGeometry::Planar }
-    }
-
-    fn routes(&self) -> bool {
-        !self.layer_type.config().volume
-    }
-
-    fn set_route(&mut self, route: Option<usize>) {
-        self.base.route = route;
-    }
-
-    fn is_routed(&self) -> bool {
-        self.base.route.is_some()
-    }
-
-    fn lends_in_pass(&self) -> bool {
-        self.base.is_renderable && self.draws.lends(LendAt::Pass)
-    }
-
     fn surface_shading(&mut self, frame: &LayerFrame<'_>) -> Option<&mut dyn SurfaceShading> {
         self.instance.surface_shading(&self.values, frame)
-    }
-
-    fn found(&self) -> Option<Range<usize>> {
-        self.layer_type.has_tiles().then(|| self.base.found())
-    }
-
-    fn update_drape_draws(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        parameters: &mut PaintParameters<'_>,
-        source: Option<FrameSourceTiles<'_>>,
-        drape: DrapeTile<'_>,
-        draws: &mut Draws,
-    ) {
-        if !self.layer_type.config().terrain.drapes() {
-            debug_assert!(false, "a dynamic layer that doesn't drape in a drape");
-            return;
-        }
-        self.use_projection_variant(ProjectionVariant::Mercator);
-        if !self.layer_type.has_tiles() {
-            if self.layer_type.config().picks_tiles {
-                self.tiles.set_tiles(drape.tiles.iter().copied());
-            }
-            self.draw(gpu, parameters, &[], &[], DynamicDrawsFor::Drape(draws, &drape.tile), drape.stores.images);
-            return;
-        }
-        let placement = drape
-            .stores
-            .placements
-            .get_by_layer_type(self.layer_type.style_type().name())
-            .and_then(|p| p.downcast_ref::<DynamicPlacement>());
-        let (tiles, occluders): (SmallVec<[DynamicFrameTile<'_>; 64]>, SmallVec<[UnwrappedTileID; 16]>) = match source {
-            Some(source) => {
-                let drape_id = drape.tile.to_unwrapped();
-                let found = source.found(self.base.found());
-                let tiles = source
-                    .overlaps(found, drape_id, drape.globe)
-                    .map(|(&FoundTile { tile: index, view }, render_tile, wrap)| {
-                        let data = source
-                            .content(index)
-                            .zip(view)
-                            .and_then(|(content, place)| dynamic_tile_data_at(content, place, &self.layer_type))
-                            .unwrap_or(DynamicTileData::None);
-                        let (placement_version, placement_states) = match (data, placement) {
-                            (DynamicTileData::Geometry { bucket_id, .. }, Some(placement)) => placement
-                                .bucket_state(bucket_id, wrap)
-                                .or_else(|| placement.bucket_state(bucket_id, render_tile.id.wrap))
-                                .unwrap_or((0, &[])),
-                            _ => (0, &[][..]),
-                        };
-                        DynamicFrameTile { tile: render_tile, wrap, data, placement_version, placement_states }
-                    })
-                    .collect();
-                let occluders = if source.occluders().is_empty() {
-                    SmallVec::new()
-                } else {
-                    source.overlapping_occluders(drape_id, drape.globe).collect()
-                };
-                (tiles, occluders)
-            }
-            None => (SmallVec::new(), SmallVec::new()),
-        };
-        if tiles.is_empty() {
-            draws.clear();
-        } else {
-            self.draw(
-                gpu,
-                parameters,
-                &tiles,
-                &occluders,
-                DynamicDrawsFor::Drape(draws, &drape.tile),
-                drape.stores.images,
-            );
-        }
-    }
-
-    fn mark_changed(&mut self, changed: &ChangedBuckets) {
-        self.tiles.mark_changed(changed);
-    }
-
-    fn handle_wrap_jump(&mut self, wrap_delta: i16) {
-        self.tiles.shift_wraps(wrap_delta);
     }
 
     fn update_paint_resources(
@@ -2234,75 +2069,6 @@ impl RenderLayer for DynamicHosted {
         self.paint_resources.revision()
     }
 
-    fn set_renderable(&mut self, renderable: bool) {
-        self.base.is_renderable = renderable;
-        if !renderable {
-            self.tiles.clear_tiles();
-            self.draws.clear();
-        }
-    }
-
-    fn remove_all_draws(&mut self) {
-        self.tiles.clear();
-        self.draws.clear();
-    }
-
-    fn remove_frame_draws(&mut self) {
-        self.draws.clear();
-    }
-
-    fn clear_offscreen(&mut self) {
-        self.tiles.clear_offscreen();
-        self.draws.sweep_bindings();
-    }
-
-    fn main_group(&mut self) -> &mut crate::draw::draws::Group {
-        self.draws.main()
-    }
-
-    fn frame_draws(&self) -> Option<&Draws> {
-        self.base.is_renderable.then_some(&self.draws)
-    }
-
-    fn upload(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        context: &mut Context,
-        clip_depth: Option<crate::draw::draws::ClipLayerDepth>,
-    ) {
-        if self.base.is_renderable {
-            self.draws.upload(gpu, context, clip_depth);
-        }
-    }
-
-    fn render_shadows(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, far: bool) {
-        if self.base.is_renderable {
-            self.draws.render_shadows(gpu, parameters, far);
-        }
-    }
-
-    fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, order: DrawOrder, routed: bool) {
-        let DynamicHosted { base, draws, instance, .. } = self;
-        if base.is_renderable && base.route.is_some() != routed {
-            draws.skip(parameters, order);
-        } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass_state.pass == Pass::Translucent;
-            let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
-                DynamicHosted::lend_commands(&mut **instance, gpu, parameters, LendAt::Pass);
-            };
-            draws.render(gpu, parameters, order, lends.then_some(&mut lend_pass));
-        }
-    }
-
-    fn before_passes(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        if self.base.is_renderable {
-            self.draws.render_targets(gpu, parameters);
-            if self.draws.lends(LendAt::BeforePasses) {
-                DynamicHosted::lend_commands(&mut *self.instance, gpu, parameters, LendAt::BeforePasses);
-            }
-        }
-    }
-
     fn hit(
         &self,
         region: &QueryRegion<'_>,
@@ -2320,11 +2086,7 @@ impl RenderLayer for DynamicHosted {
         ground: Option<&TerrainElevation>,
         hits: &mut Vec<Feature>,
     ) {
-        if self.base.is_renderable {
-            let ground = ground.filter(|_| self.layer_type.config().terrain != OnTerrain::Flat);
-            let query = DynamicFrameQuery { values: &self.values, view, geometry, ground };
-            self.instance.hit_frame(&query, hits);
-        }
+        self.instance.hit_frame(&DynamicFrameQuery { values: &self.values, view, geometry, ground }, hits);
     }
 }
 

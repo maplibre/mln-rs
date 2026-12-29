@@ -3,7 +3,6 @@
 mod conv;
 mod shader;
 
-use std::any::Any;
 use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -1748,7 +1747,7 @@ impl Gpu for MetalGpu {
 
     /// Lends the frame's command buffer, with the open pass's render
     /// encoder inside one.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         autoreleasepool(|_| {
             let command_buffer = self.frame()?;
             let Some(open) = &mut self.pass else {

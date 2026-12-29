@@ -27,6 +27,7 @@ use crate::tile::feature::Feature;
 pub(super) mod build;
 pub(super) mod convert;
 mod frame;
+mod lend;
 pub(super) mod query;
 pub(crate) mod resources;
 mod validate;
@@ -228,6 +229,12 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         self.instance.prepare(&mut api_cx, &mut api_draws);
         for name in ro.looked_up.into_inner() {
             cx.record_image_dependency(&name);
+        }
+    }
+
+    fn lend(&mut self, _at: crate::draw::LendAt, lent: crate::draw::Lent<'_>) {
+        if let Some(params) = lent.plugin_parameters() {
+            self.instance.lend(&params);
         }
     }
 

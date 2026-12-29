@@ -1,6 +1,5 @@
 #![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
-use std::any::Any;
 use std::cell::RefCell;
 
 use super::*;
@@ -112,7 +111,7 @@ impl Gpu for FakeGpu {
     fn draw(&mut self, _: &Draw) -> Result<(), GpuError> {
         unsupported()
     }
-    fn lend(&mut self, _: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, _: &mut dyn FnMut(&mut dyn crate::gpu::Commands)) -> Result<(), GpuError> {
         unsupported()
     }
     fn end_pass(&mut self) -> Result<(), GpuError> {

@@ -1826,7 +1826,7 @@ impl Gpu for D3d12Gpu {
     /// Lends the open render pass's command list, or the frame's. A pass
     /// that a custom layer draws into has a color attachment. The backend
     /// sets its heaps and root signature again after the layer.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         let device = self.device.device().clone();
         if let Some(mut open) = self.pass.take() {
             let Some((render_target, color_format, sample_count)) =

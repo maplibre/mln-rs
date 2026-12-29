@@ -1,6 +1,5 @@
 //! The [`Gpu`] interface on wgpu.
 
-use std::any::Any;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -1536,7 +1535,7 @@ impl Gpu for WebGpu {
 
     /// Lends the open pass, or the frame's command encoder. A pass that a
     /// custom layer draws into has a color attachment.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         if self.pass.is_some() {
             self.flush_pending_draws()?;
         }

@@ -3,7 +3,6 @@
 mod helpers;
 mod pipeline;
 
-use std::any::Any;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::mem::ManuallyDrop;
@@ -3006,7 +3005,7 @@ impl Gpu for VulkanGpu {
 
     /// Lends the frame's command buffer, inside the open pass's render pass
     /// or outside any.
-    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+    fn lend(&mut self, f: &mut dyn FnMut(&mut dyn mln_gfx::gpu::Commands)) -> Result<(), GpuError> {
         let device = self.device.raw();
         let command_buffer = self.frame()?;
         let Some(open) = &mut self.pass else {

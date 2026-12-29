@@ -19,7 +19,7 @@ use mln_plugin::{
     PaintAttributes as PluginPaintAttributes, PlacementItemState, ProjectedPoint, ProjectionUbo, RasterTileInfo,
     RenderPass, RenderPasses, ResourceId, Resources as PluginResources, Result as PluginResult,
     ShadowFrameReceiver as PluginShadowFrameReceiver, ShadowParams as PluginShadowParams,
-    ShadowTileReceiver as PluginShadowTileReceiver, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget,
+    ShadowTileReceiver as PluginShadowTileReceiver, SharedTargetInfo, StyleImageInfo, Target as PluginTarget,
     Texture as PluginTexture, Tile, TileChanges, TileGeometry, TileId, TileMatrix as PluginTileMatrix,
     TileTransform as PluginTileTransform, Vec2 as PluginVec2, VertexBuffer as PluginVertexBuffer, VertexStreamId,
     View as PluginView, ViewInfo,
@@ -807,8 +807,16 @@ impl DrawsBackend for EngineDraws<'_> {
         }
     }
 
-    fn lend(&mut self, _at: PluginLendAt) -> PluginResult<()> {
-        Err(PluginError::new(Status::Unsupported, "raw GPU lending requires the C Plugin ABI host"))
+    fn lend(&mut self, at: PluginLendAt) -> PluginResult<()> {
+        use crate::draw::LendAt;
+        if cfg!(target_family = "wasm") {
+            return Err(PluginError::unsupported("direct plugins cannot borrow browser GPU commands"));
+        }
+        self.inner.lend(match at {
+            PluginLendAt::BeforePasses => LendAt::BeforePasses,
+            PluginLendAt::Pass => LendAt::Pass,
+        });
+        Ok(())
     }
 }
 

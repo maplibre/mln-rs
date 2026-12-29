@@ -431,6 +431,7 @@ fn a_submit_error_fails_flush() {
         mapped_at_creation: false,
     });
     gpu.lend(&mut |lent| {
+        let lent: &mut dyn std::any::Any = lent;
         let lent = lent.downcast_mut::<CustomLayerEncoder>().expect("encoder");
         lent.encoder.copy_buffer_to_buffer(&src, 0, &dst, 0, 16);
     })
